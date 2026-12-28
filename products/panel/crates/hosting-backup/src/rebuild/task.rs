@@ -508,6 +508,7 @@ impl<'a> Work<'a> {
             state: Set(RUNNING.to_owned()),
             step: Set(Some(step.to_owned())),
             backup_id: Set(Some(chosen.backup.clone())),
+            broken: Set(true),
             started_at: Set(Some(self.now())),
             ..Default::default()
         };

@@ -9,14 +9,16 @@ use keel_system::notify::api::{Raise, Severity};
 use crate::away::SOURCE;
 use crate::count::{Change, Files, Look, Shelf, Standing};
 use crate::plan::Plan;
+use crate::rebuild::Hold;
 use crate::{STATE_ACTIVE, backup, run};
 
 pub(crate) const PROBLEM: &str = "hosting.backup.problem.unsent";
 
 pub(crate) struct OfASite<'a>(pub(crate) &'a str);
 
-fn standing(row: backup::Model) -> Standing {
+fn standing(row: backup::Model, hold: &Hold) -> Standing {
     Standing {
+        is_held: hold.covers(row.created_at),
         is_made: row.state == STATE_ACTIVE,
         is_full: !row.is_incomplete(),
         id: row.id,
@@ -41,7 +43,9 @@ impl Shelf for OfASite<'_> {
             Look::Free => rows,
             Look::Locked => rows.order_by_asc(backup::Column::Id).lock_exclusive(),
         };
-        Ok(rows.all(db).await?.into_iter().map(standing).collect())
+        let rows = rows.all(db).await?;
+        let hold = Hold::of(db, self.0).await?;
+        Ok(rows.into_iter().map(|row| standing(row, &hold)).collect())
     }
 
     async fn plan(&self, db: &Db) -> Result<Plan> {

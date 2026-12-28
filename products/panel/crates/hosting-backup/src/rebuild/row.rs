@@ -18,7 +18,33 @@ pub(crate) struct Missing {
     pub(super) files: i64,
 }
 
-fn left(wanted: &[String], found: &[String]) -> Vec<String> {
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, FromJsonQueryResult)]
+#[serde(crate = "keel::sdk::serde", default)]
+pub(crate) struct Late {
+    pub(super) databases: Vec<String>,
+    pub(super) postgres: Vec<String>,
+}
+
+impl Late {
+    pub(super) fn after(&self, restored: &Restored, holders: &[Model]) -> Self {
+        let missing = || holders.iter().filter_map(|holder| holder.missing.as_ref());
+        let late = |before: &[String], back: &[String], is_missing: &dyn Fn(&String) -> bool| {
+            let mut names = left(before, back);
+            names.extend(back.iter().filter(|name| is_missing(name)).cloned());
+            names
+        };
+        Self {
+            databases: late(&self.databases, &restored.databases, &|name| {
+                missing().any(|lacks| lacks.databases.contains(name))
+            }),
+            postgres: late(&self.postgres, &restored.postgres, &|name| {
+                missing().any(|lacks| lacks.postgres.contains(name))
+            }),
+        }
+    }
+}
+
+pub(super) fn left(wanted: &[String], found: &[String]) -> Vec<String> {
     let names = wanted.iter().filter(|name| !found.contains(name));
     names.cloned().collect()
 }
@@ -46,6 +72,10 @@ impl Missing {
             }
         }
         missing
+    }
+
+    pub(super) fn with(self, now: Self) -> Self {
+        self.after(&Restored::nothing(), now)
     }
 
     pub(super) fn after(self, restored: &Restored, now: Self) -> Self {
@@ -87,6 +117,11 @@ pub struct Model {
     pub postgres: Names,
     #[sea_orm(column_type = "JsonBinary")]
     pub missing: Option<Missing>,
+    pub returned_at: Option<DateTimeUtc>,
+    pub live: bool,
+    pub broken: bool,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub late: Late,
     pub error: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]
     pub error_params: Option<Json>,
@@ -106,7 +141,14 @@ impl Model {
     }
 
     pub(super) fn is_in_part(&self) -> bool {
-        self.missing.is_some() && [PARTIAL, FAILED].contains(&self.state.as_str())
+        self.live && [PARTIAL, FAILED].contains(&self.state.as_str())
+    }
+
+    pub(super) fn proven(&self) -> Late {
+        Late {
+            databases: left(&self.databases.0, &self.late.databases),
+            postgres: left(&self.postgres.0, &self.late.postgres),
+        }
     }
 }
 

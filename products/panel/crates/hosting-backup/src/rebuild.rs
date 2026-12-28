@@ -3,14 +3,16 @@ mod plan;
 mod row;
 mod task;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::{IntoCondition, OnConflict};
-use keel::sdk::sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, Set};
+use keel::sdk::sea_orm::{
+    ColumnTrait, Condition, EntityTrait, NotSet, QueryFilter, QuerySelect, Set,
+};
 use keel::sdk::system::{ContextExt, TaskRunner};
 use keel::sdk::{serde_json, tokio};
 use keel::types::{ErrorCode, TaskState};
@@ -21,7 +23,7 @@ use keel_system::backup::api::Copies;
 pub(crate) use accept::{accept, preview};
 pub(crate) use plan::{Share, planned};
 pub(crate) use row::Column;
-use row::{ActiveModel, Entity, Missing, Model};
+use row::{ActiveModel, Entity, Late, Missing, Model, left};
 pub(crate) use task::{IMPORTING, UNPACKING, reached, run, start};
 
 use crate::STATE_ACTIVE;
@@ -33,7 +35,6 @@ use crate::run::{Restored, SITE_ROW, SiteView, origin};
 
 const SOURCE: &str = "hosting_backup.rebuild";
 const WAITS: &str = "hosting.backup.error.waits";
-const IN_PART: &str = "hosting.backup.error.partial";
 const WAITING: &str = "waiting";
 const QUEUED: &str = "queued";
 const RUNNING: &str = "running";
@@ -42,7 +43,7 @@ const PARTIAL: &str = "partial";
 const FAILED: &str = "failed";
 const STOPPED: &str = "hosting.backup.rebuild.error.stopped";
 const AWAITED: [&str; 5] = [WAITING, QUEUED, RUNNING, FAILED, PARTIAL];
-const NOT_BACK: [&str; 4] = [WAITING, QUEUED, RUNNING, FAILED];
+const UNRESTORED: [&str; 3] = [WAITING, QUEUED, RUNNING];
 const AT_REST: [&str; 3] = [WAITING, FAILED, PARTIAL];
 const PAUSE: Duration = Duration::from_secs(2);
 const PAUSE_MAX: Duration = Duration::from_secs(300);
@@ -89,6 +90,10 @@ impl Watch {
             databases: Set(Names::default()),
             postgres: Set(Names::default()),
             missing: Set(None),
+            returned_at: Set(None),
+            live: Set(false),
+            broken: Set(false),
+            late: Set(Late::default()),
             error: Set(None),
             error_params: Set(None),
             task_id: Set(None),
@@ -100,13 +105,15 @@ impl Watch {
     }
 
     async fn copied(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>> {
+        let held = held(db).await?;
         let mut copied = BTreeSet::new();
         for batch in sites.chunks(BATCH) {
-            let rows = backup::Entity::find()
+            let mut rows = backup::Entity::find()
                 .filter(backup::Column::SiteId.is_in(batch))
                 .filter(backup::Column::State.eq(STATE_ACTIVE))
                 .all(db)
                 .await?;
+            rows.retain(|row| brings_back(&held, row));
             let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
             let away: BTreeSet<String> = self
                 .copies
@@ -135,17 +142,23 @@ impl Watch {
         }
         let ids: Vec<Id> = absent.iter().map(|user| user.id).collect();
         for batch in ids.chunks(BATCH) {
-            Entity::update_many()
-                .set(ActiveModel {
-                    backup_id: Set(None),
-                    updated_at: Set(self.now),
-                    ..from_the_start()
-                })
-                .filter(Column::UserId.is_in(batch.iter().map(ToString::to_string)))
-                .filter(Column::State.is_in(AT_REST))
-                .filter(Column::Missing.is_not_null())
-                .exec(db)
-                .await?;
+            for (row, lacking) in [
+                (anew(), lacks_data()),
+                (from_the_start(), lacks_data().not()),
+            ] {
+                Entity::update_many()
+                    .set(ActiveModel {
+                        backup_id: Set(None),
+                        updated_at: Set(self.now),
+                        ..row
+                    })
+                    .filter(Column::UserId.is_in(batch.iter().map(ToString::to_string)))
+                    .filter(Column::State.is_in(AT_REST))
+                    .filter(Column::Live.eq(true))
+                    .filter(lacking)
+                    .exec(db)
+                    .await?;
+            }
         }
         let sites = self.sites.of_users(db, &ids).await?;
         let housing: BTreeSet<String> = sites.iter().map(|site| site.user.clone()).collect();
@@ -330,13 +343,23 @@ fn released() -> ActiveModel {
     }
 }
 
-fn from_the_start() -> ActiveModel {
+fn anew() -> ActiveModel {
     ActiveModel {
         state: Set(WAITING.to_owned()),
         databases: Set(Names::default()),
         postgres: Set(Names::default()),
-        missing: Set(None),
+        late: Set(Late::default()),
+        live: Set(false),
+        broken: Set(false),
         ..released()
+    }
+}
+
+fn from_the_start() -> ActiveModel {
+    ActiveModel {
+        missing: Set(None),
+        returned_at: Set(None),
+        ..anew()
     }
 }
 
@@ -353,8 +376,8 @@ async fn give_back(db: &Db, now: DateTime<Utc>, only: Condition) -> Result<()> {
         ..released()
     };
     for (row, was) in [
-        (waiting, Column::Missing.is_null()),
-        (in_part, Column::Missing.is_not_null()),
+        (waiting, Column::Live.eq(false)),
+        (in_part, Column::Live.eq(true)),
     ] {
         Entity::update_many()
             .set(row)
@@ -370,6 +393,7 @@ fn failed(error: &KeelError, now: DateTime<Utc>) -> ActiveModel {
     ActiveModel {
         error: Set(Some(error.key().to_owned())),
         error_params: Set(Some(Value::Object(error.params().clone()))),
+        broken: Set(true),
         ..finished(FAILED, now)
     }
 }
@@ -409,8 +433,8 @@ pub(crate) fn source() -> BackupSource {
             ..released()
         };
         for (row, was) in [
-            (from_the_start(), Column::Missing.is_null()),
-            (in_part, Column::Missing.is_not_null()),
+            (anew(), Column::Live.eq(false)),
+            (in_part, Column::Live.eq(true)),
         ] {
             Entity::update_many()
                 .set(row)
@@ -533,16 +557,88 @@ pub(crate) async fn forget_users(call: Call<Value>) -> Result<()> {
 }
 
 fn protected() -> Condition {
-    let lacks_data = Condition::any()
-        .add(Column::Missing.is_null())
-        .add(Column::Missing.ne(Missing::default()));
-    let in_part = Condition::all()
-        .add(Column::State.eq(PARTIAL))
-        .add(lacks_data);
+    let failed_away = Condition::all()
+        .add(Column::State.eq(FAILED))
+        .add(Column::Live.eq(false));
     let not_back = Condition::any()
-        .add(Column::State.is_in(NOT_BACK))
-        .add(in_part);
+        .add(Column::State.is_in(UNRESTORED))
+        .add(failed_away);
     Condition::all().add(not_back).add(Column::Lost.eq(false))
+}
+
+fn lacks_data() -> Condition {
+    Condition::any()
+        .add(Column::Missing.is_null())
+        .add(Column::Missing.ne(Missing::default()))
+}
+
+fn once_back() -> Condition {
+    Condition::all()
+        .add(Column::State.is_in(AWAITED))
+        .add(Column::SiteId.is_not_null())
+        .add(Column::ReturnedAt.is_not_null())
+}
+
+fn holding() -> Condition {
+    once_back().add(lacks_data())
+}
+
+pub(crate) enum Hold {
+    Nothing,
+    Until(DateTime<Utc>),
+    Everything,
+}
+
+impl Hold {
+    pub(crate) async fn of(db: &Db, site: &str) -> Result<Self> {
+        let broken = Entity::find()
+            .filter(Column::SiteId.eq(site))
+            .filter(Column::State.is_in(AWAITED))
+            .filter(Column::Live.eq(true))
+            .filter(Column::Broken.eq(true))
+            .one(db)
+            .await?;
+        if broken.is_some() {
+            return Ok(Self::Everything);
+        }
+        let until = Entity::find()
+            .select_only()
+            .column(Column::ReturnedAt)
+            .filter(Column::SiteId.eq(site))
+            .filter(holding())
+            .into_tuple::<DateTime<Utc>>()
+            .one(db)
+            .await?;
+        Ok(until.map_or(Self::Nothing, Self::Until))
+    }
+
+    pub(crate) fn covers(&self, made: DateTime<Utc>) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Until(returned) => made <= *returned,
+            Self::Everything => true,
+        }
+    }
+}
+
+async fn held(db: &Db) -> Result<BTreeMap<String, DateTime<Utc>>> {
+    Ok(Entity::find()
+        .select_only()
+        .column(Column::SiteId)
+        .column(Column::ReturnedAt)
+        .filter(once_back())
+        .filter(Column::Live.eq(true))
+        .filter(lacks_data().add(Column::Broken.eq(true)))
+        .into_tuple::<(String, DateTime<Utc>)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
+fn brings_back(held: &BTreeMap<String, DateTime<Utc>>, row: &backup::Model) -> bool {
+    held.get(&row.site_id)
+        .is_none_or(|until| row.created_at <= *until)
 }
 
 pub(crate) async fn awaited(db: &Db) -> Result<BTreeSet<String>> {
@@ -570,24 +666,20 @@ pub(crate) async fn left_alone<P>(call: &Call<P>) -> Result<BTreeSet<String>> {
     Ok(alone)
 }
 
-async fn awaiting(db: &Db, site: &str) -> Result<Option<Model>> {
-    Ok(Entity::find()
+pub(crate) async fn awaits(db: &Db, site: &str) -> Result<bool> {
+    let awaiting = Entity::find()
         .filter(Column::SiteId.eq(site))
         .filter(protected())
         .one(db)
-        .await?)
-}
-
-pub(crate) async fn awaits(db: &Db, site: &str) -> Result<bool> {
-    Ok(awaiting(db, site).await?.is_some())
+        .await?;
+    Ok(awaiting.is_some())
 }
 
 pub(crate) async fn refuse(db: &Db, site: &SiteView) -> Result<()> {
-    let Some(row) = awaiting(db, &site.id).await? else {
-        return Ok(());
-    };
-    let key = if row.is_in_part() { IN_PART } else { WAITS };
-    Err(KeelError::conflict(key).param("site", site.domain.as_str()))
+    if awaits(db, &site.id).await? {
+        return Err(KeelError::conflict(WAITS).param("site", site.domain.as_str()));
+    }
+    Ok(())
 }
 
 pub(crate) async fn lacks_php<P>(call: &Call<P>, site: &str) -> Result<bool> {
@@ -627,13 +719,9 @@ async fn still_missing(db: &Db, row: &Model) -> Result<Missing> {
         .all(db)
         .await?;
     for other in others {
-        let is_left = |name: &String, back: &Names| !back.0.contains(name);
-        missing
-            .databases
-            .retain(|name| is_left(name, &other.databases));
-        missing
-            .postgres
-            .retain(|name| is_left(name, &other.postgres));
+        let back = other.proven();
+        missing.databases = left(&missing.databases, &back.databases);
+        missing.postgres = left(&missing.postgres, &back.postgres);
     }
     Ok(missing)
 }
@@ -654,20 +742,44 @@ pub(crate) async fn returned(
         .one(&tx)
         .await?;
     if let Some(row) = row {
+        let holders = Entity::find()
+            .filter(Column::UserId.eq(row.user_id.as_str()))
+            .filter(holding())
+            .all(&tx)
+            .await?;
+        let is_holding = holders.iter().any(|holder| holder.id == row.id);
+        let after: Vec<Model> = holders
+            .into_iter()
+            .filter(|holder| holder.returned_at.is_some_and(|at| at < from.created_at))
+            .collect();
+        let is_late = after.iter().any(|holder| holder.id == row.id);
+        let late = row.late.after(restored, &after);
         let settled = if row.state == DONE {
             ActiveModel {
                 updated_at: Set(now),
                 ..Default::default()
             }
         } else {
-            let before = still_missing(&tx, &row).await?;
-            let missing = before.after(restored, missing);
-            let is_whole = !lacks_php && missing.is_empty();
+            let missing = if is_late {
+                row.missing.clone().unwrap_or_default().with(missing)
+            } else {
+                let before = still_missing(&tx, &row).await?;
+                before.after(restored, missing)
+            };
+            let is_whole = !is_late && !lacks_php && missing.is_empty();
             let state = if is_whole { DONE } else { PARTIAL };
+            let first = row.returned_at.filter(|_| is_holding);
             ActiveModel {
                 backup_id: Set(Some(from.id.clone())),
                 lost: Set(false),
-                missing: Set((!is_whole).then_some(missing)),
+                live: Set(true),
+                broken: Set(false),
+                missing: if is_late && missing.is_empty() {
+                    NotSet
+                } else {
+                    Set((!is_whole).then_some(missing))
+                },
+                returned_at: Set(first.or(Some(now))),
                 ..finished(state, now)
             }
         };
@@ -675,6 +787,7 @@ pub(crate) async fn returned(
             .set(ActiveModel {
                 databases: Set(joined(row.databases, &restored.databases)),
                 postgres: Set(joined(row.postgres, &restored.postgres)),
+                late: Set(late),
                 ..settled
             })
             .filter(Column::Id.eq(row.id))

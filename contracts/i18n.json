@@ -115,6 +115,7 @@
         "hosting.service.menu.server",
         "hosting.backup.column.error",
         "hosting.backup.error.gone",
+        "hosting.backup.error.partial",
         "hosting.backup.schedule.column.schedule",
         "hosting.backup.schedule.page.main",
         "hosting.backup.state.active",

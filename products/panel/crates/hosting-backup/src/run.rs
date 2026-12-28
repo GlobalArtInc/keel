@@ -120,6 +120,18 @@ pub(crate) struct Restored {
     pub(crate) mailboxes: Vec<String>,
 }
 
+impl Restored {
+    pub(crate) const fn nothing() -> Self {
+        Self {
+            id: String::new(),
+            files: 0,
+            databases: Vec::new(),
+            postgres: Vec::new(),
+            mailboxes: Vec::new(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 struct Dumped {
