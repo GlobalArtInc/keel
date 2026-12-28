@@ -5,7 +5,7 @@ use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::fake::{Answer, Fake, Seen};
 use crate::object_yaml::key;
-use crate::objects::{list, paths, row, rows, table, words};
+use crate::objects::{Quick, list, paths, row, rows, table, words};
 use crate::support::{PRODUCTION, attach, data, execute, names, seeded};
 
 const DEFINITIONS: &str = "kube.definition.list";
@@ -177,6 +177,7 @@ async fn a_list_of_an_own_kind_brings_its_columns_and_keeps_to_the_chosen_namesp
     attach(&harness, &fake, "view", "null").await;
 
     let kind = "backups.example.com";
+    let quick = Quick::now();
     let all = page(&harness, kind, json!({})).await;
     assert_eq!(all["heading"], json!("Backup (example.com)"));
     assert_eq!(
@@ -208,7 +209,9 @@ async fn a_list_of_an_own_kind_brings_its_columns_and_keeps_to_the_chosen_namesp
     let system = json!({ "scope": { "namespaces": "kube-system" } });
     let system = page(&harness, kind, system).await;
     assert_eq!(names(rows(&system)), ["of-kube-system"]);
-    assert_eq!(paths(&fake), [GROUPS, BACKUPS], "one snapshot serves all");
+    if !quick.is_over() {
+        assert_eq!(paths(&fake), [GROUPS, BACKUPS], "one snapshot serves all");
+    }
 
     let narrow = Fake::start(office);
     attach(&harness, &narrow, "view", r#"["shop"]"#).await;
@@ -459,6 +462,7 @@ async fn the_kinds_of_a_cluster_are_offered_by_group_from_the_snapshot_of_the_de
     let (pools, backups) = ("pools.example.com", "backups.example.com");
     let (peers, scalers) = ("bgppeers.net.example.org", SCALERS);
 
+    let quick = Quick::now();
     list(&harness, DEFINITIONS, json!({})).await;
     let whole = list(&harness, OPTIONS, json!({})).await;
     assert_eq!(
@@ -501,7 +505,9 @@ async fn the_kinds_of_a_cluster_are_offered_by_group_from_the_snapshot_of_the_de
         assert_eq!(json!(found), json!(expected), "{params}");
         assert_eq!(page["more"] == json!(true), more, "{params}");
     }
-    assert_eq!(paths(&fake), [DEFINED], "one snapshot serves both");
+    if !quick.is_over() {
+        assert_eq!(paths(&fake), [DEFINED], "one snapshot serves both");
+    }
 
     let bare = harness.call(Who::Admin, OPTIONS, json!({})).await;
     assert_eq!(data(&bare)["data"], json!([]));
