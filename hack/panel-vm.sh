@@ -107,7 +107,8 @@ index.php into $DOC_ROOT as $USER_NAME and fetches it through nginx. It
 suspends the account and finds $USER_NAME locked and expired and the site
 answering 403, resumes it and finds both open again, then deletes the
 account and finds the server block, the pool, $USER_NAME and its home gone,
-with every change in the journal of $AGENT_UNIT.
+with every change in the journal of $AGENT_UNIT. While the site has its PHP, a
+.phtml file beside index.php answers 404.
 
 "ssl <domain> [--production]" needs a domain whose address is this machine,
 with port 80 reachable from the internet. It points the setting
@@ -149,9 +150,10 @@ from the maps and the passwd-file and its maildir removed.
 "ftp" proves the FTP accounts on the running installation. It finds that
 vsftpd refuses a configuration with an unknown option, the way vsftpd.check
 of $POLICY reads $FTP_CONF. It creates an account with the hosting user
-$NAME and the site $DOMAIN, refuses an FTP account whose directory leaves
-the site, and creates $FTP_LOGIN chrooted to $FTP_CHROOT. It finds the user
-file and the file of $FTP_LOGIN owned by root with mode 0600, logs in over
+$NAME and the site $DOMAIN without PHP, finds nginx serving a .txt file of it
+and answering 404 for a .php and a .PHTML file, refuses an FTP account whose
+directory leaves the site, and creates $FTP_LOGIN chrooted to $FTP_CHROOT.
+It finds the user file and the file of $FTP_LOGIN owned by root with mode 0600, logs in over
 FTP, finds / of the session to be $FTP_CHROOT with nothing of the host above
 it, uploads a file that lands there owned by $USER_NAME and finds another
 password refused. It suspends the account and finds the login refused,
@@ -399,6 +401,10 @@ site_state_is() {
   [ "$(call hosting.site.get "id=$1" 2>/dev/null | field data.state 2>/dev/null)" = "$2" ]
 }
 
+answers() {
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" "http://127.0.0.1$2")" = "$1" ]
+}
+
 fetched() {
   [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $2" http://127.0.0.1/)" = "$1" ]
 }
@@ -458,6 +464,8 @@ run_proof() {
   chmod o+x "$HOME_DIR"
   runuser -u "$USER_NAME" -- /bin/sh -c "mkdir -p '$DOC_ROOT' && chmod 0755 '$DOC_ROOT' && printf '%s' '<?php echo \"keel-\" . \"panel\";' > '$DOC_ROOT/index.php' && chmod 0644 '$DOC_ROOT/index.php'"
   check "nginx serves the index.php of $DOMAIN through the pool" eventually serves_index "$DOMAIN"
+  runuser -u "$USER_NAME" -- /bin/sh -c "printf '%s' source > '$DOC_ROOT/source.phtml' && chmod 0644 '$DOC_ROOT/source.phtml'"
+  check "the site $DOMAIN answers 404 for a .phtml file its pool does not take" answers 404 /source.phtml
   check "nginx serves it under the alias $ALIAS" serves_index "$ALIAS"
 
   say "--- suspend and resume"
@@ -852,6 +860,10 @@ ftp_proof() {
   site=$(call hosting.site.create "user=$id" "domain=$DOMAIN" | field data.id) || fail "keel ctl hosting.site.create failed"
   check "the site $DOMAIN turns active" eventually site_state_is "$site" active
   runuser -u "$USER_NAME" -- /bin/sh -c "mkdir -p '$FTP_CHROOT' && printf '%s' keel-panel-ftp > '$FTP_CHROOT/inside.txt' && printf '%s' outside > '$DOC_ROOT/index.php'"
+  runuser -u "$USER_NAME" -- /bin/sh -c "cd '$DOC_ROOT' && cp index.php source.PHTML && cp index.php source.txt && chmod 0644 index.php source.PHTML source.txt"
+  check "the site $DOMAIN without PHP serves a .txt file" answers 200 /source.txt
+  check "the site $DOMAIN without PHP answers 404 for a .php file" answers 404 /index.php
+  check "the site $DOMAIN without PHP answers 404 for a .PHTML file" answers 404 /source.PHTML
   check "an FTP account whose directory leaves the site is refused" \
     test -z "$(call hosting.ftp.create "site=$site" "name=$FTP_NAME" "password=$FTP_PASSWORD" 'directory=../..' 2>/dev/null)"
   ftp=$(call hosting.ftp.create "site=$site" "name=$FTP_NAME" "password=$FTP_PASSWORD" directory=uploads | field data.id) || fail "keel ctl hosting.ftp.create failed"
