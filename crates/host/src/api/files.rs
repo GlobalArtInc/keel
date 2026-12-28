@@ -2,7 +2,6 @@ use keel_sdk::prelude::*;
 use keel_sdk::serde_json::{self, Map};
 
 use super::Host;
-use crate::frame::{ERROR_ARGS, failure};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(crate = "keel_sdk::serde")]
@@ -93,8 +92,8 @@ struct Listing {
     entries: Vec<Entry>,
 }
 
-fn with(mut args: Value, attributes: &Attributes) -> Result<Value> {
-    let extra = serde_json::to_value(attributes).map_err(|error| failure(ERROR_ARGS, error))?;
+fn with(host: &Host<'_>, mut args: Value, attributes: &Attributes) -> Result<Value> {
+    let extra = host.given(attributes)?;
     if let (Value::Object(args), Value::Object(extra)) = (&mut args, extra) {
         args.extend(extra);
     }
@@ -111,7 +110,11 @@ impl<'a> Files<'a> {
     }
 
     pub async fn write(&self, dest: &Dest, content: &str, attributes: &Attributes) -> Result<bool> {
-        let args = with(json!({ "dest": dest, "content": content }), attributes)?;
+        let args = with(
+            self.host,
+            json!({ "dest": dest, "content": content }),
+            attributes,
+        )?;
         let answer: Changed = self.host.call("host.fs.write", args).await?;
         Ok(answer.changed)
     }
@@ -134,7 +137,7 @@ impl<'a> Files<'a> {
     }
 
     pub async fn mkdir(&self, dest: &Dest, attributes: &Attributes) -> Result<bool> {
-        let args = with(json!({ "dest": dest }), attributes)?;
+        let args = with(self.host, json!({ "dest": dest }), attributes)?;
         let answer: Made = self.host.call("host.fs.mkdir", args).await?;
         Ok(answer.created)
     }
@@ -174,11 +177,10 @@ impl<'a> Template<'a> {
     pub fn vars(mut self, vars: &impl Serialize) -> Self {
         self.vars = match serde_json::to_value(vars) {
             Ok(Value::Object(map)) => Ok(map),
-            Ok(_) => Err(failure(
-                ERROR_ARGS,
-                format!("the variables of {} are not an object", self.id),
-            )),
-            Err(error) => Err(failure(ERROR_ARGS, error)),
+            Ok(_) => Err(self
+                .host
+                .misused(format!("the variables of {} are not an object", self.id))),
+            Err(error) => Err(self.host.misused(error)),
         };
         self
     }
@@ -216,10 +218,10 @@ impl<'a> Template<'a> {
     pub async fn apply(self) -> Result<bool> {
         let vars = self.vars?;
         let dest = self.dest.ok_or_else(|| {
-            failure(
-                ERROR_ARGS,
-                format!("the template {} is applied without a dest", self.id),
-            )
+            self.host.misused(format!(
+                "the template {} is applied without a dest",
+                self.id
+            ))
         })?;
         let mut args = json!({ "template": self.id, "vars": vars, "dest": dest });
         if let Some(check) = self.validate {
@@ -228,7 +230,7 @@ impl<'a> Template<'a> {
         if let Some(service) = self.reload {
             args["reload"] = json!(service);
         }
-        let args = with(args, &self.attributes)?;
+        let args = with(self.host, args, &self.attributes)?;
         let answer: Changed = self.host.call("host.template.apply", args).await?;
         Ok(answer.changed)
     }

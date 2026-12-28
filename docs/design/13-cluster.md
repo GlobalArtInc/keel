@@ -681,7 +681,149 @@ not a timeout. A hold is asked without a lock, and its answer is about the momen
 
 ## A call on a node
 
-Written with its step.
+A module sends an operation to a node with the same client as to the server of the panel:
+
+```rust
+host.node(machine.node_id)
+    .on(Origin::new("vm", call.principal(), call.request_id()))
+    .op::<StartArgs, Started>("vm.machine.start", &args)
+    .await
+```
+
+`node(id)` puts the node into `Origin`; `Origin::at(id)` does the same by hand, and `Origin::node()`
+reads it. What a function may do with a node is in [06-host.md](06-host.md), "Choosing the node".
+
+The way of an operation and the audit are two lines of a function, `host.node(id)` and
+`call.on_node(id)`. The executor cannot write the second one itself: `Origin` carries the names of the
+caller and no handle of its call, and the audit event is closed before the hooks of `after_commit`,
+where most operations of a change are sent. So a function names its nodes before it returns.
+
+One executor carries every operation and picks its way by the node:
+
+| `Origin` | The way |
+|----------|---------|
+| no node | the socket of the agent on this server, as before there were nodes; the link is not asked |
+| a node, and `NodeLinks` answers `Local` | the same socket and the same frame, without a number: this is the server the panel runs on |
+| a node, and `NodeLinks` answers `Remote` | a tunnel, and the same frame with `node` in it |
+| a node, and no module provides `NodeLinks` | none: `host.error.unreachable` |
+
+`NodeLinks` lives in the hidden `keel_sdk::system`. The module that holds the connections of the nodes
+provides it, and the module `host` looks for it when it is attached. `open(node, op, args, call)`
+answers before anything is sent, so it is the place for every reason not to send: the node is not
+connected, its limit of tunnels is reached, its agent has no such operation, or it is in doubt.
+`call` says whether the operation answers with a line or with a stream, `other` in `Remote` is the
+version of the agent when it is not the version of the panel. A route is good for one operation.
+
+A request to a node is one line of at most 1 MiB, the most an agent reads. A longer one is refused with
+`host.error.args` before `NodeLinks` is asked, whether the node is this server or another.
+
+### What an error means for a repeat
+
+The executor never sends an operation twice. When the call named a node, each of its errors has the
+parameter `node`, the number that was asked for, and tells in `outcome` what a caller may do:
+
+| `outcome` | When | A caller may |
+|-----------|------|--------------|
+| `none` | nothing of the request was sent: it is longer than a request may be, `NodeLinks` gave no tunnel, the tunnel or the socket took no byte, or the limit passed before that; the agent answered `host.error.busy`; the node is `host.error.outdated` or `host.error.frozen` | send it again, now or later |
+| `unknown` | at least a byte was sent and no answer that can be read came: `host.error.unreachable`, `host.error.timeout`, `host.error.frame`; the agent itself answered `host.error.timeout`, so the operation goes on without its caller | repeat a read; repeat a change only under the same number of the operation, which the node remembers |
+| absent | the agent answered, with the key of its refusal or of what went wrong | go by the key; this answer is final |
+
+An answer without its line break is a connection that ended, however whole it looks, and never an
+empty answer. A request that was cut is unknown too: the agent may have got all of it but the line
+break. A node that is the server of the panel tells the same `outcome`, so a caller has one rule for
+both. A call that named no node has neither parameter: its errors are what they were before there were
+nodes. Only the executor writes `outcome` and `node`; what a node says about them is not read, and a
+node that answers with a key only the panel uses, such as `host.error.frozen`, gets `unknown`.
+
+`node` and `detail` are for an administrator. A client knows nothing of nodes, so a function open to
+clients puts an error of its own in the place of one of the executor.
+
+`timeout_seconds` of the section `host`, 60 by default, is one limit for all of it: the way to the
+node, the request, the turn of a long answer and the answer. The operations that are waited for longer
+on the server of the panel, the copies of databases and what is asked for with `Host::long_op`
+([06-host.md](06-host.md#keel-host--the-client-side)), are waited for as long on a node; only the way
+to it still has the common limit. Neither limit measures the life of a stream.
+
+A call that is dropped, because its task was cancelled, its caller gave up or the panel drains, drops
+its tunnel. The node closes the socket of its agent, and the agent takes that for a caller that has
+left: an operation that still waits for its lock is never begun, and one that has begun is not
+interrupted and goes on to its end ([A caller that has left](#a-caller-that-has-left)). Before the
+answer the executor never closes its sending half alone, because the agent would take that for the
+same.
+
+### Another version
+
+During an update the panel and the agent of a node are of different versions. When `other` names one
+and the agent answers `host.error.unknown_op`, `host.error.args` or `host.error.frame`, the call fails
+with `host.error.outdated`, code `unavailable`, with `op` and `version` beside `node`. The agent gives
+all three before the handler runs, so nothing was done, and the operation can wait for the update of
+the node instead of failing for good. For the same reason a handler that answers `host.error.args`
+itself does so before it changes anything. Between equal versions the three stay what they are, a
+mistake in the call.
+
+`host.error.frozen`, code `unavailable`, is the answer for a node in doubt ([Doubt](#doubt)): only an
+operation contributed as an `AgentOp` whose `access` is a read, and which is not a stream, is sent to
+it.
+
+### What is taken from a node
+
+A node may be taken over, so its answer is read with limits, and past any of them the call fails with
+`host.error.frame`:
+
+| What | Limit |
+|------|-------|
+| the answer of an operation | 4 MiB, one line |
+| the answer that opens a stream | 64 KiB, one line |
+| the key of an error | 1 to 128 of `a-z`, `0-9`, `_` and `.` |
+| the `detail` of an error | 4 KiB |
+
+Reading stops at the limit. An answer longer than 64 KiB waits for its turn after its first 64 KiB:
+of one node one such answer at a time is read and parsed, because a parsed answer takes many times its
+length in memory. Other nodes and short answers do not wait for it.
+
+A stream begins right behind the line break of the answer, and the bytes that came together with the
+line belong to it. The end of a stream does not tell a finished transfer from a broken one: whoever
+sends data of a known length compares the length itself.
+
+### Nodes in a test
+
+`keel_testkit::FakeNodes` provides `NodeLinks` without a network, over real agents:
+
+```rust
+let nodes = FakeNodes::new();
+let [first, second, third] = [FIRST_POLICY, SECOND_POLICY, THIRD_POLICY].map(|policy| {
+    let node = Id::generate();
+    nodes.agent(node, policy);
+    node
+});
+let harness = Harness::new()
+    .module(&keel_host::MODULE)
+    .module(&PROBE)
+    .agent(PANEL_POLICY)
+    .nodes(&nodes)
+    .boot()
+    .await;
+let socket = nodes.unplug(second).expect("the node was there");
+nodes.cut_after(third, 100);
+nodes.plug(second, socket);
+```
+
+The harness starts one real agent for every `agent(node, policy)` named before the boot, with the
+operations of the composition and a policy and directories of its own, as the agent of that node; the
+agent of `Harness::agent` stays the one of the server of the panel. `FakeNodes` is a handle: its clones
+are the same nodes, and it goes on steering them while the harness runs.
+
+| Method | What it does |
+|--------|--------------|
+| `agent(node, policy)` | the harness starts an agent with this policy on the node |
+| `plug(node, socket)` | the node is reached at this socket: any agent, one a test has written too |
+| `unplug(node)` | pulls the node out together with its open tunnels and answers its socket, for `plug` later |
+| `local(node)` | the node is the server of the panel |
+| `cut_after(node, bytes)` | every later tunnel ends after so many bytes, both directions counted together; `None` ends that |
+| `version(node, version)` | the agent of the node is of another version than the panel; `None` is the same version |
+| `doubt(node, true)` | the node is in doubt until `doubt(node, false)` |
+
+`crates/host/tests/nodes.rs` is an example with three nodes.
 
 ## The registry
 

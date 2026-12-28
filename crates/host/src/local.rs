@@ -1,6 +1,5 @@
 use std::io::{self, IoSliceMut};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -10,11 +9,11 @@ use keel_sdk::system::{PluginLauncher, PluginProcess};
 use nix::sys::socket::{ControlMessageOwned, MsgFlags, recvmsg};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Interest};
 use tokio::net::UnixStream;
-use tokio::time::error::Elapsed;
 
 use crate::api::{HostExecutor, Origin};
 use crate::config::Target;
-use crate::frame::{self, ERROR_FRAME, ERROR_TIMEOUT, ERROR_UNREACHABLE, failure};
+use crate::frame::{self, ERROR_UNREACHABLE, failure, undone, unknown, unread};
+use crate::term::{Term, begun};
 
 const ANSWER_LIMIT: u64 = 16 * 1024 * 1024;
 const HANDED_LIMIT: usize = 64 * 1024;
@@ -27,7 +26,7 @@ const OP_POSTGRES_DUMP: &str = "host.postgres.dump";
 const OP_POSTGRES_IMPORT: &str = "host.postgres.import";
 const OP_MARIADB: &str = "mariadb.exec";
 const DATABASE_COPIES: [&str; 2] = ["dump", "import"];
-const LONG_WAIT: Duration = Duration::from_secs(25 * 60 * 60);
+pub(crate) const LONG_WAIT: Duration = Duration::from_secs(25 * 60 * 60);
 
 #[derive(Default)]
 pub(crate) struct Local {
@@ -40,75 +39,94 @@ impl Local {
         self.target.set(target).is_ok()
     }
 
-    fn target(&self) -> Result<&Target> {
+    pub(crate) fn target(&self, origin: &Origin) -> Result<&Target> {
         self.target.get().ok_or_else(|| {
-            failure(
-                ERROR_UNREACHABLE,
-                "the host module has not been attached, so no agent socket is known",
-            )
+            let detail = "the host module has not been attached, so no agent socket is known";
+            undone(failure(ERROR_UNREACHABLE, detail), origin)
         })
     }
 
-    fn next_id(&self) -> u64 {
+    pub(crate) fn next_id(&self) -> u64 {
         self.next.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    async fn ask(
+    pub(crate) async fn ask(
         &self,
         target: &Target,
-        wait: Duration,
+        term: Term,
         origin: &Origin,
         op: &str,
         args: Value,
     ) -> Result<Value> {
         let id = self.next_id();
-        let line = frame::request(id, origin, op, args)?;
-        let answer = settled(
-            target,
-            op,
-            wait,
-            tokio::time::timeout(wait, exchange(&target.socket, &line)).await,
-        )?;
-        frame::answer(id, &answer)
+        let line = frame::request(id, origin, None, op, &args)?;
+        let (stream, taken) = reached(target, term, origin, op, &line).await?;
+        let answer = term
+            .reached(
+                op,
+                target.socket.display(),
+                exchange(stream, &line[taken..]),
+            )
+            .await
+            .map_err(|error| unknown(error, origin))?;
+        frame::answer(id, origin, &answer)
+    }
+
+    pub(crate) async fn hand(
+        &self,
+        target: &Target,
+        term: Term,
+        origin: &Origin,
+        op: &str,
+        args: Value,
+    ) -> Result<(Value, ByteStream)> {
+        let (data, handed) = self.handed(target, term, origin, op, args).await?;
+        let handed = handed
+            .ok_or_else(|| unread(format!("the agent answered {op} without a stream"), origin))?;
+        let stream = adopted(handed).map_err(|error| {
+            let detail = format!("the stream the agent opened for {op} cannot be used: {error}");
+            unknown(failure(ERROR_UNREACHABLE, detail), origin)
+        })?;
+        Ok((data, stream))
+    }
+
+    async fn handed(
+        &self,
+        target: &Target,
+        term: Term,
+        origin: &Origin,
+        op: &str,
+        args: Value,
+    ) -> Result<(Value, Option<OwnedFd>)> {
+        let id = self.next_id();
+        let line = frame::request(id, origin, None, op, &args)?;
+        let (stream, taken) = reached(target, term, origin, op, &line).await?;
+        let (answer, handed) = term
+            .reached(op, target.socket.display(), handing(stream, &line[taken..]))
+            .await
+            .map_err(|error| unknown(error, origin))?;
+        Ok((frame::answer(id, origin, &answer)?, handed))
     }
 }
 
 #[async_trait]
 impl HostExecutor for Local {
     async fn execute(&self, origin: &Origin, op: &str, args: Value) -> Result<Value> {
-        let target = self.target()?;
-        let wait = wait_of(target, op, &args);
-        self.ask(target, wait, origin, op, args).await
+        let target = self.target(origin)?;
+        let term = Term::of(wait_of(target, op, &args));
+        self.ask(target, term, origin, op, args).await
     }
 
     async fn execute_long(&self, origin: &Origin, op: &str, args: Value) -> Result<Value> {
-        self.ask(self.target()?, LONG_WAIT, origin, op, args).await
+        let target = self.target(origin)?;
+        self.ask(target, Term::of(LONG_WAIT), origin, op, args)
+            .await
     }
 
     async fn open(&self, origin: &Origin, op: &str, args: Value) -> Result<(Value, ByteStream)> {
-        let target = self.target()?;
-        let id = self.next_id();
-        let line = frame::request(id, origin, op, args)?;
-        let (answer, handed) = settled(
-            target,
-            op,
-            target.timeout,
-            tokio::time::timeout(target.timeout, handing(&target.socket, &line)).await,
-        )?;
-        let data = frame::answer(id, &answer)?;
-        let handed = handed.ok_or_else(|| {
-            failure(
-                ERROR_FRAME,
-                format!("the agent answered {op} without a stream"),
-            )
-        })?;
-        let stream = adopted(handed).map_err(|error| {
-            failure(
-                ERROR_UNREACHABLE,
-                format!("the stream the agent opened for {op} cannot be used: {error}"),
-            )
-        })?;
-        Ok((data, stream))
+        let target = self.target(origin)?;
+        self.hand(target, Term::of(target.timeout), origin, op, args)
+            .await
     }
 }
 
@@ -125,30 +143,22 @@ impl PluginLauncher for Local {
     }
 
     async fn spawn(&self, plugin: &str, cmd: &[String], request_id: &str) -> Result<PluginProcess> {
-        let target = self.target()?;
-        let id = self.next_id();
-        let line = frame::request(
-            id,
-            &Origin::installation(PLUGINS, request_id),
-            OP_PLUGIN_SPAWN,
-            json!({ "plugin": plugin, "cmd": cmd }),
-        )?;
-        let (answer, handed) = settled(
-            target,
-            OP_PLUGIN_SPAWN,
-            target.timeout,
-            tokio::time::timeout(target.timeout, handing(&target.socket, &line)).await,
-        )?;
-        let data = frame::answer(id, &answer)?;
+        let origin = Origin::installation(PLUGINS, request_id);
+        let target = self.target(&origin)?;
+        let args = json!({ "plugin": plugin, "cmd": cmd });
+        let term = Term::of(target.timeout);
+        let (data, handed) = self
+            .handed(target, term, &origin, OP_PLUGIN_SPAWN, args)
+            .await?;
         let pid = data
             .get("pid")
             .and_then(Value::as_u64)
             .and_then(|pid| u32::try_from(pid).ok())
-            .ok_or_else(|| failure(ERROR_FRAME, "the agent answered a spawn without a pid"))?;
+            .ok_or_else(|| unread("the agent answered a spawn without a pid", &origin))?;
         let handed = handed.ok_or_else(|| {
-            failure(
-                ERROR_FRAME,
+            unread(
                 "the agent answered a spawn without the socket of the process",
+                &origin,
             )
         })?;
         Ok(PluginProcess {
@@ -172,7 +182,7 @@ impl PluginLauncher for Local {
     }
 }
 
-fn wait_of(target: &Target, op: &str, args: &Value) -> Duration {
+pub(crate) fn wait_of(target: &Target, op: &str, args: &Value) -> Duration {
     let copies = match op {
         OP_POSTGRES_DUMP | OP_POSTGRES_IMPORT => true,
         OP_MARIADB => args
@@ -184,27 +194,20 @@ fn wait_of(target: &Target, op: &str, args: &Value) -> Duration {
     if copies { LONG_WAIT } else { target.timeout }
 }
 
-fn settled<T>(
+async fn reached(
     target: &Target,
+    term: Term,
+    origin: &Origin,
     op: &str,
-    wait: Duration,
-    outcome: std::result::Result<io::Result<T>, Elapsed>,
-) -> Result<T> {
-    match outcome {
-        Ok(Ok(answer)) => Ok(answer),
-        Ok(Err(error)) => Err(failure(
-            ERROR_UNREACHABLE,
-            format!("{}: {error}", target.socket.display()),
-        )),
-        Err(_) => Err(failure(
-            ERROR_TIMEOUT,
-            format!(
-                "{op} got no answer from {} within {}s",
-                target.socket.display(),
-                wait.as_secs()
-            ),
-        )),
-    }
+    line: &[u8],
+) -> Result<(UnixStream, usize)> {
+    term.reached(op, target.socket.display(), async {
+        let mut stream = UnixStream::connect(&target.socket).await?;
+        let taken = begun(&mut stream, line).await.map_err(refused)?;
+        Ok((stream, taken))
+    })
+    .await
+    .map_err(|error| undone(error, origin))
 }
 
 fn adopted(handed: OwnedFd) -> io::Result<ByteStream> {
@@ -213,13 +216,11 @@ fn adopted(handed: OwnedFd) -> io::Result<ByteStream> {
     UnixStream::from_std(stream).map(ByteStream::new)
 }
 
-async fn exchange(socket: &Path, line: &[u8]) -> io::Result<Vec<u8>> {
-    let stream = UnixStream::connect(socket).await?;
-    let (read, mut write) = stream.into_split();
-    write.write_all(line).await.map_err(refused)?;
-    write.flush().await.map_err(refused)?;
+async fn exchange(mut stream: UnixStream, rest: &[u8]) -> io::Result<Vec<u8>> {
+    stream.write_all(rest).await.map_err(refused)?;
+    stream.flush().await.map_err(refused)?;
     let mut answer = Vec::new();
-    BufReader::new(read)
+    BufReader::new(stream)
         .take(ANSWER_LIMIT)
         .read_until(b'\n', &mut answer)
         .await
@@ -234,9 +235,8 @@ async fn exchange(socket: &Path, line: &[u8]) -> io::Result<Vec<u8>> {
     }
 }
 
-async fn handing(socket: &Path, line: &[u8]) -> io::Result<(Vec<u8>, Option<OwnedFd>)> {
-    let mut stream = UnixStream::connect(socket).await?;
-    stream.write_all(line).await.map_err(refused)?;
+async fn handing(mut stream: UnixStream, rest: &[u8]) -> io::Result<(Vec<u8>, Option<OwnedFd>)> {
+    stream.write_all(rest).await.map_err(refused)?;
     stream.flush().await.map_err(refused)?;
     let mut answer = Vec::new();
     let mut handed = None;
@@ -346,6 +346,7 @@ fn closed() -> io::Error {
 mod tests {
     use std::io::{BufRead, IoSlice, Write};
     use std::os::unix::net::{UnixListener as StdListener, UnixStream as StdStream};
+    use std::path::Path;
     use std::thread::JoinHandle;
 
     use keel_sdk::serde_json;

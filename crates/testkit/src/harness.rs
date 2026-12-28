@@ -28,6 +28,7 @@ use crate::clock::FixedClock;
 use crate::database::{DatabaseError, DatabaseHandle, TestDatabase};
 use crate::fixtures::{Fixtures, SeedError, Who, recover, seed};
 use crate::http::{HttpError, TestHttp, with_test_principal};
+use crate::nodes::{BOOTING, FakeNodes, MODULE as NODES};
 use crate::snapshots;
 
 pub const BOOTS_AT_ONCE: usize = 4;
@@ -44,6 +45,7 @@ pub struct Builder {
     database: Option<AttachedDatabase>,
     key: Option<Key>,
     agent: Option<String>,
+    nodes: Option<FakeNodes>,
     instance: Option<Id>,
     enabled: Option<Vec<String>>,
     trusted_proxies: Vec<String>,
@@ -123,6 +125,7 @@ pub struct Harness {
     database: AttachedDatabase,
     data_dir: DataDir,
     agent: Option<InProcessAgent>,
+    node_agents: Vec<InProcessAgent>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -208,6 +211,11 @@ impl Builder {
         self
     }
 
+    pub fn nodes(mut self, nodes: &FakeNodes) -> Self {
+        self.nodes = Some(nodes.clone());
+        self
+    }
+
     pub fn instance(mut self, id: Id) -> Self {
         self.instance = Some(id);
         self
@@ -259,6 +267,10 @@ impl Builder {
                 _ => sections.push((agent::SECTION.to_owned(), json!({ "socket": socket }))),
             }
         }
+        let nodes = match self.nodes {
+            Some(nodes) => Some((nodes.prepared()?, nodes)),
+            None => None,
+        };
         let instance = self.instance.unwrap_or_else(Id::generate);
         let instance_key = InstanceKey::generate()?;
         let mut composition = Composition::new()
@@ -281,7 +293,13 @@ impl Builder {
         for (key, value) in sections {
             composition = composition.section(&key, value);
         }
-        let kernel = Kernel::boot(composition, &storage).await?;
+        let kernel = match &nodes {
+            Some((_, nodes)) => {
+                let boot = Kernel::boot(composition.module(&NODES), &storage);
+                BOOTING.scope(nodes.clone(), boot).await?
+            }
+            None => Kernel::boot(composition, &storage).await?,
+        };
         let agent = match prepared {
             Some(prepared) => match prepared.start(kernel.registry().contributions()).await {
                 Ok(agent) => Some(agent),
@@ -291,6 +309,21 @@ impl Builder {
                 }
             },
             None => None,
+        };
+        let node_agents = match nodes {
+            Some((prepared, nodes)) => {
+                match nodes
+                    .start(prepared, kernel.registry().contributions())
+                    .await
+                {
+                    Ok(agents) => agents,
+                    Err(error) => {
+                        stop_quietly(kernel).await;
+                        return Err(error);
+                    }
+                }
+            }
+            None => Vec::new(),
         };
         let readiness = Readiness::new();
         readiness.migrated();
@@ -329,6 +362,7 @@ impl Builder {
             database,
             data_dir,
             agent,
+            node_agents,
         })
     }
 }
@@ -537,6 +571,7 @@ impl Harness {
             database,
             data_dir,
             agent,
+            node_agents,
             ..
         } = self;
         readiness.draining();
@@ -551,7 +586,7 @@ impl Harness {
         if let Err(error) = storage.close().await {
             first.get_or_insert(error.into());
         }
-        if let Some(agent) = agent {
+        for agent in agent.into_iter().chain(node_agents) {
             agent.stop().await;
         }
         drop(data_dir);

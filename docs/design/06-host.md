@@ -66,10 +66,10 @@ on that socket yield a principal of level `owner`, whose call context records th
 
 So the arrows are: plugin → `serve`; plugin (stderr) → `privileged`; `ctl` and `install.sh` → `serve`; `serve` → `privileged`.
 Beside them only root at the console of the host, with `keel agent`, connects to the privileged
-process, and the privileged process never initiates a connection on a single host. In a cluster the
-direction of the transport is reversed — the node's agent initiates an mTLS connection to the
-kernel — but the protocol is the same, and a module does not know whether its server is local or
-remote (see "Cluster" below).
+process, and the privileged process never initiates a connection. In a cluster it does not either: on
+a node the service of the link, which is not root, calls the panel and carries its operations to the
+same socket ([13-cluster.md](13-cluster.md)). The protocol is the same, and a module does not know
+whether its server is local or remote (see "Cluster" below).
 
 The `update` policy is driven differently from the `host` policy: the kernel does not call it over
 `agent.sock`. It waits for tasks to drain, writes `update.request` under
@@ -127,14 +127,16 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   public SDK knows nothing about hosts, and the cargo invariant "kernel does not depend on host"
   holds without exceptions. A module obtains the executor with `call.require::<dyn HostExecutor>()`;
   the registry freeze at start-up fails if a module requires the `host` service and no module
-  provides it ([05-modules.md](05-modules.md)). The one host seam outside `keel_host::api` is
-  `PluginLauncher` with `PluginProcess` (create a plugin's account, spawn its process as that
-  account and hand its stdio back, stop it): the system module `plugin` may depend only on
-  `keel-sdk`, so the seam lives in the hidden `keel_sdk::system`, and `keel-host` provides it next
-  to `HostExecutor`.
-- two implementations of the trait: `Local`, which speaks over the unix socket `agent.sock`, and
-  later `Remote`, which speaks the same protocol over mTLS gRPC to a node. The module code is
-  identical for both.
+  provides it ([05-modules.md](05-modules.md)). Two host seams are outside `keel_host::api`, in the
+  hidden `keel_sdk::system`, because the system modules may depend only on `keel-sdk`.
+  `PluginLauncher` with `PluginProcess` is for the module `plugin` (create a plugin's account, spawn
+  its process as that account and hand its stdio back, stop it), and `keel-host` provides it next to
+  `HostExecutor`. `NodeLinks` goes the other way: whoever holds the connections of the nodes provides
+  it, and `keel-host` takes it when it is there.
+- the executor behind the trait. It sends an operation without a node, and one for the node the kernel
+  runs on, over the unix socket `agent.sock`, and an operation for any other node through a tunnel
+  that `NodeLinks` opens ([13-cluster.md](13-cluster.md#a-call-on-a-node)). The frames, the typed
+  client and the code of the module are the same for both.
 - the typed client API: `users()` (with `check(name)` and `remove(name, remove_home)`, which answers `home_removed`), `fs()`, `services()`, `pkg()`, `cron()`,
   `quota()`, `template()`, `exec()` (allowlisted), `policy()`, `op::<A, R>(name)` for
   product-defined operations and `stream::<A, R>(name)` for those made with `AgentOp::stream`;
@@ -164,6 +166,9 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   `host.error.busy` itself, when a process it runs outlasts its limit of the `timeouts` section and at
   the answer limit of the operation ("Locks and the answer limit" below), so outside these long
   operations a limit above the client timeout is never reached by a caller that waits for the answer.
+  The error of an operation that names a node also has the parameters `node` and `outcome`, and
+  `outcome` tells whether the operation may be sent again
+  ([13-cluster.md](13-cluster.md#what-an-error-means-for-a-repeat)).
   `Host::stream` answers the result of the operation and a `ByteStream` of `keel-sdk`, which reads
   and writes like any stream of tokio and says nothing about where the node is. The client timeout
   covers the opening alone: an open stream lives until either side ends it, and a call given up
@@ -2126,7 +2131,7 @@ where `named` keeps its process and its serial and answers every query during th
 ## The agent protocol
 
 One request and one response per operation; the same frames go over the unix socket on a single
-host and over mTLS gRPC to a remote node.
+host and through a tunnel of the link to a remote node ([13-cluster.md](13-cluster.md#tunnels)).
 
 ```
 → {"id":1,"op":"host.template.apply","actor":{"login":"alice","level":"user"},"request_id":"req-1a2b","product":"dns",
@@ -2167,19 +2172,9 @@ the software (see "The software catalogue"), which the caller polls.
 
 ## Cluster
 
-The cluster milestone (M8) does not change the model. `Remote`, the second implementation of
-`HostExecutor`, speaks the same protocol over mTLS gRPC (tonic, protox — no `protoc` at build
-time) with a PKI issued by the kernel (rcgen). A node is enrolled with `agent enroll` and a
-one-time token; the node's agent initiates the connection, so nodes need no open ports. A used
-enrolment token is refused on reuse.
-
-`Remote` opens a stream over a bidirectional stream of gRPC, which brings its own back pressure: the
-agent of the node takes the `UnixStream` the operation opened and relays its bytes itself. The module
-and the kernel see the same `ByteStream` as on the local host, so nothing above the executor changes.
-
-`keel-system::cluster` adds the node registry, node drain and status, automatic update of node
-agents when the kernel is updated, and the problem "node unreachable". The acceptance test: `dns`
-manages a secondary server on a remote node with the same module code ([../plan.md](../plan.md)).
+One installation can manage several servers, each with its own agent. How a node joins, how its
+connection is kept and what an operation sent to it can answer is in
+[13-cluster.md](13-cluster.md). What this document says about the agent holds on a node too.
 
 ### Choosing the node
 
@@ -2208,9 +2203,9 @@ The rules:
 - The id is one the function read from its own rows. A node named by a caller, as when an
   administrator picks where to create something, is first looked up in the registry within the
   caller's rights; a parameter never reaches `host.node` directly.
-- The frame carries the node id. An agent knows its own id from its certificate and refuses a frame
-  addressed to another with `host.error.policy`, so a mistake in routing cannot act on the wrong
-  machine.
+- The frame that leaves the panel carries the node id. An agent knows its own from `node.yaml` and
+  refuses a frame addressed to another with `host.error.policy`, so a mistake in routing cannot act
+  on the wrong machine ([13-cluster.md](13-cluster.md#the-number-in-a-call)).
 - The node is in both trails. The agent writes it into every journal record. The audit event of the
   kernel is raised after the commit or the rollback and does not wait for `after_commit`, where the
   host operations run, so the function names the nodes it is about to address with
@@ -2218,8 +2213,9 @@ The rules:
 - A node that is unreachable fails the operation and not the function: `host.error.unreachable`,
   code `unavailable`, with the parameter `node`. A call that only changes rows succeeds, and what the
   node must do is left to a task, which can wait for the node and try again.
-- An operation that got no answer has an unknown outcome. A change that must not happen twice
-  carries an id chosen by the caller, under which the node remembers what it did.
+- An operation that got no answer has an unknown outcome, and its error says so. A change that must
+  not happen twice carries an id chosen by the caller, under which the node remembers what it did; the
+  id is written down before the operation is sent.
 - Work longer than the answer limit of an operation runs on the node as a job ("Jobs" above), which
   outlives the agent, the connection and the kernel; the task on the kernel side polls it.
 - A page never asks a node. What screens show of the nodes comes from rows a background loop keeps,

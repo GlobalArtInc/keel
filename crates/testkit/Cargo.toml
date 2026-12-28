@@ -19,6 +19,7 @@ keel-kernel = { workspace = true }
 keel-release = { workspace = true }
 keel-sdk = { workspace = true }
 keel-types = { workspace = true }
+rustix = { workspace = true, features = ["net"] }
 sea-orm = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

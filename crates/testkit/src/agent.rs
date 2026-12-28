@@ -5,12 +5,15 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use keel_host_agent::{Access, Agent, Caller, Failure, Operation, OperationCall, Policy, Template};
+use keel_host_agent::{
+    Access, Agent, Caller, Failure, Node, Operation, OperationCall, Policy, Template,
+};
 use keel_sdk::registrar::Contributions;
 use keel_sdk::{
     AgentAccess, AgentCaller, AgentContact, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
     ConfigTemplate, JobState,
 };
+use keel_types::Id;
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
@@ -30,6 +33,7 @@ pub(crate) struct Prepared {
     dir: TempDir,
     policy: Policy,
     uid: u32,
+    node: Option<Id>,
 }
 
 pub(crate) struct InProcessAgent {
@@ -47,7 +51,17 @@ impl Prepared {
         let uid = fs::metadata(dir.path())
             .map_err(Error::AgentDirectory)?
             .uid();
-        Ok(Self { dir, policy, uid })
+        Ok(Self {
+            dir,
+            policy,
+            uid,
+            node: None,
+        })
+    }
+
+    pub(crate) fn on_node(mut self, node: Id) -> Self {
+        self.node = Some(node);
+        self
     }
 
     pub(crate) fn socket(&self) -> PathBuf {
@@ -68,11 +82,13 @@ impl Prepared {
         let root = self.dir.path();
         let opt = root.join(OPT_DIR);
         name_current(&opt).map_err(Error::AgentDirectory)?;
-        let bound = Agent::new(self.policy, self.uid, root.join(TEMPLATES_DIR))
-            .kept_in(opt, &root.join(STATE_DIR))
-            .extend(operations, templates)?
-            .bind(&socket)
-            .await?;
+        let agent = Agent::new(self.policy, self.uid, root.join(TEMPLATES_DIR))
+            .kept_in(opt, &root.join(STATE_DIR));
+        let agent = match self.node {
+            Some(node) => agent.on_node(enrolled(node)),
+            None => agent,
+        };
+        let bound = agent.extend(operations, templates)?.bind(&socket).await?;
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(bound.serve(async move {
             stopped.await.ok();
@@ -99,6 +115,17 @@ impl InProcessAgent {
             tracing::warn!(error = %error, "the in-process agent did not stop cleanly");
         }
         drop(dir);
+    }
+}
+
+fn enrolled(node: Id) -> Node {
+    Node {
+        version: 1,
+        panel: "panel.example.net:1501".to_owned(),
+        ca: "sha256:00".to_owned(),
+        instance: None,
+        node: Some(node),
+        release_key: None,
     }
 }
 
