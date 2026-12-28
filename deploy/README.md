@@ -15,6 +15,15 @@ root boundary in [../docs/design/06-host.md](../docs/design/06-host.md).
   and Ubuntu 24.04 and newer as well. With `panel` among the products the installer runs
   `apt-get update` once the run is confirmed and refuses a host whose package sources offer an
   older `dovecot-core`, before it installs anything.
+- KeelPanel needs a host without mail of its own. With `panel` among the products the installer
+  stops before the confirmation, with nothing installed or changed and with `--yes` as well, and
+  lists everything it found: a `virtual_mailbox_domains`, `virtual_mailbox_maps`,
+  `virtual_alias_maps`, `virtual_transport` or `virtual_maps` of postfix that is neither the
+  default nor the value the installer writes, and, where `dovecot-core` is installed without
+  `90-keel-panel.conf`, a file of `/etc/dovecot` that `ucfq` does not report as unmodified and an
+  account with a uid of 1000 or more that has mail in `/var/mail` or a `~/mail` directory. The
+  panel's configuration would replace those settings and hide that mail from IMAP. Install KeelPanel
+  on a clean server; `--product dns` installs on such a host too.
 - Root.
 - `x86_64`: the channel publishes `keel-<ver>-x86_64-linux-musl.tar.zst` alone. Another
   architecture takes a build of its own through `--binary`.

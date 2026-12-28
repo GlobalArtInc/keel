@@ -41,6 +41,16 @@ PANEL_BACKUPS=/var/lib/keel-panel-backups
 PANEL_TRANSFER=/var/lib/keel-panel-transfer
 PANEL_UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
 PANEL_UNIT_DROP_IN=$PANEL_UNIT_DROP_IN_DIR/keel-panel.conf
+PANEL_POSTFIX_MAIN=/etc/postfix/main.cf
+PANEL_POSTFIX_STOCK=(
+  'virtual_mailbox_domains = $virtual_mailbox_maps'
+  'virtual_mailbox_maps = '
+  'virtual_alias_maps = $virtual_maps'
+  'virtual_transport = virtual'
+  'virtual_maps = '
+)
+PANEL_DOVECOT_DIR=/etc/dovecot
+PANEL_MAIL_SPOOL=/var/mail
 PANEL_MAIL_MAPS=/etc/postfix/keel
 PANEL_MAIL_MAP_NAMES=(domains mailboxes aliases)
 PANEL_MAIL_PASSWD_DIR=/etc/dovecot/keel
@@ -409,6 +419,121 @@ check_host() {
   fi
   need tar runuser useradd groupadd getent sha256sum install hostname awk base64 sed
   say "host: $(os_name), $(uname -m), systemd $(systemctl --version | head -n 1 | awk '{print $2}')"
+  check_panel_mail
+}
+
+package_installed() {
+  local status code=0
+  status=$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null) || code=$?
+  case $code in
+    0) [ "$status" = "installed" ] ;;
+    1) return 1 ;;
+    *) fail "dpkg-query failed with exit $code, so whether $1 is installed is unknown; nothing is installed" ;;
+  esac
+}
+
+find_unread_postfix_conflicts() {
+  local name=$1 stock=$2 ours=$3 line value
+  local pattern="^${name}[[:space:]]*=[[:space:]]*(.*)\$"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ $pattern ]] || continue
+    value=${BASH_REMATCH[1]}
+    value=${value%"${value##*[![:space:]]}"}
+    if [ -z "$value" ] || { [ "$value" != "$stock" ] && [ "$value" != "$ours" ]; }; then
+      mail_conflicts+=("$PANEL_POSTFIX_MAIN: $name is set to \"$value\"")
+    fi
+  done <"$PANEL_POSTFIX_MAIN"
+}
+
+find_postfix_conflicts() {
+  [ -e "$PANEL_POSTFIX_MAIN" ] || return 0
+  local -a own=()
+  local setting default name stock ours value
+  while IFS= read -r setting; do
+    own+=("$setting")
+  done < <(panel_postfix_settings)
+  for default in "${PANEL_POSTFIX_STOCK[@]}"; do
+    name=${default%% = *}
+    stock=${default#* = }
+    ours=$stock
+    for setting in "${own[@]}"; do
+      if [ "${setting%% = *}" = "$name" ]; then
+        ours=${setting#* = }
+      fi
+    done
+    if ! command -v postconf >/dev/null 2>&1; then
+      find_unread_postfix_conflicts "$name" "$stock" "$ours"
+    elif ! value=$(LC_ALL=C postconf -h "$name"); then
+      mail_conflicts+=("$PANEL_POSTFIX_MAIN: postconf cannot read $name")
+    elif [ "$value" != "$stock" ] && [ "$value" != "$ours" ]; then
+      mail_conflicts+=("$PANEL_POSTFIX_MAIN: $name is set to \"$value\"")
+    fi
+  done
+}
+
+find_dovecot_conflicts() {
+  local file state
+  for file in "$PANEL_DOVECOT_DIR"/dovecot.conf "$PANEL_DOVECOT_DIR"/local.conf "$PANEL_DOVECOT_DIR"/conf.d/*.conf "$PANEL_DOVECOT_DIR"/conf.d/*.conf.ext; do
+    [ -e "$file" ] || continue
+    if ! command -v ucfq >/dev/null 2>&1; then
+      mail_conflicts+=("$PANEL_DOVECOT_DIR: ucfq is not installed, so whether the files are the ones of the distribution is unknown")
+      return 0
+    fi
+    state=$(LC_ALL=C ucfq -w "$file") || state=""
+    if [ "${state##*:}" != "No" ]; then
+      mail_conflicts+=("$file: not the file the distribution installed")
+    fi
+  done
+}
+
+holds_mail() {
+  local entries
+  if [ -d "$1" ]; then
+    entries=$(ls -A -- "$1") || fail "$1 cannot be listed, so whether it holds mail is unknown; nothing is installed"
+    [ -n "$entries" ]
+  else
+    [ -s "$1" ]
+  fi
+}
+
+find_mailbox_conflicts() {
+  local accounts name uid home
+  accounts=$(getent passwd) || fail "getent passwd failed, so whether the accounts of this host have mail is unknown; nothing is installed"
+  while IFS=: read -r name _ uid _ _ home _; do
+    if [ "$uid" -lt 1000 ] || [ "$uid" -eq 65534 ]; then
+      continue
+    fi
+    if holds_mail "$PANEL_MAIL_SPOOL/$name"; then
+      mail_conflicts+=("$PANEL_MAIL_SPOOL/$name: the account $name has mail there")
+    fi
+    if [ -n "$home" ] && [ -d "$home/mail" ]; then
+      mail_conflicts+=("$home/mail: the account $name has mail folders there")
+    fi
+  done <<<"$accounts"
+}
+
+check_panel_mail() {
+  case " ${product_ids[*]} " in
+    *" panel "*) ;;
+    *) return 0 ;;
+  esac
+  need dpkg-query
+  mail_conflicts=()
+  find_postfix_conflicts
+  if [ ! -e "$PANEL_MAIL_DROP_IN" ] && package_installed dovecot-core; then
+    find_dovecot_conflicts
+    find_mailbox_conflicts
+  fi
+  if [ "${#mail_conflicts[@]}" -gt 0 ]; then
+    fail "this host already has mail of its own, and KeelPanel would replace its settings and hide its messages from IMAP:$(printf '\n  %s' "${mail_conflicts[@]}")
+Nothing is installed or changed. Install KeelPanel on a clean server; KeelDNS alone installs on this host too: --product dns"
+  fi
+  local package
+  for package in exim4-daemon-light exim4-daemon-heavy; do
+    if package_installed "$package"; then
+      say "warning: $package is installed; postfix, which panel needs, replaces it"
+    fi
+  done
 }
 
 confirm() {
@@ -990,6 +1115,14 @@ prepare_panel_unit() {
   printf '%s\n' "[Service]" "ReadWritePaths=$PANEL_TRANSFER" >"$PANEL_UNIT_DROP_IN"
 }
 
+panel_postfix_settings() {
+  printf '%s\n' \
+    "virtual_mailbox_domains = hash:$PANEL_MAIL_MAPS/keel-panel-domains" \
+    "virtual_mailbox_maps = hash:$PANEL_MAIL_MAPS/keel-panel-mailboxes" \
+    "virtual_alias_maps = hash:$PANEL_MAIL_MAPS/keel-panel-aliases" \
+    "virtual_transport = lmtp:unix:private/dovecot-lmtp"
+}
+
 prepare_panel_mail() {
   begin "pointing postfix and dovecot at the mailboxes of panel"
   need postconf postmap doveconf postfix
@@ -999,17 +1132,17 @@ prepare_panel_mail() {
   install -d -m 0755 -o root -g root "$PANEL_MAIL_MAPS"
   install -d -m 0750 -o root -g dovecot "$PANEL_MAIL_PASSWD_DIR"
   install -d -m 0700 -o "$PANEL_MAIL_USER" -g "$PANEL_MAIL_USER" "$PANEL_MAILDIRS"
-  local map
+  local map setting
+  local -a settings=()
   for map in "${PANEL_MAIL_MAP_NAMES[@]}"; do
     [ -f "$PANEL_MAIL_MAPS/keel-panel-$map" ] || install -m 0644 -o root -g root /dev/null "$PANEL_MAIL_MAPS/keel-panel-$map"
     postmap "hash:$PANEL_MAIL_MAPS/keel-panel-$map"
   done
   [ -f "$PANEL_MAIL_PASSWD" ] || install -m 0640 -o dovecot -g dovecot /dev/null "$PANEL_MAIL_PASSWD"
-  postconf -e \
-    "virtual_mailbox_domains = hash:$PANEL_MAIL_MAPS/keel-panel-domains" \
-    "virtual_mailbox_maps = hash:$PANEL_MAIL_MAPS/keel-panel-mailboxes" \
-    "virtual_alias_maps = hash:$PANEL_MAIL_MAPS/keel-panel-aliases" \
-    "virtual_transport = lmtp:unix:private/dovecot-lmtp"
+  while IFS= read -r setting; do
+    settings+=("$setting")
+  done < <(panel_postfix_settings)
+  postconf -e "${settings[@]}"
   cat >"$PANEL_MAIL_DROP_IN" <<CONF
 mail_driver = maildir
 mail_path = ~/Maildir
@@ -1347,6 +1480,7 @@ pg_port=5432
 uid_from=0
 uid_to=0
 product_ids=()
+mail_conflicts=()
 if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" = "$0" ]; then
   main "$@"
 fi
