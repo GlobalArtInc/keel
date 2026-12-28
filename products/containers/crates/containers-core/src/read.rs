@@ -51,6 +51,20 @@ pub(crate) struct Former {
     problems: Vec<Told>,
 }
 
+impl Former {
+    fn follow(
+        &mut self,
+        running: &[&str],
+        samples: BTreeMap<String, Sample>,
+        ticks: Option<Ticks>,
+    ) {
+        let running: HashSet<&str> = running.iter().copied().collect();
+        self.samples.retain(|id, _| running.contains(id.as_str()));
+        self.samples.extend(samples);
+        self.ticks = ticks.or(self.ticks);
+    }
+}
+
 pub(crate) struct Basis<'a> {
     engine: EngineInfo,
     listing: Listing,
@@ -124,7 +138,8 @@ impl Basis<'_> {
         let mut networks: Option<Vec<Network>> = rest.ask(ops::NETWORK_LIST, json!({})).await;
         let mut volumes: Option<Vec<Volume>> = rest.ask(ops::VOLUME_LIST, json!({})).await;
         let mut images: Option<Vec<Image>> = rest.ask(ops::IMAGE_LIST, json!({})).await;
-        let samples = rest.samples(&listing.containers).await;
+        let running = running_in(&listing.containers);
+        let samples = rest.samples(&running).await;
         let mut usage: Option<Usage> = rest.ask(ops::USAGE, json!({})).await;
         if !rest.late.is_empty() {
             tracing::warn!(
@@ -151,8 +166,7 @@ impl Basis<'_> {
             problems.as_deref(),
             addresses.as_ref(),
         );
-        former.samples = samples;
-        former.ticks = machine.and_then(|machine| machine.ticks);
+        former.follow(&running, samples, machine.and_then(|machine| machine.ticks));
         Reading {
             engine,
             listing,
@@ -207,12 +221,7 @@ impl Rest<'_> {
         None
     }
 
-    async fn samples(&mut self, containers: &[Container]) -> BTreeMap<String, Sample> {
-        let running: Vec<&str> = containers
-            .iter()
-            .filter(|one| one.running && !one.is_previous)
-            .map(|one| one.id.as_str())
-            .collect();
+    async fn samples(&mut self, running: &[&str]) -> BTreeMap<String, Sample> {
         let mut samples = BTreeMap::new();
         for ids in running.chunks(SAMPLES_AT_ONCE) {
             let answer: Option<BTreeMap<String, Sample>> =
@@ -234,6 +243,14 @@ impl Rest<'_> {
             })
             .ok()
     }
+}
+
+fn running_in(containers: &[Container]) -> Vec<&str> {
+    containers
+        .iter()
+        .filter(|one| one.running && !one.is_previous)
+        .map(|one| one.id.as_str())
+        .collect()
 }
 
 fn asked_for(
@@ -548,6 +565,36 @@ mod tests {
             load_of(Some(&sample(200, 1000)), &sample(1, 2000)).cpu,
             None
         );
+    }
+
+    #[test]
+    fn a_missed_sample_leaves_the_former_one_while_its_container_runs() {
+        let samples = |of: &[(&str, u64)]| -> BTreeMap<String, Sample> {
+            let samples = of.iter().map(|(id, cpu_total)| {
+                let sample = Sample {
+                    cpu_total: *cpu_total,
+                    cpu_system: 1,
+                    online_cpus: 1,
+                    memory_usage: 0,
+                    memory_inactive_file: 0,
+                    memory_limit: 0,
+                };
+                ((*id).to_owned(), sample)
+            });
+            samples.collect()
+        };
+        let ticks = Some(Ticks { busy: 1, total: 2 });
+        let mut former = Former::default();
+        former.follow(
+            &["a", "b", "gone"],
+            samples(&[("a", 1), ("b", 1), ("gone", 1)]),
+            ticks,
+        );
+        former.follow(&["a", "b"], samples(&[("a", 2)]), None);
+        let kept = former.samples.iter();
+        let kept: Vec<(&str, u64)> = kept.map(|(id, one)| (id.as_str(), one.cpu_total)).collect();
+        assert_eq!(kept, [("a", 2), ("b", 1)]);
+        assert_eq!(former.ticks, ticks);
     }
 
     #[test]

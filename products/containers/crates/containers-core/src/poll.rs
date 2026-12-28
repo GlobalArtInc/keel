@@ -12,7 +12,7 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions, TaskRunner, Texts};
 use keel::sdk::tokio::sync::Mutex as Exclusive;
 use keel::sdk::tokio::time::{Instant, sleep, timeout};
-use keel_containers_servers::api::{Fault, FaultKind, Server, Servers, is_agent_answering};
+use keel_containers_servers::api::{Fault, Server, Servers};
 use keel_host::api::HostExecutor;
 use keel_system::cron::api::{
     CronJob, ERROR_NOT_LEADER, ERROR_RUNNING, JobRun, JobRunExt, Scheduler, owner,
@@ -102,7 +102,7 @@ struct Lanes {
 
 struct Lane {
     former: Exclusive<Former>,
-    is_silent: AtomicBool,
+    is_hung: AtomicBool,
     turn: AtomicUsize,
 }
 
@@ -180,7 +180,7 @@ impl Lanes {
         let turn = known.len();
         let lane = known
             .entry(server.id.clone())
-            .or_insert_with(|| Arc::new(Lane::of(server, turn)));
+            .or_insert_with(|| Arc::new(Lane::at(turn)));
         Arc::clone(lane)
     }
 
@@ -196,23 +196,20 @@ impl Lanes {
 }
 
 impl Lane {
-    fn of(server: &Server, turn: usize) -> Self {
+    fn at(turn: usize) -> Self {
         Self {
             former: Exclusive::default(),
-            is_silent: AtomicBool::new(
-                server.engine.is_some() && !is_agent_answering(&server.state),
-            ),
+            is_hung: AtomicBool::new(false),
             turn: AtomicUsize::new(turn),
         }
     }
 
-    fn next_patience(&self) -> Duration {
+    fn next_patience(&self, server: &Server) -> Duration {
         let turn = self.turn.fetch_add(1, Ordering::Relaxed);
-        if self.is_silent.load(Ordering::Relaxed) && !turn.is_multiple_of(FULL_TURN) {
-            PER_SILENT
-        } else {
-            PER_READING
-        }
+        let is_cut = !server.local
+            && self.is_hung.load(Ordering::Relaxed)
+            && !turn.is_multiple_of(FULL_TURN);
+        if is_cut { PER_SILENT } else { PER_READING }
     }
 
     async fn wait_and_poll<V: Visitor>(&self, visitor: &V, server: &Server) -> Result<()> {
@@ -241,7 +238,9 @@ impl Lane {
         patience: Duration,
     ) -> Result<()> {
         let until = Instant::now() + PER_READING;
-        let begun = match timeout(patience, visitor.begin(server, former)).await {
+        let begun = timeout(patience, visitor.begin(server, former)).await;
+        self.is_hung.store(begun.is_err(), Ordering::Relaxed);
+        let begun = match begun {
             Ok(begun) => begun?,
             Err(_) => Err(read::no_answer()),
         };
@@ -249,18 +248,13 @@ impl Lane {
             Ok(begun) => Ok(visitor.complete(server, begun, former, until).await),
             Err(fault) => Err(fault),
         };
-        let is_silent = match &outcome {
-            Ok(_) => false,
-            Err(fault) => {
-                tracing::warn!(
-                    server = server.name,
-                    key = fault.key,
-                    "the containers of a server were not read; the former rows stay"
-                );
-                fault.kind == FaultKind::Silent
-            }
-        };
-        self.is_silent.store(is_silent, Ordering::Relaxed);
+        if let Err(fault) = &outcome {
+            tracing::warn!(
+                server = server.name,
+                key = fault.key,
+                "the containers of a server were not read; the former rows stay"
+            );
+        }
         visitor.write(server, outcome).await
     }
 }
@@ -270,12 +264,12 @@ async fn go_round<V: Visitor>(lanes: &Lanes, servers: &[&Server], visitor: &V) -
         .iter()
         .map(|server| {
             let lane = lanes.of(server);
-            let patience = lane.next_patience();
+            let patience = lane.next_patience(server);
             (lane, *server, patience)
         })
         .collect();
     stops.sort_by_cached_key(|(lane, _, patience)| {
-        (lane.is_silent.load(Ordering::Relaxed), Reverse(*patience))
+        (lane.is_hung.load(Ordering::Relaxed), Reverse(*patience))
     });
     let mut waiting: Vec<BoxFuture<'_, (&Server, Result<bool>)>> = Vec::with_capacity(stops.len());
     for (lane, server, patience) in &stops {
@@ -422,6 +416,7 @@ mod tests {
         hangs: Option<&'static str>,
         breaks: &'static [&'static str],
         lingers: bool,
+        refuses: bool,
         started: Instant,
         notes: Mutex<Notes>,
     }
@@ -440,6 +435,7 @@ mod tests {
                 hangs,
                 breaks,
                 lingers: false,
+                refuses: false,
                 started: Instant::now(),
                 notes: Mutex::default(),
             }
@@ -464,6 +460,9 @@ mod tests {
             }
             if self.hangs.is_some_and(|start| server.id.starts_with(start)) {
                 pending::<()>().await;
+            }
+            if self.refuses {
+                return Ok(Err(read::no_answer()));
             }
             sleep(PACE).await;
             Ok(Ok(()))
@@ -492,8 +491,8 @@ mod tests {
         Server {
             id: id.to_owned(),
             name: id.to_owned(),
-            node: None,
-            local: true,
+            node: Some("n".to_owned()),
+            local: false,
             engine: None,
             state: STATE_CONNECTED.to_owned(),
             site_told: None,
@@ -591,6 +590,45 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn only_another_server_that_hung_is_waited_for_less() {
+        let a = server("a");
+        let here = Server {
+            node: None,
+            local: true,
+            ..server("here")
+        };
+        for (server, refuses, passed) in [(&a, true, 40), (&here, true, 40), (&here, false, 80)] {
+            let lanes = Lanes::default();
+            let first = Fake {
+                refuses,
+                ..Fake::new((!refuses).then_some(""), &[])
+            };
+            let hanging = Fake::new(Some(""), &[]);
+            for visitor in [&first, &hanging] {
+                go_round(&lanes, &[server], visitor)
+                    .await
+                    .expect("the round");
+            }
+            assert_eq!(first.started.elapsed().as_secs(), passed);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_hung_and_begins_in_time_has_the_rest_of_the_forty_seconds() {
+        let (lanes, a) = (Lanes::default(), server("a"));
+        let hanging = Fake::new(Some("a"), &[]);
+        go_round(&lanes, &[&a], &hanging).await.expect("the round");
+        let lingering = Fake {
+            lingers: true,
+            ..Fake::new(None, &[])
+        };
+        go_round(&lanes, &[&a], &lingering)
+            .await
+            .expect("the round");
+        assert_eq!(lingering.notes().written, [written("a", None, 40)]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_server_slow_after_its_first_answers_is_written_and_is_not_silent() {
         let (lanes, a) = (Lanes::default(), server("a"));
         let visitor = Fake {
@@ -599,7 +637,7 @@ mod tests {
         };
         go_round(&lanes, &[&a], &visitor).await.expect("the round");
         assert_eq!(visitor.notes().written, [written("a", None, 40)]);
-        assert!(!lanes.of(&a).is_silent.load(Ordering::Relaxed));
+        assert!(!lanes.of(&a).is_hung.load(Ordering::Relaxed));
     }
 
     #[tokio::test(start_paused = true)]

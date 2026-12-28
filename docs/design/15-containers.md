@@ -1000,24 +1000,26 @@ compares it with the one on the screen before confirming the server.
   into a server it is revoked and the passwords that were sent to it are changed.
 - **The poll.** The job `containers.container.poll` reads every server it can reach once a minute,
   and once right after the panel has started. The start does not wait for it, and two runs never
-  overlap. Up to eight servers are read at once, those that answered the last time first. A server
-  has 40 seconds to tell of its engine and its containers, and 10 when it was silent the last time;
-  one that does not counts as silent. A silent server still gets the full 40 seconds in every fifth
-  poll, each server in a minute of its own turn, and in the reading after an operation, so one that
-  is only slow comes back. The rest is read until 40 seconds have passed since the beginning, the
-  sizes on the disk last: what is not read by then keeps its former rows, and the server is not
-  silent for it. What was read is always written to the end. One server is never read twice at the
-  same time: the job passes by a server that is being read, and the reading after an operation waits
-  for its turn. A failure of one server does not stop the others, and the job fails only when no
-  server could be polled. `containers.container.polled` is called once for every server that has
-  changed, with its number in `serverId`, and the events of the lists carry the same `serverId`. The
-  minute that comes while the job still runs is skipped. More than 25 servers that stay silent take
-  a minute or longer, and then the others are read every second minute or rarer; when many fall
-  silent at once, the first poll after that is longer. The load of a processor needs two readings:
-  until the second one a running container shows `…`. The poll also asks `containers.addresses`, for
-  `site` and `panel_known` (section 18). When a server refuses it, the rest of the reading is taken
-  all the same and the former two stay; an agent too old to tell them counts as one that has not
-  told.
+  overlap. Up to eight servers are read at once, those that let the time run out the last time last.
+  A server has 40 seconds to tell of its engine and its containers, and one that does not counts as
+  silent. The next time it has 10. A refusal that comes at once does not shorten the time, and the
+  time of the server of the panel is never shortened. A server that hung still gets the full 40
+  seconds in every fifth poll, each server in a minute of its own turn, and in the reading after an
+  operation, so one that is only slow comes back. The rest is read until 40 seconds have passed
+  since the beginning, the sizes on the disk last: what is not read by then keeps its former rows,
+  and the server is not silent for it. What was read is always written to the end. One server is
+  never read twice at the same time: the job passes by a server that is being read, and the reading
+  after an operation waits for its turn. A failure of one server does not stop the others, and the
+  job fails only when no server could be polled. `containers.container.polled` is called once for
+  every server that has changed, with its number in `serverId`, and the events of the lists carry
+  the same `serverId`. The minute that comes while the job still runs is skipped. More than 25
+  servers that hang every time take a minute or longer, and then the others are read every second
+  minute or rarer; when many begin to hang at once, or the panel has just started, that poll is
+  longer. The load of a processor needs two readings: until the second one a running container shows
+  `…`, and a missed reading leaves the former one for the next. The poll also asks
+  `containers.addresses`, for `site` and `panel_known` (section 18). When a server refuses it, the
+  rest of the reading is taken all the same and the former two stay; an agent too old to tell them
+  counts as one that has not told.
 - **What an engine tells of itself** (kind, version, API, storage, separation of user numbers) is read
   once while its process lives. Podman looks for the packages of its programs with `dpkg-query` on
   every `/version`, `/info` and `/libpod/info`, and a poll that asked each time took a tenth of a
