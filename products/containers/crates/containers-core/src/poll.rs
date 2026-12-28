@@ -1,5 +1,6 @@
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ const LEADER_PAUSE: Duration = Duration::from_millis(250);
 const AT_ONCE: usize = 8;
 const PER_READING: Duration = Duration::from_secs(40);
 const PER_SILENT: Duration = Duration::from_secs(10);
+const FULL_TURN: usize = 5;
 pub(crate) const NOT_STARTED: &str = "containers.container.error.not_started";
 
 #[derive(Default)]
@@ -101,6 +103,7 @@ struct Lanes {
 struct Lane {
     former: Exclusive<Former>,
     is_silent: AtomicBool,
+    turn: AtomicUsize,
 }
 
 impl Poller {
@@ -174,9 +177,10 @@ impl Poller {
 impl Lanes {
     fn of(&self, server: &Server) -> Arc<Lane> {
         let mut known = self.held();
+        let turn = known.len();
         let lane = known
             .entry(server.id.clone())
-            .or_insert_with(|| Arc::new(Lane::of(server)));
+            .or_insert_with(|| Arc::new(Lane::of(server, turn)));
         Arc::clone(lane)
     }
 
@@ -192,25 +196,40 @@ impl Lanes {
 }
 
 impl Lane {
-    fn of(server: &Server) -> Self {
+    fn of(server: &Server, turn: usize) -> Self {
         Self {
             former: Exclusive::default(),
             is_silent: AtomicBool::new(
                 server.engine.is_some() && !is_agent_answering(&server.state),
             ),
+            turn: AtomicUsize::new(turn),
+        }
+    }
+
+    fn next_patience(&self) -> Duration {
+        let turn = self.turn.fetch_add(1, Ordering::Relaxed);
+        if self.is_silent.load(Ordering::Relaxed) && !turn.is_multiple_of(FULL_TURN) {
+            PER_SILENT
+        } else {
+            PER_READING
         }
     }
 
     async fn wait_and_poll<V: Visitor>(&self, visitor: &V, server: &Server) -> Result<()> {
         let mut former = self.former.lock().await;
-        self.poll(visitor, server, &mut former).await
+        self.poll(visitor, server, &mut former, PER_READING).await
     }
 
-    async fn poll_if_free<V: Visitor>(&self, visitor: &V, server: &Server) -> Result<bool> {
+    async fn poll_if_free<V: Visitor>(
+        &self,
+        visitor: &V,
+        server: &Server,
+        patience: Duration,
+    ) -> Result<bool> {
         let Ok(mut former) = self.former.try_lock() else {
             return Ok(false);
         };
-        self.poll(visitor, server, &mut former).await?;
+        self.poll(visitor, server, &mut former, patience).await?;
         Ok(true)
     }
 
@@ -219,13 +238,9 @@ impl Lane {
         visitor: &V,
         server: &Server,
         former: &mut Former,
+        patience: Duration,
     ) -> Result<()> {
         let until = Instant::now() + PER_READING;
-        let patience = if self.is_silent.load(Ordering::Relaxed) {
-            PER_SILENT
-        } else {
-            PER_READING
-        };
         let begun = match timeout(patience, visitor.begin(server, former)).await {
             Ok(begun) => begun?,
             Err(_) => Err(read::no_answer()),
@@ -251,15 +266,21 @@ impl Lane {
 }
 
 async fn go_round<V: Visitor>(lanes: &Lanes, servers: &[&Server], visitor: &V) -> Result<()> {
-    let mut stops: Vec<(Arc<Lane>, &Server)> = servers
+    let mut stops: Vec<(Arc<Lane>, &Server, Duration)> = servers
         .iter()
-        .map(|server| (lanes.of(server), *server))
+        .map(|server| {
+            let lane = lanes.of(server);
+            let patience = lane.next_patience();
+            (lane, *server, patience)
+        })
         .collect();
-    stops.sort_by_key(|(lane, _)| lane.is_silent.load(Ordering::Relaxed));
+    stops.sort_by_cached_key(|(lane, _, patience)| {
+        (lane.is_silent.load(Ordering::Relaxed), Reverse(*patience))
+    });
     let mut waiting: Vec<BoxFuture<'_, (&Server, Result<bool>)>> = Vec::with_capacity(stops.len());
-    for (lane, server) in &stops {
+    for (lane, server, patience) in &stops {
         waiting.push(Box::pin(async move {
-            (*server, lane.poll_if_free(visitor, server).await)
+            (*server, lane.poll_if_free(visitor, server, *patience).await)
         }));
     }
     let mut visits = stream::iter(waiting).buffer_unordered(AT_ONCE);
@@ -541,18 +562,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_server_silent_the_last_time_is_waited_for_ten_seconds_and_not_forty() {
+    async fn thirty_silent_servers_do_not_get_their_full_time_in_the_same_round() {
         let servers: Vec<Server> = (0..30)
             .map(|number| server(&format!("s{number}")))
             .collect();
         let servers: Vec<&Server> = servers.iter().collect();
         let (lanes, visitor) = (Lanes::default(), Fake::new(Some("s"), &[]));
-        for passed in [160, 200] {
+        for passed in [160, 220] {
             go_round(&lanes, &servers, &visitor)
                 .await
                 .expect("the round");
             assert_eq!(visitor.started.elapsed().as_secs(), passed);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_server_gets_its_full_time_every_fifth_round_and_after_an_operation() {
+        let (lanes, a) = (Lanes::default(), server("a"));
+        let visitor = Fake::new(Some("a"), &[]);
+        for passed in [40, 50, 60, 70, 80, 120, 130] {
+            go_round(&lanes, &[&a], &visitor).await.expect("the round");
+            assert_eq!(visitor.started.elapsed().as_secs(), passed);
+        }
+        let lane = lanes.of(&a);
+        lane.wait_and_poll(&visitor, &a).await.expect("the poll");
+        assert_eq!(visitor.started.elapsed().as_secs(), 170);
     }
 
     #[tokio::test(start_paused = true)]
