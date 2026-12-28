@@ -269,6 +269,53 @@ async fn a_directory_outside_the_site_is_refused() {
 }
 
 #[tokio::test]
+async fn an_edit_without_a_directory_keeps_the_one_it_has() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let web = site_of(&harness, Who::A1, &alice, "example.com").await;
+    let id = account(
+        &harness,
+        Who::A1,
+        json!({ "site": web, "name": "upload", "password": PASSWORD, "directory": "uploads" }),
+    )
+    .await;
+    state_is(&harness, &id, "active").await;
+    let placed = user_file(&site, "hp_upload").expect("the placed file");
+    assert!(placed.ends_with("/public/uploads\n"), "{placed}");
+    let before = passwd(&site);
+
+    let edited = harness
+        .call(
+            Who::A1,
+            EDIT,
+            json!({ "id": id, "password": "another horse battery" }),
+        )
+        .await;
+    assert_eq!(data(&edited)["directory"], json!("uploads"));
+    state_is(&harness, &id, "active").await;
+    assert_ne!(passwd(&site), before);
+    assert_eq!(user_file(&site, "hp_upload"), Some(placed.clone()));
+
+    let refused = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "directory": null }))
+        .await;
+    let error = refused.error().expect("null is not a directory");
+    assert_eq!(error.code, ErrorCode::Validation, "{error:?}");
+    assert_eq!(error.fields[0].path, "directory", "{error:?}");
+    assert_eq!(user_file(&site, "hp_upload"), Some(placed));
+
+    let emptied = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "directory": "" }))
+        .await;
+    assert_eq!(data(&emptied)["directory"], json!(""));
+    state_is(&harness, &id, "active").await;
+    let root = user_file(&site, "hp_upload").expect("the placed file");
+    assert!(root.ends_with("/public\n"), "{root}");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn the_ftp_accounts_follow_the_limit_and_the_lifecycle_of_their_account() {
     let site = Site::new();
     let harness = panel(&site).await;
