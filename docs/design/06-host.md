@@ -1987,6 +1987,14 @@ that is a link of another owner than its target, as `ln -s` run by root makes it
 from the first start with this template on, though it was served before; `chown -h <user> <link>`,
 with the owner of the target, brings the site back.
 
+The server block of a site that serves files answers 404 for a name that ends in `.php`, also with
+digits after it, `.phtml`, `.pht`, `.phps` or `.phar`, in letters of any case. A file with another
+ending, `.inc` and `.php.bak` among them, is served as it is. In a site with a PHP version the handler
+of `.php` stands before this rule. nginx takes the first regular expression that matches, and the
+overrides of the site stand before both, so a `location ~ \.phar$` of an administrator wins; a
+`location` by prefix needs `^~` for that. A site that forwards has no such rule: its application gets
+these requests.
+
 At every start `hosting-web` renders the files of the sites that are there once more in the
 background, so a site made by an older version gets the template of the new one without an edit. A
 file that is already current costs neither a check nor a reload, except that nginx is reloaded once

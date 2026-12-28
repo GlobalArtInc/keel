@@ -78,6 +78,9 @@ async fn an_override_is_rendered_into_the_server_block_and_the_pool_and_answered
     );
     let pool = read(&site.pool(DOMAIN));
     assert!(pool.ends_with("/:/tmp/\npm.max_children = 8\n"), "{pool}");
+    let own = vhost.find("location /status {").expect("the override");
+    let refused = vhost.find("location ~* \\.(php").expect("the refusal");
+    assert!(own < refused, "{vhost}");
     active(&harness, &id).await;
 
     let got = harness.call(Who::Admin, GET, json!({ "id": id })).await;
