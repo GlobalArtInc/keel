@@ -17,14 +17,14 @@ use keel_containers_rules::policy::{self, EngineChoice, Policy, SITE_USERS, Span
 
 use crate::{section, service};
 
-const POLICY: &str = "etc/keel/agent.yaml";
+pub(crate) const POLICY: &str = "etc/keel/agent.yaml";
 const UNITS: &str = "etc/systemd/system";
 const DOCKER: [&str; 3] = ["usr/bin/dockerd", "usr/sbin/dockerd", "run/docker.sock"];
 const PODMAN: [&str; 1] = ["usr/bin/podman"];
 const STORAGE: &str = "/var/lib/containers/storage";
 const PODMAN_SOCKET: &str = "run/keel-containers/podman.sock";
-const KEEPER: &str = "keel-containers.service";
-const AGENT: &str = "keel-privileged.service";
+pub(crate) const KEEPER: &str = "keel-containers.service";
+pub(crate) const AGENT: &str = "keel-privileged.service";
 const SLICE: &str = "keel-containers.slice";
 const KEEPER_UNIT: &str = include_str!("../../../deploy/systemd/keel-containers.service");
 const PODMAN_UNIT: &str = include_str!("../../../deploy/systemd/keel-podman.service");
@@ -67,7 +67,7 @@ pub(crate) enum Fault {
     NewPolicy(service::Fault),
     #[error("the new policy does not read as it was meant, the old one stays")]
     Misread,
-    #[error("{} has changed while the setup was running; run it again", .0.display())]
+    #[error("{} has changed while the command was running; run it again", .0.display())]
     Changed(PathBuf),
     #[error("{} is not a plain file", .0.display())]
     NotPlain(PathBuf),
@@ -140,7 +140,7 @@ const NAMES_LATER: &str =
     "the name server of Podman is running, so its port changes at the next start of the server";
 
 type Ask<'a> = &'a mut dyn FnMut(&str) -> io::Result<Option<String>>;
-type Say<'a> = &'a mut dyn FnMut(&str);
+pub(crate) type Say<'a> = &'a mut dyn FnMut(&str);
 
 pub(crate) struct Setup<'a> {
     base: PathBuf,
@@ -213,8 +213,7 @@ impl<'a> Setup<'a> {
     fn wanted(&mut self) -> Result<Wanted, Fault> {
         let path = self.base.join(POLICY);
         let host = agent::Policy::load(&path)?;
-        plain(&path)?;
-        let before = fs::read_to_string(&path).map_err(at(&path))?;
+        let before = text_of_policy(&path)?;
         let users = host.uids().and_then(|(from, to)| Span::new(from, to));
         let users = users.ok_or(Fault::NoSiteUsers)?;
         let named = json!({ "from": users.from(), "to": users.to() });
@@ -444,27 +443,15 @@ impl<'a> Setup<'a> {
 
     fn replace_policy(&mut self, before: &str, after: &str, wanted: &Policy) -> Result<(), Fault> {
         let path = self.base.join(POLICY);
-        let kept = path.with_extension("yaml.before-containers");
         let what = format!(
             "write the section of containers into {}, with the previous file kept as {}",
             path.display(),
-            kept.display()
+            kept_beside(&path).display()
         );
-        if !self.plan(&what) {
-            return Ok(());
+        match self.plan(&what) {
+            true => put_policy(&path, before, after, wanted),
+            false => Ok(()),
         }
-        let found = plain(&path)?;
-        let rights = (found.uid(), found.gid(), found.mode() & 0o7777);
-        let new = Staged::write(&path, after, rights)?;
-        let (loaded, _) = service::section(&new.path).map_err(Fault::NewPolicy)?;
-        if loaded != *wanted {
-            return Err(Fault::Misread);
-        }
-        Staged::write(&kept, before, rights)?.put()?;
-        if fs::read_to_string(&path).map_err(at(&path))? != before {
-            return Err(Fault::Changed(path));
-        }
-        new.put()
     }
 
     fn turn_on(&mut self, wanted: &Wanted) -> Result<(), Fault> {
@@ -552,13 +539,7 @@ impl<'a> Setup<'a> {
 
     fn plan(&mut self, what: &str) -> bool {
         self.changes += 1;
-        let is_done = !self.asked.check;
-        let line = match is_done {
-            true => format!("==> {what}"),
-            false => format!("to do: {what}"),
-        };
-        (self.say)(&line);
-        is_done
+        planned(self.say, self.asked.check, what)
     }
 
     fn done(&self, program: Program, args: &[&str]) -> Result<(), Fault> {
@@ -591,6 +572,39 @@ impl<'a> Setup<'a> {
             }
         })
     }
+}
+
+pub(crate) fn planned(say: Say<'_>, is_check: bool, what: &str) -> bool {
+    let line = match is_check {
+        true => format!("to do: {what}"),
+        false => format!("==> {what}"),
+    };
+    say(&line);
+    !is_check
+}
+
+pub(crate) fn kept_beside(policy: &Path) -> PathBuf {
+    policy.with_extension("yaml.before-containers")
+}
+
+pub(crate) fn put_policy(
+    path: &Path,
+    before: &str,
+    after: &str,
+    wanted: &Policy,
+) -> Result<(), Fault> {
+    let found = plain(path)?;
+    let rights = (found.uid(), found.gid(), found.mode() & 0o7777);
+    let new = Staged::write(path, after, rights)?;
+    let (loaded, _) = service::section(&new.path).map_err(Fault::NewPolicy)?;
+    if loaded != *wanted {
+        return Err(Fault::Misread);
+    }
+    Staged::write(&kept_beside(path), before, rights)?.put()?;
+    if fs::read_to_string(path).map_err(at(path))? != before {
+        return Err(Fault::Changed(path.to_owned()));
+    }
+    new.put()
 }
 
 struct Staged {
@@ -694,6 +708,11 @@ fn plain(path: &Path) -> Result<fs::Metadata, Fault> {
     }
 }
 
+pub(crate) fn text_of_policy(path: &Path) -> Result<String, Fault> {
+    plain(path)?;
+    fs::read_to_string(path).map_err(at(path))
+}
+
 fn text_of(path: &Path) -> Result<Option<String>, Fault> {
     let mut text = String::new();
     match File::open(path).and_then(|mut file| file.read_to_string(&mut text)) {
@@ -717,7 +736,7 @@ fn otherwise(key: &'static str, value: impl ValueEnum) -> Fault {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeMap;
     use std::os::unix::fs::symlink;
     use std::os::unix::net::UnixListener;
@@ -749,15 +768,15 @@ cp -p "$here/podman-package" "$here/usr/bin/podman"
     ;;
 esac
 "#;
-    const FOREIGN: &str = "# written by hand\npolicy:\n  uid_range: { from: 100000, to: 165535 }\n  products:\n    # zones\n    dns: { drop_in_prefix: keel-dns- } # keep\n";
+    pub(crate) const FOREIGN: &str = "# written by hand\npolicy:\n  uid_range: { from: 100000, to: 165535 }\n  products:\n    # zones\n    dns: { drop_in_prefix: keel-dns- } # keep\n";
 
-    struct Room {
+    pub(crate) struct Room {
         temporary: tempfile::TempDir,
         _alone: MutexGuard<'static, ()>,
     }
 
     impl Room {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let room = Self {
                 temporary: tempfile::tempdir().unwrap(),
                 _alone: ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner),
@@ -779,7 +798,7 @@ esac
             room
         }
 
-        fn path(&self, path: &str) -> PathBuf {
+        pub(crate) fn path(&self, path: &str) -> PathBuf {
             self.temporary.path().join(path)
         }
 
@@ -803,18 +822,18 @@ esac
             self.mode(&STORAGE[1..])
         }
 
-        fn mode(&self, path: &str) -> u32 {
+        pub(crate) fn mode(&self, path: &str) -> u32 {
             fs::metadata(self.path(path)).unwrap().mode() & 0o777
         }
 
-        fn put(&self, path: &str, text: &str, mode: u32) {
+        pub(crate) fn put(&self, path: &str, text: &str, mode: u32) {
             let path = self.path(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, text).unwrap();
             fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
         }
 
-        fn read(&self, path: &str) -> String {
+        pub(crate) fn read(&self, path: &str) -> String {
             fs::read_to_string(self.path(path)).unwrap()
         }
 
@@ -827,7 +846,7 @@ esac
             Ok(said)
         }
 
-        fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        pub(crate) fn files(&self) -> BTreeMap<PathBuf, Vec<u8>> {
             let (mut files, mut left) = (BTreeMap::new(), vec![self.path("")]);
             while let Some(directory) = left.pop() {
                 for entry in fs::read_dir(directory).unwrap() {
@@ -844,7 +863,7 @@ esac
         }
     }
 
-    fn users() -> Span {
+    pub(crate) fn users() -> Span {
         Span::new(100_000, 165_535).unwrap()
     }
 
