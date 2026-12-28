@@ -279,6 +279,14 @@ export const BOOT_ONE: Boot = {
           order: 20,
         },
         {
+          path: 'monitor/addresses',
+          label: 'host.address.list.title',
+          func: 'host.address.list',
+          kind: 'list',
+          icon: 'network',
+          order: 25,
+        },
+        {
           path: 'monitor/health',
           label: 'keel.doctor.run.title',
           func: 'keel.doctor.run',
