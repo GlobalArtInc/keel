@@ -1426,7 +1426,9 @@ with its field renamed to the one of the form (`target` is `port`).
   `containers.container.port.*` and `containers.container.file.*` ask about a container that runs too, but
   only for the ports it does not have yet at that address and number. The ports come from the record of the
   agent. `.update` reads it before its transaction, and only when a port of the last reading stands elsewhere
-  than at the address the server tells; it is refused when the agent does not answer.
+  than at the address the server tells; it is refused when the agent does not answer. When a port does move,
+  `.update` and `.file.*` ask `may_change` first (below), so a container does not leave while its own website
+  cannot follow.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
   stack. A port without an address is one at the address the server tells.

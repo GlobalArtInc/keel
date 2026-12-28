@@ -4,9 +4,9 @@ use keel_testkit::{Harness, tokio};
 
 use crate::create::{ended, new_digest, reason, stopped_halfway};
 use crate::publications::{
-    CREATE, DOMAIN, IN_PROGRESS, OP_REVERT, OPERATIONS, PORT_PUBLISHED, PORTS_CHANGED, REVERT,
-    SERVER_PORT_TAKEN, SITES, asked, at, booted, error, hosted, leads_to, on_field, port, tried,
-    with_panel,
+    CREATE, DOMAIN, IN_PROGRESS, OP_REVERT, OPERATIONS, PANEL_UNKNOWN, PORT_PUBLISHED,
+    PORTS_CHANGED, REVERT, SERVER_PORT_TAKEN, SITES, asked, at, booted, error, hosted, leads_to,
+    on_field, port, tried, with_panel,
 };
 use crate::support::{
     Agent, Answer, container, done, eventually, failed, hex, id_of, listing, own, polled, refused,
@@ -54,8 +54,8 @@ fn docker() -> Agent {
     agent
 }
 
-fn tells(agent: &Agent, site: &str) {
-    let told = json!({ "addresses": [PUBLIC, PRIVATE], "site": site, "panel_known": true });
+fn tells(agent: &Agent, site: &str, panel_known: bool) {
+    let told = json!({ "addresses": [PUBLIC, PRIVATE], "site": site, "panel_known": panel_known });
     agent.answers("containers.addresses", Answer::Gives(told));
 }
 
@@ -265,10 +265,10 @@ async fn a_port_is_not_opened_at_a_former_address_while_a_website_leads_to_it_th
     let transfer = tempfile::tempdir().expect("a directory");
     let agent = docker();
     runs_beside(&agent, 'a', &PORTS, (PRIVATE, 8082, 80));
-    tells(&agent, PRIVATE);
+    tells(&agent, PRIVATE, true);
     let harness = booted(&agent, with_panel(transfer.path())).await;
     published(&harness, "jobs").await;
-    tells(&agent, NEXT);
+    tells(&agent, NEXT, true);
     polled(&harness).await;
     let line = format!("{}/127.0.0.1:8082/tcp", api(&harness).await);
     assert_eq!(
@@ -285,7 +285,7 @@ async fn a_port_does_not_move_to_a_new_address_of_the_server_while_another_domai
     let agent = docker();
     runs_beside(&agent, 'a', &[(PRIVATE, 8081, 80)], (HERE, 8081, 80));
     knows(&agent, 'a', &[(BARE, 8081, 80)], None);
-    tells(&agent, PRIVATE);
+    tells(&agent, PRIVATE, true);
     let refusal = failed("containers.failed.no_container", json!({}));
     agent.answers(OP_PULL, refusal);
     let harness = booted(&agent, with_panel(transfer.path())).await;
@@ -296,7 +296,7 @@ async fn a_port_does_not_move_to_a_new_address_of_the_server_while_another_domai
     ended(&harness, UPDATE, "failed").await;
     assert!(agent.asked(OP_GET).is_empty());
 
-    tells(&agent, NEXT);
+    tells(&agent, NEXT, true);
     polled(&harness).await;
     let before = rows(&harness, OPERATIONS).await;
     let file = json!({ "id": id, "name": "app.conf", "target": "/etc/app.conf", "content": "a" });
@@ -325,7 +325,7 @@ async fn a_website_follows_a_container_made_again_at_a_new_address_of_the_server
     let agent = docker();
     runs(&agent, 'a', &[(PRIVATE, 8081, 80)]);
     knows(&agent, 'a', &[(BARE, 8081, 80)], None);
-    tells(&agent, PRIVATE);
+    tells(&agent, PRIVATE, true);
     agent.answers(OP_PULL, done(json!({ "image": new_digest() })));
     let harness = booted(&agent, with_panel(transfer.path())).await;
     published(&harness, "api").await;
@@ -336,7 +336,7 @@ async fn a_website_follows_a_container_made_again_at_a_new_address_of_the_server
         (UPDATE, json!({ "id": id }), PRIVATE, NEXT, 'c'),
         (FILE_ADD, file, NEXT, LAST, 'd'),
     ] {
-        tells(&agent, to);
+        tells(&agent, to, true);
         polled(&harness).await;
         assert_eq!(rows(&harness, SITES).await, [leads(from)]);
         makes(&agent, digit, &[(to, 8081, 80)]);
@@ -348,6 +348,40 @@ async fn a_website_follows_a_container_made_again_at_a_new_address_of_the_server
         .await;
         knows(&agent, digit, &[(BARE, 8081, 80)], None);
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_container_does_not_leave_its_website_behind_at_a_former_address_of_the_server() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    runs(&agent, 'a', &[(PRIVATE, 8081, 80)]);
+    tells(&agent, PRIVATE, true);
+    agent.answers(OP_PULL, done(json!({ "image": new_digest() })));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness, "api").await;
+    let id = api(&harness).await;
+    let one = json!({ "id": id });
+    tells(&agent, PRIVATE, false);
+    polled(&harness).await;
+    makes(&agent, 'c', &[(PRIVATE, 8081, 80)]);
+    data(&harness, UPDATE, one.clone()).await;
+    ended(&harness, UPDATE, "done").await;
+    assert_eq!(agent.asked(OP_UPDATE).len(), 1);
+
+    knows(&agent, 'c', &[(BARE, 8081, 80)], None);
+    tells(&agent, NEXT, false);
+    polled(&harness).await;
+    let before = rows(&harness, OPERATIONS).await;
+    let file = json!({ "id": id, "name": "app.conf", "target": "/etc/app.conf", "content": "a" });
+    for (function, wanted) in [(UPDATE, one), (FILE_ADD, file)] {
+        let told = error(&harness, function, wanted).await;
+        assert_eq!(told.key, PANEL_UNKNOWN, "{function}");
+        assert_eq!(told.params["domain"], json!(DOMAIN));
+    }
+    assert_eq!(rows(&harness, OPERATIONS).await, before);
+    assert_eq!(agent.asked(OP_UPDATE).len(), 1);
+    assert!(agent.asked(OP_CHANGE).is_empty());
     harness.finish().await;
 }
 

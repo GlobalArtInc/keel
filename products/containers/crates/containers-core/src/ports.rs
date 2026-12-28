@@ -500,7 +500,7 @@ pub(crate) fn may_move(row: &container::Model, site: IpAddr) -> Result<bool> {
     Ok(ports_there(row)?.iter().any(|port| !is_at(port, site)))
 }
 
-pub(crate) async fn may_remake<P>(
+async fn may_remake<P>(
     call: &Call<P>,
     server: &Server,
     row: &container::Model,
@@ -515,6 +515,25 @@ pub(crate) async fn may_remake<P>(
     let new = ports.iter().filter(|port| !is_among(&present, port, site));
     let new: Vec<HostPort> = new.map(|port| HostPort::at(site, port)).collect();
     may_listen(call, server, &row.name, &new).await
+}
+
+pub(crate) async fn may_make_again<P>(
+    call: &Call<P>,
+    server: &Server,
+    row: &container::Model,
+    ports: &[Port],
+) -> Result<()> {
+    let site = server.site();
+    let present = ports_there(row)?;
+    let is_moving = ports.iter().any(|port| !is_among(&present, port, site));
+    if is_moving && may_move(row, site)? {
+        let wanted = ports.iter().map(|port| HostPort::at(site, port));
+        let wanted: Vec<HostPort> = wanted.collect();
+        call.require::<dyn Publications>()?
+            .may_change(call.tx()?, &row.server_id, &row.name, &wanted)
+            .await?;
+    }
+    may_remake(call, server, row, ports).await
 }
 
 async fn altered<P>(

@@ -232,7 +232,7 @@ fn update() -> FunctionDef {
                 .map_err(|_| KeelError::conflict(ERROR_NO_NAME).param("name", row.name.as_str()))?;
             match recorded {
                 Some(recorded) if row.engine_id.as_ref() == Some(&recorded.engine_id) => {
-                    ports::may_remake(&call, &server, &row, &recorded.ports).await?;
+                    ports::may_make_again(&call, &server, &row, &recorded.ports).await?;
                 }
                 None if !ports::may_move(&row, server.site())? => {
                     ports::may_wake(&call, &server, &row).await?;
