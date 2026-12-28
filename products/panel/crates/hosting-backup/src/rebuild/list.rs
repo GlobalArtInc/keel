@@ -42,6 +42,8 @@ const FILES: &str = "hosting.backup.rebuild.reason.files";
 const PLAN_TITLE: &str = "hosting.backup.rebuild.plan.title";
 const PLAN_TEXT: &str = "hosting.backup.rebuild.plan.text";
 const PLAN_TEXT_ANY: &str = "hosting.backup.rebuild.plan.text_any";
+const PLAN_TEXT_UNMEASURED: &str = "hosting.backup.rebuild.plan.text_unmeasured";
+const PLAN_TEXT_ANY_UNMEASURED: &str = "hosting.backup.rebuild.plan.text_any_unmeasured";
 const PLAN_OPEN: &str = "hosting.backup.rebuild.action.rebuild";
 const RUNNING_TITLE: &str = "hosting.backup.rebuild.running.title";
 const RUNNING_MADE: &str = "hosting.backup.rebuild.running.made";
@@ -428,20 +430,20 @@ async fn user_names<P>(call: &Call<P>, items: &[Item]) -> Result<BTreeMap<String
     Ok(found)
 }
 
-async fn free_room<P>(call: &Call<P>) -> Result<u64> {
+async fn free_room<P>(call: &Call<P>) -> Result<Option<u64>> {
     let file = names::archive_of(&Id::generate().to_string());
     let path = call.require::<dyn HostingTransfer>()?.path(&file)?;
-    let unknown = |error: &dyn std::fmt::Display| {
-        tracing::warn!(
-            error = %error,
-            "the free space on the disk for copies could not be read"
-        );
-        KeelError::internal("keel.error.internal")
-    };
-    task::spawn_blocking(move || free_under(&path))
+    let free = task::spawn_blocking(move || free_under(&path))
         .await
-        .map_err(|error| unknown(&error))?
-        .map_err(|error| unknown(&error))
+        .unwrap_or_else(|error| Err(error.into()));
+    Ok(free
+        .inspect_err(|error| {
+            tracing::warn!(
+                error = %error,
+                "the free space on the disk for copies could not be read, so the plan of a restore is shown without it"
+            );
+        })
+        .ok())
 }
 
 #[derive(Default)]
@@ -582,12 +584,13 @@ async fn offered<P>(
     let params = json!({
         "storage": storage,
         "size": sized(voice, bytes),
-        "free": sized(voice, free),
+        "free": free.map(|free| sized(voice, free)),
     });
-    let key = if storage.is_some() {
-        PLAN_TEXT
-    } else {
-        PLAN_TEXT_ANY
+    let key = match (storage.is_some(), free.is_some()) {
+        (true, true) => PLAN_TEXT,
+        (true, false) => PLAN_TEXT_UNMEASURED,
+        (false, true) => PLAN_TEXT_ANY,
+        (false, false) => PLAN_TEXT_ANY_UNMEASURED,
     };
     let numbers = json!({ "ready": tally.returnable, "all": tally.all - tally.back });
     Ok(Notice::new(voice.say(PLAN_TITLE, numbers))

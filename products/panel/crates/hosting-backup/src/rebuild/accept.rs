@@ -1,9 +1,10 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use keel::types::NoteTone;
+use keel_hosting_users::api::HostingUsers;
 use keel_hosting_web::api::Sites;
 
-use super::plan::PHP;
+use super::plan::{PHP, read};
 use super::row::{Column, Entity, Model};
 use super::{DONE, finished, still_missing};
 use crate::run::origin;
@@ -13,6 +14,7 @@ pub(super) const ACCEPT: &str = "hosting.backup.rebuild.accept";
 pub(super) const PREVIEW: &str = "hosting.backup.rebuild.accept.preview";
 pub(super) const GONE: &str = "hosting.backup.rebuild.error.gone";
 const NOT_PARTIAL: &str = "hosting.backup.rebuild.error.not_partial";
+const USER_AWAY: &str = "hosting.backup.rebuild.error.user_away";
 const TITLE: &str = "hosting.backup.rebuild.accept.title";
 const BANNER: &str = "hosting.backup.rebuild.accept.banner";
 const TEXT: &str = "hosting.backup.rebuild.accept.text";
@@ -43,6 +45,22 @@ fn in_part(row: Option<Model>, site: &Id) -> Result<Model> {
         Ok(row)
     } else {
         Err(KeelError::conflict(NOT_PARTIAL).param("site", row.name))
+    }
+}
+
+async fn housed(call: &Call<Pick>, db: &Db, row: &Model) -> Result<()> {
+    let users = call.require::<dyn HostingUsers>()?;
+    let user = users
+        .get(db, &read(&row.user_id, &row.name)?)
+        .await?
+        .ok_or_else(|| KeelError::not_found(GONE).param("site", row.name.as_str()))?;
+    let is_absent = users.absent(db).await?.iter().any(|one| one.id == user.id);
+    if user.confirmed && user.home.is_some() && !is_absent {
+        Ok(())
+    } else {
+        Err(KeelError::conflict(USER_AWAY)
+            .param("site", row.name.as_str())
+            .param("user", user.name))
     }
 }
 
@@ -90,6 +108,7 @@ pub(crate) fn preview() -> FunctionDef {
                 .one(call.db())
                 .await?;
             let row = in_part(row, site)?;
+            housed(&call, call.db(), &row).await?;
             let voice = Voice::of(&call).await?;
             let items = lacking(&call, &row, &voice).await?;
             let mut text =
@@ -122,6 +141,7 @@ pub(crate) fn accept() -> FunctionDef {
                 .one(tx)
                 .await?;
             let row = in_part(row, &site)?;
+            housed(&call, tx, &row).await?;
             Entity::update_many()
                 .set(finished(DONE, call.require::<dyn Clock>()?.now()))
                 .filter(Column::Id.eq(row.id))
