@@ -83,7 +83,12 @@
         "products/dns/crates/dns-zones/i18n": ["dns"],
         "products/dns/crates/dns-records/i18n": ["dns.record"],
         "products/dns/crates/dns-templates/i18n": ["dns.template"]
-      }
+      },
+      "retired": [
+        "dns.record.column.origin",
+        "dns.record.column.priority",
+        "dns.record.column.updatedAt"
+      ]
     },
     {
       "name": "keel-kube",

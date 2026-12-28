@@ -29,6 +29,8 @@ const NAMESERVERS_SCOPE: &str = "nameservers";
 const NAMESERVERS_ON: &str = "1";
 const HEADING: &str = "dns.record.list.heading";
 const ORIGIN_SETTINGS: &str = "dns.record.origin_settings";
+const DETAILS_PRIORITY: &str = "dns.record.details.priority";
+const DETAILS_SERVICE: &str = "dns.record.details.service";
 const APEX: &str = "@";
 const OWNER: &str = r"^(@|\*|(\*\.)?[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*)$";
 
@@ -134,7 +136,7 @@ struct RecordEntry {
     record: record::Model,
     fixed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    origin: Option<String>,
+    details: Option<String>,
 }
 
 struct Records;
@@ -143,6 +145,24 @@ fn says(texts: &dyn Texts, lang: &str, key: &str, params: Value) -> String {
     texts
         .text(lang, key, &params)
         .unwrap_or_else(|| key.to_owned())
+}
+
+fn details(texts: &dyn Texts, lang: &str, record: &record::Model) -> Option<String> {
+    let (key, params) = if record.kind == RecordType::Mx.as_str() {
+        (DETAILS_PRIORITY, json!({ "priority": record.priority? }))
+    } else if record.kind == RecordType::Srv.as_str() {
+        (
+            DETAILS_SERVICE,
+            json!({
+                "priority": record.priority?,
+                "weight": record.weight?,
+                "port": record.port?,
+            }),
+        )
+    } else {
+        return None;
+    };
+    Some(says(texts, lang, key, params))
 }
 
 #[async_trait]
@@ -202,19 +222,19 @@ impl ListSource for Records {
             };
             (data, counted, None, start)
         };
+        let texts = call.require::<dyn Texts>()?;
+        let lang = call.principal().lang.as_str();
         let mut rows: Vec<RecordEntry> = records
             .into_iter()
             .map(|record| RecordEntry {
+                details: details(texts.as_ref(), lang, &record),
                 record,
                 fixed: false,
-                origin: None,
             })
             .collect();
         let mut total = records_total;
         let mut heading = None;
         if let Some((id, head)) = zone {
-            let texts = call.require::<dyn Texts>()?;
-            let lang = call.principal().lang.as_str();
             heading = Some(says(
                 texts.as_ref(),
                 lang,
@@ -229,7 +249,7 @@ impl ListSource for Records {
                 }
             }
             if !names.is_empty() {
-                let origin = says(texts.as_ref(), lang, ORIGIN_SETTINGS, json!({}));
+                let from_settings = says(texts.as_ref(), lang, ORIGIN_SETTINGS, json!({}));
                 let fixed = names.len() as u64;
                 total += fixed;
                 let size = u64::from(params.page_size);
@@ -254,7 +274,7 @@ impl ListSource for Records {
                             updated_at: head.updated_at,
                         },
                         fixed: true,
-                        origin: Some(origin.clone()),
+                        details: Some(from_settings.clone()),
                     })
                     .collect();
                 shown.append(&mut rows);
@@ -289,6 +309,7 @@ pub(crate) fn list() -> FunctionDef {
                     .sortable()
                     .primary(),
             )
+            .column(Column::new("ttl", ColumnType::Number).sortable())
             .column(
                 Column::new("type", ColumnType::Tag)
                     .hues(TYPE_HUES)
@@ -296,10 +317,7 @@ pub(crate) fn list() -> FunctionDef {
                     .filter_options(RecordType::ALL.map(RecordType::as_str)),
             )
             .column(Column::new("value", ColumnType::Text))
-            .column(Column::new("ttl", ColumnType::Number).sortable())
-            .column(Column::new("origin", ColumnType::Text))
-            .column(Column::new("priority", ColumnType::Number))
-            .column(Column::new("updatedAt", ColumnType::Datetime).sortable())
+            .column(Column::new("details", ColumnType::Text))
             .action(
                 Action::new("create", ActionRole::New)
                     .screen("dns.record.create")

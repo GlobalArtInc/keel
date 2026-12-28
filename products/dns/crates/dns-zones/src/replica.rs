@@ -324,9 +324,9 @@ pub(crate) fn records() -> FunctionDef {
         .ui(List::new(RECORDS_TITLE)
             .scope([SCOPE])
             .column(Column::new("host", ColumnType::Text).primary())
+            .column(Column::new("ttl", ColumnType::Number))
             .column(Column::new("type", ColumnType::Tag).hues(TYPE_HUES))
-            .column(Column::new("value", ColumnType::Text))
-            .column(Column::new("ttl", ColumnType::Number)))
+            .column(Column::new("value", ColumnType::Text)))
         .source(Received)
 }
 

@@ -80813,7 +80813,7 @@
           "fixed": {
             "type": "boolean"
           },
-          "origin": {
+          "details": {
             "type": [
               "string",
               "null"

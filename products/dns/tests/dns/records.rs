@@ -545,6 +545,13 @@ async fn a_zone_name_opens_its_records_page_and_the_type_is_a_tag() {
             "A": 1, "CNAME": 2, "NS": 3, "MX": 4, "SOA": 5, "TXT": 6, "SRV": 7, "CAA": 8, "AAAA": 9
         })
     );
+    let keys: Vec<&str> = ui["columns"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .map(|column| column["key"].as_str().expect("a key"))
+        .collect();
+    assert_eq!(keys, ["name", "ttl", "type", "value", "details"]);
     assert_eq!(ui["fixed_if"], json!({ "truthy": "fixed" }));
     http.stop().await.expect("the server stops");
 
@@ -561,7 +568,7 @@ async fn a_zone_name_opens_its_records_page_and_the_type_is_a_tag() {
         json!("DNS records: chosen.example")
     );
     assert_eq!(data(&detail)["data"][0]["fixed"], json!(false));
-    assert!(data(&detail)["data"][0].get("origin").is_none());
+    assert!(data(&detail)["data"][0].get("details").is_none());
     harness.finish().await;
 }
 
@@ -596,7 +603,7 @@ async fn ns_rows_come_only_with_the_nameservers_scope_on_page_one_and_are_fixed(
         assert_eq!(row["type"], json!("NS"));
         assert_eq!(row["name"], json!("chosen.example"));
         assert_eq!(row["ttl"], json!(3_600));
-        assert_eq!(row["origin"], json!("from Settings"));
+        assert_eq!(row["details"], json!("from Settings"));
     }
     assert!(
         shown[..fixed.len()]
@@ -649,6 +656,47 @@ async fn ns_rows_come_only_with_the_nameservers_scope_on_page_one_and_are_fixed(
     assert_eq!(data(&denied)["data"], json!([]));
     assert_eq!(data(&denied)["total"], json!(0));
     assert!(data(&denied).get("heading").is_none());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_details_of_a_record_tell_the_numbers_of_mx_and_srv_and_nothing_of_a_stored_ns() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let zone = create(&harness, Who::A1, "details.example").await;
+    for mut entry in [
+        json!({ "type": "MX", "name": "a", "value": "mail.example.net", "priority": 10 }),
+        json!({ "type": "SRV", "name": "b", "value": "sip.example.net", "priority": 20, "weight": 0, "port": 5060 }),
+        json!({ "type": "NS", "name": "c", "value": "ns.example.net" }),
+    ] {
+        entry["zone"] = json!(zone);
+        record(&harness, Who::A1, entry).await;
+    }
+
+    let page = harness
+        .call(
+            Who::A1,
+            "dns.record.list",
+            json!({ "scope": { "zone_id": zone }, "sort": { "key": "name", "dir": "asc" } }),
+        )
+        .await;
+    let shown: Vec<Option<&str>> = data(&page)["data"]
+        .as_array()
+        .expect("a page")
+        .iter()
+        .map(|row| {
+            row.get("details")
+                .map(|text| text.as_str().expect("a text"))
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            Some("priority 10"),
+            Some("priority 20, weight 0, port 5060"),
+            None
+        ]
+    );
     harness.finish().await;
 }
 

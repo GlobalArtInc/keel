@@ -102,7 +102,7 @@ keelTest.describe('dns', () => {
       ).toBeVisible();
       const fixed = records.locator('.body [role="row"]');
       await expect(fixed.locator('[data-column="type"]')).toHaveText(['NS']);
-      await expect(fixed.locator('[data-column="origin"]')).toHaveText(['from Settings']);
+      await expect(fixed.locator('[data-column="details"]')).toHaveText(['from Settings']);
       await expect(fixed).toHaveAttribute('data-fixed', '');
       await expect(fixed.locator('.cell_check > *')).toHaveAttribute('inert', '');
       await records.locator('[data-action="create"]').click();
