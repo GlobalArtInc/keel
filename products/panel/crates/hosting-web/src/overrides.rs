@@ -8,6 +8,7 @@ const SETTING: &str = "hosting.site.config.error.setting";
 const BLOCK: &str = "hosting.site.config.error.block";
 const DEPTH_MAX: usize = 2;
 const INI_MAX: usize = 64;
+const SPACES: [char; 3] = [' ', '\t', '\r'];
 
 const BLOCKS: [&str; 2] = ["location", "if"];
 const DIRECTIVES: [&str; 47] = [
@@ -81,8 +82,8 @@ enum Shape {
     Close,
 }
 
-fn lines(text: &str) -> Vec<&str> {
-    let mut lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+fn lines(text: &str, trim_end: fn(&str) -> &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = text.lines().map(trim_end).collect();
     while lines.last().is_some_and(|line| line.is_empty()) {
         lines.pop();
     }
@@ -90,10 +91,10 @@ fn lines(text: &str) -> Vec<&str> {
 }
 
 pub(crate) fn server(text: &str) -> Result<Vec<&str>> {
-    let lines = lines(text);
+    let lines = lines(text, |line| line.trim_end_matches(SPACES));
     let mut open: Vec<usize> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        match server_line(line.trim()) {
+        match server_line(line.trim_matches(SPACES)) {
             Some(Shape::Plain) => {}
             Some(Shape::Open) if open.len() < DEPTH_MAX => open.push(index),
             Some(Shape::Close) if open.pop().is_some() => {}
@@ -107,7 +108,7 @@ pub(crate) fn server(text: &str) -> Result<Vec<&str>> {
 }
 
 pub(crate) fn pool(text: &str) -> Result<Vec<&str>> {
-    let lines = lines(text);
+    let lines = lines(text, str::trim_end);
     for (index, line) in lines.iter().enumerate() {
         if !pool_line(line.trim()) {
             return Err(refused(POOL, SETTING, index));
@@ -118,7 +119,7 @@ pub(crate) fn pool(text: &str) -> Result<Vec<&str>> {
 
 pub(crate) fn sets(lines: &[&str], directive: &str) -> bool {
     let mut depth = 0_usize;
-    for line in lines.iter().map(|line| line.trim()) {
+    for line in lines.iter().map(|line| line.trim_matches(SPACES)) {
         if line.starts_with('#') {
             continue;
         }
@@ -226,12 +227,13 @@ fn words(text: &str) -> Option<Vec<&str>> {
     Some(words)
 }
 
-const fn is_space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\r')
+fn is_space(byte: u8) -> bool {
+    SPACES.contains(&char::from(byte))
 }
 
 fn escapable(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || b".^$*+?()[]|/-_=:,!%@&~<>\\".contains(&byte)
+    (byte.is_ascii_alphanumeric() && !b"nrt".contains(&byte))
+        || b".^$*+?()[]|/-_=:,!%@&~<>\\".contains(&byte)
 }
 
 fn pool_line(line: &str) -> bool {
@@ -282,16 +284,21 @@ mod tests {
     #[test]
     fn the_lines_of_a_configuration_drop_trailing_blanks_and_carriage_returns() {
         assert_eq!(
-            lines("client_max_body_size 64m;  \r\n\r\nlocation /x {\n}\n\n  \n"),
+            server("client_max_body_size 64m;  \r\n\r\nlocation /x {\n}\n\n  \n")
+                .expect("the override passes"),
             ["client_max_body_size 64m;", "", "location /x {", "}"]
         );
-        assert!(lines("").is_empty());
+        assert_eq!(
+            pool("pm = static\u{a0}\n\u{a0}\n").expect("the override passes"),
+            ["pm = static"]
+        );
     }
 
     #[test]
     fn a_server_override_takes_the_allowed_directives_blocks_and_comments() {
         let text = "client_max_body_size 64m;\n# a note\nadd_header Content-Security-Policy \"default-src 'self'; img-src *\" always;\nlocation ~ ^/api/(.*)\\.json$ {\n    if ($request_method = POST) {\n        return 405;\n    }\n    rewrite ^/api/(.*)$ /index.php?q=$1 last;\n}\nexpires 30d;\n";
         assert_eq!(server(text).expect("the override passes").len(), 10);
+        assert!(server(r"rewrite ^/\w+/(\d+)\.html$ /$1 last;").is_ok());
         assert!(server("").expect("an empty override").is_empty());
     }
 
@@ -328,6 +335,12 @@ mod tests {
             ("location {", 1),
             ("gzip on;\nlocation ^/(.*)${\n}", 2),
             ("location ^/x\\\\${\n}", 1),
+            ("gzip on;\n\u{a0}# x; root /;", 2),
+            ("location /a {\n\u{a0}}\n}", 2),
+            ("gzip on;\u{a0}", 1),
+            ("add_header X a\\nb;", 1),
+            ("add_header X a\\rb;", 1),
+            ("add_header X a\\tb;", 1),
             ("add_header X ${uri};", 1),
             ("try_files $uri /../../etc/passwd =404;", 1),
             ("location ~ ^/(..)$ {", 1),

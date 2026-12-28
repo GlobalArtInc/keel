@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 
-use super::{BLOCKS, DEPTH_MAX, DIRECTIVES, lines, pool, server};
+use super::{BLOCKS, DEPTH_MAX, DIRECTIVES, pool, server};
 use crate::names::{ALIASES_MAX, aliases, host_name};
 
 const CASES: u32 = 2048;
@@ -19,7 +19,7 @@ const NAMES: [&str; 12] = [
     "server",
     "fastcgi_pass",
 ];
-const PIECES: [&str; 22] = [
+const PIECES: [&str; 24] = [
     " ",
     "\t",
     ";",
@@ -30,6 +30,8 @@ const PIECES: [&str; 22] = [
     "'",
     "\\",
     r"\;",
+    r"\n",
+    "\u{a0}",
     "$",
     "${uri}",
     "..",
@@ -78,7 +80,13 @@ fn nginx_events(text: &str) -> Result<Vec<Event>, String> {
         }
         if escaped {
             escaped = false;
-            word.push(ch);
+            match ch {
+                '"' | '\'' | '\\' => word.push(ch),
+                't' => word.push('\t'),
+                'r' => word.push('\r'),
+                'n' => word.push('\n'),
+                other => word.extend(['\\', other]),
+            }
             continue;
         }
         if need_space {
@@ -323,11 +331,21 @@ fn the_nginx_model_reads_quotes_escapes_comments_and_blocks_like_nginx() {
     assert_eq!(
         nginx_events("a \"b c\" d\\;e;\n# x;\nf { g 'h'; }").unwrap(),
         [
-            Event::Directive(vec!["a".into(), "b c".into(), "d;e".into()]),
+            Event::Directive(vec!["a".into(), "b c".into(), "d\\;e".into()]),
             Event::Open(vec!["f".into()]),
             Event::Directive(vec!["g".into(), "h".into()]),
             Event::Close,
         ]
+    );
+    assert_eq!(
+        nginx_events(r#"a .\. \d b\\c\"d x\ny;"#).unwrap(),
+        [Event::Directive(vec![
+            "a".into(),
+            r".\.".into(),
+            r"\d".into(),
+            r#"b\c"d"#.into(),
+            "x\ny".into(),
+        ])]
     );
     assert!(nginx_events("a \"b\"c;").is_err());
     assert!(nginx_events("a \"b;\n").is_err());
@@ -358,7 +376,7 @@ fn a_brace_after_a_variable_sign_opens_a_block_only_where_nginx_opens_one() {
         let text = format!("{head}\n}}");
         assert_eq!(server(&text).is_ok(), opens, "{text:?}");
         assert_eq!(
-            holds_the_server_block(&lines(&text)).is_ok(),
+            holds_the_server_block(&text.lines().collect::<Vec<_>>()).is_ok(),
             opens,
             "{text:?}"
         );
