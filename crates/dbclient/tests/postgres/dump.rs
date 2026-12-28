@@ -295,9 +295,10 @@ async fn a_large_object_is_reached_through_its_owner_unless_the_owner_is_privile
         let [plain, creator, member, maker] =
             ["a_plain", "b_creator", "c_member", "d_maker"].map(|role| cluster.name(role));
         let database = cluster.name("objects");
+        cluster.login(&plain, "made-by-the-panel-1").await;
         let shop = Shop::open(cluster, database).await;
         shop.sql(&format!(
-            "CREATE ROLE {plain}; CREATE ROLE {creator} CREATEROLE; CREATE ROLE {member}; \
+            "CREATE ROLE {creator} CREATEROLE; CREATE ROLE {member}; \
             CREATE ROLE {maker} CREATEDB; \
             GRANT {creator} TO {member}; ALTER DATABASE {} OWNER TO {plain}; \
             SET ROLE {plain}; SELECT lo_from_bytea(0, 'one'), lo_from_bytea(0, 'two'); \

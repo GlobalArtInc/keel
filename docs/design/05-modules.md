@@ -2055,7 +2055,9 @@ says what it gives:
 - `ALTER ROLE <login> BYPASSRLS`, only when a table is guarded, takes the login past row-level
   security in every database of that server;
 - `GRANT <owner> TO <login>`, for large objects, which `pg_read_all_data` does not read, gives the
-  login every right of that owner, `ALTER` and `DROP` of all it owns included.
+  login every right of that owner, `ALTER` and `DROP` of all it owns included. From PostgreSQL 16 on it
+  ends with `WITH INHERIT TRUE`: a login that made the owner is a member of it already, without the
+  rights, and a plain `GRANT` leaves such a membership as it is.
 
 A remedy is `ByHand`, names without a command, when the owner of large objects is privileged, that is,
 it is or can become a superuser or a role with `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`,

@@ -358,7 +358,7 @@ mod tests {
             [
                 ("GRANT pg_read_all_data TO \"panel\";", false, 2),
                 ("ALTER ROLE \"panel\" BYPASSRLS;", true, 1),
-                ("GRANT \"shop\" TO \"panel\";", true, 1),
+                ("GRANT \"shop\" TO \"panel\" WITH INHERIT TRUE;", true, 1),
             ]
         );
     }
