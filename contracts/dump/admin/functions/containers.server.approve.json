@@ -1,0 +1,42 @@
+{
+  "keel": 1,
+  "name": "containers.server.approve",
+  "module": "containers_server",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.server.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersServerApprove",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "fingerprint": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "id",
+      "fingerprint"
+    ]
+  },
+  "result": {
+    "title": "ContainersServerPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  }
+}

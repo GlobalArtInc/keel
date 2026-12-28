@@ -872,6 +872,11 @@ async fn what_is_used_is_not_removed_and_servers_are_not_added() {
             "containers.server.error.only_local",
         ),
         (
+            "containers.server.invite",
+            json!({ "id": "one" }),
+            "containers.server.error.only_local",
+        ),
+        (
             "containers.server.delete",
             json!({ "id": "one" }),
             "containers.server.error.only_local",

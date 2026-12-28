@@ -73,6 +73,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         })
         .within(REMOVE, removal::before_removal)
         .contribute(job)
+        .contribute(held::hold())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     Ok(())

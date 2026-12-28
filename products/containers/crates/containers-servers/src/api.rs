@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 
 use keel::prelude::*;
@@ -5,7 +6,10 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::chrono_tz::Tz;
 use keel::sdk::serde_json::Map;
 use keel::sdk::system::Texts;
+use keel::sdk::tokio;
+use keel::sdk::tokio::sync::watch;
 
+pub use crate::server::blocking_hold;
 use crate::server::{STATE_ERROR, STATE_NO_ENGINE, STATE_NO_POLICY, STATE_SILENT};
 
 pub const STATE_CONNECTED: &str = "connected";
@@ -157,6 +161,33 @@ pub struct Failed {
     pub settled: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settled {
+    pub open: bool,
+    pub changed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    Closed(&'static str),
+    Away,
+    Here,
+}
+
+pub struct Changes {
+    pub(crate) cluster: watch::Receiver<u64>,
+    pub(crate) own: watch::Receiver<u64>,
+}
+
+impl Changes {
+    pub async fn next(&mut self) -> bool {
+        tokio::select! {
+            heard = self.cluster.changed() => heard.is_ok(),
+            heard = self.own.changed() => heard.is_ok(),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Reader<'a> {
     pub texts: &'a dyn Texts,
@@ -174,6 +205,12 @@ pub trait Servers: Send + Sync {
     async fn local(&self, db: &Db) -> Result<Option<Server>>;
 
     async fn lock(&self, tx: &Db, id: &str) -> Result<bool>;
+
+    async fn settle(&self, tx: &Db, id: &str, now: DateTime<Utc>) -> Result<Settled>;
+
+    async fn presence(&self, db: &Db) -> Result<BTreeMap<String, Presence>>;
+
+    fn changes(&self) -> Result<Option<Changes>>;
 
     async fn answered(&self, tx: &Db, id: &str, seen: Seen, now: DateTime<Utc>) -> Result<bool>;
 

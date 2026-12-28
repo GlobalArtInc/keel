@@ -1,0 +1,40 @@
+{
+  "keel": 1,
+  "name": "containers.server.reject",
+  "module": "containers_server",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.server.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersServerPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersServerRejected",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "removed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "removed"
+    ]
+  }
+}

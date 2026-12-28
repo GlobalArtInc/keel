@@ -17,20 +17,75 @@
           "string",
           "null"
         ],
+        "minLength": 1,
+        "maxLength": 64,
         "default": null
+      },
+      "node": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
       }
     }
   },
   "result": {
-    "title": "ContainersServerCreate",
+    "title": "ContainersServerCreated",
     "type": "object",
     "properties": {
-      "name": {
+      "id": {
+        "type": "string"
+      },
+      "node": {
+        "$ref": "#/$defs/Id"
+      },
+      "key": {
         "type": [
           "string",
           "null"
         ],
-        "default": null
+        "x-keel": {
+          "once": true
+        }
+      },
+      "command": {
+        "type": "string",
+        "x-keel": {
+          "once": true
+        }
+      },
+      "expiresAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "node",
+      "command"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
       }
     }
   }

@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::sea_query::{Expr, OnConflict};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, TransactionTrait,
 };
-use keel_containers_servers::api::{Fault, Servers};
+use keel_containers_servers::api::{Fault, Servers, Settled};
 
 use crate::clean::INNER;
 use crate::entity::{Names, Reasons, container, image, network, volume};
@@ -79,8 +79,11 @@ pub(crate) async fn write(
     now: DateTime<Utc>,
 ) -> Result<Changed> {
     let tx = begin(db).await?;
-    if !servers.lock(&tx, server).await? {
-        return Ok(Changed::default());
+    let settled = servers.settle(&tx, server, now).await?;
+    if !settled.open {
+        let changed = closed(&tx, server, settled, now).await?;
+        commit(tx).await?;
+        return Ok(changed);
     }
     let changed = match outcome {
         Ok(reading) => {
@@ -97,7 +100,38 @@ pub(crate) async fn write(
         }
     };
     commit(tx).await?;
-    Ok(changed)
+    Ok(Changed {
+        server: changed.server || settled.changed,
+        ..changed
+    })
+}
+
+pub(crate) async fn settle(
+    db: &Db,
+    servers: &dyn Servers,
+    server: &str,
+    now: DateTime<Utc>,
+) -> Result<(bool, Changed)> {
+    let tx = begin(db).await?;
+    let settled = servers.settle(&tx, server, now).await?;
+    let changed = if settled.open {
+        Changed {
+            server: settled.changed,
+            ..Changed::default()
+        }
+    } else {
+        closed(&tx, server, settled, now).await?
+    };
+    commit(tx).await?;
+    Ok((settled.open, changed))
+}
+
+async fn closed(tx: &Db, server: &str, settled: Settled, now: DateTime<Utc>) -> Result<Changed> {
+    Ok(Changed {
+        server: settled.changed,
+        container: settled.changed && forget(tx, server, now).await?,
+        ..Changed::default()
+    })
 }
 
 async fn filled(

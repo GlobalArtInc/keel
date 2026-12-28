@@ -1,0 +1,71 @@
+{
+  "keel": 1,
+  "name": "containers.server.invite",
+  "module": "containers_server",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.server.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersServerPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersServerCreated",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "node": {
+        "$ref": "#/$defs/Id"
+      },
+      "key": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "once": true
+        }
+      },
+      "command": {
+        "type": "string",
+        "x-keel": {
+          "once": true
+        }
+      },
+      "expiresAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "node",
+      "command"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

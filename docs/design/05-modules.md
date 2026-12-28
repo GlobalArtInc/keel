@@ -1987,10 +1987,10 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   [13-cluster.md](13-cluster.md), "The registry".
 - It consumes three contributions of a product, whose types live in `keel-sdk`, so that a product does
   not name `cluster` in `requires`. `NodeProduct` says that the product works on other servers, and an
-  invitation installs no other; no product contributes it yet. The start reads them, and an id
+  invitation installs no other; KeelContainers contributes it. The start reads them, and an id
   contributed twice ends it with `cluster.error.duplicate`. `NodeHold` answers what the product keeps
-  on a node that is to leave, and `NodeCheck` why a node is not fit after its agent was updated;
-  nothing asks these two yet.
+  on a node that is to leave, which KeelContainers does, and `NodeCheck` why a node is not fit after
+  its agent was updated; nothing asks these two yet.
 
 ## The database client
 

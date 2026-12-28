@@ -1,11 +1,15 @@
 use keel::prelude::*;
+use keel::sdk::NodeHold;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::sea_query::{Expr, OnConflict};
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set};
+use keel_containers_servers::api::blocking_hold;
 
 use crate::entity::{held_port, publication};
 use crate::port;
 
+const HOLD: &str = "containers.websites";
+const HELD: &str = "containers.server.held.websites";
 const HELD_FOR: TimeDelta = TimeDelta::minutes(10);
 
 pub(crate) async fn keep_port(
@@ -89,4 +93,11 @@ pub(crate) async fn forget(db: &Db, now: DateTime<Utc>) -> Result<()> {
         .exec(db)
         .await?;
     Ok(())
+}
+
+pub(crate) fn hold() -> NodeHold {
+    blocking_hold(HOLD, HELD, |db, server| async move {
+        let websites = publication::Entity::find().filter(publication::Column::ServerId.eq(server));
+        Ok(websites.count(&db).await?)
+    })
 }
