@@ -26,12 +26,12 @@ use keel_system::cluster::{
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 use keel_testkit::{Builder, Harness, Key, Reply, Who, tokio};
 
-const PANEL: &str = "panel.example.com";
+pub(crate) const PANEL: &str = "panel.example.com";
 const FUNCTIONS: [&str; 10] = [
     LIST, GET, INVITE, APPROVE, REJECT, REVOKE, CONFIRM, RENAME, REPLACE, TAKE_OVER,
 ];
 const HELD: Duration = Duration::from_millis(100);
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 const STATE_FREE: &str = "SELECT 1 FROM cluster_state FOR UPDATE NOWAIT";
 
 static DNS: ProductManifest = product("dns");
@@ -85,7 +85,7 @@ const fn product(id: &'static str) -> ProductManifest {
     }
 }
 
-fn composed(builder: Builder) -> Builder {
+pub(crate) fn composed(builder: Builder) -> Builder {
     builder
         .module(&keel_system::auth::MODULE)
         .module(&keel_system::cron::MODULE)
@@ -98,10 +98,13 @@ async fn installation() -> Harness {
 }
 
 fn addressed(builder: Builder) -> Builder {
-    composed(builder).section("cluster", json!({ "address": format!("{PANEL}:1501") }))
+    composed(builder).section(
+        "cluster",
+        json!({ "address": format!("{PANEL}:1501"), "listen": "127.0.0.1:0" }),
+    )
 }
 
-async fn reachable() -> Harness {
+pub(crate) async fn reachable() -> Harness {
     addressed(Harness::new()).boot().await
 }
 
@@ -114,7 +117,7 @@ fn lined(builder: Builder) -> Builder {
         .enabled(["dns", "kube", "vm"])
 }
 
-async fn answered(harness: &Harness, func: &str, params: Value) -> Value {
+pub(crate) async fn answered(harness: &Harness, func: &str, params: Value) -> Value {
     let reply = harness.call(Who::Admin, func, params).await;
     reply
         .data()
@@ -290,27 +293,27 @@ async fn started_again(harness: Harness, key: Option<Key>) -> Harness {
         .await
 }
 
-fn service<T: ?Sized + Send + Sync + 'static>(harness: &Harness) -> Arc<T> {
+pub(crate) fn service<T: ?Sized + Send + Sync + 'static>(harness: &Harness) -> Arc<T> {
     harness.registry().services().get::<T>().expect("a service")
 }
 
-fn nodes(harness: &Harness) -> Arc<dyn ClusterNodes> {
+pub(crate) fn nodes(harness: &Harness) -> Arc<dyn ClusterNodes> {
     service::<dyn ClusterNodes>(harness)
 }
 
-fn authorities(harness: &Harness) -> Authorities {
+pub(crate) fn authorities(harness: &Harness) -> Authorities {
     Authorities::new(service::<dyn SecretCipher>(harness), harness.instance())
 }
 
-fn pool(harness: &Harness) -> Db {
+pub(crate) fn pool(harness: &Harness) -> Db {
     Db::from_connection(harness.db().clone())
 }
 
-async fn begin(harness: &Harness) -> Db {
+pub(crate) async fn begin(harness: &Harness) -> Db {
     Db::from_transaction(harness.db().begin().await.expect("a transaction"))
 }
 
-async fn commit(tx: Db) {
+pub(crate) async fn commit(tx: Db) {
     tx.into_transaction()
         .expect("nobody else holds the transaction")
         .expect("a transaction")
@@ -319,13 +322,13 @@ async fn commit(tx: Db) {
         .expect("the commit");
 }
 
-async fn backend(tx: &Db) -> i32 {
+pub(crate) async fn backend(tx: &Db) -> i32 {
     let asked = Statement::from_string(DbBackend::Postgres, "SELECT pg_backend_pid()");
     let row = tx.query_one(asked).await.unwrap().expect("a row");
     row.try_get_by_index(0).unwrap()
 }
 
-async fn until_somebody_waits_for(harness: &Harness, backend: i32) {
+pub(crate) async fn until_somebody_waits_for(harness: &Harness, backend: i32) {
     let waiting = format!(
         "SELECT pid::text FROM pg_stat_activity \
          WHERE datname = current_database() AND {backend} = ANY(pg_blocking_pids(pid))"
@@ -340,7 +343,7 @@ async fn until_somebody_waits_for(harness: &Harness, backend: i32) {
     }
 }
 
-async fn execute(harness: &Harness, sql: &str) {
+pub(crate) async fn execute(harness: &Harness, sql: &str) {
     harness
         .db()
         .execute_unprepared(sql)
@@ -348,11 +351,11 @@ async fn execute(harness: &Harness, sql: &str) {
         .unwrap_or_else(|error| panic!("{sql}: {error}"));
 }
 
-async fn rows(harness: &Harness, sql: &str) -> Vec<String> {
+pub(crate) async fn rows(harness: &Harness, sql: &str) -> Vec<String> {
     harness.database().rows(sql).await
 }
 
-async fn authority(harness: &Harness) -> Current {
+pub(crate) async fn authority(harness: &Harness) -> Current {
     let tx = begin(harness).await;
     let current = authorities(harness)
         .ensure(&tx, harness.clock().now())
@@ -362,7 +365,7 @@ async fn authority(harness: &Harness) -> Current {
     current
 }
 
-async fn invited(harness: &Harness, name: &str) -> Id {
+pub(crate) async fn invited(harness: &Harness, name: &str) -> Id {
     let tx = begin(harness).await;
     let id = create(&tx, name, &Id::ROOT_ACCOUNT, harness.clock().now())
         .await
@@ -371,7 +374,7 @@ async fn invited(harness: &Harness, name: &str) -> Id {
     id
 }
 
-async fn approved(harness: &Harness, id: &Id, key: &NodeKey) -> Result<String> {
+pub(crate) async fn approved(harness: &Harness, id: &Id, key: &NodeKey) -> Result<String> {
     authority(harness).await;
     let tx = begin(harness).await;
     let issued = approve(
@@ -394,7 +397,7 @@ async fn active(harness: &Harness, name: &str) -> Id {
     id
 }
 
-async fn usable(harness: &Harness, id: &Id) -> Result<(), String> {
+pub(crate) async fn usable(harness: &Harness, id: &Id) -> Result<(), String> {
     let tx = begin(harness).await;
     match nodes(harness).usable(&tx, id).await {
         Ok(node) => {
@@ -444,7 +447,7 @@ async fn lost(harness: &Harness) -> Vec<Raise> {
     polled(harness, PROBLEM_LOST).await
 }
 
-async fn polled(harness: &Harness, problem: &str) -> Vec<Raise> {
+pub(crate) async fn polled(harness: &Harness, problem: &str) -> Vec<Raise> {
     let source = harness
         .registry()
         .contributions()

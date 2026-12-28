@@ -425,7 +425,7 @@ fn generate() -> Result<Secret> {
     Ok(Secret::new(format!("{KEY_PREFIX}{}", groups.join("-"))))
 }
 
-fn hash(key: &str) -> String {
+pub(super) fn hash(key: &str) -> String {
     token_hash(&key.trim().to_ascii_uppercase())
 }
 

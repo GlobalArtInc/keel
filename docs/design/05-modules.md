@@ -1970,7 +1970,8 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - The module id and the feature are `cluster`; it requires `auth` and `notify` and names the library
   `keel-link` beside the SDK. `keel-bin` carries it behind its feature `cluster`, which is on by default
   and left out of the published binaries as long as no node can connect. An installation without nodes
-  has no port, menu entry or certificate authority of it.
+  has no port, menu entry or certificate authority of it: the listener starts in the ready hook and opens
+  the port with the first invitation.
 - It provides `dyn ClusterNodes` (`cluster::api`): the list of nodes, one node, `usable`, which locks
   a node for the transaction that puts work on it, `local`, the row of the panel's own server, when
   the database was last restored, and a counter of changes.
@@ -1980,7 +1981,7 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   node takes its name as a parameter that the server checks, as the last two take the host of the
   panel.
 - It contributes the section `cluster` of `config.yaml`, the problem sources
-  `cluster.authority.lost` and `cluster.replaced`, and the backup source `cluster`, whose restore
+  `cluster.authority.lost`, `cluster.replaced` and `cluster.listen`, and the backup source `cluster`, whose restore
   hook puts the nodes in doubt; the source forgets `cluster_state.settled`, by which a start
   finishes a restore that ended before the hook. The tables and the rules are in
   [13-cluster.md](13-cluster.md), "The registry".

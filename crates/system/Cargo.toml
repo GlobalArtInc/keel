@@ -144,6 +144,7 @@ axum = { workspace = true }
 futures = { workspace = true }
 insta = { workspace = true }
 keel-host = { workspace = true }
+keel-link = { workspace = true, features = ["testing"] }
 keel-testkit = { workspace = true }
 proptest = { workspace = true }
 tar = { workspace = true }

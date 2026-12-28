@@ -31,6 +31,9 @@ const APPROVE: &str = "UPDATE cluster_node SET state = 'active', approved_at = $
     WHERE id = $1";
 const REVOKE: &str = "UPDATE cluster_node SET state = 'revoked', revoked_at = $2, \
     revoked_by = $3 WHERE id = $1 AND state <> 'revoked'";
+const DOUBT: &str = "UPDATE cluster_node SET doubt = $2, doubt_at = $3 \
+    WHERE id = $1 AND kind = 'remote' AND removed_at IS NULL \
+    AND doubt IS DISTINCT FROM 'copied' AND doubt IS DISTINCT FROM $2";
 const CONFIRM: &str = "UPDATE cluster_node SET doubt = NULL, doubt_at = NULL WHERE id = $1";
 const RENAME: &str = "UPDATE cluster_node SET name = $2 WHERE id = $1";
 const END: &str = "UPDATE cluster_certificate SET ended_as = 'revoked', \
@@ -264,6 +267,20 @@ pub async fn replace(
     admission::close_all(tx, by, now).await?;
     execute(tx, END_ALL, [now.into()]).await?;
     Ok(current)
+}
+
+pub(super) async fn doubt(tx: &Db, id: &str, doubt: Doubt, now: DateTime<Utc>) -> Result<bool> {
+    transaction(tx)?;
+    let values = [id.into(), doubt.as_str().into(), now.into()];
+    let doubted = affected(tx, DOUBT, values).await? > 0;
+    if doubted {
+        tracing::warn!(
+            node = id,
+            doubt = doubt.as_str(),
+            "a node is in doubt; it answers reads alone until an administrator decides"
+        );
+    }
+    Ok(doubted)
 }
 
 pub async fn confirm(tx: &Db, id: &Id) -> Result<()> {
