@@ -400,15 +400,16 @@ previous one kept as `.orig`), checks each with the check the policy names, and 
 restarts `nginx`, `mariadb`, `postfix`, `dovecot`, `vsftpd` and every `php*-fpm` unit, stopping
 when one of them does not run. The preparation is idempotent and lives in the installer rather
 than in a hook of the release. For `dns` the same preparation is also the command `keel dns setup`,
-and for the mail of `panel` it is `keel panel setup mail` ("Setups of products" below).
+and for the mail and the FTP part of `panel` it is `keel panel setup mail` and `keel panel setup ftp`
+("Setups of products" below).
 
 Installing a second product later is `keel product enable <id>` followed by the restart it
 requests; the restart runs the same drain and pre-change logical dump as an update, and the new
 product's modules migrate before the port opens. Enabling `panel` this way prepares none of its
-daemons; the operator runs `keel panel setup mail` and installs the others by hand, the transfer
-root and the `ReadWritePaths` drop-in of the unit included, followed by a `daemon-reload` before
-the restart ([deploy/README.md](../../deploy/README.md)). `uninstall.sh` leaves the packages of a product
-and their configuration in place.
+daemons; the operator runs `keel panel setup mail` and `keel panel setup ftp` and installs the others
+by hand, the transfer root and the `ReadWritePaths` drop-in of the unit included, followed by a
+`daemon-reload` before the restart ([deploy/README.md](../../deploy/README.md)). `uninstall.sh`
+leaves the packages of a product and their configuration in place.
 
 `uninstall.sh --purge` removes the installation together with its data.
 
@@ -452,9 +453,10 @@ that sees both products ([../plan.md](../plan.md)).
 ### Setups of products
 
 The programs a product drives are prepared on the server by a command of the product that root runs:
-`keel dns setup`, and `keel panel setup <part>` with one part so far, `mail`. `keel containers setup` ([15-containers.md](15-containers.md)) is older and has
-code of its own. What such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade
-that every product bundle depends on. A product gives it one function of steps; the module runs them.
+`keel dns setup`, and `keel panel setup <part>` with two parts so far, `mail` and `ftp`.
+`keel containers setup` ([15-containers.md](15-containers.md)) is older and has code of its own. What
+such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade that every product bundle depends on. A
+product gives it one function of steps; the module runs them.
 
 | Key | Meaning |
 |-----|---------|
@@ -475,6 +477,9 @@ the check itself broke, and 2 that the command line is not known.
   worker of the agent does, passes `--turn-on` when a person asked to turn the product on, to the
   check as well.
 - **A running service** is reloaded or restarted when a file of it was written, and only then.
+- **A start is looked at.** A service that was started or restarted and does not run half a second
+  later is an error, since systemd reports the start of a simple service before the program has read
+  its configuration or opened its port. A repeat starts it again.
 - **A run that was cut short is made good.** Before a file is replaced, a package installed or a
   running service restarted, a mark for the service is made in `/run/keel-setup`, and it is removed when
   the service has taken the change or the file is put back; so a repeat reloads or starts what the
@@ -482,8 +487,8 @@ the check itself broke, and 2 that the command line is not known.
   enabled is not started then.
 - **Files of others.** A file is replaced by a rename, with its owner and mode kept, and only while it
   holds what the setup has read; a new one never takes the place of a file that appeared meanwhile.
-  A directory that is there is left as it is, and one that belongs to keel alone gets its owner and
-  mode back.
+  A directory that is there is left as it is; only the setup of the mail gives those that belong to
+  keel alone their owner and mode back.
 - Two setups never run at once: the second one ends with an error. Another program that is installing
   packages is waited for, up to five minutes.
 
@@ -547,6 +552,24 @@ would hold, the setup looks whether dovecot has somebody to serve:
   aside, may have mail in `/var/mail/<name>` or a directory `~/mail`. Before the setup installs a
   dovecot that is absent it leaves the note `/var/lib/keel-setup/panel-dovecot`, which stays for good,
   and with the note this look is skipped; so a repeat after a failed run is not refused.
+
+`keel panel setup ftp` installs `vsftpd` and `libpam-pwdfile` and makes `/etc/vsftpd`, in it `keel` and
+`keel-users` with mode `0700`, and an empty `keel/keel-panel-passwd` with mode `0600` when there is none.
+It writes the PAM service `/etc/pam.d/keel-panel-ftp` and a `/etc/vsftpd.conf` for virtual users; the file
+of the package is kept as `/etc/vsftpd.conf.orig` unless that name is taken. The texts are those of the
+installer, so a server the installer prepared has nothing to change. `vsftpd -v` parses the
+configuration from `/run` before the first file is written. The service is `vsftpd.service`; a change
+restarts it, which ends open FTP sessions.
+
+The file of the package is told by its digest among the `Conffiles` of `dpkg-query`. Any other content is
+refused, also a file of keel to which root has added a line, such as a range of passive ports.
+
+| Refusal | When |
+|---------|------|
+| `not_debian`, `not_a_folder`, `not_plain`, `masked` | as above, for `vsftpd.service` and the files of this setup |
+| `own_vsftpd_conf` | `/etc/vsftpd.conf` is neither the file of the package nor the one of keel |
+| `own_pam_service` | `/etc/pam.d/keel-panel-ftp` is there with another content |
+| `vsftpd_check` | vsftpd refuses the file that is there or the one keel would write |
 
 ## TLS
 

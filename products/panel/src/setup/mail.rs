@@ -691,14 +691,13 @@ mod tests {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::PathBuf;
-    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::sync::{MutexGuard, PoisonError};
 
     use keel::sdk::serde_json::{self, Value, json};
     use keel::setup::Asked;
 
     use super::*;
-
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    use crate::setup::tests::ONE_AT_A_TIME;
 
     const HERE: &str = "#!/bin/sh\nhere=${0%/usr/bin/*}\n";
     const PROGRAMS: [(&str, &str); 12] = [

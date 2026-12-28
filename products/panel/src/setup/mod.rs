@@ -1,3 +1,4 @@
+mod ftp;
 mod mail;
 
 use std::ffi::OsString;
@@ -30,6 +31,10 @@ enum Action {
 #[derive(Debug, Subcommand)]
 enum Part {
     #[command(
+        about = "Install vsftpd when it is missing, point it at the FTP accounts of the panel and start it when this run installed it"
+    )]
+    Ftp(Asked),
+    #[command(
         about = "Install postfix and dovecot when they are missing, point them at the mailboxes of keel and start them when this run installed them"
     )]
     Mail(Asked),
@@ -41,6 +46,7 @@ fn run(args: &[OsString]) -> ExitCode {
         Ok(Cli {
             action: Action::Setup(part),
         }) => match part {
+            Part::Ftp(asked) => setup::perform(asked, ftp::steps),
             Part::Mail(asked) => setup::perform(asked, mail::steps),
         },
         Err(error) => {
@@ -52,7 +58,11 @@ fn run(args: &[OsString]) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+
+    pub(super) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     #[test]
     fn the_command_line_is_whole_and_refuses_what_it_does_not_know() {
@@ -63,8 +73,10 @@ mod tests {
             let args: Vec<OsString> = args.iter().map(OsString::from).collect();
             run(&args)
         };
-        assert_eq!(code(&["setup", "mail", "--help"]), ExitCode::SUCCESS);
-        assert_eq!(code(&["setup", "mail", "--json"]), ExitCode::from(2));
+        for part in ["ftp", "mail"] {
+            assert_eq!(code(&["setup", part, "--help"]), ExitCode::SUCCESS);
+            assert_eq!(code(&["setup", part, "--json"]), ExitCode::from(2));
+        }
         assert_eq!(code(&["setup", "post"]), ExitCode::from(2));
         assert_eq!(code(&["setup"]), ExitCode::from(2));
     }

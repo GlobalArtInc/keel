@@ -3020,6 +3020,7 @@ dependencies = [
  "keel-kernel",
  "keel-system",
  "keel-testkit",
+ "md-5",
  "rcgen",
  "rustls",
  "tar",
