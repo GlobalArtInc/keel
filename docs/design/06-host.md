@@ -203,6 +203,15 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
 The socket the `Local` executor connects to is fixed by the directory layout:
 `/run/keel/agent.sock` ([09-operations.md](09-operations.md)).
 
+The `host` module also provides `keel_sdk::ProgramSetup`, over which the kernel installs the programs
+a product needs ([05-modules.md](05-modules.md#programs-a-product-needs)). `preview` is the answer of
+`host.software.preview` as it is. `start` is `host.software.install` of the whole program; when the
+agent answers `host.error.busy` and the unfinished job of `host.software.list` installs that same
+program, it answers the number of that job. `follow` reads `host.software.progress` into the task it
+is given and waits out 60 seconds of an agent that does not answer, since a recipe may restart it.
+`presence` reads `host.software.list` and says `partial` while an installation of the program still
+runs.
+
 ### keel-host-agent — the server side
 
 `keel-host-agent` is what the `privileged` subcommand runs under the `host` policy: the socket

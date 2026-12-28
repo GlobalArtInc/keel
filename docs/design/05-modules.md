@@ -2398,7 +2398,8 @@ version only and that another needs one more package source, which only root can
 PHP" is the table of the modules of the program `php` in the catalogue of the agent
 (`host.software.list`, [06-host.md](06-host.md)), a box per module and what it is for. A box is
 locked when the module can be neither installed nor removed, and its row then says why: the line
-root has to add to `agent.yaml`, or that it is a part of PHP. The form reads
+root has to add to `agent.yaml` or remove from `software.deny`, or that it is a part of PHP. The
+form reads
 `hosting.site.php.modules` and takes the rows from `hosting.site.php.release.options` and
 `hosting.site.php.module.options`. The panel holds no list of its own: the agent checks the names,
 the packages and the policy again. The page is behind the number of installed modules in the row of
@@ -2488,7 +2489,9 @@ touched. The form reads `hosting.database.postgresql.defaults`: a free port from
 the cluster when there is one, and whether PHP is installed without its `pgsql` module, which the
 form then offers to add. A program the policy of the host agent does not allow is refused by both
 with `hosting.database.postgresql.error.not_allowed`, which names the setting and what root has to
-add, so the form shows the reason and no button. The submission only queues the internal
+add, or, for a program that `software.deny` names, with `hosting.database.postgresql.error.barred`,
+which names what root has to remove, so the form shows the reason and no button. MariaDB has the
+same two keys. The submission only queues the internal
 `hosting.database.postgresql.setup`. It, the removal and both tasks of MariaDB share one task class,
 `hosting_database.engine`, so two submissions run one after the other, and it goes by what it finds: it
 follows a change of the software that is still

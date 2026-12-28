@@ -8,10 +8,11 @@ mod routed;
 mod summary;
 mod term;
 
+use keel_sdk::ProgramSetup;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{NodeLinks, PluginLauncher, Texts};
 
-use api::HostExecutor;
+use api::{HostExecutor, Setup};
 use config::{HostConfig, SECTION};
 use local::Local;
 use machine::Machine;
@@ -32,8 +33,10 @@ fn init(r: &mut Registrar) -> Result<()> {
     let attached = Arc::clone(&routed);
     let machine = Arc::new(Machine::new(routed.clone()));
     let started = Arc::clone(&machine);
+    let setup = Arc::new(Setup::new(routed.clone()));
     r.provide::<dyn HostExecutor>(routed)
         .provide::<dyn PluginLauncher>(local)
+        .provide::<dyn ProgramSetup>(setup)
         .require::<dyn Texts>()
         .function(machine::get(Arc::clone(&machine)))
         .function(summary::get(Arc::clone(&machine)))
@@ -67,7 +70,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_module_provides_the_executor_the_launcher_its_section_its_dictionaries_the_system_reads_the_system_card_and_three_series()
+    fn the_module_provides_the_executor_the_launcher_the_setup_of_programs_its_section_its_dictionaries_the_system_reads_the_system_card_and_three_series()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -133,9 +136,10 @@ mod tests {
             registrations.requires,
             [keel_sdk::runtime::ServiceKey::of::<dyn Texts>()]
         );
-        assert_eq!(registrations.provides.keys().count(), 2);
+        assert_eq!(registrations.provides.keys().count(), 3);
         assert!(registrations.provides.get::<dyn HostExecutor>().is_some());
         assert!(registrations.provides.get::<dyn PluginLauncher>().is_some());
+        assert!(registrations.provides.get::<dyn ProgramSetup>().is_some());
         let languages: Vec<&str> = registrations
             .i18n
             .iter()

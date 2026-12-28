@@ -190,6 +190,7 @@
           "title": "Removing MariaDB"
         },
         "error": {
+          "barred": "The policy of the host agent does not let the panel change MariaDB. Remove {remove} from {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
           "changed": "MariaDB on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components",
           "in_use": "MariaDB still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first",
           "kept": "The host agent finished the removal, but MariaDB is still on this server",
@@ -260,6 +261,7 @@
         "error": {
           "absent": "PostgreSQL for the clients is not on this server; install it first",
           "address": "The host agent named {host}:{port} as the address of PostgreSQL, which is not an address of this machine",
+          "barred": "The policy of the host agent does not let the panel install PostgreSQL. Remove {remove} from {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
           "broken": "The registration of PostgreSQL broke off; run the installation again",
           "changed": "PostgreSQL on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components and remove it there if it still has to go",
           "kept": "The host agent finished the removal, but PostgreSQL is still on this server",

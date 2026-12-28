@@ -7150,6 +7150,7 @@
             "title": "Removing MariaDB"
           },
           "error": {
+            "barred": "The policy of the host agent does not let the panel change MariaDB. Remove {remove} from {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
             "changed": "MariaDB on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components",
             "in_use": "MariaDB still holds {databases} database(s) and {logins} database user(s) of the panel. Delete them first",
             "kept": "The host agent finished the removal, but MariaDB is still on this server",
@@ -7220,6 +7221,7 @@
           "error": {
             "absent": "PostgreSQL for the clients is not on this server; install it first",
             "address": "The host agent named {host}:{port} as the address of PostgreSQL, which is not an address of this machine",
+            "barred": "The policy of the host agent does not let the panel install PostgreSQL. Remove {remove} from {setting} in /etc/keel/agent.yaml as root, restart keel-privileged.service and open this form again",
             "broken": "The registration of PostgreSQL broke off; run the installation again",
             "changed": "PostgreSQL on this server has changed since its removal was asked for, so nothing was removed. Look at its row in Components and remove it there if it still has to go",
             "kept": "The host agent finished the removal, but PostgreSQL is still on this server",
@@ -7568,6 +7570,7 @@
           "no_zone": "The account of the hosting user has no zone for this domain",
           "page": "The first page of the site could not be rendered",
           "php": "{php} is not a PHP version",
+          "php_barred": "The host agent does not allow this: root has to remove {remove} from {key} in /etc/keel/agent.yaml",
           "php_busy": "The installer is busy with another job. Try again when it ends.",
           "php_catalogue": "The host agent does not list PHP among its programs",
           "php_changed": "The modules have changed since this page was opened. Reload it and save again.",
@@ -7644,6 +7647,7 @@
         "php.purpose.soap": "SOAP services",
         "php.purpose.xml": "XML and feeds",
         "php.purpose.zip": "archives, plugin updates",
+        "php.reason.barred": "root has to remove {remove} from {key} in /etc/keel/agent.yaml",
         "php.reason.denied": "root has to add {add} to {key} in /etc/keel/agent.yaml",
         "php.reason.part": "A part of PHP, it cannot be removed",
         "php.restart": "Version {version}. PHP restarts after saving",
