@@ -1,0 +1,283 @@
+use std::fs;
+use std::time::Duration;
+
+use keel::prelude::*;
+use keel::sdk::chrono::Duration as Span;
+use keel_testkit::{Builder, Harness, Who, tokio};
+
+use crate::remote::execute;
+use crate::restored::forget_the_marks_of;
+use crate::support::{Site, composed, create, data, eventually, rows, run_job, state_becomes};
+
+const SOURCE: &str = "hosting_certificate.confirmed";
+const REISSUE_JOB: &str = "hosting.certificate.reissue";
+const RENEW_JOB: &str = "hosting.certificate.renew";
+const POLL_JOB: &str = "notify.problems.poll";
+const NOWHERE: &str = "https://127.0.0.1:9/directory";
+const ROWS: &str = "SELECT domain || ' ' || kind || ' ' || state || ' ' || coalesce(error, '-') || ' ' || coalesce(installed, '-') || ' ' || confirmed FROM hosting_certificate ORDER BY domain";
+const AWAITED: &str = "pending hosting.certificate.error.awaited - true";
+const LOST: &str = "error hosting.certificate.error.lost - true";
+const QUEUE: &str = "SELECT reissue_tries || ' ' || extract(epoch FROM reissue_at)::bigint FROM hosting_certificate WHERE kind = 'acme'";
+const SETTLE: Duration = Duration::from_millis(500);
+
+fn with_certificates(site: &Site) -> Builder {
+    composed(site).section(
+        "hosting_certificate",
+        json!({
+            "certs_dir": site.path("certs").display().to_string(),
+            "challenges_dir": site.path("acme").display().to_string(),
+        }),
+    )
+}
+
+async fn started_again(harness: Harness, site: &Site) -> Harness {
+    let database = harness.stop().await;
+    with_certificates(site).database(database).boot().await
+}
+
+async fn hosted(harness: &Harness, site: &Site, user: &str, domain: &str) -> (String, String) {
+    let made = harness
+        .call(
+            Who::A1,
+            "hosting.site.create",
+            json!({ "user": user, "domain": domain }),
+        )
+        .await;
+    let id = data(&made)["id"].as_str().expect("a site id").to_owned();
+    let key = rcgen::KeyPair::generate().expect("a key");
+    let certificate = rcgen::CertificateParams::new(vec![domain.to_owned()])
+        .expect("certificate parameters")
+        .self_signed(&key)
+        .expect("a certificate");
+    let uploaded = harness
+        .call(
+            Who::A1,
+            "hosting.certificate.upload",
+            json!({ "site": id, "certificate": certificate.pem(), "key": key.serialize_pem() }),
+        )
+        .await;
+    data(&uploaded);
+    let sql = format!(
+        "SELECT installed FROM hosting_certificate WHERE domain = '{domain}' AND state = 'active' AND confirmed"
+    );
+    eventually("the uploaded pair is served", async || {
+        !rows(harness, &sql).await.is_empty() && block(site, domain).contains("listen 443 ssl;")
+    })
+    .await;
+    (id, rows(harness, &sql).await.remove(0))
+}
+
+fn block(site: &Site, domain: &str) -> String {
+    fs::read_to_string(site.vhost(domain)).unwrap_or_default()
+}
+
+fn called(site: &Site, command: &str) -> usize {
+    site.calls().iter().filter(|call| *call == command).count()
+}
+
+async fn becomes(harness: &Harness, expected: &[String]) {
+    eventually(&format!("{expected:?}"), async || {
+        rows(harness, ROWS).await == expected
+    })
+    .await;
+}
+
+async fn ordered(harness: &Harness, times: usize) {
+    let sql = "SELECT count(*) || ' ' || count(*) FILTER (WHERE state IN ('queued', 'running')) FROM task_job WHERE function = 'hosting.certificate.issue'";
+    eventually(&format!("{times} finished orders"), async || {
+        rows(harness, sql).await == [format!("{times} 0")]
+    })
+    .await;
+}
+
+async fn refused(harness: &Harness) {
+    let shown = rows(harness, ROWS).await;
+    assert!(
+        shown[0].starts_with("acme.example acme error ")
+            && !shown[0].contains("hosting.certificate.error."),
+        "{shown:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_site_whose_files_are_gone_opens_without_tls_and_its_certificate_is_ordered_with_growing_pauses()
+ {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let directory = json!({ "key": "hosting.certificate.directory", "value": NOWHERE });
+    data(&harness.call(Who::Admin, "settings.set", directory).await);
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let (ours, _) = hosted(&harness, &site, &user, "acme.example").await;
+    hosted(&harness, &site, &user, "own.example").await;
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET not_after = created_at + interval '5 days'",
+    )
+    .await;
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET kind = 'acme' WHERE domain = 'acme.example'",
+    )
+    .await;
+    forget_the_marks_of(&harness, SOURCE).await;
+    for domain in ["acme.example", "own.example"] {
+        fs::remove_file(site.vhost(domain)).expect("the block goes");
+    }
+    fs::remove_dir_all(site.path("certs")).expect("the pairs go");
+    fs::create_dir(site.path("certs")).expect("an empty root");
+    site.check_pairs();
+
+    let harness = started_again(harness, &site).await;
+    let lost = [
+        format!("acme.example acme {AWAITED}"),
+        format!("own.example uploaded {LOST}"),
+    ];
+    becomes(&harness, &lost).await;
+    eventually("both sites are served without TLS", async || {
+        ["acme.example", "own.example"].iter().all(|domain| {
+            let block = block(&site, domain);
+            block.contains("listen 80;") && !block.contains("listen 443")
+        })
+    })
+    .await;
+    run_job(&harness, POLL_JOB).await;
+    let raised = "SELECT count(*)::text FROM notify_problem WHERE key = 'hosting.certificate.expiring' AND open";
+    assert_eq!(rows(&harness, raised).await, ["0"]);
+
+    let start = harness.clock().now();
+    let queued = |tries: i32, hours: i64| {
+        let due = harness.clock().now() + Span::hours(hours);
+        [format!("{tries} {}", due.timestamp())]
+    };
+    run_job(&harness, REISSUE_JOB).await;
+    ordered(&harness, 1).await;
+    refused(&harness).await;
+    assert_eq!(rows(&harness, QUEUE).await, queued(1, 1));
+    run_job(&harness, REISSUE_JOB).await;
+    ordered(&harness, 1).await;
+    harness.clock().set(start + Span::minutes(61));
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET error = 'hosting.certificate.error.paused' WHERE kind = 'acme'",
+    )
+    .await;
+    for job in [RENEW_JOB, REISSUE_JOB] {
+        run_job(&harness, job).await;
+        ordered(&harness, 2).await;
+    }
+    assert_eq!(rows(&harness, QUEUE).await, queued(2, 2));
+
+    fs::remove_file(site.vhost("acme.example")).expect("the block goes");
+    harness.clock().set(start + Span::hours(9));
+    run_job(&harness, REISSUE_JOB).await;
+    ordered(&harness, 2).await;
+
+    let by_hand = json!({ "site": ours });
+    let asked = harness
+        .call(Who::A1, "hosting.certificate.request", by_hand)
+        .await;
+    data(&asked);
+    ordered(&harness, 3).await;
+    refused(&harness).await;
+    assert_eq!(rows(&harness, QUEUE).await, queued(2, 1));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_certificate_whose_files_are_there_only_gets_its_mark() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let (_, stem) = hosted(&harness, &site, &user, "own.example").await;
+    forget_the_marks_of(&harness, SOURCE).await;
+    let row = "SELECT (to_jsonb(c) - 'confirmed')::text FROM hosting_certificate c";
+    let state = async |harness: &Harness| (rows(harness, row).await, block(&site, "own.example"));
+    let before = state(&harness).await;
+    let reloads = called(&site, "systemctl reload nginx");
+    site.check_pairs();
+    fs::rename(site.path("certs"), site.path("away")).expect("the root is out of reach");
+
+    let harness = started_again(harness, &site).await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(state(&harness).await, before);
+    assert_eq!(
+        rows(&harness, ROWS).await,
+        [format!("own.example uploaded active - {stem} false")]
+    );
+    fs::rename(site.path("away"), site.path("certs")).expect("the root is back");
+    becomes(
+        &harness,
+        &[format!("own.example uploaded active - {stem} true")],
+    )
+    .await;
+    assert_eq!(state(&harness).await, before);
+    assert_eq!(called(&site, "systemctl reload nginx"), reloads);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_row_older_than_the_pair_in_force_takes_that_pair_and_the_site_keeps_tls() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let domains = ["error.example", "pending.example"];
+    let mut taken = Vec::new();
+    for domain in domains {
+        let (_, stem) = hosted(&harness, &site, &user, domain).await;
+        taken.push(format!("{domain} uploaded active - {stem} true"));
+    }
+    let queue = "SELECT not_after || ' ' || reissue_tries || ' ' || coalesce(reissue_at::text, '-') FROM hosting_certificate ORDER BY domain";
+    let valid = rows(&harness, queue).await;
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET installed = 'keel-panel-older-' || domain, not_after = now(), state = split_part(domain, '.', 1), error = 'an earlier reason', reissue_at = now(), reissue_tries = 3",
+    )
+    .await;
+    forget_the_marks_of(&harness, SOURCE).await;
+    let blocks = || domains.map(|domain| block(&site, domain));
+    let before = blocks();
+    let reloads = called(&site, "systemctl reload nginx");
+    site.check_pairs();
+
+    let harness = started_again(harness, &site).await;
+    becomes(&harness, &taken).await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(rows(&harness, queue).await, valid);
+    assert_eq!(blocks(), before);
+    assert_eq!(called(&site, "systemctl reload nginx"), reloads);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_certificate_without_files_stays_as_it_is_until_its_server_block_can_be_read() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let (_, stem) = hosted(&harness, &site, &user, "own.example").await;
+    forget_the_marks_of(&harness, SOURCE).await;
+    for suffix in ["crt", "key"] {
+        fs::remove_file(site.path("certs").join(format!("{stem}.{suffix}")))
+            .expect("the pair goes");
+    }
+    let unreadable = b"\xff\n";
+    fs::write(site.vhost("own.example"), unreadable).expect("a block that is not text");
+    site.check_pairs();
+
+    let harness = started_again(harness, &site).await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(
+        rows(&harness, ROWS).await,
+        [format!("own.example uploaded active - {stem} false")]
+    );
+    assert_eq!(
+        fs::read(site.vhost("own.example")).expect("the block"),
+        unreadable
+    );
+    fs::remove_file(site.vhost("own.example")).expect("the block goes");
+    becomes(&harness, &[format!("own.example uploaded {LOST}")]).await;
+    harness.finish().await;
+}

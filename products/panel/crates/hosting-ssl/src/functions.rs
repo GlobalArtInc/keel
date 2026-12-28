@@ -1,5 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
+use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec};
@@ -12,6 +13,7 @@ use crate::certificate::{
 };
 use crate::install::{Installer, Store, detail, origin, parse_id};
 use crate::pem::Material;
+use crate::reissue::{pause, take};
 
 pub(crate) const REQUEST: &str = "hosting.certificate.request";
 pub(crate) const RENEW: &str = "hosting.certificate.renew";
@@ -39,12 +41,14 @@ const KEY_MAX: u32 = 16_384;
 #[schemars(crate = "keel::sdk::schemars")]
 struct Pick {
     id: Id,
+    #[serde(default)]
+    again: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Nothing {}
+pub(crate) struct Nothing {}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -93,8 +97,8 @@ struct Issued {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Renewing {
-    renewing: u64,
+pub(crate) struct Renewing {
+    pub(crate) renewing: u64,
 }
 
 #[derive(Deserialize)]
@@ -188,7 +192,7 @@ pub(crate) fn request(store: Arc<Store>) -> FunctionDef {
             async move {
                 let site = site_of(&call, &call.params().site.to_string()).await?;
                 let row = claim(&call, &store, &site, KIND_ACME).await?;
-                spawn_after_commit(&call, vec![row.id.clone()])?;
+                spawn_after_commit(&call, vec![(row.id.clone(), false)])?;
                 Ok(row)
             }
         })
@@ -315,30 +319,36 @@ pub(crate) fn renew(store: Arc<Store>) -> FunctionDef {
                     tracing::info!("the web server is turned off, so no certificate is renewed");
                     return Ok(Renewing { renewing: 0 });
                 }
-                let due = store.now()? + Duration::days(RENEW_BEFORE_DAYS);
-                let ids: Vec<String> = certificate::Entity::find()
+                let tx = call.tx()?;
+                let now = store.now()?;
+                let due = certificate::Entity::find()
                     .filter(
                         Condition::any()
                             .add(
-                                certificate::Column::Kind
-                                    .eq(KIND_ACME)
-                                    .and(certificate::Column::NotAfter.lt(due)),
+                                certificate::Column::Kind.eq(KIND_ACME).and(
+                                    certificate::Column::NotAfter
+                                        .lt(now + Duration::days(RENEW_BEFORE_DAYS)),
+                                ),
                             )
                             .add(certificate::Column::Error.eq(PAUSED)),
                     )
-                    .all(call.tx()?)
-                    .await?
-                    .into_iter()
-                    .map(|row| row.id)
-                    .collect();
-                let renewing = u64::try_from(ids.len()).unwrap_or(u64::MAX);
-                spawn_after_commit(&call, ids)?;
+                    .all(tx)
+                    .await?;
+                let mut orders = Vec::with_capacity(due.len());
+                for row in due {
+                    let again = row.installed.is_none() && row.reissue_at.is_some();
+                    if !again || take(tx, &row, now).await? {
+                        orders.push((row.id, again));
+                    }
+                }
+                let renewing = u64::try_from(orders.len()).unwrap_or(u64::MAX);
+                spawn_after_commit(&call, orders)?;
                 Ok(Renewing { renewing })
             }
         })
 }
 
-fn paused<P>(call: &Call<P>) -> Result<bool> {
+pub(crate) fn paused<P>(call: &Call<P>) -> Result<bool> {
     Ok(call.require::<dyn Components>()?.paused(RENEW))
 }
 
@@ -349,6 +359,14 @@ async fn issue_one(call: &Call<Pick>, store: &Arc<Store>) -> Result<Issued> {
         .one(db)
         .await?
         .ok_or_else(|| KeelError::not_found("keel.error.not_found"))?;
+    let again = call.params().again;
+    if again && row.installed.is_some() {
+        return Ok(Issued {
+            id,
+            domain: row.domain,
+            not_after: row.not_after,
+        });
+    }
     let site = site_of(call, &row.site_id).await?;
     let names = site.names();
     let directory = Directory {
@@ -409,12 +427,17 @@ async fn issue_one(call: &Call<Pick>, store: &Arc<Store>) -> Result<Issued> {
         }
         Err(error) => {
             let reason = detail(&error);
-            let error = if paused(call)? {
+            let paused = paused(call)?;
+            let error = if paused {
                 KeelError::unavailable(PAUSED)
             } else {
                 error
             };
-            installer.fail(db, &id, &error).await?;
+            if again && acme::domain_refused(&error) {
+                installer.await_again(db, &id).await?;
+            } else {
+                installer.fail(db, &id, &error).await?;
+            }
             note(
                 call,
                 &format!(
@@ -467,6 +490,13 @@ async fn claim<P>(
         .await?;
     let row = match existing {
         Some(existing) => {
+            let earliest = now + pause(0);
+            certificate::Entity::update_many()
+                .col_expr(certificate::Column::ReissueAt, Expr::value(Some(earliest)))
+                .filter(certificate::Column::Id.eq(existing.id.as_str()))
+                .filter(certificate::Column::ReissueAt.lt(earliest))
+                .exec(tx)
+                .await?;
             certificate::ActiveModel {
                 id: Set(existing.id),
                 state: Set(STATE_PENDING.to_owned()),
@@ -487,6 +517,9 @@ async fn claim<P>(
                 state: Set(STATE_PENDING.to_owned()),
                 error: Set(None),
                 installed: Set(None),
+                confirmed: Set(false),
+                reissue_at: Set(None),
+                reissue_tries: Set(0),
                 not_after: Set(None),
                 created_at: Set(now),
                 updated_at: Set(now),
@@ -498,28 +531,32 @@ async fn claim<P>(
     Ok(row)
 }
 
-fn spawn_after_commit<P>(call: &Call<P>, ids: Vec<String>) -> Result<()> {
-    if ids.is_empty() {
+fn spawn_after_commit<P>(call: &Call<P>, orders: Vec<(String, bool)>) -> Result<()> {
+    if orders.is_empty() {
         return Ok(());
     }
     let runner = call.require::<dyn TaskRunner>()?;
     call.after_commit(move |ctx| async move {
-        for id in ids {
+        for (id, again) in orders {
             runner
-                .spawn(TaskSpec {
-                    function: ISSUE.to_owned(),
-                    params: json!({ "id": id }),
-                    principal: ctx.principal().clone(),
-                    class: CLASS.to_owned(),
-                    sequence: Vec::new(),
-                    resumable: false,
-                    request_id: Some(ctx.request_id().to_owned()),
-                })
+                .spawn(ordered(&id, again, ctx.principal(), ctx.request_id()))
                 .await?;
         }
         Ok(())
     });
     Ok(())
+}
+
+pub(crate) fn ordered(id: &str, again: bool, principal: &Principal, request_id: &str) -> TaskSpec {
+    TaskSpec {
+        function: ISSUE.to_owned(),
+        params: json!({ "id": id, "again": again }),
+        principal: principal.clone(),
+        class: CLASS.to_owned(),
+        sequence: Vec::new(),
+        resumable: false,
+        request_id: Some(request_id.to_owned()),
+    }
 }
 
 pub(crate) async fn drop_rows<C: keel::sdk::sea_orm::ConnectionTrait>(

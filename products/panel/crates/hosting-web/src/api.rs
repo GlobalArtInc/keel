@@ -103,6 +103,11 @@ pub struct SiteTls {
     pub pair: Option<TlsPair>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServedBlock {
+    pub pair: Option<TlsPair>,
+}
+
 #[async_trait]
 pub trait SiteCertificates: Send + Sync {
     async fn tls(&self, db: &Db, site: &Id) -> Result<SiteTls>;
@@ -128,6 +133,8 @@ pub struct StandingSite {
 #[async_trait]
 pub trait Sites: Send + Sync {
     async fn render(&self, db: &Db, origin: Origin, site: &Id) -> Result<()>;
+    fn refresh(&self, site: &Id);
+    async fn served(&self, db: &Db, origin: Origin, site: &Id) -> Result<Option<ServedBlock>>;
     async fn document_root(&self, db: &Db, site: &Id) -> Result<Option<DocumentRoot>>;
     async fn standing(&self, db: &Db) -> Result<Vec<String>>;
     async fn standing_in(&self, db: &Db, scope: &AccountScope) -> Result<Vec<StandingSite>>;

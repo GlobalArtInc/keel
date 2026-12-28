@@ -28,7 +28,7 @@ const GROUPADD: &str =
     "echo \"groupadd $*\" >> LOG\nprintf '%s:x:%s:\\n' \"$3\" \"$2\" >> ROOT/group\n";
 const GROUPDEL: &str = "echo \"groupdel $*\" >> LOG\nawk -F: -v k=\"$1\" '$1 != k' ROOT/group > ROOT/group.new && mv ROOT/group.new ROOT/group\n";
 const CHECK: &str = "echo \"NAME $*\" >> LOG\nif [ -f FLAG ]; then echo \"NAME: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nexit 0\n";
-const NGINX: &str = "echo \"nginx $*\" >> LOG\nif [ -f ROOT/hold-nginx ]; then : > ROOT/held-nginx; while [ -f ROOT/hold-nginx ]; do if rm ROOT/pass-nginx 2>/dev/null; then break; fi; sleep 0.05; done; rm -f ROOT/held-nginx; fi\nif [ -f FLAG ]; then echo \"nginx: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nif grep -qs keel_test_refused ROOT/vhosts/*.conf; then echo \"nginx: [emerg] unknown directive \\\"keel_test_refused\\\" in ROOT/vhosts\" >&2; exit 1; fi\nexit 0\n";
+const NGINX: &str = "echo \"nginx $*\" >> LOG\nif [ -f ROOT/hold-nginx ]; then : > ROOT/held-nginx; while [ -f ROOT/hold-nginx ]; do if rm ROOT/pass-nginx 2>/dev/null; then break; fi; sleep 0.05; done; rm -f ROOT/held-nginx; fi\nif [ -f FLAG ]; then echo \"nginx: [emerg] the configuration of the test is broken\" >&2; exit 1; fi\nif grep -qs keel_test_refused ROOT/vhosts/*.conf; then echo \"nginx: [emerg] unknown directive \\\"keel_test_refused\\\" in ROOT/vhosts\" >&2; exit 1; fi\nif [ -f ROOT/pairs-checked ]; then\n  for file in $(sed -n 's/^ *ssl_certificate[_key]* \\(.*\\);$/\\1/p' ROOT/vhosts/*.conf 2>/dev/null); do\n    [ -f \"$file\" ] || { echo \"nginx: [emerg] cannot load certificate $file\" >&2; exit 1; }\n  done\nfi\nexit 0\n";
 const SYSTEMCTL: &str = r#"echo "systemctl $*" >> LOG
 case $1 in
   list-unit-files) printf 'php8.4-fpm.service enabled enabled\nphp8.3-fpm.service enabled enabled\n' ;;
@@ -313,6 +313,10 @@ impl Site {
         } else {
             fs::remove_file(self.flag(tool)).expect("the flag of a broken check is removed");
         }
+    }
+
+    pub(crate) fn check_pairs(&self) {
+        fs::write(self.path("pairs-checked"), "").expect("the mark of a check of the pairs");
     }
 
     pub(crate) fn vhost(&self, domain: &str) -> PathBuf {

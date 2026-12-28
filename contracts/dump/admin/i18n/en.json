@@ -7639,6 +7639,7 @@
         "empty": "No certificates yet",
         "error": {
           "acme": "The ACME directory answered: {detail}",
+          "awaited": "This server does not have this certificate. The panel orders a new one and repeats the order until the domain points to this server",
           "certificate": "The certificate cannot be read: {detail}",
           "challenge": "The directory offers no HTTP-01 challenge for {name}",
           "credentials": "The stored ACME account cannot be opened",
@@ -7647,6 +7648,7 @@
           "expired": "The certificate expired at {notAfter}",
           "id": "{id} is not an id",
           "key": "The private key must be one PEM block of an RSA, EC or PKCS #8 key",
+          "lost": "This server does not have the files of this certificate. Upload the certificate again",
           "names": "The certificate does not cover {name}",
           "order": "The order for {names} ended {status}: {detail}",
           "pair": "The private key does not belong to the certificate: {detail}",

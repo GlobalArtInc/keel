@@ -1,0 +1,132 @@
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Duration, Utc};
+use keel::sdk::sea_orm::sea_query::Expr;
+use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::system::TaskRunner;
+use keel::types::ErrorCode;
+use keel_hosting_web::api::Sites;
+use keel_system::cron::api::CronJob;
+
+use crate::certificate::{self, STATE_PENDING};
+use crate::confirm::AWAITED;
+use crate::functions::{Nothing, Renewing, ordered, paused};
+use crate::install::{Store, origin, parse_id};
+
+const REISSUE: &str = "hosting.certificate.reissue";
+const SCHEDULE: &str = "*/10 * * * *";
+const AT_ONCE: u64 = 10;
+const PAUSE_MAX_HOURS: i64 = 24;
+
+pub(crate) fn job() -> CronJob {
+    CronJob::new(REISSUE, SCHEDULE, |run| async move {
+        run.invoke(REISSUE, json!({})).await.map(drop)
+    })
+}
+
+pub(crate) fn pause(tries: i32) -> Duration {
+    Duration::hours((1_i64 << tries.clamp(0, 5)).min(PAUSE_MAX_HOURS))
+}
+
+pub(crate) fn reissue(store: Arc<Store>) -> FunctionDef {
+    function::<Nothing, Renewing>(REISSUE)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .level(Level::Admin)
+        .unowned()
+        .internal()
+        .handler(move |call: Call<Nothing>| {
+            let store = Arc::clone(&store);
+            async move {
+                Ok(Renewing {
+                    renewing: order_due(&call, &store).await?,
+                })
+            }
+        })
+}
+
+async fn order_due(call: &Call<Nothing>, store: &Store) -> Result<u64> {
+    if paused(call)? {
+        return Ok(0);
+    }
+    let db = call.db();
+    let now = store.now()?;
+    let due = certificate::Entity::find()
+        .filter(certificate::Column::Installed.is_null())
+        .filter(certificate::Column::ReissueAt.lte(now))
+        .order_by_asc(certificate::Column::ReissueAt)
+        .all(db)
+        .await?;
+    let sites = call.require::<dyn Sites>()?;
+    let runner = call.require::<dyn TaskRunner>()?;
+    let mut spawned = 0;
+    for row in due {
+        if spawned == AT_ONCE {
+            break;
+        }
+        let by = origin(call.principal(), call.request_id());
+        match sites.served(db, by, &parse_id(&row.site_id)?).await {
+            Ok(Some(_)) => {}
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(
+                    domain = row.domain,
+                    error = %error,
+                    "the host agent did not say whether the site of a certificate is served, so nothing is ordered for it yet"
+                );
+                if error.code() == ErrorCode::Unavailable {
+                    break;
+                }
+                continue;
+            }
+        }
+        if !take(db, &row, now).await? {
+            continue;
+        }
+        runner
+            .spawn(ordered(&row.id, true, call.principal(), call.request_id()))
+            .await?;
+        spawned += 1;
+    }
+    Ok(spawned)
+}
+
+pub(crate) async fn take<C: ConnectionTrait>(
+    db: &C,
+    row: &certificate::Model,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    Ok(certificate::Entity::update_many()
+        .col_expr(
+            certificate::Column::ReissueAt,
+            Expr::value(Some(now + pause(row.reissue_tries))),
+        )
+        .col_expr(
+            certificate::Column::ReissueTries,
+            Expr::value(row.reissue_tries.saturating_add(1)),
+        )
+        .col_expr(certificate::Column::State, Expr::value(STATE_PENDING))
+        .col_expr(certificate::Column::Error, Expr::value(AWAITED))
+        .col_expr(certificate::Column::UpdatedAt, Expr::value(now))
+        .filter(certificate::Column::Id.eq(row.id.as_str()))
+        .filter(certificate::Column::Installed.is_null())
+        .filter(certificate::Column::ReissueAt.eq(row.reissue_at))
+        .filter(certificate::Column::UpdatedAt.eq(row.updated_at))
+        .exec(db)
+        .await?
+        .rows_affected
+        > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pause_between_orders_doubles_from_an_hour_to_a_day() {
+        let hours: Vec<i64> = [0, 1, 2, 3, 4, 5, 6, i32::MAX]
+            .into_iter()
+            .map(|tries| pause(tries).num_hours())
+            .collect();
+        assert_eq!(hours, [1, 2, 4, 8, 16, 24, 24, 24]);
+    }
+}

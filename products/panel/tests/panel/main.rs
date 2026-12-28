@@ -4,6 +4,7 @@ mod backup_return;
 mod backup_rules;
 mod backup_state;
 mod bridge;
+mod certificates;
 mod components;
 mod config;
 mod db;

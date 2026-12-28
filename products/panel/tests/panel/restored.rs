@@ -25,12 +25,16 @@ const DOWN_SQL: &str = include_str!(
 const SETTLE: Duration = Duration::from_millis(500);
 
 async fn forget_as_the_restore_does(harness: &Harness) {
+    forget_the_marks_of(harness, SOURCE).await;
+}
+
+pub(crate) async fn forget_the_marks_of(harness: &Harness, name: &str) {
     let forgotten = harness
         .registry()
         .contributions()
         .of::<BackupSource>()
-        .find(|source| source.name() == SOURCE)
-        .expect("the source of the hosting users")
+        .find(|source| source.name() == name)
+        .expect("the source of the marks")
         .forgotten()
         .to_vec();
     assert!(!forgotten.is_empty());

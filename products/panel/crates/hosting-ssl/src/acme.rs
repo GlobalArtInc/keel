@@ -103,12 +103,19 @@ async fn answer(
 
 async fn finish(order: &mut instant_acme::Order, names: &[String]) -> Result<(String, String)> {
     let retries = RetryPolicy::new().timeout(WAIT);
-    let status = order.poll_ready(&retries).await.map_err(refused)?;
-    if status != OrderStatus::Ready {
+    let polled = order.poll_ready(&retries).await;
+    if !matches!(polled, Ok(OrderStatus::Ready)) {
+        let detail = problems(order).await;
+        if let Err(error) = polled
+            && detail.is_empty()
+        {
+            return Err(refused(error));
+        }
+        let status = format!("{:?}", order.state().status).to_lowercase();
         return Err(KeelError::unavailable(ORDER)
             .param("names", names.join(", "))
-            .param("status", format!("{status:?}").to_lowercase())
-            .param("detail", problems(order).await));
+            .param("status", status)
+            .param("detail", detail));
     }
     let key = order.finalize().await.map_err(refused)?;
     let chain = order.poll_certificate(&retries).await.map_err(refused)?;
@@ -128,6 +135,15 @@ async fn problems(order: &mut instant_acme::Order) -> String {
         );
     }
     found.join("; ")
+}
+
+pub(crate) fn domain_refused(error: &KeelError) -> bool {
+    error.key() == ORDER
+        && error
+            .params()
+            .get("detail")
+            .and_then(Value::as_str)
+            .is_some_and(|detail| !detail.is_empty())
 }
 
 async fn account<P>(
@@ -213,6 +229,18 @@ fn refused(error: instant_acme::Error) -> KeelError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_challenge_the_directory_refused_counts_as_a_refusal_of_the_domain() {
+        let order = |detail: &str| KeelError::unavailable(ORDER).param("detail", detail);
+        assert!(domain_refused(&order("no such host")));
+        assert!(!domain_refused(&order("")));
+        for key in [ACME, CREDENTIALS, "host.error.timeout"] {
+            assert!(!domain_refused(
+                &KeelError::unavailable(key).param("detail", "no such host")
+            ));
+        }
+    }
 
     #[test]
     fn a_challenge_file_is_the_token_under_the_drop_in_prefix_and_only_a_plain_token_passes() {
