@@ -6,6 +6,7 @@ mod functions;
 mod host;
 mod lifecycle;
 mod limit;
+mod links;
 mod modules;
 mod names;
 mod overrides;
@@ -52,6 +53,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let started = Arc::clone(&renderer);
     let catching_up = Arc::clone(&renderer);
     let emptying = Arc::clone(&renderer);
+    let linked = Arc::clone(&renderer);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn HostingHomes>()
@@ -118,6 +120,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(svc::kind(Arc::clone(&turn)))
         .contribute(problems::source(Arc::clone(&turn)))
         .contribute(problems::stuck())
+        .contribute(problems::links(linked))
         .contribute(lifecycle::contribution(turn, emptying))
         .contribute(
             ConfigTemplate::new(

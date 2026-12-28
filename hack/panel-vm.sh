@@ -112,7 +112,11 @@ $USER_NAME and fetches that through nginx. It creates the second hosting user
 $OTHER_NAME with a file of mode 0644, puts a link to its directory in the place
 of the document root of $USER_NAME, then in the place of a directory above the
 root, and finds nginx answering 403 or 404 and never the file, while a link to
-another directory of the home of $USER_NAME is served. It
+another directory of the home of $USER_NAME is served. With both homes open to
+the panel it finds the same link made by root answering 403 or 404 and, after a
+restart of $UNIT, named by the problem hosting.site.link until $USER_NAME makes
+it again, and a link to the directory of $OTHER_NAME named by
+hosting.site.link_foreign. It
 suspends the account and finds $USER_NAME locked and expired and the site
 answering 403, resumes it and finds both open again, then deletes the
 account and finds the server block, the pool, $USER_NAME and its home gone,
@@ -441,6 +445,21 @@ as_user() {
   runuser -u "$USER_NAME" -- /bin/sh -c "$1"
 }
 
+link_problem_is() {
+  [ "$(call notify.problem.list 2>/dev/null | python3 -c '
+import json, sys
+rows = json.load(sys.stdin)["data"]["data"]
+keys = [row["key"] for row in rows if row["key"].startswith("hosting.site.link") and row["subject"] == sys.argv[1] and row["open"]]
+print(" ".join(keys) or "none")
+' "$1")" = "$2" ]
+}
+
+polled_link_problem_is() {
+  call cron.job.run "id=$POLL_JOB" >/dev/null 2>&1 || true
+  sleep 2
+  link_problem_is "$1" "$2"
+}
+
 links_proof() {
   local account=$1 site=$2 php=$3 other
   say "--- a link in the place of the document root"
@@ -454,6 +473,20 @@ links_proof() {
   as_user "rm '$DOC_ROOT' && ln -s '$DOC_ROOT.own' '$DOC_ROOT'"
   check "a link to another directory of the home of $USER_NAME is served" shows /file.txt own
   check "the index.php behind that link is served through the pool" serves_index "$DOMAIN"
+  chmod 0711 "$HOME_DIR" "$OTHER_HOME"
+  as_user "rm '$DOC_ROOT'"
+  ln -s "$DOC_ROOT.own" "$DOC_ROOT"
+  check "the same link made by root is not followed" withheld /file.txt
+  check "$UNIT starts again" systemctl restart "$UNIT"
+  check "a run of $POLL_JOB opens hosting.site.link for $DOMAIN" eventually polled_link_problem_is "$site" hosting.site.link
+  check "$USER_NAME makes the link again" runuser -u "$USER_NAME" -- ln -sfn "$DOC_ROOT.own" "$DOC_ROOT"
+  check "the link made again is served" shows /file.txt own
+  check "the next run of $POLL_JOB clears it" eventually polled_link_problem_is "$site" none
+  as_user "ln -sfn '$OTHER_HOME/$DOMAIN' '$DOC_ROOT'"
+  check "a link to the directory of $OTHER_NAME opens hosting.site.link_foreign" eventually polled_link_problem_is "$site" hosting.site.link_foreign
+  as_user "ln -sfn '$DOC_ROOT.own' '$DOC_ROOT'"
+  check "the problem is cleared once the link leads home" eventually polled_link_problem_is "$site" none
+  chmod 0710 "$HOME_DIR" "$OTHER_HOME"
   as_user "rm '$DOC_ROOT' && mv '$DOC_ROOT.own' '$DOC_ROOT' && mkdir '$DOC_ROOT/public' && printf own > '$DOC_ROOT/public/file.txt'"
   check "keel ctl hosting.site.edit moves the root to $DOMAIN/public" call hosting.site.edit "id=$site" "aliases=[\"$ALIAS\"]" "root=$DOMAIN/public" "php=\"$php\""
   check "the site $DOMAIN turns active under the new root" eventually site_state_is "$site" active

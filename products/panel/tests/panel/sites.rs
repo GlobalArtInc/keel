@@ -1,5 +1,6 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
@@ -7,6 +8,7 @@ use keel::types::{ErrorCode, TaskState};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
+use crate::remote::execute;
 use crate::support::{
     OLDER_PHP, PATIENCE, PHP, Site, composed, create, data, eventually, panel, rows, run_job,
     state_becomes,
@@ -17,6 +19,8 @@ const NO_SOURCES: &str =
 const CREATE: &str = "hosting.site.create";
 const EDIT: &str = "hosting.site.edit";
 const POLL_JOB: &str = "notify.problems.poll";
+pub(crate) const OUTDATED: &str = "SELECT params_json->>'domain' || ' ' || severity || ' ' || coalesce(account_id, '-') || ' ' || (params_json->>'error') FROM notify_problem WHERE cleared_at IS NULL AND key = 'hosting.site.outdated' ORDER BY 1";
+const LINKS: &str = "SELECT key || ' ' || severity || ' ' || coalesce(account_id, '-') || ' ' || (params_json->>'domain') || ' ' || (params_json->>'path') || ' ' || (params_json->>'user') FROM notify_problem WHERE cleared_at IS NULL AND source = 'hosting.site.link' ORDER BY 1";
 const ROOT_REFUSED: &str = "hosting.site.error.root";
 const UNPREPARED: &str = "hosting.site.error.unprepared";
 const USER_TOOLS: [&str; 6] = [
@@ -81,6 +85,25 @@ async fn edited(harness: &Harness, params: Value) {
     let reply = harness.call(Who::A1, EDIT, params).await;
     assert_eq!(data(&reply)["state"], json!("pending"));
     served(harness, &id, "active").await;
+}
+
+pub(crate) async fn problems_become(harness: &Harness, sql: &str, expected: &[String]) {
+    eventually(&format!("the open problems {expected:?}"), async || {
+        run_job(harness, POLL_JOB).await;
+        rows(harness, sql).await == expected
+    })
+    .await;
+}
+
+fn leads_to_usr(site: &Site, user: &str, domain: &str) -> (PathBuf, String) {
+    let root = site.home(user).join(domain);
+    fs::remove_dir_all(&root).expect("the root goes");
+    symlink("/usr", &root).expect("a link to a directory of root");
+    let named = format!(
+        "hosting.site.link_foreign critical - {domain} {} hp_{user}",
+        root.display()
+    );
+    (root, named)
 }
 
 fn read(path: &std::path::Path) -> String {
@@ -1100,6 +1123,7 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
         fs::write(site.vhost(domain), older).expect("the block of an older version");
         ids.push(id);
     }
+    let (_, link) = leads_to_usr(&site, "alice", domains[0]);
     site.break_check("nginx", true);
     let before = effects(&site).len();
     let database = harness.stop().await;
@@ -1114,16 +1138,12 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
             >= count
     };
     eventually("every block is tried", async || tries(domains.len())).await;
-    let open = "SELECT params_json->>'domain' || ' ' || severity || ' ' || coalesce(account_id, '-') || ' ' || (params_json->>'error') FROM notify_problem WHERE cleared_at IS NULL AND key = 'hosting.site.outdated' ORDER BY 1";
     let problem = |domain: &str| {
         format!("{domain} critical - nginx: [emerg] the configuration of the test is broken")
     };
-    eventually("a problem for each block without a guard", async || {
-        run_job(&harness, POLL_JOB).await;
-        rows(&harness, open).await
-            == ["a.example", "b.example", "c.example", "e.example"].map(problem)
-    })
-    .await;
+    let open = ["a.example", "b.example", "c.example", "e.example"].map(problem);
+    problems_become(&harness, OUTDATED, &open).await;
+    assert!(rows(&harness, LINKS).await.is_empty());
 
     site.break_check("nginx", false);
     edited(
@@ -1137,19 +1157,73 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
     assert_eq!(data(&deleted)["deleted"], json!(1));
     run_job(&harness, POLL_JOB).await;
     assert_eq!(
-        rows(&harness, open).await,
+        rows(&harness, OUTDATED).await,
         ["c.example", "e.example"].map(problem)
     );
+    problems_become(&harness, LINKS, &[link]).await;
     let database = harness.stop().await;
 
     let harness = composed(&site).database(database).boot().await;
-    eventually("the renewed blocks close the last problems", async || {
-        run_job(&harness, POLL_JOB).await;
-        rows(&harness, open).await.is_empty()
-    })
-    .await;
+    problems_become(&harness, OUTDATED, &[]).await;
     assert!(read(&site.vhost("c.example")).contains(&home));
     assert!(read(&site.vhost("e.example")).contains(NO_SOURCES));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_link_nginx_does_not_follow_is_a_problem_and_a_look_that_fails_leaves_it_open() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let mut links = Vec::new();
+    for (who, name) in [(Who::A1, "alice"), (Who::A2, "carol")] {
+        let owner = user(&harness, who, name).await;
+        let domain = format!("{name}.example");
+        let id = site_of(&harness, who, json!({ "user": owner, "domain": domain })).await;
+        served(&harness, &id, "active").await;
+        links.push(leads_to_usr(&site, name, &domain));
+    }
+    let [(_, alice), (root, carol)] = <[_; 2]>::try_from(links).expect("two links");
+    let account = json!({ "id": harness.fixtures().accounts.a1 });
+    let suspended = harness
+        .call(Who::Reseller, "keel.account.suspend", account.clone())
+        .await;
+    assert_eq!(data(&suspended)["changed"], json!(true));
+    eventually("the suspended site is refused", async || {
+        read(&site.vhost("alice.example")).contains("return 403;")
+            && rows(&harness, "SELECT DISTINCT state FROM hosting_site").await == ["active"]
+    })
+    .await;
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    problems_become(&harness, LINKS, std::slice::from_ref(&carol)).await;
+    let resumed = harness
+        .call(Who::Reseller, "keel.account.resume", account)
+        .await;
+    assert_eq!(data(&resumed)["changed"], json!(true));
+    problems_become(&harness, LINKS, &[alice.clone(), carol]).await;
+    execute(
+        &harness,
+        "UPDATE hosting_user SET home = 'lost' WHERE name = 'hp_alice'",
+    )
+    .await;
+    fs::remove_file(&root).expect("the link is removed");
+    fs::create_dir(&root).expect("a directory of the user");
+    let alone = [alice];
+    problems_become(&harness, LINKS, &alone).await;
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    let behind = "alice.example critical - hosting.site.error.home".to_owned();
+    problems_become(&harness, OUTDATED, &[behind]).await;
+    run_job(&harness, POLL_JOB).await;
+    assert_eq!(rows(&harness, LINKS).await, alone);
+    execute(
+        &harness,
+        "UPDATE hosting_user SET home = NULL WHERE name = 'hp_alice'",
+    )
+    .await;
+    problems_become(&harness, LINKS, &[]).await;
     harness.finish().await;
 }
 
