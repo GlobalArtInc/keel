@@ -10,6 +10,8 @@ use crate::support::{
     OLDER_PHP, PATIENCE, PHP, Site, create, data, eventually, panel, rows, state_becomes,
 };
 
+const NO_SOURCES: &str =
+    "    location ~* \\.(php[0-9]*|phtml|pht|phps|phar)$ {\n        return 404;\n    }\n";
 const CREATE: &str = "hosting.site.create";
 const USER_TOOLS: [&str; 5] = ["useradd ", "userdel ", "usermod ", "groupadd ", "groupdel "];
 
@@ -90,6 +92,11 @@ async fn a_site_renders_its_server_block_and_pool_after_commit_and_reloads() {
         "{vhost}"
     );
     assert!(!vhost.contains("return 403;"), "{vhost}");
+    let handled = vhost
+        .find("    location ~ \\.php$ {\n")
+        .expect("the handler");
+    let refused = vhost.find(NO_SOURCES).expect("the refusal");
+    assert!(handled < refused, "{vhost}");
     let pool = read(&site.pool("example.com"));
     assert!(pool.starts_with("[keel-panel-example.com]\n"), "{pool}");
     assert!(pool.contains("user = hp_alice\n"), "{pool}");
@@ -145,6 +152,7 @@ async fn a_failing_nginx_check_leaves_the_previous_config_and_marks_the_site() {
     served(&harness, &id, "active").await;
     let before = read(&site.vhost("example.org"));
     assert!(before.contains("try_files $uri $uri/ =404;"), "{before}");
+    assert!(before.contains(NO_SOURCES), "{before}");
     assert!(!site.pool("example.org").exists());
 
     site.break_check("nginx", true);

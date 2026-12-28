@@ -467,6 +467,13 @@ replaced and the close of M4 removed; at M4 a broken template rolls back without
 in CI against a stub check and reload and on a machine by `hack/host-vm.sh` and `hack/dns-vm.sh`,
 where `named` keeps its process and its serial and answers every query during the broken apply.
 
+The server block of a site answers 404 for a name that ends in `.php`, also with digits after it,
+`.phtml`, `.pht`, `.phps` or `.phar`, in letters of any case. A file with another ending, `.inc` and
+`.php.bak` among them, is served as it is. In a site with a PHP version the handler of `.php` stands
+before this rule. nginx takes the first regular expression that matches, and the overrides of the site
+stand before both, so a `location ~ \.phar$` of an administrator wins; a `location` by prefix needs `^~`
+for that.
+
 ## The agent protocol
 
 One request and one response per operation; the same frames go over the unix socket on a single
