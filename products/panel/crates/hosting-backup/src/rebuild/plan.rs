@@ -13,7 +13,7 @@ use keel_hosting_web::api::Sites;
 use keel_system::backup::api::{Copies, CopyState, CopyView, StorageChoice, StorageState, choices};
 
 use super::row::{Column, Entity};
-use super::{BATCH, DONE, PARTIAL, WAITING};
+use super::{BATCH, DONE, PARTIAL, WAITING, homeless};
 use crate::STATE_ACTIVE;
 use crate::away::SOURCE;
 use crate::back::is_there;
@@ -27,7 +27,7 @@ const TAKEN: &str = "hosting.backup.rebuild.reason.taken";
 const HOME: &str = "hosting.backup.rebuild.reason.home";
 const SUSPENDED: &str = "hosting.backup.rebuild.reason.suspended";
 const HELD: &str = "hosting.backup.rebuild.reason.held";
-const NONE: &str = "hosting.backup.rebuild.reason.none";
+pub(super) const NONE: &str = "hosting.backup.rebuild.reason.none";
 const SEALED: &str = "hosting.backup.rebuild.reason.sealed";
 const STORAGE: &str = "hosting.backup.rebuild.reason.storage";
 const POSTGRES: &str = "hosting.backup.rebuild.reason.postgres";
@@ -36,12 +36,12 @@ const PHP: &str = "hosting.backup.rebuild.reason.php";
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Unasked {}
+pub(super) struct Unasked {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
 #[schemars(crate = "keel::sdk::schemars")]
-enum Outlook {
+pub(super) enum Outlook {
     Ready,
     Short,
     Barred,
@@ -50,8 +50,8 @@ enum Outlook {
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Reason {
-    key: &'static str,
+pub(super) struct Reason {
+    pub(super) key: &'static str,
     params: Value,
 }
 
@@ -63,31 +63,34 @@ pub(crate) struct Share {
     pub(crate) postgres: Vec<String>,
     #[serde(default)]
     pub(crate) without: Vec<String>,
+    #[serde(default)]
+    pub(crate) held: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
-struct Chosen {
-    backup: String,
-    created_at: DateTime<Utc>,
-    bytes: Option<u64>,
-    share: Share,
+pub(super) struct Chosen {
+    pub(super) backup: String,
+    pub(super) created_at: DateTime<Utc>,
+    pub(super) bytes: Option<u64>,
+    pub(super) is_away: bool,
+    pub(super) share: Share,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Planned {
-    row: Option<String>,
+pub(super) struct Planned {
+    pub(super) row: Option<String>,
     account: String,
-    user: String,
-    site: Option<String>,
-    name: String,
+    pub(super) user: String,
+    pub(super) site: Option<String>,
+    pub(super) name: String,
     state: String,
-    outlook: Outlook,
-    reasons: Vec<Reason>,
-    copy: Option<Chosen>,
+    pub(super) outlook: Outlook,
+    pub(super) reasons: Vec<Reason>,
+    pub(super) copy: Option<Chosen>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -100,6 +103,7 @@ struct Plan {
 struct Found {
     row: backup::Model,
     bytes: Option<u64>,
+    is_away: bool,
     barred: Option<Reason>,
 }
 
@@ -191,6 +195,7 @@ impl Shelves {
                 return Ok(Found {
                     row,
                     bytes,
+                    is_away: false,
                     barred: None,
                 });
             }
@@ -212,6 +217,7 @@ impl Shelves {
             return Ok(Found {
                 row,
                 bytes: Some(copy.bytes),
+                is_away: true,
                 barred,
             });
         }
@@ -219,6 +225,7 @@ impl Shelves {
             Some(row) => Ok(Found {
                 row,
                 bytes: None,
+                is_away: true,
                 barred: Some(Reason::new(SEALED, json!({}))),
             }),
             None => Err(Reason::new(NONE, json!({}))),
@@ -244,6 +251,7 @@ impl Claimed {
                 share.without.push(name.clone());
             }
         }
+        share.held = self.held(row);
         share
     }
 
@@ -271,7 +279,7 @@ impl Claimed {
     }
 }
 
-fn read(id: &str, name: &str) -> Result<Id> {
+pub(super) fn read(id: &str, name: &str) -> Result<Id> {
     id.parse()
         .map_err(|_| KeelError::internal(SITE_ROW).param("site", name))
 }
@@ -324,7 +332,10 @@ async fn usable<P>(
     Ok(usable)
 }
 
-async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
+pub(super) async fn plan<P>(
+    call: &Call<P>,
+    queued: Option<&BTreeSet<String>>,
+) -> Result<Vec<Planned>> {
     let db = call.db();
     let sites = call.require::<dyn Sites>()?;
     let rows = Entity::find()
@@ -332,8 +343,10 @@ async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
         .order_by_asc(Column::Id)
         .all(db)
         .await?;
-    let absent = call.require::<dyn HostingUsers>()?.absent(db).await?;
+    let users = call.require::<dyn HostingUsers>()?;
+    let absent = users.absent(db).await?;
     let absent: Vec<Id> = absent.into_iter().map(|user| user.id).collect();
+    let away = homeless(users.as_ref(), db, &rows).await?;
     let known: BTreeSet<String> = rows.iter().filter_map(|row| row.site_id.clone()).collect();
 
     let mut claimed: BTreeMap<String, Claimed> = BTreeMap::new();
@@ -345,7 +358,8 @@ async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
             back.postgres.extend(row.postgres.0);
             continue;
         }
-        planned.push(Planned {
+        let is_gone = row.lost && !away.contains(&row.user_id);
+        let mut one = Planned {
             row: Some(row.id),
             account: row.account_id,
             user: row.user_id,
@@ -355,7 +369,11 @@ async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
             outlook: Outlook::Ready,
             reasons: Vec::new(),
             copy: None,
-        });
+        };
+        if is_gone {
+            one.bar(Reason::new(NONE, json!({})));
+        }
+        planned.push(one);
     }
     for site in sites.of_users(db, &absent).await? {
         if !known.contains(&site.id) {
@@ -383,6 +401,9 @@ async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
     let mut shelves = Shelves::of(call, &ids).await?;
     let mut found: BTreeMap<usize, Found> = BTreeMap::new();
     for (index, one) in planned.iter_mut().enumerate() {
+        if one.outlook == Outlook::Barred {
+            continue;
+        }
         if let Some((name, hurdle)) = hurdles.get(&read(&one.user, &one.name)?) {
             one.bar(Reason::of(hurdle.clone(), name));
             continue;
@@ -403,7 +424,13 @@ async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
     let mut newest: Vec<(usize, Found)> = found.into_iter().collect();
     newest.sort_by_key(|(_, found)| Reverse((found.row.created_at, found.row.id.clone())));
     let nothing = BTreeSet::new();
-    for (index, Found { row, bytes, barred }) in newest {
+    for (index, found) in newest {
+        let Found {
+            row,
+            bytes,
+            is_away,
+            barred,
+        } = found;
         let one = &mut planned[index];
         let claimed = claimed.entry(one.user.clone()).or_default();
         if let Some(reason) = barred {
@@ -411,8 +438,13 @@ async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
             one.bar(reason);
             continue;
         }
+        let is_passed_over =
+            queued.is_some_and(|queued| one.row.as_ref().is_none_or(|row| !queued.contains(row)));
+        if is_passed_over {
+            claimed.hold(&row);
+            continue;
+        }
         let share = claimed.share(&row, usable.get(&one.user).unwrap_or(&nothing));
-        let held = claimed.held(&row);
         if let Some(version) = lacking.get(&row.site_id) {
             one.shorten(Reason::new(PHP, json!({ "version": version })));
         }
@@ -420,8 +452,9 @@ async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
             let names = share.without.join(", ");
             one.shorten(Reason::new(POSTGRES, json!({ "names": names })));
         }
-        if !held.is_empty() {
-            one.shorten(Reason::new(HELD, json!({ "names": held.join(", ") })));
+        if !share.held.is_empty() {
+            let names = share.held.join(", ");
+            one.shorten(Reason::new(HELD, json!({ "names": names })));
         }
         if has_left_out(row.left_out) {
             one.shorten(Reason::new(INCOMPLETE, json!({ "count": row.left_out })));
@@ -430,6 +463,7 @@ async fn plan<P>(call: &Call<P>) -> Result<Vec<Planned>> {
             backup: row.id,
             created_at: row.created_at,
             bytes,
+            is_away,
             share,
         });
     }
@@ -444,7 +478,7 @@ pub(crate) fn planned() -> FunctionDef {
         .internal()
         .handler(|call: Call<Unasked>| async move {
             Ok(Plan {
-                rows: plan(&call).await?,
+                rows: plan(&call, None).await?,
             })
         })
 }

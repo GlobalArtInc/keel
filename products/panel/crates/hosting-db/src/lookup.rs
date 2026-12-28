@@ -6,7 +6,9 @@ use keel::sdk::sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, Query
 use keel_dbclient::api::Rights;
 use keel_host::api::Origin;
 
-use crate::api::{Databases, PostgresAccess, PostgresBar, PostgresDatabase, local_postgres};
+use crate::api::{
+    Databases, Failed, FailedKind, PostgresAccess, PostgresBar, PostgresDatabase, local_postgres,
+};
 use crate::database::{self, STATE_ACTIVE};
 use crate::host::{Effects, Errand};
 use crate::place::plain_database;
@@ -29,6 +31,12 @@ impl Lookup {
         Ok(())
     }
 
+    fn attached(&self) -> Result<&Effects> {
+        self.effects
+            .get()
+            .ok_or_else(|| KeelError::internal(DETACHED))
+    }
+
     async fn held(
         db: &Db,
         account: &Id,
@@ -48,6 +56,20 @@ impl Lookup {
 
 fn names(rows: Vec<database::Model>) -> Vec<String> {
     rows.into_iter().map(|row| row.name).collect()
+}
+
+fn failed_login(row: login::Model) -> Failed {
+    let needs_password = row.on_host != Some(true) && row.kept_secret_enc.is_none();
+    Failed {
+        id: row.id,
+        name: row.name,
+        kind: if needs_password {
+            FailedKind::LoginWithoutPassword
+        } else {
+            FailedKind::Login
+        },
+        changed_at: row.updated_at,
+    }
 }
 
 fn barred(row: &database::Model) -> Option<PostgresBar> {
@@ -197,10 +219,7 @@ impl Databases for Lookup {
             )
             .all(db)
             .await?;
-        let effects = self
-            .effects
-            .get()
-            .ok_or_else(|| KeelError::internal(DETACHED))?;
+        let effects = self.attached()?;
         let errand = Errand::by(db.clone(), origin.clone());
         let mut first = None;
         for (login, rights) in moved(restored, &grants, logins) {
@@ -217,6 +236,46 @@ impl Databases for Lookup {
             }
         }
         first.map_or(Ok(()), Err)
+    }
+
+    async fn compare(&self, db: &Db, origin: &Origin) -> Result<()> {
+        let effects = self.attached()?;
+        if effects.paused() {
+            return Ok(());
+        }
+        let errand = Errand::by(db.clone(), origin.clone());
+        let databases = effects.check_undumped(&errand).await;
+        effects.check_uncompared(&errand).await?;
+        databases
+    }
+
+    async fn failed(&self, db: &Db, user: &Id) -> Result<Vec<Failed>> {
+        let user = user.to_string();
+        let databases = database::Entity::find()
+            .filter(database::Column::UserId.eq(user.as_str()))
+            .filter(database::Column::ServerId.eq(LOCAL))
+            .filter(database::Column::State.eq(database::STATE_ERROR))
+            .order_by_asc(database::Column::Name)
+            .all(db)
+            .await?;
+        let logins = login::Entity::find()
+            .filter(login::Column::UserId.eq(user))
+            .filter(login::Column::ServerId.eq(LOCAL))
+            .filter(login::Column::State.eq(login::STATE_ERROR))
+            .order_by_asc(login::Column::Name)
+            .all(db)
+            .await?;
+        let mut failed: Vec<Failed> = databases
+            .into_iter()
+            .map(|row| Failed {
+                id: row.id,
+                name: row.name,
+                kind: FailedKind::Database,
+                changed_at: row.updated_at,
+            })
+            .collect();
+        failed.extend(logins.into_iter().map(failed_login));
+        Ok(failed)
     }
 }
 
@@ -355,6 +414,22 @@ mod tests {
                 ("waiting".to_owned(), true, false),
             ]
         );
+    }
+
+    #[test]
+    fn a_failed_login_needs_a_password_only_when_it_is_not_there_and_none_is_kept() {
+        let kind = |on_host, kept: Option<&str>| {
+            failed_login(login::Model {
+                on_host,
+                kept_secret_enc: kept.map(str::to_owned),
+                ..role("shop", login::STATE_ERROR)
+            })
+            .kind
+        };
+        assert_eq!(kind(Some(false), None), FailedKind::LoginWithoutPassword);
+        assert_eq!(kind(None, None), FailedKind::LoginWithoutPassword);
+        assert_eq!(kind(Some(false), Some("sealed")), FailedKind::Login);
+        assert_eq!(kind(Some(true), None), FailedKind::Login);
     }
 
     #[test]

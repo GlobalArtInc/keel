@@ -14,6 +14,7 @@ pub struct Model {
     pub site_id: Option<String>,
     pub name: String,
     pub state: String,
+    pub lost: bool,
     pub step: Option<String>,
     pub backup_id: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]

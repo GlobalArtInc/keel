@@ -3,7 +3,7 @@ use std::fs;
 use keel::prelude::*;
 use keel::sdk::system::SecretCipher;
 use keel::types::{ErrorCode, Via};
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::backup::{DATABASE, SCHEDULED_JOB, archive, created, finished, hosted, state_is};
 use crate::backup_rules::{CONNECTED, arrived, instant, neighbour, refused, ruled, started, taken};
@@ -16,11 +16,15 @@ use crate::support::{
 };
 
 const REPAIR: &str = "hosting.user.repair";
-const AWAITED: &str = "SELECT name || ' ' || state || ' ' || (site_id IS NULL)::text || ' ' || (backup_id IS NOT NULL)::text FROM hosting_backup_rebuild ORDER BY name";
+const AWAITED: &str = "SELECT name || ' ' || state || ' ' || (site_id IS NULL)::text || ' ' || (backup_id IS NOT NULL)::text FROM hosting_backup_rebuild WHERE NOT lost ORDER BY name";
 const COPIES: &str = "SELECT source_id || ' ' || state FROM backup_copy ORDER BY created_at, id";
 const RUNS: &str = "SELECT count(*)::text FROM task_job WHERE function = 'hosting.backup.run'";
-const LOST: &str = "UPDATE hosting_user SET state = 'error', error = 'hosting.user.error.missing', on_host = false";
+pub(crate) const LOST: &str = "UPDATE hosting_user SET state = 'error', error = 'hosting.user.error.missing', on_host = false";
 const BEGUN: &str = "INSERT INTO hosting_backup_rebuild (id, account_id, user_id, site_id, name, state, step, task_id, created_at, updated_at) SELECT id, account_id, user_id, id, domain, 'running', 'fetching', id, now(), now() FROM hosting_site";
+pub(crate) const REBUILD: &str = "hosting.backup.rebuild";
+pub(crate) const STATES: &str = "SELECT name || ' ' || state || CASE WHEN lost THEN ' lost' ELSE '' END || coalesce(' ' || error, '') FROM hosting_backup_rebuild ORDER BY name";
+const DATABASES: &str =
+    "SELECT name || ' ' || databases::text FROM hosting_backup_rebuild ORDER BY name";
 const UNBEGUN: &str = "SELECT name || ' ' || state FROM hosting_backup_rebuild WHERE step IS NULL AND task_id IS NULL";
 
 async fn inside(harness: &Harness, who: Who, function: &str, params: Value) -> Value {
@@ -56,6 +60,16 @@ async fn planned(harness: &Harness) -> Vec<String> {
     };
     let rows = plan["rows"].as_array().expect("the rows");
     rows.iter().map(told).collect()
+}
+
+async fn pressed(harness: &Harness) -> Reply {
+    harness.call(Who::Admin, REBUILD, json!({})).await
+}
+
+async fn holding(harness: &Harness, site: &Site) {
+    eventually("the task loads a database", async || site.held("mariadb")).await;
+    let step = "SELECT state || ' ' || step FROM hosting_backup_rebuild WHERE step IS NOT NULL";
+    assert_eq!(rows(harness, step).await, ["running importing"]);
 }
 
 async fn unsealed(harness: &Harness) {
@@ -222,6 +236,16 @@ async fn a_site_without_a_copy_does_not_wait_and_one_with_a_copy_only_in_a_stora
     data(&harness.call(Who::A1, REPAIR, json!({ "id": user })).await);
     state_becomes(&harness, &user, "active").await;
     taken(&harness, &site_id).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(
+        planned(&harness).await,
+        ["shop.example.org barred null none{}"]
+    );
+    let nothing = "hosting.backup.rebuild.error.none".to_owned();
+    assert_eq!(
+        refused(&harness, Who::Admin, REBUILD, json!({})).await,
+        (ErrorCode::Conflict, nothing)
+    );
     harness.finish().await;
 }
 
@@ -353,6 +377,16 @@ async fn the_databases_of_a_newer_copy_that_does_not_open_wait_for_its_site() {
             "shop.example.org ready [\"hp_shop_wp\"]"
         ]
     );
+    execute(&harness, "UPDATE backup_storage SET state = 'down'").await;
+    let task = pressed(&harness).await;
+    assert_eq!(
+        finished(&harness, &task).await,
+        json!({ "done": 0, "partial": 1, "failed": 0 })
+    );
+    assert_eq!(
+        rows(&harness, STATES).await,
+        ["old.example.org partial", "shop.example.org waiting"]
+    );
     harness.finish().await;
 }
 
@@ -410,5 +444,213 @@ async fn a_site_that_cannot_come_back_says_why() {
         planned(&harness).await,
         ["shop.example.org barred null taken{\"name\":\"hp_shop\"}"]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn one_press_makes_the_user_and_the_database_again_and_brings_the_site_back() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, root) = hosted(&harness, &site).await;
+    neighbour(&harness, "blank.example.org").await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    let copy = taken(&harness, &shop).await;
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+    assert!(!root.exists());
+    let unmade = "UPDATE hosting_database SET state = 'error', error = 'hosting.database.error.no_dump', on_host = false";
+    execute(&harness, unmade).await;
+
+    let (code, _) = refused(&harness, Who::A1, REBUILD, json!({})).await;
+    assert_eq!(code, ErrorCode::Forbidden);
+    site.hold("mariadb");
+    let first = pressed(&harness).await;
+    data(&first);
+    let underway = "hosting.backup.rebuild.error.running".to_owned();
+    assert_eq!(
+        refused(&harness, Who::Admin, REBUILD, json!({})).await,
+        (ErrorCode::Conflict, underway)
+    );
+    site.release("mariadb");
+    assert_eq!(
+        finished(&harness, &first).await,
+        json!({ "done": 1, "partial": 0, "failed": 0 })
+    );
+    assert!(root.join("index.php").exists());
+    let settled = ["blank.example.org waiting lost", "shop.example.org done"];
+    assert_eq!(rows(&harness, STATES).await, settled);
+    let theirs = [
+        "blank.example.org []".to_owned(),
+        format!("shop.example.org [\"{DATABASE}\"]"),
+    ];
+    assert_eq!(rows(&harness, DATABASES).await, theirs);
+
+    let forgotten = "UPDATE hosting_backup_rebuild SET databases = '[]'";
+    execute(&harness, forgotten).await;
+    let back = json!({ "id": copy });
+    let back = harness.call(Who::A1, "hosting.backup.restore", back).await;
+    finished(&harness, &back).await;
+    assert_eq!(rows(&harness, STATES).await, settled);
+    assert_eq!(rows(&harness, DATABASES).await, theirs);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_that_fails_stops_no_other_and_the_next_press_takes_it_alone() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, root) = hosted(&harness, &site).await;
+    let old = neighbour(&harness, "old.example.org").await;
+    taken(&harness, &old).await;
+    let newest = archive(&site, &taken(&harness, &shop).await);
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+    let whole = fs::read(&newest).expect("the archive");
+    fs::write(&newest, "broken").expect("a broken archive");
+
+    let first = pressed(&harness).await;
+    assert_eq!(
+        finished(&harness, &first).await,
+        json!({ "done": 1, "partial": 0, "failed": 1 })
+    );
+    let states = "SELECT name || ' ' || state || ' ' || (error IS NOT NULL)::text FROM hosting_backup_rebuild ORDER BY name";
+    assert_eq!(
+        rows(&harness, states).await,
+        ["old.example.org done false", "shop.example.org failed true"]
+    );
+
+    fs::write(&newest, whole).expect("the archive is whole again");
+    assert!(!root.join("index.php").exists());
+    let second = pressed(&harness).await;
+    assert_eq!(
+        finished(&harness, &second).await,
+        json!({ "done": 1, "partial": 0, "failed": 0 })
+    );
+    assert!(root.join("index.php").exists());
+    assert_eq!(
+        rows(&harness, STATES).await,
+        ["old.example.org done", "shop.example.org done"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_is_partial_when_the_newer_one_with_its_database_does_not_come_back() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    let old = neighbour(&harness, "old.example.org").await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    taken(&harness, &old).await;
+    let newest = archive(&site, &taken(&harness, &shop).await);
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+    let whole = fs::read(&newest).expect("the archive");
+    fs::write(&newest, "broken").expect("a broken archive");
+
+    let first = pressed(&harness).await;
+    assert_eq!(
+        finished(&harness, &first).await,
+        json!({ "done": 0, "partial": 1, "failed": 1 })
+    );
+    let states = "SELECT name || ' ' || state || ' ' || databases::text FROM hosting_backup_rebuild ORDER BY name";
+    assert_eq!(
+        rows(&harness, states).await,
+        ["old.example.org partial []", "shop.example.org failed []"]
+    );
+
+    fs::write(&newest, whole).expect("the archive is whole again");
+    let second = pressed(&harness).await;
+    assert_eq!(
+        finished(&harness, &second).await,
+        json!({ "done": 1, "partial": 0, "failed": 0 })
+    );
+    assert_eq!(
+        rows(&harness, states).await,
+        [
+            "old.example.org partial []".to_owned(),
+            format!("shop.example.org done [\"{DATABASE}\"]"),
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cancelled_task_lets_the_rest_wait_and_the_rows_of_a_dead_one_are_freed() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    let old = neighbour(&harness, "old.example.org").await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    taken(&harness, &old).await;
+    taken(&harness, &shop).await;
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+
+    site.hold("mariadb");
+    let task = data(&pressed(&harness).await)["task"]["id"].clone();
+    holding(&harness, &site).await;
+    data(
+        &harness
+            .call(Who::Admin, "task.cancel", json!({ "id": task }))
+            .await,
+    );
+    site.release("mariadb");
+    eventually("the task is cancelled", async || {
+        rows(&harness, STATES).await == ["old.example.org waiting", "shop.example.org done"]
+    })
+    .await;
+
+    let dead = "UPDATE hosting_backup_rebuild SET task_id = '01K5ZCM3RJ5X0V0H2Q9W8E7R6S', state = 'running' WHERE state = 'waiting'";
+    execute(&harness, dead).await;
+    run_job(&harness, SCHEDULED_JOB).await;
+    assert_eq!(
+        rows(&harness, STATES).await,
+        [
+            "old.example.org failed hosting.backup.rebuild.error.stopped",
+            "shop.example.org done"
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restart_in_the_middle_goes_on_with_the_site_and_repeats_none_that_is_back() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, root) = hosted(&harness, &site).await;
+    let old = neighbour(&harness, "old.example.org").await;
+    let kept = site.home("shop").join("old.example.org");
+    fs::create_dir_all(&kept).expect("the root of the older site");
+    let kept = kept.join("kept.txt");
+    fs::write(&kept, "kept").expect("a file of the older site");
+    taken(&harness, &old).await;
+    taken(&harness, &shop).await;
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+    let task = pressed(&harness).await;
+    finished(&harness, &task).await;
+
+    for middle in [
+        "UPDATE task_job SET state = 'running', finished_at = NULL, result_json = NULL WHERE function = 'hosting.backup.rebuild.run'",
+        "UPDATE hosting_backup_rebuild SET state = 'running', step = 'unpacking', finished_at = NULL WHERE name = 'old.example.org'",
+    ] {
+        execute(&harness, middle).await;
+    }
+    fs::remove_file(&kept).expect("the file goes");
+    fs::remove_file(root.join("index.php")).expect("the index goes");
+    let harness = restarted(harness, &site).await;
+    assert_eq!(
+        finished(&harness, &task).await,
+        json!({ "done": 2, "partial": 0, "failed": 0 })
+    );
+    assert!(kept.exists());
+    assert!(!root.join("index.php").exists());
     harness.finish().await;
 }

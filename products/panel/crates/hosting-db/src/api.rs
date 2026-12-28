@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
@@ -66,6 +67,21 @@ pub struct PostgresAccess {
     pub write: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailedKind {
+    Database,
+    Login,
+    LoginWithoutPassword,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub id: String,
+    pub name: String,
+    pub kind: FailedKind,
+    pub changed_at: DateTime<Utc>,
+}
+
 #[async_trait]
 pub trait Databases: Send + Sync {
     async fn of_user(&self, db: &Db, account: &Id, user: &Id) -> Result<Vec<String>>;
@@ -84,6 +100,8 @@ pub trait Databases: Send + Sync {
         user: &Id,
         restored: &PostgresDatabase,
     ) -> Result<()>;
+    async fn compare(&self, db: &Db, origin: &Origin) -> Result<()>;
+    async fn failed(&self, db: &Db, user: &Id) -> Result<Vec<Failed>>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
