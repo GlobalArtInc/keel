@@ -221,14 +221,33 @@ fn only_field(reply: &Reply) -> FieldError {
     error.fields[0].clone()
 }
 
+const TO_HTTPS: &str = r#"    if ($scheme = https) {
+        set $keel_to_https off;
+    }
+    if ($http_x_forwarded_proto ~* "^https") {
+        set $keel_to_https off;
+    }
+    if ($uri ~ "^/\.well-known/acme-challenge/[-_A-Za-z0-9]+$") {
+        set $keel_to_https off;
+    }
+    if ($keel_to_https = on) {
+        return 301 https://$host$request_uri;
+    }
+"#;
+
 fn block(site: &Site, tls: &str, acme: &str, port: u16) -> String {
     let home = site.home("alice").display().to_string();
+    let (set, to_https) = if tls.is_empty() {
+        ("", "")
+    } else {
+        ("    set $keel_to_https on;\n", TO_HTTPS)
+    };
     format!(
         r#"server {{
     listen 80;
     listen [::]:80;
 {tls}    server_name {DOMAIN} {ALIAS};
-    disable_symlinks if_not_owner from={home};
+{set}    disable_symlinks if_not_owner from={home};
     client_max_body_size 100m;
     set $keel_upgrade "";
     set $keel_connection close;
@@ -236,7 +255,7 @@ fn block(site: &Site, tls: &str, acme: &str, port: u16) -> String {
         set $keel_upgrade websocket;
         set $keel_connection upgrade;
     }}
-
+{to_https}
     location ~ "^/\.well-known/acme-challenge/([-_A-Za-z0-9]+)$" {{
         default_type text/plain;
         disable_symlinks off;
@@ -653,8 +672,10 @@ async fn a_published_site_takes_a_certificate_and_own_lines_and_is_refused_while
         served(&site).contains(line)
     })
     .await;
-    assert!(served(&site).contains("proxy_pass http://127.0.0.1:3000;"));
-    assert!(!served(&site).contains("client_max_body_size 100m;"));
+    let own = block(&site, &tls, &acme, 3000)
+        .replace("    client_max_body_size 100m;\n", "")
+        .replace(TO_HTTPS, &format!("    {line}\n{TO_HTTPS}"));
+    assert_eq!(served(&site), own);
 
     for (verb, refused) in [("suspend", true), ("resume", false)] {
         let changed = harness

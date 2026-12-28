@@ -24,6 +24,9 @@ server {
     ssl_certificate_key {{ tls.key }};
 {%- endif %}
     server_name {{ domain }}{% for alias in aliases %} {{ alias }}{% endfor %};
+{%- if tls %}
+    set $keel_to_https on;
+{%- endif %}
 {%- if root %}
     root {{ root }};
 {%- endif %}
@@ -44,6 +47,20 @@ server {
 {%- for line in custom %}
 {% if line %}    {{ line }}{% endif %}
 {%- endfor %}
+{%- if tls %}
+    if ($scheme = https) {
+        set $keel_to_https off;
+    }
+    if ($http_x_forwarded_proto ~* "^https") {
+        set $keel_to_https off;
+    }
+    if ($uri ~ "^/\.well-known/acme-challenge/[-_A-Za-z0-9]+$") {
+        set $keel_to_https off;
+    }
+    if ($keel_to_https = on) {
+        return 301 https://$host$request_uri;
+    }
+{%- endif %}
 {%- if acme %}
 
     location ~ "^/\.well-known/acme-challenge/([-_A-Za-z0-9]+)$" {

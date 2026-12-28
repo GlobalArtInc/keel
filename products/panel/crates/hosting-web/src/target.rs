@@ -142,8 +142,8 @@ mod tests {
             .map_err(|error| error.kind())
     }
 
-    fn served(target: Value) -> std::result::Result<String, ErrorKind> {
-        rendered(json!({
+    fn vars(target: Value) -> Value {
+        json!({
             "domain": "app.example",
             "aliases": [],
             "home": "/var/www/alice",
@@ -157,7 +157,32 @@ mod tests {
             "refused": "",
             "refused_address": "",
             "refused_port": "",
-        }))
+        })
+    }
+
+    fn served(target: Value) -> std::result::Result<String, ErrorKind> {
+        rendered(vars(target))
+    }
+
+    #[test]
+    fn only_a_block_with_a_certificate_sends_http_to_https_and_reads_its_own_lines_first() {
+        let target = json!({ "address": "127.0.0.1", "port": 3000, "own_body": false });
+        let plain = served(target.clone()).expect("a block without a certificate");
+        assert!(!plain.contains("keel_to_https"), "{plain}");
+
+        let mut vars = vars(target);
+        vars["tls"] = json!({ "certificate": "/etc/ssl/a.crt", "key": "/etc/ssl/a.key" });
+        vars["custom"] = json!(["set $keel_to_https off;"]);
+        let block = rendered(vars).expect("a block with a certificate");
+        let at = |line: &str| {
+            block
+                .find(&format!("\n    {line}\n"))
+                .unwrap_or_else(|| panic!("{line} in {block}"))
+        };
+        let own = at("set $keel_to_https off;");
+        assert!(at("set $keel_to_https on;") < own, "{block}");
+        assert!(own < at("if ($scheme = https) {"), "{block}");
+        assert!(own < at("if ($keel_to_https = on) {"), "{block}");
     }
 
     #[test]
