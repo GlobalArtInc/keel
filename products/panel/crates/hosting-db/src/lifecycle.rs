@@ -1,11 +1,13 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel::sdk::sea_orm::sea_query::{Expr, Query};
+use keel::sdk::sea_orm::{
+    ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use keel::sdk::system::ContextExt;
 
 use crate::host::{Effects, Errand, begin, commit};
-use crate::{database, databases, grant, limit, login, logins, server};
+use crate::{database, databases, grant, kept, limit, login, logins, server};
 
 const INTERRUPTED: &str = "hosting.database.error.interrupted";
 
@@ -221,11 +223,21 @@ pub(crate) async fn interrupt(db: &Db, now: DateTime<Utc>) -> Result<()> {
         .exec(db)
         .await?
         .rows_affected;
+    let waiting = Query::select()
+        .column(login::Column::Id)
+        .from(login::Entity)
+        .cond_where(
+            Condition::any()
+                .add(login::Column::OnHost.eq(false))
+                .add(login::Column::Error.eq(kept::THERE)),
+        )
+        .to_owned();
     let grants = grant::Entity::update_many()
         .col_expr(grant::Column::State, Expr::value(grant::STATE_ERROR))
         .col_expr(grant::Column::Error, Expr::value(INTERRUPTED))
         .col_expr(grant::Column::Detail, Expr::value(Option::<String>::None))
         .filter(grant::Column::State.eq(grant::STATE_PENDING))
+        .filter(grant::Column::DatabaseUserId.not_in_subquery(waiting))
         .exec(db)
         .await?
         .rows_affected;

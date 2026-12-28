@@ -330,6 +330,12 @@ async fn catch_up(effects: &Effects, errand: &Errand) {
             "the databases that a restored backup has no dump of were not looked up; the hourly job looks them up"
         );
     }
+    if let Err(error) = effects.check_uncompared(errand).await {
+        tracing::error!(
+            error = %error,
+            "the database users of a restored panel were not looked up; the hourly job looks them up"
+        );
+    }
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

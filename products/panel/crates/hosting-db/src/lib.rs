@@ -8,6 +8,7 @@ mod engine;
 mod figure;
 mod grant;
 mod host;
+mod kept;
 mod lifecycle;
 mod limit;
 mod listing;
@@ -73,6 +74,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let catching_up = Arc::clone(&lookup);
     let reach = Arc::new(Reach::default());
     let reaching = Arc::clone(&reach);
+    let logins_kept = Arc::new(kept::Logins::default());
+    let asking = Arc::clone(&logins_kept);
     let watch = Arc::new(servers::Watch::default());
     let watching = Arc::clone(&watch);
     r.require::<dyn HostExecutor>()
@@ -194,6 +197,14 @@ fn init(r: &mut Registrar) -> Result<()> {
             .forget("hosting_database", "undumped"),
         )
         .contribute(
+            BackupSource::new(kept::SOURCE, move |dir: BackupDir| {
+                let logins = Arc::clone(&logins_kept);
+                async move { logins.write(&dir).await }
+            })
+            .restore(|dir: BackupDir| async move { kept::restore(&dir).await })
+            .forget("hosting_database_user", "uncompared"),
+        )
+        .contribute(
             BackupSource::new(BACKUP, move |dir: BackupDir| {
                 let dumps = Arc::clone(&dumps);
                 async move { dumps.write(&dir).await }
@@ -210,6 +221,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         })
         .start(move |ctx| async move {
             catching_up.attach(&ctx)?;
+            asking.start(&ctx)?;
             lifecycle::interrupt(&ctx.db(), ctx.require::<dyn Clock>()?.now()).await?;
             lifecycle::lock_interrupted(&ctx)
         });

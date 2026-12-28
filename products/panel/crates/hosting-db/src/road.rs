@@ -7,8 +7,11 @@ use keel::sdk::tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use keel_dbclient::api::{Access, ClientHost, DbClient, NewLogin, Owned, Password, Rights, Server};
 use keel_host::api::{HostExecutor, Origin};
 
+use crate::kept::Former;
 use crate::server::{self, KIND_MARIADB, KIND_POSTGRESQL, VIA_AGENT};
 use crate::servers;
+use crate::sizes::SIZES_WAIT;
+use crate::survey::{self, bounded};
 
 const OP: &str = "mariadb.exec";
 const STORED: &str = "hosting.database.server.error.stored";
@@ -78,6 +81,13 @@ enum Statement<'a> {
     UserCreate {
         user: &'a str,
         password: &'a str,
+        hosts: &'a [String],
+    },
+    #[serde(rename = "user.restore")]
+    UserRestore {
+        user: &'a str,
+        method: &'a str,
+        secret: &'a str,
         hosts: &'a [String],
     },
     #[serde(rename = "user.password")]
@@ -247,7 +257,10 @@ impl Road {
 
     pub(crate) async fn holds_login(&self, name: &str) -> Result<bool> {
         match &self.way {
-            Way::Agent { .. } => Ok(true),
+            Way::Agent { host, origin } => {
+                let listed = survey::agent_logins(host.as_ref(), origin.clone());
+                Ok(bounded(SIZES_WAIT, listed).await?.holds(name))
+            }
             Way::Network { client, target } => Ok(client
                 .logins(target)
                 .await?
@@ -312,6 +325,21 @@ impl Road {
                 client.create_login(target, &login).await
             }
         }
+    }
+
+    pub(crate) async fn restore_login(
+        &self,
+        name: &str,
+        former: &Former,
+        hosts: &[String],
+    ) -> Result<()> {
+        self.run(&Statement::UserRestore {
+            user: name,
+            method: &former.method,
+            secret: former.secret.expose(),
+            hosts,
+        })
+        .await
     }
 
     pub(crate) async fn set_password(&self, name: &str, password: &Secret) -> Result<()> {

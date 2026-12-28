@@ -127,6 +127,9 @@
         "interrupted": "The panel restarted before the server answered; delete it and create it again",
         "lanes": "The panel is stopping and no longer calls database servers",
         "lock_unreached": "A database user of this server was not locked or unlocked after several tries; sessions already open stay open until it is",
+        "login_absent": "MariaDB of this server does not have this user, and the backup does not carry its password. Type a new password to retry",
+        "login_absent_kept": "MariaDB of this server does not have this user. Retry creates it with its former password",
+        "login_there": "This server has this user after all; press \"Retry\"",
         "made": "{name} was created by the panel; delete it instead, only a database taken over is released",
         "name": "A name starts with a lowercase letter, holds only lowercase letters, digits, _ and - and is {max} characters at most",
         "needed": "Fill this in",
@@ -490,6 +493,9 @@
         },
         "reach": "Databases of {owner} on {server}.",
         "repair": {
+          "password": {
+            "kept": "Leave it empty to keep the former password"
+          },
           "title": "Retry the database user"
         },
         "rights": "Access",

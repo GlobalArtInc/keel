@@ -25,6 +25,55 @@ pub(crate) struct AgentDatabase {
     pub(crate) present: Option<bool>,
 }
 
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct AgentLogins {
+    users: Vec<AgentLogin>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct AgentLogin {
+    name: String,
+    hosts: Vec<AgentHost>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct AgentHost {
+    present: bool,
+}
+
+impl AgentLogins {
+    pub(crate) fn holds(&self, name: &str) -> bool {
+        self.users
+            .iter()
+            .any(|user| user.name == name && user.hosts.iter().any(|host| host.present))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct AgentSecrets {
+    users: Vec<AgentSecret>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct AgentSecret {
+    name: String,
+    #[serde(default)]
+    pub(crate) method: Option<String>,
+    #[serde(default)]
+    pub(crate) secret: Option<Secret>,
+}
+
+impl AgentSecrets {
+    pub(crate) fn of(&self, name: &str) -> Option<&AgentSecret> {
+        self.users.iter().find(|user| user.name == name)
+    }
+}
+
 impl AgentList {
     pub(crate) fn holds(&self, name: &str) -> bool {
         let ours = self
@@ -53,6 +102,18 @@ impl AgentList {
 pub(crate) async fn agent_list(host: &dyn HostExecutor, origin: Origin) -> Result<AgentList> {
     host.on(origin)
         .op(OP, &json!({ "statement": "database.list" }))
+        .await
+}
+
+pub(crate) async fn agent_logins(host: &dyn HostExecutor, origin: Origin) -> Result<AgentLogins> {
+    host.on(origin)
+        .op(OP, &json!({ "statement": "user.list" }))
+        .await
+}
+
+pub(crate) async fn agent_secrets(host: &dyn HostExecutor, origin: Origin) -> Result<AgentSecrets> {
+    host.on(origin)
+        .op(OP, &json!({ "statement": "user.secrets" }))
         .await
 }
 

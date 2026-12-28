@@ -983,6 +983,43 @@ database. When the component is turned on, and in the hourly job, the marked nam
 the databases of the server: one that is there loses the mark, one that is not becomes `error` with
 `hosting.database.error.no_dump`. Nothing is created or dropped; Retry creates an empty database, and
 the content comes back with the backup of the site.
+
+The database users of this server come back with their passwords. The panel keeps no password, so the
+source `hosting_database.logins` asks MariaDB through the agent for the string it checks each one
+against (`user.secrets`, [06-host.md](06-host.md#mariadb-names-and-the-journal)) and writes
+`logins.json`, `{"logins":[{"id","name","method","secret"}]}`, with every string sealed by the data key of
+the installation; the data of customers has no part in it. It covers the `active` and `suspended`
+users the panel created on MariaDB of this server. A user whose string is still waiting for its "Retry" and who is
+not on the server keeps that one. When MariaDB is off, does not answer or is not installed, the backup
+is made without the strings, and one warning gives the number of users left out. So does `keel
+backup`, which does not load the data key: it carries only the strings the panel has already sealed,
+while a backup made by the running panel, by hand or by its schedule, carries them all. On another server
+they open only with the data key, which the copies of the schedule in a storage carry and a backup made by
+hand on the screen does not.
+
+Every restore marks these users in the column `uncompared`, as it does with the databases, and puts
+the strings into the rows with the same id and name. A damaged file is left out with a warning, and the
+rows keep the strings the restored database has. The marked users are compared with `user.list` when
+the databases are:
+
+| On the server | The row |
+|---------------|---------|
+| the user is there | keeps its state; the string is erased, since the password on the server may be newer |
+| the user is there, and the row says it was absent when the copy was made | stays `error`, now with `hosting.database.error.login_there` and `on_host = true`, so "Retry" needs no password and sends the rights; the string is erased |
+| the user is not there, and the string opens with the data key | `error` with `hosting.database.error.login_absent_kept`; "Retry" with an empty password creates the user with the former one, a typed password goes first |
+| the user is not there, and there is no string | `error` with `hosting.database.error.login_absent`; "Retry" asks for a new password |
+| no answer | stays as it is and is compared again in the next hour |
+
+The comparison creates nothing. "Retry" gives the user its rights on the databases again, and locks it
+when the account is suspended. The string goes once the user is created or its password is changed,
+and stays after a failure. A "Retry" that fails for a user of a restored row asks `user.list` whether the
+user is there all the same, since an answer can be lost after the user was created: one that is there
+gets the typed password, or keeps its own when none was typed, and the rights follow. Such a row is known
+by its string, or by `hosting.database.error.login_absent`, which moves to its `detail` when a "Retry"
+fails for another reason and which the list does not show there. A row that never had its user on the
+server has neither and takes over none that is there. A restart of the panel leaves the rights of a user
+that is not on the server, or stands with `login_there`, waiting for that "Retry".
+
 A restored backup without the data of customers has the mailboxes with their passwords and no letters:
 the letters come from the backups of the sites.
 

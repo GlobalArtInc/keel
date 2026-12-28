@@ -89,7 +89,7 @@ fn listed(value: &Value, field: &str) -> Vec<String> {
         .collect()
 }
 
-fn descriptor(harness: &Harness, name: &str) -> Value {
+pub(crate) fn descriptor(harness: &Harness, name: &str) -> Value {
     let projection = Projection::new(harness.registry(), harness.principal(Who::Admin));
     let function = harness
         .registry()
