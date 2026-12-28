@@ -161,6 +161,36 @@ network may connect, so:
 | a wrong key | answered after a second |
 | messages of an unknown kind | one a second and 60 to spare |
 
+### Installing a node
+
+```
+install.sh --node [--product <id>[,<id>]] --version <version> --panel <host:port> --ca sha256:<64 hex digits> [--key-file <path>]
+```
+
+The panel shows this command. The version is the one of the panel, because a node is never newer.
+
+| Step | When it fails |
+|------|---------------|
+| 1. the server: root, Debian 13, systemd, no container, no panel, no other installation | nothing is changed |
+| 2. the release, verified as for a panel | `/opt/keel` is removed; missing packages stay installed |
+| 3. `keel agent check --stage bare` of that release, with the products | the same |
+| 4. `/opt/keel/versions/<version>`, `/etc/keel` with the mode 0700, the system user `keel` | from here on everything stays, and the same command goes on |
+| 5. `agent.yaml` with a `uid_range` alone | |
+| 6. `keel-privileged.service`, enabled and running; `keel-link.service`, copied | |
+| 7. what each product prepares: `keel containers setup` | the server is not enrolled |
+| 8. `keel agent enroll` | the same command, or `keel agent enroll` itself, goes on |
+
+The policy of a node grants no `services`, `file_roots`, `exec_allow` or packages, so a panel that was
+broken into gets nothing on the node but what a product was given there. An `agent.yaml` left by a former
+installation is therefore refused and not kept. The empty file `/opt/keel/node`, made before the release
+is fetched, says that what follows is an attempt of a node and may be gone on with; without it an
+`/opt/keel` is somebody else's installation. One attempt runs at a time, under a lock on
+`/run/keel-install.lock`.
+
+`keel-privileged.service` gets the drop-in `keel-node.conf` with `OOMScoreAdjust=-900` there. It has no
+`Type=notify` and no `WatchdogSec`: `keel privileged` does not notify systemd, and a unit that waits for
+it would never start.
+
 ### keel agent enroll
 
 ```
@@ -1438,7 +1468,7 @@ with it.
 | `identity` | `/var/lib/keel-link/identity.json` is absent on an enrolled node, is not a regular file of `keel` alone with the mode 0600, or is not JSON of the version 1 | |
 | `link` | `node.yaml` or what the service of the link wrote cannot be read; the panel revoked the node | not enrolled yet, not connected, or not recorded by the panel for 3 minutes. The stage `start` only reads `node.yaml` |
 | `versions` | no version is `current` | another one is `current` than this binary, an update is on trial, the version is held, or the file that would say so cannot be read. The stage `start` only names the version of the binary |
-| `units` | `keel-privileged.service` is absent, not enabled or not active | systemd cannot be asked |
+| `units` | `keel-privileged.service` is absent, not enabled or not active; on an enrolled node the same of `keel-link.service` | systemd cannot be asked |
 | `space` | less than 100 MiB free under `/`, `/var/lib` or `/opt` | less than 1 GiB |
 | `jobs` | the records of jobs cannot be read | a job has neither a service nor an end; it is lost |
 | `panel` | the name in `node.yaml` is not found, no address of it answers, or the one that does shows another authority or installation; the outcome of every address tried is named, the strangers first | it answers, and the server is not enrolled yet and not invited either |

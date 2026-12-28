@@ -390,6 +390,10 @@ under a session lock, and only then opens the port ([04-storage.md](04-storage.m
 administrator. The binary starts without `config.yaml` against the default database; that is an
 M0 acceptance criterion.
 
+`install.sh --node` makes a server a node of a panel elsewhere ([13-cluster.md](13-cluster.md#installing-a-node)).
+It shares the verification of the release with the steps above and none of the others: Postgres, the
+database, `config.yaml`, `/var/lib/keel`, `keel.service` and `keel-update.*` belong to a panel.
+
 A product that drives daemons of its own is prepared by the installer between the policy and the
 units: for `panel` the step `prepare_products` answers the mailer question of postfix, installs
 `nginx`, `php-fpm` with the modules `curl`, `gd`, `intl`, `mbstring`, `mysql`, `xml` and `zip`,
