@@ -75,6 +75,8 @@ pub struct Moved {
     pub domain: String,
     pub from: u16,
     pub to: u16,
+    pub from_address: Option<String>,
+    pub to_address: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

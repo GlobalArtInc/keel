@@ -592,8 +592,20 @@ describe('the page of a container', () => {
     const page: ContainerPage = {
       ...SHOP,
       ports: [
-        { address: '203.0.113.10', serverPort: 8080, containerPort: '8080/tcp', reach: 'internet' },
-        { address: '127.0.0.1', serverPort: 8080, containerPort: '8080/tcp', reach: 'server' },
+        {
+          address: '203.0.113.10',
+          serverPort: 8080,
+          containerPort: '8080/tcp',
+          reach: 'internet',
+          forWebsites: false,
+        },
+        {
+          address: '127.0.0.1',
+          serverPort: 8080,
+          containerPort: '8080/tcp',
+          reach: 'server',
+          forWebsites: true,
+        },
       ],
     };
     const { element } = await render(page, true, [], { list: pageEnvelope([PUBLISHED_ROW]) });
@@ -608,6 +620,24 @@ describe('the page of a container', () => {
     );
     expect(loopback.querySelector('[data-action="publish"]')).toBeNull();
     expect(loopback.querySelector('button.more')).not.toBeNull();
+  });
+
+  it('shows the domain at the port a website may lead to before the one of this server', async () => {
+    const port = { serverPort: 8080, containerPort: '8080/tcp', reach: null };
+    const page: ContainerPage = {
+      ...SHOP,
+      ports: [
+        { ...port, address: '127.0.0.1', forWebsites: false },
+        { ...port, address: '10.20.0.5', forWebsites: true },
+      ],
+    };
+    const { element } = await render(page, true, [], { list: pageEnvelope([PUBLISHED_ROW]) });
+    const [local, far] = [
+      ...element.querySelectorAll<HTMLElement>('.address tr[data-port="8080/tcp"]'),
+    ];
+    expect(local.querySelector('a.domain')).toBeNull();
+    expect(far.textContent).toContain('10.20.0.5:8080');
+    expect(far.querySelector('a.domain')).not.toBeNull();
   });
 
   it('says what is wrong with a certificate and lets the note of the site replace it', async () => {

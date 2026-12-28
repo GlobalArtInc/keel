@@ -39,7 +39,15 @@ export const HEALTHY: ContainerPage = {
   memoryLimit: GIB,
   restartsAfterFailure: true,
   startsWithServer: true,
-  ports: [{ address: '10.20.0.21', serverPort: 8000, containerPort: '8080/tcp', reach: 'panel' }],
+  ports: [
+    {
+      address: '10.20.0.21',
+      serverPort: 8000,
+      containerPort: '8080/tcp',
+      reach: 'panel',
+      forWebsites: true,
+    },
+  ],
   health: {
     result: 'healthy',
     command: 'curl -f http://localhost:8080/healthz',
@@ -104,7 +112,15 @@ export const VIOLATOR: ContainerPage = {
   image: { name: 'adminer', tag: '5.4.1', digest: null, updateTag: null, previous: null },
   cpu: 0,
   memoryUsed: 38 * MIB,
-  ports: [{ address: '0.0.0.0', serverPort: 8081, containerPort: '8080/tcp', reach: 'internet' }],
+  ports: [
+    {
+      address: '0.0.0.0',
+      serverPort: 8081,
+      containerPort: '8080/tcp',
+      reach: 'internet',
+      forWebsites: false,
+    },
+  ],
   volumes: [
     { kind: 'folder', name: 'site/uploads', path: '/var/www', readOnly: false, size: null },
   ],
@@ -123,10 +139,34 @@ export const FOREIGN: ContainerPage = {
   cpu: 0.02,
   memoryUsed: 204 * MIB,
   ports: [
-    { address: '127.0.0.1', serverPort: 3000, containerPort: '3000/tcp', reach: 'server' },
-    { address: '0.0.0.0', serverPort: 2222, containerPort: '22/tcp', reach: 'internet' },
-    { address: '::', serverPort: 2222, containerPort: '22/tcp', reach: 'internet' },
-    { address: '', serverPort: 3001, containerPort: '3001/tcp', reach: 'internet' },
+    {
+      address: '127.0.0.1',
+      serverPort: 3000,
+      containerPort: '3000/tcp',
+      reach: 'server',
+      forWebsites: true,
+    },
+    {
+      address: '0.0.0.0',
+      serverPort: 2222,
+      containerPort: '22/tcp',
+      reach: 'internet',
+      forWebsites: false,
+    },
+    {
+      address: '::',
+      serverPort: 2222,
+      containerPort: '22/tcp',
+      reach: 'internet',
+      forWebsites: false,
+    },
+    {
+      address: '',
+      serverPort: 3001,
+      containerPort: '3001/tcp',
+      reach: 'internet',
+      forWebsites: false,
+    },
   ],
   volumes: [{ kind: 'folder', name: '/srv/gitea', path: '/data', readOnly: false, size: null }],
 };
@@ -141,14 +181,49 @@ export const SILENT: ContainerPage = {
   canRestart: false,
   canRemove: false,
   image: { ...HEALTHY.image, previous: null },
-  ports: [{ address: '10.20.0.21', serverPort: 8000, containerPort: '8080/tcp', reach: null }],
+  ports: [
+    {
+      address: '10.20.0.21',
+      serverPort: 8000,
+      containerPort: '8080/tcp',
+      reach: null,
+      forWebsites: false,
+    },
+  ],
 };
 
 export const SHOP: ContainerPage = {
   ...HEALTHY,
   ports: [
-    { address: '127.0.0.1', serverPort: 8080, containerPort: '8080/tcp', reach: 'server' },
-    { address: '127.0.0.1', serverPort: 9090, containerPort: '9090/tcp', reach: 'server' },
+    {
+      address: '127.0.0.1',
+      serverPort: 8080,
+      containerPort: '8080/tcp',
+      reach: 'server',
+      forWebsites: true,
+    },
+    {
+      address: '127.0.0.1',
+      serverPort: 9090,
+      containerPort: '9090/tcp',
+      reach: 'server',
+      forWebsites: true,
+    },
+  ],
+};
+
+export const FAR: ContainerPage = {
+  ...SHOP,
+  project: null,
+  server: 'app-1',
+  ports: [
+    {
+      address: '10.20.0.5',
+      serverPort: 8080,
+      containerPort: '8080/tcp',
+      reach: 'panel',
+      forWebsites: true,
+    },
   ],
 };
 
@@ -158,6 +233,7 @@ export const UNPUBLISHED_ROW: PublicationRow = {
   containerName: 'shop-api',
   port: '9090/tcp',
   address: '127.0.0.1:9090',
+  forWebsites: true,
   publication: null,
   domain: null,
   url: null,
@@ -177,8 +253,20 @@ export const NO_PORTS: ContainerPage = { ...OWNED, ports: [] };
 export const EXPOSED: ContainerPage = {
   ...OWNED,
   ports: [
-    { address: '127.0.0.1', serverPort: 8080, containerPort: '8080/tcp', reach: 'server' },
-    { address: '203.0.113.10', serverPort: 9090, containerPort: '9090/tcp', reach: 'internet' },
+    {
+      address: '127.0.0.1',
+      serverPort: 8080,
+      containerPort: '8080/tcp',
+      reach: 'server',
+      forWebsites: true,
+    },
+    {
+      address: '203.0.113.10',
+      serverPort: 9090,
+      containerPort: '9090/tcp',
+      reach: 'internet',
+      forWebsites: false,
+    },
   ],
 };
 
@@ -246,6 +334,7 @@ export const PUBLISHED_ROW: PublicationRow = {
   containerName: 'shop-api',
   port: '8080/tcp',
   address: '127.0.0.1:8080',
+  forWebsites: true,
   publication: 'pub_1',
   domain: 'api.example.com',
   url: 'https://api.example.com',
@@ -261,6 +350,7 @@ export const PUBLISHED_ROW: PublicationRow = {
 export const EXPOSED_ROW: PublicationRow = {
   ...UNPUBLISHED_ROW,
   address: '203.0.113.10:9090',
+  forWebsites: false,
   canPublish: false,
 };
 

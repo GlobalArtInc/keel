@@ -12,13 +12,21 @@ use crate::sight::Message;
 const FIELD_PORTS: &str = "ports";
 
 #[derive(Debug, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "ContainersStackWebsite")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersStackWebsite",
+    rename_all = "camelCase"
+)]
 pub(crate) struct WebsiteRow {
     service: String,
     domain: String,
     from: u16,
     to: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to_address: Option<String>,
 }
 
 #[derive(Default)]
@@ -83,6 +91,8 @@ async fn told(
             domain: moved.domain,
             from: moved.from,
             to: moved.to,
+            from_address: moved.from_address,
+            to_address: moved.to_address,
         }));
         for port in ports.iter().filter(|port| port.may_have_websites(server)) {
             let port = port.server_port;
