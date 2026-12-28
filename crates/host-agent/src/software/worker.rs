@@ -201,7 +201,11 @@ impl<'p> Run<'p> {
         {
             self.update()?;
             if let Kind::Setup(recipe) = order.program.kind {
-                order.packages = self.check_setup(order.program, recipe)?;
+                for package in self.check_setup(order.program, recipe)? {
+                    if !order.packages.contains(&package) {
+                        order.packages.push(package);
+                    }
+                }
             }
         }
         let request = request(self.job.action, &order, &found);

@@ -466,7 +466,9 @@ so the command never asks and answers itself with `shared_ids: refuse`. The step
    with `host.error.unsupported`. The rest of the step is that of every program, but when packages are
    to be installed the same check runs again after `apt-get update`, since what it reads from the
    package lists may differ once they are fresh: a refusal then ends the job in the same way, before
-   apt-get installs anything, and the packages it names are the ones the job installs.
+   apt-get installs anything. The job installs what either check named: `dpkg --configure -a` ran
+   between the two, and a check that finds PHP-FPM finished by it no longer names the modules an
+   interrupted installation did not reach.
 2. `packages` installs the missing ones, and nothing when none is missing. When `podman` is among them,
    `keel containers setup --close-storage` runs before apt-get and makes or closes the storage of Podman
    for root alone, so that it is closed before the first start of Podman. When it refuses, nothing is

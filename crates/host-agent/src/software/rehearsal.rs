@@ -344,6 +344,19 @@ fn what_the_check_refuses_only_after_the_lists_are_fresh_ends_the_job_before_any
 }
 
 #[test]
+fn a_check_that_names_fewer_packages_once_the_lists_are_fresh_takes_none_from_the_job() {
+    let server = Server::new();
+    let (first, second) = PACKAGES.split_at(PACKAGES.len() - 1);
+    server.set("check.json", &told(&[], first, &["install"], Value::Null));
+    server.set(
+        "fresh.json",
+        &told(&["podman"], second, &["install"], Value::Null),
+    );
+    assert_eq!(server.run()["state"], "done");
+    assert_eq!(server.installed(), PACKAGES.len());
+}
+
+#[test]
 fn a_job_that_failed_at_any_step_is_finished_by_a_repeat_that_installs_nothing_twice() {
     for (fault, expected, installed) in [
         ("commandless", "host.error.unsupported", 0),
