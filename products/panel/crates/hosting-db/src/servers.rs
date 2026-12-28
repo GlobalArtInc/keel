@@ -16,6 +16,7 @@ use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement,
 };
+use keel::sdk::serde::Deserializer;
 use keel::sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, SecretCipher, Texts};
 use keel::sdk::{serde_json, tokio};
 use keel::types::NoteTone;
@@ -51,6 +52,7 @@ const DETACHED: &str = "hosting.database.error.detached";
 pub(crate) const DOWN: &str = "hosting.database.server.down";
 const ERROR_NAME: &str = "hosting.database.server.error.name";
 const ERROR_LOGIN: &str = "hosting.database.server.error.login";
+const ERROR_ALONE: &str = "keel.schema.additionalProperties";
 const ERROR_CA: &str = "hosting.database.server.error.ca";
 const ERROR_EXISTS: &str = "hosting.database.server.error.exists";
 const ERROR_SAME: &str = "hosting.database.server.error.same";
@@ -260,23 +262,35 @@ struct ServerEdit {
     kind: Option<Engine>,
     #[schemars(length(min = 1, max = HOST_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.host" })))]
     host: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1), extend("x-ui" = json!({ "help": "hosting.database.server.help.port", "unlimited": false })))]
-    port: Option<u16>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<u16>", range(min = 1), extend("x-ui" = json!({ "help": "hosting.database.server.help.port", "unlimited": false })))]
+    port: Option<Option<u16>>,
     #[schemars(length(min = 1, max = LOGIN_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.login" })))]
     login: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "help": "hosting.database.server.help.kept" }), "maxLength" = PASSWORD_MAX))]
     password: Option<Secret>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>", length(min = 1, max = DATABASE_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.maintenanceDb" })))]
+    maintenance_db: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1, max = DATABASE_MAX), extend("x-ui" = json!({ "help": "hosting.database.server.help.maintenanceDb" })))]
-    maintenance_db: Option<String>,
-    #[serde(default)]
-    #[schemars(extend("x-ui" = json!({ "control": "switcher", "help": "hosting.database.server.help.tls" })))]
-    tls: Encryption,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = CA_MAX), extend("x-ui" = json!({ "control": "code" })))]
-    ca_pem: Option<String>,
+    #[schemars(with = "Encryption", extend("x-ui" = json!({ "control": "switcher", "help": "hosting.database.server.help.tls" })))]
+    tls: Option<Encryption>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>", length(max = CA_MAX), extend("x-ui" = json!({ "control": "code" })))]
+    ca_pem: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     checked: Option<Found>,
@@ -441,6 +455,50 @@ struct Place {
     socket: Option<String>,
 }
 
+fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+impl ServerEdit {
+    fn place(&self, kind: Engine, current: &server::Model) -> Result<Place> {
+        let port = match self.port {
+            Some(named) => named,
+            None => Some(port_of(current)?),
+        };
+        let maintenance_db = match &self.maintenance_db {
+            Some(named) => named.as_deref(),
+            None => current.maintenance_db.as_deref(),
+        };
+        let tls = match self.tls {
+            Some(named) => named,
+            None => encryption_of(current)?,
+        };
+        let ca_pem = match &self.ca_pem {
+            Some(named) => named.as_deref(),
+            None => current.ca_pem.as_deref().filter(|_| tls == Encryption::Ca),
+        };
+        let mut place = Place::given(
+            kind,
+            &self.host,
+            port,
+            &self.login,
+            maintenance_db,
+            tls,
+            ca_pem,
+        )?;
+        let moved = current.host.as_deref() != Some(place.host.as_str())
+            || current.port != Some(i32::from(place.port));
+        if self.tls.is_none() && place.tls == Encryption::Off && moved {
+            place.tls = Encryption::Verify;
+        }
+        Ok(place)
+    }
+}
+
 impl Place {
     fn given(
         kind: Engine,
@@ -476,16 +534,16 @@ impl Place {
         {
             return Err(KeelError::validation(ERROR_NAME).field("maintenanceDb"));
         }
-        let ca_pem = match tls {
-            Encryption::Ca => Some(
-                ca_pem
-                    .map(str::trim)
-                    .filter(|pem| !pem.is_empty())
-                    .ok_or_else(|| KeelError::validation(ERROR_CA).field("caPem"))?
-                    .to_owned(),
-            ),
-            Encryption::Verify | Encryption::Off => None,
-        };
+        let ca_pem = ca_pem.map(str::trim).filter(|pem| !pem.is_empty());
+        match (tls, ca_pem) {
+            (Encryption::Ca, None) => {
+                return Err(KeelError::validation(ERROR_CA).field("caPem"));
+            }
+            (Encryption::Verify | Encryption::Off, Some(_)) => {
+                return Err(KeelError::validation(ERROR_ALONE).field("caPem"));
+            }
+            _ => {}
+        }
         Ok(Self {
             kind,
             host,
@@ -493,7 +551,7 @@ impl Place {
             login: login.to_owned(),
             maintenance_db,
             tls,
-            ca_pem,
+            ca_pem: ca_pem.map(str::to_owned),
             socket: None,
         })
     }
@@ -501,17 +559,9 @@ impl Place {
     fn stored(row: &server::Model) -> Result<Self> {
         let kind = Engine::of(row)?;
         let host = row.host.clone().ok_or_else(|| stored(row, "host"))?;
-        let port = row
-            .port
-            .and_then(|port| u16::try_from(port).ok())
-            .ok_or_else(|| stored(row, "port"))?;
+        let port = port_of(row)?;
         let login = row.login.clone().ok_or_else(|| stored(row, "login"))?;
-        let tls = match (row.tls.as_deref(), row.ca_pem.is_some()) {
-            (Some(TLS_VERIFY), false) => Encryption::Verify,
-            (Some(TLS_VERIFY), true) => Encryption::Ca,
-            (Some(TLS_OFF), _) => Encryption::Off,
-            _ => return Err(stored(row, "tls")),
-        };
+        let tls = encryption_of(row)?;
         if row.cluster.is_some() != row.socket.is_some() {
             return Err(stored(row, "socket"));
         }
@@ -821,15 +871,7 @@ pub(crate) fn edit() -> FunctionDef {
             by_hand(&current)?;
             let kind = Engine::of(&current)?;
             refuse_kind_change(params.kind, kind)?;
-            let place = Place::given(
-                kind,
-                &params.host,
-                params.port,
-                &params.login,
-                params.maintenance_db.as_deref(),
-                params.tls,
-                params.ca_pem.as_deref(),
-            )?;
+            let place = params.place(kind, &current)?;
             probed_at(&found, &place)?;
             let password = typed(params.password.as_ref());
             if password.is_none() && !place.reaches(&current) {
@@ -1380,15 +1422,7 @@ pub(crate) async fn probe_edit(call: Call<Value>) -> Result<Before> {
     by_hand(&current)?;
     let kind = Engine::of(&current)?;
     refuse_kind_change(given.kind, kind)?;
-    let place = Place::given(
-        kind,
-        &given.host,
-        given.port,
-        &given.login,
-        given.maintenance_db.as_deref(),
-        given.tls,
-        given.ca_pem.as_deref(),
-    )?;
+    let place = given.place(kind, &current)?;
     let password = match typed(given.password.as_ref()) {
         Some(password) => Password::new(password.expose()),
         None if place.reaches(&current) => opened(&call, &current)?,
@@ -1920,6 +1954,21 @@ pub(crate) fn missing() -> KeelError {
     KeelError::not_found("keel.error.not_found")
 }
 
+fn port_of(row: &server::Model) -> Result<u16> {
+    row.port
+        .and_then(|port| u16::try_from(port).ok())
+        .ok_or_else(|| stored(row, "port"))
+}
+
+fn encryption_of(row: &server::Model) -> Result<Encryption> {
+    match (row.tls.as_deref(), row.ca_pem.is_some()) {
+        (Some(TLS_VERIFY), false) => Ok(Encryption::Verify),
+        (Some(TLS_VERIFY), true) => Ok(Encryption::Ca),
+        (Some(TLS_OFF), _) => Ok(Encryption::Off),
+        _ => Err(stored(row, "tls")),
+    }
+}
+
 fn stored(row: &server::Model, field: &str) -> KeelError {
     KeelError::internal(ERROR_STORED)
         .param("server", row.id.as_str())
@@ -2104,5 +2153,111 @@ mod tests {
             judged(probe(false)).expect("a plain server").version,
             "MariaDB 11.8.3"
         );
+    }
+
+    fn connected(ca_pem: Option<&str>) -> server::Model {
+        let now = Utc::now();
+        server::Model {
+            id: "db1".to_owned(),
+            name: "db1".to_owned(),
+            kind: KIND_MARIADB.to_owned(),
+            via: VIA_NETWORK.to_owned(),
+            host: Some("db.example.com".to_owned()),
+            port: Some(3307),
+            login: Some("keel_panel".to_owned()),
+            password_enc: None,
+            maintenance_db: None,
+            tls: Some(TLS_VERIFY.to_owned()),
+            ca_pem: ca_pem.map(str::to_owned),
+            default_hosts: Vec::new(),
+            identity: None,
+            version: None,
+            superuser: false,
+            rights_missing: Vec::new(),
+            public_schema_open: false,
+            state: STATE_CONNECTED.to_owned(),
+            error: None,
+            detail: None,
+            checked_at: None,
+            unassigned_count: None,
+            cluster: None,
+            socket: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn edited(row: &server::Model, changes: Value) -> Result<Place> {
+        let mut params = json!({
+            "id": "db1", "name": "db1", "host": "db.example.com", "login": "keel_panel",
+        });
+        let named = changes.as_object().expect("an object").clone();
+        params.as_object_mut().expect("an object").extend(named);
+        let params: ServerEdit = serde_json::from_value(params).expect("params");
+        params.place(Engine::Mariadb, row)
+    }
+
+    #[test]
+    fn an_edit_keeps_the_port_the_encryption_and_the_certificate_it_does_not_name() {
+        for row in [connected(None), connected(Some("a certificate"))] {
+            let place = edited(&row, json!({})).expect("a place");
+            let before = Place::stored(&row).expect("a stored place");
+            assert_eq!(place.print(), before.print());
+            assert!(place.reaches(&row));
+        }
+        let row = connected(Some("a certificate"));
+        for changes in [
+            json!({ "port": null }),
+            json!({ "tls": "verify" }),
+            json!({ "tls": "off" }),
+            json!({ "caPem": "another certificate" }),
+            json!({ "tls": "verify", "caPem": "" }),
+        ] {
+            let place = edited(&row, changes.clone()).expect("a place");
+            assert!(!place.reaches(&row), "{changes}");
+        }
+        let plain = server::Model {
+            tls: Some(TLS_OFF.to_owned()),
+            ..connected(None)
+        };
+        let given = json!({ "caPem": "another certificate" });
+        let named = json!({ "tls": "verify", "caPem": "another certificate" });
+        for (row, changes, wanted) in [
+            (connected(None), json!({ "tls": "ca" }), ERROR_CA),
+            (row.clone(), json!({ "caPem": null }), ERROR_CA),
+            (row, named, ERROR_ALONE),
+            (connected(None), given.clone(), ERROR_ALONE),
+            (plain, given, ERROR_ALONE),
+        ] {
+            let refused = edited(&row, changes).err().expect("a refusal");
+            assert_eq!(refused.key(), wanted);
+            assert_eq!(refused.field_path(), Some("caPem"));
+        }
+    }
+
+    #[test]
+    fn a_server_at_another_address_or_port_is_verified_unless_the_edit_turns_encryption_off() {
+        let plain = server::Model {
+            tls: Some(TLS_OFF.to_owned()),
+            ..connected(None)
+        };
+        for (changes, wanted) in [
+            (json!({}), Encryption::Off),
+            (json!({ "host": " DB.example.com" }), Encryption::Off),
+            (json!({ "host": "other.example.com" }), Encryption::Verify),
+            (json!({ "port": 3308 }), Encryption::Verify),
+            (json!({ "port": 3308, "tls": "off" }), Encryption::Off),
+        ] {
+            let place = edited(&plain, changes.clone()).expect("a place");
+            assert_eq!(place.tls, wanted, "{changes}");
+        }
+        for (ca_pem, wanted) in [
+            (None, Encryption::Verify),
+            (Some("a certificate"), Encryption::Ca),
+        ] {
+            let moved = json!({ "host": "other.example.com" });
+            let place = edited(&connected(ca_pem), moved).expect("a place");
+            assert_eq!((place.tls, place.ca_pem.as_deref()), (wanted, ca_pem));
+        }
     }
 }

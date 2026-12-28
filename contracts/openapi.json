@@ -30299,7 +30299,6 @@
                   },
                   "tls": {
                     "$ref": "#/components/schemas/DatabaseServerTls",
-                    "default": "verify",
                     "x-ui": {
                       "control": "switcher",
                       "help": "hosting.database.server.help.tls"

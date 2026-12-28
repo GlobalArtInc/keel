@@ -9,6 +9,7 @@ use keel::types::ErrorCode;
 use keel_testkit::{Harness, Reply, Who, tokio};
 use tracing_subscriber::fmt::MakeWriter;
 
+use crate::remote::execute;
 use crate::support::{
     Site, composed, create, data, eventually, panel, rows, run_job, state_becomes,
 };
@@ -422,9 +423,19 @@ async fn a_changed_address_port_login_or_encryption_without_the_password_reaches
             "{what}"
         );
     }
+    let silent = |field: &str, value: Value| {
+        let mut params = kept(field, value);
+        let fields = params.as_object_mut().expect("params");
+        fields.remove("port");
+        fields.remove("tls");
+        params
+    };
+    let moved = silent("host", json!("localhost"));
+    let reply = harness.call(Who::Admin, EDIT, moved).await;
+    assert_eq!(refused(&reply).1, "hosting.database.server.error.retype");
     assert_eq!(listener.accepted.load(Ordering::SeqCst), 0);
     let renamed = harness
-        .call(Who::Admin, EDIT, kept("name", json!("renamed")))
+        .call(Who::Admin, EDIT, silent("name", json!("renamed")))
         .await;
     assert_eq!(data(&renamed)["name"], "renamed");
     assert_eq!(
@@ -435,6 +446,55 @@ async fn a_changed_address_port_login_or_encryption_without_the_password_reaches
         .await,
         [format!("127.0.0.1:{} {} off", postgres().port, role.name)]
     );
+    let mut moved = silent("host", json!("localhost"));
+    moved["password"] = json!(role.password);
+    let reply = harness.call(Who::Admin, EDIT, moved.clone()).await;
+    assert_eq!(refused(&reply).2.as_deref(), Some("tls"));
+    moved["tls"] = json!("off");
+    let reply = harness.call(Who::Admin, EDIT, moved).await;
+    let saved = data(&reply);
+    assert_eq!(
+        json!([saved["host"], saved["tls"]]),
+        json!(["localhost", "off"])
+    );
+    drop_role(&harness, &role).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_edit_of_a_server_keeps_the_database_it_signs_in_to_and_null_is_the_usual_one() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let role = role(&harness).await;
+    let created = harness
+        .call(
+            Who::Admin,
+            CREATE,
+            on_postgres("main-postgres", "127.0.0.1", &role),
+        )
+        .await;
+    let id = id_of(&created);
+    let nowhere = format!("nowhere_{}", role.name);
+    execute(
+        &harness,
+        &format!(
+            "UPDATE hosting_database_server SET maintenance_db = '{nowhere}' WHERE id = '{id}'"
+        ),
+    )
+    .await;
+    let mut silent = on_postgres("renamed", "127.0.0.1", &role);
+    silent["id"] = json!(id);
+    let fields = silent.as_object_mut().expect("params");
+    fields.remove("maintenanceDb");
+    let reply = harness.call(Who::Admin, EDIT, silent.clone()).await;
+    assert_eq!(refused(&reply).2.as_deref(), Some("maintenanceDb"));
+    silent["maintenanceDb"] = Value::Null;
+    let reply = harness.call(Who::Admin, EDIT, silent.clone()).await;
+    assert_eq!(data(&reply)["maintenanceDb"], "postgres");
+    let fields = silent.as_object_mut().expect("params");
+    fields.remove("maintenanceDb");
+    let reply = harness.call(Who::Admin, EDIT, silent).await;
+    assert_eq!(data(&reply)["maintenanceDb"], "postgres");
     drop_role(&harness, &role).await;
     harness.finish().await;
 }

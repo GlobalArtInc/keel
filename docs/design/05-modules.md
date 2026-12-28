@@ -2272,7 +2272,8 @@ login, runs a version below the minimum or lets the login create neither databas
 saved, and the refusal stands at its field. The password is sealed with `SecretCipher` and sent to
 the address it was typed for: an edit that changes the address, the port, the login or the
 encryption without the password is refused before any connection, and an empty password keeps the
-sealed one. `Probe.identity` refuses a server added again under another address, naming the first; a
+sealed one. An edit that changes the address or the port and does not name `tls` never takes a stored
+`off` along: the server there is verified. `Probe.identity` refuses a server added again under another address, naming the first; a
 server that reports none is kept with a note. The list shows what the last check found: the version,
 missing rights, a superuser login, an open `public` schema, TLS off and the panel's own PostgreSQL,
 whose database and role are never offered or changed. A check that finds the server silent sets
