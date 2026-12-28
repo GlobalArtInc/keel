@@ -12,8 +12,8 @@ use keel_hosting_users::api::{HostingUsers, Hurdle, hurdles};
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::{Copies, CopyState, CopyView, StorageChoice, StorageState, choices};
 
-use super::row::{Column, Entity};
-use super::{BATCH, DONE, WAITING, homeless};
+use super::row::{Column, Entity, Late, Model};
+use super::{BATCH, DONE, WAITING, brings_back, held, homeless};
 use crate::STATE_ACTIVE;
 use crate::away::SOURCE;
 use crate::back::is_there;
@@ -153,16 +153,18 @@ impl Shelves {
     async fn of<P>(call: &Call<P>, sites: &[String]) -> Result<Self> {
         let db = call.db();
         let source = call.require::<dyn Copies>()?;
+        let held = held(db).await?;
         let mut rows: BTreeMap<String, Vec<backup::Model>> = BTreeMap::new();
         let mut copies = BTreeMap::new();
         for batch in sites.chunks(BATCH) {
-            let made = backup::Entity::find()
+            let mut made = backup::Entity::find()
                 .filter(backup::Column::SiteId.is_in(batch))
                 .filter(backup::Column::State.eq(STATE_ACTIVE))
                 .order_by_desc(backup::Column::CreatedAt)
                 .order_by_desc(backup::Column::Id)
                 .all(db)
                 .await?;
+            made.retain(|row| brings_back(&held, row));
             let ids: Vec<String> = made.iter().map(|row| row.id.clone()).collect();
             for copy in source.of(db, SOURCE, &ids).await? {
                 if copy.state == CopyState::Stored {
@@ -234,15 +236,15 @@ impl Shelves {
 }
 
 impl Claimed {
-    fn share(&mut self, row: &backup::Model, usable: &BTreeSet<String>) -> Share {
+    fn share(&mut self, row: &backup::Model, usable: &BTreeSet<String>, again: &Late) -> Share {
         let mut share = Share::default();
         for name in &row.databases.0 {
-            if self.databases.insert(name.clone()) {
+            if self.databases.insert(name.clone()) || again.databases.contains(name) {
                 share.databases.push(name.clone());
             }
         }
         for name in &row.postgres.0 {
-            if !self.postgres.insert(name.clone()) {
+            if !self.postgres.insert(name.clone()) && !again.postgres.contains(name) {
                 continue;
             }
             if usable.contains(name) {
@@ -277,6 +279,33 @@ impl Claimed {
         held.extend(among(&row.postgres.0, &self.held_postgres));
         held
     }
+}
+
+fn brought_again(rows: &[Model]) -> BTreeMap<String, Late> {
+    let mut again = BTreeMap::new();
+    for row in rows.iter().filter(|row| row.live && row.state != DONE) {
+        let Some(missing) = &row.missing else {
+            continue;
+        };
+        let theirs = || rows.iter().filter(|other| other.user_id == row.user_id);
+        let mut names = Late::default();
+        for name in &missing.databases {
+            if theirs().any(|other| other.late.databases.contains(name))
+                && !theirs().any(|other| other.proven().databases.contains(name))
+            {
+                names.databases.push(name.clone());
+            }
+        }
+        for name in &missing.postgres {
+            if theirs().any(|other| other.late.postgres.contains(name))
+                && !theirs().any(|other| other.proven().postgres.contains(name))
+            {
+                names.postgres.push(name.clone());
+            }
+        }
+        again.insert(row.id.clone(), names);
+    }
+    again
 }
 
 pub(super) fn read(id: &str, name: &str) -> Result<Id> {
@@ -349,6 +378,7 @@ pub(super) async fn plan<P>(
     let away = homeless(users.as_ref(), db, &rows).await?;
     let known: BTreeSet<String> = rows.iter().filter_map(|row| row.site_id.clone()).collect();
 
+    let again = brought_again(&rows);
     let mut claimed: BTreeMap<String, Claimed> = BTreeMap::new();
     let mut planned = Vec::with_capacity(rows.len());
     let mut in_part = BTreeSet::new();
@@ -430,6 +460,7 @@ pub(super) async fn plan<P>(
     let mut newest: Vec<(usize, Found)> = found.into_iter().collect();
     newest.sort_by_key(|(_, found)| Reverse((found.row.created_at, found.row.id.clone())));
     let nothing = BTreeSet::new();
+    let none_again = Late::default();
     for (index, found) in newest {
         let Found {
             row,
@@ -452,7 +483,12 @@ pub(super) async fn plan<P>(
             claimed.hold(&row);
             continue;
         }
-        let share = claimed.share(&row, usable.get(&one.user).unwrap_or(&nothing));
+        let again = one.row.as_ref().and_then(|row| again.get(row));
+        let share = claimed.share(
+            &row,
+            usable.get(&one.user).unwrap_or(&nothing),
+            again.unwrap_or(&none_again),
+        );
         if let Some(version) = lacking.get(&row.site_id) {
             one.shorten(Reason::new(PHP, json!({ "version": version })));
         }

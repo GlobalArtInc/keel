@@ -5,7 +5,7 @@ use keel_hosting_web::api::Sites;
 
 use super::plan::PHP;
 use super::row::{Column, Entity, Model};
-use super::{DONE, FAILED, finished, still_missing};
+use super::{DONE, finished, still_missing};
 use crate::run::origin;
 use crate::seat::Voice;
 
@@ -94,7 +94,7 @@ pub(crate) fn preview() -> FunctionDef {
             let items = lacking(&call, &row, &voice).await?;
             let mut text =
                 vec![voice.say(if items.is_empty() { NOTHING } else { TEXT }, Value::Null)];
-            if row.state == FAILED {
+            if row.broken {
                 text.insert(0, voice.say(BROKEN_OFF, Value::Null));
             }
             Ok(ConfirmPreview {

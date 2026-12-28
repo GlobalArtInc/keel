@@ -46,6 +46,7 @@ pub(crate) struct Standing {
     pub(crate) file: String,
     pub(crate) is_made: bool,
     pub(crate) is_full: bool,
+    pub(crate) is_held: bool,
     pub(crate) local: bool,
     pub(crate) storage_id: Option<String>,
     pub(crate) keep_remote: Option<i32>,
@@ -81,6 +82,7 @@ pub(crate) trait Files: Send + Sync {
 
 struct Seen {
     newest_first: Vec<Standing>,
+    set_aside: Vec<Standing>,
     places: Places,
     plan: Plan,
 }
@@ -135,9 +137,11 @@ impl Seen {
         places: Places,
     ) -> Result<Self> {
         rows.retain(|row| row.is_made && !places.is_parting(&row.id));
+        let (set_aside, mut rows): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.is_held);
         rows.sort_by_cached_key(|row| Reverse((row.created_at, row.id.clone())));
         Ok(Self {
             newest_first: rows,
+            set_aside,
             places,
             plan: shelf.plan(db).await?,
         })
@@ -147,13 +151,26 @@ impl Seen {
         self.newest_first
             .iter()
             .map(|row| Held {
-                id: &row.id,
                 is_local: row.local && !removed.contains(&row.id),
-                away: self.places.away_of(&row.id, row.storage_id.as_deref()),
-                keep: row.keep_remote.and_then(|keep| usize::try_from(keep).ok()),
-                is_full: row.is_full,
+                ..self.placed(row)
             })
             .collect()
+    }
+
+    fn placed<'a>(&'a self, row: &'a Standing) -> Held<'a> {
+        Held {
+            id: &row.id,
+            is_local: row.local,
+            away: self.places.away_of(&row.id, row.storage_id.as_deref()),
+            keep: row.keep_remote.and_then(|keep| usize::try_from(keep).ok()),
+            is_full: row.is_full,
+        }
+    }
+
+    fn waits_aside(&self) -> bool {
+        self.set_aside
+            .iter()
+            .any(|row| self.placed(row).is_waiting())
     }
 
     fn oldest_extra(
@@ -297,7 +314,7 @@ pub(crate) async fn count<P>(
     outcome?;
     Ok(Counted {
         removed: cleared.removed.len(),
-        is_waiting: held.iter().any(Held::is_waiting),
+        is_waiting: seen.waits_aside() || held.iter().any(Held::is_waiting),
     })
 }
 

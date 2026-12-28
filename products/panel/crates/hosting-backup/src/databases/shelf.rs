@@ -59,6 +59,7 @@ pub(crate) fn standing(row: Model) -> Standing {
     Standing {
         is_made: row.state == STATE_ACTIVE,
         is_full: true,
+        is_held: false,
         label: label_of(&row),
         id: row.id,
         file: row.file,
