@@ -7920,7 +7920,7 @@
           "from_here": "The backup is on this server.",
           "from_storage_gib": "The backup is not on this server any more: it is fetched from the storage first, {size} GiB. This can take a while.",
           "from_storage_mib": "The backup is not on this server any more: it is fetched from the storage first, {size} MiB. This can take a while.",
-          "incomplete": "This backup is incomplete: files of another user of the system are not in it ({count}) and do not come back.",
+          "incomplete": "This backup is incomplete: files of another user of the system or links among the letters are not in it ({count}) and do not come back.",
           "postgres": "In PostgreSQL databases the rights given in the panel come back; rights granted or revoked with SQL inside a database do not.",
           "restore": "The files, databases and mailboxes of the site are put back as they were in this backup; changes made since are overwritten.",
           "run": "Back up the chosen sites now, even those set to not be backed up? A site whose backup is already being made or waits for it is left out.",
@@ -8113,7 +8113,7 @@
           "strangers": "All files of the site belong to another user of the system, so no backup was made. Make the user of the site their owner and back the site up again",
           "surplus": "The rule would delete this copy of {site} as soon as it arrives: it keeps {count} in the storage. Raise this number first",
           "unfetched": "Backup {id} could not be read from the storage. Try again later; if that does not help, tell the administrator of the server",
-          "untagged": "Backup {id} is only in the storage, and nothing proves that this server made it, so it cannot be restored here. It can still be downloaded"
+          "untagged": "Backup {id} is only in the storage, and its checksum was never recorded, so nothing shows that it is whole and it cannot be restored here. It can still be downloaded"
         },
         "help": {
           "keepLocal": "Zero: removed from the server within an hour after it is sent.",
@@ -8169,7 +8169,7 @@
         },
         "reason": {
           "failed": "The backup could not be made",
-          "incomplete": "Files of another user of the system are not in the backup: {count}, for example {first}. Make the user of the site their owner (vmail for letters) or ask the administrator of the server, then back the site up again",
+          "incomplete": "Files of another user of the system or links among the letters are not in the backup: {count}, for example {first}. Make the user of the site the owner of the files (vmail for letters) and delete the links, or ask the administrator of the server, then back the site up again",
           "missing": "The file of this backup is no longer on the server, and it never reached the storage",
           "storage_down": "The storage “{storage}” is not available",
           "storage_full": "The storage “{storage}” is full",

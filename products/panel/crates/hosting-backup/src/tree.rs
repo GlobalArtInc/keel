@@ -11,6 +11,7 @@ use rustix::fs::{self as at, AtFlags, Dir, FileType, Gid, Mode, OFlags, Uid};
 use rustix::io::Errno;
 use tar::{Builder, Entry, EntryType, Header};
 
+use crate::room::{self, Room, Sparing};
 use crate::seal::Hashing;
 
 const PERMISSIONS: u32 = 0o777;
@@ -49,6 +50,12 @@ impl Placement {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Links {
+    Kept,
+    LeftOut,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Packed {
     pub(crate) entries: u64,
@@ -68,12 +75,18 @@ impl Packed {
         }
     }
 
+    fn leave_out(&mut self, name: &OsStr) {
+        self.left_out += 1;
+        self.left_out_first
+            .get_or_insert_with(|| PathBuf::from(name));
+    }
+
     pub(crate) fn left_out_first(&self) -> Option<String> {
         self.left_out_first.as_deref().map(shown)
     }
 }
 
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     let mut shown = String::new();
     for sign in path.to_string_lossy().chars() {
         let sign = if is_unprintable(sign) {
@@ -208,6 +221,7 @@ pub(crate) fn pack<W: Write>(
     dir: &OwnedFd,
     prefix: &Path,
     owner: u32,
+    links: Links,
 ) -> io::Result<Packed> {
     let mut packed = Packed::default();
     for name in listing(dir)? {
@@ -226,7 +240,7 @@ pub(crate) fn pack<W: Write>(
                 let mut header = header(EntryType::Directory, &meta, 0);
                 builder.append_data(&mut header, &path, io::empty())?;
                 packed.entries += 1;
-                let below = pack(builder, &OwnedFd::from(child), &path, owner)?;
+                let below = pack(builder, &OwnedFd::from(child), &path, owner, links)?;
                 packed.add(&name, below);
             }
             FileType::RegularFile => {
@@ -239,10 +253,7 @@ pub(crate) fn pack<W: Write>(
                     continue;
                 }
                 if meta.uid() != owner {
-                    packed.left_out += 1;
-                    packed
-                        .left_out_first
-                        .get_or_insert_with(|| PathBuf::from(&name));
+                    packed.leave_out(&name);
                     continue;
                 }
                 let size = meta.len();
@@ -252,6 +263,7 @@ pub(crate) fn pack<W: Write>(
                 packed.entries += 1;
                 packed.files += 1;
             }
+            _ if links == Links::LeftOut => packed.leave_out(&name),
             FileType::Symlink => {
                 let Some(target) = opened(at::readlinkat(dir, &name, Vec::new()))? else {
                     continue;
@@ -314,7 +326,9 @@ pub(crate) fn unpack<R: Read>(
     base: &OwnedFd,
     relative: &Path,
     placement: Placement,
+    room: Room,
 ) -> io::Result<bool> {
+    room.left_on(base)?;
     let parts = names(relative)?;
     let Some((last, parents)) = parts.split_last() else {
         return Ok(false);
@@ -337,16 +351,18 @@ pub(crate) fn unpack<R: Read>(
         }
         EntryType::Regular => {
             clear(&parent, last)?;
-            let mut file = File::from(at::openat(
+            let file = File::from(at::openat(
                 &parent,
                 *last,
                 creating(),
                 Mode::RUSR | Mode::WUSR,
             )?);
             settle(&file, placement.uid, placement.gid, 0o600)?;
-            io::copy(entry, &mut file)?;
+            io::copy(entry, &mut Sparing::new(&file, room, || room::free(&file)))?;
             file.set_permissions(Permissions::from_mode(mode))?;
-            file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(mtime))?;
+            if let Some(modified) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(mtime)) {
+                file.set_modified(modified)?;
+            }
         }
         EntryType::Symlink => {
             let Some(target) = entry.link_name()? else {
@@ -435,6 +451,7 @@ mod tests {
     use tar::Archive;
 
     use super::*;
+    use crate::room::ROOM;
 
     fn uid(path: &Path) -> u32 {
         fs::metadata(path).unwrap().uid()
@@ -443,7 +460,7 @@ mod tests {
     fn packed(root: &Path, owner: u32) -> Vec<(String, EntryType, Vec<u8>)> {
         let dir = open_dir(root).unwrap();
         let mut builder = Builder::new(Vec::new());
-        pack(&mut builder, &dir, Path::new("files"), owner).unwrap();
+        pack(&mut builder, &dir, Path::new("files"), owner, Links::Kept).unwrap();
         let bytes = builder.into_inner().unwrap();
         let mut archive = Archive::new(bytes.as_slice());
         archive
@@ -537,7 +554,14 @@ mod tests {
         symlink("index.html", site.path().join("home.html")).unwrap();
         let dir = open_dir(site.path()).unwrap();
         let mut builder = Builder::new(Vec::new());
-        pack(&mut builder, &dir, Path::new("files"), uid(site.path())).unwrap();
+        pack(
+            &mut builder,
+            &dir,
+            Path::new("files"),
+            uid(site.path()),
+            Links::Kept,
+        )
+        .unwrap();
         let bytes = builder.into_inner().unwrap();
 
         fs::write(site.path().join("index.html"), "<h1>b</h1>").unwrap();
@@ -551,7 +575,7 @@ mod tests {
             let mut entry = entry.unwrap();
             let path = entry.path().unwrap().into_owned();
             let relative = path.strip_prefix("files").unwrap().to_owned();
-            if unpack(&mut entry, &dir, &relative, placement).unwrap() {
+            if unpack(&mut entry, &dir, &relative, placement, ROOM).unwrap() {
                 restored += 1;
             }
         }
@@ -643,15 +667,18 @@ mod tests {
         let _socket = UnixListener::bind(site.path().join("app.sock")).unwrap();
         let dir = open_dir(site.path()).unwrap();
         let own = uid(site.path());
-        let counted = |owner: u32| {
+        let counted = |owner: u32, links: Links| {
             let mut builder = Builder::new(Vec::new());
-            let packed = pack(&mut builder, &dir, Path::new("files"), owner).unwrap();
+            let packed = pack(&mut builder, &dir, Path::new("files"), owner, links).unwrap();
             let first = packed.left_out_first();
             (packed.entries, packed.files, packed.left_out, first)
         };
-        assert_eq!(counted(own), (4, 2, 0, None));
+        assert_eq!(counted(own, Links::Kept), (4, 2, 0, None));
+        let first = Some("app.sock".to_owned());
+        assert_eq!(counted(own, Links::LeftOut), (3, 2, 2, first));
         let first = Some("css/site.css".to_owned());
-        assert_eq!(counted(own.wrapping_add(1)), (2, 0, 2, first));
+        let other = own.wrapping_add(1);
+        assert_eq!(counted(other, Links::Kept), (2, 0, 2, first));
     }
 
     #[test]
@@ -678,7 +705,14 @@ mod tests {
         fs::set_permissions(site.path().join("shared"), Permissions::from_mode(0o777)).unwrap();
         let dir = open_dir(site.path()).unwrap();
         let mut builder = Builder::new(Vec::new());
-        pack(&mut builder, &dir, Path::new("files"), uid(site.path())).unwrap();
+        pack(
+            &mut builder,
+            &dir,
+            Path::new("files"),
+            uid(site.path()),
+            Links::Kept,
+        )
+        .unwrap();
         let bytes = builder.into_inner().unwrap();
 
         let target = tempfile::tempdir().unwrap();
@@ -689,7 +723,7 @@ mod tests {
             let mut entry = entry.unwrap();
             let path = entry.path().unwrap().into_owned();
             let relative = path.strip_prefix("files").unwrap().to_owned();
-            assert!(unpack(&mut entry, &base, &relative, placement).unwrap());
+            assert!(unpack(&mut entry, &base, &relative, placement, ROOM).unwrap());
         }
         let mode = |path: &str| fs::metadata(target.path().join(path)).unwrap().mode() & 0o7777;
         assert_eq!(mode("shared"), 0o775);

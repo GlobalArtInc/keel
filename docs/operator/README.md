@@ -620,11 +620,11 @@ directory. A directory that is there but empty is backed up.
 
 A backup takes only the files that belong to the user of the site. Files of another user of the system,
 for example of root after a site was moved with `rsync`, are left out, and so are messages in its
-mailboxes that do not belong to the user of the mail. The backup is then "Incomplete": the list says how
-many files are missing and names the first one, and the site needs attention. When not one file of the
-site belongs to its user, no backup is made at all and it is listed as failed. An incomplete backup can be
-restored, only without these files. The newest full backup stays beside the incomplete ones, one more
-than the rule keeps, until the next full one is made.
+mailboxes that do not belong to the user of the mail, and links in the mailboxes. The backup is then
+"Incomplete": the list says how many files are missing and names the first one, and the site needs
+attention. When not one file of the site belongs to its user, no backup is made at all and it is listed as
+failed. An incomplete backup can be restored, only without these files. The newest full backup stays
+beside the incomplete ones, one more than the rule keeps, until the next full one is made.
 
 Give the files of a site back to its user and back the site up again:
 
@@ -633,7 +633,8 @@ chown -R <user>: <directory>
 ```
 
 A message, a path that begins with `Maildir`, goes back to `vmail` instead;
-`find /var/lib/keel-panel-mail ! -user vmail` lists such messages with their mailboxes.
+`find /var/lib/keel-panel-mail ! -user vmail` lists such messages with their mailboxes. A link in a
+mailbox has to be deleted; `find /var/lib/keel-panel-mail -type l` lists them.
 
 A file with a second name somewhere else on the disk changes its owner there too. Before `chown` list
 such files with `find <directory> -type f ! -user <user> -links +1`, and delete those that do not belong
@@ -778,6 +779,10 @@ itself, and the question before a restore names its size. For a restore the disk
 `/var/lib/keel-panel-backups` for one archive and 1 GiB. With less the restore fails and the site stays as
 it was. Other backups and restores wait meanwhile.
 
+Every restore also leaves 1 GiB free on the disks it writes the files, the dumps and the letters to. When
+that much would not stay, it ends with an error halfway, and what was written by then stays. Free some room
+and restore the backup again.
+
 When the storage does not give the copy, the task of a restore that you started yourself as an
 administrator names the reason. A task that a client started says only that the copy could not be
 fetched, to you as well; the reason is then in the log of the panel:
@@ -787,8 +792,7 @@ journalctl -u keel | grep "could not be brought back from its storage"
 ```
 
 Once a storage is disconnected, the panel knows its copies no more; fetch the file from the bucket then
-and open it as described below. A backup that the agent of this server did not sign, or signed with an
-earlier key of its own, can be downloaded from the storage, but not restored here.
+and open it as described below.
 
 When a site is deleted, its copies stay in the storage for 30 days. When you disconnect the storage, the
 question names the rule and the sites that send copies there. They send none after that and keep at least
@@ -850,6 +854,29 @@ When the server does not answer, the rule shows an `error`, the panel raises a p
 every hour. `keel ctl hosting.backup.database.list` shows the copies and why one failed. They lie in
 `/var/lib/keel/backups/databases`, in the custom format of `pg_dump`, and `pg_restore` puts one back. When
 you remove the server from the panel, its rule goes and the copies stay.
+
+### Sites after a move to another server
+
+When the server was lost and a copy of the panel was brought back on a new one, the backups of the sites
+that copy knows are in the list again, those in the storage among them. The new server takes a backup the
+old one made, as long as the file is the one the panel recorded, and the journal of the task says that
+another server made it.
+
+A restore brings back the files, the mail and what is in the databases. It makes neither the user of the
+site nor the databases, so both have to be on the new server first:
+
+- the user of the site, with its home;
+- the databases, under the same names. A database that the list of databases shows in error is left out.
+  One that the list shows as active but the server does not have ends the restore with an error, when the
+  files are back already.
+
+The panel does not make them on the new server by itself yet. **Do not delete the user, the site or the
+databases in the panel to make them again**: the backups of a site leave the list together with the site.
+
+What else can stop the restore of a database is said under [Site backups](#site-backups). Events of
+MariaDB run only while its event scheduler is on, as on the old server. The restore of a backup another
+server made ends with an error when the backup holds more than 5 million files and directories, letters
+included, or a link among the letters. What was written by then stays.
 
 ### The password for the copies
 
@@ -966,8 +993,10 @@ the copies. The databases, letters and files of the customers are in the backups
 ### The hosting after that
 
 The panel now knows its users, sites, databases and mailboxes, but the new server has none of them yet,
-and this version does not bring them back by itself. The backups of the sites are still in the storage:
-download them from the list of the backups and take the files and dumps out by hand.
+and this version does not bring them back by itself. The backups of the sites are still in the storage. A
+site can be restored from there only when its user and its databases are on this server, see
+[Sites after a move to another server](#sites-after-a-move-to-another-server). Otherwise download the
+backup from the list and take the files and dumps out by hand.
 
 ### Other ways to call `keel backup fetch`
 

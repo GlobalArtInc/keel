@@ -2705,6 +2705,7 @@ dependencies = [
  "keel-hosting-web",
  "keel-system",
  "nix",
+ "proptest",
  "rustix",
  "sha2 0.11.0",
  "subtle",
