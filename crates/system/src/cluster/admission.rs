@@ -49,7 +49,8 @@ const RETURNED: &str = "INSERT INTO cluster_admission \
     (id, node_id, public_key, fingerprint, facts_json, addr, products, keep, expires_at, created_at) \
     VALUES ($1, $2, $3, $4, $5, $6, COALESCE((SELECT former.products \
         FROM cluster_admission former WHERE former.node_id = $2 \
-        ORDER BY former.created_at DESC, former.id DESC LIMIT 1), '{}'), true, $7, $8)";
+        AND former.decided_by IS NOT NULL AND former.expires_at > former.decided_at \
+        ORDER BY former.decided_at DESC, former.id DESC LIMIT 1), '{}'), true, $7, $8)";
 const SETTLED: &str = "UPDATE cluster_node node SET state = 'active' \
     FROM cluster_certificate held, cluster_authority authority \
     WHERE node.id = $1 AND node.state = 'pending' AND node.approved_at IS NOT NULL \
@@ -225,6 +226,9 @@ pub async fn apply(
         .is_some_and(|bound| *bound != fingerprint)
     {
         return Ok(Applied::refused(EnrolRefusal::Used));
+    }
+    if row.fingerprint.is_none() && nodes::is_spent(tx, &node, &fingerprint).await? {
+        return Ok(Applied::refused(EnrolRefusal::Rejected));
     }
     let admission = Some(parsed(&row.id)?);
     let verdict = match verdict(tx, instance, &row, now).await? {

@@ -1161,6 +1161,17 @@ async fn a_node_whose_certificate_an_older_database_lacks_reaches_the_administra
     let harness = listening(address, Harness::new()).await;
     let disk = Disk::new(&harness, "alpha").await;
     execute(&harness, "DELETE FROM cluster_certificate").await;
+    execute(
+        &harness,
+        "INSERT INTO cluster_admission \
+            (id, node_id, products, keep, created_at, expires_at, decided_at, decided_by) \
+            SELECT request.id, node.id, request.products::text[], false, now(), \
+                now() + request.lasts, now(), 'admin' \
+            FROM cluster_node node, (VALUES ('1', '{vm}', interval '1 hour'), \
+                ('2', '{dns}', interval '0')) request (id, products, lasts) \
+            WHERE node.kind = 'remote'",
+    )
+    .await;
     let requests = "SELECT concat_ws(' ', keep, fingerprint) FROM cluster_admission \
         WHERE decided_at IS NULL";
     assert!(rows(&harness, requests).await.is_empty());
@@ -1172,6 +1183,8 @@ async fn a_node_whose_certificate_an_older_database_lacks_reaches_the_administra
     node.hears("refused Waiting").await;
     let asked = format!("t {}", disk.key().fingerprint());
     assert_eq!(rows(&harness, requests).await, [asked]);
+    let products = "SELECT products::text FROM cluster_admission WHERE decided_at IS NULL";
+    assert_eq!(rows(&harness, products).await, ["{vm}"]);
     assert!(!node.heard("On"));
     harness.finish().await;
 }

@@ -14,6 +14,7 @@ use keel_link::message::{Apply, Approved, EnrolRefusal, EnrolReply, Hidden, Kept
 use keel_link::node::{Address, EnrolError, apply};
 use keel_link::pki::{Fingerprint, NodeKey, PkiError};
 use keel_link::tls::Now;
+use keel_types::Id;
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg, OFlag};
 use nix::unistd::{User, geteuid};
@@ -94,6 +95,10 @@ enum EnrollError {
     Node(#[from] NodeError),
     #[error(transparent)]
     Identity(#[from] IdentityError),
+    #[error(
+        "{0}. Move the file away and run the command again; a server without an identity comes back with --keep --as-new"
+    )]
+    Broken(IdentityError),
     #[error("the key pair of this server: {0}")]
     Key(#[from] PkiError),
     #[error(
@@ -110,7 +115,9 @@ enum EnrollError {
 struct Draft {
     version: u32,
     ca: String,
-    key: Hidden,
+    #[serde(default)]
+    written: bool,
+    key: Option<Hidden>,
     approved: Option<Identity>,
 }
 
@@ -187,29 +194,35 @@ impl<'a> Host<'a> {
             node: None,
             release_key: known.and_then(|known| known.release_key),
         };
-        let draft = self.draft(&node.ca)?;
-        if let Some(Draft {
-            approved: Some(identity),
-            ..
-        }) = draft
-        {
-            self.say("The panel has approved this server already; its enrolment goes on.");
-            return self.settle(node, identity);
-        }
+        let draft = match self.draft(&node.ca)? {
+            Some(Draft { written: true, .. }) => match self.known()?.identity() {
+                Some(identity) => return self.finish(&checked(&node, identity)?, identity.node),
+                None => None,
+            },
+            Some(Draft {
+                approved: Some(identity),
+                ..
+            }) => {
+                self.say("The panel has approved this server already; its enrolment goes on.");
+                return self.settle(node, identity);
+            }
+            draft => draft,
+        };
         let kept = self.kept(args, holds)?;
         let invitation = self.invitation(args.key_file.as_deref())?;
         self.home()?;
         if !args.keep {
             self.describe(&node)?;
         }
-        let key = match draft {
-            Some(draft) => NodeKey::from_pem(draft.key.expose())?,
+        let key = match draft.and_then(|draft| draft.key) {
+            Some(key) => NodeKey::from_pem(key.expose())?,
             None => NodeKey::generate()?,
         };
         let draft = Draft {
             version: DRAFT_VERSION,
             ca: node.ca.clone(),
-            key: Hidden::new(key.pem()),
+            written: false,
+            key: Some(Hidden::new(key.pem())),
             approved: None,
         };
         self.write(&draft)?;
@@ -248,10 +261,10 @@ impl<'a> Host<'a> {
         args: &EnrollArgs,
         holds: impl FnOnce() -> Result<Vec<String>, PrivilegedError>,
     ) -> Result<Option<Kept>, EnrollError> {
+        let keeper = self.known()?;
         if args.as_new {
             return Ok(None);
         }
-        let keeper = Keeper::open(&self.state)?;
         let former = keeper.identity();
         if args.keep {
             let former = former.ok_or(EnrollError::NoFormer)?;
@@ -327,14 +340,44 @@ impl<'a> Host<'a> {
     fn settle(&self, node: Node, identity: Identity) -> Result<(), EnrollError> {
         let node = checked(&node, &identity)?;
         let number = identity.node;
-        let mut keeper = Keeper::open(&self.state)?;
+        let mut keeper = self.known()?;
         let is_written = keeper
             .identity()
             .is_some_and(|present| present.has_key_of(&identity));
         if !is_written {
             keeper.replace(identity).map_err(at(&self.state))?;
         }
-        self.describe(&node)?;
+        self.write(&Draft {
+            version: DRAFT_VERSION,
+            ca: node.ca.clone(),
+            written: true,
+            key: None,
+            approved: None,
+        })?;
+        self.start(&node)?;
+        self.say(&format!(
+            "This server is the node {number} now. keel agent status tells what became of the link."
+        ));
+        Ok(())
+    }
+
+    fn finish(&self, node: &Node, number: Id) -> Result<(), EnrollError> {
+        self.start(node)?;
+        self.say(&format!(
+            "This server had the identity of the node {number} already, and its services were started. No one-time key was used and the panel was not asked."
+        ));
+        self.say(
+            "keel agent status tells what became of the link. To use a new key, run the command once more with --keep.",
+        );
+        Ok(())
+    }
+
+    fn known(&self) -> Result<Keeper, EnrollError> {
+        Keeper::open(&self.state).map_err(EnrollError::Broken)
+    }
+
+    fn start(&self, node: &Node) -> Result<(), EnrollError> {
+        self.describe(node)?;
         for args in [
             ["restart", PRIVILEGED_UNIT],
             ["enable", LINK_UNIT],
@@ -342,11 +385,7 @@ impl<'a> Host<'a> {
         ] {
             self.systemctl(&args)?;
         }
-        self.forget()?;
-        self.say(&format!(
-            "This server is the node {number} now. keel agent status tells what became of the link."
-        ));
-        Ok(())
+        self.forget()
     }
 
     fn alone(&self) -> Result<Flock<File>, EnrollError> {
@@ -559,13 +598,14 @@ mod tests {
     use keel_link::pki::Authority;
     use keel_link::testing::Net;
     use keel_link::tls::PanelTls;
-    use keel_sdk::Id;
     use serde_json::Value;
     use tempfile::TempDir;
     use tokio::task::JoinHandle;
 
     use super::super::identity::FILE;
-    use super::super::identity::tests::{INSTANCE, NODE as NUMBER, authority, identity, on_disk};
+    use super::super::identity::tests::{
+        INSTANCE, NODE as NUMBER, authority, identity, issued, on_disk,
+    };
     use super::*;
     use crate::cli::{AgentAction, Cli, Command as Asked};
 
@@ -858,11 +898,23 @@ mod tests {
             let mut link = Keeper::open(&state).unwrap();
             let proof = Hidden::new("0.proof");
             link.change(Change::Session { number: 5, proof }).unwrap();
+            let (key, certificate) = issued(&office.authority);
+            for change in [
+                Change::Renewing(Hidden::new(key)),
+                Change::Renewed(Hidden::new(certificate)),
+                Change::Switched,
+            ] {
+                link.change(change).unwrap();
+            }
+            let renewed = fs::read(state.join(FILE)).unwrap();
+            let draft = fs::read_to_string(state.join(DRAFT)).unwrap();
+            assert!(!draft.contains("PRIVATE"), "{draft}");
             let asked = locked(&office.desk.asked).len();
             fs::remove_file(office.path("fails")).unwrap();
             office.enrols(&[]).await.unwrap();
             assert_eq!(locked(&office.desk.asked).len(), asked);
-            assert_eq!(on_disk(&state)["session"], 5);
+            assert_eq!(fs::read(state.join(FILE)).unwrap(), renewed);
+            assert!(office.screen.0.borrow().contains("once more with --keep"));
             assert!(!state.join(DRAFT).exists());
             assert!(office.calls().ends_with(&CALLS.map(str::to_owned)));
         }
@@ -935,6 +987,14 @@ mod tests {
         assert!(error.contains("runs a panel"), "{error}");
         assert!(office.node().is_none() && !office.path("state").exists());
         assert!(locked(&office.desk.asked).is_empty());
+
+        let office = Office::open();
+        office.was_a_node();
+        fs::write(office.path("state").join(FILE), "{").unwrap();
+        let error = office.enrols(&["--keep", "--as-new"]).await.unwrap_err();
+        assert!(error.contains("Move the file away"), "{error}");
+        assert!(locked(&office.desk.asked).is_empty());
+        assert!(!office.path("state").join(DRAFT).exists());
     }
 
     #[tokio::test(start_paused = true)]

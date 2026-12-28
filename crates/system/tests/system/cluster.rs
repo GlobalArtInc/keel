@@ -60,6 +60,7 @@ static STORE: ModuleDef = placing("store", |r| {
         match row.try_get::<String>("", "name")?.as_str() {
             "full" => Ok(vec![held("store.boxes", true), held("store.labels", false)]),
             "silent" => Err(KeelError::unavailable("store.error.silent")),
+            "stuck" => std::future::pending().await,
             _ => Ok(vec![held("store.labels", false)]),
         }
     }));
@@ -1739,6 +1740,14 @@ async fn a_refused_or_revoked_node_leaves_no_request_that_could_bring_it_back() 
         reason(&active.applies(&harness).await),
         EnrolRefusal::Rejected
     );
+    let mut spent = Guest::of(&harness, pick.clone()).await;
+    spent.asked.public_key = active.asked.public_key.clone();
+    assert_eq!(
+        reason(&spent.applies(&harness).await),
+        EnrolRefusal::Rejected
+    );
+    spent.asked.public_key = NodeKey::generate().unwrap().public_key().clone();
+    assert!(waits(&spent.applies(&harness).await));
     let returning = Guest::of(&harness, pick.clone()).await;
     assert!(waits(&returning.applies(&harness).await));
     assert_eq!(waiting(&harness).await, ["beta revoked"]);
@@ -1774,6 +1783,7 @@ async fn a_node_leaves_the_list_once_no_product_holds_it_and_its_number_never_co
     for (name, shown, blocks) in [
         ("full", json!([boxes, labels]), json!([boxes])),
         ("silent", json!([unknown]), json!([unknown])),
+        ("stuck", json!([unknown]), json!([unknown])),
     ] {
         let id = active(&harness, name).await;
         let card = answered(&harness, GET, json!({ "id": id })).await;
