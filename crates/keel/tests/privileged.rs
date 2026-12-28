@@ -295,6 +295,41 @@ impl Site {
         let _ = fs::remove_file(self.path("systemctl.log"));
     }
 
+    fn break_the_start_of(&self, versions: &[&str]) {
+        let mut stub = fs::read_to_string(self.path("systemctl")).unwrap();
+        for version in versions {
+            stub.push_str(&format!(
+                "if [ \"$*\" = \"restart keel.service\" ] && [ \"$(readlink {})\" = \"{}\" ]; then\n  cp {} {}\n  echo 'Job for {version} failed.' >&2\n  exit 1\nfi\n",
+                self.opt().join("bin/current").display(),
+                self.binary_of(version).display(),
+                self.path("run/result.json").display(),
+                self.path("seen.json").display(),
+            ));
+        }
+        stub.push_str(&format!(
+            "cp {} {}\n",
+            self.path("run/result.json").display(),
+            self.path("seen.json").display(),
+        ));
+        fs::write(self.path("systemctl"), stub).unwrap();
+    }
+
+    fn ask(&self, version: &str) -> ExitCode {
+        self.request(&format!(
+            r#"{{"version":"{version}","channel":"stable","requested_by":"admin"}}"#
+        ));
+        self.update()
+    }
+
+    fn told_failure(&self, version: &str) -> String {
+        let told = self.result();
+        assert_eq!(told["ok"], serde_json::json!(false));
+        assert_eq!(told["version"], serde_json::json!(version));
+        let error = told["error"].as_str().unwrap().to_owned();
+        assert!(error.chars().count() <= 500, "{error}");
+        error
+    }
+
     fn result(&self) -> serde_json::Value {
         serde_json::from_slice(&fs::read(self.path("run/result.json")).unwrap()).unwrap()
     }
@@ -714,7 +749,7 @@ fn the_root_side_leaves_how_the_update_ended_and_a_success_is_there_before_the_r
 fn a_request_for_the_version_of_current_finishes_an_installation_cut_after_the_switch() {
     let site = Site::new();
     site.install_current("0.1.0", 1);
-    site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+    site.publish("0.2.0", 2, "0.1.0", Channel::Stable);
     let asked = r#"{"version":"0.2.0","channel":"stable","requested_by":"admin"}"#;
     let stub = fs::read_to_string(site.path("systemctl")).unwrap();
     fs::write(site.path("systemctl"), "#!/bin/sh\nexit 3\n").unwrap();
@@ -739,7 +774,7 @@ fn a_request_for_the_version_of_current_finishes_an_installation_cut_after_the_s
     let forged = SecretKey::generate("other").unwrap();
     fs::write(
         site.version_dir("0.2.0").join("manifest.json"),
-        site.signed_with(&forged, "0.2.0", 1, "0.1.0", b"forged", None),
+        site.signed_with(&forged, "0.2.0", 2, "0.1.0", b"forged", None),
     )
     .unwrap();
     site.request(asked);
@@ -761,7 +796,10 @@ fn old_versions_are_removed_after_the_restart_and_neither_without_it_nor_by_a_ro
     fs::write(site.path("systemctl"), failing).unwrap();
     site.request(asked);
     assert_eq!(site.update(), ExitCode::FAILURE);
-    assert_eq!(site.systemctl_calls(), restart_sequence());
+    assert_eq!(
+        site.systemctl_calls(),
+        [restart_sequence(), restart_sequence()].concat()
+    );
     assert_eq!(site.versions(), all);
 
     let looking = format!(
@@ -783,9 +821,9 @@ fn old_versions_are_removed_after_the_restart_and_neither_without_it_nor_by_a_ro
 }
 
 #[test]
-fn a_request_down_to_the_previous_version_removes_nothing_even_when_it_is_finished_later() {
+fn a_request_down_to_the_previous_version_removes_nothing_even_when_it_is_repeated() {
     let all = ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.2.0"];
-    for cut in [false, true] {
+    for repeated in [false, true] {
         let site = Site::new();
         for version in all {
             site.install_current(version, 1);
@@ -794,20 +832,112 @@ fn a_request_down_to_the_previous_version_removes_nothing_even_when_it_is_finish
         site.publish("0.1.3", 1, "0.0.1", Channel::Stable);
         site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
         let asked = r#"{"version":"0.1.3","channel":"stable","requested_by":"admin"}"#;
-        if cut {
-            let stub = fs::read_to_string(site.path("systemctl")).unwrap();
-            fs::write(site.path("systemctl"), "#!/bin/sh\nexit 3\n").unwrap();
+        if repeated {
             site.request(asked);
-            assert_eq!(site.update(), ExitCode::FAILURE);
-            assert_eq!(site.current(), site.binary_of("0.1.3"));
-            fs::write(site.path("systemctl"), stub).unwrap();
+            assert_eq!(site.update(), ExitCode::SUCCESS);
         }
         site.request(asked);
         assert_eq!(site.update(), ExitCode::SUCCESS);
         assert_eq!(site.current(), site.binary_of("0.1.3"));
         assert_eq!(site.previous(), Some(site.binary_of("0.2.0")));
-        assert_eq!(site.versions(), all, "cut: {cut}");
+        assert_eq!(site.versions(), all, "repeated: {repeated}");
     }
+}
+
+#[test]
+fn a_version_that_does_not_start_gives_way_to_the_one_before_it() {
+    let site = Site::new();
+    site.install_current("0.1.0", 1);
+    site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+    let stub = fs::read_to_string(site.path("systemctl")).unwrap();
+    site.break_the_start_of(&["0.2.0"]);
+    assert_eq!(site.ask("0.2.0"), ExitCode::FAILURE);
+    assert_eq!(site.current(), site.binary_of("0.1.0"));
+    assert_eq!(site.previous(), None);
+    fs::write(site.path("systemctl"), stub).unwrap();
+    assert_eq!(site.ask("0.2.0"), ExitCode::SUCCESS);
+
+    site.publish("0.3.0", 1, "0.1.0", Channel::Stable);
+    site.break_the_start_of(&["0.3.0"]);
+    site.clear_systemctl_calls();
+    assert_eq!(site.ask("0.3.0"), ExitCode::FAILURE);
+    assert_eq!(site.current(), site.binary_of("0.2.0"));
+    assert_eq!(site.previous(), Some(site.binary_of("0.1.0")));
+    assert_eq!(
+        site.unit("keel.service").unwrap(),
+        format!("{KERNEL_UNIT}# 0.2.0\n")
+    );
+    assert_eq!(
+        site.systemctl_calls(),
+        [restart_sequence(), restart_sequence()].concat()
+    );
+    let error = site.told_failure("0.3.0");
+    assert!(error.starts_with("0.3.0 did not start: "), "{error}");
+    assert!(error.contains("Job for 0.3.0 failed."), "{error}");
+    assert!(error.ends_with("the server is back on 0.2.0"), "{error}");
+    let seen: serde_json::Value =
+        serde_json::from_slice(&fs::read(site.path("seen.json")).unwrap()).unwrap();
+    assert_eq!(seen["error"], serde_json::json!(error));
+}
+
+#[test]
+fn a_version_of_another_contract_that_does_not_start_stays_current() {
+    let site = Site::new();
+    site.install_current("0.1.0", 1);
+    site.publish("0.2.0", 2, "0.1.0", Channel::Stable);
+    site.break_the_start_of(&["0.2.0"]);
+    assert_eq!(site.ask("0.2.0"), ExitCode::FAILURE);
+    assert_eq!(site.current(), site.binary_of("0.2.0"));
+    assert_eq!(site.previous(), Some(site.binary_of("0.1.0")));
+    assert_eq!(site.systemctl_calls(), restart_sequence());
+    let error = site.told_failure("0.2.0");
+    assert!(error.contains("it stays the current version"), "{error}");
+    assert!(error.contains("crosses a contract boundary"), "{error}");
+}
+
+#[test]
+fn a_return_that_fails_too_names_both_errors_and_leaves_the_former_version_current() {
+    let site = Site::new();
+    site.install_current("0.1.0", 1);
+    site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+    site.break_the_start_of(&["0.1.0", "0.2.0"]);
+    assert_eq!(site.ask("0.2.0"), ExitCode::FAILURE);
+    assert_eq!(site.current(), site.binary_of("0.1.0"));
+    assert_eq!(site.previous(), None);
+    let error = site.told_failure("0.2.0");
+    assert!(error.contains("Job for 0.2.0 failed."), "{error}");
+    assert!(error.contains("the return to 0.1.0 failed too"), "{error}");
+    assert!(error.contains("Job for 0.1.0 failed."), "{error}");
+}
+
+#[test]
+fn a_finished_installation_and_a_request_down_return_and_a_rollback_by_hand_does_not() {
+    let updated = |broken: &str| {
+        let site = Site::new();
+        site.install_current("0.1.0", 1);
+        site.publish("0.1.0", 1, "0.0.1", Channel::Stable);
+        site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+        assert_eq!(site.ask("0.2.0"), ExitCode::SUCCESS);
+        site.break_the_start_of(&[broken]);
+        site
+    };
+
+    let finished = updated("0.2.0");
+    assert_eq!(finished.ask("0.2.0"), ExitCode::FAILURE);
+    assert_eq!(finished.current(), finished.binary_of("0.1.0"));
+    assert_eq!(finished.previous(), None);
+
+    let down = updated("0.1.0");
+    assert_eq!(down.ask("0.1.0"), ExitCode::FAILURE);
+    assert_eq!(down.current(), down.binary_of("0.2.0"));
+    assert_eq!(down.previous(), Some(down.binary_of("0.1.0")));
+    let error = down.told_failure("0.1.0");
+    assert!(error.ends_with("the server is back on 0.2.0"), "{error}");
+
+    let by_hand = updated("0.1.0");
+    assert_eq!(by_hand.rollback(None), ExitCode::FAILURE);
+    assert_eq!(by_hand.current(), by_hand.binary_of("0.1.0"));
+    assert_eq!(by_hand.previous(), Some(by_hand.binary_of("0.2.0")));
 }
 
 fn serve_directory(root: PathBuf) -> (SocketAddr, tokio::sync::oneshot::Sender<()>) {

@@ -13,6 +13,7 @@ use keel_release::{
 use tar::EntryType;
 
 use super::channel::{Source, SourceError};
+use super::outcome::clipped;
 use super::request::Request;
 
 const MANIFEST_LIMIT: u64 = 1024 * 1024;
@@ -21,6 +22,8 @@ const UNPACKED_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const ENTRIES_LIMIT: usize = 1024;
 const REFUSED_MODE_BITS: u32 = 0o7022;
 const KEPT_VERSIONS: usize = 3;
+const REASON_ALONE: usize = 300;
+const REASON_OF_TWO: usize = 190;
 const BINARY: &str = "keel";
 const MANIFEST: &str = "manifest.json";
 const UNITS: &str = "deploy/systemd";
@@ -42,6 +45,13 @@ pub(crate) struct Installed {
     pub(crate) requested_by: String,
     pub(crate) previous: Version,
     pub(crate) units: Vec<String>,
+    back: Option<Back>,
+}
+
+#[derive(Debug)]
+struct Back {
+    to: Link,
+    previous: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -52,6 +62,7 @@ pub(crate) struct Switched {
     pub(crate) restore: Option<PathBuf>,
 }
 
+#[derive(Debug)]
 struct Link {
     version: Version,
     target: PathBuf,
@@ -140,6 +151,28 @@ pub(crate) enum UpdateError {
         args: String,
         status: ExitStatus,
         stderr: String,
+    },
+    #[error("{version} did not start: {start}; the server is back on {previous}")]
+    Returned {
+        version: Version,
+        start: String,
+        previous: Version,
+    },
+    #[error(
+        "{version} did not start: {}; the return to {previous} failed too: {}",
+        .errors[0],
+        .errors[1]
+    )]
+    ReturnFailed {
+        version: Version,
+        previous: Version,
+        errors: Box<[String; 2]>,
+    },
+    #[error("{version} did not start: {start}; it stays the current version: {reason}")]
+    Stays {
+        version: Version,
+        start: String,
+        reason: String,
     },
     #[error("the unpacking thread did not finish: {0}")]
     Join(#[source] tokio::task::JoinError),
@@ -237,14 +270,24 @@ impl Runner {
         }
         fs::rename(&unpacked, &dest).map_err(io_error("move the release to", &dest))?;
         println!("update: installed {}", dest.display());
+        let previous_link = self.previous_link();
+        let previous = if previous_link.is_symlink() {
+            Some(fs::read_link(&previous_link).map_err(io_error("read the link", &previous_link))?)
+        } else {
+            None
+        };
         self.switch(&current, &request.version)?;
         let units = self.refresh_units(&request.version)?;
         Ok(Installed {
             version: request.version.clone(),
             channel: request.channel,
             requested_by: request.requested_by.clone(),
-            previous: current.version,
+            previous: current.version.clone(),
             units,
+            back: Some(Back {
+                to: current,
+                previous,
+            }),
         })
     }
 
@@ -254,14 +297,19 @@ impl Runner {
             "update: bin/current already points at {current}, requested by {}; finishing the installation",
             request.requested_by
         );
-        let previous = self.recorded_previous()?;
+        let previous = self
+            .recorded_previous()?
+            .filter(|previous| previous.version != current);
         let units = self.refresh_units(&current)?;
         Ok(Installed {
-            previous: previous.unwrap_or_else(|| current.clone()),
+            previous: previous
+                .as_ref()
+                .map_or_else(|| current.clone(), |previous| previous.version.clone()),
             version: current,
             channel: request.channel,
             requested_by: request.requested_by.clone(),
             units,
+            back: previous.map(|to| Back { to, previous: None }),
         })
     }
 
@@ -282,16 +330,7 @@ impl Runner {
                 }
             }
             None => {
-                let current_contract = self.installed_manifest(&current.version)?.contract;
-                let previous_contract = self.installed_manifest(&previous.version)?.contract;
-                if current_contract != previous_contract {
-                    return Err(UpdateError::AcrossContract {
-                        current: current.version,
-                        current_contract,
-                        previous: previous.version,
-                        previous_contract,
-                    });
-                }
+                self.within_contract(&current.version, &previous.version)?;
             }
         }
         println!(
@@ -313,16 +352,90 @@ impl Runner {
         })
     }
 
-    fn recorded_previous(&self) -> Result<Option<Version>, UpdateError> {
+    fn within_contract(&self, current: &Version, previous: &Version) -> Result<(), UpdateError> {
+        let current_contract = self.installed_manifest(current)?.contract;
+        let previous_contract = self.installed_manifest(previous)?.contract;
+        if current_contract != previous_contract {
+            return Err(UpdateError::AcrossContract {
+                current: current.clone(),
+                current_contract,
+                previous: previous.clone(),
+                previous_contract,
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn start(
+        &self,
+        installed: &Installed,
+        tell: impl FnOnce(&UpdateError),
+    ) -> Result<(), UpdateError> {
+        let Err(error) = self.restart(false).await else {
+            return Ok(());
+        };
+        let Some(back) = &installed.back else {
+            return Err(error);
+        };
+        let start = error.to_string();
+        let version = &installed.version;
+        let previous = &back.to.version;
+        if let Err(reason) = self.may_return(version, &back.to) {
+            return Err(UpdateError::Stays {
+                version: version.clone(),
+                start: clipped(&start, REASON_OF_TWO),
+                reason: clipped(&reason.to_string(), REASON_OF_TWO),
+            });
+        }
+        eprintln!("update: {version} did not start, returning to {previous}: {start}");
+        let failed = |error: UpdateError| UpdateError::ReturnFailed {
+            version: version.clone(),
+            previous: previous.clone(),
+            errors: Box::new([
+                clipped(&start, REASON_OF_TWO),
+                clipped(&error.to_string(), REASON_OF_TWO),
+            ]),
+        };
+        self.point_back(back).map_err(failed)?;
+        let returned = UpdateError::Returned {
+            version: version.clone(),
+            start: clipped(&start, REASON_ALONE),
+            previous: previous.clone(),
+        };
+        tell(&returned);
+        self.restart(false).await.map_err(failed)?;
+        Err(returned)
+    }
+
+    fn may_return(&self, version: &Version, to: &Link) -> Result<(), UpdateError> {
+        if !to.target.is_file() {
+            return Err(UpdateError::PreviousGone(to.target.clone()));
+        }
+        self.within_contract(version, &to.version)
+    }
+
+    fn point_back(&self, back: &Back) -> Result<(), UpdateError> {
+        replace_link(&self.current_link(), &back.to.target)?;
+        let previous_link = self.previous_link();
+        match &back.previous {
+            Some(target) => replace_link(&previous_link, target)?,
+            None => fs::remove_file(&previous_link).map_err(io_error("remove", &previous_link))?,
+        }
+        println!("update: bin/current -> {} again", back.to.target.display());
+        self.refresh_units(&back.to.version)?;
+        Ok(())
+    }
+
+    fn recorded_previous(&self) -> Result<Option<Link>, UpdateError> {
         let link = self.previous_link();
         if !link.is_symlink() {
             return Ok(None);
         }
-        Ok(Some(self.read_link(&link)?.version))
+        Ok(Some(self.read_link(&link)?))
     }
 
     fn admits_descent(&self, current: &Link, target: &Manifest) -> Result<(), UpdateError> {
-        let previous = self.recorded_previous()?;
+        let previous = self.recorded_previous()?.map(|link| link.version);
         if previous.as_ref() != Some(&target.version) {
             return Err(UpdateError::NotPrevious {
                 version: target.version.clone(),
@@ -500,7 +613,7 @@ impl Runner {
         Ok(others.into_iter().rev().skip(kept).collect())
     }
 
-    pub(crate) async fn restart(&self, stop_kernel: bool) -> Result<(), UpdateError> {
+    async fn restart(&self, stop_kernel: bool) -> Result<(), UpdateError> {
         self.systemctl(&["daemon-reload"]).await?;
         self.systemctl(&["restart", PRIVILEGED_UNIT]).await?;
         if stop_kernel {
