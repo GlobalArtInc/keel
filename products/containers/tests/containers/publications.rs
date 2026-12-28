@@ -75,6 +75,7 @@ const UNCONFIRMED: &str = "containers.publication.error.address_unconfirmed";
 const ADDRESS_CHANGED: &str = "containers.publication.error.address_changed";
 const PANEL_UNKNOWN: &str = "containers.publication.error.panel_unknown";
 const PORT_ADDRESS: &str = "containers.publication.error.port_address";
+const PORT_TAKEN: &str = "containers.refusal.port_taken";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
 pub(super) fn with_panel(transfer: &Path) -> Builder {
@@ -1528,6 +1529,52 @@ async fn a_stopped_container_does_not_come_up_on_a_port_of_another_domain() {
     harness.clock().advance(TimeDelta::seconds(60));
     data(&harness, START, jobs).await;
     ended(&harness, START, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stopped_container_is_not_published_on_a_port_another_one_listens_on() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let see = async |api_runs: bool, other_runs: bool| {
+        let mut api = own("api", 'a', api_runs, 1);
+        api["ports"] = json!([
+            port("127.0.0.1", 8081, "80/tcp"),
+            port("127.0.0.1", 8082, "81/tcp"),
+        ]);
+        let mut other = container("stranger", 'd', "foreign", other_runs);
+        other["ports"] = json!([port("0.0.0.0", 8081, "80/tcp")]);
+        let all = listing(vec![api, other], Vec::new());
+        agent.answers("containers.list", Answer::Gives(all));
+        polled(&harness).await;
+    };
+    see(false, true).await;
+    let mut wanted = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
+    let refused = error(&harness, CREATE, wanted.clone()).await;
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    let field = refused.fields.first().expect("a field");
+    assert_eq!(field.path, "port");
+    assert_eq!(field.key.as_deref(), Some(PORT_TAKEN));
+    assert_eq!(field.params["port"], json!("8081"));
+    assert!(rows(&harness, PUBLICATION).await.is_empty());
+
+    wanted["port"] = json!("81/tcp");
+    let id = data(&harness, CREATE, wanted).await["id"].clone();
+    let to = |port: &str| json!({ "id": id, "port": port });
+    assert_eq!(
+        on_field(&harness, EDIT, to("80/tcp")).await,
+        at("port", PORT_TAKEN)
+    );
+    let site = |number: u16| [format!("{DOMAIN} http://127.0.0.1:{number}")];
+    assert_eq!(rows(&harness, SITES).await, site(8082));
+    for (api_runs, other_runs) in [(false, false), (true, true)] {
+        see(api_runs, other_runs).await;
+        data(&harness, EDIT, to("80/tcp")).await;
+        assert_eq!(rows(&harness, SITES).await, site(8081));
+        data(&harness, EDIT, to("81/tcp")).await;
+    }
     harness.finish().await;
 }
 
