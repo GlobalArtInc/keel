@@ -2279,6 +2279,7 @@ dependencies = [
  "async-trait",
  "axum",
  "clap",
+ "futures",
  "keel-client",
  "keel-host",
  "keel-host-agent",

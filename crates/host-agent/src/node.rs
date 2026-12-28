@@ -176,12 +176,12 @@ pub(crate) fn previous(opt: &Path) -> Option<String> {
     }
 }
 
-pub(crate) fn host() -> Option<String> {
+pub fn host() -> Option<String> {
     let name = fs::read_to_string(HOSTNAME).ok()?;
     Some(plain(name.trim())).filter(|name| !name.is_empty())
 }
 
-pub(crate) fn os() -> Option<String> {
+pub fn os() -> Option<String> {
     let text = fs::read_to_string(OS_RELEASE).ok()?;
     text.lines()
         .find_map(|line| line.strip_prefix(OS_NAME))

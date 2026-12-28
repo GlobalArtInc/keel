@@ -6,6 +6,7 @@ mod update;
 
 use std::future::Future;
 use std::path::Path;
+use std::time::Duration;
 
 use keel_host_agent::journal::JournalError;
 use keel_host_agent::{Agent, AgentError, Node, NodeError, Policy};
@@ -68,6 +69,13 @@ pub(crate) async fn serve(
     let bound = agent_of(host)?.bind(socket).await?;
     bound.serve(shutdown).await;
     Ok(())
+}
+
+pub(crate) fn holds(
+    host: HostPolicy<'_>,
+    within: Duration,
+) -> Result<Vec<String>, PrivilegedError> {
+    Ok(agent_of(host)?.holds(within))
 }
 
 fn agent_of(host: HostPolicy<'_>) -> Result<Agent, PrivilegedError> {

@@ -23,7 +23,10 @@ mod stub;
 pub use agent::{Agent, AgentError, Bound, DEFAULT_TEMPLATES, DEFAULT_USER};
 pub use contact::{Contact, last_contact};
 pub use duty::{Duty, DutyCall, Hold};
-pub use node::{DEFAULT_OPT, DEFAULT_STATE, Node, NodeError, Updates, installed, state_file};
+pub use node::{
+    DEFAULT_OPT, DEFAULT_STATE, Node, NodeError, Updates, host as host_name, installed,
+    os as os_name, state_file,
+};
 pub use ops::{Access, Jobs, Operation, OperationCall, Template};
 pub use peer::Caller;
 pub use policy::{Policy, PolicyError};
