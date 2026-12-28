@@ -86,7 +86,7 @@ pub(crate) fn list() -> FunctionDef {
             )
             .row_actions(["remove"])
             .empty("containers.volume.empty", Some("create"))
-            .invalidate_on(["containers.volume.*"]))
+            .invalidate_on(["containers.volume.*", "containers.server.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Volumes)
 }

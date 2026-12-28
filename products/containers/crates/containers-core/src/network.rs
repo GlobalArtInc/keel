@@ -94,7 +94,7 @@ pub(crate) fn list() -> FunctionDef {
             )
             .row_actions(["remove"])
             .empty("containers.network.empty", Some("create"))
-            .invalidate_on(["containers.network.*"]))
+            .invalidate_on(["containers.network.*", "containers.server.*"]))
         .default_sort("name", SortDir::Asc)
         .source(Networks)
 }

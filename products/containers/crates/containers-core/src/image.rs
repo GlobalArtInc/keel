@@ -117,7 +117,7 @@ pub(crate) fn list() -> FunctionDef {
             )
             .row_actions(["remove"])
             .empty("containers.image.empty", Some("pull"))
-            .invalidate_on(["containers.image.*"]))
+            .invalidate_on(["containers.image.*", "containers.server.*"]))
         .default_sort("repository", SortDir::Asc)
         .source(Images)
 }
