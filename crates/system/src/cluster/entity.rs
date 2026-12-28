@@ -150,6 +150,29 @@ pub mod admission {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+pub mod link {
+    use keel_sdk::sea_orm;
+    use keel_sdk::sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "cluster_link")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub node_id: String,
+        pub run: Option<String>,
+        pub boot_id: Option<String>,
+        pub agent: Option<String>,
+        pub seen_at: Option<DateTimeUtc>,
+        pub lost_at: Option<DateTimeUtc>,
+        pub reason: Option<String>,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 pub mod certificate {
     use keel_sdk::sea_orm;
     use keel_sdk::sea_orm::entity::prelude::*;

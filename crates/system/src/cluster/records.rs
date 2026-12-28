@@ -6,7 +6,7 @@ use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_sdk::serde_json::Value;
 use keel_sdk::{Db, KeelError, Result};
 
-use super::api::{ERROR_STORED, NodeState};
+use super::api::{ERROR_STORED, NodeKind, NodeState};
 use super::nodes::{affected, execute};
 use super::sessions::{Loss, STOPPED};
 use super::transaction;
@@ -60,12 +60,32 @@ macro_rules! while_it_holds_its_certificate {
     };
 }
 
-const BEAT: &str = while_it_holds_its_certificate!(
-    "seen_at = $4, lost_at = NULL, reason = NULL, agent_up = $5, clock_ms = $6"
+macro_rules! frozen {
+    () => {
+        "(node.doubt IS NOT NULL OR EXISTS \
+         (SELECT 1 FROM cluster_state WHERE replaced_by IS NOT NULL)) AS frozen"
+    };
+}
+
+const BEAT: &str = concat!(
+    while_it_holds_its_certificate!(
+        "seen_at = $4, lost_at = NULL, reason = NULL, agent_up = $5, clock_ms = $6"
+    ),
+    " RETURNING ",
+    frozen!()
 );
-const PROVEN: &str = while_it_holds_its_certificate!(
-    "seen_at = $4, lost_at = NULL, reason = NULL, agent_up = $5, clock_ms = $6, \
-     session_proven = $2, connected_at = $4"
+const PROVEN: &str = concat!(
+    while_it_holds_its_certificate!(
+        "seen_at = $4, lost_at = NULL, reason = NULL, agent_up = $5, clock_ms = $6, \
+         session_proven = $2, connected_at = $4"
+    ),
+    " RETURNING ",
+    frozen!()
+);
+const ROUTE: &str = concat!(
+    "SELECT node.kind, node.state, node.removed_at IS NOT NULL AS removed, ",
+    frozen!(),
+    " FROM cluster_node node WHERE node.id = $1"
 );
 const FACTS: &str = concat!(
     "WITH present AS (SELECT link.node_id, link.agent IS DISTINCT FROM $5 \
@@ -81,6 +101,13 @@ pub(super) enum Standing {
     Holds,
     Unlisted,
     Refused(Refusal),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Way {
+    Local,
+    Link { is_frozen: bool },
+    Closed,
 }
 
 pub(super) struct Numbers {
@@ -198,10 +225,13 @@ pub(super) async fn proven(
     carried: &Carried<'_>,
     beat: &Beat,
     now: DateTime<Utc>,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     transaction(tx)?;
     let used = [carried.fingerprint.to_string().into(), now.into()];
-    Ok(affected(tx, USED, used).await? > 0 && beats(tx, PROVEN, carried, beat, now).await?)
+    if affected(tx, USED, used).await? == 0 {
+        return Ok(None);
+    }
+    beats(tx, PROVEN, carried, beat, now).await
 }
 
 pub(super) async fn beaten(
@@ -209,7 +239,7 @@ pub(super) async fn beaten(
     carried: &Carried<'_>,
     beat: &Beat,
     now: DateTime<Utc>,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     beats(db, BEAT, carried, beat, now).await
 }
 
@@ -219,7 +249,7 @@ async fn beats(
     carried: &Carried<'_>,
     beat: &Beat,
     now: DateTime<Utc>,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let values = [
         carried.node.into(),
         carried.number.into(),
@@ -228,7 +258,26 @@ async fn beats(
         is_up(beat).into(),
         apart(beat.time, now).into(),
     ];
-    Ok(affected(db, sql, values).await? > 0)
+    let asked = Statement::from_sql_and_values(DbBackend::Postgres, sql, values);
+    let recorded = db.query_one(asked).await?;
+    Ok(recorded.map(|row| row.try_get("", "frozen")).transpose()?)
+}
+
+pub(super) async fn way(db: &Db, node: &str) -> Result<Option<Way>> {
+    let asked = Statement::from_sql_and_values(DbBackend::Postgres, ROUTE, [node.into()]);
+    let Some(row) = db.query_one(asked).await? else {
+        return Ok(None);
+    };
+    let state: NodeState = row.try_get::<String>("", "state")?.parse()?;
+    if row.try_get("", "removed")? || state != NodeState::Active {
+        return Ok(Some(Way::Closed));
+    }
+    Ok(Some(match row.try_get::<String>("", "kind")?.parse()? {
+        NodeKind::Local => Way::Local,
+        NodeKind::Remote => Way::Link {
+            is_frozen: row.try_get("", "frozen")?,
+        },
+    }))
 }
 
 pub(super) async fn told(

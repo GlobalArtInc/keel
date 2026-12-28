@@ -73,6 +73,8 @@ mod backup_storages;
 mod cluster;
 #[cfg(feature = "cluster")]
 mod cluster_links;
+#[cfg(feature = "cluster")]
+mod cluster_route;
 #[cfg(all(
     feature = "cron",
     feature = "notify",

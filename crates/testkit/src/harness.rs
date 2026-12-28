@@ -28,7 +28,7 @@ use crate::clock::FixedClock;
 use crate::database::{DatabaseError, DatabaseHandle, TestDatabase};
 use crate::fixtures::{Fixtures, SeedError, Who, recover, seed};
 use crate::http::{HttpError, TestHttp, with_test_principal};
-use crate::nodes::{BOOTING, FakeNodes, MODULE as NODES};
+use crate::nodes::{BOOTING, FakeNodes, LINKS, MODULE as NODES};
 use crate::snapshots;
 
 pub const BOOTS_AT_ONCE: usize = 4;
@@ -277,7 +277,9 @@ impl Builder {
             .trusted_proxies(networks(&self.trusted_proxies))
             .module(&auth::MODULE);
         for module in self.modules {
-            composition = composition.module(module);
+            if self.nodes.is_none() || module.id != LINKS {
+                composition = composition.module(module);
+            }
         }
         for bundle in self.products {
             composition = composition.product(bundle);

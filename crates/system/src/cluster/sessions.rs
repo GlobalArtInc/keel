@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use keel_link::panel::Session;
@@ -9,6 +9,42 @@ use tokio::time::Instant;
 
 pub(super) const REPLACED: &str = "replaced";
 pub(super) const STOPPED: &str = "stopped";
+const UNTOLD: &str = "unknown";
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Agent {
+    pub(super) version: String,
+    pub(super) ops: HashSet<String>,
+}
+
+impl Agent {
+    fn of(facts: &Value) -> Self {
+        let ops = facts["ops"].as_array().into_iter().flatten();
+        Self {
+            version: facts["version"].as_str().unwrap_or(UNTOLD).to_owned(),
+            ops: ops.filter_map(Value::as_str).map(str::to_owned).collect(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Known {
+    pub(super) decisions: u64,
+    pub(super) is_frozen: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Presence {
+    Gone,
+    Opening,
+    Here { agent_up: bool },
+}
+
+struct Welcomed {
+    number: i64,
+    fingerprint: Fingerprint,
+    agent: Option<Arc<Agent>>,
+}
 
 #[derive(Clone)]
 pub(super) struct Live {
@@ -17,6 +53,9 @@ pub(super) struct Live {
     pub(super) beaten: bool,
     pub(super) recorded: Option<bool>,
     pub(super) answered: Arc<tokio::sync::Mutex<Option<Instant>>>,
+    pub(super) agent_up: bool,
+    pub(super) agent: Option<Arc<Agent>>,
+    pub(super) known: Option<Known>,
     untold: Option<Arc<Value>>,
 }
 
@@ -30,7 +69,7 @@ pub(super) struct Loss {
 
 #[derive(Default)]
 struct Memory {
-    welcomed: HashMap<String, (i64, Fingerprint)>,
+    welcomed: HashMap<String, Welcomed>,
     live: HashMap<String, Live>,
     lost: HashMap<String, Loss>,
     stopping: bool,
@@ -40,14 +79,23 @@ struct Memory {
 pub(super) struct Sessions(Mutex<Memory>);
 
 impl Sessions {
-    pub(super) fn welcome(&self, node: &str, number: i64, fingerprint: Fingerprint) {
+    pub(super) fn welcome(
+        &self,
+        node: &str,
+        number: i64,
+        fingerprint: Fingerprint,
+        facts: Option<&Value>,
+    ) {
         let mut memory = self.memory();
         match memory.welcomed.get(node) {
-            Some((later, _)) if *later > number => {}
+            Some(later) if later.number > number => {}
             _ => {
-                memory
-                    .welcomed
-                    .insert(node.to_owned(), (number, fingerprint));
+                let welcomed = Welcomed {
+                    number,
+                    fingerprint,
+                    agent: facts.map(Agent::of).map(Arc::new),
+                };
+                memory.welcomed.insert(node.to_owned(), welcomed);
             }
         }
     }
@@ -58,11 +106,15 @@ impl Sessions {
         if memory.stopping {
             return session.close(STOPPED);
         }
-        let fingerprint = match memory.welcomed.get(&node) {
-            Some((welcomed, fingerprint)) if *welcomed == number => *fingerprint,
-            _ => return session.close(REPLACED),
+        let welcomed = match memory.welcomed.remove(&node) {
+            Some(welcomed) if welcomed.number == number => welcomed,
+            other => {
+                memory
+                    .welcomed
+                    .extend(other.map(|welcomed| (node, welcomed)));
+                return session.close(REPLACED);
+            }
         };
-        memory.welcomed.remove(&node);
         if let Some(present) = memory.live.get(&node) {
             if present.session.number() > number {
                 return session.close(REPLACED);
@@ -73,10 +125,13 @@ impl Sessions {
             node,
             Live {
                 session,
-                fingerprint,
+                fingerprint: welcomed.fingerprint,
                 beaten: false,
                 recorded: None,
                 answered: Arc::default(),
+                agent_up: false,
+                agent: welcomed.agent,
+                known: None,
                 untold: None,
             },
         );
@@ -103,11 +158,35 @@ impl Sessions {
         self.memory().live.get(node).cloned()
     }
 
-    pub(super) fn heard(&self, session: &Session) -> Option<Live> {
+    pub(super) fn presence(&self, node: &str) -> Presence {
+        match self.memory().live.get(node) {
+            None => Presence::Gone,
+            Some(live) if live.recorded.is_none() => Presence::Opening,
+            Some(live) => Presence::Here {
+                agent_up: live.agent_up,
+            },
+        }
+    }
+
+    pub(super) fn heard(&self, session: &Session, agent_up: bool) -> Option<Live> {
         let mut memory = self.memory();
         let live = memory.live_of(session)?;
         live.beaten = true;
+        live.agent_up = agent_up;
         Some(live.clone())
+    }
+
+    pub(super) fn learn(&self, session: &Session, known: Known) {
+        if let Some(live) = self.memory().live_of(session) {
+            live.known = Some(match live.known {
+                Some(former) if former.decisions > known.decisions => former,
+                Some(former) if former.decisions == known.decisions => Known {
+                    is_frozen: former.is_frozen || known.is_frozen,
+                    ..known
+                },
+                _ => known,
+            });
+        }
     }
 
     pub(super) fn record(&self, session: &Session, agent_up: bool) -> bool {
@@ -119,6 +198,7 @@ impl Sessions {
 
     pub(super) fn tell(&self, session: &Session, facts: Value) {
         if let Some(live) = self.memory().live_of(session) {
+            live.agent = Some(Arc::new(Agent::of(&facts)));
             live.untold = Some(Arc::new(facts));
         }
     }
@@ -195,10 +275,11 @@ mod tests {
         let sessions = Sessions::default();
         let [former, present] = [(); 2].map(|()| NodeKey::generate().unwrap().fingerprint());
         for (number, fingerprint) in [(1, former), (3, present), (2, former)] {
-            sessions.welcome("alpha", number, fingerprint);
+            sessions.welcome("alpha", number, fingerprint, None);
         }
         let memory = sessions.memory();
         assert_eq!(memory.welcomed.len(), 1);
-        assert!(memory.welcomed["alpha"] == (3, present));
+        let kept = &memory.welcomed["alpha"];
+        assert!((kept.number, kept.fingerprint) == (3, present));
     }
 }

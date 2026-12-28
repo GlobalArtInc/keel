@@ -5,25 +5,30 @@ mod config;
 mod entity;
 mod functions;
 mod gate;
+mod links;
 mod listener;
 mod nodes;
 mod number;
+mod problems;
 mod records;
 mod restore;
 mod sessions;
+mod tell;
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use keel_sdk::NodeProduct;
+use keel_sdk::chrono::TimeDelta;
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{DatabaseTransaction, TransactionTrait};
-use keel_sdk::system::{ContextExt, Installation, SecretCipher};
+use keel_sdk::system::{Caller, ContextExt, Installation, SecretCipher};
 use keel_sdk::types::InstanceInfo;
 
 use api::ClusterNodes;
 use listener::Listener;
+use tell::Herald;
 
 pub use admission::{
     Applied, ERROR_ENTROPY, ERROR_FINGERPRINT, ERROR_REQUEST, KEY_PREFIX, KEY_SYMBOLS, SKEW,
@@ -38,17 +43,24 @@ pub use functions::{
     RENAME, REPLACE, REVOKE, TAKE_OVER,
 };
 pub use gate::{Keeper, Keeping};
+pub use links::{LINKS, Links, Routing};
 pub use listener::PROBLEM_LISTEN;
 pub use nodes::{
     ERROR_COPIED, ERROR_KEY, ERROR_LOCAL, Registry, approve, confirm, create, held, issue, revoke,
 };
+pub use problems::{
+    PROBLEM_CLOCK, PROBLEM_COPIED, PROBLEM_NODES, PROBLEM_POLICY, PROBLEM_RESTORED,
+    PROBLEM_UNREACHABLE,
+};
 pub use restore::{BACKUP, BACKUP_FILE, ERROR_BACKUP, PROBLEM_REPLACED, RolledBack, rolled_back};
+pub use tell::{EVENT_ONLINE, EVENT_UNREACHABLE, TOLD};
 
 pub const ERROR_DUPLICATE: &str = "cluster.error.duplicate";
 pub const ERROR_NOT_STARTED: &str = "cluster.error.not_started";
 pub const ERROR_TRANSACTION: &str = "cluster.error.transaction";
 
 const PATIENCE: Duration = Duration::from_secs(5);
+const RETURNS_WITHIN: TimeDelta = TimeDelta::minutes(1);
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations/cluster").table("keel_migration_cluster");
@@ -68,15 +80,19 @@ fn init(r: &mut Registrar) -> Result<()> {
     let listener = Arc::new(Listener::default());
     let keeper = Arc::new(OnceLock::<Arc<Keeper>>::new());
     let (kept, watched) = (keeper.clone(), registry.clone());
-    r.require::<dyn Clock>()
+    let links = Arc::new(Links::new(registry.clone()));
+    r.require::<dyn Caller>()
+        .require::<dyn Clock>()
         .require::<dyn SecretCipher>()
         .require::<Installation>()
         .provide(offered)
+        .provide(links.clone())
         .contribute(ConfigSection::new::<ClusterConfig>(SECTION))
         .contribute(authority::lost())
         .contribute(restore::source())
         .contribute(restore::replaced())
         .contribute(listener.problem())
+        .contribute(problems::nodes(&registry))
         .function(functions::list())
         .function(functions::get())
         .function(functions::invite(&registry))
@@ -87,6 +103,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::rename(&registry))
         .function(functions::replace(&registry))
         .function(functions::take_over(&registry))
+        .function(tell::told())
         .i18n("en", include_str!("../../i18n/cluster/en.json"))
         .i18n("ru", include_str!("../../i18n/cluster/ru.json"))
         .start(move |ctx| async move {
@@ -96,6 +113,11 @@ fn init(r: &mut Registrar) -> Result<()> {
             restore::settle(&ctx.db(), now).await?;
             restore::begin(&ctx.db(), now).await?;
             registry.attach(clock, products);
+            links.attach(Routing {
+                db: ctx.db(),
+                keel: ctx.require::<InstanceInfo>()?.keel.clone(),
+                operations: ctx.contributions::<AgentOp>().cloned().collect(),
+            });
             Ok(())
         })
         .ready(move |ctx| async move {
@@ -112,7 +134,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 Arc::new(Keeper::new(Keeping {
                     db: ctx.db(),
                     clock: clock.clone(),
-                    registry: watched,
+                    registry: watched.clone(),
                     authorities,
                     instance,
                     keel: info.keel.clone(),
@@ -121,6 +143,12 @@ fn init(r: &mut Registrar) -> Result<()> {
             });
             let address = ctx.config::<ClusterConfig>()?.listen;
             ctx.spawn(listener.run(keeper.clone(), clock, address));
+            let herald = Herald {
+                db: ctx.db(),
+                registry: watched,
+                caller: ctx.require::<dyn Caller>()?,
+            };
+            ctx.spawn(herald.run());
             Ok(())
         })
         .stop(move || async move {

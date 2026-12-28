@@ -529,7 +529,8 @@ have put it: the rule of the directory is in "The key of the agent" of [06-host.
 `{ revoked: true }` sets `revokedAt` unless it is set already, and the next `recordedAt` clears it.
 The file is replaced whole, once a minute at most and at once when `revokedAt` changes; when it cannot
 be written the call answers `host.error.io`, the memory has the contact all the same, and the next
-call writes again. A file that cannot be read when the agent starts counts as no contact, with an
+call writes again. The call that lifts a revocation is recorded in the journal; when the disk refused
+it, the first call that is answered is recorded instead. A file that cannot be read when the agent starts counts as no contact, with an
 error in the journal.
 
 A handler asks `AgentScope::contact()`. Its `age` is counted by the uptime from the call of
@@ -721,12 +722,31 @@ One executor carries every operation and picks its way by the node:
 | a node, and `NodeLinks` answers `Remote` | a tunnel, and the same frame with `node` in it |
 | a node, and no module provides `NodeLinks` | none: `host.error.unreachable` |
 
-`NodeLinks` lives in the hidden `keel_sdk::system`. The module that holds the connections of the nodes
-provides it, and the module `host` looks for it when it is attached. `open(node, op, args, call)`
-answers before anything is sent, so it is the place for every reason not to send: the node is not
-connected, its limit of tunnels is reached, its agent has no such operation, or it is in doubt.
+`NodeLinks` lives in the hidden `keel_sdk::system`, and the module `host` looks for it when it is attached.
+The connections belong to the module `cluster`; `cluster_links` beside it does nothing but provide
+`NodeLinks` from them, so that a test can put another in its place ([Nodes in a test](#nodes-in-a-test)).
+`open(node, op, args, call)` answers before anything is sent, so it is the place for every reason not to
+send. The first that holds is the answer:
+
+| Reason | Answer |
+|--------|--------|
+| there is no such node, or it is not `active` | `host.error.unreachable` |
+| it has no session whose first beat is recorded: such a session has not proven its number yet, and a copy may hold it | `host.error.unreachable` |
+| the last beat says that the agent does not answer, or the agent has not told yet what it can do | `host.error.unreachable` |
+| the node is in doubt, or a newer panel manages the cluster, and the operation is not a read ([Another version](#another-version)) | `host.error.frozen` |
+| the agent has no such operation | `host.error.outdated` with `op` and `version` |
+| as many tunnels are open as may be | `host.error.busy` |
+| the session ends while the tunnel is opened | `host.error.unreachable` |
+
 `call` says whether the operation answers with a line or with a stream, `other` in `Remote` is the
 version of the agent when it is not the version of the panel. A route is good for one operation.
+
+The doubt is read from the database for each operation, and once more when a node was decided about while
+the tunnel was opened. A database that does not answer within 2 seconds stops no operation: what the last
+beat or the last operation read counts, as long as this panel has decided nothing about any node since;
+after that the answer is `host.error.unreachable`. The arguments may hold a password. `open` gives them to
+the `access` of the operation and to nothing else: they are in no error, no line of the journal and no
+table, and when `access` cannot read them the answer is `host.error.frozen` without its reason.
 
 A request to a node is one line of at most 1 MiB, the most an agent reads. A longer one is refused with
 `host.error.args` before `NodeLinks` is asked, whether the node is this server or another.
@@ -784,9 +804,9 @@ the node instead of failing for good. For the same reason a handler that answers
 itself does so before it changes anything. Between equal versions the three stay what they are, a
 mistake in the call.
 
-`host.error.frozen`, code `unavailable`, is the answer for a node in doubt ([Doubt](#doubt)): only an
-operation contributed as an `AgentOp` whose `access` is a read, and which is not a stream, is sent to
-it.
+`host.error.frozen`, code `unavailable`, is the answer for a node in doubt ([Doubt](#doubt)), and for every
+remote node of a panel that a newer one has replaced: only an operation contributed as an `AgentOp` whose
+`access` is a read, and which is not a stream, is sent there.
 
 ### What is taken from a node
 
@@ -838,6 +858,9 @@ A boot starts one real agent for every `agent(node, policy)` whose agent does no
 operations of the composition and a policy and directories of its own, as the agent of that node; the
 agent of `Harness::agent` stays the one of the server of the panel. `FakeNodes` is a handle: its clones
 are the same nodes, and it goes on steering them while the harness runs.
+
+A harness with `nodes(…)` leaves the module `cluster_links` out, so a composition with the module `cluster`
+has these nodes in the place of the connected ones. `cluster` itself stays and knows nothing of them.
 
 The nodes belong to `FakeNodes` and not to the harness, so they outlive the panel. A second harness
 that is given the same `FakeNodes` finds them as they were: the same agents with the operations of the
@@ -1045,6 +1068,32 @@ there is never a second one. It has no certificate, is never revoked and is neve
 Whoever changes a node counts it after the commit, since a reader woken earlier would find the old
 row.
 
+`link` of a node is what `cluster_link` keeps of its connection, and nothing for a node that has never been
+greeted. Two of its fields are not from the table: `connected` is true for a session of this process whose
+first beat is recorded, the same that takes operations, and `agent_up` is the word of its last beat.
+
+**Coming and going.** `cluster.node.online` and `cluster.node.unreachable` carry the `id` of the node and are
+sent when `connected` changes. The internal function `cluster.node.told` writes what was said last beside the
+link and sends the event in the same transaction, so nothing is said twice, over a restart of the panel
+either. A new session that takes the place of one of the same node before anybody looked is no change, and
+for a minute after its start the panel tells of nobody as unreachable, because the nodes are on their way
+back.
+
+**Problems.** The source `cluster.nodes` looks at every remote node that was approved, was not revoked and
+was not removed:
+
+| Problem | When | Severity |
+|---------|------|----------|
+| `cluster.node.unreachable` | not connected for a minute, and not in `maintenance`; an end of the maintenance in `mode_until` ends the silence too | critical |
+| `cluster.node.copied` | in doubt as `copied` | critical |
+| `cluster.node.restored` | in doubt as `restored` | warning |
+| `cluster.node.clock` | connected, and its clock is more than 30 seconds away from the panel's | warning |
+| `cluster.agent.policy` | connected, and its agent could not read its policy | critical |
+
+The subject is the node. When two nodes or more are silent and they are at least half of all, it is more
+likely the network or the panel than each of them, so there is one `cluster.node.unreachable` with the
+subject `cluster` and their names, the first 20.
+
 **A certificate** belongs to one node and one key. Approving a node issues it, ends every other
 certificate of the node as `revoked` and lifts the doubt, in one transaction. The replaced ones are
 among those: a replaced certificate shown again means a copy, and after a new enrolment nobody but a
@@ -1245,6 +1294,7 @@ Written with its step.
 | the database, while a node is greeted | nobody is let in; the panel tries again every second for 15 seconds, then the node calls again |
 | the database, while a server enrols | the server goes on waiting |
 | the database, at the end of a session | the end is written later; the panel tries again every 5 seconds |
+| the database, while an operation is sent | the last known state of the node counts until somebody decides about a node |
 | the database, while the facts of an agent are written | they are kept with the session and written with the next beat |
 | the certificate, the node or the authority is taken away, by a function or in the database itself | the next beat is not recorded, and the session ends as `revoked` |
 | the node was given a later number | the next beat of the session before it is not recorded, and that session ends as `replaced` |

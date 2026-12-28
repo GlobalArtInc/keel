@@ -20,15 +20,15 @@ use keel_system::cluster::{
     ERROR_INSTALLATION, ERROR_KEY, ERROR_LOCAL, ERROR_NAME_FORM, ERROR_NOT_REPLACED, ERROR_ONE,
     ERROR_PRODUCT, ERROR_REQUEST, ERROR_TRANSACTION, ERROR_TYPED, EVENT_APPROVED, EVENT_REJECTED,
     EVENT_REPLACED, EVENT_REVOKED, EVENT_TAKEN_OVER, GET, INVITE, LIST, MODULE, PORT, PROBLEM_LOST,
-    PROBLEM_REPLACED, REJECT, RENAME, REPLACE, REVOKE, Registry, RolledBack, SKEW, TAKE_OVER, TTL,
-    Verdict, apply, approve, confirm, create, held, revoke, rolled_back, standing,
+    PROBLEM_REPLACED, REJECT, RENAME, REPLACE, REVOKE, Registry, RolledBack, SKEW, TAKE_OVER, TOLD,
+    TTL, Verdict, apply, approve, confirm, create, held, revoke, rolled_back, standing,
 };
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 use keel_testkit::{Builder, Harness, Key, Reply, Who, tokio};
 
 pub(crate) const PANEL: &str = "panel.example.com";
-const FUNCTIONS: [&str; 10] = [
-    LIST, GET, INVITE, APPROVE, REJECT, REVOKE, CONFIRM, RENAME, REPLACE, TAKE_OVER,
+const FUNCTIONS: [&str; 11] = [
+    LIST, GET, INVITE, APPROVE, REJECT, REVOKE, CONFIRM, RENAME, REPLACE, TAKE_OVER, TOLD,
 ];
 const HELD: Duration = Duration::from_millis(100);
 pub(crate) const PATIENCE: Duration = Duration::from_secs(10);

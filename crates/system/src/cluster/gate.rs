@@ -23,7 +23,7 @@ use super::entity::state;
 use super::nodes::{Registry, doubt};
 use super::number::{Counted, Decision, decide};
 use super::records::{self, Carried, Standing};
-use super::sessions::{Live, REPLACED, Sessions};
+use super::sessions::{Known, Live, REPLACED, Sessions};
 use super::{begin, commit, restore, rollback};
 
 const SILENT: &str = "silent";
@@ -105,7 +105,7 @@ impl Met<'_> {
 
 pub struct Keeper {
     with: Keeping,
-    sessions: Sessions,
+    sessions: Arc<Sessions>,
     expected: Mutex<Expected>,
     applying: Mutex<HashMap<SocketAddr, Applying>>,
     lost: Notify,
@@ -115,8 +115,8 @@ pub struct Keeper {
 impl Keeper {
     pub fn new(with: Keeping) -> Self {
         Self {
+            sessions: with.registry.sessions().clone(),
             with,
-            sessions: Sessions::default(),
             expected: Mutex::default(),
             applying: Mutex::default(),
             lost: Notify::new(),
@@ -331,7 +331,8 @@ impl Keeper {
             .map_err(broken)?;
         records::greeted(&tx, shown, hello, number, now).await?;
         self.committed(tx, changed).await?;
-        self.sessions.welcome(node, number, shown.fingerprint);
+        self.sessions
+            .welcome(node, number, shown.fingerprint, hello.agent.as_ref());
         Ok(Some(Greeting::Welcome {
             term,
             session: number,
@@ -407,19 +408,29 @@ impl Keeper {
 
     async fn beaten(&self, live: &Live, beat: &Beat) -> Result<Option<&'static str>> {
         let (db, carried, now) = (&self.with.db, carried(live), self.with.clock.now());
+        let decisions = self.with.registry.decisions();
+        let learned = |is_frozen| {
+            let known = Known {
+                decisions,
+                is_frozen,
+            };
+            self.sessions.learn(&live.session, known);
+        };
         let is_proven = live.recorded.is_some();
-        if is_proven && records::beaten(db, &carried, beat, now).await? {
+        if is_proven && let Some(is_frozen) = records::beaten(db, &carried, beat, now).await? {
+            learned(is_frozen);
             return Ok(None);
         }
         let tx = begin(db).await?;
         let is_back = admission::withdraw(&tx, carried.node, carried.fingerprint, now).await?;
-        let is_recorded = if is_proven {
-            is_back && records::beaten(&tx, &carried, beat, now).await?
-        } else {
-            records::proven(&tx, &carried, beat, now).await?
+        let recorded = match (is_proven, is_back) {
+            (true, false) => None,
+            (true, true) => records::beaten(&tx, &carried, beat, now).await?,
+            (false, _) => records::proven(&tx, &carried, beat, now).await?,
         };
-        if is_recorded {
+        if let Some(is_frozen) = recorded {
             self.committed(tx, is_back).await?;
+            learned(is_frozen);
             return Ok(None);
         }
         rollback(tx).await?;
@@ -448,7 +459,7 @@ impl Keeper {
             Ok(Some(differs)) => {
                 self.sessions.told(session, &facts);
                 if differs {
-                    self.with.registry.changed();
+                    self.with.registry.linked();
                 }
             }
             Ok(None) => tracing::debug!(
@@ -525,13 +536,14 @@ impl Gate for Keeper {
     }
 
     async fn beat(&self, node: &str, session: &Session, beat: &Beat) -> Beaten {
-        let Some(live) = self.sessions.heard(session) else {
+        let is_up = records::is_up(beat);
+        let Some(live) = self.sessions.heard(session, is_up) else {
             return Beaten::Close(REPLACED.to_owned());
         };
         match self.beaten(&live, beat).await {
             Ok(None) => {
-                if self.sessions.record(session, records::is_up(beat)) {
-                    self.with.registry.changed();
+                if self.sessions.record(session, is_up) {
+                    self.with.registry.linked();
                 }
                 self.tell(session).await;
                 Beaten::Recorded
@@ -601,7 +613,7 @@ impl Gate for Keeper {
             "a session of a node ended"
         );
         if is_live {
-            self.with.registry.changed();
+            self.with.registry.linked();
         }
         self.lost.notify_one();
     }

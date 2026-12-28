@@ -1,5 +1,6 @@
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -38,14 +39,17 @@ use crate::cluster::{
 const PANEL_AT: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 1501);
 const NODE_AT: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1));
 const ASKED: Duration = Duration::from_millis(150);
+const NO_AGENT: &str = "/nonexistent/agent.sock";
+pub(crate) const VERSION: &str = "0.9.1";
+pub(crate) const OPERATIONS: [&str; 4] = ["host.node.facts", "yard.look", "yard.pull", "yard.tail"];
 const NUMBERS: &str = "SELECT concat_ws(' ', session_issued, session_proven) FROM cluster_link";
 const DOUBTS: &str = "SELECT concat_ws(' ', name, doubt) FROM cluster_node ORDER BY name";
 const STATE: &str = "SELECT concat_ws(' ', term, restored_at IS NOT NULL, \
     coalesce(replaced_by::text, 'none')) FROM cluster_state";
 
 #[derive(Clone)]
-struct Disk {
-    id: Id,
+pub(crate) struct Disk {
+    pub(crate) id: Id,
     instance: Id,
     root: String,
     certificate: String,
@@ -53,10 +57,11 @@ struct Disk {
     term: i64,
     session: i64,
     proof: Option<Hidden>,
+    agent: PathBuf,
 }
 
 impl Disk {
-    async fn new(harness: &Harness, name: &str) -> Self {
+    pub(crate) async fn new(harness: &Harness, name: &str) -> Self {
         let id = invited(harness, name).await;
         Self::of(harness, id).await
     }
@@ -74,6 +79,7 @@ impl Disk {
             term: 0,
             session: 0,
             proof: None,
+            agent: PathBuf::from(NO_AGENT),
         }
     }
 
@@ -91,6 +97,7 @@ impl Disk {
             term: 0,
             session: 0,
             proof: None,
+            agent: PathBuf::from(NO_AGENT),
         }
     }
 
@@ -104,6 +111,14 @@ impl Disk {
             term: 0,
             session: 0,
             proof: None,
+            agent: PathBuf::from(NO_AGENT),
+        }
+    }
+
+    pub(crate) fn beside(&self, agent: &Path) -> Self {
+        Self {
+            agent: agent.to_owned(),
+            ..self.clone()
         }
     }
 
@@ -158,7 +173,7 @@ impl Disk {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Writes {
+pub(crate) enum Writes {
     Always,
     Never,
     BeforeTheWireBreaks,
@@ -184,7 +199,7 @@ impl Side {
 #[async_trait]
 impl NodeSide for Side {
     async fn facts(&self) -> Option<Value> {
-        Some(json!({ "run": "agent 1", "version": "0.9.1", "ops": ["host.node.facts"] }))
+        Some(json!({ "run": "agent 1", "version": VERSION, "ops": OPERATIONS }))
     }
 
     async fn seen(&self, _: i64, _: i64) -> bool {
@@ -218,7 +233,7 @@ impl NodeSide for Side {
     }
 }
 
-struct Machine {
+pub(crate) struct Machine {
     side: Arc<Side>,
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
@@ -231,7 +246,7 @@ impl Drop for Machine {
 }
 
 impl Machine {
-    fn start(disk: &Disk, run: &str, panel: Address, net: &Net, writes: Writes) -> Self {
+    pub(crate) fn start(disk: &Disk, run: &str, panel: Address, net: &Net, writes: Writes) -> Self {
         let side = Arc::new(Side {
             disk: Mutex::new(disk.clone()),
             writes,
@@ -240,7 +255,7 @@ impl Machine {
         });
         let config = Config {
             panel,
-            agent: Arc::new(AgentSocket::at("/nonexistent/agent.sock")),
+            agent: Arc::new(AgentSocket::at(&disk.agent)),
             service: "0.9.0".to_owned(),
             boot: run.to_owned(),
             run: run.to_owned(),
@@ -268,7 +283,7 @@ impl Machine {
         }
     }
 
-    async fn hears(&self, word: &str) {
+    pub(crate) async fn hears(&self, word: &str) {
         let mut told = self.side.told.subscribe();
         let heard = told.wait_for(|told| told.iter().any(|line| line.contains(word)));
         if !matches!(timeout(PATIENCE, heard).await, Ok(Ok(_))) {
@@ -276,7 +291,7 @@ impl Machine {
         }
     }
 
-    fn heard(&self, word: &str) -> bool {
+    pub(crate) fn heard(&self, word: &str) -> bool {
         self.side
             .told
             .borrow()
@@ -284,27 +299,27 @@ impl Machine {
             .any(|line| line.contains(word))
     }
 
-    fn disk(&self) -> Disk {
+    pub(crate) fn disk(&self) -> Disk {
         self.side.disk().clone()
     }
 
-    async fn stops(mut self) -> Disk {
+    pub(crate) async fn stops(mut self) -> Disk {
         drop(self.stop.take());
         (&mut self.task).await.expect("the service ends");
         self.disk()
     }
 }
 
-struct Panel {
-    harness: Harness,
-    keeper: Arc<Keeper>,
-    registry: Arc<Registry>,
+pub(crate) struct Panel {
+    pub(crate) harness: Harness,
+    pub(crate) keeper: Arc<Keeper>,
+    pub(crate) registry: Arc<Registry>,
     net: Net,
     listening: JoinHandle<()>,
 }
 
 impl Panel {
-    async fn open() -> Self {
+    pub(crate) async fn open() -> Self {
         let harness = reachable().await;
         let clock = service::<dyn Clock>(&harness);
         let registry = Arc::new(Registry::default());
@@ -339,7 +354,7 @@ impl Panel {
         }
     }
 
-    fn start(&self, disk: &Disk, run: &str) -> Machine {
+    pub(crate) fn start(&self, disk: &Disk, run: &str) -> Machine {
         self.start_writing(disk, run, Writes::Always)
     }
 
@@ -348,7 +363,7 @@ impl Panel {
         Machine::start(disk, run, address, &self.net, writes)
     }
 
-    async fn stands_still(&self, disk: &Disk) -> (Machine, Session) {
+    pub(crate) async fn stands_still(&self, disk: &Disk) -> (Machine, Session) {
         let node = self.start(disk, "run 1");
         node.hears("On").await;
         self.net.cables().last().unwrap().freeze();
@@ -367,7 +382,7 @@ impl Panel {
         }
     }
 
-    async fn welcomes(&self, disk: &Disk) -> (i64, i64) {
+    pub(crate) async fn welcomes(&self, disk: &Disk) -> (i64, i64) {
         match self.greets(disk).await {
             Greeting::Welcome {
                 term,
@@ -409,13 +424,13 @@ impl Panel {
         rows(&self.harness, DOUBTS).await
     }
 
-    async fn finish(self) {
+    pub(crate) async fn finish(self) {
         self.listening.abort();
         self.harness.finish().await;
     }
 }
 
-fn beat() -> Beat {
+pub(crate) fn beat() -> Beat {
     Beat {
         seq: 1,
         time: 1,
@@ -1039,12 +1054,12 @@ fn applying(harness: &Harness, invited: &Value, key: &PublicKey) -> Apply {
     }
 }
 
-async fn free_port() -> SocketAddr {
+pub(crate) async fn free_port() -> SocketAddr {
     let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     taken.local_addr().unwrap()
 }
 
-async fn until(harness: &Harness, address: SocketAddr, is_open: bool) {
+pub(crate) async fn until(harness: &Harness, address: SocketAddr, is_open: bool) {
     let deadline = Instant::now() + PATIENCE;
     while TcpStream::connect(address).await.is_ok() != is_open {
         assert!(Instant::now() < deadline, "the port is not open: {is_open}");
@@ -1061,7 +1076,7 @@ async fn until_raised(harness: &Harness, is_raised: bool) {
     }
 }
 
-async fn listening(address: SocketAddr, builder: keel_testkit::Builder) -> Harness {
+pub(crate) async fn listening(address: SocketAddr, builder: keel_testkit::Builder) -> Harness {
     let section = json!({ "address": format!("{PANEL}:1501"), "listen": address });
     composed(builder).section("cluster", section).boot().await
 }
