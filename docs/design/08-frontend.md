@@ -727,6 +727,10 @@ key has no entry, by `<module>.<entity>.<path>`, which is the label of a form fi
 longer sentence or the text of a problem. A text value of several lines is shown whole under its
 label across the full width, with its line breaks kept.
 
+A page of an object that a product writes with tabs of its own, such as a container, a stack or an
+object of Kubernetes, has one page header in front of the tabs and draws them as the last strip of
+that header; in the panel beside a list the header stands above a plain strip of tabs.
+
 The report renderer draws the report's parameters form above the bands, maps each band to
 `phx-list-table` with footer totals computed from its rows and each chart to `phx-chart` fed by
 its series function; Apply refetches the report and the charts follow the new answer, and the

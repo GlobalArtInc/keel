@@ -311,6 +311,17 @@ describe('the page of a container', () => {
     jest.restoreAllMocks();
   });
 
+  it('keeps one header in front of the tabs', async () => {
+    const { element, find, fixture } = await render(HEALTHY);
+    const header = find('phx-page-header');
+    fixture.componentInstance.selectTab(1);
+    await settle(fixture);
+
+    expect(element.querySelectorAll('phx-page-header')).toHaveLength(1);
+    expect(find('phx-page-header')).toBe(header);
+    expect(header?.nextElementSibling).toBe(find('phx-tab-group'));
+  });
+
   it('draws the buttons the server offers and no others', async () => {
     const { offered } = await render(HEALTHY);
     expect(offered()).toEqual(['restart', 'stop', 'update', 'remove']);

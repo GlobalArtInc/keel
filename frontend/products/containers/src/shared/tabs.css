@@ -1,0 +1,55 @@
+phx-page-header:has(+ phx-tab-group) {
+  margin-top: 4px;
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
+phx-tab-group .page {
+  padding-top: 0;
+}
+phx-tab-group ::ng-deep [role='tablist'] {
+  margin: -8px 0 16px;
+  padding: 0 8px;
+  overflow-x: auto;
+  background-color: var(--phx-surface);
+  border-top: 1px solid var(--phx-selected);
+  border-radius: 0 0 var(--phx-radius-large) var(--phx-radius-large);
+  scrollbar-width: none;
+}
+phx-tab-group ::ng-deep [role='tablist']::after {
+  content: none;
+}
+phx-tab-group ::ng-deep [role='tab'] {
+  position: relative;
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 12px;
+  font: var(--phx-text-14-single);
+  color: var(--phx-ink-muted);
+  border-bottom: 0;
+}
+phx-tab-group ::ng-deep [role='tab']:enabled:hover {
+  color: var(--phx-ink);
+  background-color: transparent;
+}
+phx-tab-group ::ng-deep [role='tab']:disabled {
+  color: var(--phx-ink-disabled);
+}
+phx-tab-group ::ng-deep [role='tab'][aria-selected='true'] {
+  color: var(--phx-ink);
+}
+phx-tab-group ::ng-deep [role='tab'][aria-selected='true']::after {
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  left: 12px;
+  height: 2px;
+  content: '';
+  background-color: var(--phx-accent);
+  border-radius: var(--phx-radius-tiny) var(--phx-radius-tiny) 0 0;
+}
+@media (max-width: 640px) {
+  phx-tab-group ::ng-deep [role='tablist'] {
+    margin-top: -4px;
+    padding: 0 4px;
+  }
+}

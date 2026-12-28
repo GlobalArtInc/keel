@@ -159,6 +159,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
   ],
   template: `
     @if (detail()) {
+      <ng-container *ngTemplateOutlet="header" />
       <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
         <phx-tab [label]="t(keys.tabFile)" icon="file-code">
           @if (tab() === 'file') {
@@ -189,121 +190,127 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
       }
     }
 
+    <ng-template #header>
+      <phx-page-header [title]="title()" leading="close" (leadingClick)="leave()">
+        @if (detail()) {
+          <span phxTitleSuffix class="place">{{ kind() }}</span>
+        }
+        @if (state(); as shown) {
+          <span phxActions class="status" [attr.data-tone]="tone()">{{ shown }}</span>
+        }
+        <div phxToolbar class="buttons">
+          @if (showApply()) {
+            <button
+              phxButton="primary"
+              type="button"
+              icon="check"
+              class="apply"
+              [loading]="busy() === 'apply'"
+              [disabled]="!canApply()"
+              (click)="apply()"
+            >
+              {{ applyLabel() }}
+            </button>
+          }
+          @if (showSave()) {
+            <button
+              [phxButton]="showApply() ? 'default' : 'primary'"
+              type="button"
+              icon="save"
+              class="save"
+              [loading]="busy() === 'save'"
+              [disabled]="busy() !== null || !checkable()"
+              (click)="save()"
+            >
+              {{ t(keys.save) }}
+            </button>
+          }
+          @if (detail(); as saved) {
+            @if (dirty()) {
+              <button
+                phxButton
+                type="button"
+                icon="undo-2"
+                class="discard"
+                [disabled]="busy() !== null"
+                (click)="discard()"
+              >
+                {{ t(keys.discard) }}
+              </button>
+            }
+            @if (saved.canRestart) {
+              <button
+                phxButton
+                type="button"
+                icon="rotate-cw"
+                class="restart"
+                [loading]="busy() === 'restart'"
+                [disabled]="locked()"
+                (click)="power('restart')"
+              >
+                {{ t(keys.restart) }}
+              </button>
+            }
+            @if (saved.canStop) {
+              <button
+                phxButton
+                type="button"
+                icon="power"
+                class="stop"
+                [loading]="busy() === 'stop'"
+                [disabled]="locked()"
+                (click)="power('stop')"
+              >
+                {{ t(keys.stop) }}
+              </button>
+            }
+            @if (saved.canStart) {
+              <button
+                phxButton
+                type="button"
+                icon="play"
+                class="start"
+                [loading]="busy() === 'start'"
+                [disabled]="locked()"
+                (click)="power('start')"
+              >
+                {{ t(keys.start) }}
+              </button>
+            }
+            @if (saved.canDelete) {
+              <button
+                phxIconButton="transparent"
+                type="button"
+                icon="trash-2"
+                class="delete"
+                [label]="t(keys.delete)"
+                [title]="t(keys.delete)"
+                [disabled]="locked()"
+                (click)="drop()"
+              ></button>
+            }
+            @if (saved.canRemove) {
+              <button
+                phxIconButton="transparent"
+                type="button"
+                icon="trash-2"
+                class="remove"
+                [label]="t(keys.remove)"
+                [title]="t(keys.remove)"
+                [disabled]="locked()"
+                (click)="remove()"
+              ></button>
+            }
+          }
+        </div>
+      </phx-page-header>
+    </ng-template>
+
     <ng-template #content>
       <div class="page">
-        <phx-page-header [title]="title()" leading="close" (leadingClick)="leave()">
-          @if (detail()) {
-            <span phxTitleSuffix class="place">{{ kind() }}</span>
-          }
-          @if (state(); as shown) {
-            <span phxActions class="status" [attr.data-tone]="tone()">{{ shown }}</span>
-          }
-          <div phxToolbar class="buttons">
-            @if (showApply()) {
-              <button
-                phxButton="primary"
-                type="button"
-                icon="check"
-                class="apply"
-                [loading]="busy() === 'apply'"
-                [disabled]="!canApply()"
-                (click)="apply()"
-              >
-                {{ applyLabel() }}
-              </button>
-            }
-            @if (showSave()) {
-              <button
-                [phxButton]="showApply() ? 'default' : 'primary'"
-                type="button"
-                icon="save"
-                class="save"
-                [loading]="busy() === 'save'"
-                [disabled]="busy() !== null || !checkable()"
-                (click)="save()"
-              >
-                {{ t(keys.save) }}
-              </button>
-            }
-            @if (detail(); as saved) {
-              @if (dirty()) {
-                <button
-                  phxButton
-                  type="button"
-                  icon="undo-2"
-                  class="discard"
-                  [disabled]="busy() !== null"
-                  (click)="discard()"
-                >
-                  {{ t(keys.discard) }}
-                </button>
-              }
-              @if (saved.canRestart) {
-                <button
-                  phxButton
-                  type="button"
-                  icon="rotate-cw"
-                  class="restart"
-                  [loading]="busy() === 'restart'"
-                  [disabled]="locked()"
-                  (click)="power('restart')"
-                >
-                  {{ t(keys.restart) }}
-                </button>
-              }
-              @if (saved.canStop) {
-                <button
-                  phxButton
-                  type="button"
-                  icon="power"
-                  class="stop"
-                  [loading]="busy() === 'stop'"
-                  [disabled]="locked()"
-                  (click)="power('stop')"
-                >
-                  {{ t(keys.stop) }}
-                </button>
-              }
-              @if (saved.canStart) {
-                <button
-                  phxButton
-                  type="button"
-                  icon="play"
-                  class="start"
-                  [loading]="busy() === 'start'"
-                  [disabled]="locked()"
-                  (click)="power('start')"
-                >
-                  {{ t(keys.start) }}
-                </button>
-              }
-              @if (saved.canDelete) {
-                <button
-                  phxIconButton="transparent"
-                  type="button"
-                  icon="trash-2"
-                  class="delete"
-                  [label]="t(keys.delete)"
-                  [title]="t(keys.delete)"
-                  [disabled]="locked()"
-                  (click)="drop()"
-                ></button>
-              }
-              @if (saved.canRemove) {
-                <button
-                  phxIconButton="transparent"
-                  type="button"
-                  icon="trash-2"
-                  class="remove"
-                  [label]="t(keys.remove)"
-                  [title]="t(keys.remove)"
-                  [disabled]="locked()"
-                  (click)="remove()"
-                ></button>
-              }
-            }
-          </div>
-        </phx-page-header>
+        @if (!detail()) {
+          <ng-container *ngTemplateOutlet="header" />
+        }
 
         @if (detail()?.operation) {
           <phx-banner class="working" status="info">
@@ -450,6 +457,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
       </div>
     </ng-template>
   `,
+  styleUrls: ['../shared/tabs.css'],
   styles: `
     :host {
       display: flex;

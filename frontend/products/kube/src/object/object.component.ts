@@ -142,6 +142,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       @if (page.refusal; as refusal) {
         <div class="page">
           <ng-container *ngTemplateOutlet="header" />
+          <ng-container *ngTemplateOutlet="keptNote" />
           <keel-kube-notices [failed]="failed()" />
           <keel-kube-refusal
             [refusal]="refusal"
@@ -151,8 +152,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
           />
         </div>
       } @else {
+        <ng-container *ngTemplateOutlet="header" />
         @if (aside !== null) {
-          <ng-container *ngTemplateOutlet="header" />
+          <ng-container *ngTemplateOutlet="keptNote" />
         }
         <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
           @for (entry of tabs(); track entry.id) {
@@ -289,16 +291,19 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
             </div>
           }
         </phx-page-header>
-        @if (kept(); as reason) {
-          <phx-banner class="kept" status="warning" role="alert">{{ reason }}</phx-banner>
-        }
+      }
+    </ng-template>
+
+    <ng-template #keptNote>
+      @if (kept(); as reason) {
+        <phx-banner class="kept" status="warning" role="alert">{{ reason }}</phx-banner>
       }
     </ng-template>
 
     <ng-template #head>
       @if (page(); as page) {
         @if (aside === null) {
-          <ng-container *ngTemplateOutlet="header" />
+          <ng-container *ngTemplateOutlet="keptNote" />
         }
 
         <keel-kube-notices
@@ -384,7 +389,12 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
   `,
-  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/aside.css'],
+  styleUrls: [
+    '../shared/page.css',
+    '../shared/header.css',
+    '../shared/aside.css',
+    '../shared/tabs.css',
+  ],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;

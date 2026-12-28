@@ -255,6 +255,16 @@ describe('the page of an object', () => {
     expect(screens).toHaveBeenCalledWith({ screen: 'kube.workload.get', params: { id: 'wl_1' } });
   });
 
+  it('keeps one header in front of the tabs of a full page', async () => {
+    const { element, find, openTab } = await render(POD);
+    const header = find('phx-page-header');
+    await openTab(2);
+
+    expect(element.querySelectorAll('phx-page-header')).toHaveLength(1);
+    expect(find('phx-page-header')).toBe(header);
+    expect(header?.nextElementSibling).toBe(find('phx-tab-group'));
+  });
+
   it('shows the ports and the pods of a service and offers no log', async () => {
     const { find, sections, screens, element } = await render(SERVICE);
 
