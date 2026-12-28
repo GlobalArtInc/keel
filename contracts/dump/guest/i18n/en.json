@@ -8021,6 +8021,7 @@
             "row": "The copy {id} cannot be sent: its record has no sound {field}",
             "server": "The panel connects to no PostgreSQL server {server} over the network",
             "unchecked": "The check ran out of time before it reached this database. Check again",
+            "unfinished": "The return from a copy is not over yet: {databases}. Such a database can be given to a client once the return ends or the panel removes what it left",
             "unreadable": "The login {login} of the panel cannot read all of the database {database}, so a copy would not be whole. Closed to it: {objects}",
             "unreadable_and_guarded": "The login {login} of the panel cannot read all of the database {database}, so a copy would not be whole. Closed to it: {objects}. Row-level security hides rows of: {guarded}"
           },

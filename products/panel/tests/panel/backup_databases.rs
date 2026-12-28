@@ -14,6 +14,7 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::backup::{SCHEDULED_JOB, panel_of};
 use crate::backup_rules::{CONNECTED, STORAGE, arrived, instant, refused, started};
 use crate::components::REMOTE;
+use crate::db_adopt::adopt;
 use crate::db_network::{made, state_of};
 use crate::db_remote::ready;
 use crate::publish::account_deleted;
@@ -28,6 +29,8 @@ const DOWNLOAD: &str = "hosting.backup.database.download";
 const RESTORE: &str = "hosting.backup.database.restore";
 const RESTORE_PREVIEW: &str = "hosting.backup.database.restore.preview";
 const RESTORE_APPLY: &str = "hosting.backup.database.restore.apply";
+const ADOPT: &str = "hosting.database.adopt";
+const CREATE: &str = "hosting.database.create";
 const RULE_GET: &str = "hosting.backup.database.rule.get";
 const RULE_EDIT: &str = "hosting.backup.database.rule.edit";
 const RULE_RUN: &str = "hosting.backup.database.rule.run";
@@ -984,10 +987,11 @@ async fn every_hour_clears_what_returns_left_and_forgets_the_old_ones() {
     let silent = unreachable(&harness).await;
     let name = |tail: &str| remote.name(tail);
     let (absent, held, taken, whole) = (name("absent"), name("held"), name("taken"), name("whole"));
+    let strange = name("strange");
     let client = json!({ "name": held, "server": server });
     let client = made(&harness, Who::A1, "hosting.database.create", client).await;
     state_of(&harness, "hosting_database", &client, "active").await;
-    for database in [&taken, &whole] {
+    for database in [&strange, &taken, &whole] {
         execute(&harness, &format!("CREATE ROLE \"{database}_owner\"")).await;
         let create = format!("CREATE DATABASE \"{database}\" OWNER \"{database}_owner\"");
         execute(&harness, &create).await;
@@ -997,11 +1001,17 @@ async fn every_hour_clears_what_returns_left_and_forgets_the_old_ones() {
     for (restored, error) in [
         (&absent, cut),
         (&held, cut),
+        (&strange, cut),
         (&taken, exists),
-        (&whole, cut),
     ] {
         returned(&harness, server, restored, "error", "2026-09-25", &[error]).await;
     }
+    let ours = returned(&harness, server, &whole, "error", "2026-09-25", &[cut]).await;
+    let ours = ours.to_ascii_lowercase();
+    let mark = format!(
+        "COMMENT ON ROLE \"{whole}_owner\" IS 'keel-dbclient returns the copy {ours} into the database {whole}; finished'"
+    );
+    execute(&harness, &mark).await;
     for (restored, state, at) in [
         ("a_patient", "waiting", "2026-09-20"),
         ("b_late", "waiting", "2026-09-18"),
@@ -1019,12 +1029,13 @@ async fn every_hour_clears_what_returns_left_and_forgets_the_old_ones() {
         "b_late error hosting.backup.database.error.expired false".to_owned(),
         format!("{absent} error {short} true"),
         format!("{held} error {short} true"),
+        format!("{strange} error {short} true"),
         format!("{taken} error dbclient.error.exists true"),
         format!("{whole} done - false"),
     ];
     assert_eq!(rows(&harness, RETURNS).await, expected);
     let standing = databases(&harness, &remote).await;
-    assert_eq!(standing, [held, taken, whole]);
+    assert_eq!(standing, [held, strange, taken, whole]);
 
     let of = json!({ "id": silent });
     let forgotten = harness
@@ -1032,6 +1043,48 @@ async fn every_hour_clears_what_returns_left_and_forgets_the_old_ones() {
         .await;
     assert_eq!(data(&forgotten)["deleted"], 1);
     assert_eq!(rows(&harness, RETURNS).await, expected[2..]);
+    clean(&harness, &remote).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_database_goes_to_a_client_only_when_its_return_is_over() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let remote = ready(&harness).await;
+    let server = remote.server.as_str();
+    let alice = rows(&harness, "SELECT id FROM hosting_user").await.concat();
+    let names = ["free", "half", "idle", "stuck"].map(|tail| remote.name(tail));
+    for database in &names {
+        execute(&harness, &format!("CREATE DATABASE \"{database}\"")).await;
+    }
+    let [free, half, idle, stuck] = names.each_ref().map(String::as_str);
+    for (restored, state) in [(half, "running"), (idle, "waiting"), (stuck, "error")] {
+        returned(&harness, server, restored, state, "2026-09-25", &[]).await;
+    }
+    for restored in [half, idle, stuck] {
+        let wanted = json!({ "names": [format!("{server}/{free}"), format!("{server}/{restored}")], "owner": alice });
+        let new = json!({ "name": restored, "server": server });
+        for (who, function, params) in [(Who::Admin, ADOPT, wanted), (Who::A1, CREATE, new)] {
+            let reply = harness.call(who, function, params).await;
+            let error = reply.error().expect("a refusal");
+            assert_eq!(error.code, ErrorCode::Conflict);
+            assert_eq!(error.key, "hosting.backup.database.error.unfinished");
+            assert_eq!(error.params["databases"], restored);
+        }
+    }
+    let given = "SELECT name FROM hosting_database ORDER BY name";
+    assert!(rows(&harness, given).await.is_empty());
+    for (restored, over) in [
+        (half, "state = 'done'"),
+        (idle, "state = 'done'"),
+        (stuck, "cleared = true"),
+    ] {
+        let end = format!("UPDATE hosting_backup_return SET {over} WHERE restored = '{restored}'");
+        execute(&harness, &end).await;
+    }
+    let taken = adopt(&harness, server, &alice, &[free, half, idle, stuck], false).await;
+    assert_eq!(taken["adopted"], json!(names));
     clean(&harness, &remote).await;
     harness.finish().await;
 }

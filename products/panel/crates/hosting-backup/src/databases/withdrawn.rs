@@ -5,6 +5,7 @@ use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
+use keel::sdk::serde_json;
 use keel_dbclient::api::{DbReturns, Server};
 use keel_hosting_db::api::RemotePostgres;
 
@@ -17,8 +18,46 @@ use crate::{STATE_ERROR, told};
 pub(super) const EXISTS: &str = "dbclient.error.exists";
 const CUT_SHORT: &str = "hosting.backup.database.error.cut_short";
 const EXPIRED: &str = "hosting.backup.database.error.expired";
+const UNFINISHED: &str = "hosting.backup.database.error.unfinished";
 const PATIENCE: Duration = Duration::days(7);
 const AT_A_TIME: u64 = 10;
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Handed {
+    server: String,
+    names: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Created {
+    #[serde(default)]
+    server: Option<String>,
+    name: String,
+}
+
+pub(crate) async fn refuse_adopted(call: Call<Value>) -> Result<()> {
+    let handed: Handed = serde_json::from_value(call.params().clone())?;
+    refuse_unfinished(call.tx()?, &handed.server, &handed.names).await
+}
+
+pub(crate) async fn refuse_created(call: Call<Value>) -> Result<()> {
+    let created: Created = serde_json::from_value(call.params().clone())?;
+    let Some(server) = created.server else {
+        return Ok(());
+    };
+    refuse_unfinished(call.tx()?, &server, &BTreeSet::from([created.name])).await
+}
+
+async fn refuse_unfinished(db: &Db, server: &str, names: &BTreeSet<String>) -> Result<()> {
+    let in_work = returned::in_work(db, server).await?;
+    let unfinished: Vec<&str> = names.intersection(&in_work).map(String::as_str).collect();
+    if unfinished.is_empty() {
+        return Ok(());
+    }
+    Err(KeelError::conflict(UNFINISHED).param("databases", unfinished.join(", ")))
+}
 
 pub(super) enum Cleared {
     Whole,
@@ -218,7 +257,7 @@ async fn cleared_again<P>(call: &Call<P>, now: DateTime<Utc>, row: &Model) -> Re
         Cleared::Left { remains: None, .. } => return Ok(()),
         Cleared::Left { remains, is_whole } => ActiveModel {
             remains: Set(remains),
-            whole: Set(is_whole),
+            whole: Set(row.whole || is_whole),
             ..Default::default()
         },
     };

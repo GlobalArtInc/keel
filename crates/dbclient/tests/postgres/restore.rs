@@ -212,8 +212,9 @@ async fn a_copy_comes_back_beside_the_database_and_is_handed_over_to_its_owner()
             copied
                 .is_true(&format!(
                     "SELECT datcollate = 'C' AND NOT has_database_privilege('public', oid, 'CONNECT') \
-                    AND shobj_description(datdba, 'pg_authid') IS NULL \
+                    AND shobj_description(datdba, 'pg_authid') = '{}; finished' \
                     AND datdba = '{}'::regrole FROM pg_database WHERE datname = '{back}'",
+                    copied.mark(),
                     copied.owner()
                 ))
                 .await
@@ -263,6 +264,9 @@ async fn a_copy_comes_back_beside_the_database_and_is_handed_over_to_its_owner()
             copied.shop.cluster.sql(&sql).await;
         }
         assert_eq!(copied.withdraw().await, withdrawn(true));
+        let foreign = format!("COMMENT ON ROLE {} IS NULL", copied.owner());
+        copied.shop.cluster.sql(&foreign).await;
+        assert_eq!(copied.withdraw().await, withdrawn(false));
         assert_eq!(copied.identity(back).await, made);
         assert_eq!(copied.text(back, CONTENT).await, content);
     })

@@ -2124,8 +2124,9 @@ return left and may be repeated. It answers `Withdrawn`: `left` names everything
 stayed on the server and why, and `is_finished` says that the return had come to its end, so the database
 is whole, belongs to its owner role and stays. `is_whole` says the same of the database alone: when it is
 set and `is_finished` is not, only the temporary login could not be removed. That is how a caller learns of
-an end whose answer was lost; `withdraw` never drops such a database. After a refusal as `exists` the answer
-says nothing about this return, since the names are of others.
+an end whose answer was lost; `withdraw` never drops such a database. Both are said only of a database whose
+owner role carries the comment of the end of this very return, so a whole database of somebody else under
+the same name is never taken for its outcome.
 
 A return that failed removes nothing by itself, and the caller calls `withdraw`. The one exception is
 `busy`: the database may be whole and only wait for its last step, so the caller repeats `put_back` with
@@ -2145,10 +2146,10 @@ root operation with connections to the outside and nothing to the boundary.
   owner may own other databases, and the code of the copy would get their rights.
 - Both roles carry a comment, `keel-dbclient returns the copy <id> into the database <database>`. The
   database is ours only while its owner carries it. The code of the copy can neither set nor remove
-  it, since that takes `CREATEROLE`. The end of a return removes the comment, and from then on
-  `withdraw` leaves the database alone. A database or a role with one of these names and without the
-  comment is refused as `exists` and never touched, and so is an owner role that owns anything beside
-  the new database.
+  it, since that takes `CREATEROLE`. The end of a return gives the comment of the owner role the ending
+  `; finished`, which stays, and from then on `withdraw` leaves the database alone. A database or a role
+  with one of these names and without the comment, or with that ending, is refused as `exists` and never
+  touched, and so is an owner role that owns anything beside the new database.
 
 A return goes in this order, and everything up to the third step changes nothing on the server:
 
@@ -2179,9 +2180,10 @@ A return goes in this order, and everything up to the third step changes nothing
    thirty seconds, and a stop ends that wait. It resets, in one transaction, what the code of the copy
    could change as the owner: the settings of the database, the template mark, the limit of connections,
    and the rights of everyone but the owner, with all that was granted on from them. Others lose their
-   membership in the login, the login its membership in the owner, and the comment is removed. Then the
-   login is dropped. A login that got a right on an object cannot be dropped: it stays without a
-   password, without `LOGIN` and without membership, and the answer names it.
+   membership in the login, the login its membership in the owner, and the comment of the owner role gets
+   the ending `; finished`. Then the login is dropped. A login that got a right on an object cannot be
+   dropped: it stays without a password, without `LOGIN` and without membership, and the answer names
+   it.
 
 The next `put_back` with the same `id` decides by what it finds. A database whose owner role says
 `restored` gets only the last step. A temporary login means that code of the copy may have run in the
@@ -2204,9 +2206,10 @@ error belongs to only then.
 A stop, the end of the time and a caller that went away end the process group as in a dump. A step of SQL
 that began is finished first, and `withdraw` waits for a return with the same `id` that is still ending.
 It ends the sessions of the temporary login, drops the database and then both roles, and touches nothing
-that lost the comment or changed its owner. While the database cannot be dropped, the login stays too: it
-is the sign that code of the copy ran there. A database a person renamed stays, and so does its owner role.
-A return gets the time of a dump, by the greater of the size of the database and the size of the file.
+that lost the comment, has the one of a finished return or changed its owner. While the database cannot
+be dropped, the login stays too: it is the sign that code of the copy ran there. A database a person
+renamed stays, and so does its owner role. A return gets the time of a dump, by the greater of the size
+of the database and the size of the file.
 
 A session that code of the copy let in with the temporary login outlives the last step, on 14 and 15 with
 the rights of the owner. The administrator ends the sessions of the new database before an application is
