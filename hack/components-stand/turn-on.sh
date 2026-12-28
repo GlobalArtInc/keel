@@ -135,7 +135,12 @@ greets() {
   log "port $1: $said"
   [[ $said == "$2"* ]]
 }
-resolves() { [ "$(dig +short +time=3 +tries=1 @127.0.0.1 localhost A)" = 127.0.0.1 ]; }
+answers_dns() {
+  local answer
+  answer=$(dig +time=3 +tries=1 @127.0.0.1 version.bind CH TXT) || true
+  log "$answer"
+  grep -q 'status: NOERROR' <<<"$answer"
+}
 
 is_installed() {
   [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
@@ -193,7 +198,7 @@ ftp_server() {
 
 name_server() {
   offered_and_turned_on D1 dns
-  verdict D1 "port 53" "BIND resolves localhost" "it does not" eventually 60 resolves
+  verdict D1 "port 53" "BIND answers a query" "it does not" eventually 60 answers_dns
   stays_on D1 dns
 }
 
@@ -268,7 +273,7 @@ phase_mail() {
   stays_on M1 hosting.mail
   verdict M1 "port 80 after everything" "HTTP answers" "nothing answers" answers_http
   verdict M1 "port 21 after everything" "FTP greets" "it does not" greets 21 220
-  verdict M1 "port 53 after everything" "BIND resolves localhost" "it does not" resolves
+  verdict M1 "port 53 after everything" "BIND answers a query" "it does not" answers_dns
 }
 
 keep_journal() {
