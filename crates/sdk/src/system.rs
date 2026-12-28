@@ -27,6 +27,7 @@ use crate::error::Result;
 use crate::product::ProductManifest;
 use crate::registrar::{Before, BeforeHook, Registrar};
 use crate::secret::Secret;
+use crate::stream::ByteStream;
 use crate::task::{TaskHandle, TaskStop};
 
 #[derive(Clone, Debug)]
@@ -1031,6 +1032,28 @@ pub trait PluginLauncher: Send + Sync {
     async fn spawn(&self, plugin: &str, cmd: &[String], request_id: &str) -> Result<PluginProcess>;
 
     async fn stop(&self, plugin: &str, pid: Option<u32>, request_id: &str) -> Result<Option<i32>>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NodeCall {
+    Answer,
+    Stream,
+}
+
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum NodeRoute {
+    Local,
+    Remote {
+        stream: ByteStream,
+        other: Option<String>,
+    },
+}
+
+#[async_trait]
+pub trait NodeLinks: Send + Sync {
+    async fn open(&self, node: &Id, op: &str, args: &Value, call: NodeCall) -> Result<NodeRoute>;
 }
 
 #[cfg(test)]

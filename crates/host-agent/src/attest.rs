@@ -11,6 +11,7 @@ use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::protocol::{ERROR_IO, Failure};
+use crate::state;
 
 const KEY: &str = "archive.key";
 const TEMPORARY: &str = ".archive.key.tmp";
@@ -80,26 +81,20 @@ impl Message<'_> {
 
 impl Keeping {
     fn open(path: &Path) -> Result<Option<Self>, Failure> {
-        let failed = |errno: Errno| Failure::io(path.display(), &io::Error::from(errno));
-        let dir = match at::open(path, directory(), Mode::empty()) {
-            Ok(dir) => dir,
-            Err(Errno::NOENT) => return Ok(None),
-            Err(errno) => return Err(failed(errno)),
-        };
-        let own = geteuid().as_raw();
-        let stat = at::fstat(&dir).map_err(failed)?;
-        if stat.st_uid != own
-            || Mode::from_raw_mode(stat.st_mode).intersects(Mode::RWXG | Mode::RWXO)
-        {
-            return Err(Failure::policy(format!(
-                "{} belongs to the uid {} or is open to others, and the agent keeps its key only where it alone may look",
-                path.display(),
-                stat.st_uid
-            )));
-        }
-        let parent = at::statat(&dir, PARENT, AtFlags::SYMLINK_NOFOLLOW).map_err(failed)?;
+        state::opened(path)?
+            .map(|dir| Self::within(path, dir))
+            .transpose()
+    }
+
+    fn create(path: &Path) -> Result<Self, Failure> {
+        Self::within(path, state::made(path)?)
+    }
+
+    fn within(path: &Path, dir: OwnedFd) -> Result<Self, Failure> {
+        let parent = at::statat(&dir, PARENT, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|errno| Failure::io(path.display(), &io::Error::from(errno)))?;
         let mode = Mode::from_raw_mode(parent.st_mode);
-        if ![ROOT_UID, own].contains(&parent.st_uid)
+        if ![ROOT_UID, geteuid().as_raw()].contains(&parent.st_uid)
             || (mode.intersects(Mode::WGRP | Mode::WOTH) && !mode.contains(Mode::SVTX))
         {
             return Err(Failure::policy(format!(
@@ -108,22 +103,9 @@ impl Keeping {
                 parent.st_uid
             )));
         }
-        Ok(Some(Self {
+        Ok(Self {
             path: path.to_owned(),
             dir,
-        }))
-    }
-
-    fn create(path: &Path) -> Result<Self, Failure> {
-        match at::mkdir(path, Mode::RWXU) {
-            Ok(()) | Err(Errno::EXIST) => {}
-            Err(errno) => return Err(Failure::io(path.display(), &io::Error::from(errno))),
-        }
-        Self::open(path)?.ok_or_else(|| {
-            Failure::new(
-                ERROR_IO,
-                format!("{} is gone right after it was made", path.display()),
-            )
         })
     }
 
@@ -181,7 +163,7 @@ impl Keeping {
             .map_err(|error| Failure::io(self.path.join(TEMPORARY).display(), &error))?;
         at::renameat(&self.dir, TEMPORARY, &self.dir, KEY)
             .and_then(|()| at::fsync(&self.dir))
-            .and_then(|()| at::openat(&self.dir, PARENT, directory(), Mode::empty()))
+            .and_then(|()| at::openat(&self.dir, PARENT, state::directory(), Mode::empty()))
             .and_then(at::fsync)
             .map_err(|errno| self.failed_at(KEY, errno))?;
         tracing::info!(file = %self.path.join(KEY).display(), "the agent made its key");
@@ -198,10 +180,6 @@ impl Keeping {
     fn failed_at(&self, name: &str, errno: Errno) -> Failure {
         Failure::io(self.path.join(name).display(), &io::Error::from(errno))
     }
-}
-
-fn directory() -> OFlags {
-    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
 }
 
 #[cfg(test)]
@@ -326,10 +304,14 @@ mod tests {
         assert_eq!(mode(&key), 0o640);
         fs::set_permissions(&key, Permissions::from_mode(0o600)).unwrap();
 
-        fs::set_permissions(&dir, Permissions::from_mode(0o750)).unwrap();
-        refused("a directory the group may enter");
-        fs::set_permissions(&dir, Permissions::from_mode(0o700)).unwrap();
-        assert!(is_authentic(&dir, &MESSAGE, &tag).unwrap());
+        fs::set_permissions(&dir, Permissions::from_mode(0o770)).unwrap();
+        refused("a directory the group may write to");
+        assert_eq!(mode(&dir), 0o770);
+        for open in [0o750, 0o755] {
+            fs::set_permissions(&dir, Permissions::from_mode(open)).unwrap();
+            assert!(is_authentic(&dir, &MESSAGE, &tag).unwrap());
+            assert_eq!(mode(&dir), 0o700);
+        }
 
         let moved = dir.join("moved");
         fs::rename(&key, &moved).unwrap();

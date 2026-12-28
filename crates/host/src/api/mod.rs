@@ -12,7 +12,7 @@ use keel_sdk::serde::de::DeserializeOwned;
 use keel_sdk::serde_json;
 use keel_sdk::types::without_value;
 
-use crate::frame::{ERROR_ARGS, ERROR_FRAME, ERROR_UNAVAILABLE, failure};
+use crate::frame::{ERROR_ARGS, ERROR_UNAVAILABLE, failure, undone, unread};
 
 const INSTALLATION: &str = "keel";
 
@@ -46,8 +46,9 @@ pub trait HostExecutor: Send + Sync {
         self.execute(origin, op, args).await
     }
 
-    async fn open(&self, _origin: &Origin, _op: &str, _args: Value) -> Result<(Value, ByteStream)> {
-        Err(failure(ERROR_UNAVAILABLE, "this executor opens no streams"))
+    async fn open(&self, origin: &Origin, _op: &str, _args: Value) -> Result<(Value, ByteStream)> {
+        let error = failure(ERROR_UNAVAILABLE, "this executor opens no streams");
+        Err(undone(error, origin))
     }
 }
 
@@ -57,6 +58,7 @@ pub struct Origin {
     pub(crate) login: String,
     pub(crate) level: Level,
     pub(crate) request_id: String,
+    pub(crate) node: Option<Id>,
 }
 
 impl Origin {
@@ -66,6 +68,7 @@ impl Origin {
             login: principal.login.clone(),
             level: principal.level,
             request_id: request_id.to_owned(),
+            node: None,
         }
     }
 
@@ -75,7 +78,17 @@ impl Origin {
             login: INSTALLATION.to_owned(),
             level: Level::Service,
             request_id: request_id.to_owned(),
+            node: None,
         }
+    }
+
+    pub fn at(mut self, node: Id) -> Self {
+        self.node = Some(node);
+        self
+    }
+
+    pub fn node(&self) -> Option<&Id> {
+        self.node.as_ref()
     }
 }
 
@@ -85,6 +98,22 @@ impl<'a> dyn HostExecutor + 'a {
             executor: self,
             origin,
         }
+    }
+
+    pub fn node(&'a self, id: Id) -> Node<'a> {
+        Node { executor: self, id }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Node<'a> {
+    executor: &'a dyn HostExecutor,
+    id: Id,
+}
+
+impl<'a> Node<'a> {
+    pub fn on(&self, origin: Origin) -> Host<'a> {
+        self.executor.on(origin.at(self.id))
     }
 }
 
@@ -171,7 +200,7 @@ impl Host<'_> {
         A: Serialize + Sync,
         R: DeserializeOwned,
     {
-        let args = serde_json::to_value(args).map_err(|error| failure(ERROR_ARGS, error))?;
+        let args = self.given(args)?;
         self.call(name, args).await
     }
 
@@ -180,8 +209,8 @@ impl Host<'_> {
         A: Serialize + Sync,
         R: DeserializeOwned,
     {
-        let args = serde_json::to_value(args).map_err(|error| failure(ERROR_ARGS, error))?;
-        answered(
+        let args = self.given(args)?;
+        self.answered(
             name,
             self.executor.execute_long(&self.origin, name, args).await?,
         )
@@ -192,19 +221,29 @@ impl Host<'_> {
         A: Serialize + Sync,
         R: DeserializeOwned,
     {
-        let args = serde_json::to_value(args).map_err(|error| failure(ERROR_ARGS, error))?;
+        let args = self.given(args)?;
         let (data, stream) = self.executor.open(&self.origin, name, args).await?;
-        Ok((answered(name, data)?, stream))
+        Ok((self.answered(name, data)?, stream))
     }
 
     async fn call<R: DeserializeOwned>(&self, op: &str, args: Value) -> Result<R> {
-        answered(op, self.executor.execute(&self.origin, op, args).await?)
+        self.answered(op, self.executor.execute(&self.origin, op, args).await?)
     }
-}
 
-fn answered<R: DeserializeOwned>(op: &str, data: Value) -> Result<R> {
-    serde_json::from_value(data)
-        .map_err(|error| failure(ERROR_FRAME, format!("{op}: {}", without_value(&error))))
+    fn given(&self, args: &impl Serialize) -> Result<Value> {
+        serde_json::to_value(args).map_err(|error| self.misused(error))
+    }
+
+    fn misused(&self, detail: impl ToString) -> KeelError {
+        undone(failure(ERROR_ARGS, detail), &self.origin)
+    }
+
+    fn answered<R: DeserializeOwned>(&self, op: &str, data: Value) -> Result<R> {
+        serde_json::from_value(data).map_err(|error| {
+            let detail = format!("{op}: {}", without_value(&error));
+            unread(detail, &self.origin)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -246,6 +285,7 @@ pub(crate) mod testing {
             login: "alice".to_owned(),
             level: Level::User,
             request_id: "req-1".to_owned(),
+            node: None,
         }
     }
 }

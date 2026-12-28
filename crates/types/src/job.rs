@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 pub struct AgentJob {
     pub id: String,
     pub program: PathBuf,
+    pub tool: Option<String>,
     pub limits: JobLimits,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
@@ -20,6 +21,8 @@ pub struct AgentJob {
     pub network: JobNetwork,
     pub credentials: Vec<JobCredential>,
     pub files: Vec<JobFile>,
+    pub folder: Option<PathBuf>,
+    pub hosts: Vec<(String, IpAddr)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +74,7 @@ pub struct JobFile {
 pub enum JobFileMode {
     ReadOnly,
     ReadWrite,
+    Socket,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -103,6 +107,7 @@ impl AgentJob {
         Self {
             id: id.into(),
             program: program.into(),
+            tool: None,
             limits,
             args: Vec::new(),
             env: BTreeMap::new(),
@@ -110,6 +115,15 @@ impl AgentJob {
             network: JobNetwork::default(),
             credentials: Vec::new(),
             files: Vec::new(),
+            folder: None,
+            hosts: Vec::new(),
+        }
+    }
+
+    pub fn tool(id: impl Into<String>, tool: impl Into<String>, limits: JobLimits) -> Self {
+        Self {
+            tool: Some(tool.into()),
+            ..Self::new(id, PathBuf::new(), limits)
         }
     }
 
@@ -152,6 +166,20 @@ impl AgentJob {
             path: path.into(),
             mode,
         });
+        self
+    }
+
+    pub fn socket(self, name: impl Into<String>, path: impl Into<PathBuf>) -> Self {
+        self.file(name, path, JobFileMode::Socket)
+    }
+
+    pub fn folder(mut self, path: impl Into<PathBuf>) -> Self {
+        self.folder = Some(path.into());
+        self
+    }
+
+    pub fn hosts(mut self, hosts: Vec<(String, IpAddr)>) -> Self {
+        self.hosts = hosts;
         self
     }
 }
@@ -225,6 +253,7 @@ mod tests {
         assert_eq!(job.network, JobNetwork::None);
         assert_eq!(job.args, ["a", "b"]);
         assert_eq!(job.env["STEP"], "2");
+        assert_eq!((job.tool, job.folder, job.hosts), (None, None, Vec::new()));
     }
 
     #[test]

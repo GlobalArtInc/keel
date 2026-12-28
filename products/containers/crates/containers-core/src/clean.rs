@@ -31,7 +31,7 @@ pub(crate) const MOST: i64 = 1 << 53;
 const KINDS: [&str; 3] = [OWN, FOREIGN, VIOLATOR];
 const LANG: &str = "en";
 const UNSAID: &str = "?";
-const OF_THE_HOST: [&str; 24] = [
+const OF_THE_HOST: [&str; 26] = [
     "host.error.args",
     "host.error.busy",
     "host.error.config_broken",
@@ -39,12 +39,14 @@ const OF_THE_HOST: [&str; 24] = [
     "host.error.exec_failed",
     "host.error.foreign",
     "host.error.frame",
+    "host.error.frozen",
     "host.error.held",
     "host.error.interrupted",
     "host.error.io",
     "host.error.no_space",
     "host.error.not_found",
     "host.error.not_started",
+    "host.error.outdated",
     "host.error.policy",
     "host.error.port",
     "host.error.reload_failed",

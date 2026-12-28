@@ -5,10 +5,10 @@ use keel_sdk::{TaskHandle, TaskStop};
 use tokio::time::{Instant, sleep};
 
 use super::{
-    Host, SoftwareAction, SoftwareFailure, SoftwareHolder, SoftwarePhase, SoftwareStage,
+    Host, Origin, SoftwareAction, SoftwareFailure, SoftwareHolder, SoftwarePhase, SoftwareStage,
     SoftwareStep, SoftwareStepPhase,
 };
-use crate::frame::{ERROR_FRAME, ERROR_TIMEOUT, ERROR_UNREACHABLE, failure};
+use crate::frame::{ERROR_BUSY, ERROR_TIMEOUT, ERROR_UNREACHABLE, failure_of_job, unread};
 
 const POLL: Duration = Duration::from_secs(1);
 const SILENCE_PATIENCE: Duration = Duration::from_secs(60);
@@ -54,7 +54,7 @@ pub async fn follow_software(task: &TaskHandle, host: &Host<'_>, job: &str) -> R
         }
         let progress = match software.progress(job, from).await {
             Ok(progress) => progress,
-            Err(error) if Patience::covers(&error) => {
+            Err(error) if Patience::covers(&error) || is_busy_node(host, &error) => {
                 patience.wait(error).await?;
                 continue;
             }
@@ -85,7 +85,7 @@ pub async fn follow_software(task: &TaskHandle, host: &Host<'_>, job: &str) -> R
             SoftwarePhase::Running => sleep(POLL).await,
             SoftwarePhase::Done => return Ok(()),
             SoftwarePhase::Failed | SoftwarePhase::Interrupted => {
-                return Err(ended(progress.error));
+                return Err(ended(progress.error, &host.origin));
             }
         }
     }
@@ -126,10 +126,14 @@ fn waiting_for(holder: &SoftwareHolder) -> String {
     }
 }
 
-fn ended(error: Option<SoftwareFailure>) -> KeelError {
+fn is_busy_node(host: &Host<'_>, error: &KeelError) -> bool {
+    host.origin.node().is_some() && error.key() == ERROR_BUSY
+}
+
+fn ended(error: Option<SoftwareFailure>, origin: &Origin) -> KeelError {
     match error {
-        Some(error) => failure(&error.key, error.detail),
-        None => failure(ERROR_FRAME, "the software job failed without an error"),
+        Some(SoftwareFailure { key, detail }) => failure_of_job(key, detail, origin),
+        None => unread("the software job failed without an error", origin),
     }
 }
 
@@ -144,6 +148,28 @@ mod tests {
     use super::super::HostExecutor;
     use super::super::testing::{Recorder, origin};
     use super::*;
+    use crate::frame::{failure, undone};
+
+    struct Busy {
+        recorder: Recorder,
+        refusals: Mutex<usize>,
+    }
+
+    #[async_trait]
+    impl HostExecutor for Busy {
+        async fn execute(&self, origin: &Origin, op: &str, args: Value) -> Result<Value> {
+            let refused = {
+                let mut left = self.refusals.lock().unwrap();
+                let refused = *left > 0;
+                *left = left.saturating_sub(1);
+                refused
+            };
+            if refused {
+                return Err(undone(failure(ERROR_BUSY, "the package system"), origin));
+            }
+            self.recorder.execute(origin, op, args).await
+        }
+    }
 
     #[derive(Default)]
     struct Sink {
@@ -247,6 +273,59 @@ mod tests {
                 "three",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn the_failure_of_a_job_names_its_node_and_is_held_to_the_limits_of_a_refusal() {
+        let node = Id::ROOT_ACCOUNT;
+        let long = "x".repeat(5000);
+        let cases = [
+            ("host.error.no_space", "5 MB", "host.error.no_space", None),
+            ("host.error.io", long.as_str(), "host.error.io", None),
+            ("Not a key", "no", "host.error.frame", Some("unknown")),
+        ];
+        for (key, detail, told, outcome) in cases {
+            let mut failed = progress("failed", "done", "failed", "one", false);
+            failed["error"] = json!({ "key": key, "detail": detail });
+            let recorder = Recorder::answering(vec![failed.clone(), failed]);
+            let executor: &dyn HostExecutor = &recorder;
+            let task = TaskHandle::new(Arc::new(Sink::default()));
+            let there = executor.node(node).on(origin());
+            let error = follow_software(&task, &there, "job").await.unwrap_err();
+            assert_eq!(error.key(), told);
+            assert_eq!(error.params()["node"], node.to_string());
+            let said = error.params().get("outcome").and_then(Value::as_str);
+            assert_eq!(said, outcome, "{key}");
+            assert!(error.params()["detail"].as_str().unwrap().len() <= 4096);
+            let here = follow_software(&task, &executor.on(origin()), "job").await;
+            let plain = here.unwrap_err();
+            assert_eq!(plain.key(), key);
+            assert_eq!(plain.params().len(), 1, "{plain}");
+            assert_eq!(plain.params()["detail"], detail);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_node_that_is_busy_is_asked_again_and_the_agent_of_this_host_is_not() {
+        let busy = |refusals: usize| Busy {
+            recorder: Recorder::answering(vec![progress("done", "done", "done", "one", false)]),
+            refusals: Mutex::new(refusals),
+        };
+        let task = TaskHandle::new(Arc::new(Sink::default()));
+        let executor: &dyn HostExecutor = &busy(3);
+        let there = executor.node(Id::ROOT_ACCOUNT).on(origin());
+        follow_software(&task, &there, "job").await.unwrap();
+        for (executor, on_node, left) in [(busy(3), false, 2), (busy(1000), true, 939)] {
+            let host: &dyn HostExecutor = &executor;
+            let host = if on_node {
+                host.node(Id::ROOT_ACCOUNT).on(origin())
+            } else {
+                host.on(origin())
+            };
+            let error = follow_software(&task, &host, "job").await.unwrap_err();
+            assert_eq!(error.key(), ERROR_BUSY);
+            assert_eq!(*executor.refusals.lock().unwrap(), left);
+        }
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::os::unix::net::UnixStream;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -10,12 +10,15 @@ use std::time::{Duration, Instant};
 use keel_host_agent::{Agent, Jobs, Operation, Policy};
 use keel_types::{AgentJob, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 
 const PATIENCE: Duration = Duration::from_secs(60);
 const MIB: u64 = 1024 * 1024;
 const DROP_INS: &str = "/run/systemd/system/keel-job-.service.d";
 const OPEN_FILE_SINCE: u32 = 253;
+const KEEL: u32 = 65534;
+const SHARED: u32 = 1;
 
 type Ask = Box<dyn FnOnce(&Jobs<'_>) -> Result<Value, keel_host_agent::Failure> + Send>;
 
@@ -48,12 +51,17 @@ impl Host {
     }
 
     fn agent(&self) -> Running {
+        self.agent_admitting(0, Path::new("systemd-run"))
+    }
+
+    fn agent_admitting(&self, admitted: u32, systemd_run: &Path) -> Running {
         let policy = self.root().join("agent.yaml");
         fs::write(
             &policy,
             format!(
-                "policy:\n  tools: {{ jobs: {root}/state/jobs, credentials: {root}/credentials }}\n  products:\n    jobtest: {{ classes: {{ jobtest: {{}} }} }}\n",
-                root = self.root().display()
+                "policy:\n  tools: {{ jobs: {root}/state/jobs, credentials: {root}/credentials, systemd_run: {systemd_run}, job_sockets: [{root}, {root}/run, {root}/of-root, {root}/of-keel] }}\n  products:\n    jobtest: {{ classes: {{ jobtest: {{}} }} }}\n",
+                root = self.root().display(),
+                systemd_run = systemd_run.display()
             ),
         )
         .expect("the policy is written");
@@ -63,6 +71,11 @@ impl Host {
             let ask = queue.lock().expect("the queue").take().expect("a question");
             ask(&call.jobs())
         });
+        let operation = if admitted == 0 {
+            operation
+        } else {
+            operation.at_console()
+        };
         let socket = self.root().join("agent.sock");
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -73,9 +86,10 @@ impl Host {
             .block_on(
                 Agent::new(
                     Policy::load(&policy).expect("the policy parses"),
-                    0,
+                    admitted,
                     self.root().join("templates"),
                 )
+                .kept_in(self.root().join("opt"), &self.root().join("agent"))
                 .extend(vec![operation], Vec::new())
                 .expect("the operation extends the agent")
                 .bind(&socket),
@@ -359,6 +373,295 @@ denied cat /proc/self/fd/5 || exit 15
         fs::read_to_string(&copy).expect("the file is read"),
         "a copy\n"
     );
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_tool_of_a_temporary_user_talks_through_a_socket_of_root_and_reads_the_file_behind_it() {
+    if systemd() < OPEN_FILE_SINCE {
+        eprintln!("skipped: systemd is older than {OPEN_FILE_SINCE} and knows no OpenFile");
+        return;
+    }
+    let host = Host::new();
+    let agent = host.agent();
+    mode(host.root(), 0o711);
+    let [run, opt] = ["run", "opt"].map(|name| host.root().join(name));
+    let binary = opt.join("versions/0.0.1/keel");
+    for dir in [&run, &opt.join("bin"), &opt.join("versions/0.0.1")] {
+        fs::create_dir_all(dir).expect("a directory");
+        mode(dir, 0o755);
+    }
+    let script = r#"#!/bin/bash
+[ "$(id -u)" -ne 0 ] || exit 10
+[ "$1|$2|$3" = "agent-tool|jobtest.talk|send" ] || exit 11
+[ "$LISTEN_FDNAMES" = peer:disk ] || exit 12
+{ cat "$CREDENTIALS_DIRECTORY/ticket"; echo; cat <&4; echo; } >&3 || exit 13
+read -r answer <&3 || exit 14
+[ "$answer" = done ] || exit 15
+"#;
+    fs::write(&binary, script).expect("the binary is written");
+    mode(&binary, 0o755);
+    symlink(&binary, opt.join("bin/current")).expect("the link of the version");
+    let (peer, disk) = (run.join("peer.sock"), host.root().join("disk"));
+    private(&disk, "a disk");
+    let entered = agent.runtime.enter();
+    let listener = tokio::net::UnixListener::bind(&peer).expect("a listener");
+    drop(entered);
+    mode(&peer, 0o600);
+    let served = agent.runtime.spawn(async move {
+        let (stream, _) = listener.accept().await.expect("a connection");
+        let uid = stream.peer_cred().expect("the credentials").uid();
+        let mut stream = tokio::io::BufReader::new(stream);
+        let mut said = [(); 2].map(|()| String::new());
+        for line in &mut said {
+            stream.read_line(line).await.expect("a line");
+        }
+        stream
+            .write_all(b"done\n")
+            .await
+            .expect("the answer is sent");
+        (uid, said)
+    });
+    let limits = JobLimits::new(64 * MIB, PATIENCE);
+    let talk = |id: &str| {
+        AgentJob::tool(id, "jobtest.talk", limits)
+            .args(["send"])
+            .credential("ticket", "a ticket")
+    };
+    let ended = agent.run(
+        "talk",
+        talk("talk")
+            .socket("peer", &peer)
+            .file("disk", &disk, JobFileMode::ReadOnly),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    assert_eq!(
+        agent.runtime.block_on(served).expect("the listener"),
+        (0, ["a ticket\n", "a disk\n"].map(str::to_owned))
+    );
+    let link = run.join("link.sock");
+    symlink(&peer, &link).expect("a link");
+    let foreign = run.join("foreign.sock");
+    let _foreign = UnixListener::bind(&foreign).expect("a listener");
+    chown(&foreign, Some(65534), None).expect("another owner");
+    for path in [&link, &foreign, &disk] {
+        let refused = agent
+            .start(talk("refused").socket("peer", path))
+            .expect_err("the job does not start");
+        assert!(refused.starts_with("host.error.args: "), "{refused}");
+    }
+}
+
+fn speaking(path: &Path, owner: u32, word: &'static str) {
+    let listener = UnixListener::bind(path).expect("a listener");
+    chown(path, Some(owner), None).expect("the owner is set");
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let _ = writeln!(stream.expect("a connection"), "{word}");
+        }
+    });
+}
+
+fn hears(id: &str, word: &str, path: &Path) -> AgentJob {
+    let script = r#"read -r said <&3 && [ "$said" = "$1" ] || { echo "said $said"; exit 10; }"#;
+    job(id, "/bin/bash")
+        .args(["-c", script, "job", word])
+        .socket("peer", path)
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_job_talks_to_a_socket_of_root_or_of_the_admitted_account_in_a_directory_of_the_same_owner() {
+    if systemd() < OPEN_FILE_SINCE {
+        eprintln!("skipped: systemd is older than {OPEN_FILE_SINCE} and knows no OpenFile");
+        return;
+    }
+    let host = Host::new();
+    let agent = host.agent_admitting(KEEL, Path::new("systemd-run"));
+    let [of_root, of_keel] = [("of-root", 0), ("of-keel", KEEL)].map(|(name, owner)| {
+        let dir = host.root().join(name);
+        fs::create_dir(&dir).expect("a directory");
+        mode(&dir, 0o755);
+        chown(&dir, Some(owner), None).expect("the owner is set");
+        speaking(&dir.join("root.sock"), 0, "root");
+        speaking(&dir.join("keel.sock"), KEEL, "keel");
+        dir
+    });
+    for (id, word, path) in [
+        ("root", "root", of_root.join("root.sock")),
+        ("keel", "keel", of_keel.join("keel.sock")),
+    ] {
+        let ended = agent.run(id, hears(id, word, &path));
+        assert_eq!(
+            (ended.0, ended.1),
+            (JobPhase::Succeeded, None),
+            "{id}: {}",
+            ended.2
+        );
+    }
+    let refused = |path: PathBuf| {
+        let refused = agent
+            .start(hears("refused", "", &path))
+            .expect_err("the job does not start");
+        assert!(refused.starts_with("host.error.args: "), "{refused}");
+    };
+    refused(of_root.join("keel.sock"));
+    refused(of_keel.join("root.sock"));
+    fs::hard_link(of_keel.join("keel.sock"), of_keel.join("again.sock")).expect("a hard link");
+    refused(of_keel.join("keel.sock"));
+    mode(&of_root, 0o775);
+    refused(of_root.join("root.sock"));
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_job_talks_to_the_socket_the_agent_checked_though_its_name_leads_to_another_since() {
+    if systemd() < OPEN_FILE_SINCE {
+        eprintln!("skipped: systemd is older than {OPEN_FILE_SINCE} and knows no OpenFile");
+        return;
+    }
+    let host = Host::new();
+    let run = host.root().join("run");
+    fs::create_dir(&run).expect("a directory");
+    mode(&run, 0o755);
+    let [peer, other] = ["peer.sock", "other.sock"].map(|name| run.join(name));
+    speaking(&peer, 0, "checked");
+    speaking(&other, 0, "another");
+    let swap = host.root().join("swap");
+    let text = format!(
+        "#!/bin/sh\nset -e\nmv {run}/peer.sock {run}/first.sock\nln -s {run}/other.sock {run}/peer.sock\nexec systemd-run \"$@\"\n",
+        run = run.display()
+    );
+    fs::write(&swap, text).expect("the script is written");
+    mode(&swap, 0o700);
+    let agent = host.agent_admitting(KEEL, &swap);
+    let ended = agent.run("swapped", hears("swapped", "checked", &peer));
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    assert_eq!(fs::read_link(&peer).expect("the name is a link"), other);
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_job_holds_as_many_files_as_a_machine_has_disks_and_reads_the_last() {
+    if systemd() < OPEN_FILE_SINCE {
+        eprintln!("skipped: systemd is older than {OPEN_FILE_SINCE} and knows no OpenFile");
+        return;
+    }
+    let host = Host::new();
+    let agent = host.agent();
+    let mut job = job("many", "/bin/bash").args([
+        "-c",
+        r#"[ "$LISTEN_FDS" = 32 ] || exit 10; [ "$(cat <&34)" = 31 ] || exit 11"#,
+    ]);
+    job.limits = job.limits.tasks(48);
+    for number in 0..32 {
+        let path = host.root().join(format!("disk-{number}"));
+        private(&path, &number.to_string());
+        job = job.file(format!("disk-{number}"), path, JobFileMode::ReadOnly);
+    }
+    let ended = agent.run("many", job);
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_temporary_user_writes_in_the_folder_it_is_given_and_not_in_the_one_beside_it() {
+    let host = Host::new();
+    let agent = host.agent();
+    mode(host.root(), 0o711);
+    let [given, beside] = ["given", "beside"].map(|name| {
+        let dir = host.root().join(name);
+        fs::create_dir(&dir).expect("a directory");
+        chown(&dir, Some(0), Some(SHARED)).expect("the group is set");
+        mode(&dir, 0o2770);
+        dir
+    });
+    let script = r#"
+[ "$(id -u)" -ne 0 ] || exit 10
+mkdir "$1/copies" || exit 11
+echo a copy > "$1/copies/one" || exit 12
+case "$(touch "$2/two" 2>&1)" in *": Read-only file system") ;; *) exit 13 ;; esac
+"#
+    .replace('\n', ";")
+    .replacen(';', "", 1);
+    let places = [&given, &beside].map(|dir| dir.display().to_string());
+    let ended = agent.run(
+        "folder",
+        job("folder", "/bin/sh")
+            .args(["-c", script.as_str(), "job"])
+            .args(places)
+            .env("LC_ALL", "C")
+            .folder(&given),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    let copy = fs::metadata(given.join("copies/one")).expect("the copy");
+    assert_eq!((copy.gid(), copy.mode() & 0o777), (SHARED, 0o660));
+    let link = host.root().join("link");
+    symlink(&given, &link).expect("a link");
+    mode(&beside, 0o2777);
+    for folder in [&link, &beside, host.root(), &host.root().join("absent")] {
+        let refused = agent
+            .start(job("refused", "/bin/true").folder(folder))
+            .expect_err("the job does not start");
+        assert!(refused.starts_with("host.error.args: "), "{refused}");
+    }
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_name_given_to_a_job_leads_where_it_was_told_though_no_name_server_is_within_reach() {
+    let host = Host::new();
+    let agent = host.agent();
+    let near = "192.0.2.1".parse().expect("an address");
+    let script = r#"
+[ "$(getent hosts s3.keel.invalid | cut -d" " -f1)" = 192.0.2.1 ] || exit 10
+getent hosts localhost || exit 11
+[ "$(cat /etc/hosts | wc -l)" = 3 ] || exit 12
+if echo x >> /etc/hosts; then exit 13; fi
+"#
+    .replace('\n', ";")
+    .replacen(';', "", 1);
+    let before = fs::read("/etc/hosts").expect("the names of the host");
+    let ended = agent.run(
+        "hosts",
+        job("hosts", "/bin/sh")
+            .args(["-c", script.as_str()])
+            .network(JobNetwork::Only(vec![near]))
+            .hosts(vec![("s3.keel.invalid".to_owned(), near)]),
+    );
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    assert_eq!(fs::read("/etc/hosts").expect("the names"), before);
+    let record = host.root().join("state/jobs/jobtest/hosts");
+    assert!(record.join("hosts").exists());
+    agent
+        .ask(|jobs| jobs.forget("hosts").map(|()| Value::Null))
+        .expect("the job is forgotten");
+    assert!(!record.exists());
 }
 
 #[test]

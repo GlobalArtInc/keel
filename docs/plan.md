@@ -337,9 +337,10 @@ Done when:
 
 Scope:
 
-- The remote executor: the agent protocol over mTLS gRPC (tonic, protox without protoc).
-- The kernel's PKI on rcgen; `agent enroll` with a one-time token; the connection is initiated
-  by the agent.
+- The remote executor: the agent protocol through tunnels of HTTP/2 over TLS 1.3 with certificates on
+  both sides.
+- The kernel's PKI on rcgen; a server joins with a one-time key; the connection is initiated by the
+  node, from a service that is not root.
 - `keel-system::cluster` with the node registry; `host.node(id)`, by which a function addresses a
   host operation to a node it read from its own rows; the node in `Origin`, in the frame, in the
   journal and in the audit; drain and status.

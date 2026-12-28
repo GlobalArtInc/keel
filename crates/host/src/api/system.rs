@@ -1,7 +1,7 @@
 use keel_sdk::prelude::*;
 
 use super::Host;
-use crate::frame::{ERROR_RELOAD_FAILED, failure};
+use crate::frame::{self, ERROR_RELOAD_FAILED, failure};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(crate = "keel_sdk::serde")]
@@ -131,10 +131,9 @@ impl<'a> Services<'a> {
         if self.refresh(name, validate).await? {
             return Ok(());
         }
-        Err(failure(
-            ERROR_RELOAD_FAILED,
-            format!("{name} is stopped and does not start with the server"),
-        ))
+        let detail = format!("{name} is stopped and does not start with the server");
+        let error = failure(ERROR_RELOAD_FAILED, detail);
+        Err(frame::named(error, &self.host.origin))
     }
 
     pub async fn refresh(&self, name: &str, validate: Option<&str>) -> Result<bool> {
@@ -392,6 +391,7 @@ mod tests {
         let left_out = json!({ "name": "nginx", "reload": false });
         let recorder = Recorder::answering(vec![
             left_out.clone(),
+            left_out.clone(),
             left_out,
             json!({ "name": "nginx", "reload": true }),
         ]);
@@ -401,6 +401,12 @@ mod tests {
         assert!(!services.refresh("nginx", Some("nginx.test")).await.unwrap());
         let refused = services.reload("nginx", None).await.unwrap_err();
         assert_eq!(refused.key(), ERROR_RELOAD_FAILED);
+        assert_eq!(refused.params().get("node"), None);
+        let node = Id::ROOT_ACCOUNT;
+        let there = executor.node(node).on(origin());
+        let refused = there.services().reload("nginx", None).await.unwrap_err();
+        assert_eq!(refused.key(), ERROR_RELOAD_FAILED);
+        assert_eq!(refused.params()["node"], node.to_string());
         services.reload("nginx", None).await.unwrap();
     }
 

@@ -1,15 +1,19 @@
 use std::fs;
+use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use keel_host_agent::{Access, Agent, Caller, Failure, Operation, OperationCall, Policy, Template};
+use keel_host_agent::{
+    Access, Agent, Caller, Failure, Node, Operation, OperationCall, Policy, Template,
+};
 use keel_sdk::registrar::Contributions;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
+    AgentAccess, AgentCaller, AgentContact, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
     ConfigTemplate, JobState,
 };
+use keel_types::Id;
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
@@ -21,15 +25,19 @@ pub(crate) const SECTION: &str = "host";
 const POLICY_FILE: &str = "agent.yaml";
 const SOCKET_FILE: &str = "agent.sock";
 const TEMPLATES_DIR: &str = "templates";
+const STATE_DIR: &str = "state";
+const OPT_DIR: &str = "opt";
+const CURRENT_BINARY: &str = concat!("versions/", env!("CARGO_PKG_VERSION"), "/keel");
 
 pub(crate) struct Prepared {
     dir: TempDir,
     policy: Policy,
     uid: u32,
+    node: Option<Id>,
 }
 
 pub(crate) struct InProcessAgent {
-    dir: TempDir,
+    socket: PathBuf,
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
 }
@@ -43,7 +51,17 @@ impl Prepared {
         let uid = fs::metadata(dir.path())
             .map_err(Error::AgentDirectory)?
             .uid();
-        Ok(Self { dir, policy, uid })
+        Ok(Self {
+            dir,
+            policy,
+            uid,
+            node: None,
+        })
+    }
+
+    pub(crate) fn on_node(mut self, node: Id) -> Self {
+        self.node = Some(node);
+        self
     }
 
     pub(crate) fn socket(&self) -> PathBuf {
@@ -54,44 +72,72 @@ impl Prepared {
         self,
         contributions: &Contributions,
     ) -> Result<InProcessAgent, Error> {
-        let socket = self.socket();
+        let Self {
+            dir,
+            policy,
+            uid,
+            node,
+        } = self;
         let operations = contributions
             .of::<AgentOp>()
             .cloned()
             .map(operation)
             .collect();
         let templates = contributions.of::<ConfigTemplate>().map(template).collect();
-        let bound = Agent::new(self.policy, self.uid, self.dir.path().join(TEMPLATES_DIR))
-            .extend(operations, templates)?
-            .bind(&socket)
-            .await?;
+        let root = dir.path();
+        let socket = root.join(SOCKET_FILE);
+        let opt = root.join(OPT_DIR);
+        name_current(&opt).map_err(Error::AgentDirectory)?;
+        let agent =
+            Agent::new(policy, uid, root.join(TEMPLATES_DIR)).kept_in(opt, &root.join(STATE_DIR));
+        let agent = match node {
+            Some(node) => agent.on_node(enrolled(node)),
+            None => agent,
+        };
+        let bound = agent.extend(operations, templates)?.bind(&socket).await?;
         let (stop, stopped) = oneshot::channel::<()>();
-        let task = tokio::spawn(bound.serve(async move {
-            stopped.await.ok();
-        }));
-        Ok(InProcessAgent {
-            dir: self.dir,
-            stop,
-            task,
-        })
+        let task = tokio::spawn(async move {
+            let stopped = async move {
+                stopped.await.ok();
+            };
+            bound.serve(stopped).await;
+            drop(dir);
+        });
+        Ok(InProcessAgent { socket, stop, task })
     }
 }
 
 impl InProcessAgent {
     pub(crate) fn socket(&self) -> PathBuf {
-        self.dir.path().join(SOCKET_FILE)
+        self.socket.clone()
     }
 
     pub(crate) async fn stop(self) {
-        let InProcessAgent { dir, stop, task } = self;
+        let InProcessAgent { stop, task, .. } = self;
         if stop.send(()).is_err() {
             tracing::warn!("the in-process agent had stopped before the harness");
         }
         if let Err(error) = task.await {
             tracing::warn!(error = %error, "the in-process agent did not stop cleanly");
         }
-        drop(dir);
     }
+}
+
+fn enrolled(node: Id) -> Node {
+    Node {
+        version: 1,
+        panel: "panel.example.net:1501".to_owned(),
+        ca: "sha256:00".to_owned(),
+        instance: None,
+        node: Some(node),
+        release_key: None,
+    }
+}
+
+fn name_current(opt: &Path) -> io::Result<()> {
+    let bin = opt.join("bin");
+    fs::create_dir_all(&bin)?;
+    symlink(opt.join(CURRENT_BINARY), bin.join("current"))
 }
 
 struct Scope<'a, 'b>(&'a OperationCall<'b>);
@@ -122,7 +168,19 @@ impl AgentScope for Scope<'_, '_> {
             Caller::Kernel => AgentCaller::Kernel,
             Caller::Link => AgentCaller::Link,
             Caller::Console => AgentCaller::Console,
+            Caller::Agent => AgentCaller::Agent,
         }
+    }
+
+    fn contact(&self) -> Option<AgentContact> {
+        self.0.contact().map(|contact| {
+            let known = AgentContact::new(contact.recorded_at, contact.age, contact.revoked_at);
+            if contact.this_boot {
+                known.of_this_boot()
+            } else {
+                known
+            }
+        })
     }
 
     fn jobs(&self) -> &dyn AgentJobs {
@@ -216,11 +274,30 @@ fn template(template: &ConfigTemplate) -> Template {
 
 #[cfg(test)]
 mod tests {
+    use keel_sdk::JobLimits;
     use serde_json::json;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
 
     use super::*;
+
+    async fn asked(stream: &mut BufReader<UnixStream>, op: &str, args: Value) -> Value {
+        let request = json!({
+            "id": 1,
+            "op": op,
+            "actor": { "login": "alice", "level": "user" },
+            "request_id": "r",
+            "product": "demo",
+            "args": args,
+        });
+        stream
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_line(&mut answer).await.unwrap();
+        serde_json::from_str(&answer).unwrap()
+    }
 
     #[tokio::test]
     async fn an_operation_kept_for_the_console_is_closed_to_the_harness_as_to_a_panel() {
@@ -237,23 +314,66 @@ mod tests {
             ("probe.tune", Value::Null),
             ("probe.purge", json!("host.error.policy")),
         ] {
-            let request = json!({
-                "id": 1,
-                "op": op,
-                "actor": { "login": "alice", "level": "user" },
-                "request_id": "r",
-                "product": "demo",
-            });
-            let mut stream = UnixStream::connect(agent.socket()).await.unwrap();
-            stream
-                .write_all(format!("{request}\n").as_bytes())
-                .await
-                .unwrap();
-            let mut answer = String::new();
-            BufReader::new(stream).read_line(&mut answer).await.unwrap();
-            let answer: Value = serde_json::from_str(&answer).unwrap();
+            let mut stream = BufReader::new(UnixStream::connect(agent.socket()).await.unwrap());
+            let answer = asked(&mut stream, op, json!({})).await;
             assert_eq!(answer["error"]["key"], key, "{op}: {answer}");
         }
+        agent.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_job_of_a_tool_goes_as_far_in_the_harness_as_a_job_of_a_program() {
+        let mut contributions = Contributions::default();
+        contributions.add(AgentOp::new::<Value, Value>("probe.start", |scope, _| {
+            let limits = JobLimits::new(16 << 20, Duration::from_secs(60));
+            let [program, tool] = [
+                AgentJob::new("a", "/bin/true", limits),
+                AgentJob::tool("a", "probe.carry", limits),
+            ]
+            .map(|job| scope.jobs().start(&job).unwrap_err().to_string());
+            Ok(json!([program, tool]))
+        }));
+        let agent = Prepared::new(
+            "policy:\n  tools: { systemctl: /nonexistent/systemctl }\n  products:\n    demo: { classes: { probe: {} } }\n",
+        )
+        .unwrap()
+        .start(&contributions)
+        .await
+        .unwrap();
+        let mut stream = BufReader::new(UnixStream::connect(agent.socket()).await.unwrap());
+        let answer = asked(&mut stream, "probe.start", json!({})).await;
+        let [program, tool] = [0, 1].map(|job| answer["data"][job].as_str().unwrap());
+        assert_eq!(tool, program);
+        agent.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_contact_told_to_the_harness_is_known_to_its_operations_and_kept_in_its_directory() {
+        let mut contributions = Contributions::default();
+        contributions.add(AgentOp::read::<Value, Option<bool>>(
+            "probe.contact",
+            |scope, _| Ok(scope.contact().map(|contact| contact.connected())),
+        ));
+        let agent = Prepared::new("policy:\n  products:\n    demo: { classes: { probe: {} } }\n")
+            .unwrap()
+            .start(&contributions)
+            .await
+            .unwrap();
+        let mut stream = BufReader::new(UnixStream::connect(agent.socket()).await.unwrap());
+        for (op, args, data) in [
+            ("probe.contact", json!({}), Value::Null),
+            (
+                "host.panel.seen",
+                json!({ "recordedAt": 1_800_000_000_000_i64, "term": 1 }),
+                json!({}),
+            ),
+            ("probe.contact", json!({}), json!(cfg!(target_os = "linux"))),
+        ] {
+            let answer = asked(&mut stream, op, args).await;
+            assert_eq!(answer["data"], data, "{op}: {answer}");
+        }
+        let contact = agent.socket().with_file_name("state/contact.json");
+        assert!(contact.exists());
         agent.stop().await;
     }
 }
