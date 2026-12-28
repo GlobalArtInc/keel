@@ -86,6 +86,24 @@ where
     spawn(program, args, &[], timeout).map_err(|fault| failure(program, fault, not_run))
 }
 
+pub(crate) fn run_until_gone(
+    program: &Path,
+    args: &[String],
+    timeout: Duration,
+) -> Result<Output, Failure> {
+    execute_watched(
+        command(program, args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+        None,
+        timeout,
+        None,
+        &mut |_, _| (),
+    )
+    .map_err(|fault| failure(program, fault, not_run))
+}
+
 pub(crate) fn tool<I, S>(
     program: &Path,
     args: I,
@@ -118,6 +136,7 @@ where
             .stderr(Stdio::piped()),
         None,
         timeout,
+        Some(KILL_WAIT),
         watch,
     )
     .map_err(|fault| failure(program, fault, unavailable))
@@ -248,13 +267,14 @@ fn execute(
     input: Option<Source>,
     timeout: Duration,
 ) -> Result<Output, Fault> {
-    execute_watched(command, input, timeout, &mut |_, _| ())
+    execute_watched(command, input, timeout, Some(KILL_WAIT), &mut |_, _| ())
 }
 
 fn execute_watched(
     command: &mut Command,
     input: Option<Source>,
     timeout: Duration,
+    kill_wait: Option<Duration>,
     watch: Watch<'_>,
 ) -> Result<Output, Fault> {
     let deadline = Instant::now()
@@ -282,7 +302,7 @@ fn execute_watched(
         let reaped = gathered.exited_at.is_some();
         terminate(group, reaped);
         if !reaped {
-            reap(&inbox);
+            reap(&inbox, kill_wait);
         }
         return Err(fault);
     }
@@ -422,14 +442,21 @@ fn terminate(group: Pid, reaped: bool) {
     }
 }
 
-fn reap(inbox: &Receiver<Event>) {
-    let deadline = Instant::now() + KILL_WAIT;
+fn reap(inbox: &Receiver<Event>, kill_wait: Option<Duration>) {
+    let Some(kill_wait) = kill_wait else {
+        while inbox
+            .recv()
+            .is_ok_and(|event| !matches!(event, Event::Exited(_)))
+        {}
+        return;
+    };
+    let deadline = Instant::now() + kill_wait;
     while let Ok(event) = inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         if matches!(event, Event::Exited(_)) {
             return;
         }
     }
-    tracing::error!("a process killed after its timeout did not end within {KILL_WAIT:?}");
+    tracing::error!("a process killed after its timeout did not end within {kill_wait:?}");
 }
 
 fn abandoned(mut child: Child) -> io::Error {
@@ -677,6 +704,19 @@ mod tests {
             )
         );
         assert!(started.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_tool_waited_for_until_it_is_gone_is_killed_at_its_timeout_as_any_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("tool");
+        let pid_file = dir.path().join("pid");
+        write_tool(&tool, "#!/bin/sh\necho $$ > \"$1\"\nexec sleep 30\n");
+        let args = [pid_file.display().to_string()];
+        let failure = run_until_gone(&tool, &args, Duration::from_secs(1)).unwrap_err();
+        assert_eq!(failure.key, ERROR_TIMEOUT);
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        assert!(!alive(pid.trim()), "{pid} survived the timeout");
     }
 
     #[test]

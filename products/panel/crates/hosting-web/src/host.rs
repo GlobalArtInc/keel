@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::mem;
 use std::sync::{OnceLock, PoisonError};
 use std::time::Duration;
@@ -10,6 +11,7 @@ use keel::sdk::system::{Caller, CallerOptions, ContextExt};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::{Mutex, MutexGuard, Notify};
 use keel::types::ErrorCode;
+use keel::types::way::{Refused, Way};
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
 use keel_hosting_users::api::{HostingHomes, HostingUsers, NOT_A_DIRECTORY};
 use keel_system::cron::api::owner;
@@ -17,7 +19,7 @@ use keel_system::cron::api::owner;
 use crate::api::{
     DocumentRoot, ServedBlock, SiteCertificates, SiteTls, Sites, StandingSite, TlsPair, ZoneFailure,
 };
-use crate::links::{Looks, Refused, Way};
+use crate::links::Looks;
 use crate::problems::{Outdated, Watch, Watched};
 use crate::target::Target;
 use crate::{PRODUCT, functions, names, overrides, page, site};
@@ -38,6 +40,14 @@ const MODE: &str = "0644";
 const BODY_SIZE: &str = "client_max_body_size";
 const USER_GONE: &str = "hosting.site.error.user_gone";
 pub(crate) const DETACHED: &str = "hosting.site.error.detached";
+const OP_WAY: &str = "host.home.way";
+const REFUSALS: [&str; 5] = [
+    "host.error.policy",
+    "host.error.args",
+    "host.error.not_found",
+    "host.error.unknown_op",
+    "host.error.outdated",
+];
 const SITE_ID: &str = "hosting.site.error.site_id";
 const HTTPS_KEPT: &str = "it serves https and the panel holds no certificate of the site; upload the certificate it uses";
 const REFRESH_AGAIN: Duration = Duration::from_secs(30);
@@ -403,7 +413,7 @@ impl Effects {
         };
         let root = names::root(&row.root)?;
         let path = document_path(&home, &root)?;
-        let refused = match self.turn.looks.way(&row.id, home.clone(), root).await {
+        let refused = match self.way(row, &user, &home, &root).await {
             Ok(Way::Open) => return Ok(None),
             Ok(Way::Refused(refused)) => refused,
             Ok(Way::Hidden) => {
@@ -432,7 +442,39 @@ impl Effects {
             }
             self.turn.links.set(&row.id, Watch::On);
         }
-        Ok(Some((user, refused)))
+        let path = format!("{home}/{}", refused.path);
+        Ok(Some((user, Refused { path, ..refused })))
+    }
+
+    async fn way(&self, row: &site::Model, user: &str, home: &str, root: &str) -> io::Result<Way> {
+        let looks = &self.turn.looks;
+        let seen = looks.way(&row.id, home.to_owned(), root.to_owned()).await?;
+        if seen != Way::Hidden {
+            return Ok(seen);
+        }
+        let host = Arc::clone(&self.host);
+        let asked = json!({ "user": user, "root": root });
+        let told = looks
+            .ask(&row.id, async move {
+                let request = Id::generate().to_string();
+                let host = host.on(Origin::installation(PRODUCT, &request));
+                host.op::<Value, Way>(OP_WAY, &asked).await
+            })
+            .await?;
+        told.or_else(|error| {
+            if !refuses(&error) {
+                let failed = format!("{}: {}", error.key(), detail(&error));
+                return Err(io::Error::other(failed));
+            }
+            tracing::warn!(
+                site = row.id,
+                domain = row.domain,
+                error = error.key(),
+                detail = detail(&error),
+                "the host agent does not look at the way to a site"
+            );
+            Ok(Way::Hidden)
+        })
     }
 
     pub(crate) fn links(&self) -> &Watched {
@@ -1189,6 +1231,10 @@ fn origin(ctx: &AfterContext) -> Origin {
     Origin::new(PRODUCT, ctx.principal(), ctx.request_id())
 }
 
+fn refuses(error: &KeelError) -> bool {
+    REFUSALS.contains(&error.key())
+}
+
 fn detail(error: &KeelError) -> String {
     error
         .params()
@@ -1200,6 +1246,20 @@ fn detail(error: &KeelError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_that_is_out_of_reach_busy_or_late_does_not_refuse_the_look() {
+        for (key, refused) in [
+            ("host.error.policy", true),
+            ("host.error.unknown_op", true),
+            ("host.error.unreachable", false),
+            ("host.error.unavailable", false),
+            ("host.error.busy", false),
+            ("host.error.timeout", false),
+        ] {
+            assert_eq!(refuses(&KeelError::unavailable(key)), refused, "{key}");
+        }
+    }
 
     #[test]
     fn a_block_needs_the_link_check_and_where_it_serves_files_the_refusal_of_sources() {

@@ -105,6 +105,7 @@ case $op in
   remove) rm -rf "$1" ;;
   chmod) chmod "$2" "$1" ;;
   read) cat "$1" ;;
+  way) cat ROOT/told-way ;;
   write) cat > "$1" ;;
   *) exit 2 ;;
 esac

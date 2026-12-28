@@ -260,7 +260,7 @@ mount, no other starts, and the answer carries the last measure that returned, o
 the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `processes` (the numeric entries of `/proc`), `node`, `kernel` (`/proc/sys/kernel/hostname` and `osrelease`), `os` (`PRETTY_NAME` of `/etc/os-release`, then `/usr/lib/os-release`), `arch` of the build and `ticks`, the `{ busy, total }` counters of the `cpu` line of `/proc/stat` (`total` the first eight states, the guests already inside `user` and `nice`; `busy` less `idle` and `iowait`), from which a caller takes the share between two answers | reads `/proc`, `/etc/os-release` and the roots of the loaded policy, runs no program and changes nothing; every source is parsed on its own and one that cannot be read or understood answers `null` (a host without `/proc` answers the disks and `arch`), never a failure; like `host.plugin.*` and the operations of the agent itself ([13-cluster.md](13-cluster.md#operations-of-the-agent-itself)) it is taken before the section of the product, so the `host` module sends it under the product `host`, which has no section |
 | `host.policy.get` | how the section of the calling product names its accounts: `names` (`strict` or `bare`), `user_prefix` (`null` without one), `uid_range` (`{ from, to }` or `null`) and `home_roots` | reads the loaded policy, changes nothing |
 | `host.exec` | run an external binary | only entries of `exec_allow`: a name runs without arguments, `name: [binary, arguments…]` with exactly that vector; with a `dest` the output goes into a fresh file of a root, created with `O_EXCL` and `O_NOFOLLOW`, owned by the calling uid with mode `0600` |
-| `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
+| `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account, and `way`, whether nginx follows every link from the home to a document root | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits; `way` takes no path but a `root` without empty levels, `.` and `..`, under `names: bare` the home lies directly in one of `home_roots`, and its answer is described under "Impersonation" |
 | `host.plugin.*` | the process of a plugin: `account`, `spawn` and `stop`, built-in operations under the `plugins` section of the policy, sent by the kernel with the product `plugin` and the installation as actor | `account` creates `kp_<id>` (the `user_prefix` of `plugins` and the plugin id) through the code of `host.user.create`, uid and gid inside `uid_range`, home `/nonexistent`, shell `nologin`, and answers the existing account when it is there; `spawn` takes the plugin id and the run command, at most 64 arguments of at most 4096 bytes without a NUL, resolves its first word as a relative path canonicalised inside `<root>/<id>` to a regular file (an absolute path, a parent or a link leaving the directory answering `host.error.policy`), and starts `keel agent-exec --uid <uid> --policy <file> -- <program> <arguments>` from the tool `keel`, with a cleared environment, `/` as its working directory and a process group of its own; one end of a socket pair is the process's stdin and stdout, the other travels back with the answer `{ pid }` as `SCM_RIGHTS`, and when that answer cannot be sent the agent stops the process at once; its stderr is read by the agent (see "Audit"); at most 16 running and 16 ended processes are kept per plugin; `stop` sends `SIGKILL` to the process group of one pid or of every process of the plugin and answers how many were running and, for one pid, the exit code; a stop without a pid also runs `kill -s KILL -- -1` from the tool `kill` as the account through `agent-exec`, so a process that left its group ends too, and answers `host.error.exec_failed` with the output when that run exits non-zero for any reason other than `No such process` (nothing was left to kill); when the leader of a group ends, the agent kills what is left of the group while the ended leader still holds the pid (`waitid` with `WNOWAIT` and `WNOHANG` on Linux, checked again on every `SIGCHLD` and once a second, so a running process holds no thread) and reaps it afterwards, so the signal never reaches a group that reuses the pid; stopping the agent kills every plugin process |
 | `mariadb.exec` | MariaDB statements from a fixed set: `database.create`, `database.drop`, `database.list`, `user.create`, `user.restore`, `user.password`, `user.drop`, `user.lock`, `user.unlock`, `user.list`, `user.secrets`, `grant`, `revoke`, `privileges.set`, `dump` and `import` | the statement rendered by the agent, never taken from a request; names under the product's `user_prefix`, or by the rules of "MariaDB names and the journal" under `names: bare`, at most 64 bytes of `[a-z0-9_-]`, quoted as identifiers and as `'name'@'host'`; underscores escaped in grants, where `_` and `%` are patterns; passwords escaped as literals after the script sets the session `sql_mode` to `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`, whatever the server's global mode, sent on stdin and redacted from a failure, which also drops the statement the client echoes: a password of 4 characters or more is masked in the client's text, and for a shorter one the client's text is withheld whole; the client always runs with `--sandbox`, `--binary-mode`, `--skip-force` and `--default-character-set=utf8mb4`, the dump with `--skip-comments`; a dump is sealed with its digest, and `import` loads only a dump of the root `dumps` the agent itself wrote and sealed, as an account of that database (see "Loading a MariaDB dump"); the agent keeps the journal `keel_agent.owned` of what it made in both modes and, under `names: bare`, acts only on what the journal names |
 | `host.postgres.dump`, `host.postgres.import` | `{ database, dest }` and `{ database, source, size, access }`: one database of the PostgreSQL cluster of the accounts, `17/clients`, into a sealed dump of the root `dumps`, and back out of one; the dump answers `{ bytes, size }`, the bytes of the file and of the database, and the import takes that `size` to ask for room; `access` lists `{ login, write }`, the logins that get their rights back | only where the policy allows the program `postgresql` of the software catalogue; a name of at most 57 bytes, a lowercase letter and then `[a-z0-9_-]`, not `pg_…` and not a reserved one, whose database belongs to `<name>_owner`, a role that neither logs in nor holds a privilege; no statement, role or file of the cluster comes from the request (see "PostgreSQL dumps") |
@@ -493,6 +493,7 @@ place among the calls that may run at once, and the lock of the host.
 | a read: `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `host.node.facts`, `host.software.progress`, `host.postgres.cluster`, `AgentOp::read`, `AgentOp::stream`, and `host.panel.seen`, which changes nothing but the record of the agent itself | none | one of 8 of that operation, whichever product sends it | not taken |
 | `AgentOp::on_object` | its key under its policy class | one of the 64 all changes of objects share | not taken |
 | `AgentOp::in_home`, such as `hosting.backup.pack` and `unpack` | every directory it names | one of the 64 | not taken |
+| `host.home.way` | the account | one of 8 of the operation | not taken |
 | `host.software.install` and `remove` | one they share | one of the 64 | not taken |
 | `host.postgres.dump` and `import` | the PostgreSQL database | one of the 64 | not taken |
 | `dump` and `import` of `mariadb.exec` | the MariaDB database | one of the 64 | for the check of the name alone, not for the copy |
@@ -540,7 +541,10 @@ restore.
 `host.home.list` works as a process of the account, and `host.user.delete` first ends every process
 of the account and then runs `userdel`, which refuses while one is left. So the two exclude each
 other by a lock of the accounts, which both take last: a deletion waits for the lists that run, and a
-list that comes later waits for the deletion.
+list that comes later waits for the deletion. `host.home.way` works as a process of the account too, but
+does not take that lock: it keeps what it holds until its process is gone, which has no limit, and such
+a wait must not hold up the deletion of any account. A deletion ends a look as every other process of
+the account.
 
 Every call is answered within its limit, which covers the wait and the work:
 
@@ -2177,16 +2181,33 @@ from the first start with this template on, though it was served before; the lin
 hosting user opens the site. A `chown` by root is not the way: the directories above the link belong to
 the customer, so its path may lead elsewhere by the time the command runs.
 
-At every start, once the block of a site is written, `hosting-web` compares the owners on every level
-from the home to the document root as nginx does, from the process of the panel, and reports the first
-link nginx does not follow. The problem is `hosting.site.link`, with the hosting user to make the link
-again as, when the target belongs to the owner of the home, and `hosting.site.link_foreign` when it does
-not: such a site needs a directory of its own user. When a link does not belong to the owner of the home
-and the panel may not see its target, as below `/home` and `/root`, which `keel.service` hides,
-`hosting.site.link_unseen` asks to open the site and check it. All three are critical and for the admins
-alone. A suspended site is looked at as well and reported once it is resumed. A site that forwards, a
-directory that is not there and a link to nowhere are not reported. A home the panel may not search, as
-the agent makes it with mode 0710 for `names: bare`, is only named in the log.
+At every start, once the block of a site is written, `hosting-web` compares the owners on every
+level from the home to the document root as nginx does, from the process of the panel, and reports
+the first link nginx does not follow. The problem is `hosting.site.link`, with the hosting user to
+make the link again as, when the target belongs to the owner of the home, and
+`hosting.site.link_foreign` when it does not: such a site needs a directory of its own user. When a
+link does not belong to the owner of the home and the panel may not see its target, as below `/home`
+and `/root`, which `keel.service` hides, `hosting.site.link_unseen` asks to open the site and check
+it. It does the same for any link whose target the account itself may not see when the agent looks
+for the panel, as described below. All three are critical and for the admins alone. A suspended site
+is looked at as well and reported once it is resumed. A site that forwards, a directory that is not
+there and a link to nowhere are not reported.
+
+A home the agent makes for `names: bare` has mode 0710, and the panel may not search it. Where its own
+look is refused, the panel asks the agent with `host.home.way { user, root }`, which needs no grant
+beyond the one for the homes. The same comparison then runs in `keel agent-home` as the account, so it
+learns nothing the account could not. The answer is `{ way }`, `open`, `hidden` or `refused`, and with
+`refused` the `path`, the part of the root that ends at the link, and the `target`, `own`, `foreign` or
+`unseen`. The agent checks that `path` is such a part, since the account may tamper with a process of
+its own, and passes on neither the target of a link nor an error of the look.
+
+A look is killed after 2 seconds and the call is answered within 5. The place of a look is given
+back only when its process is gone, so looks that cannot be killed do not pile up, and a second look
+for the same account waits for the first, whatever its root, so one account holds one place at most.
+The panel asks once at a time for a site and waits 2 seconds. An agent that is out of reach, late or
+busy, or whose look failed, leaves an open problem as it is and is asked again later. When the agent
+refuses, does not know the operation or answers `hidden`, the site is only named in the log, and it
+is not looked at again before the next pass over the blocks, as at a start of the panel.
 
 Every poll looks at the reported sites again, so the problem closes once the owner is right, the site
 has another root, or it is suspended or deleted. The next poll also looks at a site whose older block an
