@@ -116,6 +116,7 @@
         "zone_of_account": "{name} lies in the zone {zone} of the account {account}. Choose a hosting user of that account or move the zone in KeelDNS"
       },
       "hint": {
+        "php": "Without a version of PHP the site is static: its .php files do not open.",
         "root": "Inside the user's home directory"
       },
       "letsEncrypt": "Request a Let's Encrypt certificate for the domain and its aliases",
@@ -125,7 +126,7 @@
       "menu": {
         "web": "Sites"
       },
-      "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, nginx does not check the document root itself, and a link in its place can open files of another account",
+      "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, the older block stays in force, without the guards of this version",
       "page": {
         "dns": "DNS",
         "main": "Site",

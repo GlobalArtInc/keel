@@ -1013,7 +1013,9 @@ Bring them back in this order:
    same names for the same hosting users. Release a database or a user the panel took over instead of
    deleting it.
 6. Open one mailbox and save it: that writes all the mailboxes. Save **every** FTP login.
-7. In "Backups" restore the newest backup of each site.
+7. In "Backups" restore the newest backup of each site. A backup of a site holds all databases of its user, so
+   with several sites of one user begin with the oldest of these backups and end with the newest: the
+   databases stay as the last one has them.
 8. The settings of a restored site hold the name and the password of its database user. Delete each
    MariaDB user in the panel, create it again with that name and password and give it its rights. The new
    server does not know the former user, so deleting it may show an error although it is gone from the

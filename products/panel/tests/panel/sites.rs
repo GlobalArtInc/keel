@@ -12,6 +12,8 @@ use crate::support::{
     state_becomes,
 };
 
+const NO_SOURCES: &str =
+    "    location ~* \\.(php[0-9]*|phtml|pht|phps|phar)$ {\n        return 404;\n    }\n";
 const CREATE: &str = "hosting.site.create";
 const EDIT: &str = "hosting.site.edit";
 const POLL_JOB: &str = "notify.problems.poll";
@@ -144,6 +146,11 @@ async fn a_site_renders_its_server_block_and_pool_after_commit_and_reloads() {
         "{vhost}"
     );
     assert!(!vhost.contains("return 403;"), "{vhost}");
+    let handled = vhost
+        .find("    location ~ \\.php$ {\n")
+        .expect("the handler");
+    let refused = vhost.find(NO_SOURCES).expect("the refusal");
+    assert!(handled < refused, "{vhost}");
     let pool = read(&site.pool("example.com"));
     assert!(pool.starts_with("[keel-panel-example.com]\n"), "{pool}");
     assert!(pool.contains("user = hp_alice\n"), "{pool}");
@@ -199,6 +206,7 @@ async fn a_failing_nginx_check_leaves_the_previous_config_and_marks_the_site() {
     served(&harness, &id, "active").await;
     let before = read(&site.vhost("example.org"));
     assert!(before.contains("try_files $uri $uri/ =404;"), "{before}");
+    assert!(before.contains(NO_SOURCES), "{before}");
     assert!(!site.pool("example.org").exists());
 
     site.break_check("nginx", true);
@@ -505,6 +513,16 @@ async fn switching_php_off_removes_the_pool_after_the_server_block() {
     )
     .await;
     served(&harness, &id, "active").await;
+
+    let named = harness
+        .call(
+            Who::A1,
+            EDIT,
+            json!({ "id": id, "aliases": ["www.example.info"] }),
+        )
+        .await;
+    assert_eq!(data(&named)["php"], json!(PHP));
+    served(&harness, &id, "active").await;
     let rendered = effects(&site).len();
 
     let edited = harness
@@ -515,6 +533,7 @@ async fn switching_php_off_removes_the_pool_after_the_server_block() {
         )
         .await;
     assert_eq!(data(&edited)["php"], Value::Null);
+    assert_eq!(data(&edited)["aliases"], json!(["www.example.info"]));
     eventually("the pool is removed", async || {
         !site.pool("example.info").exists() && effects(&site).len() == rendered + 4
     })
@@ -531,6 +550,12 @@ async fn switching_php_off_removes_the_pool_after_the_server_block() {
             format!("systemctl reload php{PHP}-fpm"),
         ]
     );
+
+    let cleared = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "aliases": [] }))
+        .await;
+    assert_eq!(data(&cleared)["aliases"], json!([]));
+    assert_eq!(data(&cleared)["php"], Value::Null);
     harness.finish().await;
 }
 
@@ -1049,7 +1074,13 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
     let harness = panel(&site).await;
     let alice = user(&harness, Who::A1, "alice").await;
     let home = format!("from={};", site.home("alice").display());
-    let domains = ["a.example", "b.example", "c.example", "d.example"];
+    let domains = [
+        "a.example",
+        "b.example",
+        "c.example",
+        "d.example",
+        "e.example",
+    ];
     let mut ids = Vec::new();
     for domain in domains {
         let id = site_of(
@@ -1060,10 +1091,10 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
         .await;
         served(&harness, &id, "active").await;
         let text = read(&site.vhost(domain));
-        let older = if domain == "d.example" {
-            format!("{text}# older\n")
-        } else {
-            text.replace(&home, "from=$document_root;")
+        let older = match domain {
+            "d.example" => format!("{text}# older\n"),
+            "e.example" => text.replace(NO_SOURCES, ""),
+            _ => text.replace(&home, "from=$document_root;"),
         };
         assert_ne!(older, text);
         fs::write(site.vhost(domain), older).expect("the block of an older version");
@@ -1087,9 +1118,10 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
     let problem = |domain: &str| {
         format!("{domain} critical - nginx: [emerg] the configuration of the test is broken")
     };
-    eventually("a problem for each block without the check", async || {
+    eventually("a problem for each block without a guard", async || {
         run_job(&harness, POLL_JOB).await;
-        rows(&harness, open).await == ["a.example", "b.example", "c.example"].map(problem)
+        rows(&harness, open).await
+            == ["a.example", "b.example", "c.example", "e.example"].map(problem)
     })
     .await;
 
@@ -1104,16 +1136,20 @@ async fn a_block_a_start_could_not_renew_is_a_problem_until_it_is_renewed_or_its
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
     run_job(&harness, POLL_JOB).await;
-    assert_eq!(rows(&harness, open).await, [problem("c.example")]);
+    assert_eq!(
+        rows(&harness, open).await,
+        ["c.example", "e.example"].map(problem)
+    );
     let database = harness.stop().await;
 
     let harness = composed(&site).database(database).boot().await;
-    eventually("the renewed block closes the last problem", async || {
+    eventually("the renewed blocks close the last problems", async || {
         run_job(&harness, POLL_JOB).await;
         rows(&harness, open).await.is_empty()
     })
     .await;
     assert!(read(&site.vhost("c.example")).contains(&home));
+    assert!(read(&site.vhost("e.example")).contains(NO_SOURCES));
     harness.finish().await;
 }
 

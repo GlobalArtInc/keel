@@ -1781,6 +1781,14 @@ nginx would read as a terminator and no `..`; a pool override takes process-mana
 `php_value`, `php_flag`, `php_admin_value` and `php_admin_flag` without extension loading.
 Refused lines answer `hosting.site.config.error.directive`, `.setting` or `.block` with the line.
 
+An edit changes what it names. In `hosting.site.edit`, `hosting.site.config.set`,
+`hosting.mail.mailbox.edit` and `hosting.ftp.edit` a field that is left out keeps its value, and only
+the aliases a call names are checked against those of others. An empty value is a value: `[]` clears
+the aliases of a site and the aliases and forwards of a mailbox, an empty text clears an override, an
+empty `directory` of an FTP login is the document root of its site, and `php` sent as `null` turns PHP
+off. `hosting.site.config.set` answers the fields the call named and no other; what is saved is read
+with `hosting.site.config.get`.
+
 ### PostgreSQL for clients
 
 The databases of clients never live in the server that holds the database of the panel. Installing
@@ -1998,6 +2006,14 @@ that is a link of another owner than its target, as `ln -s` run by root makes it
 from the first start with this template on, though it was served before; `chown -h <user> <link>`,
 with the owner of the target, brings the site back.
 
+The server block of a site that serves files answers 404 for a name that ends in `.php`, also with
+digits after it, `.phtml`, `.pht`, `.phps` or `.phar`, in letters of any case. A file with another
+ending, `.inc` and `.php.bak` among them, is served as it is. In a site with a PHP version the handler
+of `.php` stands before this rule. nginx takes the first regular expression that matches, and the
+overrides of the site stand before both, so a `location ~ \.phar$` of an administrator wins; a
+`location` by prefix needs `^~` for that. A site that forwards has no such rule: its application gets
+these requests.
+
 At every start `hosting-web` renders the files of the sites that are there once more in the
 background, so a site made by an older version gets the template of the new one without an edit. A
 file that is already current costs neither a check nor a reload, except that nginx is reloaded once
@@ -2008,14 +2024,14 @@ site in `error` gets its files, its root only when the root was the error, and b
 they are accepted. A suspended site is rendered as suspended and keeps answering 403.
 
 A block that was refused stays as it was and is tried again after 30 seconds and then at growing
-intervals, up to an hour. Where the block in force does not check the document root, the log says so at
-the level of an error with the domain, and the problem `hosting.site.outdated`, critical and for the
-admins alone, names the site and the reason. It closes with the next poll after a block of the site was
-accepted, by a retry or by an edit, or after the site was deleted. A
-site whose block is not on the host has no such problem, even when its user is missing too. While the agent does not answer at
-all, nothing is known of the blocks: the log says that, and the open problems stand. A
-`panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text and
-has to be brought up to date by hand.
+intervals, up to an hour. Where the block in force does not check the document root, or serves files
+without the 404 for the sources of PHP, the log says so at the level of an error with the domain, and
+the problem `hosting.site.outdated`, critical and for the admins alone, names the site and the
+reason. It closes with the next poll after a block of the site was accepted, by a retry or by an
+edit, or after the site was deleted. A site whose block is not on the host has no such problem, even
+when its user is missing too. While the agent does not answer at all, nothing is known of the blocks:
+the log says that, and the open problems stand. A `panel/nginx-site.conf.j2` an operator placed under
+`/etc/keel/templates` wins over the new text and has to be brought up to date by hand.
 
 A site that forwards to an application ([05-modules.md](05-modules.md)) gets a `location /` with
 `proxy_pass` to `http://<address>:<port>`. The address is an IP address and never a name:

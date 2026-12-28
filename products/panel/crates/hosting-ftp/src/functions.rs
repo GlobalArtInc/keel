@@ -61,8 +61,8 @@ struct FtpEdit {
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     password: Option<Secret>,
     #[serde(default)]
-    #[schemars(length(max = DIRECTORY_MAX), pattern(DIRECTORY), extend("x-ui" = json!({ "help": "hosting.ftp.hint.directory" })))]
-    directory: String,
+    #[schemars(with = "String", length(max = DIRECTORY_MAX), pattern(DIRECTORY), extend("x-ui" = json!({ "help": "hosting.ftp.hint.directory" })))]
+    directory: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -232,7 +232,11 @@ pub(crate) fn edit(ftp: Arc<Ftp>) -> FunctionDef {
             let ftp = Arc::clone(&ftp);
             async move {
                 let params = call.params();
-                let directory = names::directory(&params.directory)?.to_owned();
+                let directory = params
+                    .directory
+                    .as_deref()
+                    .map(names::directory)
+                    .transpose()?;
                 let tx = call.tx()?;
                 let current = load(tx, &params.id).await?;
                 let now = call.require::<dyn Clock>()?.now();
@@ -241,7 +245,9 @@ pub(crate) fn edit(ftp: Arc<Ftp>) -> FunctionDef {
                     names::check_password(password)?;
                     row.password_hash = Set(names::hash(password).await?);
                 }
-                row.directory = Set(directory);
+                if let Some(directory) = directory {
+                    row.directory = Set(directory.to_owned());
+                }
                 row.state = Set(STATE_PENDING.to_owned());
                 row.updated_at = Set(now);
                 let row = row.update(tx).await?;
