@@ -295,6 +295,11 @@ function rows(element: HTMLElement): HTMLElement[] {
   return [...element.querySelectorAll<HTMLElement>('.body .row')];
 }
 
+function openRow(row: HTMLElement): void {
+  row.click();
+  row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+}
+
 function texts(nodes: Iterable<Element>): string[] {
   return [...nodes].map((node) => node.textContent?.trim() ?? '');
 }
@@ -458,6 +463,43 @@ describe('the list renderer', () => {
       page: 2,
       search: 'b.org',
     });
+  });
+
+  it('a saved sort or filter by a column that is gone stays out of the request', async () => {
+    const mock = longList();
+    const stale: WorkspaceListState = {
+      search: '',
+      sort: { key: 'updatedAt', dir: 'desc' },
+      filters: [{ key: 'updatedAt', value: 'today' }],
+      page: 1,
+    };
+    const fixture = await render(
+      mock,
+      LIST,
+      undefined,
+      rootOf(fakeWorkspace('tab-1', { 'tab-1|dns.zone.list': stale })),
+    );
+    await settle(fixture);
+    expect(fixture.componentInstance.tableSort()).toBeNull();
+    expect(fixture.componentInstance.tableFilters()).toEqual([]);
+    expect(mock.callsOf('dns.zone.list').map((call) => call.params)).toEqual([
+      { page: 1, pageSize: 25 },
+    ]);
+  });
+
+  it('a click on a row selects it and a double click opens it', async () => {
+    const fixture = await render(client());
+    const element: HTMLElement = fixture.nativeElement;
+
+    rows(element)[1].click();
+    await settle(fixture);
+    expect(fixture.componentInstance.selection()).toEqual(new Set(['z2']));
+    expect(TestBed.inject(Router).url).toBe('/');
+
+    openRow(rows(element)[0]);
+    await settle(fixture);
+    expect(fixture.componentInstance.selection()).toEqual(new Set(['z1']));
+    expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=z1');
   });
 
   it('a search screen parameter wins and the saved sort, filters and page stay out', async () => {
@@ -810,7 +852,7 @@ describe('the list renderer', () => {
     await settle(fixture);
     expect(mock.callsOf('dns.zone.suspend')).toHaveLength(0);
 
-    rows(element)[0].click();
+    openRow(rows(element)[0]);
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=z1');
   });

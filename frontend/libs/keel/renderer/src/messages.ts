@@ -5,6 +5,7 @@ export const RETRY_KEY = 'keel.action.retry';
 export const APPLY_KEY = 'keel.action.apply';
 export const EXPORT_KEY = 'keel.action.export';
 export const REPORT_EMPTY_KEY = 'keel.report.empty';
+export const ROW_HEIGHT_KEY = 'keel.list.rowHeight';
 export const DETAIL_EMPTY_KEY = 'keel.detail.empty';
 export const STREAM_LIVE_KEY = 'keel.stream.live';
 export const STREAM_ENDED_KEY = 'keel.stream.ended';

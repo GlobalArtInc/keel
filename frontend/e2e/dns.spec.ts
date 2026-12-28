@@ -64,7 +64,7 @@ async function openRecords(page: Page, zone: string): Promise<string> {
   await page.goto(ZONE_LIST);
   const row = rows(page).filter({ has: page.locator('[data-column="name"]', { hasText: zone }) });
   await expect(row).toHaveCount(1);
-  await row.locator('[data-column="state"]').click();
+  await row.locator('[data-column="state"]').dblclick();
   await expect(page).toHaveURL(new RegExp(`${RECORD_LIST.replace(/\./g, '\\.')}\\?${PARENT}=`));
   const id = new URL(page.url()).searchParams.get(PARENT);
   if (id === null) {
@@ -102,7 +102,7 @@ keelTest.describe('dns', () => {
       ).toBeVisible();
       const fixed = records.locator('.body [role="row"]');
       await expect(fixed.locator('[data-column="type"]')).toHaveText(['NS']);
-      await expect(fixed.locator('[data-column="origin"]')).toHaveText(['from Settings']);
+      await expect(fixed.locator('[data-column="details"]')).toHaveText(['from Settings']);
       await expect(fixed).toHaveAttribute('data-fixed', '');
       await expect(fixed.locator('.cell_check > *')).toHaveAttribute('inert', '');
       await records.locator('[data-action="create"]').click();

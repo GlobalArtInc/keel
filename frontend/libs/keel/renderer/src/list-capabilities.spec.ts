@@ -207,6 +207,11 @@ function rowsOf(element: HTMLElement): HTMLElement[] {
   return [...element.querySelectorAll<HTMLElement>('.body .row')];
 }
 
+function openRow(row: HTMLElement): void {
+  row.click();
+  row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+}
+
 function must<T extends Element>(node: T | null | undefined, what: string): T {
   if (node === null || node === undefined) {
     throw new Error(`no ${what}`);
@@ -367,7 +372,7 @@ describe('a list with tags, link alternatives and fixed rows', () => {
       false,
     ]);
 
-    rows[0].click();
+    openRow(rows[0]);
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=z1');
   });
@@ -398,7 +403,7 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     const fixture = await render(page(), withoutDefault());
     const rows = rowsOf(fixture.nativeElement);
     expect(fixture.componentInstance.clickable()).toBe(true);
-    rows[0].querySelector<HTMLElement>('[data-column="kind"]')?.click();
+    openRow(must(rows[0].querySelector<HTMLElement>('[data-column="kind"]'), 'kind'));
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/f/dns.zone.edit?id=z1');
   });
@@ -417,7 +422,7 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     });
     const [row] = rowsOf(fixture.nativeElement);
     expect(row.querySelector('a.link')?.textContent).toBe('Restart nginx');
-    row.querySelector<HTMLElement>('[data-column="kind"]')?.click();
+    openRow(must(row.querySelector<HTMLElement>('[data-column="kind"]'), 'kind'));
     await settle(fixture);
     expect(
       TestBed.inject(PhxTabsService)
@@ -430,7 +435,7 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     const linked = await render(page());
     const linkedRows = rowsOf(linked.nativeElement);
     expect(linkedRows[1].hasAttribute('data-idle')).toBe(false);
-    linkedRows[1].click();
+    openRow(linkedRows[1]);
     await settle(linked);
     expect(TestBed.inject(Router).url).toBe('/f/dns.replica.records?id=z2');
     TestBed.inject(KeelEvents).close();
@@ -439,7 +444,7 @@ describe('a list with tags, link alternatives and fixed rows', () => {
     const bare = await render(page(), fixedOnHeld());
     const bareRows = rowsOf(bare.nativeElement);
     expect(bareRows.map((row) => row.hasAttribute('data-idle'))).toEqual([false, false, true]);
-    bareRows[2].click();
+    openRow(bareRows[2]);
     await settle(bare);
     expect(TestBed.inject(Router).url).toBe('/');
   });

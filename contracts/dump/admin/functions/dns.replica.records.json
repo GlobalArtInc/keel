@@ -236,6 +236,10 @@
         "primary": true
       },
       {
+        "key": "ttl",
+        "type": "number"
+      },
+      {
         "key": "type",
         "type": "tag",
         "hues": {
@@ -253,10 +257,6 @@
       {
         "key": "value",
         "type": "text"
-      },
-      {
-        "key": "ttl",
-        "type": "number"
       }
     ]
   }

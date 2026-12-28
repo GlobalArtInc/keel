@@ -1708,9 +1708,13 @@ no row actions. `dns.zone.list` carries the same layout, so a deep link looks li
 with `suspended` and `error` columns left in. The records page answers a `heading` ("DNS records:
 {zone}") whenever its scope names a zone the caller may see, and its `type` column is a tag with one
 hue per type (A 1, CNAME 2, NS 3, MX 4, SOA 5, TXT 6, SRV 7, CAA 8, AAAA 9, one constant of the
-`dns` crate). With `nameservers = "1"`, on the first page and without a search or a filter, it
+`dns` crate). Its columns are name, TTL, type, value and additional information; the last one shows
+`details`, a text the server writes in the caller's language: the priority of an `MX`, the priority,
+weight and port of an `SRV`, and no field for any other stored record. The numbers stay fields of
+the row in the API. The records of a received zone keep the same order: host, TTL, type and value.
+With `nameservers = "1"`, on the first page and without a search or a filter, it
 puts one fixed row first for every name of `Zones::nameservers()`: `type` `NS`, the name of the zone,
-the `minimum` of the zone as TTL, id `ns:<i>`, `fixed` true and the origin "from Settings". The
+the `minimum` of the zone as TTL, id `ns:<i>`, `fixed` true and `details` "from Settings". The
 fixed rows and the stored records are one list: the total is their sum, a page holds at most
 `pageSize` rows of it whatever the page, and no record is lost or shown twice. Under that scope the
 name `@` of a record shows as the name of the zone; the record keeps `@` in the API and in its form.

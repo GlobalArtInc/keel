@@ -135,7 +135,7 @@
           "fixed": {
             "type": "boolean"
           },
-          "origin": {
+          "details": {
             "type": [
               "string",
               "null"
@@ -309,6 +309,11 @@
         ]
       },
       {
+        "key": "ttl",
+        "type": "number",
+        "sortable": true
+      },
+      {
         "key": "type",
         "type": "tag",
         "sortable": true,
@@ -341,22 +346,8 @@
         "type": "text"
       },
       {
-        "key": "ttl",
-        "type": "number",
-        "sortable": true
-      },
-      {
-        "key": "origin",
+        "key": "details",
         "type": "text"
-      },
-      {
-        "key": "priority",
-        "type": "number"
-      },
-      {
-        "key": "updatedAt",
-        "type": "datetime",
-        "sortable": true
       }
     ],
     "actions": [
