@@ -944,7 +944,7 @@ else
 fi
 rm -rf "$dns_prepared" "$dns_bare" "$dns_refused" "$dns_absent" "$dns_created" "$dns_dirs" "$dns_port"
 main_line() {
-  grep -nE "^  $1\$" deploy/install.sh | cut -d: -f1
+  sed -n '/^main() {$/,/^}$/p' deploy/install.sh | grep -nE "^  $1\$" | cut -d: -f1
 }
 check "install.sh checks the host before the confirmation" test "$(main_line check_host)" -lt "$(main_line confirm)"
 check "install.sh asks for dovecot 2.4 after the confirmation" test "$(main_line confirm)" -lt "$(main_line check_panel_packages)"
