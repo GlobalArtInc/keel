@@ -1195,7 +1195,13 @@ async fn a_server_enrols_through_the_port_becomes_a_node_and_hears_the_panel_sto
         other => panic!("{other:?}"),
     };
     let address = Address::new(address.to_string());
-    let node = Machine::start(&disk, "run 1", address, &Net::default(), Writes::Always);
+    let node = Machine::start(
+        &disk.beating_once(),
+        "run 1",
+        address,
+        &Net::default(),
+        Writes::Always,
+    );
     node.hears("On").await;
     let link = "SELECT concat_ws(' ', run, agent, agent_up, addr, session_issued, session_proven, \
         connected_at IS NOT NULL, lost_at IS NOT NULL, reason, \
