@@ -27,6 +27,7 @@ use crate::privileged::{
 };
 use crate::products::{Switched, Wanted};
 use crate::runtime::{Runtime, Stopped};
+use crate::step_down;
 
 const UPDATE_CHECK: &str = "update.check";
 const UPDATE_APPLY: &str = "update.apply";
@@ -576,6 +577,8 @@ impl Runtime {
             Command::AgentTool(args) => return self.agent_tool(&args),
             command => command,
         };
+        let loaded = stepped_down(&command, cli.config.as_deref())?;
+        let settled = || loaded.map_or_else(|| load(cli.config.as_deref()), Ok);
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -603,7 +606,7 @@ impl Runtime {
                     Ok(ExitCode::SUCCESS)
                 }
                 Command::Product { action } => {
-                    let config = load(cli.config.as_deref())?;
+                    let config = settled()?;
                     let (id, wanted, switch_remote) = match action {
                         ProductAction::List => {
                             for state in self.list_products(&config).await? {
@@ -660,7 +663,7 @@ impl Runtime {
                 Command::Ctl(args) => {
                     let socket = match args.socket {
                         Some(socket) => socket,
-                        None => load(cli.config.as_deref())?.socket,
+                        None => settled()?.socket,
                     };
                     let request = ctl::Request {
                         func: args.func,
@@ -675,7 +678,7 @@ impl Runtime {
                 Command::Update(args) => {
                     let socket = match &args.socket {
                         Some(socket) => socket.clone(),
-                        None => load(cli.config.as_deref())?.socket,
+                        None => settled()?.socket,
                     };
                     Ok(update(&socket, &args).await)
                 }
@@ -691,7 +694,7 @@ impl Runtime {
                     Ok(report(self.restore_command(&config, args).await))
                 }
                 Command::Doctor(args) => {
-                    let config = load(cli.config.as_deref())?;
+                    let config = settled()?;
                     let report = self.doctor(&config, args.layout.of_site(&config)).await?;
                     match args.out {
                         ReportOut::Text => print!("{}", report.render()),
@@ -708,7 +711,7 @@ impl Runtime {
                     })
                 }
                 Command::SupportBundle(args) => {
-                    let config = load(cli.config.as_deref())?;
+                    let config = settled()?;
                     Ok(support(
                         self.support_bundle(
                             &config,
@@ -1080,6 +1083,36 @@ fn units_line(units: &[String]) -> String {
     }
 }
 
+fn leaves_root(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Ctl(_)
+            | Command::Update(_)
+            | Command::Product { .. }
+            | Command::Doctor(_)
+            | Command::SupportBundle(_)
+    )
+}
+
+fn stepped_down(command: &Command, path: Option<&Path>) -> Result<Option<Config>, Error> {
+    if !leaves_root(command) {
+        return Ok(None);
+    }
+    let named = match command {
+        Command::Ctl(args) => args.socket.as_deref(),
+        Command::Update(args) => args.socket.as_deref(),
+        _ => None,
+    };
+    if let Some(socket) = named {
+        step_down::to_service_user(socket, None)?;
+        return Ok(None);
+    }
+    let config = load(path)?;
+    step_down::to_service_user(&config.socket, Some(&config.data_dir))?;
+    let read_again = matches!(command, Command::Doctor(_) | Command::SupportBundle(_));
+    Ok((!read_again).then_some(config))
+}
+
 fn load(path: Option<&Path>) -> Result<Config, Error> {
     let path = path.map_or_else(Config::default_path, Into::into);
     Ok(Config::load(&path)?)
@@ -1172,6 +1205,33 @@ mod tests {
                 }
             }
         ));
+    }
+
+    #[test]
+    fn the_clients_of_the_socket_leave_root_and_the_commands_of_root_do_not() {
+        let leaves = |words: &[&str]| {
+            let words = std::iter::once("keel").chain(words.iter().copied());
+            leaves_root(&Cli::try_parse_from(words).unwrap().command)
+        };
+        for words in [
+            ["ctl", "keel.version"].as_slice(),
+            &["update", "check"],
+            &["product", "list"],
+            &["doctor"],
+            &["support-bundle"],
+        ] {
+            assert!(leaves(words), "{words:?}");
+        }
+        for words in [
+            ["serve"].as_slice(),
+            &["migrate"],
+            &["backup"],
+            &["restore", "a.tar.zst"],
+            &["privileged"],
+            &["agent", "status"],
+        ] {
+            assert!(!leaves(words), "{words:?}");
+        }
     }
 
     #[test]

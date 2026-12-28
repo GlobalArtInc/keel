@@ -62,7 +62,9 @@ called under its own principal. Plugins are described in [05-modules.md](05-modu
 Local clients — `keel ctl` and `install.sh` — connect to `core.sock`. Peer credentials
 on that socket yield a principal of level `owner`, whose call context records the transport as
 `via: Socket` ([03-access.md](03-access.md)). The ctl socket is part of the kernel's transports
-([02-functions.md](02-functions.md)).
+([02-functions.md](02-functions.md)). A client root starts gives up the rights of
+root before it connects ([09-operations.md](09-operations.md)); the rule above against a credential
+change inside the process is about `privileged`, which goes on as root.
 
 So the arrows are: plugin → `serve`; plugin (stderr) → `privileged`; `ctl` and `install.sh` → `serve`; `serve` → `privileged`.
 Beside them only root at the console of the host, with `keel agent`, connects to the privileged

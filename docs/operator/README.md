@@ -1145,16 +1145,16 @@ before it is fetched: update Keel on the new server first.
 
 | Task | How |
 |---|---|
-| See the health of the host | the screen Health, or `runuser -u keel -- keel doctor` |
+| See the health of the host | the screen Health, or `keel doctor` |
 | Take a backup | `runuser -u keel -- keel backup`; add `--with-secret-key` to include the data key, sealed under a passphrase from `KEEL_BACKUP_PASSPHRASE`; before a move to another server run `runuser -u keel -- keel ctl backup.schedule.run` with a storage in the schedule instead and restore that copy with `--with-secret-key`: only it carries both the current passwords of the MariaDB users and the key that opens them |
 | Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, with `--with-secret-key` when the archive has the key, whose passphrase comes from `--passphrase-file`, `KEEL_BACKUP_PASSPHRASE` or the terminal, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
 | Bring the panel back on another server | `runuser -u keel -- keel backup fetch`, see [When the server is gone](#when-the-server-is-gone) |
-| Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
-| See where updates come from | "Channel" on the screen Updates, or `runuser -u keel -- keel ctl settings.get key=update.channel --out table`; the installer sets it to the channel it installed from |
-| Change the update channel | Settings, General, Parameters, the row `update.channel`, "Change", or `runuser -u keel -- keel ctl settings.set key=update.channel value=beta`; the value is `stable` or `beta` |
-| Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
-| Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |
-| Reset a password | `read -rs NEW`, type it, then `runuser -u keel -- keel ctl auth.password.set principal=<id> password="$NEW"`; written straight into the command it stays in the shell history |
+| Update | the screen Updates, or `keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
+| See where updates come from | "Channel" on the screen Updates, or `keel ctl settings.get key=update.channel --out table`; the installer sets it to the channel it installed from |
+| Change the update channel | Settings, General, Parameters, the row `update.channel`, "Change", or `keel ctl settings.set key=update.channel value=beta`; the value is `stable` or `beta` |
+| Change what is enabled | `keel product list`, `keel product enable <id>`, `keel product disable <id>` |
+| Collect what support needs | `keel support-bundle`; secrets are redacted |
+| Reset a password | `read -rs NEW`, type it, then `keel ctl auth.password.set principal=<id> password="$NEW"`; written straight into the command it stays in the shell history |
 
 After a restore the panel compares its hosting users with the accounts of the server, and a user the
 server does not have gets the error "This user is not on this server": press "Retry" at each of them,
@@ -1166,8 +1166,13 @@ are deleted together with the sites. Then delete the sites and the databases of 
 the user, which touches nothing of that account, and create the user under another name. A deleted database
 is gone from the server with its data, so copy what you need first.
 
-The commands marked `keel` run as the unix user `keel`: the control socket admits that user and no
-other, root included. Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
+Run these commands as root. The control socket admits the unix user `keel` and no other, root included,
+so `keel ctl`, `keel update`, `keel product`, `keel doctor` and `keel support-bundle` change from root
+to that user themselves, also while the service is stopped; `keel backup` and `keel restore` need
+`runuser -u keel --` in front of them. The path of `keel support-bundle --out <path>` has to be in a
+directory `keel` may write to.
+
+Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
 Keel removes the archives of `keel backup` only when you delete them, and those of the schedule by its numbers. The copies of the database it takes itself before
 an update and before a restart it also removes itself, each kind on its own: the newest copy of the
 version just updated from or restarted stays, and the newest one of each of the two highest of the

@@ -10,6 +10,7 @@ mod privileged;
 mod products;
 mod runtime;
 pub mod setup;
+mod step_down;
 
 pub use std::process::ExitCode;
 

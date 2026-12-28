@@ -1,7 +1,10 @@
+use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use keel_types::{Boot, Descriptor, Envelope};
+use nix::unistd::{Uid, User, geteuid};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -13,6 +16,8 @@ use crate::dispatcher::CallOptions;
 use crate::http::Catalogue;
 
 pub struct Client {
+    path: PathBuf,
+    answered: bool,
     reader: BufReader<OwnedReadHalf>,
     writer: OwnedWriteHalf,
 }
@@ -25,10 +30,13 @@ pub enum ClientError {
         #[source]
         source: io::Error,
     },
-    #[error(
-        "the control socket closed the connection without an answer; it admits the unix user the service runs as"
-    )]
+    #[error("the service closed the connection without an answer; it may be restarting")]
     Closed,
+    #[error(
+        "the control socket closed the connection without an answer; it admits {}",
+        admitted(*.uid, .user.as_deref())
+    )]
+    NotAdmitted { uid: u32, user: Option<String> },
     #[error("the control socket connection failed: {0}")]
     Io(#[from] io::Error),
     #[error("the frame could not be encoded: {0}")]
@@ -47,6 +55,8 @@ impl Client {
             })?;
         let (read, writer) = stream.into_split();
         Ok(Self {
+            path: path.to_owned(),
+            answered: false,
             reader: BufReader::new(read),
             writer,
         })
@@ -95,28 +105,124 @@ impl Client {
         frame: &Frame,
     ) -> Result<Envelope<T>, ClientError> {
         let line = frame.to_line().map_err(ClientError::Encode)?;
-        self.writer.write_all(line.as_bytes()).await?;
-        self.writer.flush().await?;
-        self.receive().await
+        self.exchange(&line).await
     }
 
     pub async fn send_raw<T: DeserializeOwned>(
         &mut self,
         line: &str,
     ) -> Result<Envelope<T>, ClientError> {
-        self.writer.write_all(line.as_bytes()).await?;
-        if !line.ends_with('\n') {
-            self.writer.write_all(b"\n").await?;
+        if line.ends_with('\n') {
+            self.exchange(line).await
+        } else {
+            self.exchange(&format!("{line}\n")).await
         }
-        self.writer.flush().await?;
-        self.receive().await
     }
 
-    async fn receive<T: DeserializeOwned>(&mut self) -> Result<Envelope<T>, ClientError> {
+    async fn exchange<T: DeserializeOwned>(
+        &mut self,
+        line: &str,
+    ) -> Result<Envelope<T>, ClientError> {
+        let answer = self.answer(line).await;
+        let answer = answer.map_err(|error| self.failure(error))?;
+        self.answered = true;
+        serde_json::from_str(&answer).map_err(ClientError::Decode)
+    }
+
+    async fn answer(&mut self, line: &str) -> io::Result<String> {
+        self.writer.write_all(line.as_bytes()).await?;
+        self.writer.flush().await?;
         let mut answer = String::new();
         if self.reader.read_line(&mut answer).await? == 0 {
-            return Err(ClientError::Closed);
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the service closed it without an answer",
+            ));
         }
-        serde_json::from_str(&answer).map_err(ClientError::Decode)
+        Ok(answer)
+    }
+
+    fn failure(&self, error: io::Error) -> ClientError {
+        match error.kind() {
+            io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::UnexpectedEof
+                if !self.answered =>
+            {
+                match fs::symlink_metadata(&self.path) {
+                    Ok(meta) => cut_by(meta.uid(), geteuid().as_raw()),
+                    Err(_) => ClientError::Closed,
+                }
+            }
+            _ => ClientError::Io(error),
+        }
+    }
+}
+
+fn cut_by(owner: u32, me: u32) -> ClientError {
+    if owner == me {
+        return ClientError::Closed;
+    }
+    ClientError::NotAdmitted {
+        uid: owner,
+        user: User::from_uid(Uid::from_raw(owner))
+            .ok()
+            .flatten()
+            .map(|user| user.name),
+    }
+}
+
+fn admitted(uid: u32, user: Option<&str>) -> String {
+    match user {
+        Some(user) => {
+            format!("the user {user} alone; run it as that user: runuser -u {user} -- keel …")
+        }
+        None => format!("the uid {uid} alone"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::net::UnixListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_connection_cut_before_the_first_answer_is_told_from_a_later_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let mut client = Client::connect(&path).await.unwrap();
+        for kind in [
+            io::ErrorKind::BrokenPipe,
+            io::ErrorKind::ConnectionReset,
+            io::ErrorKind::UnexpectedEof,
+        ] {
+            let failure = client.failure(kind.into());
+            assert!(matches!(failure, ClientError::Closed), "{kind}: {failure}");
+        }
+        drop(listener.accept().await.unwrap());
+        let failure = client.boot().await.unwrap_err();
+        assert!(matches!(failure, ClientError::Closed), "{failure}");
+        client.answered = true;
+        let failure = client.boot().await.unwrap_err();
+        assert!(matches!(failure, ClientError::Io(_)), "{failure}");
+    }
+
+    #[test]
+    fn the_command_is_named_only_when_the_socket_belongs_to_another_user() {
+        assert!(matches!(cut_by(990, 990), ClientError::Closed));
+        assert!(matches!(
+            cut_by(990, 0),
+            ClientError::NotAdmitted { uid: 990, .. }
+        ));
+        let named = ClientError::NotAdmitted {
+            uid: 990,
+            user: Some("keel".to_owned()),
+        };
+        assert_eq!(
+            named.to_string(),
+            "the control socket closed the connection without an answer; it admits the user keel alone; run it as that user: runuser -u keel -- keel …"
+        );
     }
 }

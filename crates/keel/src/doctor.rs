@@ -1,4 +1,6 @@
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,6 +12,7 @@ use keel_kernel::socket::Client;
 use keel_kernel::support::{self, Bundle, Masks, SupportError, Written};
 use keel_kernel::{Config, Storage, logs, products, tls};
 use keel_types::Envelope;
+use nix::unistd::{Uid, User, geteuid};
 use serde_json::{Value, json};
 
 use crate::backup::throwaway_key;
@@ -42,6 +45,14 @@ pub(crate) enum SupportCliError {
     Support(#[from] SupportError),
     #[error(transparent)]
     Key(#[from] BackupError),
+    #[error(
+        "{dir} belongs to the uid {uid}, so the archive cannot be written there; run as root: chown -R {user} {dir}"
+    )]
+    ForeignDirectory {
+        dir: PathBuf,
+        uid: u32,
+        user: String,
+    },
 }
 
 impl From<Error> for SupportCliError {
@@ -254,16 +265,31 @@ impl Runtime {
             "the kernel exposes no metrics yet; the readiness answer stands in",
         );
         bundle.add_text(support::DOCTOR_FILE, &report.render());
-        let archive = out.map_or_else(
-            || {
-                config
-                    .data_dir
-                    .join(SUPPORT_DIR)
-                    .join(support::archive_name(crate::VERSION, report.at))
-            },
-            Path::to_path_buf,
-        );
-        Ok(bundle.write(&archive)?)
+        if let Some(out) = out {
+            return Ok(bundle.write(out)?);
+        }
+        let dir = config.data_dir.join(SUPPORT_DIR);
+        bundle
+            .write(&dir.join(support::archive_name(crate::VERSION, report.at)))
+            .map_err(|error| unwritten(error, dir, geteuid()))
+    }
+}
+
+fn unwritten(error: SupportError, dir: PathBuf, me: Uid) -> SupportCliError {
+    let denied = matches!(
+        &error,
+        SupportError::Write { source, .. } if source.kind() == io::ErrorKind::PermissionDenied
+    );
+    match std::fs::symlink_metadata(&dir) {
+        Ok(meta) if denied && meta.uid() != me.as_raw() => SupportCliError::ForeignDirectory {
+            dir,
+            uid: meta.uid(),
+            user: User::from_uid(me)
+                .ok()
+                .flatten()
+                .map_or_else(|| me.to_string(), |user| user.name),
+        },
+        _ => error.into(),
     }
 }
 
@@ -364,6 +390,26 @@ mod tests {
             readiness_address("10.0.0.5:1500".parse().unwrap()),
             "10.0.0.5:1500".parse().unwrap()
         );
+    }
+
+    #[test]
+    fn a_support_directory_of_another_user_is_named_with_the_command_that_gives_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = geteuid();
+        let denied = || SupportError::Write {
+            path: dir.path().join("a.partial"),
+            source: io::ErrorKind::PermissionDenied.into(),
+        };
+        let other = Uid::from_raw(u32::MAX - 7);
+        let told = unwritten(denied(), dir.path().to_owned(), other).to_string();
+        assert!(
+            told.ends_with(&format!("chown -R {other} {}", dir.path().display())),
+            "{told}"
+        );
+        assert!(matches!(
+            unwritten(denied(), dir.path().to_owned(), owner),
+            SupportCliError::Support(_)
+        ));
     }
 
     #[test]

@@ -90,16 +90,28 @@ The binary exposes the following subcommands:
 | Subcommand       | Runs as      | Purpose                                                              |
 |------------------|--------------|----------------------------------------------------------------------|
 | `serve`          | `keel`       | the kernel process: HTTP/TLS listener, control socket, modules       |
-| `ctl`            | local caller | calls functions over the control socket; the caller is identified by peer credentials |
+| `ctl`            | `keel`, or root, which becomes it | calls functions over the control socket; the caller is identified by peer credentials |
 | `privileged`     | root         | the single privileged code path: policies `update` and `host`        |
 | `agent`          | root         | the console of this host: `status` and the commands the products bring, over the agent socket, without the panel ([13-cluster.md](13-cluster.md), "Who calls the agent") |
 | `migrate`        | `keel`       | migration operations                                                 |
-| `product`        | `keel`       | lists, enables and disables product bundles                          |
-| `update`         | `keel`       | checks the channel, applies an update or rolls back, over the control socket |
+| `product`        | `keel`, or root, which becomes it | lists, enables and disables product bundles                          |
+| `update`         | `keel`, or root, which becomes it | checks the channel, applies an update or rolls back, over the control socket |
 | `backup`         | `keel`       | produces the backup archive                                          |
 | `restore`        | `keel`       | restores an archive with the service stopped                         |
-| `doctor`         | `keel`       | checks the installation                                              |
-| `support-bundle` | `keel`       | collects a redacted diagnostic archive                               |
+| `doctor`         | `keel`, or root, which becomes it | checks the installation                                              |
+| `support-bundle` | `keel`, or root, which becomes it | collects a redacted diagnostic archive                               |
+
+The control socket admits the uid of the service alone and refuses root. The clients of the socket,
+`ctl`, `update`, `product`, `doctor` and `support-bundle`, started by root, therefore become the owner
+of the socket before the first thread of the process starts: the configuration is read, the owner is
+taken from the socket itself (a socket, not a link, in a directory of the same owner), the
+supplementary groups, the gid and the uid of its account are set in this order, and the command goes
+on only when the three ids are those of the account and uid 0 cannot be taken back. A step that fails
+ends the command; none of them continues as root. Without a socket, which is a stopped service, the
+owner is that of `data_dir`, a directory and not a link; with `--socket` the configuration is not read
+and only that socket counts. Root as the owner, or neither path present, changes nothing. `doctor` and
+`support-bundle` read the configuration again afterwards, so a file the service cannot read is not
+reported as good. The rule of admission on the side of the service is the same for everybody.
 
 `product` is a client of `keel.product.*` over the control socket while the service runs (the
 call requests a restart), and a direct write of `keel_kv.products` under the

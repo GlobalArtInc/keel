@@ -413,10 +413,7 @@ async fn malformed_frames_are_answered_with_an_error_envelope_and_the_connection
     let closed = client
         .send_raw::<Value>(r#"{"func":"keel.account.list"}"#)
         .await;
-    assert!(
-        matches!(closed, Err(ClientError::Closed) | Err(ClientError::Io(_))),
-        "{closed:?}"
-    );
+    assert!(matches!(closed, Err(ClientError::Io(_))), "{closed:?}");
     serving.stop().await.expect("the socket stops");
     bench.finish().await;
 }
