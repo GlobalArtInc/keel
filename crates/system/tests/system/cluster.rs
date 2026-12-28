@@ -1810,7 +1810,7 @@ async fn a_node_leaves_the_list_once_no_product_holds_it_and_its_number_never_co
     );
     let named = json!({ "id": guest.id, "name": "alpha" });
     let (_, told) = heard(&harness, REMOVE, named.clone(), EVENT_REMOVED).await;
-    assert_eq!(told, [pick.clone()]);
+    assert_eq!(told, std::slice::from_ref(&pick));
     for late in [&guest, &again] {
         assert_eq!(
             reason(&late.applies(&harness).await),
