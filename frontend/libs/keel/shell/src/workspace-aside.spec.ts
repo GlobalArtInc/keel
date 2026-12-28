@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Component, DestroyRef, getDebugNode, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { RouteReuseStrategy, Router, provideRouter, type Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import {
@@ -574,7 +573,7 @@ describe('a panel beside a list', () => {
 
   it('puts everything around it in the layout out of reach and gives it back', async () => {
     configure({ id: '$id' }, TABBED, IN_LAYOUT, SUPPORT);
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideNoopAnimations()] });
+    TestBed.configureTestingModule({ providers: [provideHttpClient()] });
     await load();
     TestBed.inject(Router).setUpLocationChangeListener();
     await go(ZONES);
@@ -618,7 +617,7 @@ describe('a panel beside a list', () => {
 
   it('lets a closed panel move away while the list and the menu already work', async () => {
     configure({ id: '$id' }, TABBED, IN_LAYOUT);
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideNoopAnimations()] });
+    TestBed.configureTestingModule({ providers: [provideHttpClient()] });
     await load();
     TestBed.inject(Router).setUpLocationChangeListener();
     await go(ZONES);
@@ -661,7 +660,6 @@ describe('a panel beside a list', () => {
     TestBed.configureTestingModule({
       providers: [
         provideHttpClient(),
-        provideNoopAnimations(),
         {
           provide: BreakpointObserver,
           useValue: {

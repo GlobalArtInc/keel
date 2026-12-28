@@ -6,7 +6,6 @@ import {
   type Provider,
 } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
-import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { provideKeelClient } from '@globalart/keel/client';
 import { provideKeelWidgets, type KeelWidget } from '@globalart/keel/forms';
 import { KEEL_SESSION_SWITCH, KEEL_WORKSPACE } from '@globalart/keel/renderer';
@@ -29,7 +28,6 @@ export function keelProviders(options: KeelShellOptions = {}): (Provider | Envir
   return [
     provideKeelRouter(),
     provideHttpClient(withFetch()),
-    provideAnimationsAsync(),
     providePhoenixIcons(options.icons ?? {}),
     provideKeelClient(),
     provideKeelWidgets(options.widgets ?? []),
