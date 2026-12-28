@@ -1274,36 +1274,63 @@ it the agent looks at the free space of the disk the copy is on, and answers `ho
 when less than 1 GiB is left to ordinary users: the copy is gone, and nothing of the home, the dumps
 or the mail has changed.
 
-The regular files of another owner that stay out are counted: `pack` answers `leftOut`, the number of
-such files of the site and of its mail, and `leftOutFirst`, the path of the first of them from the root
-of the site or of the mailbox, cut to 256 bytes and with everything that cannot be printed replaced. A
-file that went away during the walk, a socket and a device are not counted, and an agent that does not
-count sends neither field. A site of which not one regular file went in while some stayed out is
-refused with `hosting.backup.error.strangers` and leaves no file, for the same reason as one without its
-document root; its mail has no say in that.
+The mail of an archive, everything under `mail/`, holds directories and regular files alone. All mailboxes
+of the server belong to one user of the system, so nothing in a mailbox may lead out of it. `pack` leaves
+out whatever else lies in a maildir, a link above all. `unpack` never writes such an entry, a hard link
+included: an archive of another server that has one is refused with `host.error.policy` at that entry, and
+one of this agent comes back without it, which the agent names in its journal.
+
+The regular files of another owner that stay out are counted, and so is what stays out of the mail for
+its kind: `pack` answers `leftOut`, the number of them in the site and in its mail, and `leftOutFirst`,
+the path of the first of them from the root of the site or of the mailbox, cut to 256 bytes and with
+everything that cannot be printed replaced. A file that went away during the walk and a socket or a
+device of the site are not counted, and an agent that does not count sends neither field. A site of which
+not one regular file went in while some stayed out is refused with `hosting.backup.error.strangers` and
+leaves no file, for the same reason as one without its document root; its mail has no say in that.
 
 An archive that left the server comes back without the digest beside it, and `keel` cannot say
-which archive is the agent's, so a `keel` that was taken over could bring one of its own instead of
-what the agent packed on this server. The agent therefore signs
-what it made. `hosting.backup.vouch { archive }` reads the recorded digest of an archive under
+which archive is the agent's. The agent therefore signs what it made.
+`hosting.backup.vouch { archive }` reads the recorded digest of an archive under
 `archives` and answers `{ digest, bytes, tag }`: the digest, the size of the file now and the tag of
 the digest for the purpose `keel archive v1`. It does not read the archive again; who sends it away
 hashes it on the way and compares. `bytes` is for reference and is not under the tag: the agent keeps
 no record of the size, and the file belongs to `keel`. Archives made before the agent had a key are
 signed as well, and one without a digest is refused as `unpack` refuses it.
 
-`unpack` takes the two back in the optional field `outside: { digest, tag }`. The archive then lies
+`unpack` takes the two back in the optional field `outside: { digest, tag? }`. The archive then lies
 in the root `transfer`, a directory of `keel`, under the same name. The agent checks the form of the
-fields and the tag before it opens anything, opens the archive without following a link or waiting
+fields before it opens anything, opens the archive without following a link or waiting
 for a pipe, refuses what is not a regular file and copies no more than the size it had then, within
 the limit. The copy is a file without a name in `archives`, where only `root` writes, and its digest
-decides before anything of the home, the dumps or the mail changes. An archive without the tag of
-this agent, one of another server among them, is refused with `host.error.policy`.
+decides before anything of the home, the dumps or the mail changes: other bytes are refused with
+`host.error.policy`, whatever the tag says.
+
+The tag says who made the archive, not what may be loaded from it. With a tag of this agent it is its
+own. Without a tag, with one of another agent or of an earlier key, and on a host whose agent has no key
+yet, it is an archive of another server, and the answer carries `foreign: true`. Only the agent decides
+that, and no field of the request can say otherwise. An archive of another server is unpacked as well,
+because that server may be gone, and nothing of an archive gets more rights for its tag: the files are
+written as the owner of the home, the mail as the owner of the maildirs, and every dump is loaded with
+rights to its own database alone, also one the agent made itself (see "Loading a MariaDB dump" and
+"PostgreSQL dumps").
+
+An archive is read with these limits. The agent packs a site of any size, so what it made itself has to
+come back, and the first two hold only for an archive of another server:
+
+| What | Limit |
+|---|---|
+| names, links and extended headers before one entry, together, in an archive of another server | 64 KiB, counted before they are read into memory |
+| entries in an archive of another server | 5 million |
+| a file with holes | refused, since no agent packs one |
+| a time the clock of the host cannot hold | the file keeps the time of the restore |
+| free space, while the archive is written into the home, the dumps and the mail | 1 GiB stays free, as for the copy before; the restore ends with `host.error.no_space` and what was written by then stays. |
 
 The tag names neither the archive nor the home it was made from. A `keel` that was taken over can
 therefore still bring back any old archive of this server that the agent vouched for, that of a
 deleted site among them, and unpack its files, dumps and mail into another site of the same server.
-It cannot change what is in the archive.
+It cannot change what is in the archive. An archive such a `keel` makes itself is one of another server: it
+puts files, mail and data into the sites and databases of this panel, which that `keel` can change
+anyway, and reaches nothing else of the server.
 
 **One rule and its exceptions.** `hosting_backup_rule` holds one row for all sites: whether it is on,
 when it runs, how many copies stay on the server (0 to 30), how many in the storage (0 to 365) and
@@ -1376,11 +1403,13 @@ with it. When there is no such copy either, or its storage was disconnected, `ho
 The preview says where the copy is taken from, and its size when that is the storage.
 
 The task of a restore does everything first that can fail without the archive: the site, its user and the
-parts that are turned off. The copy needs the digest and the tag in the row, since the agent takes an
-archive from outside only with them; a row without them is refused with `hosting.backup.error.untagged`
-before anything is fetched, and such a backup can still be downloaded. The panel cannot check the tag,
-only the agent can, and it does so once the archive is here. So a copy that was signed with an earlier
-key of the agent is fetched as a whole and then refused with `host.error.policy`. `Copies::fetch` writes
+parts that are turned off. The copy needs the digest in the row, since the agent takes an archive from
+outside only with it; a row without it is refused with `hosting.backup.error.untagged` before anything is
+fetched, and such a backup can still be downloaded. The tag goes along when the row has one. The panel
+cannot check it, only the agent can, and it does so once the archive is here. So a copy from before the
+panel was moved to this server, or signed with an earlier key of the agent, is restored too, and the
+journal of the task says that another server made it. It still goes only into the site of its row.
+`Copies::fetch` writes
 a file in the root `transfer` of the agent, at the path `HostingTransfer` of `hosting-users` gives out of
 `hosting.transfer_dir`. The file has the form of an archive, `keel-panel-<id>.tar.zst`, with a new id for
 every attempt, so an attempt never meets the file of the one before. The row of the backup, the site, its
@@ -1433,7 +1462,7 @@ number of queries does not depend on the number of sites. `state` is the first o
 | `waiting` | the plan names a storage, and the copy of the newest ready backup is queued after an error, or its storage does not work |
 | `running` | the last attempt is being made |
 | `sending` | the copy of the newest ready backup is being sent, or is queued without an error for a storage that works |
-| `incomplete` | files of another user of the system did not get into the newest ready backup |
+| `incomplete` | files of another user of the system or links among the letters did not get into the newest ready backup |
 | `off` | nothing backs the site up |
 | `first` | the rule or an exception backs the site up, and it has no ready backup yet |
 | `ok` | the rule or an exception backs the site up, and it has a ready backup |

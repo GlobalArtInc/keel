@@ -529,7 +529,8 @@ that the unpack wrote as root with its digest intact. An archive that leaves the
 goes with a tag from
 `hosting.backup.vouch`, made with the key of the agent in `/var/lib/keel-agent`, a directory of root
 with mode 0700 that also holds the records of its jobs and that the agent makes when it first needs
-it; when the archive comes back through the root `transfer`, the agent unpacks it only with that tag.
+it; an archive that comes back through the root `transfer` without that tag is unpacked as one of
+another server.
 The key is in no backup of the panel. The `mariadb` entry of `exec_allow` carries `--sandbox`, and
 the agent adds it when an entry lacks it, so the client refuses the shell and file commands of a
 dump. A schedule per site is five cron fields in UTC checked at the top of every hour by the job

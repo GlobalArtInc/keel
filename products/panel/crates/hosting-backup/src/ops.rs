@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::File;
@@ -9,11 +10,11 @@ use std::time::{Duration, Instant};
 use keel::prelude::*;
 use keel::sdk::serde_json;
 use nix::unistd::{Uid, User};
-use tar::{Archive, Builder};
+use tar::{Archive, Builder, Entry, EntryType};
 
 use crate::room::{self, ROOM, Room, Sparing};
 use crate::seal::{self, Hashing, Seal, Timed};
-use crate::tree::{self, Placement};
+use crate::tree::{self, Links, Placement};
 
 pub(crate) const PACK: &str = "hosting.backup.pack";
 pub(crate) const UNPACK: &str = "hosting.backup.unpack";
@@ -35,6 +36,7 @@ const POSTGRES_DIR: &str = "postgresql";
 const MAIL_DIR: &str = "mail";
 const MANIFEST: &str = "manifest.json";
 const MANIFEST_LIMIT: u64 = 16 * 1024 * 1024;
+const NAMES_LIMIT: u64 = 64 * 1024;
 const DUMP_SUFFIX: &str = ".sql";
 const POSTGRES_SUFFIX: &str = ".dump";
 const LEVEL: i32 = 3;
@@ -49,6 +51,11 @@ const ERROR_TIMEOUT: &str = "host.error.timeout";
 const ERROR_NO_SPACE: &str = "host.error.no_space";
 const LIMIT: &str = "mariadb-dump";
 const ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
+const LIMITS: Limits = Limits {
+    room: ROOM,
+    names: NAMES_LIMIT,
+    entries: 5_000_000,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
@@ -107,7 +114,8 @@ pub(crate) struct SiteArchive {
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct Outside {
     pub(crate) digest: String,
-    pub(crate) tag: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tag: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -140,6 +148,8 @@ pub(crate) struct Contents {
     pub(crate) left_out: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) left_out_first: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) foreign: bool,
 }
 
 #[derive(Serialize)]
@@ -180,7 +190,56 @@ impl Unfit {
 
 struct Claim {
     digest: [u8; 32],
-    tag: [u8; 32],
+    tag: Option<[u8; 32]>,
+}
+
+#[derive(Clone, Copy)]
+struct Limits {
+    room: Room,
+    names: u64,
+    entries: u64,
+}
+
+impl Limits {
+    fn of_own(self) -> Self {
+        Self {
+            names: u64::MAX,
+            entries: u64::MAX,
+            ..self
+        }
+    }
+}
+
+struct Rationed<'l, R> {
+    inner: R,
+    left: &'l Cell<u64>,
+}
+
+impl<R: Read> Read for Rationed<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.left.get();
+        if left == 0 {
+            return Err(io::Error::other(format!(
+                "the names and headers before an entry of the archive are longer than {NAMES_LIMIT} bytes"
+            )));
+        }
+        let most = usize::try_from(left).map_or(buf.len(), |left| buf.len().min(left));
+        let read = self.inner.read(&mut buf[..most])?;
+        self.left.set(left - read as u64);
+        Ok(read)
+    }
+}
+
+struct Taking<'r> {
+    root: OwnedFd,
+    placement: Placement,
+    dumps: BTreeMap<&'r str, &'r Path>,
+    postgres: BTreeMap<&'r str, &'r Path>,
+    maildirs: BTreeMap<&'r str, &'r Path>,
+    sizes: BTreeMap<String, u64>,
+    opened: BTreeMap<String, (OwnedFd, Placement)>,
+    room: Room,
+    contents: Contents,
 }
 
 struct Resolved {
@@ -303,7 +362,13 @@ fn write(
     let home = tree::open_dir(&resolved.home)?;
     let root = tree::descend(&home, &resolved.root, None)?
         .ok_or_else(|| io::Error::other(Unfit::Unrooted(args.root.clone())))?;
-    let files = tree::pack(&mut builder, &root, Path::new(FILES_DIR), owner_of(&home)?)?;
+    let files = tree::pack(
+        &mut builder,
+        &root,
+        Path::new(FILES_DIR),
+        owner_of(&home)?,
+        Links::Kept,
+    )?;
     if files.files == 0 && files.left_out > 0 {
         return Err(io::Error::other(Unfit::Strangers(files.left_out)));
     }
@@ -328,6 +393,7 @@ fn write(
             &maildir,
             &Path::new(MAIL_DIR).join(address),
             owner_of(&parent)?,
+            Links::LeftOut,
         )?;
         left_out += mail.left_out;
         left_out_first = left_out_first.or_else(|| mail.left_out_first());
@@ -344,6 +410,7 @@ fn write(
             mailboxes,
             left_out: Some(left_out),
             left_out_first,
+            foreign: false,
         },
         digest,
     ))
@@ -387,19 +454,20 @@ fn vouch(scope: &dyn AgentScope, args: Vouch) -> Result<Vouched, AgentOpError> {
 }
 
 fn unpack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
-    unpack_within(scope, args, ROOM)
+    unpack_within(scope, args, LIMITS)
 }
 
 fn unpack_within(
     scope: &dyn AgentScope,
     args: SiteArchive,
-    room: Room,
+    limits: Limits,
 ) -> Result<Contents, AgentOpError> {
+    let room = limits.room;
     let claim = args.outside.as_ref().map(claimed).transpose()?;
     let resolved = resolve(scope, &args)?;
-    let archive = match &claim {
-        Some(claim) => returned(scope, claim, &args.archive)?,
-        None => resolved.archive.clone(),
+    let (archive, is_foreign) = match &claim {
+        Some(claim) => (returned(scope, &args.archive)?, !is_own(scope, claim)?),
+        None => (resolved.archive.clone(), false),
     };
     let file =
         tree::open_file(&archive).map_err(|error| unopened(&archive, &args.archive, &error))?;
@@ -416,7 +484,7 @@ fn unpack_within(
         }),
     }
     .map_err(|error| failed(&archive, &error))?;
-    read(copy, &resolved).map_err(|error| failed(&archive, &error))
+    read(copy, &resolved, limits, is_foreign).map_err(|error| failed(&archive, &error))
 }
 
 fn claimed(outside: &Outside) -> Result<Claim, AgentOpError> {
@@ -430,25 +498,26 @@ fn claimed(outside: &Outside) -> Result<Claim, AgentOpError> {
     };
     Ok(Claim {
         digest: decoded("digest", &outside.digest)?,
-        tag: decoded("tag", &outside.tag)?,
+        tag: outside
+            .tag
+            .as_deref()
+            .map(|tag| decoded("tag", tag))
+            .transpose()?,
     })
 }
 
-fn returned(scope: &dyn AgentScope, claim: &Claim, name: &str) -> Result<PathBuf, AgentOpError> {
+fn returned(scope: &dyn AgentScope, name: &str) -> Result<PathBuf, AgentOpError> {
     let transfer = match scope.policy().get(TRANSFER) {
         Some(_) => root(scope, TRANSFER)?,
         None => TRANSFER,
     };
-    let archive = scope.resolve(transfer, name)?;
-    if scope.is_authentic(PURPOSE, &claim.digest, &claim.tag)? {
-        Ok(archive)
-    } else {
-        Err(AgentOpError::new(
-            ERROR_POLICY,
-            format!(
-                "{name} does not carry the tag of this agent, which takes back only the archives it made and vouched for on this server"
-            ),
-        ))
+    scope.resolve(transfer, name)
+}
+
+fn is_own(scope: &dyn AgentScope, claim: &Claim) -> Result<bool, AgentOpError> {
+    match &claim.tag {
+        Some(tag) => scope.is_authentic(PURPOSE, &claim.digest, tag),
+        None => Ok(false),
     }
 }
 
@@ -480,90 +549,156 @@ fn verified(
     Ok(copy)
 }
 
-fn read(file: File, resolved: &Resolved) -> io::Result<Contents> {
+fn read(file: File, resolved: &Resolved, limits: Limits, is_foreign: bool) -> io::Result<Contents> {
+    let limits = if is_foreign { limits } else { limits.of_own() };
     let home = tree::open_dir(&resolved.home)?;
     let placement = Placement::of_account(&home, DOCUMENT_MODE, primary_group)?;
     let root = tree::descend(&home, &resolved.root, Some(placement))?
         .ok_or_else(|| io::Error::other("the document root could not be created"))?;
-    let dumps = by_name(&resolved.dumps);
-    let postgres = by_name(&resolved.postgres);
-    let maildirs = by_name(&resolved.maildirs);
-    let mut sizes = BTreeMap::new();
-    let mut opened = BTreeMap::new();
-    let mut contents = Contents {
-        bytes: 0,
-        files: 0,
-        databases: Vec::new(),
-        postgres: Vec::new(),
-        mailboxes: Vec::new(),
-        left_out: None,
-        left_out_first: None,
+    let mut taking = Taking {
+        root,
+        placement,
+        dumps: by_name(&resolved.dumps),
+        postgres: by_name(&resolved.postgres),
+        maildirs: by_name(&resolved.maildirs),
+        sizes: BTreeMap::new(),
+        opened: BTreeMap::new(),
+        room: limits.room,
+        contents: Contents {
+            bytes: 0,
+            files: 0,
+            databases: Vec::new(),
+            postgres: Vec::new(),
+            mailboxes: Vec::new(),
+            left_out: None,
+            left_out_first: None,
+            foreign: is_foreign,
+        },
     };
-    let mut archive = Archive::new(Timed::new(zstd::Decoder::new(file)?, resolved.deadline));
-    for entry in archive.entries()? {
+    let left = Cell::new(u64::MAX);
+    let mut archive = Archive::new(Rationed {
+        inner: Timed::new(zstd::Decoder::new(file)?, resolved.deadline),
+        left: &left,
+    });
+    let mut entries = archive.entries()?;
+    let mut taken = 0;
+    loop {
+        left.set(limits.names);
+        let Some(entry) = entries.next() else {
+            return Ok(taking.contents);
+        };
         let mut entry = entry?;
+        left.set(u64::MAX);
+        if taken == limits.entries {
+            return Err(io::Error::other(format!(
+                "the archive holds more than {taken} entries"
+            )));
+        }
+        taken += 1;
+        taking.take(&mut entry)?;
+        io::copy(&mut entry, &mut io::sink())?;
+    }
+}
+
+impl Taking<'_> {
+    fn take<R: Read>(&mut self, entry: &mut Entry<'_, R>) -> io::Result<()> {
+        let kind = entry.header().entry_type();
+        if kind == EntryType::GNUSparse {
+            return Err(io::Error::other(
+                "the archive holds a file with holes, which no agent packs",
+            ));
+        }
         let path = entry.path()?.into_owned();
         let parts = tree::names(&path)?;
+        let is_mail = parts.first().is_some_and(|section| *section == MAIL_DIR);
+        if is_mail && !matches!(kind, EntryType::Directory | EntryType::Regular) {
+            return self.pass_over(&path);
+        }
+        let room = self.room;
         match parts.as_slice() {
             [name] if *name == MANIFEST => {
-                let described: Described = serde_json::from_reader(
-                    (&mut entry).take(MANIFEST_LIMIT),
-                )
-                .map_err(|error| io::Error::other(format!("{MANIFEST} cannot be read: {error}")))?;
-                sizes.extend(
+                let described: Described = serde_json::from_reader(entry.take(MANIFEST_LIMIT))
+                    .map_err(|error| {
+                        io::Error::other(format!("{MANIFEST} cannot be read: {error}"))
+                    })?;
+                self.sizes.extend(
                     described
                         .postgres
                         .into_iter()
+                        .filter(|copy| self.postgres.contains_key(copy.database.as_str()))
                         .map(|copy| (copy.database, copy.size)),
                 );
             }
             [section, rest @ ..] if *section == FILES_DIR && !rest.is_empty() => {
                 let relative: PathBuf = rest.iter().collect();
-                if tree::unpack(&mut entry, &root, &relative, placement)? {
-                    contents.files += 1;
+                if tree::unpack(entry, &self.root, &relative, self.placement, room)? {
+                    self.contents.files += 1;
                 }
             }
-            [section, file] if *section == DATABASES_DIR => {
-                contents
-                    .databases
-                    .extend(extract_dump(&mut entry, file, DUMP_SUFFIX, &dumps)?);
-            }
-            [section, file] if *section == POSTGRES_DIR => {
-                if let Some(database) = extract_dump(&mut entry, file, POSTGRES_SUFFIX, &postgres)?
+            [section, file] if *section == DATABASES_DIR && kind == EntryType::Regular => {
+                let dumped = extract_dump(entry, file, DUMP_SUFFIX, &self.dumps, room)?;
+                if let Some(database) = dumped
+                    && !self.contents.databases.contains(&database)
                 {
-                    let size = sizes.get(&database).copied().ok_or_else(|| {
+                    self.contents.databases.push(database);
+                }
+            }
+            [section, file] if *section == POSTGRES_DIR && kind == EntryType::Regular => {
+                let dumped = extract_dump(entry, file, POSTGRES_SUFFIX, &self.postgres, room)?;
+                if let Some(database) = dumped {
+                    let size = self.sizes.get(&database).copied().ok_or_else(|| {
                         io::Error::other(format!(
                             "{MANIFEST} does not state the size of the database {database}"
                         ))
                     })?;
-                    contents.postgres.push(PostgresCopy { database, size });
+                    let postgres = &mut self.contents.postgres;
+                    postgres.retain(|copy| copy.database != database);
+                    postgres.push(PostgresCopy { database, size });
                 }
             }
             [section, address, rest @ ..] if *section == MAIL_DIR && !rest.is_empty() => {
-                let Some(address) = address.to_str() else {
-                    continue;
-                };
-                let Some(path) = maildirs.get(address) else {
-                    continue;
-                };
-                if !opened.contains_key(address) {
-                    let (parent, name) = split(path)?;
-                    let parent = tree::open_dir(parent)?;
-                    let placement = Placement::of(&parent, MAILDIR_MODE)?;
-                    let maildir = tree::descend(&parent, Path::new(name), Some(placement))?
-                        .ok_or_else(|| io::Error::other("the maildir could not be created"))?;
-                    opened.insert(address.to_owned(), (maildir, placement));
-                    contents.mailboxes.push(address.to_owned());
-                }
-                if let Some((maildir, placement)) = opened.get(address) {
+                if let Some((maildir, placement)) = self.maildir(address)? {
                     let relative: PathBuf = rest.iter().collect();
-                    tree::unpack(&mut entry, maildir, &relative, *placement)?;
+                    tree::unpack(entry, maildir, &relative, *placement, room)?;
                 }
             }
             _ => {}
         }
+        Ok(())
     }
-    Ok(contents)
+
+    fn pass_over(&self, path: &Path) -> io::Result<()> {
+        let path = tree::shown(path);
+        if self.contents.foreign {
+            return Err(seal::refusal(format!(
+                "{path} in it is neither a directory nor a file, and the mail of an archive holds nothing else"
+            )));
+        }
+        tracing::warn!(
+            path,
+            "an entry of the mail that is neither a directory nor a file is not restored"
+        );
+        Ok(())
+    }
+
+    fn maildir(&mut self, address: &OsStr) -> io::Result<Option<&(OwnedFd, Placement)>> {
+        let Some(address) = address.to_str() else {
+            return Ok(None);
+        };
+        let Some(path) = self.maildirs.get(address) else {
+            return Ok(None);
+        };
+        if !self.opened.contains_key(address) {
+            let (parent, name) = split(path)?;
+            let parent = tree::open_dir(parent)?;
+            let placement = Placement::of(&parent, MAILDIR_MODE)?;
+            let maildir = tree::descend(&parent, Path::new(name), Some(placement))?
+                .ok_or_else(|| io::Error::other("the maildir could not be created"))?;
+            self.opened.insert(address.to_owned(), (maildir, placement));
+            self.contents.mailboxes.push(address.to_owned());
+        }
+        Ok(self.opened.get(address))
+    }
 }
 
 fn by_name(paths: &[(String, PathBuf)]) -> BTreeMap<&str, &Path> {
@@ -578,6 +713,7 @@ fn extract_dump(
     file: &OsStr,
     suffix: &str,
     dumps: &BTreeMap<&str, &Path>,
+    room: Room,
 ) -> io::Result<Option<String>> {
     let found = file
         .to_str()
@@ -588,12 +724,21 @@ fn extract_dump(
     };
     seal::remove(dump)?;
     discard(dump)?;
-    let mut target = Hashing::new(tree::create_private(dump)?);
-    io::copy(entry, &mut target)?;
-    let (target, digest) = target.finish();
-    target.sync_all()?;
-    seal::record(dump, &digest)?;
+    let placed = written(entry, dump, room).and_then(|digest| seal::record(dump, &digest));
+    if let Err(error) = placed {
+        let _ = discard(dump);
+        return Err(error);
+    }
     Ok(Some((*name).to_owned()))
+}
+
+fn written(entry: &mut impl io::Read, path: &Path, room: Room) -> io::Result<String> {
+    let file = tree::create_private(path)?;
+    let mut writing = Hashing::new(Sparing::new(&file, room, || room::free(&file)));
+    io::copy(entry, &mut writing)?;
+    let digest = writing.finish().1;
+    file.sync_all()?;
+    Ok(digest)
 }
 
 fn primary_group(uid: u32) -> io::Result<u32> {
@@ -742,18 +887,23 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
 }
 
 #[cfg(test)]
+mod fuzz;
+
+#[cfg(test)]
 mod tests {
     use std::fs;
     use std::os::unix::fs::{MetadataExt, symlink};
+    use std::time::SystemTime;
 
     use keel::sdk::serde_json::json;
     use nix::sys::stat::Mode;
     use nix::unistd::mkfifo;
     use sha2::{Digest, Sha256};
+    use tar::Header;
 
     use super::*;
 
-    struct Scope {
+    pub(super) struct Scope {
         base: tempfile::TempDir,
         policy: Value,
         limit: Duration,
@@ -761,7 +911,7 @@ mod tests {
     }
 
     impl Scope {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let base = tempfile::tempdir().unwrap();
             for root in ["backups", "www", "maildirs", "dumps", "transfer"] {
                 fs::create_dir(base.path().join(root)).unwrap();
@@ -774,7 +924,7 @@ mod tests {
             }
         }
 
-        fn path(&self, relative: &str) -> PathBuf {
+        pub(super) fn path(&self, relative: &str) -> PathBuf {
             self.base.path().join(relative)
         }
     }
@@ -831,7 +981,7 @@ mod tests {
         seal::record(path, &hashing.finish().1).unwrap();
     }
 
-    fn site(scope: &Scope) {
+    pub(super) fn site(scope: &Scope) {
         fs::create_dir_all(scope.path("www/keel-panel-alice/public_html")).unwrap();
         fs::write(
             scope.path("www/keel-panel-alice/public_html/index.php"),
@@ -863,7 +1013,7 @@ mod tests {
         args
     }
 
-    fn args() -> SiteArchive {
+    pub(super) fn args() -> SiteArchive {
         SiteArchive {
             archive: "keel-panel-b1.tar.zst".to_owned(),
             domain: "a.org".to_owned(),
@@ -892,7 +1042,7 @@ mod tests {
         }
     }
 
-    const ARCHIVE: &str = "keel-panel-b1.tar.zst";
+    pub(super) const ARCHIVE: &str = "keel-panel-b1.tar.zst";
     const INDEX: &str = "www/keel-panel-alice/public_html/index.php";
     const MESSAGE: &str = "maildirs/keel-panel-m1/Maildir/cur/1.eml";
     const DUMPED: [&str; 2] = ["dumps/keel-panel-b1-0.sql", "dumps/keel-panel-b1-pg0.dump"];
@@ -925,10 +1075,33 @@ mod tests {
         SiteArchive {
             outside: Some(Outside {
                 digest: vouched.digest,
-                tag: vouched.tag,
+                tag: Some(vouched.tag),
             }),
             ..unsized_args()
         }
+    }
+
+    pub(super) fn arrived(scope: &Scope, tar: &[u8]) -> SiteArchive {
+        let content = zstd::encode_all(tar, 1).unwrap();
+        fs::write(scope.path("transfer").join(ARCHIVE), &content).unwrap();
+        SiteArchive {
+            outside: Some(Outside {
+                digest: seal::encoded(&Sha256::digest(&content).into()),
+                tag: None,
+            }),
+            ..unsized_args()
+        }
+    }
+
+    fn crafted(scope: &Scope, fill: impl FnOnce(&mut Builder<Vec<u8>>)) -> SiteArchive {
+        fs::create_dir_all(scope.path("www/keel-panel-alice")).unwrap();
+        let mut builder = Builder::new(Vec::new());
+        fill(&mut builder);
+        arrived(scope, &builder.into_inner().unwrap())
+    }
+
+    fn put(builder: &mut Builder<Vec<u8>>, path: &str, content: &str, mtime: u64) {
+        tree::append_bytes(builder, Path::new(path), content.as_bytes(), mtime).unwrap();
     }
 
     fn unchanged(scope: &Scope, what: &str) {
@@ -958,6 +1131,8 @@ mod tests {
                 scope.policy["transfer"] = json!("inbox");
             }
             let unpacked = unpack(&scope, args.clone()).unwrap();
+            let told = serde_json::to_value(&unpacked).unwrap();
+            assert!(told.get("foreign").is_none(), "{told}");
             assert_eq!(unpacked.files, 1);
             assert_eq!(unpacked.databases, ["hp_alice_wp"]);
             assert_eq!(unpacked.postgres, [copy_of("hp_alice_wp", 8192)]);
@@ -977,34 +1152,52 @@ mod tests {
     }
 
     #[test]
-    fn an_archive_from_outside_that_the_agent_did_not_vouch_for_changes_nothing() {
+    fn an_archive_without_a_tag_of_this_agent_is_unpacked_and_told_as_foreign() {
+        type Change = fn(&mut Scope, &mut Outside);
+        let cases: [(&str, Change); 3] = [
+            ("the tag of another agent", |scope, _| {
+                scope.signer = "dns/backup";
+            }),
+            ("the tag of another digest", |scope, outside| {
+                let other = scope.authenticate(PURPOSE, &[7; 32]).unwrap();
+                outside.tag = Some(seal::encoded(&other));
+            }),
+            ("no tag", |_, outside| outside.tag = None),
+        ];
+        for (what, change) in cases {
+            let mut scope = Scope::new();
+            let mut coming = returning(&scope);
+            change(&mut scope, coming.outside.as_mut().unwrap());
+            let unpacked = unpack(&scope, coming).unwrap();
+            assert!(unpacked.foreign, "{what}");
+            assert_eq!(unpacked.databases, ["hp_alice_wp"], "{what}");
+            assert_eq!(unpacked.postgres, [copy_of("hp_alice_wp", 8192)], "{what}");
+            assert_eq!(
+                fs::read_to_string(scope.path(INDEX)).unwrap(),
+                "<?php echo 1;",
+                "{what}"
+            );
+            assert!(scope.path(MESSAGE).exists(), "{what}");
+            pack(&scope, args()).unwrap();
+        }
+    }
+
+    #[test]
+    fn an_archive_from_outside_that_is_not_the_one_named_changes_nothing() {
         type Change = fn(&mut Scope, &mut Outside, &Path);
-        let cases: [(&str, Change, &str); 9] = [
-            (
-                "the tag of another product or class",
-                |scope, _, _| scope.signer = "dns/backup",
-                ERROR_POLICY,
-            ),
-            (
-                "the tag of another digest",
-                |scope, outside, _| {
-                    let other = scope.authenticate(PURPOSE, &[7; 32]).unwrap();
-                    outside.tag = seal::encoded(&other);
-                },
-                ERROR_POLICY,
-            ),
-            (
-                "another archive under the tag",
-                |_, outside, archive| {
-                    fs::write(archive, "other").unwrap();
-                    outside.digest = seal::encoded(&Sha256::digest("other").into());
-                },
-                ERROR_POLICY,
-            ),
+        let cases: [(&str, Change, &str); 7] = [
             (
                 "a tag that is cut",
-                |_, outside, _| outside.tag.truncate(62),
+                |_, outside, _| outside.tag.as_mut().unwrap().truncate(62),
                 ERROR_ARGS,
+            ),
+            (
+                "an archive without a tag under another digest",
+                |_, outside, _| {
+                    outside.tag = None;
+                    outside.digest = seal::encoded(&[7; 32]);
+                },
+                ERROR_POLICY,
             ),
             (
                 "a digest in capitals",
@@ -1062,9 +1255,302 @@ mod tests {
             spare: u64::MAX,
             ..ROOM
         };
-        let refused = unpack_within(&scope, args, room).unwrap_err();
+        let limits = Limits { room, ..LIMITS };
+        let resolved = resolve(&scope, &args).unwrap();
+        let refused = unpack_within(&scope, args, limits).unwrap_err();
         assert_eq!(refused.key(), ERROR_NO_SPACE, "{}", refused.detail());
         unchanged(&scope, "a full disk");
+
+        let archive = scope.path("transfer").join(ARCHIVE);
+        let opened = || tree::open_file(&archive).unwrap();
+        for is_foreign in [true, false] {
+            let refused = read(opened(), &resolved, limits, is_foreign).unwrap_err();
+            assert!(room::lacking(&refused), "{refused}");
+            unchanged(&scope, "a disk that filled up after the copy");
+        }
+        let dumps = by_name(&resolved.dumps);
+        let file = OsStr::new("hp_alice_wp.sql");
+        let refused = extract_dump(
+            &mut "SELECT 1;\n".as_bytes(),
+            file,
+            DUMP_SUFFIX,
+            &dumps,
+            room,
+        )
+        .unwrap_err();
+        assert!(room::lacking(&refused), "{refused}");
+        assert_eq!(fs::read_dir(scope.path("dumps")).unwrap().count(), 0);
+        read(opened(), &resolved, LIMITS, false).unwrap();
+    }
+
+    #[test]
+    fn a_time_no_clock_holds_becomes_the_time_of_the_restore() {
+        let scope = Scope::new();
+        let coming = crafted(&scope, |builder| {
+            put(builder, "files/old.html", "old", 86400);
+            put(builder, "files/index.html", "new", u64::MAX);
+        });
+        assert_eq!(unpack(&scope, coming).unwrap().files, 2);
+        let modified = |name: &str| {
+            fs::metadata(scope.path("www/keel-panel-alice/public_html").join(name))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        assert_eq!(
+            modified("old.html"),
+            SystemTime::UNIX_EPOCH + Duration::from_secs(86400)
+        );
+        let age = modified("index.html").elapsed().unwrap_or_default();
+        assert!(age < Duration::from_secs(3600), "{age:?}");
+    }
+
+    #[test]
+    fn names_and_headers_before_an_entry_are_read_up_to_64_kib() {
+        let scope = Scope::new();
+        let refused = |coming: SiteArchive| {
+            let refused = unpack(&scope, coming).unwrap_err();
+            let detail = refused.detail();
+            assert!(detail.contains("longer than 65536 bytes"), "{detail}");
+        };
+        let named = |length: usize| {
+            crafted(&scope, |builder| {
+                let path = format!("other/{}", "a".repeat(length - 6));
+                put(builder, &path, "", 0);
+            })
+        };
+        unpack(&scope, named(64 * 1024 - 1025)).unwrap();
+        refused(named(64 * 1024 - 1024));
+        for kind in [
+            EntryType::GNULongName,
+            EntryType::GNULongLink,
+            EntryType::XHeader,
+        ] {
+            refused(crafted(&scope, |builder| {
+                let mut header = Header::new_gnu();
+                header.set_entry_type(kind);
+                header.set_size(64 * 1024 + 1);
+                header.set_cksum();
+                builder
+                    .append(&header, io::repeat(b'a').take(64 * 1024 + 1))
+                    .unwrap();
+                put(builder, "files/index.html", "new", 0);
+            }));
+        }
+    }
+
+    #[test]
+    fn an_archive_holds_no_more_entries_than_the_limit() {
+        let scope = Scope::new();
+        let coming = crafted(&scope, |builder| {
+            for name in ["files/a", "files/b", "other/c"] {
+                put(builder, name, "x", 0);
+            }
+        });
+        let most =
+            |entries: u64| unpack_within(&scope, coming.clone(), Limits { entries, ..LIMITS });
+        assert_eq!(most(3).unwrap().files, 2);
+        let refused = most(2).unwrap_err();
+        assert!(refused.detail().contains("more than 2 entries"));
+    }
+
+    #[test]
+    fn an_archive_of_this_agent_comes_back_whatever_its_size() {
+        let scope = Scope::new();
+        let coming = returning(&scope);
+        let limits = Limits {
+            names: 1,
+            entries: 1,
+            ..LIMITS
+        };
+        let unpacked = unpack_within(&scope, coming.clone(), limits).unwrap();
+        assert_eq!(unpacked.databases, ["hp_alice_wp"]);
+        let foreign = SiteArchive {
+            outside: coming.outside.map(|outside| Outside {
+                tag: None,
+                ..outside
+            }),
+            ..coming
+        };
+        for limits in [
+            Limits { names: 1, ..LIMITS },
+            Limits {
+                entries: 1,
+                ..LIMITS
+            },
+        ] {
+            let refused = unpack_within(&scope, foreign.clone(), limits).unwrap_err();
+            assert_eq!(refused.key(), ERROR_IO, "{}", refused.detail());
+        }
+    }
+
+    #[test]
+    fn a_file_with_holes_is_packed_small_and_restored_only_where_all_of_it_has_room() {
+        const SIZE: u64 = 16 * 1024 * 1024;
+        let scope = Scope::new();
+        site(&scope);
+        let holes = scope.path("www/keel-panel-alice/public_html/holes");
+        File::create(&holes).unwrap().set_len(SIZE).unwrap();
+        assert!(pack(&scope, args()).unwrap().bytes < SIZE / 16);
+        fs::remove_file(&holes).unwrap();
+
+        let resolved = resolve(&scope, &unsized_args()).unwrap();
+        let packed = || tree::open_file(&resolved.archive).unwrap();
+        let room = Room {
+            spare: u64::MAX,
+            ..ROOM
+        };
+        let refused = read(packed(), &resolved, Limits { room, ..LIMITS }, false).unwrap_err();
+        assert_eq!(failed(&holes, &refused).key(), ERROR_NO_SPACE, "{refused}");
+        assert!(!holes.exists());
+        unpack(&scope, unsized_args()).unwrap();
+        assert_eq!(fs::metadata(&holes).unwrap().len(), SIZE);
+    }
+
+    fn link(builder: &mut Builder<Vec<u8>>, path: &str, kind: EntryType, target: &str) {
+        let mut header = Header::new_gnu();
+        header.set_entry_type(kind);
+        header.set_mode(0o777);
+        header.set_mtime(0);
+        header.set_size(0);
+        let old = header.as_old_mut();
+        old.name[..path.len()].copy_from_slice(path.as_bytes());
+        old.linkname[..target.len()].copy_from_slice(target.as_bytes());
+        header.set_cksum();
+        builder.append(&header, io::empty()).unwrap();
+    }
+
+    fn links_below(dir: &Path) -> usize {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let kind = fs::symlink_metadata(&path).unwrap().file_type();
+                if kind.is_dir() {
+                    links_below(&path)
+                } else {
+                    usize::from(kind.is_symlink())
+                }
+            })
+            .sum()
+    }
+
+    #[test]
+    fn the_mail_of_another_server_holds_only_directories_and_files() {
+        const OUT: &str = "mail/info@a.org/Maildir/.Out";
+        const NEXT: &str = "../../keel-panel-m2/Maildir";
+        let symbolic = EntryType::Symlink;
+        for (path, kind, target, key) in [
+            (OUT, symbolic, "/etc", ERROR_POLICY),
+            (OUT, symbolic, NEXT, ERROR_POLICY),
+            (OUT, EntryType::Link, "manifest.json", ERROR_POLICY),
+            (OUT, EntryType::Fifo, "", ERROR_POLICY),
+            ("mail/info@a.org", symbolic, "/etc", ERROR_POLICY),
+            ("mail/other@a.org/Maildir", symbolic, "/etc", ERROR_POLICY),
+            ("mail", symbolic, "/etc", ERROR_POLICY),
+            ("files//../mail/info@a.org/x", symbolic, "/etc", ERROR_IO),
+            ("mail/../mail/info@a.org/x", symbolic, "/etc", ERROR_IO),
+            ("./mail/info@a.org/x", symbolic, "/etc", ERROR_IO),
+        ] {
+            let scope = Scope::new();
+            let next = scope.path("maildirs/keel-panel-m2/Maildir");
+            fs::create_dir_all(&next).unwrap();
+            let coming = crafted(&scope, |builder| {
+                put(builder, "mail/info@a.org/Maildir/cur/1.eml", "hi", 0);
+                link(builder, path, kind, target);
+                link(builder, OUT, EntryType::Directory, "");
+                put(builder, &format!("{OUT}/1.eml"), "through", 0);
+            });
+            let refused = unpack(&scope, coming).unwrap_err();
+            assert_eq!(refused.key(), key, "{path}: {}", refused.detail());
+            assert_eq!(links_below(&scope.path("maildirs")), 0, "{path}");
+            assert_eq!(fs::read_dir(&next).unwrap().count(), 0, "{path}");
+        }
+    }
+
+    #[test]
+    fn an_archive_of_this_agent_comes_back_without_the_links_in_its_mail() {
+        let scope = Scope::new();
+        let next = scope.path("maildirs/keel-panel-m2/Maildir");
+        fs::create_dir_all(&next).unwrap();
+        let mut coming = crafted(&scope, |builder| {
+            link(
+                builder,
+                "mail/info@a.org/Maildir/.Out",
+                EntryType::Symlink,
+                "../../keel-panel-m2/Maildir",
+            );
+            put(builder, "mail/info@a.org/Maildir/.Out/1.eml", "hi", 0);
+            link(builder, "files/home", EntryType::Symlink, "index.php");
+        });
+        let outside = coming.outside.as_mut().unwrap();
+        let digest = seal::decoded(&outside.digest).unwrap();
+        let tag = scope.authenticate(PURPOSE, &digest).unwrap();
+        outside.tag = Some(seal::encoded(&tag));
+        let unpacked = unpack(&scope, coming).unwrap();
+        assert!(!unpacked.foreign);
+        assert_eq!(links_below(&scope.path("maildirs")), 0);
+        assert_eq!(links_below(&scope.path("www")), 1);
+        assert_eq!(fs::read_dir(&next).unwrap().count(), 0);
+        let letter = scope.path("maildirs/keel-panel-m1/Maildir/.Out/1.eml");
+        assert_eq!(fs::read_to_string(letter).unwrap(), "hi");
+    }
+
+    #[test]
+    fn a_link_in_a_mailbox_is_not_packed_and_counts_as_left_out() {
+        let scope = Scope::new();
+        site(&scope);
+        let mailbox = scope.path("maildirs/keel-panel-m1");
+        symlink("/etc", mailbox.join("Maildir/.Out")).unwrap();
+        symlink(
+            "index.php",
+            scope.path("www/keel-panel-alice/public_html/home"),
+        )
+        .unwrap();
+        let packed = pack(&scope, args()).unwrap();
+        assert_eq!(packed.left_out, Some(1));
+        assert_eq!(packed.left_out_first.as_deref(), Some("Maildir/.Out"));
+        fs::remove_dir_all(&mailbox).unwrap();
+        unpack(&scope, unsized_args()).unwrap();
+        assert!(scope.path(MESSAGE).exists());
+        assert_eq!(links_below(&mailbox), 0);
+        assert_eq!(links_below(&scope.path("www")), 1);
+    }
+
+    #[test]
+    fn a_dump_is_a_plain_file_and_is_named_once() {
+        let scope = Scope::new();
+        let linked = crafted(&scope, |builder| {
+            let mut header = Header::new_gnu();
+            header.set_entry_type(EntryType::Symlink);
+            header.set_size(0);
+            builder
+                .append_link(&mut header, "databases/hp_alice_wp.sql", "/etc/hostname")
+                .unwrap();
+        });
+        assert!(unpack(&scope, linked).unwrap().databases.is_empty());
+        assert_eq!(fs::read_dir(scope.path("dumps")).unwrap().count(), 0);
+
+        let twice = crafted(&scope, |builder| {
+            put(builder, "databases/hp_alice_wp.sql", "SELECT 1;", 0);
+            put(builder, "databases/hp_alice_wp.sql", "SELECT 2;", 0);
+        });
+        assert_eq!(unpack(&scope, twice).unwrap().databases, ["hp_alice_wp"]);
+        let dump = fs::read_to_string(scope.path(DUMPED[0])).unwrap();
+        assert_eq!(dump, "SELECT 2;");
+
+        let holes = crafted(&scope, |builder| {
+            let mut header = Header::new_gnu();
+            header.set_entry_type(EntryType::GNUSparse);
+            header.set_path("databases/hp_alice_wp.sql").unwrap();
+            header.set_size(0);
+            let gnu = header.as_gnu_mut().unwrap();
+            gnu.realsize.copy_from_slice(b"00000000000\0");
+            header.set_cksum();
+            builder.append(&header, io::empty()).unwrap();
+        });
+        let refused = unpack(&scope, holes).unwrap_err();
+        assert!(refused.detail().contains("holes"), "{}", refused.detail());
     }
 
     #[test]
@@ -1097,13 +1583,15 @@ mod tests {
     }
 
     #[test]
-    fn an_archive_from_outside_is_named_by_its_digest_and_tag_and_only_to_unpack() {
+    fn an_archive_from_outside_is_named_by_its_digest_and_only_to_unpack() {
         let sent = serde_json::to_value(args()).unwrap();
         assert!(sent.get("outside").is_none(), "{sent}");
         let scope = Scope::new();
         let digest = "a".repeat(64);
         for (op, outside) in [
-            (unpack_op(), json!({ "digest": digest })),
+            (unpack_op(), json!({ "tag": digest })),
+            (unpack_op(), json!({ "digest": digest, "foreign": false })),
+            (pack_op(), json!({ "digest": digest })),
             (pack_op(), json!({ "digest": digest, "tag": digest })),
         ] {
             let mut sent = sent.clone();
@@ -1389,9 +1877,9 @@ mod tests {
         let dumps = BTreeMap::from([("hp_alice_wp", dump.as_path())]);
         let mut late = Timed::new("SELECT 2;\n".as_bytes(), Instant::now());
         let file = OsStr::new("hp_alice_wp.sql");
-        let cut = extract_dump(&mut late, file, DUMP_SUFFIX, &dumps).unwrap_err();
+        let cut = extract_dump(&mut late, file, DUMP_SUFFIX, &dumps, ROOM).unwrap_err();
         assert_eq!(cut.kind(), io::ErrorKind::TimedOut);
-        assert!(!scope.path("dumps/.keel-panel-b1-0.sql.sha256").exists());
+        assert_eq!(fs::read_dir(scope.path("dumps")).unwrap().count(), 0);
     }
 
     #[test]

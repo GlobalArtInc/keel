@@ -431,7 +431,7 @@ async fn every_raw_function_answers_the_same_under_the_address_the_page_makes_fr
 }
 
 #[tokio::test]
-async fn the_agent_takes_its_own_archive_back_from_the_transfer_root_and_no_other() {
+async fn the_agent_takes_an_archive_back_from_the_transfer_root_and_says_whose_it_is() {
     let site = Site::new();
     let harness = panel(&site, None).await;
     let (site_id, root) = hosted(&harness, &site).await;
@@ -467,22 +467,27 @@ async fn the_agent_takes_its_own_archive_back_from_the_transfer_root_and_no_othe
         "domain": DOMAIN,
         "home": "keel-panel-shop",
         "root": "public",
-        "outside": { "digest": vouched["digest"], "tag": vouched["digest"] },
+        "outside": { "digest": vouched["tag"], "tag": vouched["tag"] },
     });
     let refused = host
         .long_op::<_, Value>("hosting.backup.unpack", &asked)
         .await
-        .expect_err("a tag of another making is refused");
+        .expect_err("an archive of another digest is refused");
     assert_eq!(refused.key(), "host.error.policy");
     assert_eq!(index(), "defaced");
 
-    asked["outside"]["tag"] = vouched["tag"].clone();
-    let unpacked: Value = host
-        .long_op("hosting.backup.unpack", &asked)
-        .await
-        .expect("the agent knows its archive");
-    assert_eq!(unpacked["files"], 5, "{unpacked}");
-    assert_eq!(index(), "<?php echo 'shop';");
+    asked["outside"]["digest"] = vouched["digest"].clone();
+    for (tag, foreign) in [("tag", Value::Null), ("digest", json!(true))] {
+        asked["outside"]["tag"] = vouched[tag].clone();
+        fs::write(root.join("index.php"), "defaced").expect("a changed index");
+        let unpacked: Value = host
+            .long_op("hosting.backup.unpack", &asked)
+            .await
+            .expect("the agent unpacks the archive it is given the digest of");
+        assert_eq!(unpacked["files"], 5, "{unpacked}");
+        assert_eq!(unpacked["foreign"], foreign, "{unpacked}");
+        assert_eq!(index(), "<?php echo 'shop';");
+    }
     assert!(leftovers(&site, "backups").is_empty());
     harness.finish().await;
 }
