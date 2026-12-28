@@ -474,6 +474,29 @@ before this rule. nginx takes the first regular expression that matches, and the
 stand before both, so a `location ~ \.phar$` of an administrator wins; a `location` by prefix needs `^~`
 for that.
 
+At every start `hosting-web` renders the files of the sites that are there once more, in the background
+and one site after another, so a site made by an older version gets the template of the new one without
+an edit. A file that is already current costs neither a check nor a reload. The row of an active site
+does not change, whatever the outcome, and a suspended site keeps answering 403. A site in `pending` or
+`error` is settled as after an edit and becomes `active` or `error`. Nothing is written for a site
+whose certificate or hosting user could not be read.
+
+A block that serves https while the panel holds no certificate of the site is left as it is until the
+certificate it uses is uploaded. Only this pass leaves it: an edit of the site, its suspension, its
+resumption and the request of a certificate write the block without TLS. A site whose TLS stands in a
+`panel/nginx-site.conf.j2` of the operator stays in this state too, until the template is brought up to
+date and the certificate is uploaded to the panel.
+
+A block that was refused stays as it was and is tried again after 30 seconds and then at growing
+intervals, up to an hour; the other sites do not wait for it. The log names the site and the reason at
+the level of an error, and where the block in force serves files without the rule above, the problem
+`hosting.site.outdated`, critical and for the admins alone, does the same. It closes with a poll after
+the rule is there, by a retry or by an edit, or after the site was suspended or deleted. While the agent
+does not answer nothing is known of the blocks, and the open problems stand. A
+`panel/nginx-site.conf.j2` an operator placed under `/etc/keel/templates` wins over the new text. When it
+lacks the rule, the sites are written without it, the problem says so, and the file has to be brought up
+to date by hand.
+
 ## The agent protocol
 
 One request and one response per operation; the same frames go over the unix socket on a single

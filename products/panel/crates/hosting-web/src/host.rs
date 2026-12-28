@@ -1,15 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-use keel::sdk::tokio::sync::Mutex;
+use keel::sdk::sea_orm::{ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel::sdk::system::ContextExt;
+use keel::sdk::tokio;
+use keel::sdk::tokio::sync::{Mutex, MutexGuard};
 use keel::types::ErrorCode;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
 use keel_hosting_users::api::HostingUsers;
 
 use crate::api::{DocumentRoot, SiteCertificates, SiteTls, Sites, ZoneFailure};
+use crate::problems::Marks;
 use crate::{PRODUCT, functions, names, overrides, site};
 
 pub(crate) const SERVER_TEMPLATE: &str = "panel/nginx-site.conf.j2";
@@ -22,10 +26,37 @@ const DROP_IN_PREFIX: &str = "keel-panel-";
 const SOCKETS: &str = "/run/php";
 const MODE: &str = "0644";
 const USER_GONE: &str = "hosting.site.error.user_gone";
-const DETACHED: &str = "hosting.site.error.detached";
+pub(crate) const DETACHED: &str = "hosting.site.error.detached";
 const SITE_ID: &str = "hosting.site.error.site_id";
+const NO_SOURCES: &str = "location ~* \\.(php[0-9]*|phtml|pht|phps|phar)$ {";
+const REFUSES_ALL: &str = "    location / {\n        return 403;\n    }\n";
+const TEMPLATE_BEHIND: &str = "the template panel/nginx-site.conf.j2 in /etc/keel/templates has no rule for the sources of PHP";
+const HTTPS_KEPT: &str = "it serves https and the panel holds no certificate of the site; upload the certificate it uses";
+const AGAIN: Duration = Duration::from_secs(30);
+const AGAIN_MAX: Duration = Duration::from_secs(3600);
 
-pub(crate) type Turn = Arc<Mutex<()>>;
+pub(crate) type Turn = Arc<Blocks>;
+
+#[derive(Default)]
+pub(crate) struct Blocks {
+    turn: Mutex<()>,
+    outdated: Marks,
+}
+
+impl Blocks {
+    async fn lock(&self) -> MutexGuard<'_, ()> {
+        self.turn.lock().await
+    }
+
+    pub(crate) fn outdated(&self) -> &Marks {
+        &self.outdated
+    }
+}
+
+enum Renewal {
+    Written,
+    HttpsKept,
+}
 
 #[derive(Clone, Copy)]
 enum Blame {
@@ -104,8 +135,11 @@ impl Effects {
             let Some(row) = site::Entity::find_by_id(id.as_str()).one(db).await? else {
                 continue;
             };
-            if let Some(error) = self.settle(&host, db, &row).await? {
-                first.get_or_insert(error);
+            match self.settle(&host, db, &row).await? {
+                Some(error) => {
+                    first.get_or_insert(error);
+                }
+                None => self.look_again(&host, &row).await,
             }
         }
         first.map_or(Ok(()), Err)
@@ -121,10 +155,144 @@ impl Effects {
         let _turn = self.turn.lock().await;
         let host = self.host.on(origin);
         let tried = self.render(&host, db, candidate, Blame::Field).await;
-        if tried.is_err() {
-            self.settle(&host, db, stored).await?;
+        let written = if tried.is_ok() {
+            Some(candidate)
+        } else {
+            let refused = self.settle(&host, db, stored).await?;
+            refused.is_none().then_some(stored)
+        };
+        if let Some(row) = written {
+            self.look_again(&host, row).await;
         }
         tried
+    }
+
+    async fn refresh(&self, db: &Db, ids: &[String]) -> Vec<String> {
+        let request = Id::generate().to_string();
+        let host = self.host.on(Origin::installation(PRODUCT, &request));
+        let mut waiting = Vec::new();
+        for (at, id) in ids.iter().enumerate() {
+            let _turn = self.turn.lock().await;
+            let row = match site::Entity::find_by_id(id.as_str()).one(db).await {
+                Ok(Some(row)) => row,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::error!(
+                        site = id,
+                        error = %error,
+                        "a site could not be read, so its server block waits to be brought up to date"
+                    );
+                    waiting.push(id.clone());
+                    continue;
+                }
+            };
+            let block = match block_of(&host, &row).await {
+                Ok(block) => block,
+                Err(error) if error.code() == ErrorCode::Unavailable => {
+                    tracing::error!(
+                        sites = ids.len() - at,
+                        error = error.key(),
+                        detail = detail(&error),
+                        "the host agent does not answer, so the server blocks of the sites wait to be brought up to date"
+                    );
+                    waiting.extend_from_slice(&ids[at..]);
+                    return waiting;
+                }
+                Err(error) => {
+                    self.left_behind(&row, true, &detail(&error));
+                    waiting.push(id.clone());
+                    continue;
+                }
+            };
+            let block = block.as_deref();
+            match self.renew(&host, db, &row, block).await {
+                Ok(Renewal::Written) => {
+                    if !self.look(&host, &row).await {
+                        waiting.push(id.clone());
+                    }
+                }
+                Ok(Renewal::HttpsKept) => {
+                    self.left_behind(&row, block.is_some_and(serves_sources), HTTPS_KEPT);
+                }
+                Err(error) => {
+                    self.left_behind(&row, block.is_some_and(serves_sources), &detail(&error));
+                    waiting.push(id.clone());
+                }
+            }
+        }
+        self.turn.outdated.tried();
+        waiting
+    }
+
+    async fn renew(
+        &self,
+        host: &Host<'_>,
+        db: &Db,
+        row: &site::Model,
+        block: Option<&str>,
+    ) -> Result<Renewal> {
+        let pair = self.tls(db, &row.id).await?.and_then(|tls| tls.pair);
+        if pair.is_none() && block.is_some_and(serves_https) {
+            return Ok(Renewal::HttpsKept);
+        }
+        if row.state == site::STATE_ACTIVE {
+            self.render(host, db, row, Blame::Row).await?;
+        } else if let Some(error) = self.settle(host, db, row).await? {
+            return Err(error);
+        }
+        Ok(Renewal::Written)
+    }
+
+    fn left_behind(&self, row: &site::Model, unguarded: bool, reason: &str) {
+        tracing::error!(
+            site = row.id,
+            domain = row.domain,
+            reason,
+            "the server block of a site could not be brought up to date and stays as it is"
+        );
+        if unguarded {
+            self.turn.outdated.mark(&row.id, reason);
+        } else {
+            self.turn.outdated.clear(&row.id);
+        }
+    }
+
+    async fn look_again(&self, host: &Host<'_>, row: &site::Model) {
+        if self.turn.outdated.marked(&row.id) {
+            self.look(host, row).await;
+        }
+    }
+
+    async fn look(&self, host: &Host<'_>, row: &site::Model) -> bool {
+        if row.suspended {
+            return true;
+        }
+        match block_of(host, row).await {
+            Ok(block) if block.as_deref().is_some_and(serves_sources) => {
+                tracing::error!(
+                    site = row.id,
+                    domain = row.domain,
+                    reason = TEMPLATE_BEHIND,
+                    "the server block of a site is written without a rule of this version"
+                );
+                self.turn.outdated.mark(&row.id, TEMPLATE_BEHIND);
+                true
+            }
+            Ok(_) => {
+                self.turn.outdated.clear(&row.id);
+                true
+            }
+            Err(error) => {
+                tracing::warn!(
+                    site = row.id,
+                    domain = row.domain,
+                    error = error.key(),
+                    detail = detail(&error),
+                    "the server block of a site was written but could not be read back"
+                );
+                false
+            }
+        }
     }
 
     pub(crate) async fn installed(&self, origin: Origin, row: &site::Model) -> Result<Installed> {
@@ -330,6 +498,52 @@ impl Renderer {
         let _ = self.effects.set(effects);
         Ok(())
     }
+
+    pub(crate) fn catch_up(self: Arc<Self>, ctx: &Context) {
+        let db = ctx.db();
+        ctx.spawn(async move {
+            let Some(effects) = self.effects.get() else {
+                tracing::error!(
+                    error = DETACHED,
+                    "the server blocks of the sites stay as they are"
+                );
+                return;
+            };
+            let mut pause = AGAIN;
+            let mut waiting = loop {
+                match standing(&db).await {
+                    Ok(ids) => break ids,
+                    Err(error) => tracing::error!(
+                        error = %error,
+                        "the sites could not be listed, so their server blocks wait to be brought up to date"
+                    ),
+                }
+                rest(&mut pause).await;
+            };
+            loop {
+                waiting = effects.refresh(&db, &waiting).await;
+                if waiting.is_empty() {
+                    return;
+                }
+                rest(&mut pause).await;
+            }
+        });
+    }
+}
+
+async fn standing(db: &Db) -> Result<Vec<String>, DbErr> {
+    site::Entity::find()
+        .select_only()
+        .column(site::Column::Id)
+        .order_by_asc(site::Column::Domain)
+        .into_tuple()
+        .all(db)
+        .await
+}
+
+async fn rest(pause: &mut Duration) {
+    tokio::time::sleep(*pause).await;
+    *pause = (*pause * 2).min(AGAIN_MAX);
 }
 
 #[async_trait]
@@ -411,6 +625,21 @@ async fn installed_file(host: &Host<'_>, dest: &Dest) -> Result<Option<String>> 
     }
 }
 
+async fn block_of(host: &Host<'_>, row: &site::Model) -> Result<Option<String>> {
+    let file = file_of(&names::host_name(&row.domain, "domain")?);
+    installed_file(host, &Dest::new(VHOSTS, &file)).await
+}
+
+fn serves_sources(block: &str) -> bool {
+    !block.contains(REFUSES_ALL) && !block.lines().any(|line| line.trim() == NO_SOURCES)
+}
+
+fn serves_https(block: &str) -> bool {
+    block.lines().map(str::trim).any(|line| {
+        line.starts_with("ssl_certificate") || (line.starts_with("listen") && line.contains("443"))
+    })
+}
+
 fn document_path(home: &str, root: &str) -> Result<String> {
     Ok(format!("{home}/{}", names::root(root)?))
 }
@@ -467,6 +696,27 @@ fn detail(error: &KeelError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SHIPPED: &str = include_str!("../templates/panel/nginx-site.conf.j2");
+
+    #[test]
+    fn a_block_serves_sources_without_the_rule_unless_it_refuses_everything() {
+        assert!(!serves_sources(SHIPPED));
+        let older = SHIPPED.replace(REFUSES_ALL, "");
+        assert_ne!(older, SHIPPED);
+        assert!(!serves_sources(&older));
+        let older = older.replace(NO_SOURCES, "location /none {");
+        assert!(serves_sources(&older));
+        assert!(serves_sources(&format!("{older}    # {NO_SOURCES}\n")));
+        assert!(!serves_sources(&format!("{older}{REFUSES_ALL}")));
+    }
+
+    #[test]
+    fn a_block_serves_https_by_its_port_or_its_certificate() {
+        assert!(serves_https("    listen [::]:443 ssl;\n"));
+        assert!(serves_https("    ssl_certificate /etc/ssl/a.crt;\n"));
+        assert!(!serves_https("    listen 80;\n    # listen 443 ssl;\n"));
+    }
 
     #[test]
     fn the_files_of_a_site_carry_the_drop_in_prefix_and_the_php_version() {

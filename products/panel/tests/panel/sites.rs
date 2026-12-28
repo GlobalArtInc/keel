@@ -1,18 +1,27 @@
 use std::fs;
+use std::path::PathBuf;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::types::{ErrorCode, TaskState};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::net::UnixListener;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::support::{
-    OLDER_PHP, PATIENCE, PHP, Site, create, data, eventually, panel, rows, state_becomes,
+    OLDER_PHP, PATIENCE, PHP, Site, composed, create, data, eventually, panel, rows, run_job,
+    state_becomes, without_agent,
 };
 
 const NO_SOURCES: &str =
     "    location ~* \\.(php[0-9]*|phtml|pht|phps|phar)$ {\n        return 404;\n    }\n";
+const TEMPLATE: &str = include_str!("../../crates/hosting-web/templates/panel/nginx-site.conf.j2");
 const CREATE: &str = "hosting.site.create";
+const POLL_JOB: &str = "notify.problems.poll";
+pub(crate) const ROWS: &str = "SELECT domain || ' ' || state || ' ' || coalesce(error, '-') || ' ' || updated_at::text FROM hosting_site ORDER BY domain";
+const OUTDATED: &str = "SELECT params_json->>'domain' || ' ' || severity || ' ' || coalesce(account_id, '-') || ' ' || (params_json->>'error') FROM notify_problem WHERE cleared_at IS NULL AND key = 'hosting.site.outdated' ORDER BY 1";
 const USER_TOOLS: [&str; 5] = ["useradd ", "userdel ", "usermod ", "groupadd ", "groupdel "];
 
 async fn user(harness: &Harness, who: Who, name: &str) -> String {
@@ -44,6 +53,51 @@ fn effects(site: &Site) -> Vec<String> {
 
 fn read(path: &std::path::Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+pub(crate) fn make_older(site: &Site, domain: &str) -> String {
+    let current = read(&site.vhost(domain));
+    let older = current.replace(NO_SOURCES, "");
+    assert_ne!(older, current);
+    fs::write(site.vhost(domain), &older).expect("the block of an older version");
+    older
+}
+
+pub(crate) async fn execute(harness: &Harness, sql: &str) {
+    harness
+        .db()
+        .execute(Statement::from_string(DbBackend::Postgres, sql))
+        .await
+        .expect("the row is changed");
+}
+
+pub(crate) async fn outdated_becomes(harness: &Harness, expected: &[String]) {
+    eventually("the problems of outdated blocks", async || {
+        run_job(harness, POLL_JOB).await;
+        rows(harness, OUTDATED).await == expected
+    })
+    .await;
+}
+
+async fn edited(harness: &Harness, id: &str, root: &str) {
+    let params = json!({ "id": id, "root": root });
+    let reply = harness.call(Who::A1, "hosting.site.edit", params).await;
+    assert_eq!(data(&reply)["state"], json!("pending"));
+    served(harness, id, "active").await;
+}
+
+fn silent_agent(socket: PathBuf) -> UnboundedReceiver<String> {
+    let listener = UnixListener::bind(socket).expect("the socket of an agent");
+    let (asked, requests) = unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let mut request = String::new();
+            if BufReader::new(stream).read_line(&mut request).await.is_ok() {
+                let _ = asked.send(request);
+            }
+        }
+    });
+    requests
 }
 
 #[tokio::test]
@@ -567,5 +621,185 @@ async fn a_failed_php_switch_leaves_no_pool_behind() {
             );
         }
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_brings_the_server_blocks_up_to_date_and_a_second_one_finds_nothing_to_do() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = harness.fixtures().accounts.a1;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let carol = user(&harness, Who::A2, "carol").await;
+    let domains = ["a.example", "b.example", "suspended.example"];
+    for (who, owner, domain, php) in [
+        (Who::A2, &carol, domains[0], None),
+        (Who::A2, &carol, domains[1], Some(PHP)),
+        (Who::A1, &alice, domains[2], None),
+    ] {
+        let params = json!({ "user": owner, "domain": domain, "php": php });
+        let id = site_of(&harness, who, params).await;
+        served(&harness, &id, "active").await;
+    }
+    let suspended = harness
+        .call(Who::Reseller, "keel.account.suspend", json!({ "id": a1 }))
+        .await;
+    assert_eq!(data(&suspended)["changed"], json!(true));
+    eventually("the suspended site is refused", async || {
+        read(&site.vhost(domains[2])).contains("return 403;")
+            && rows(&harness, "SELECT DISTINCT state FROM hosting_site").await == ["active"]
+    })
+    .await;
+    let current = domains.map(|domain| read(&site.vhost(domain)));
+    for domain in &domains[..2] {
+        make_older(&site, domain);
+    }
+    let differ = || {
+        let text = format!("{}# older\n", current[2]);
+        fs::write(site.vhost(domains[2]), text).expect("the block of an older version");
+    };
+    differ();
+    let stored = rows(&harness, ROWS).await;
+    let mut database = harness.stop().await;
+
+    for renewed in [3, 1] {
+        let before = effects(&site).len();
+        let harness = composed(&site).database(database).boot().await;
+        eventually("nginx is reloaded for each changed block", async || {
+            effects(&site)[before..] == ["nginx -t", "systemctl reload nginx"].repeat(renewed)
+        })
+        .await;
+        assert_eq!(domains.map(|domain| read(&site.vhost(domain))), current);
+        assert_eq!(rows(&harness, ROWS).await, stored);
+        database = harness.stop().await;
+        differ();
+    }
+    database.finish().await;
+}
+
+#[tokio::test]
+async fn a_refused_block_stays_and_is_a_problem_until_the_site_has_the_current_one() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let domains = ["a.example", "b.example", "c.example"];
+    let mut ids = Vec::new();
+    for domain in domains {
+        let id = site_of(
+            &harness,
+            Who::A1,
+            json!({ "user": alice, "domain": domain }),
+        )
+        .await;
+        served(&harness, &id, "active").await;
+        ids.push(id);
+    }
+    let current = domains.map(|domain| read(&site.vhost(domain)));
+    let older = domains.map(|domain| make_older(&site, domain));
+    let stored = rows(&harness, ROWS).await;
+    site.break_check("nginx", true);
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    let refused = |domain: &str| {
+        format!("{domain} critical - nginx: [emerg] the configuration of the test is broken")
+    };
+    outdated_becomes(&harness, &domains.map(refused)).await;
+    assert_eq!(domains.map(|domain| read(&site.vhost(domain))), older);
+    assert_eq!(rows(&harness, ROWS).await, stored);
+    site.break_check("nginx", false);
+    edited(&harness, &ids[0], domains[0]).await;
+    assert_eq!(read(&site.vhost(domains[0])), current[0]);
+    let open = [refused(domains[1]), refused(domains[2])];
+    outdated_becomes(&harness, &open).await;
+    execute(
+        &harness,
+        "UPDATE hosting_site SET server_config = 'include /etc/passwd;' WHERE domain = 'b.example'",
+    )
+    .await;
+    execute(
+        &harness,
+        "UPDATE hosting_site SET state = 'error', error = 'cut short' WHERE domain = 'c.example'",
+    )
+    .await;
+    let stored = rows(&harness, ROWS).await;
+    let database = harness.stop().await;
+
+    let socket = site.path("agent.sock");
+    let mut requests = silent_agent(socket.clone());
+    let harness = without_agent(&site)
+        .section("host", json!({ "socket": socket }))
+        .database(database)
+        .boot()
+        .await;
+    tokio::time::timeout(PATIENCE, async {
+        while let Some(request) = requests.recv().await {
+            if request.contains("host.fs.read") && request.contains(domains[0]) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the agent is asked for the first block");
+    run_job(&harness, POLL_JOB).await;
+    assert_eq!(rows(&harness, OUTDATED).await, open);
+    assert_eq!(rows(&harness, ROWS).await, stored);
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    served(&harness, &ids[2], "active").await;
+    let refused = "b.example critical - hosting.site.config.error.directive";
+    outdated_becomes(&harness, &[refused.to_owned()]).await;
+    assert_eq!(read(&site.vhost(domains[1])), older[1]);
+    assert_eq!(read(&site.vhost(domains[2])), current[2]);
+    assert_eq!(rows(&harness, ROWS).await[..2], stored[..2]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_start_does_not_wait_for_the_blocks_and_names_a_template_without_the_rule() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let mut ids = Vec::new();
+    for domain in ["a.example", "b.example"] {
+        let id = site_of(
+            &harness,
+            Who::A1,
+            json!({ "user": alice, "domain": domain }),
+        )
+        .await;
+        served(&harness, &id, "active").await;
+        make_older(&site, domain);
+        ids.push(id);
+    }
+    let before = effects(&site).len();
+    site.hold_nginx(true);
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    eventually("the first block is being checked", async || {
+        effects(&site)[before..] == ["nginx -t"]
+    })
+    .await;
+    let listed = harness.call(Who::A1, "hosting.site.list", json!({})).await;
+    assert_eq!(data(&listed)["total"], json!(2));
+    let socket = harness.agent_socket().expect("the agent of the test");
+    let own = socket
+        .with_file_name("templates")
+        .join("panel/nginx-site.conf.j2");
+    fs::create_dir_all(own.parent().expect("a directory")).expect("the templates of the operator");
+    let text = TEMPLATE.replace(NO_SOURCES, "");
+    assert_ne!(text, TEMPLATE);
+    fs::write(&own, text).expect("the template of the operator");
+    site.hold_nginx(false);
+    let named = "b.example critical - the template panel/nginx-site.conf.j2 in /etc/keel/templates has no rule for the sources of PHP";
+    outdated_becomes(&harness, &[named.to_owned()]).await;
+    assert!(read(&site.vhost("a.example")).contains(NO_SOURCES));
+
+    fs::remove_file(&own).expect("the template of the operator is removed");
+    edited(&harness, &ids[1], "b.example").await;
+    assert!(read(&site.vhost("b.example")).contains(NO_SOURCES));
+    outdated_becomes(&harness, &[]).await;
     harness.finish().await;
 }
