@@ -997,7 +997,7 @@ describes, or install on a fresh machine with `--product panel`.
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 
-On a node, a server with `/etc/keel/node.yaml`, the script asks `keel agent check --stage empty` before
+On a node, a server with `/etc/keel/node.yaml` and no `config.yaml` beside it, the script asks `keel agent check --stage empty` before
 anything else and stops when a product keeps something there or the check does not answer within a
 minute. `--with-machines` goes on without the check: what the products keep stays on the server, and no
 panel manages it any more. After `--purge` the key of the node is gone and the server comes back only by a

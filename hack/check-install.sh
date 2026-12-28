@@ -1019,6 +1019,11 @@ systemctl() {
   record systemctl "$@"
   [ "$1" = restart ] || return 0
   [ ! -e "$dir/cut-off" ] || kill -KILL $$
+  if [ -e "$dir/hang-up" ]; then
+    kill -HUP $$
+    kill -PIPE $$
+    exec >&- 2>&-
+  fi
   [[ $(readlink "$OPT/bin/current") != "$OPT/versions/$(cat "$dir/broken" 2>/dev/null)/keel" ]]
 }
 journalctl() { :; }
@@ -1173,6 +1178,10 @@ check "an update brings no unit of a panel" test ! -e "$node_dir/units/keel.serv
 echo 1.6.0 >"$node_dir/broken"
 check "a version that does not start gives way to the one before" update_says 1 'keel 1.6.0 did not start; the node is back on keel 1.5.0' 1.6.0
 check "both links are as they were" test "$(node_links)" = "1.5.0 1.4.0 " -a ! -e "$node_dir/opt/node-update"
+touch "$node_dir/hang-up"
+run_node_install "$node_dir" "${node_flags[@]}" --version 1.6.0 --yes >/dev/null 2>&1 || true
+rm "$node_dir/hang-up"
+check "a session that ends while the new version starts does not stop the way back" test "$(node_links)" = "1.5.0 1.4.0 " -a ! -e "$node_dir/opt/node-update" -a "$(grep -c '^systemctl restart keel-link.service' "$node_dir/calls")" = "1"
 touch "$node_dir/cut-off"
 check "an update is cut off by the death of the installer" test -z "$(run_node_install "$node_dir" "${node_flags[@]}" --version 1.6.0 --yes >/dev/null 2>&1 && echo passed)"
 rm "$node_dir/cut-off"
@@ -1286,7 +1295,7 @@ check "uninstall.sh stops on a node that is not empty" uninstall_refuses 'this n
 echo 124 >"$node_dir/answer"
 check "uninstall.sh stops when the check of a node does not answer" uninstall_refuses 'did not answer (exit 124)'
 mv "$node_dir/opt/bin/current" "$node_dir/moved"
-check "uninstall.sh stops when there is no binary to ask" grep -qF 'did not answer (exit 127)' <<<"$(run_uninstall "$node_dir" --yes)"
+check "uninstall.sh stops when there is no binary to ask" grep -qF 'there is no keel at' <<<"$(run_uninstall "$node_dir" --yes)"
 mv "$node_dir/moved" "$node_dir/opt/bin/current"
 echo 0 >"$node_dir/answer"
 node_out=$(run_uninstall "$node_dir" --yes)
@@ -1297,8 +1306,10 @@ node_out=$(run_uninstall "$node_dir" --yes --purge --with-machines)
 check "uninstall.sh --with-machines goes on without the check" test "$(grep -c '^asked' <<<"$node_out") $(grep -c '^call remove_service' <<<"$node_out")" = "0 1"
 check "uninstall.sh --purge says that a node comes back by a new invitation alone" grep -qF 'only by a new invitation' <<<"$node_out"
 check "uninstall.sh --purge removes the key of a node and drops no database there" test ! -e "$node_dir/state" -a "$(grep -c '^call drop_database' <<<"$node_out")" = "0"
+mkdir -p "$node_dir/etc" "$node_dir/opt/bin"
+touch "$node_dir/etc/node.yaml" "$node_dir/etc/config.yaml"
 node_out=$(run_uninstall "$node_dir" --yes --purge)
-check "uninstall.sh asks a server that is no node nothing and drops its database" test "$(grep -cE '^asked|panel still lists' <<<"$node_out") $(grep -c '^call drop_database' <<<"$node_out")" = "0 1"
+check "uninstall.sh takes a panel with a node.yaml left beside its config.yaml for a panel" test "$(grep -cE '^asked|panel still lists' <<<"$node_out") $(grep -c '^call drop_database' <<<"$node_out")" = "0 1"
 rm -rf "$node_dir"
 for file in deploy/systemd/*; do
   check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh

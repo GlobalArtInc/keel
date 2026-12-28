@@ -70,7 +70,8 @@ $LIB/backups go with $LIB; take one with "keel backup --with-secret-key"
 and copy it elsewhere first, or pass --keep-backups to leave $LIB/backups
 in place.
 
-On a node of a panel elsewhere, a server with $NODE_CONFIG, it asks
+On a node of a panel elsewhere, a server with $NODE_CONFIG
+and no $ETC/config.yaml, it asks
 keel agent check --stage empty first and stops when a product keeps something here
 or the check does not answer. --with-machines goes on without asking: what the
 products keep stays on the server and no panel manages it any more. --purge removes
@@ -142,7 +143,7 @@ has_containers_setup() {
 }
 
 find_node() {
-  if [ -e "$NODE_CONFIG" ]; then
+  if [ -e "$NODE_CONFIG" ] && [ ! -e "$ETC/config.yaml" ]; then
     is_node=1
   elif [ "$with_machines" -eq 1 ]; then
     say "this server is not a node of a panel, so --with-machines changes nothing"
@@ -156,6 +157,9 @@ check_node_empty() {
     return
   fi
   begin "checking that no product keeps anything on this node"
+  if [ ! -x "$OPT/bin/current" ]; then
+    fail "there is no keel at $OPT/bin/current to ask whether this node is empty; pass --with-machines to go on all the same. Nothing was changed"
+  fi
   local code=0
   timeout "$NODE_CHECK_LIMIT" "$OPT/bin/current" agent check --stage empty </dev/null || code=$?
   case $code in
