@@ -2212,7 +2212,8 @@ else.
 
 A server block override is a list of lines of a grammar checked on save and again at every render:
 listed directives that name no file, socket or host name, `location` and `if` blocks two deep, comments, quotes only at the start of a word, no escape
-nginx would read as a terminator and no `..`; a pool override takes process-manager settings and
+nginx would read as a terminator or turn into a control character, no space around a line other than
+the ones nginx skips and no `..`; a pool override takes process-manager settings and
 `php_value`, `php_flag`, `php_admin_value` and `php_admin_flag` without extension loading.
 Refused lines answer `hosting.site.config.error.directive`, `.setting` or `.block` with the line.
 
