@@ -158,6 +158,7 @@ pub enum Refusal {
     Unknown,
     Waiting,
     Copied,
+    Panel,
     #[serde(other, skip_serializing)]
     Unfamiliar,
 }
@@ -368,6 +369,7 @@ mod tests {
             json!({"type": "welcome", "term": 1, "revision": 1, "keel": "0.9.0", "time": 1, "session": 1,
                 "proof": "p"}),
             json!({"type": "refused", "reason": "superseded"}),
+            json!({"type": "refused", "reason": "panel"}),
             json!({"type": "ack", "seq": 1, "time": 1, "recorded": true}),
             json!({"type": "ask"}),
             json!({"type": "renew", "id": "1"}),

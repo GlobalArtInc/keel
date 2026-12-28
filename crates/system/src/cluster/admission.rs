@@ -116,7 +116,8 @@ pub async fn composition(tx: &Db, id: &Id) -> Result<Option<Vec<String>>> {
         .order_by_desc(admission::Column::Id)
         .one(tx)
         .await?
-        .map(|former| former.products))
+        .map(|former| former.products)
+        .filter(|products| !products.is_empty()))
 }
 
 pub async fn open(

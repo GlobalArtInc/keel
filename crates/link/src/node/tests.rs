@@ -46,6 +46,7 @@ fn the_pauses_grow_to_half_a_minute_and_a_refusal_has_its_own() {
         Refusal::Unknown,
         Refusal::Waiting,
         Refusal::Copied,
+        Refusal::Panel,
         Refusal::Unfamiliar,
     ] {
         assert_eq!(pause(0, Some(reason)), seconds(60));
@@ -346,6 +347,7 @@ async fn a_refused_node_says_why_and_waits() {
         (Refusal::Revoked, 3600),
         (Refusal::Superseded, 60),
         (Refusal::Copied, 60),
+        (Refusal::Panel, 60),
     ] {
         let office = Office::open();
         *lock(&office.desk.greet) = Box::new(move |_| Greeting::Refused(reason));

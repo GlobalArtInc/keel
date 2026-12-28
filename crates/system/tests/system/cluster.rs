@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use keel_link::message::{Apply, EnrolRefusal, Hidden, Kept};
 use keel_link::pki::{Fingerprint, NodeKey};
+use keel_sdk::NodeProduct;
 use keel_sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
@@ -11,7 +12,7 @@ use keel_sdk::system::{Endpoint, SecretCipher};
 use keel_sdk::types::ErrorCode;
 use keel_system::cluster::api::{
     ClusterNodes, Doubt, ERROR_DOUBT, ERROR_NAME, ERROR_PENDING, ERROR_REPLACED, ERROR_REVOKED,
-    ERROR_UNKNOWN, NodeKind, NodeMode, NodeProduct, NodeState,
+    ERROR_UNKNOWN, NodeKind, NodeMode, NodeState,
 };
 use keel_system::cluster::{
     APPROVE, Applied, Authorities, BACKUP, BACKUP_FILE, CONFIRM, ClusterConfig, Current,
@@ -53,7 +54,7 @@ const fn placing(id: &'static str, init: fn(&mut Registrar) -> Result<()>) -> Mo
         id,
         version: "0.1.0",
         sdk: VERSION,
-        requires: &["cluster"],
+        requires: &[],
         migrations: None,
         init,
     }
@@ -1146,13 +1147,14 @@ async fn a_node_is_installed_with_the_products_it_was_invited_with_and_later_wit
 }
 
 #[tokio::test]
-async fn a_node_gets_no_product_that_does_not_say_it_works_on_other_servers() {
+async fn a_node_gets_no_product_that_does_not_say_it_works_on_other_servers_and_all_once_they_say_so()
+ {
     let harness = lined(Harness::new()).module(&YARD).boot().await;
     let alpha = json!({ "name": "alpha", "products": ["vm"] });
     let alpha = answered(&harness, INVITE, alpha).await["id"].clone();
     let (key, instance) = (harness.key().clone(), harness.instance());
     let harness = lined(Harness::new().database(harness.stop().await))
-        .key(key)
+        .key(key.clone())
         .instance(instance)
         .boot()
         .await;
@@ -1169,13 +1171,20 @@ async fn a_node_gets_no_product_that_does_not_say_it_works_on_other_servers() {
         );
     }
     let beta = answered(&harness, INVITE, json!({ "name": "beta" })).await;
-    for invited in [
-        answered(&harness, INVITE, json!({ "id": beta["id"] })).await,
-        beta,
-    ] {
+    let known = json!({ "id": beta["id"] });
+    for invited in [answered(&harness, INVITE, known.clone()).await, beta] {
         let command = invited["command"].as_str().unwrap();
         assert!(command.contains(" --node --version "), "{command}");
     }
+    let harness = lined(Harness::new().database(harness.stop().await))
+        .module(&YARD)
+        .key(key)
+        .instance(instance)
+        .boot()
+        .await;
+    let invited = answered(&harness, INVITE, known).await;
+    let command = invited["command"].as_str().unwrap();
+    assert!(command.contains(" --node --product dns,vm "), "{command}");
     harness.finish().await;
 }
 

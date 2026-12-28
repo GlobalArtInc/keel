@@ -29,6 +29,7 @@ pub mod ui;
 mod call;
 mod instance;
 mod mail;
+mod node;
 mod services;
 mod stat;
 mod stream;
@@ -84,6 +85,7 @@ pub use list::{
 };
 pub use mail::{MailTemplate, MailText};
 pub use module::ModuleDef;
+pub use node::{NodeCheck, NodeHeld, NodeHold, NodeProduct};
 pub use product::{
     Asset, Brand, Bridge, LevelLabels, MenuGroup, Phrase, ProductManifest, ProductSetup,
     ProgramOffer, ProgramPackage, ProgramPolicy, ProgramPresence, ProgramRefusal, ProgramSystem,

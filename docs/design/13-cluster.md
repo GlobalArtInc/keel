@@ -231,9 +231,11 @@ stop.
 
 **Calling again.** At once, then after 1, 2, 4, 8, 16 and 30 seconds, each up to 30 % longer so that
 the nodes of a restarted panel do not arrive together. A session that lasted a minute starts the
-pauses over. After a refusal the node waits a minute, after `revoked` an hour. The name of the panel
-is resolved for every call, and every address it has is tried. Nothing in a `welcome` can change the
-address or the root of a node: such fields do not exist, and unknown ones are skipped.
+pauses over. After a refusal the node waits a minute, after `revoked` an hour. `panel` is the word of a
+panel that a newer one has replaced; a node that does not know it yet reads it as unfamiliar and waits
+the same minute. The name of the panel is resolved for every call, and every address it has is tried.
+Nothing in a `welcome` can change the address or the root of a node: such fields do not exist, and
+unknown ones are skipped.
 
 **A new certificate.** The panel asks with `renew`; the node makes a key, writes it down and sends the
 public half; the panel answers with a certificate, which the node checks against its root, its name and
@@ -928,8 +930,8 @@ order, never the text that was sent. The request keeps the composition, and an i
 without `products` repeats that of its last request. One of these that is no longer enabled or no longer
 says so is refused in the same way, so a node never comes back with fewer products unnoticed. A new node
 without `products` gets every product that would be taken. When there is none, the composition is empty and
-the command has no `--product`; a known node with an empty composition keeps it until `products` names
-others.
+the command has no `--product`. An empty composition is not a choice to repeat: a known node that has one
+gets, like a new one, every product that would be taken by then.
 
 What the server sends in answer goes through one function, `apply`, called in a transaction. It reads
 the key without a lock, so a stranger who guesses keys holds nothing up, and then decides under the
