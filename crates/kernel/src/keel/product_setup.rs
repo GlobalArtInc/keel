@@ -36,6 +36,7 @@ const ERROR_NOT_READY_UNNAMED: &str = "keel.product.error.not_ready_unnamed";
 pub(super) const ERROR_REFUSED: &str = "keel.product.error.refused";
 const ERROR_SILENT: &str = "keel.product.error.silent";
 pub(super) const ERROR_WITHDRAWN: &str = "keel.product.error.withdrawn";
+pub(super) const RESTARTS: &str = "keel.product.setup.restarts";
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(18);
 const PRESENCE_TIMEOUT: Duration = Duration::from_secs(3);
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -193,7 +194,7 @@ fn window(
     told: &WindowWords,
     restarts: bool,
 ) -> ConfirmPreview {
-    let last = restarts.then(|| words.say("keel.product.setup.restarts", Value::Null));
+    let last = restarts.then(|| words.say(RESTARTS, Value::Null));
     ConfirmPreview {
         title: Some(words.named(title)),
         banner: told.banner.as_ref().map(|banner| words.phrase(banner)),
@@ -755,7 +756,7 @@ async fn record(news: &News, id: &str, task: Id, restart: bool) -> Result<bool> 
                 .await
                 .map_err(stored)?;
             if restart {
-                restart_after(&call, id).await?;
+                restart_after(&call, &format!("product enable {id}")).await?;
             }
             call.emit(CHANGED, &json!({ "id": id }))
         })
@@ -769,13 +770,12 @@ async fn record(news: &News, id: &str, task: Id, restart: bool) -> Result<bool> 
     Ok(changed)
 }
 
-async fn restart_after(call: &Call<()>, id: &str) -> Result<()> {
+pub(super) async fn restart_after(call: &Call<()>, reason: &str) -> Result<()> {
     let runner = call.require::<dyn TaskRunner>()?;
     let mut principal = call.principal().clone();
     principal.scope = Scope::Functions(vec![super::RESTART.to_owned()]);
-    let reason = format!("product enable {id}");
     let now = call.require::<dyn Clock>()?.now();
-    let spec = restart_spec(principal, call.request_id(), &reason, now);
+    let spec = restart_spec(principal, call.request_id(), reason, now);
     let task = runner.enqueue(call.tx()?, spec).await?;
     call.after_commit(move |_| async move { runner.wake(task).await });
     Ok(())

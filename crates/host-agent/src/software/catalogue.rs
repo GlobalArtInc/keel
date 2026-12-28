@@ -12,6 +12,8 @@ const EMBED_HEAD: &str = "libphp";
 const EMBED_TAIL: &str = "-embed";
 pub(crate) const CONTAINERS: &str = "containers";
 pub(crate) const PODMAN: &str = "podman";
+const NGINX: &str = "nginx";
+const NGINX_FAMILY: [&str; 2] = ["nginx-", "libnginx-"];
 const BIND_FAMILY: [&str; 1] = ["bind9-"];
 const MAIL_FAMILY: [&str; 2] = ["postfix-", "dovecot-"];
 const ENGINES: [&str; 3] = [PODMAN, "docker.io", "docker-ce"];
@@ -42,6 +44,7 @@ pub(crate) enum Recipe {
     Dns,
     Ftp,
     Mail,
+    Web,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -94,7 +97,7 @@ static PHP_MODULES: [Module; 13] = [
     module("zip"),
 ];
 
-pub(crate) static PROGRAMS: [Program; 10] = [
+pub(crate) static PROGRAMS: [Program; 11] = [
     Program {
         id: "nginx",
         title: "nginx",
@@ -213,6 +216,29 @@ pub(crate) static PROGRAMS: [Program; 10] = [
         parts: &["postfix", "dovecot"],
     },
     Program {
+        id: "web",
+        title: "Web server",
+        release: "1.26",
+        packages: &[
+            NGINX,
+            "php-fpm",
+            "php-curl",
+            "php-gd",
+            "php-intl",
+            "php-mbstring",
+            "php-mysql",
+            "php-xml",
+            "php-zip",
+        ],
+        versioned_by: NGINX,
+        services: &[NGINX],
+        kind: Kind::Setup(Recipe::Web),
+        installable: true,
+        removable: false,
+        modules: &[],
+        parts: &[NGINX, PHP],
+    },
+    Program {
         id: CONTAINERS,
         title: "Containers",
         release: "5.4",
@@ -281,6 +307,19 @@ impl Program {
                     (true, true) => Presence::Installed,
                     (false, false) if engines.is_empty() => Presence::Absent,
                     _ => Presence::Partial,
+                }
+            }
+            Kind::Setup(Recipe::Web) => {
+                let parts = self.parts.iter().filter_map(|part| program(part));
+                let parts: Vec<Presence> = parts.map(|part| part.presence(inventory)).collect();
+                let is = |presence: Presence| parts.iter().all(|part| *part == presence);
+                let broken = |package: &&str| inventory.state(package) == Some(Held::Broken);
+                if is(Presence::Installed) && !self.packages.iter().any(broken) {
+                    Presence::Installed
+                } else if is(Presence::Absent) {
+                    Presence::Absent
+                } else {
+                    Presence::Partial
                 }
             }
             Kind::Packages | Kind::Setup(_) => presence_of(
@@ -370,6 +409,10 @@ impl Program {
             Kind::Mariadb => of_family(&MARIADB_FAMILY, package),
             Kind::Setup(Recipe::Dns) => of_family(&BIND_FAMILY, package),
             Kind::Setup(Recipe::Mail) => of_family(&MAIL_FAMILY, package),
+            Kind::Setup(Recipe::Web) => {
+                of_family(&NGINX_FAMILY, package)
+                    || program(PHP).is_some_and(|php| php.covers(package))
+            }
             Kind::Packages | Kind::Cluster | Kind::Setup(Recipe::Containers | Recipe::Ftp) => false,
         }
     }
@@ -628,6 +671,7 @@ mod tests {
             ("postfix", Presence::Absent, None),
             ("dovecot", Presence::Absent, None),
             ("mail", Presence::Absent, None),
+            ("web", Presence::Installed, Some("1.26.3-3+deb13u1")),
             ("containers", Presence::Absent, None),
         ];
         assert_eq!(expected.len(), PROGRAMS.len());
@@ -726,6 +770,29 @@ mod tests {
             .iter()
             .flat_map(|part| program(part).unwrap().packages);
         assert!(parts.eq(mail.packages));
+    }
+
+    #[test]
+    fn the_web_server_is_there_with_nginx_and_any_php_and_a_removed_module_is_not_missed() {
+        let web = program("web").unwrap();
+        let nginx = "nginx\tii \t1.26.3\n";
+        let php = "php8.3-fpm\tii \t8.3.6\n";
+        let whole = [nginx, php].concat();
+        let broken = [nginx, php, "php-gd\tiF \t2:8.4\n"].concat();
+        for (packages, presence) in [
+            ("", Presence::Absent),
+            (nginx, Presence::Partial),
+            (php, Presence::Partial),
+            (whole.as_str(), Presence::Installed),
+            (broken.as_str(), Presence::Partial),
+        ] {
+            let found = web.presence(&Inventory::parse(packages));
+            assert_eq!(found, presence, "{packages}");
+        }
+        for own in ["nginx-common", "libnginx-mod-stream", "php8.4-cli"] {
+            assert!(web.covers(own), "{own}");
+        }
+        assert!(!web.covers("mariadb-server") && !web.covers("bind9-libs"));
     }
 
     #[test]

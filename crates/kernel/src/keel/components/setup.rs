@@ -5,8 +5,8 @@ use keel_sdk::types::{CallError, TaskTitle};
 use keel_sdk::{ProgramOffer, ProgramPresence, ProgramSetup, TaskHandle};
 
 use super::super::product_setup::{
-    CLASS, Claim, ERROR_INSTALLING, ERROR_REFUSED, ERROR_WITHDRAWN, Fate, News, Order, Recipe,
-    fate, installs, lacking, last_step, objection, offered,
+    CLASS, Claim, ERROR_INSTALLING, ERROR_REFUSED, ERROR_WITHDRAWN, Fate, News, Order, RESTARTS,
+    Recipe, fate, installs, lacking, last_step, objection, offered, restart_after,
 };
 use super::super::products::{TASK, stored};
 use super::*;
@@ -114,9 +114,11 @@ pub(crate) fn on_preview() -> FunctionDef {
             let first =
                 what.map(|what| installs(|key, params| words.say(key, params), &what, &offers));
             let starts = words.say("keel.component.setup.starts", Value::Null);
+            let is_restarted = defs.iter().any(|def| def.needs_restart());
+            let restarts = is_restarted.then(|| words.say(RESTARTS, Value::Null));
             Ok(ConfirmPreview {
                 title,
-                items: first.into_iter().chain([starts]).collect(),
+                items: first.into_iter().chain([starts]).chain(restarts).collect(),
                 ..ConfirmPreview::default()
             })
         })
@@ -327,6 +329,14 @@ async fn record(news: &News, ids: &[String], task: Id) -> Result<Switched> {
             attempts.retain(|_, attempt| attempt.task != task);
             product_setup::write(tx, &attempts).await.map_err(stored)?;
             *outcome = switch(&call, ids.to_vec(), ServiceTarget::Running, false).await?;
+            let waiting = ids
+                .iter()
+                .filter_map(|id| switches.definition(id))
+                .find(|def| def.needs_restart())
+                .map(|def| format!("component on {}", def.id()));
+            if let Some(reason) = waiting {
+                restart_after(&call, &reason).await?;
+            }
             Ok(())
         })
         .await?;

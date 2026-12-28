@@ -131,9 +131,11 @@ is separate and not installed until somebody asks for it: [below](#postgresql-fo
 
 On a host that already runs KeelDNS, enabling the product switches the modules on and restarts
 the service once, and one login then sees both products, but it installs none of the panel's
-daemons. Prepare the mail and the FTP server first, as root:
+daemons. Prepare the web, the mail and the FTP server first, as root:
 
 ```
+keel panel setup web --check
+keel panel setup web
 keel panel setup mail --check
 keel panel setup mail
 keel panel setup ftp --check
@@ -141,10 +143,18 @@ keel panel setup ftp
 ```
 
 The panel does the same without a command: Installation, Components, Turn on installs the programs of the
-mail server, the FTP server or DNS when they are missing and starts them.
+web server, the mail server, the FTP server or DNS when they are missing and starts them.
 
-With `--check` a command shows what would be changed and changes nothing. A mail or FTP server that was
+With `--check` a command shows what would be changed and changes nothing. A web, mail or FTP server that was
 there and is stopped stays stopped; the same command with `--turn-on` enables and starts it.
+
+`keel panel setup web` installs nginx and PHP on Debian 13 when they are missing and makes the
+directories of the sites, certificates and backups. It refuses before anything changes when another
+program holds port 80 or 443, nginx already has a configuration of somebody else or the package `php-fpm`
+of the server is not PHP 8.2, 8.3 or 8.4. Uploads and downloads of the file manager work after the next
+restart of `keel.service`. Enabling the product restarts it, and so does Turn on of the web server when it
+installed the programs; after the command on a server where the product is on already, run
+`systemctl restart keel`.
 
 `keel panel setup mail` installs Postfix and Dovecot when they are missing and points them at the
 mailboxes of the panel. When another mail server is installed, or `/etc/postfix/main.cf` already serves
@@ -157,12 +167,13 @@ stop working, and it listens on IPv4 only. An `/etc/vsftpd.conf` somebody has ch
 anything changes, unless it is the one of keel with other keys added, such as a range of passive ports;
 that one stays as it is.
 
-The other packages, directories and configuration are prepared by hand as "Running KeelPanel"
-describes. Then enable the product:
+Then enable the product:
 
 ```
 runuser -u keel -- keel product enable panel
 ```
+
+MariaDB is installed after that, from the panel: Installation, Components, Install in the row of MariaDB.
 
 A site, with its zone and a Let's Encrypt certificate, is created by the wizard of the Sites
 screen.
