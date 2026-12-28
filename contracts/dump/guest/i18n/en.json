@@ -7623,7 +7623,7 @@
           "title": "Sites"
         },
         "menu": {
-          "web": "Sites"
+          "web": "WWW"
         },
         "outdated": "The server block of the site {domain} could not be brought up to date: {error}. Until it is, the older block stays in force, without the guards of this version",
         "page": {
