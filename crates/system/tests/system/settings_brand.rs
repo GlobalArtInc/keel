@@ -180,6 +180,22 @@ async fn a_brand_patch_for_a_host_changes_boot_and_the_effective_logo_for_that_h
         "a patch without a logo",
     );
 
+    for (changes, wanted) in [
+        (json!({ "name": "Shop" }), json!(["Shop", 40, null])),
+        (json!({ "chroma": 0.3 }), json!(["Shop", 40, 0.3])),
+        (
+            json!({ "name": null, "chroma": null }),
+            json!([null, 40, null]),
+        ),
+    ] {
+        let mut params = json!({ "host": "shop.example" });
+        let named = changes.as_object().expect("an object").clone();
+        params.as_object_mut().expect("an object").extend(named);
+        let edited = harness.call(Who::Admin, "settings.brand.set", params).await;
+        let row = data(&edited);
+        assert_eq!(json!([row["name"], row["hue"], row["chroma"]]), wanted);
+    }
+
     let scripted = harness
         .call(
             Who::Admin,
