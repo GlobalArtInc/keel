@@ -17,7 +17,8 @@ use keel_hosting_users::api::{HostingHomes, HostingUsers, NOT_A_DIRECTORY};
 use keel_system::cron::api::owner;
 
 use crate::api::{
-    DocumentRoot, ServedBlock, SiteCertificates, SiteTls, Sites, StandingSite, TlsPair, ZoneFailure,
+    DocumentRoot, HousedSite, ServedBlock, SiteCertificates, SiteTls, Sites, StandingSite, TlsPair,
+    ZoneFailure,
 };
 use crate::links::Looks;
 use crate::problems::{Outdated, Watch, Watched};
@@ -1010,6 +1011,33 @@ impl Sites for Renderer {
         Ok(sites
             .into_iter()
             .map(|(id, domain)| StandingSite { id, domain })
+            .collect())
+    }
+
+    async fn of_users(&self, db: &Db, users: &[Id]) -> Result<Vec<HousedSite>> {
+        if users.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sites: Vec<(String, String, String, String)> = site::Entity::find()
+            .select_only()
+            .column(site::Column::Id)
+            .column(site::Column::AccountId)
+            .column(site::Column::UserId)
+            .column(site::Column::Domain)
+            .filter(site::Column::UserId.is_in(users.iter().map(ToString::to_string)))
+            .filter(site::Column::State.ne(site::STATE_REMOVING))
+            .order_by_asc(site::Column::Id)
+            .into_tuple()
+            .all(db)
+            .await?;
+        Ok(sites
+            .into_iter()
+            .map(|(id, account, user, domain)| HousedSite {
+                id,
+                account,
+                user,
+                domain,
+            })
             .collect())
     }
 

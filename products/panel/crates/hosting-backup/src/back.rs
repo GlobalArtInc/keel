@@ -199,7 +199,7 @@ fn told<P>(call: &Call<P>, row: &backup::Model, error: KeelError) -> KeelError {
     }
 }
 
-async fn is_there(path: &Path) -> bool {
+pub(crate) async fn is_there(path: &Path) -> bool {
     match tokio::fs::symlink_metadata(path).await {
         Ok(_) => true,
         Err(error) if error.kind() == ErrorKind::NotFound => false,

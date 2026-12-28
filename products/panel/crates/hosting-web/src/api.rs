@@ -130,6 +130,14 @@ pub struct StandingSite {
     pub domain: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HousedSite {
+    pub id: String,
+    pub account: String,
+    pub user: String,
+    pub domain: String,
+}
+
 #[async_trait]
 pub trait Sites: Send + Sync {
     async fn render(&self, db: &Db, origin: Origin, site: &Id) -> Result<()>;
@@ -138,6 +146,7 @@ pub trait Sites: Send + Sync {
     async fn document_root(&self, db: &Db, site: &Id) -> Result<Option<DocumentRoot>>;
     async fn standing(&self, db: &Db) -> Result<Vec<String>>;
     async fn standing_in(&self, db: &Db, scope: &AccountScope) -> Result<Vec<StandingSite>>;
+    async fn of_users(&self, db: &Db, users: &[Id]) -> Result<Vec<HousedSite>>;
     async fn taken(&self, db: &Db, names: &[String]) -> Result<Option<String>>;
     async fn forwarding(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>>;
     async fn stop_forwarding(&self, origin: Origin, account: &str) -> Result<()>;

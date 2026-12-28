@@ -81,7 +81,7 @@ pub(crate) async fn hosted(harness: &Harness, site: &Site) -> (String, PathBuf) 
     (id, root)
 }
 
-async fn finished(harness: &Harness, reply: &Reply) -> Value {
+pub(crate) async fn finished(harness: &Harness, reply: &Reply) -> Value {
     let task = data(reply)["task"]["id"]
         .as_str()
         .unwrap_or_else(|| panic!("a task was expected, got {:?}", reply.data()))
@@ -718,6 +718,8 @@ async fn a_restore_names_the_databases_of_the_backup_the_user_has_no_working_one
     ] {
         execute(&harness, change).await;
     }
+    let awaited = "INSERT INTO hosting_backup_rebuild (id, account_id, user_id, site_id, name, state, created_at, updated_at) SELECT id, account_id, user_id, id, domain, 'failed', now(), now() FROM hosting_site";
+    execute(&harness, awaited).await;
 
     let reply = harness
         .call(
@@ -728,6 +730,11 @@ async fn a_restore_names_the_databases_of_the_backup_the_user_has_no_working_one
         .await;
     let restored = finished(&harness, &reply).await;
     assert_eq!(restored["databases"], json!([DATABASE]), "{restored}");
+    let returned = "SELECT state || ' ' || databases::text FROM hosting_backup_rebuild";
+    assert_eq!(
+        rows(&harness, returned).await,
+        [format!("partial [\"{DATABASE}\"]")]
+    );
     let task = json!({ "id": data(&reply)["task"]["id"] });
     let task = harness.call(Who::A1, "task.get", task).await;
     let log = data(&task)["logTail"].to_string();

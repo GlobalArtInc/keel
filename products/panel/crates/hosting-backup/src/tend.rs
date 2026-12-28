@@ -13,7 +13,7 @@ use crate::away::{SOURCE, Sent, begin, commit, send, stay};
 use crate::count::{Moment, count};
 use crate::plan::Plan;
 use crate::sites::{OfASite, PROBLEM};
-use crate::{STATE_ACTIVE, backup, databases, rule, rules, run, schedule};
+use crate::{STATE_ACTIVE, backup, databases, rebuild, rule, rules, run, schedule};
 
 pub(crate) const TEND: &str = "hosting.backup.tend";
 
@@ -54,7 +54,11 @@ async fn tended<P>(call: &Call<P>, done: &mut Tended) -> Result<()> {
     let executor = call.require::<dyn HostExecutor>()?;
     let host = executor.on(run::origin(call));
     let mut outcome = Ok(());
+    let alone = rebuild::left_alone(call).await?;
     for row in unsent(call).await? {
+        if alone.contains(&row.site_id) {
+            continue;
+        }
         match offered(call, &host, &row).await {
             Ok(Sent::Queued) => done.queued += 1,
             Ok(Sent::Nowhere | Sent::Refused) => {}
@@ -74,8 +78,11 @@ async fn tended<P>(call: &Call<P>, done: &mut Tended) -> Result<()> {
         .into_tuple()
         .all(db)
         .await?;
-    let mut waiting = BTreeSet::new();
+    let mut waiting = alone.clone();
     for site in sites {
+        if alone.contains(&site) {
+            continue;
+        }
         match count(call, &OfASite(&site), &host, Moment::Hour).await {
             Ok(counted) => {
                 done.removed += u64::try_from(counted.removed).unwrap_or(u64::MAX);
