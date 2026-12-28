@@ -64,7 +64,7 @@ struct SiteCreate {
     #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN), extend("x-ui" = json!({ "help": "hosting.site.hint.root" })))]
     root: Option<String>,
     #[serde(default)]
-    #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP })))]
+    #[schemars(pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP }), "x-ui" = json!({ "help": "hosting.site.hint.php" })))]
     php: Option<String>,
     #[serde(default)]
     #[schemars(extend("x-keel" = json!({ "component": "dns" })))]
@@ -88,7 +88,7 @@ struct SiteEdit {
     #[schemars(length(min = 1, max = ROOT_MAX), pattern(ROOT_PATTERN), extend("x-ui" = json!({ "help": "hosting.site.hint.root" })))]
     root: Option<String>,
     #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<String>", pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP })))]
+    #[schemars(with = "Option<String>", pattern(PHP_PATTERN), extend("x-keel" = json!({ "options": PHP }), "x-ui" = json!({ "help": "hosting.site.hint.php" })))]
     php: Option<Option<String>>,
 }
 

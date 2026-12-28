@@ -60,6 +60,9 @@
         "default": null,
         "x-keel": {
           "options": "hosting.site.php"
+        },
+        "x-ui": {
+          "help": "hosting.site.hint.php"
         }
       }
     },
