@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
 use keel::prelude::*;
@@ -22,6 +23,7 @@ const CREATE: &str = "hosting.site.create";
 const POLL_JOB: &str = "notify.problems.poll";
 pub(crate) const ROWS: &str = "SELECT domain || ' ' || state || ' ' || coalesce(error, '-') || ' ' || updated_at::text FROM hosting_site ORDER BY domain";
 const OUTDATED: &str = "SELECT params_json->>'domain' || ' ' || severity || ' ' || coalesce(account_id, '-') || ' ' || (params_json->>'error') FROM notify_problem WHERE cleared_at IS NULL AND key = 'hosting.site.outdated' ORDER BY 1";
+const LINKS: &str = "SELECT key || ' ' || severity || ' ' || coalesce(account_id, '-') || ' ' || (params_json->>'domain') || ' ' || (params_json->>'path') || ' ' || (params_json->>'user') FROM notify_problem WHERE cleared_at IS NULL AND source = 'hosting.site.link' ORDER BY 1";
 const USER_TOOLS: [&str; 5] = ["useradd ", "userdel ", "usermod ", "groupadd ", "groupdel "];
 
 async fn user(harness: &Harness, who: Who, name: &str) -> String {
@@ -55,10 +57,18 @@ fn read(path: &std::path::Path) -> String {
     fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+fn link_check(site: &Site, user: &str) -> String {
+    let home = site.home(user);
+    format!("disable_symlinks if_not_owner from={};\n", home.display())
+}
+
 pub(crate) fn make_older(site: &Site, domain: &str) -> String {
     let current = read(&site.vhost(domain));
     let older = current.replace(NO_SOURCES, "");
     assert_ne!(older, current);
+    let (head, tail) = older.split_once(" from=").expect("the check of the links");
+    let (_, tail) = tail.split_once(';').expect("the end of the directive");
+    let older = format!("{head} from=$document_root;{tail}");
     fs::write(site.vhost(domain), &older).expect("the block of an older version");
     older
 }
@@ -75,6 +85,14 @@ pub(crate) async fn outdated_becomes(harness: &Harness, expected: &[String]) {
     eventually("the problems of outdated blocks", async || {
         run_job(harness, POLL_JOB).await;
         rows(harness, OUTDATED).await == expected
+    })
+    .await;
+}
+
+async fn links_become(harness: &Harness, expected: &[String]) {
+    eventually("the problems of links", async || {
+        run_job(harness, POLL_JOB).await;
+        rows(harness, LINKS).await == expected
     })
     .await;
 }
@@ -130,8 +148,9 @@ async fn a_site_renders_its_server_block_and_pool_after_commit_and_reloads() {
         vhost.contains("server_name example.com www.example.com;\n"),
         "{vhost}"
     );
+    assert!(vhost.contains(&link_check(&site, "alice")), "{vhost}");
     assert!(
-        vhost.contains("disable_symlinks if_not_owner from=$document_root;\n"),
+        vhost.contains("        disable_symlinks off;\n        alias "),
         "{vhost}"
     );
     assert!(
@@ -801,5 +820,55 @@ async fn a_start_does_not_wait_for_the_blocks_and_names_a_template_without_the_r
     edited(&harness, &ids[1], "b.example").await;
     assert!(read(&site.vhost("b.example")).contains(NO_SOURCES));
     outdated_becomes(&harness, &[]).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_link_nginx_does_not_follow_on_the_way_to_a_site_is_a_problem_until_it_is_gone() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let mut refused = Vec::new();
+    let mut roots = Vec::new();
+    for (who, name) in [(Who::A1, "alice"), (Who::A2, "carol")] {
+        let owner = user(&harness, who, name).await;
+        let domain = format!("{name}.example");
+        let id = site_of(&harness, who, json!({ "user": owner, "domain": domain })).await;
+        served(&harness, &id, "active").await;
+        let root = site.home(name).join(&domain);
+        symlink("/usr", &root).expect("a link to a directory of root");
+        refused.push(format!(
+            "hosting.site.link_foreign critical - {domain} {} hp_{name}",
+            root.display()
+        ));
+        roots.push(root);
+    }
+    let account = json!({ "id": harness.fixtures().accounts.a1 });
+    let suspended = harness
+        .call(Who::Reseller, "keel.account.suspend", account.clone())
+        .await;
+    assert_eq!(data(&suspended)["changed"], json!(true));
+    eventually("the suspended site is refused", async || {
+        read(&site.vhost("alice.example")).contains("return 403;")
+            && rows(&harness, "SELECT DISTINCT state FROM hosting_site").await == ["active"]
+    })
+    .await;
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    links_become(&harness, &refused[1..]).await;
+    let resumed = harness
+        .call(Who::Reseller, "keel.account.resume", account)
+        .await;
+    assert_eq!(data(&resumed)["changed"], json!(true));
+    links_become(&harness, &refused).await;
+    execute(
+        &harness,
+        "UPDATE hosting_user SET home = NULL WHERE name = 'hp_alice'",
+    )
+    .await;
+    links_become(&harness, &refused[1..]).await;
+    fs::remove_file(&roots[1]).expect("the link is removed");
+    fs::create_dir(&roots[1]).expect("a directory of the user");
+    links_become(&harness, &[]).await;
     harness.finish().await;
 }

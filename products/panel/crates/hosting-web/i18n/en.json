@@ -76,6 +76,9 @@
         "user_pending": "The hosting user {user} is not ready yet"
       },
       "letsEncrypt": "Request a Let's Encrypt certificate for the domain and its aliases",
+      "link": "The site {domain} no longer opens: {path} is a link that belongs to another owner than its target, and nginx follows only a link whose owner owns the target. If the target is right, make this link again as the user {user}",
+      "link_foreign": "The site {domain} no longer opens: {path} is a link that belongs to another owner than its target, and nginx follows only a link whose owner owns the target. Point the site to a directory of its own user",
+      "link_unseen": "The site {domain} may no longer open: {path} is a link that does not belong to the user {user}, and the panel cannot see its target. nginx follows only a link whose owner owns the target. Open the site and check it",
       "list": {
         "title": "Sites"
       },

@@ -4,6 +4,7 @@ mod functions;
 mod host;
 mod lifecycle;
 mod limit;
+mod links;
 mod names;
 mod overrides;
 mod problems;
@@ -43,6 +44,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let renderer = Arc::new(Renderer::new(Arc::clone(&turn)));
     let started = Arc::clone(&renderer);
     let catching_up = Arc::clone(&renderer);
+    let linked = Arc::clone(&renderer);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn AccountSource>()
@@ -90,6 +92,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(stats::sites(COUNT))
         .contribute(svc::kind(Arc::clone(&turn)))
         .contribute(problems::source(Arc::clone(&turn)))
+        .contribute(problems::links(linked))
         .contribute(lifecycle::contribution(turn))
         .contribute(
             ConfigTemplate::new(
