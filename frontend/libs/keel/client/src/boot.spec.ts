@@ -7,6 +7,7 @@ import {
   KeelBoot,
   KeelCallError,
   KeelClient,
+  KeelI18n,
   SU_ENDED_KEY,
   provideKeelClient,
 } from '@globalart/keel/client';
@@ -190,6 +191,80 @@ describe('KeelBoot', () => {
       await next;
       expect(ends).toBe(told);
     }
+  });
+
+  it('a boot of another meta version is held only with the words that came for it', async () => {
+    const client = TestBed.inject(KeelClient);
+    const i18n = TestBed.inject(KeelI18n);
+    const turn = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+    const answer = async (meta: string): Promise<void> => {
+      http.expectOne('/api/v1/boot').flush({ ...BOOT, meta });
+      await turn();
+    };
+    const words = () => http.expectOne('/api/v1/i18n?lang=en');
+    const served = (title: string) => ({
+      ok: true,
+      data: { lang: 'en', messages: { added: title } },
+      meta: { requestId: 'req-i18n' },
+    });
+    const spoken = i18n.load('en');
+    words().flush(served('before'), { headers: { ETag: '"c-1"' } });
+    await spoken;
+
+    const first = boot.load();
+    await answer('m-1');
+    await first;
+    const same = boot.load();
+    await answer('m-1');
+    await same;
+    http.expectNone('/api/v1/i18n?lang=en');
+
+    const changed = boot.load();
+    await answer('m-2');
+    const awaited = words();
+    expect(awaited.request.headers.get('If-None-Match')).toBe('"c-1"');
+    expect(boot.meta()).toBe('m-1');
+    awaited.flush(served('after'), { headers: { ETag: '"c-2"' } });
+    await changed;
+    expect(boot.meta()).toBe('m-2');
+    expect(i18n.t('added')).toBe('after');
+
+    const overtaken = boot.load();
+    await answer('m-3');
+    const late = words();
+    boot.drop();
+    late.flush(served('late'));
+    await overtaken;
+    expect(boot.loaded()).toBe(false);
+
+    const again = boot.load();
+    await answer('m-3');
+    await again;
+    http.expectNone('/api/v1/i18n?lang=en');
+
+    let ends = 0;
+    boot.suEnded.subscribe(() => (ends += 1));
+    const failing = boot.load();
+    http
+      .expectOne('/api/v1/boot')
+      .flush(
+        { ok: false, error: { code: 'forbidden', key: SU_ENDED_KEY } },
+        { status: 403, statusText: 'Forbidden' },
+      );
+    await turn();
+    await answer('m-4');
+    words().flush(null, { status: 502, statusText: 'Bad Gateway' });
+    await expect(failing).rejects.toMatchObject({ status: 502 });
+    expect(boot.meta()).toBe('m-3');
+    expect(ends).toBe(0);
+
+    client.invalidateMeta('m-4');
+    await answer('m-4');
+    words().flush(served('retried'));
+    await turn();
+    expect(boot.meta()).toBe('m-4');
+    expect(i18n.t('added')).toBe('retried');
+    expect(ends).toBe(1);
   });
 
   it('a 401 on boot emits unauthenticated and rejects the load', async () => {

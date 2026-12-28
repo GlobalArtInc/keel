@@ -3,6 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Boot, BootPrincipal } from '@globalart/keel/meta';
 import { Subject, firstValueFrom, type Observable } from 'rxjs';
 import { KeelCallError, KeelClient, SU_ENDED_KEY, type Fetched } from './client';
+import { KeelI18n } from './i18n';
 
 function actsForAnother(principal: BootPrincipal | null): boolean {
   return principal?.actor?.via === 'su';
@@ -11,6 +12,7 @@ function actsForAnother(principal: BootPrincipal | null): boolean {
 @Injectable({ providedIn: 'root' })
 export class KeelBoot {
   private readonly client = inject(KeelClient);
+  private readonly i18n = inject(KeelI18n);
   private readonly held = signal<Fetched<Boot> | null>(null);
   private readonly ends = new Subject<void>();
   private pending: Promise<Boot> | null = null;
@@ -77,10 +79,15 @@ export class KeelBoot {
 
   private fetch(etag: string | null): Promise<Boot> {
     this.again = false;
-    const pending = this.read(etag).then((fetched) => {
-      const next = fetched ?? this.held();
+    const pending = this.read(etag).then(async (fetched) => {
+      const shown = this.held();
+      const next = fetched ?? shown;
       if (next === null) {
         throw new TypeError('the boot answered not modified before any payload was held');
+      }
+      const lang = this.i18n.lang();
+      if (shown !== null && shown.body.meta !== next.body.meta && lang !== null) {
+        await this.i18n.load(lang);
       }
       if (this.pending === pending) {
         this.hold(next);
