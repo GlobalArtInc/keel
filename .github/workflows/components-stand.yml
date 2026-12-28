@@ -1,0 +1,124 @@
+name: components stand
+
+on:
+  pull_request:
+    paths:
+      - 'hack/components-stand/**'
+      - 'hack/containers-stand/lib.sh'
+      - '.github/workflows/components-stand.yml'
+      - 'deploy/systemd/keel.service'
+      - 'deploy/systemd/keel-privileged.service'
+      - 'deploy/agent.yaml'
+      - 'deploy/install.sh'
+      - 'crates/keel/**'
+      - 'crates/host-agent/src/policy.rs'
+      - 'crates/host-agent/src/software/**'
+      - 'crates/host/src/api/setup.rs'
+      - 'crates/sdk/src/component.rs'
+      - 'crates/kernel/src/components.rs'
+      - 'crates/kernel/src/keel/components.rs'
+      - 'crates/kernel/src/keel/components/**'
+      - 'crates/kernel/src/keel/product_setup.rs'
+      - 'crates/kernel/src/keel/products.rs'
+      - 'crates/kernel/src/product_setup.rs'
+      - 'products/panel/src/**'
+      - 'products/panel/crates/hosting-web/src/component.rs'
+      - 'products/panel/crates/hosting-ftp/src/component.rs'
+      - 'products/panel/crates/hosting-mail/src/component.rs'
+      - 'products/dns/src/**'
+      - 'products/dns/crates/dns-zones/src/component.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: components-stand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  turn-on:
+    name: turn on from Installation, Components
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+      STAND_FRONTEND: ${{ github.workspace }}/frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: Build the shell the binary embeds
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Build keel with demo, dns and panel
+        run: |
+          mkdir -p "$STAND_KEEL/deploy"
+          cargo build -p keel-bin --no-default-features --features demo,dns,panel
+          cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/"
+          cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
+            deploy/config-sample.yaml deploy/systemd "$STAND_KEEL/deploy/"
+          strip --strip-debug "$STAND_KEEL/keel"
+
+      - name: Install chromium for the screenshots
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Cache the Debian 13 cloud image
+        uses: actions/cache@v4
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Turn the components on from the panel
+        run: hack/components-stand/run.sh
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: components-turn-on-screens
+          path: ${{ env.STAND_OUT }}/screens
+          if-no-files-found: ignore
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-components-turn-on
+          path: |
+            ${{ env.STAND_OUT }}/logs
+            ${{ env.STAND_OUT }}/results.md
+            ${{ env.STAND_OUT }}/results.txt
+            ${{ env.STAND_OUT }}/transcript.log
+            ${{ env.STAND_OUT }}/screens.log
+          if-no-files-found: ignore
