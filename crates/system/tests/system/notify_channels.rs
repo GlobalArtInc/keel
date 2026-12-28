@@ -330,12 +330,12 @@ async fn an_unimplemented_channel_kind_is_refused_on_kind_and_the_email_password
         .call(
             Who::Admin,
             CHANNEL_SET,
-            json!({ "id": id, "kind": "email", "name": "ops mail 2", "enabled": false, "email": email(2526, "tls", None) }),
+            json!({ "id": id, "kind": "email", "name": "ops mail 2", "enabled": false, "email": email(2525, "tls", None) }),
         )
         .await;
     assert_eq!(data(&edited)["name"], json!("ops mail 2"));
     assert_eq!(data(&edited)["enabled"], json!(false));
-    assert_eq!(data(&edited)["email"]["port"], json!(2526));
+    assert_eq!(data(&edited)["email"]["security"], json!("tls"));
     assert_eq!(data(&edited)["email"]["hasPassword"], json!(true));
     let kept = harness
         .database()
@@ -344,6 +344,40 @@ async fn an_unimplemented_channel_kind_is_refused_on_kind_and_the_email_password
         ))
         .await;
     assert_eq!(kept, stored);
+    let set = async |changes: Value| {
+        let mut email = json!({
+            "host": "127.0.0.1", "port": 2525, "from": "keel@example.org", "to": "ops@example.org"
+        });
+        let named = changes.as_object().expect("an object").clone();
+        email.as_object_mut().expect("an object").extend(named);
+        let wanted = json!({ "id": id, "kind": "email", "name": "ops mail 2", "email": email });
+        harness.call(Who::Admin, CHANNEL_SET, wanted).await
+    };
+    let told = |edited: &Reply| {
+        let channel = data(edited);
+        let email = &channel["email"];
+        json!([
+            channel["enabled"],
+            email["security"],
+            email["username"],
+            email["hasPassword"]
+        ])
+    };
+    let silent = set(json!({})).await;
+    assert_eq!(told(&silent), json!([false, "tls", "keel", true]));
+    let moved = set(json!({ "port": 2526 })).await;
+    refused(&moved, 422, "keel.error.validation");
+    let error = &moved.error().expect("an error").fields[0];
+    assert_eq!(error.path, "email.password");
+    assert_eq!(
+        error.key.as_deref(),
+        Some("notify.channel.error.password_again")
+    );
+    let moved = set(json!({ "port": 2526, "password": "hunter3" })).await;
+    assert_eq!(told(&moved), json!([false, "tls", "keel", true]));
+    let cleared = json!({ "port": 2527, "security": "none", "username": null });
+    let cleared = set(cleared).await;
+    assert_eq!(told(&cleared), json!([false, "none", null, false]));
     let listed = harness.call(Who::Admin, CHANNEL_LIST, json!({})).await;
     assert_eq!(data(&listed)["total"], json!(1));
     assert_eq!(data(&listed)["data"][0]["name"], json!("ops mail 2"));

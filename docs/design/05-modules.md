@@ -1551,7 +1551,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   `system/settings/channels`.
 - Channels: the kinds `email`, `telegram` and `webhook` are declared; `email` over lettre is the
   one implemented, the other two refused on `kind` until their milestone. A channel row's
-  password is sealed through `SecretCipher` and never leaves the row. Delivery goes through the
+  password is sealed through `SecretCipher` and never leaves the row. An edit that changes the host or
+  the port of the mail server takes the stored password along to no other server: with a user name it
+  asks for the password again, without one the password is dropped. Delivery goes through the
   outbox: the consumer with the cursor `notify_cursor` reads the `notify.message.created` events
   through `OutboxSubscriber` and creates one `notify_delivery` per enabled channel; the sender
   retries on the ladder 1m, 5m, 30m, 2h, 12h and raises `notify.delivery_failed` for the channel
