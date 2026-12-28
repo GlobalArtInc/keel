@@ -434,7 +434,7 @@ package_installed() {
 
 find_unread_postfix_conflicts() {
   local name=$1 stock=$2 ours=$3 line value
-  local pattern="^$name[[:space:]]*=[[:space:]]*(.*)\$"
+  local pattern="^${name}[[:space:]]*=[[:space:]]*(.*)\$"
   while IFS= read -r line || [ -n "$line" ]; do
     [[ $line =~ $pattern ]] || continue
     value=${BASH_REMATCH[1]}
