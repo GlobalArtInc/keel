@@ -72,9 +72,9 @@ pub use error::{KeelError, Result};
 pub use function::{FunctionBuilder, FunctionDef, function};
 pub use guard::Guard;
 pub use host::{
-    AgentAccess, AgentCaller, AgentCommand, AgentConsole, AgentContact, AgentDuty, AgentHold,
-    AgentHome, AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf, AgentStream, AgentTool,
-    ConfigTemplate,
+    AgentAccess, AgentCaller, AgentCheck, AgentChecks, AgentCommand, AgentConsole, AgentContact,
+    AgentDuty, AgentHold, AgentHome, AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf,
+    AgentStream, AgentTool, CheckContext, CheckStage, CheckStatus, ConfigTemplate,
 };
 pub use instance::InstanceInfoSource;
 pub use keel_types::{

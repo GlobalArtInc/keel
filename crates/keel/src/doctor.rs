@@ -11,10 +11,12 @@ use keel_kernel::loader::{BootError, Graph, Sections};
 use keel_kernel::socket::Client;
 use keel_kernel::support::{self, Bundle, Masks, SupportError, Written};
 use keel_kernel::{Config, Storage, logs, products, tls};
+use keel_sdk::CheckStage;
 use keel_types::Envelope;
 use nix::unistd::{Uid, User, geteuid};
 use serde_json::{Value, json};
 
+use crate::agent::Host;
 use crate::backup::throwaway_key;
 use crate::error::{Error, describe};
 use crate::runtime::Runtime;
@@ -131,6 +133,15 @@ impl Runtime {
     }
 
     pub(crate) async fn doctor(&self, config: &Config, layout: Layout) -> Result<Report, Error> {
+        if let Some(node) = Host::of_node(policy_path(config), &layout) {
+            let runtime = self.clone();
+            return tokio::task::spawn_blocking(move || {
+                runtime.checked(&node, CheckStage::Running, &[])
+            })
+            .await
+            .map_err(|error| Error::Executor(io::Error::other(error)))?
+            .map(|table| table.report());
+        }
         let connected = Connected::open(config).await;
         let outcome = async {
             let graph = self.site_graph(config, &connected).await?;
@@ -375,6 +386,49 @@ async fn fetch_readiness(config: &Config, url: &str) -> Result<(u16, Value), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_doctor_of_a_node_runs_the_checks_of_a_running_server_without_a_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut config = Config::parse(None, |_| None).unwrap();
+        config.file = root.join("config.yaml");
+        let layout = || Layout {
+            opt: root.join("opt"),
+            unit_dir: root.join("units"),
+            systemctl: root.join("systemctl"),
+            agent_socket: root.join("agent.sock"),
+        };
+        assert!(Host::of_node(policy_path(&config), &layout()).is_none());
+        std::fs::write(root.join("node.yaml"), "version: 2\n").unwrap();
+        let report = Runtime::new().doctor(&config, layout()).await.unwrap();
+        let ids: Vec<&str> = report
+            .checks
+            .iter()
+            .map(|check| check.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "system",
+                "arch",
+                "container",
+                "systemd",
+                "clock",
+                "policy",
+                "identity",
+                "link",
+                "versions",
+                "units",
+                "space",
+                "jobs",
+                "panel",
+            ]
+        );
+        let link = report.check("link").unwrap();
+        assert!(link.message.contains("is of the version 2"), "{link:?}");
+        assert!(report.failed());
+    }
 
     #[test]
     fn the_readiness_address_replaces_an_unspecified_ip_with_loopback() {

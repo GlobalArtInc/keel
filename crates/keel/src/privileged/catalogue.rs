@@ -8,8 +8,9 @@ use keel_host_agent::{
 use keel_kernel::loader::BootError;
 use keel_sdk::serde_json::Value;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentCommand, AgentContact, AgentDuty, AgentHold, AgentJob,
-    AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf, AgentTool, ConfigTemplate, JobState,
+    AgentAccess, AgentCaller, AgentChecks, AgentCommand, AgentContact, AgentDuty, AgentHold,
+    AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf, AgentTool, ConfigTemplate,
+    JobState,
 };
 
 use crate::backup::throwaway_key;
@@ -24,6 +25,13 @@ pub(crate) struct Catalogue {
     pub(crate) duties: Vec<Duty>,
     pub(crate) holds: Vec<Hold>,
     pub(crate) tools: Vec<AgentTool>,
+    pub(crate) checks: Vec<AgentChecks>,
+}
+
+impl Catalogue {
+    pub(crate) fn scoped<T>(call: &OperationCall<'_>, act: impl FnOnce(&dyn AgentScope) -> T) -> T {
+        act(&Scope(call))
+    }
 }
 
 impl Runtime {
@@ -49,6 +57,7 @@ impl Runtime {
             duties: contributions.of::<AgentDuty>().cloned().map(duty).collect(),
             holds: contributions.of::<AgentHold>().cloned().map(hold).collect(),
             tools: contributions.of::<AgentTool>().cloned().collect(),
+            checks: contributions.of::<AgentChecks>().cloned().collect(),
         })
     }
 }

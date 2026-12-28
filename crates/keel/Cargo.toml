@@ -20,6 +20,7 @@ keel-types = { workspace = true }
 nix = { workspace = true }
 reqwest = { workspace = true }
 rust-embed = { workspace = true }
+rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tar = { workspace = true }
@@ -36,7 +37,6 @@ keel-host = { workspace = true }
 keel-link = { workspace = true, features = ["testing"] }
 keel-system = { workspace = true, features = ["auth", "settings", "tasks", "cron", "notify", "webhooks", "audit", "update", "backup", "peers", "svc", "stats"] }
 keel-testkit = { workspace = true }
-rustls = { workspace = true }
 schemars = { workspace = true }
 sea-orm = { workspace = true }
 tokio-rustls = { workspace = true }

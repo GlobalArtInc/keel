@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::VERSION;
-use crate::agent;
+use crate::agent::{self, CheckArgs};
 use crate::backup::{self, BackupCliError, RESTORE_CLI, describe_manifest};
 use crate::doctor::SupportCliError;
 use crate::error::{Error, describe};
@@ -155,6 +155,10 @@ pub(crate) enum AgentAction {
         about = "Whether the agent answers, the versions installed here and what each product tells of this host; exit 1 when the agent does not answer or the block of a product fails"
     )]
     Status,
+    #[command(
+        about = "Check this server for what a node needs at a stage of its life, one line per check; exit 1 when a check fails. It works before Keel is installed and changes nothing"
+    )]
+    Check(CheckArgs),
     #[command(external_subcommand)]
     Product(Vec<String>),
 }
@@ -561,7 +565,7 @@ impl Runtime {
     }
 
     pub(crate) fn known(&self) -> Result<clap::Command, Error> {
-        let mut known = Cli::command();
+        let mut known = self.naming_products(Cli::command());
         for command in &self.commands {
             if command.name == HELP || known.find_subcommand(command.name).is_some() {
                 return Err(Error::TakenCommand(command.name));
