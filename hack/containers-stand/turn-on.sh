@@ -172,7 +172,7 @@ refuses_creation() {
     task_ends failed || return 1
     answer=$(ctl task.get "id=$TASK")
   fi
-  grep -qF shared_ids <<<"$answer"
+  grep -qF 'the policy does not accept this' <<<"$answer"
 }
 has_only_the_old_container() { [ "$(docker ps --all --format '{{.Names}}')" = before ]; }
 
