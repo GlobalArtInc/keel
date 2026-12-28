@@ -284,12 +284,16 @@
               "string",
               "null"
             ]
+          },
+          "forWebsites": {
+            "type": "boolean"
           }
         },
         "required": [
           "address",
           "serverPort",
-          "containerPort"
+          "containerPort",
+          "forWebsites"
         ]
       },
       "ContainersContainerHealth": {
