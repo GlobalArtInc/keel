@@ -1,3 +1,4 @@
+use super::Shape;
 use crate::name::postgres_identifier as ident;
 
 const READ_ALL_DATA: u32 = 14;
@@ -29,6 +30,7 @@ pub struct Readable {
     pub guarded: Closed,
     pub large_objects: Vec<LargeObjects>,
     pub untrusted_extensions: Vec<String>,
+    pub shape: Option<Shape>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +136,7 @@ mod tests {
             guarded: Closed::default(),
             large_objects: Vec::new(),
             untrusted_extensions: Vec::new(),
+            shape: None,
         }
     }
 

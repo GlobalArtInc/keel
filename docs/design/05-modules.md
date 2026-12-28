@@ -1837,8 +1837,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
 ## The database client
 
 `keel-dbclient`, a library of L4 like `keel-host`, is the module `dbclient`. It has no functions,
-tables or migrations; it provides the services `DbClient` and `DbDumps`
-([Dumps of another server](#dumps-of-another-server)) of `keel_dbclient::api` and the
+tables or migrations; it provides the services `DbClient`, `DbDumps`
+([Dumps of another server](#dumps-of-another-server)) and `DbReturns`
+([Returns to another server](#returns-to-another-server)) of `keel_dbclient::api` and the
 dictionaries of its errors, and a bundle whose modules manage remote PostgreSQL, MariaDB or MySQL
 servers names it the way it names `host`. Every statement is built inside the crate: a caller
 passes a `Server` and names, never SQL text.
@@ -2031,7 +2032,8 @@ would have to run the program as `nobody` with that password in an environment e
 
 `DbClient::readable(server, database)` tells before a copy what the login can read. From the
 maintenance database it reads whether the login has `CONNECT`, the size, where the server tells it,
-and the version; without `CONNECT` it stops there. Then, in one session of the database itself:
+the version and the `Shape` of the database, that is, its encoding and its locale with the provider,
+which a return needs; without `CONNECT` it stops there. Then, in one session of the database itself:
 
 - the tables and sequences without `SELECT` and the schemas without `USAGE`. System and temporary
   schemas are left out. What belongs to an extension counts only when its rows go into a dump
@@ -2110,6 +2112,111 @@ not change, so on a server that speaks another language a refusal may arrive as 
 `dump_failed` with the same text. The last megabyte of the words is kept, and at most 1000
 characters are shown, from the first error on, with the signal that ended the program if one did,
 and nothing of them when the text carries the password.
+
+### Returns to another server
+
+`DbReturns::put_back(server, what, watch)` puts a copy made by `DbDumps` into a new database beside
+the present one, which it never touches. `withdraw(server, id, database)` removes what an unfinished
+return left and may be repeated. It answers `Withdrawn`: `left` names everything of the return that
+stayed on the server and why, and `is_finished` says that the return had come to its end, so the database
+is whole, belongs to its owner role and stays. That is how a caller learns of an end whose answer was
+lost; `withdraw` never drops such a database. After a refusal as `exists` the answer says nothing about
+this return, since the names are of others.
+
+A return that failed removes nothing by itself, and the caller calls `withdraw`. The one exception is
+`busy`: the database may be whole and only wait for its last step, so the caller repeats `put_back` with
+the same `id` instead.
+
+The author of a database controls code that the server runs while the copy is put back: functions in
+checks, indexes and materialized views. So the boundary is the login `pg_restore` signs in with, not
+the program that starts it, and `keel` runs it itself, as it runs `pg_dump`. The agent would add a
+root operation with connections to the outside and nothing to the boundary.
+
+- `pg_restore` signs in as a temporary login, `keel_restore_<id>`, with a one-time password of 32
+  random bytes. The login can do one thing: `SET ROLE` to the owner of the new database. Code that
+  says `RESET ROLE` becomes a login with the rights of `PUBLIC`. The password of the panel's login never
+  reaches the program. The login is valid for the time of the return and an hour more, and after its
+  trial it may hold one connection, which is all `pg_restore` opens.
+- The new database belongs to a role of its own, `<database>_owner`, which cannot log in. The former
+  owner may own other databases, and the code of the copy would get their rights.
+- Both roles carry a comment, `keel-dbclient returns the copy <id> into the database <database>`. The
+  database is ours only while its owner carries it. The code of the copy can neither set nor remove
+  it, since that takes `CREATEROLE`. The end of a return removes the comment, and from then on
+  `withdraw` leaves the database alone. A database or a role with one of these names and without the
+  comment is refused as `exists` and never touched, and so is an owner role that owns anything beside
+  the new database.
+
+A return goes in this order, and everything up to the third step changes nothing on the server:
+
+1. The program is `pg_restore`, chosen by the rules of `pg_dump`. Two returns run at once, one on a
+   server, and they do not wait for dumps. The SHA-256 of the file must be the one the caller names.
+2. The program lists the copy without a connection and without a password. Only the numbers of the
+   lines go into the list for the return, so a name out of the copy is never parsed again. The names of
+   extensions and schemas are read from the statements that create them, since the list does not quote a
+   name with a space.
+3. A server older than the one the copy was made from is refused.
+4. The owner is created with its comment, then the database from `template0`, closed to connections
+   until `PUBLIC` lost its rights. Its encoding and locale come from the `Shape` of the copy, else
+   from the source database if it is still there, else it is `UTF8`. A locale the server does not
+   know is an error of the server; no other is put in its place.
+5. An extension only a superuser may create is asked for before a row of the copy is in the database,
+   so a superuser never runs a command beside foreign code. The answer is `Waiting` with the commands
+   for the administrator, built from the names and not from the text of the copy, with `CASCADE` for the
+   extensions they need themselves; there is no temporary login at that time. The next call with the
+   same `id` goes on from here.
+6. The temporary login is created and tried once. When it does not get in, it is dropped at once, since
+   no code of the copy has run. When `pg_hba.conf` is the reason, the error `restore_login` carries the
+   line to add.
+7. `pg_restore` runs. The panel's login does not enter the new database any more. After it the login
+   loses `LOGIN` and its password, its sessions are ended, and the comment of the owner role gets the
+   ending `; restored`: the content is whole. This touches only the two roles of the return and does not
+   wait for other changes on the server.
+8. The last step waits up to ten minutes for another change on the server, where every other step waits
+   thirty seconds, and a stop ends that wait. It resets, in one transaction, what the code of the copy
+   could change as the owner: the settings of the database, the template mark, the limit of connections,
+   and the rights of everyone but the owner, with all that was granted on from them. Others lose their
+   membership in the login, the login its membership in the owner, and the comment is removed. Then the
+   login is dropped. A login that got a right on an object cannot be dropped: it stays without a
+   password, without `LOGIN` and without membership, and the answer names it.
+
+The next `put_back` with the same `id` decides by what it finds. A database whose owner role says
+`restored` gets only the last step. A temporary login means that code of the copy may have run in the
+database, so the database and the login are dropped and the return starts anew. A database without the
+login is still clean, and the return goes on in it.
+
+`Done` carries `handover`, three commands with which the administrator gives the database to its former
+owner: `CONNECT`, membership in the owner role, and that role as the default one in this database. It is
+empty when the former owner is gone, is privileged or reserved, or cannot log in.
+
+`pg_restore` 17 and newer always sends `SET transaction_timeout = 0`, which a server older than 17 does
+not know. For such a pair the program runs without `--exit-on-error`, and `keel` reads its words line by
+line. The first error must belong to that command and come before any entry of the copy; a second error
+ends the process group at once and is the reason. The return is good only when the program ends with
+status 1, had this one error and says so in its last line. The code of a copy can print a line that looks
+like an error, which refuses the return, but not one that makes a failed return look good. In every other
+pair only status 0 is good. The program always runs with `--verbose`: from 15 on it names the entry an
+error belongs to only then.
+
+A stop, the end of the time and a caller that went away end the process group as in a dump. A step of SQL
+that began is finished first, and `withdraw` waits for a return with the same `id` that is still ending.
+It ends the sessions of the temporary login, drops the database and then both roles, and touches nothing
+that lost the comment or changed its owner. While the database cannot be dropped, the login stays too: it
+is the sign that code of the copy ran there. A database a person renamed stays, and so does its owner role.
+A return gets the time of a dump, by the greater of the size of the database and the size of the file.
+
+A session that code of the copy let in with the temporary login outlives the last step, on 14 and 15 with
+the rights of the owner. The administrator ends the sessions of the new database before an application is
+moved to it.
+
+The keys are `restore_program`, `restore_file`, `restore_version`, `restore_login`, `restore_denied`,
+`restore_space`, `restore_stopped`, `restore_timeout` and `restore_failed`, beside `exists`, `connect`,
+`auth`, `tls` and `busy`. An error shows the entry of the copy and its first line. The lines `DETAIL`,
+`CONTEXT` and `Command was` are left out, since they hold rows of the clients.
+
+What does not come back: the rights of logins, the settings of the database, tablespaces, publications,
+subscriptions and event triggers; `left_out` names the first twenty triggers. A copy with functions in C,
+with objects of `postgres_fdw` or with rows in the tables of an extension, as PostGIS keeps them, may end
+with `restore_denied` and is then put back by hand by the administrator of the server.
 
 ## The panel bundle
 

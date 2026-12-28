@@ -1,7 +1,8 @@
 use keel_sdk::Result;
 
+use super::back::shape_of;
 use super::{Session, fail};
-use crate::api::{Closed, LargeObjects, Readable, Server};
+use crate::api::{Closed, LargeObjects, Readable, Server, Shape};
 use crate::dump::Facts;
 use crate::error::{self, NOT_FOUND};
 use crate::name;
@@ -85,6 +86,7 @@ pub(crate) async fn readable(server: &Server, database: &str) -> Result<Readable
         .fetch_optional(&mut session.conn)
         .await
         .map_err(fail(server))?;
+    let shape = shape_of(&mut session, database).await?;
     let major = session.version / 10_000;
     session.close().await;
     let Some((login, database, connect, size)) = door else {
@@ -93,11 +95,12 @@ pub(crate) async fn readable(server: &Server, database: &str) -> Result<Readable
             format!("the database {database}"),
         ));
     };
+    let size_bytes = size.and_then(|size| u64::try_from(size).ok());
     let mut readable = Readable {
         login,
         database,
         major,
-        size_bytes: size.and_then(|size| u64::try_from(size).ok()),
+        size_bytes,
         connect,
         tables: Closed::default(),
         sequences: Closed::default(),
@@ -105,6 +108,10 @@ pub(crate) async fn readable(server: &Server, database: &str) -> Result<Readable
         guarded: Closed::default(),
         large_objects: Vec::new(),
         untrusted_extensions: Vec::new(),
+        shape: shape.map(|shape| Shape {
+            size_bytes,
+            ..shape
+        }),
     };
     if !connect {
         return Ok(readable);

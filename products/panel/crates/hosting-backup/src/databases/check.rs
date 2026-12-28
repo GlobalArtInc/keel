@@ -308,6 +308,7 @@ mod tests {
             guarded: Closed::default(),
             large_objects: Vec::new(),
             untrusted_extensions: Vec::new(),
+            shape: None,
         }
     }
 

@@ -16,6 +16,8 @@ use sqlx::{Connection, Executor};
 
 #[path = "postgres/dump.rs"]
 mod dump;
+#[path = "postgres/restore.rs"]
+mod restore;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -203,7 +205,8 @@ async fn clean(connection: &mut PgConnection, prefix: &str) -> Vec<String> {
         }
     }
     let roles: Vec<String> = sqlx::query_scalar(
-        "SELECT rolname::text FROM pg_roles WHERE rolname LIKE $1 ORDER BY rolname LIKE '%\\_svc'",
+        "SELECT rolname::text FROM pg_roles WHERE rolname LIKE $1 \
+        OR rolname LIKE 'keel\\_restore\\_' || $1 ORDER BY rolname LIKE '%\\_svc'",
     )
     .bind(&pattern)
     .fetch_all(&mut *connection)
