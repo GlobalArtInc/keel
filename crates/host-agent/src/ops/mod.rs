@@ -76,6 +76,7 @@ const OP_HOME_REMOVE: &str = "host.home.remove";
 const OP_HOME_CHMOD: &str = "host.home.chmod";
 const OP_HOME_READ: &str = "host.home.read";
 const OP_HOME_WRITE: &str = "host.home.write";
+const OP_HOME_WAY: &str = "host.home.way";
 const OP_SERVICE_RELOAD: &str = "host.service.reload";
 const OP_SERVICE_RESTART: &str = "host.service.restart";
 const OP_SERVICE_LIST: &str = "host.service.list";
@@ -104,7 +105,7 @@ const CATALOGUE_CLASS: &str = "host";
 const SOFTWARE: &str = "software";
 const COPY_ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
 
-const BUILT_IN: [(&str, BuiltIn); 55] = [
+const BUILT_IN: [(&str, BuiltIn); 56] = [
     (OP_USER_GET, BuiltIn::Read),
     (OP_USER_LIST, BuiltIn::Read),
     (OP_USER_CHECK, BuiltIn::Read),
@@ -125,6 +126,7 @@ const BUILT_IN: [(&str, BuiltIn); 55] = [
     (OP_NODE_FACTS, BuiltIn::Read),
     (OP_PANEL_SEEN, BuiltIn::Contact),
     (OP_HOME_LIST, BuiltIn::HomeList),
+    (OP_HOME_WAY, BuiltIn::HomeWay),
     (software::OP_INSTALL, BuiltIn::Software),
     (software::OP_REMOVE, BuiltIn::Software),
     (pgdump::OP_DUMP, BuiltIn::PostgresCopy),
@@ -235,6 +237,7 @@ enum BuiltIn {
     Read,
     Contact,
     HomeList,
+    HomeWay,
     Host,
     Software,
     PostgresCopy,
@@ -246,7 +249,7 @@ enum BuiltIn {
 
 impl BuiltIn {
     fn reads(self) -> bool {
-        matches!(self, Self::Read | Self::HomeList)
+        matches!(self, Self::Read | Self::HomeList | Self::HomeWay)
     }
 }
 
@@ -381,6 +384,9 @@ impl Context {
         if copies_a_database(request) {
             return COPY_ANSWER_LIMIT;
         }
+        if request.op == OP_HOME_WAY {
+            return self.policy.answer_limit().min(home::WAY_ANSWER_LIMIT);
+        }
         self.operations
             .get(&request.op)
             .and_then(Operation::limit)
@@ -491,6 +497,7 @@ impl Context {
         match built_in(op).ok_or_else(|| unknown(op))? {
             BuiltIn::Read | BuiltIn::Contact => Ok(locks.read(op)),
             BuiltIn::HomeList => Ok(locks.read(op).then(locks.shared_accounts())),
+            BuiltIn::HomeWay => Ok(home::claim_way(locks, &parse(args)?)),
             BuiltIn::Host => Ok(locks.host()),
             BuiltIn::Software => Ok(locks.objects([Object::Named {
                 class: CATALOGUE_CLASS.to_owned(),
@@ -672,6 +679,7 @@ fn execute(
         OP_HOME_CHMOD => home::chmod(&call, parse(args)?),
         OP_HOME_READ => home::read(&call, parse(args)?),
         OP_HOME_WRITE => home::write(&call, parse(args)?),
+        OP_HOME_WAY => home::way(&call, parse(args)?),
         OP_SERVICE_RELOAD => service::reload(&call, parse(args)?),
         OP_SERVICE_RESTART => service::restart(&call, parse(args)?),
         OP_SERVICE_LIST => service::list(&call, parse::<Empty>(args).map(drop)?),
@@ -1091,6 +1099,7 @@ mod tests {
                  host.postgres.cluster host.software.list host.software.progress",
             ),
             (BuiltIn::HomeList, "host.home.list"),
+            (BuiltIn::HomeWay, "host.home.way"),
             (
                 BuiltIn::Host,
                 "host.user.create host.user.modify host.group.create host.group.delete \
@@ -1114,7 +1123,7 @@ mod tests {
             (BuiltIn::Deletion, "host.user.delete"),
             (BuiltIn::Process, "host.plugin.spawn host.plugin.stop"),
         ] {
-            let read = matches!(known, BuiltIn::Read | BuiltIn::HomeList);
+            let read = matches!(known, BuiltIn::Read | BuiltIn::HomeList | BuiltIn::HomeWay);
             for name in names.split_whitespace() {
                 assert_eq!(built_in(name), Some(known), "{name}");
                 assert_eq!(callers(name), [true, true, read, read], "{name}");

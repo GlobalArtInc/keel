@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use keel_types::way::{Looker, Way};
 use nix::fcntl::OFlag;
 use serde::Serialize;
 
@@ -16,6 +17,7 @@ pub(crate) const REMOVE: &str = "remove";
 pub(crate) const CHMOD: &str = "chmod";
 pub(crate) const READ: &str = "read";
 pub(crate) const WRITE: &str = "write";
+pub(crate) const WAY: &str = "way";
 
 pub(crate) const EXIT_IO: u8 = 1;
 pub(crate) const EXIT_USAGE: u8 = 2;
@@ -115,6 +117,9 @@ fn run(args: &[OsString], input: &mut dyn Read, output: &mut dyn Write) -> Resul
         return Err(HomeError::Usage(format!(
             "{SUBCOMMAND} takes {HOME_FLAG} and an absolute home first"
         )));
+    }
+    if let (WAY, [root]) = (*op, operands) {
+        return way(home, root, output);
     }
     let home = Path::new(home)
         .canonicalize()
@@ -240,6 +245,17 @@ fn list(home: &Path, dir: &str, output: &mut dyn Write) -> Result<(), HomeError>
             source: io::Error::other(error),
         }
     })
+}
+
+fn way(home: &str, root: &str, output: &mut dyn Write) -> Result<(), HomeError> {
+    let link = |path: &str| {
+        let meta = fs::symlink_metadata(path)?;
+        Ok(meta.is_symlink().then(|| meta.uid()))
+    };
+    let target = |path: &str| Ok(fs::metadata(path)?.uid());
+    let failed = |source| io_error(Path::new(home), source);
+    let way = Way::find(Looker::Account, home, root, link, target).map_err(failed)?;
+    serde_json::to_writer(output, &way).map_err(|error| failed(error.into()))
 }
 
 fn mkdir(home: &Path, path: &str) -> Result<(), HomeError> {
@@ -469,6 +485,37 @@ mod tests {
             .run(CHMOD, &[&home.at("site"), "4755"], b"")
             .unwrap_err();
         assert_eq!(mode.code(), EXIT_USAGE, "{mode}");
+    }
+
+    #[test]
+    fn the_way_to_a_root_names_the_refused_level_and_never_where_its_link_leads() {
+        let home = Home::new();
+        fs::create_dir(home.home().join("site")).unwrap();
+        symlink("/usr", home.home().join("site/link")).unwrap();
+        for (root, told) in [
+            ("site", r#"{"way":"open"}"#),
+            (
+                "site/link/share",
+                r#"{"way":"refused","path":"site/link","target":"foreign"}"#,
+            ),
+        ] {
+            let answer = home.run(WAY, &[root], b"").unwrap();
+            assert_eq!(String::from_utf8(answer).unwrap(), told);
+        }
+    }
+
+    #[test]
+    fn a_link_of_the_account_into_a_directory_it_may_not_search_is_unseen_and_not_hidden() {
+        let home = Home::new();
+        let closed = home.dir.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(closed.join("site"), home.home().join("site")).unwrap();
+        let answer = home.run(WAY, &["site/public"], b"").unwrap();
+        assert_eq!(
+            String::from_utf8(answer).unwrap(),
+            r#"{"way":"refused","path":"site","target":"unseen"}"#
+        );
     }
 
     #[test]

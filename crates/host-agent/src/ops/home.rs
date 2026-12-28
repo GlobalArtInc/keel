@@ -5,16 +5,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
+use keel_types::way::Way;
 use nix::fcntl::OFlag;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::exec::capture_with;
+use super::locks::{Claim, Locks};
+use super::turns::Object;
 use super::user::inside;
-use super::{Call, Dest};
+use super::{CATALOGUE_CLASS, Call, Dest, OP_HOME_WAY};
 use crate::home::{
     CHMOD, EXIT_EXISTS, EXIT_IO, EXIT_KIND, EXIT_NOT_FOUND, EXIT_OUTSIDE, EXIT_USAGE, HOME_FLAG,
-    LIST, MKDIR, READ, REMOVE, RENAME, SUBCOMMAND, WRITE, parse_mode,
+    LIST, MKDIR, READ, REMOVE, RENAME, SUBCOMMAND, WAY, WRITE, parse_mode,
 };
 use crate::policy::tool;
 use crate::process;
@@ -24,6 +27,9 @@ use crate::protocol::{
 
 const PATH_LIMIT: usize = 4096;
 const NAME_LIMIT: usize = 255;
+const SAID_LIMIT: usize = 512;
+const LOOK_LIMIT: Duration = Duration::from_secs(2);
+pub(super) const WAY_ANSWER_LIMIT: Duration = Duration::from_secs(5);
 pub(super) const AGENT_EXEC: &str = "agent-exec";
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +77,13 @@ pub(super) struct Write {
     user: String,
     path: String,
     source: Dest,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Root {
+    user: String,
+    root: String,
 }
 
 struct Account<'a> {
@@ -173,7 +186,90 @@ pub(super) fn write(call: &Call<'_>, args: Write) -> Result<Value, Failure> {
     Ok(json!({ "bytes": bytes }))
 }
 
+pub(super) fn claim_way(locks: &Locks, args: &Root) -> Claim {
+    let object = Object::Named {
+        class: CATALOGUE_CLASS.to_owned(),
+        key: format!("way {}", args.user),
+    };
+    locks.read_of(OP_HOME_WAY, object)
+}
+
+pub(super) fn way(call: &Call<'_>, args: Root) -> Result<Value, Failure> {
+    let account = known_account(call, &args.user)?;
+    in_a_home_root(call, &account)?;
+    let root = &args.root;
+    let levels = parts(&account, root)?;
+    if levels.is_empty() || levels.join("/") != *root {
+        return Err(Failure::args(
+            "the root names levels below the home, none of them empty or a dot",
+        ));
+    }
+    let output = process::run_until_gone(
+        &call.policy.tools().keel,
+        &worker(call, &account, WAY, &[root])?,
+        LOOK_LIMIT,
+    )?;
+    if !output.status.success() {
+        let said: String = String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .take(SAID_LIMIT)
+            .collect();
+        tracing::warn!(
+            account = account.name,
+            status = %output.status,
+            stderr = ?said,
+            "a look at the way to a root failed"
+        );
+        return Err(Failure::new(
+            ERROR_EXEC_FAILED,
+            format!("{SUBCOMMAND} {WAY} exited with {}", output.status),
+        ));
+    }
+    let way = believed(&output.stdout, root).ok_or_else(|| {
+        Failure::new(
+            ERROR_EXEC_FAILED,
+            format!("{SUBCOMMAND} {WAY} did not tell a way to the root"),
+        )
+    })?;
+    Ok(json!(way))
+}
+
+fn believed(told: &[u8], root: &str) -> Option<Way> {
+    serde_json::from_slice(told)
+        .ok()
+        .filter(|way: &Way| way.is_within(root))
+}
+
+fn in_a_home_root(call: &Call<'_>, account: &Account<'_>) -> Result<(), Failure> {
+    let parent = account.home.file_name().and(account.home.parent());
+    let holds = |root: &String| {
+        call.policy
+            .root(root)
+            .is_some_and(|dir| parent == Some(dir))
+            || call
+                .root_dir(root)
+                .is_ok_and(|dir| parent == Some(dir.as_path()))
+    };
+    if !call.bare() || call.naming.home_roots.iter().any(holds) {
+        Ok(())
+    } else {
+        Err(Failure::policy(format!(
+            "the home of {} is in no home root of the product",
+            account.name
+        )))
+    }
+}
+
 fn account<'a>(call: &Call<'_>, name: &'a str) -> Result<Account<'a>, Failure> {
+    let account = known_account(call, name)?;
+    let home = account
+        .home
+        .canonicalize()
+        .map_err(|error| Failure::io(account.home.display(), &error))?;
+    Ok(Account { home, ..account })
+}
+
+fn known_account<'a>(call: &Call<'_>, name: &'a str) -> Result<Account<'a>, Failure> {
     call.account_name(name)?;
     let range = call.uid_range()?;
     let user = call.accounts().user(name)?.ok_or_else(|| {
@@ -184,16 +280,13 @@ fn account<'a>(call: &Call<'_>, name: &'a str) -> Result<Account<'a>, Failure> {
     })?;
     inside(range, user.uid, name)?;
     inside(range, user.gid, name)?;
-    let home = Path::new(&user.home);
+    let home = PathBuf::from(&user.home);
     if !home.is_absolute() {
         return Err(Failure::policy(format!(
             "the home {} of {name} is not absolute",
             user.home
         )));
     }
-    let home = home
-        .canonicalize()
-        .map_err(|error| Failure::io(home.display(), &error))?;
     Ok(Account {
         name,
         uid: user.uid,
@@ -374,4 +467,28 @@ fn staged_file(path: &Path, owner: u32) -> Result<File, Failure> {
         )));
     }
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_believed_when_it_names_a_level_of_the_root_and_nothing_else_of_it_is_kept() {
+        let told = br#"{"way":"refused","path":"site","target":"own","to":"/root/secret"}"#;
+        assert_eq!(
+            json!(believed(told, "site/public")),
+            json!({ "way": "refused", "path": "site", "target": "own" })
+        );
+        for told in [
+            "",
+            "/root/secret",
+            r#"{"way":"refused","path":"/root/secret","target":"own"}"#,
+            r#"{"way":"refused","path":"sit","target":"own"}"#,
+            r#"{"way":"refused","path":"","target":"own"}"#,
+            r#"{"way":"refused","path":"site","target":"/root/secret"}"#,
+        ] {
+            assert_eq!(believed(told.as_bytes(), "site/public"), None, "{told}");
+        }
+    }
 }

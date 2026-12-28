@@ -1,38 +1,19 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::future::Future;
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use keel::sdk::tokio;
 use keel::sdk::tokio::sync::oneshot;
 use keel::sdk::tokio::time::timeout;
-use rustix::io::Errno;
+use keel::types::way::{Looker, Way};
 
-const ROOT_UID: u32 = 0;
 const LOOK_MAX: Duration = Duration::from_secs(2);
 const LOOKS_MAX: usize = 16;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Target {
-    Own,
-    Foreign,
-    Unseen,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Refused {
-    pub path: String,
-    pub target: Target,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Way {
-    Open,
-    Refused(Refused),
-    Hidden,
-}
 
 #[derive(Clone, Default)]
 pub(crate) struct Looks(Arc<Mutex<BTreeSet<String>>>);
@@ -51,6 +32,13 @@ impl Drop for Look {
 impl Looks {
     pub(crate) async fn way(&self, site: &str, home: String, root: String) -> io::Result<Way> {
         self.run(site, LOOK_MAX, move || way(&home, &root)).await
+    }
+
+    pub(crate) async fn ask<F>(&self, site: &str, question: F) -> io::Result<F::Output>
+    where
+        F: Future<Output: Send> + Send + 'static,
+    {
+        self.answer(site, LOOK_MAX, question).await
     }
 
     fn going(&self) -> MutexGuard<'_, BTreeSet<String>> {
@@ -90,65 +78,37 @@ impl Looks {
             Err(_) => Err(ErrorKind::TimedOut.into()),
         }
     }
+
+    async fn answer<F>(&self, site: &str, longest: Duration, question: F) -> io::Result<F::Output>
+    where
+        F: Future<Output: Send> + Send + 'static,
+    {
+        let going = self.begin(site)?;
+        let answer = tokio::spawn(async move {
+            let answer = question.await;
+            drop(going);
+            answer
+        });
+        match timeout(longest, answer).await {
+            Ok(answer) => answer.map_err(io::Error::other),
+            Err(_) => Err(ErrorKind::TimedOut.into()),
+        }
+    }
 }
 
 fn way(home: &str, root: &str) -> io::Result<Way> {
-    known(walk(home, root))
-}
-
-fn known(walked: io::Result<Option<Refused>>) -> io::Result<Way> {
-    match walked {
-        Ok(None) => Ok(Way::Open),
-        Ok(Some(refused)) => Ok(Way::Refused(refused)),
-        Err(error) if leads_nowhere(&error) => Ok(Way::Open),
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => Ok(Way::Hidden),
-        Err(error) => Err(error),
-    }
-}
-
-fn leads_nowhere(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidFilename
-    ) || error.raw_os_error() == Some(Errno::LOOP.raw_os_error())
-}
-
-fn walk(home: &str, root: &str) -> io::Result<Option<Refused>> {
-    let user = fs::metadata(home)?.uid();
-    let mut path = home.to_owned();
-    for level in root.split('/') {
-        path.push('/');
-        path.push_str(level);
-        let link = fs::symlink_metadata(&path)?;
-        if !link.is_symlink() {
-            continue;
-        }
-        let target = fs::metadata(&path).map(|target| target.uid());
-        if let Some(target) = judge(user, link.uid(), target)? {
-            return Ok(Some(Refused { path, target }));
-        }
-    }
-    Ok(None)
-}
-
-fn judge(user: u32, link: u32, target: io::Result<u32>) -> io::Result<Option<Target>> {
-    match target {
-        Ok(target) if target == link => Ok(None),
-        Ok(target) if target == user && target != ROOT_UID => Ok(Some(Target::Own)),
-        Ok(_) => Ok(Some(Target::Foreign)),
-        Err(error) if error.kind() == ErrorKind::PermissionDenied && link != user => {
-            Ok(Some(Target::Unseen))
-        }
-        Err(error) => Err(error),
-    }
+    let link = |path: &str| {
+        let meta = fs::symlink_metadata(path)?;
+        Ok(meta.is_symlink().then(|| meta.uid()))
+    };
+    let target = |path: &str| Ok(fs::metadata(path)?.uid());
+    Way::find(Looker::Panel, home, root, link, target)
 }
 
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
     use std::sync::mpsc;
-
-    use keel::sdk::tokio;
 
     use super::*;
 
@@ -169,6 +129,23 @@ mod tests {
         drop(release);
         let ended = async {
             while looks.begin("a").is_err() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), ended).await.unwrap();
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn an_answer_that_is_late_keeps_the_place_of_its_site_until_it_comes() {
+        let looks = Looks::default();
+        let (release, hold) = oneshot::channel::<()>();
+        let late = looks.answer("a", Duration::from_millis(20), hold).await;
+        assert_eq!(late.unwrap_err().kind(), ErrorKind::TimedOut);
+        let again = looks.ask("a", async {}).await;
+        assert_eq!(again.unwrap_err().kind(), ErrorKind::WouldBlock);
+        release.send(()).unwrap();
+        let ended = async {
+            while looks.ask("a", async {}).await.is_err() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         };
@@ -212,33 +189,5 @@ mod tests {
         ] {
             assert_eq!(way(home, root).unwrap(), Way::Open, "{root}");
         }
-    }
-
-    #[test]
-    fn a_link_of_another_owner_is_refused_and_named_by_what_is_known_of_its_target() {
-        for (user, link, target, judged) in [
-            (1001, 1001, 1001, None),
-            (1001, 0, 0, None),
-            (1001, 0, 1001, Some(Target::Own)),
-            (1001, 1001, 1002, Some(Target::Foreign)),
-            (1001, 1001, 0, Some(Target::Foreign)),
-            (0, 1001, 0, Some(Target::Foreign)),
-        ] {
-            assert_eq!(judge(user, link, Ok(target)).unwrap(), judged);
-        }
-        let hidden = || Err(ErrorKind::PermissionDenied.into());
-        assert_eq!(judge(1001, 0, hidden()).unwrap(), Some(Target::Unseen));
-        assert!(judge(1001, 1001, hidden()).is_err());
-        assert!(judge(1001, 0, Err(ErrorKind::NotFound.into())).is_err());
-    }
-
-    #[test]
-    fn only_a_refusal_hides_a_path_and_any_other_failure_is_an_error() {
-        let hidden = known(Err(ErrorKind::PermissionDenied.into()));
-        assert_eq!(hidden.unwrap(), Way::Hidden);
-        for errno in [Errno::MFILE, Errno::IO] {
-            assert!(known(Err(errno.into())).is_err(), "{errno}");
-        }
-        assert!(known(Err(io::Error::other("the task was cancelled"))).is_err());
     }
 }

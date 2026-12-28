@@ -408,7 +408,7 @@ fn write_stubs(root: &Path) {
     stub(
         root,
         "keel",
-        "echo \"keel $*\" >> LOG\n[ \"$1\" = agent-exec ] && [ \"$2\" = --uid ] || exit 126\nshift 3\n[ \"$1\" = --policy ] && shift 2\nshift\n[ \"$1\" = agent-home ] && [ \"$2\" = --home ] || exit 2\nshift 3\nop=$1; shift\ncase $op in\n  list) printf '{\"entries\":[],\"truncated\":false}';;\n  write) cat > \"$1\";;\n  read) cat \"$1\";;\n  rename) if [ -e \"$2\" ]; then echo \"$2 already exists\" >&2; exit 4; fi; mv \"$1\" \"$2\";;\n  *) exit 2;;\nesac\n",
+        "echo \"keel $*\" >> LOG\n[ \"$1\" = agent-exec ] && [ \"$2\" = --uid ] || exit 126\nshift 3\n[ \"$1\" = --policy ] && shift 2\nshift\n[ \"$1\" = agent-home ] && [ \"$2\" = --home ] || exit 2\nshift 3\nop=$1; shift\ncase $op in\n  list) printf '{\"entries\":[],\"truncated\":false}';;\n  write) cat > \"$1\";;\n  read) cat \"$1\";;\n  way) echo '/root/secret' >&2; cat ROOT/told-way;;\n  rename) if [ -e \"$2\" ]; then echo \"$2 already exists\" >&2; exit 4; fi; mv \"$1\" \"$2\";;\n  *) exit 2;;\nesac\n",
     );
     stub(
         root,
@@ -1725,6 +1725,7 @@ fn every_catalogue_operation_refuses_an_argument_it_does_not_know() {
         "host.home.chmod",
         "host.home.read",
         "host.home.write",
+        "host.home.way",
         "host.postgres.cluster",
         "host.postgres.login",
     ] {
@@ -2093,6 +2094,55 @@ fn a_home_operation_runs_the_worker_as_the_account_and_never_leaves_its_home() {
     );
 }
 
+#[test]
+fn the_way_to_a_root_is_looked_at_as_an_account_whose_home_is_in_a_home_root_of_the_product() {
+    let ids = ids();
+    let mut site = Site::start_bare("way", &ids);
+    let home = site.www().join("alice").display().to_string();
+    site.add_accounts(&[
+        ("alice", ids.uid, ids.gid, home.as_str()),
+        ("dora", ids.uid + 1, ids.gid + 1, "/home/dora"),
+        ("mx_bob", ids.uid + 2, ids.gid + 2, home.as_str()),
+        ("sam", ids.outside, ids.outside, home.as_str()),
+    ]);
+    let asked = |user: &str, root: &str| json!({ "user": user, "root": root });
+    for user in ["root", "dora", "mx_bob", "sam"] {
+        let answer = site.call("host.home.way", "panel", asked(user, "site"));
+        refused(&answer, "host.error.policy");
+    }
+    let answer = site.call("host.home.way", "dns", asked("alice", "site"));
+    refused(&answer, "host.error.policy");
+    let answer = site.call("host.home.way", "panel", asked("ghost", "site"));
+    refused(&answer, "host.error.not_found");
+    for (root, key) in [
+        ("/etc", "host.error.policy"),
+        ("site/../../bob", "host.error.policy"),
+        ("", "host.error.args"),
+        ("./site", "host.error.args"),
+        ("site//public", "host.error.args"),
+        ("site/", "host.error.args"),
+    ] {
+        let answer = site.call("host.home.way", "panel", asked("alice", root));
+        refused(&answer, key);
+    }
+    assert!(site.calls().is_empty(), "{:?}", site.calls());
+
+    let failed = site.call("host.home.way", "panel", asked("alice", "site/public"));
+    let detail = refused(&failed, "host.error.exec_failed");
+    assert!(!detail.contains("secret"), "{detail}");
+    let told = json!({ "way": "refused", "path": "site", "target": "foreign" });
+    fs::write(site.root().join("told-way"), told.to_string()).expect("the answer of the look");
+    let answer = site.call("host.home.way", "panel", asked("alice", "site/public"));
+    assert_eq!(answer["data"], told, "{answer}");
+    let calls = site.calls();
+    let look = calls.last().expect("a call");
+    assert!(
+        look.starts_with(&format!("keel agent-exec --uid {} ", ids.uid))
+            && look.ends_with(&format!(" agent-home --home {home} way site/public")),
+        "{look}"
+    );
+}
+
 fn account_operations(name: &str) -> Vec<(&'static str, Value)> {
     let limits = json!({ "soft": 0, "hard": 0 });
     vec![
@@ -2108,6 +2158,7 @@ fn account_operations(name: &str) -> Vec<(&'static str, Value)> {
         ),
         ("host.user.get", json!({ "name": name })),
         ("host.home.list", json!({ "user": name, "path": "" })),
+        ("host.home.way", json!({ "user": name, "root": "site" })),
         (
             "host.quota.set",
             json!({ "user": name, "root": "www", "blocks": limits, "inodes": limits }),

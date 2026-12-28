@@ -1228,6 +1228,45 @@ async fn a_link_nginx_does_not_follow_is_a_problem_and_a_look_that_fails_leaves_
 }
 
 #[tokio::test]
+async fn a_link_in_a_home_closed_to_the_panel_is_named_by_the_agent_and_stays_named_while_it_fails()
+{
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let params = json!({ "user": alice, "domain": "a.example" });
+    let id = site_of(&harness, Who::A1, params).await;
+    served(&harness, &id, "active").await;
+    let (_, link) = leads_to_usr(&site, "alice", "a.example");
+    let home = site.home("alice");
+    let told = site.path("told-way");
+    fs::write(
+        &told,
+        r#"{"way":"refused","path":"a.example","target":"foreign"}"#,
+    )
+    .expect("the answer of the look");
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o000)).expect("the home is closed");
+    let database = harness.stop().await;
+
+    let harness = composed(&site).database(database).boot().await;
+    let links = [link];
+    problems_become(&harness, LINKS, &links).await;
+    let looked = format!("/keel agent-home --home {} way a.example", home.display());
+    let calls = site.calls();
+    let look = calls.iter().find(|call| call.ends_with(&looked));
+    assert!(
+        look.is_some_and(|call| call.starts_with("keel agent-exec --uid 1000")),
+        "{calls:?}"
+    );
+    fs::remove_file(&told).expect("the look fails");
+    run_job(&harness, POLL_JOB).await;
+    assert_eq!(rows(&harness, LINKS).await, links);
+    fs::write(&told, r#"{"way":"hidden"}"#).expect("the answer of the look");
+    problems_become(&harness, LINKS, &[]).await;
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).expect("the home opens");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_root_deeper_than_the_limit_is_refused_but_a_site_that_has_one_goes_on() {
     let site = Site::new();
     let harness = panel(&site).await;

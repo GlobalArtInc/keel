@@ -19,6 +19,7 @@ pub mod principal;
 pub mod task;
 pub mod texts;
 pub mod ui;
+pub mod way;
 
 pub use boot::{
     Badge, Boot, BootBrand, BootMenuGroup, BootMenuGrowth, BootMenuItem, BootPrincipal,

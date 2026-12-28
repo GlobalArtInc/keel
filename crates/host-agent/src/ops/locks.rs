@@ -74,6 +74,14 @@ impl Default for Locks {
 
 impl Locks {
     pub(super) fn read(&self, op: &str) -> Claim {
+        Claim::of([self.reading(op)])
+    }
+
+    pub(super) fn read_of(&self, op: &str, object: Object) -> Claim {
+        Claim::of([self.turn([object]), self.reading(op)])
+    }
+
+    fn reading(&self, op: &str) -> Step {
         let places = Arc::clone(
             self.reads
                 .lock()
@@ -81,10 +89,10 @@ impl Locks {
                 .entry(op.to_owned())
                 .or_insert_with(|| Arc::new(Semaphore::new(READS))),
         );
-        Claim::of([Step::new(
+        Step::new(
             Gate::Place(places),
             format!("one of the {READS} places of {op}"),
-        )])
+        )
     }
 
     pub(super) fn host(&self) -> Claim {

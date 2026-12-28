@@ -3,10 +3,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::types::way::{Refused, Target};
 use keel_system::notify::api::{ProblemSource, Problems, Raise, Severity};
 
 use crate::host::{DETACHED, Effects, Renderer, Turn, unlooked};
-use crate::links::{Refused, Target};
 use crate::site;
 
 pub(crate) const OUTDATED: &str = "hosting.site.outdated";
