@@ -98,16 +98,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Take the words
-        uses: ./.github/actions/words
-        with:
-          mode: use
-
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
           shared-key: lint
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
 
       - name: Format
         run: cargo fmt --all --check
@@ -1122,17 +1122,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download the words
-        uses: ./.github/actions/words
-        with:
-          mode: fetch
-          hand-out: 'false'
-
       - name: Set up Rust
         uses: ./.github/actions/rust-setup
         with:
           shared-key: rehearsal
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+          hand-out: 'false'
 
       - name: Wait for the test services
         uses: ./.github/actions/wait-for-services
