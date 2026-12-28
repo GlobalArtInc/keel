@@ -11,9 +11,9 @@ use crate::busy::{self, container_in, is_about, of_container};
 use crate::entity::{container, operation};
 use crate::offers::OWN;
 use crate::operation::State;
-use crate::page::{found, ports_there, recorded_ports};
+use crate::page::{found, holds_its_ports, recorded_ports};
 
-const ENDED: [State; 4] = [State::Done, State::Failed, State::Lost, State::Cancelled];
+pub(crate) const ENDED: [State; 4] = [State::Done, State::Failed, State::Lost, State::Cancelled];
 
 struct Deeds {
     underway: Vec<operation::Model>,
@@ -57,20 +57,6 @@ pub async fn subjects_in<P>(call: &Call<P>, server: &str, project: &str) -> Resu
         .await?;
     let deeds = Deeds::on(call, &rows).await?;
     Ok(rows.into_iter().map(|row| deeds.told(row)).collect())
-}
-
-pub async fn ports_beside(db: &Db, server: &str, container: &str) -> Result<Vec<HostPort>> {
-    let others = container::Entity::find()
-        .filter(container::Column::ServerId.eq(server))
-        .filter(container::Column::Name.ne(container))
-        .filter(container::Column::Running.eq(true))
-        .all(db)
-        .await?;
-    let mut ports = Vec::new();
-    for row in &others {
-        ports.extend(ports_there(row)?);
-    }
-    Ok(ports)
 }
 
 impl Deeds {
@@ -118,7 +104,7 @@ impl Deeds {
             is_changed: !is_own && row.number.is_some(),
             is_leaving,
             is_busy,
-            is_running: row.running,
+            is_running: holds_its_ports(&row),
             ports: recorded_ports(&row)
                 .into_iter()
                 .map(|port| HostPort {

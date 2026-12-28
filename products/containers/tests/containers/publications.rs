@@ -1486,10 +1486,11 @@ async fn a_stopped_container_does_not_come_up_on_a_port_of_another_domain() {
     let agent = docker();
     let harness = booted(&agent, with_panel(transfer.path())).await;
     let (publication, _) = published(&harness).await;
-    let see = async |jobs_run: bool| {
-        let containers = [("api", 'a', false, 1), ("jobs", 'b', jobs_run, 2)];
-        let containers = containers.map(|(name, digit, is_running, number)| {
-            let mut one = own(name, digit, is_running, number);
+    let see = async |jobs: &str| {
+        let containers = [("api", 'a', "exited", 1), ("jobs", 'b', jobs, 2)];
+        let containers = containers.map(|(name, digit, status, number)| {
+            let mut one = own(name, digit, status != "exited", number);
+            one["status"] = json!(status);
             one["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
             one
         });
@@ -1502,7 +1503,7 @@ async fn a_stopped_container_does_not_come_up_on_a_port_of_another_domain() {
         "containers.image.pull",
         failed("containers.failed.no_container", json!({})),
     );
-    see(false).await;
+    see("exited").await;
     let jobs = picked(&harness, "jobs").await;
     for function in [START, UPDATE] {
         let refused = error(&harness, function, jobs.clone()).await;
@@ -1512,16 +1513,21 @@ async fn a_stopped_container_does_not_come_up_on_a_port_of_another_domain() {
         assert_eq!(refused.params["domain"], json!(DOMAIN));
         assert_eq!(refused.params["port"], json!("8081"));
     }
+    see("restarting").await;
+    for function in [RESTART, UPDATE] {
+        let refused = error(&harness, function, jobs.clone()).await;
+        assert_eq!(refused.key, SERVER_PORT_TAKEN, "{function}");
+    }
     assert!(rows(&harness, OPERATIONS).await.is_empty());
     assert!(rows(&harness, RUNS).await.is_empty());
 
     data(&harness, START, picked(&harness, "api").await).await;
     ended(&harness, START, "done").await;
-    see(true).await;
+    see("running").await;
     data(&harness, UPDATE, jobs.clone()).await;
     ended(&harness, UPDATE, "failed").await;
 
-    see(false).await;
+    see("exited").await;
     data(&harness, DELETE, json!({ "id": publication })).await;
     finished(&harness).await;
     let resting = error(&harness, START, jobs.clone()).await;
@@ -1575,6 +1581,54 @@ async fn a_stopped_container_is_not_published_on_a_port_another_one_listens_on()
         assert_eq!(rows(&harness, SITES).await, site(8081));
         data(&harness, EDIT, to("81/tcp")).await;
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_publication_passes_over_a_taken_address_and_waits_for_a_container_being_made() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = Agent::start();
+    site_told(&agent, true);
+    let mut api = own("api", 'a', false, 1);
+    api["ports"] = json!([
+        port("127.0.0.1", 8081, "80/tcp"),
+        port("10.20.0.5", 8081, "80/tcp"),
+    ]);
+    let mut jobs = own("jobs", 'b', false, 2);
+    jobs["ports"] = json!([port("127.0.0.1", 8083, "80/tcp")]);
+    let mut stranger = container("stranger", 'd', "foreign", true);
+    stranger["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
+    let all = listing(vec![api, jobs, stranger], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let wanted = asked(&harness, "api", &user, "80/tcp", DOMAIN).await;
+    data(&harness, CREATE, wanted).await;
+    let beside = "shop.example http://10.20.0.5:8081";
+    assert_eq!(rows(&harness, SITES).await, [beside]);
+
+    agent.answers("containers.image.pull", running());
+    agent.answers("containers.op.wait", running());
+    data(&harness, NEW, new_on("next", 8083)).await;
+    let wanted = asked(&harness, "jobs", &user, "80/tcp", "jobs.example").await;
+    assert_eq!(
+        on_field(&harness, CREATE, wanted.clone()).await,
+        at("port", PORT_TAKEN)
+    );
+    let refusal = failed("containers.failed.no_container", json!({}));
+    agent.answers("containers.op.wait", refusal);
+    ended(&harness, NEW, "failed").await;
+    polled(&harness).await;
+
+    far_api(&harness).await;
+    far_ports(&harness, "127.0.0.1", [8083, 8084]).await;
+    let far_runs = "UPDATE containers_container SET running = true WHERE id = 'far'";
+    run(harness.db(), far_runs).await;
+    data(&harness, CREATE, wanted).await;
+    assert_eq!(
+        rows(&harness, SITES).await,
+        ["jobs.example http://127.0.0.1:8083", beside]
+    );
     harness.finish().await;
 }
 

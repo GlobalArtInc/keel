@@ -1356,9 +1356,15 @@ with its field renamed to the one of the form (`target` is `port`).
 - Only a container Keel made itself is published, in a stack or not, and only a port at an address
   a website may lead to (above). A port elsewhere is refused with the address it should be at
   (`port_address`), `127.0.0.1` on the server of the panel. Ports the server needs itself are refused
-  by KeelPanel, which `hosting.site.admitted` answers beforehand. A container that does not run is not
-  published on a port another container of any kind, running by the last reading of the server, has at that
-  address or at every one (`containers.refusal.port_taken`): the domain would lead to that one.
+  by KeelPanel, which `hosting.site.admitted` answers beforehand.
+- A container that does not run is not published on a port another container of the server has at that
+  address or at every one (`containers.refusal.port_taken`): the domain would lead to that one. The other
+  one is of any kind and runs by the last reading, or an operation under way, or newer than that reading,
+  is to bring it up: then its ports of the last reading count and those written in the order. If the port
+  inside comes out at several addresses, the website is led to the first that is admitted and free. Known
+  limits: the order of `containers.container.revert` does not name the ports of the previous version, and a
+  port without an address that a repeated `.update` or `.file.*` moves to a new address of the server is
+  counted at the former one.
 - While an operation on the container is under way, one on its stack included, `create` and `edit` are
   refused with `containers.failed.in_progress`: an apply has already checked its ports, and a new
   publication would pass that check by. An operation of either kind that did not succeed
@@ -1411,9 +1417,12 @@ with its field renamed to the one of the form (`target` is `port`).
   `containers.container.port.*`, `containers.container.file.*`, `containers.stack.start`, and an apply for a
   service it starts as it is. The refusal names the domain and the port. A container that runs, by the last
   reading of the server, has its ports already and is not asked about: `containers.container.restart` and
-  `containers.stack.restart` begin only for one that runs. Nobody is asked when a container comes up without
-  the panel: the agent starts a fallen one again and those with `want: running` after a boot or a restart of
-  the engine, and a person may start one past Keel. That is a known limit.
+  `containers.stack.restart` begin only for one that runs. One in the state `restarting` does not hold its
+  port, though it is about to: its neighbours are refused that port, and it counts as one that does not run
+  when it is started again, changed, published or followed. The functions of a stack still take it for one
+  that runs and do not ask, a known limit. Nobody is asked when a container comes up without the panel: the agent starts a
+  fallen one again and those with `want: running` after a boot or a restart of the engine, and a person may
+  start one past Keel. That is a known limit.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
   stack. A port without an address is one at the address the server tells.
@@ -1446,8 +1455,9 @@ with its field renamed to the one of the form (`target` is `port`).
   does not come up, the website stays where it was.
 - The functions `containers.container.file.*` ask nothing of a container that runs: the ports stay as they
   are, and the website is not moved. It does not answer while the container is made again.
-- A repeat with the same container, port, domain and user answers the publication there is. Another
-  domain on the same port is refused on `port`.
+- A repeat with the same container, port, domain and user answers the publication there is, unless it would
+  be refused now, as while the container is down and another one has its port. Another domain on the same
+  port is refused on `port`.
 - Deleting a container, whoever made or changed it, while its name on that server is published is
   refused with the domains (`containers.publication.error.unpublish_first`) unless the call has
   `unpublish: true`. With it every website of the container is withdrawn in the transaction of that

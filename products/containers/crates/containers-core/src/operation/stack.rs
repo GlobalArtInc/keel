@@ -27,7 +27,7 @@ use crate::text::say;
 use crate::wire::{ContainerDetail, Told};
 use crate::words::{Reason, SEVERAL};
 
-pub(super) const OP: &str = "stack";
+pub(crate) const OP: &str = "stack";
 const ERROR_PLAN: &str = "containers.container.error.stack_plan";
 const UNTOUCHED: &str = "containers.container.error.stack_untouched";
 const PARTLY: &str = "containers.container.error.stack_partly";
@@ -224,6 +224,26 @@ pub(super) fn given(mut values: StackValues, service: &str, spec: &Spec) -> Opti
 pub(super) fn awaits(row: &operation::Model) -> Result<Vec<String>> {
     let plan: Plan = serde_json::from_value(row.args.clone())?;
     Ok(plan.awaits)
+}
+
+pub(crate) fn brought_up(row: &operation::Model) -> Result<(Vec<String>, Vec<Spec>)> {
+    let plan: Plan = serde_json::from_value(row.args.clone())?;
+    let mut ids = Vec::new();
+    let mut specs = Vec::new();
+    for Planned { step, .. } in plan.steps {
+        match step {
+            StackStep::Start { id, .. } | StackStep::Restart { id, .. } => {
+                ids.push(id.to_string());
+            }
+            StackStep::Recreate { id, spec, .. } => {
+                ids.push(id.to_string());
+                specs.push(spec);
+            }
+            StackStep::Create { spec, .. } => specs.push(spec),
+            _ => {}
+        }
+    }
+    Ok((ids, specs))
 }
 
 pub(super) fn end_of(row: &operation::Model, closing: &Closing) -> Result<StackEnd> {

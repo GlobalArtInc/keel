@@ -20,6 +20,7 @@ use crate::ops;
 use crate::ports::is_changeable;
 use crate::reach::{NO_ANSWER, Reach, is_reachable};
 use crate::read;
+use crate::store::RESTARTING;
 use crate::terminal::{self, OFF_SERVER, Offer};
 use crate::text::say;
 use crate::wire::{ContainerDetail, Mount, Port};
@@ -393,6 +394,10 @@ pub(crate) fn recorded_ports(row: &container::Model) -> Vec<Port> {
         tracing::warn!(container = row.name, %error, "the recorded ports are not read");
         Vec::new()
     })
+}
+
+pub(crate) fn holds_its_ports(row: &container::Model) -> bool {
+    row.running && row.status != RESTARTING
 }
 
 pub(crate) fn ports_there(row: &container::Model) -> Result<Vec<HostPort>> {
