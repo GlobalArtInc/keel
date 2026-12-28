@@ -383,7 +383,8 @@ syntax of Debian 13, the PAM service `keel-panel-ftp` and a `vsftpd.conf` for gu
 previous one kept as `.orig`), checks each with the check the policy names, and enables and
 restarts `nginx`, `mariadb`, `postfix`, `dovecot`, `vsftpd` and every `php*-fpm` unit, stopping
 when one of them does not run. The preparation is idempotent and lives in the installer rather
-than in a hook of the release, since only `panel` needs one; `dns` installs no package.
+than in a hook of the release. For `dns` the same preparation is also the command `keel dns setup`
+("Setups of products" below).
 
 Installing a second product later is `keel product enable <id>` followed by the restart it
 requests; the restart runs the same drain and pre-change logical dump as an update, and the new
@@ -425,6 +426,58 @@ The M4 acceptance test for this section is: on a clean Debian or Ubuntu,
 `curl | bash -s -- --product dns` installs Keel with `dns` enabled, and no process except the
 privileged unit runs as root; at M5 `keel product enable panel` on the same host yields one login
 that sees both products ([../plan.md](../plan.md)).
+
+### Setups of products
+
+The programs a product drives are prepared on the server by a command of the product that root runs:
+`keel dns setup`. `keel containers setup` ([15-containers.md](15-containers.md)) is older and has
+code of its own. What such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade
+that every product bundle depends on. A product gives it one function of steps; the module runs them.
+
+| Key | Meaning |
+|-----|---------|
+| `--check` | says what would be changed and changes nothing; only a trial configuration is written to `/run` for the length of the check |
+| `--json`, with `--check` alone | prints one line of JSON of at most 16 KiB to the standard output; remarks go to the standard error |
+| `--turn-on` | also enables and starts the services that were switched off |
+
+The JSON is `{ found, packages, changes, refusal }`: the packages of the setup that are installed,
+those it would install, the lines the text form prints as "to do", and `null` or `{ key, detail }`.
+With a refusal `packages` and `changes` are empty and the exit code is still 0; another code means that
+the check itself broke, and 2 that the command line is not known.
+
+- **Refusals come first.** Before the first change the module runs the same steps as a check, so
+  whatever they refuse stops the setup while the server is untouched.
+- **What is switched off stays off.** A service is enabled and started when this run installed its
+  package or with `--turn-on`. A package that dpkg left unpacked or half configured was there before,
+  so finishing it does not turn its service on. A caller that installs the packages itself, as the
+  worker of the agent does, passes `--turn-on` when a person asked to turn the product on, to the
+  check as well.
+- **A running service** is reloaded or restarted when a file of it was written, and only then.
+- **A run that was cut short is made good.** Before a file is replaced or a package installed, a
+  mark for the service is made in `/run/keel-setup`, and it is removed when the service has taken the
+  change or the file is put back; so a repeat reloads or starts what the earlier run did not get to.
+  A service that was disabled in between is not started.
+- **Files of others.** A file is replaced by a rename, with its owner and mode kept, and only while it
+  holds what the setup has read; a new one never takes the place of a file that appeared meanwhile.
+  A directory that is there is left as it is.
+- Two setups never run at once: the second one ends with an error. Another program that is installing
+  packages is waited for, up to five minutes.
+
+`keel dns setup` installs `bind9`, `bind9-utils` and `bind9-dnsutils`, makes `/etc/bind/zones` and
+`/etc/bind/keel`, an empty index `keel-dns-zones.conf` when there is none, and the include line in
+`named.conf.local` when no file that `named.conf` includes has it. Then `named-checkconf -z` has to
+pass, else `named.conf.local` is put back as it was. The service is `named.service`, and a change
+reloads it.
+
+| Refusal | When |
+|---------|------|
+| `not_debian` | there is no `apt-get` |
+| `not_a_folder`, `not_plain` | something else is in the place of a directory or a file the setup has to write, a link in the place of a file included |
+| `no_named_conf` | BIND is installed and `/etc/bind/named.conf` is missing |
+| `own_named_conf` | `named.conf` does not include `named.conf.local`, not through other files either, so BIND would never see the zones |
+| `named_check` | `named-checkconf -z` refuses the configuration as it is |
+| `zones_refused` | it refuses the configuration with the index and one more zone behind it: a zone of the index is served already, or the configuration keeps its zones in views |
+| `masked` | `named.service` has to start and is masked |
 
 ## TLS
 

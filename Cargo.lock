@@ -2587,6 +2587,7 @@ dependencies = [
 name = "keel-dns"
 version = "0.8.0-rc.58"
 dependencies = [
+ "clap",
  "keel",
  "keel-dns-records",
  "keel-dns-templates",

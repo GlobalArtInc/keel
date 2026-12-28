@@ -347,8 +347,8 @@ The installer does not move bind off a port another service holds: where `named`
 for example next to another DNS server such as unbound or dnsmasq on port 53, the installation
 stops with the message of `systemctl` and a hint to read `journalctl -u named` and to look for
 the holder of the port. Enabling `dns` later with `keel product enable dns` installs nothing;
-prepare bind first by the commands under "Create the first zone" in
-[docs/operator/README.md](../docs/operator/README.md).
+prepare bind first with `keel dns setup`, run as root (see "Create the first zone" in
+[docs/operator/README.md](../docs/operator/README.md)).
 
 A zone is then created on the Zones screen, over the control socket or with an API token; its
 file is rendered after the transaction commits, checked, and bind reloaded:

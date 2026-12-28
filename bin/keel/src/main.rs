@@ -18,7 +18,9 @@ fn main() -> keel::ExitCode {
     #[cfg(feature = "demo")]
     let runtime = runtime.product(&keel_demo::MANIFEST);
     #[cfg(feature = "dns")]
-    let runtime = runtime.product(&keel_dns::MANIFEST);
+    let runtime = runtime
+        .product(&keel_dns::MANIFEST)
+        .command(&keel_dns::COMMAND);
     #[cfg(feature = "kube")]
     let runtime = runtime.product(&keel_kube::MANIFEST);
     #[cfg(feature = "panel")]
