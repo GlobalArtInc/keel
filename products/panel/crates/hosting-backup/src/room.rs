@@ -1,5 +1,5 @@
-use std::fs::File;
 use std::io::{self, Write};
+use std::os::fd::AsFd;
 
 use rustix::fs::fstatvfs;
 
@@ -14,8 +14,26 @@ pub(crate) struct Room {
     pub(crate) step: u64,
 }
 
+impl Room {
+    pub(crate) fn left_on(self, place: impl AsFd) -> io::Result<()> {
+        self.leaves(free(place)?)
+    }
+
+    fn leaves(self, free: u64) -> io::Result<()> {
+        let spare = self.spare;
+        if free < spare {
+            Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                Full { spare, free },
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
-#[error("a copy of it has to leave {spare} bytes free on the disk, and {free} are free")]
+#[error("unpacking it has to leave {spare} bytes free on the disk, and {free} are free")]
 struct Full {
     spare: u64,
     free: u64,
@@ -39,14 +57,7 @@ impl<W, F: FnMut() -> io::Result<u64>> Sparing<W, F> {
     }
 
     fn ask(&mut self) -> io::Result<()> {
-        let spare = self.room.spare;
-        let free = (self.free)()?;
-        if free < spare {
-            return Err(io::Error::new(
-                io::ErrorKind::StorageFull,
-                Full { spare, free },
-            ));
-        }
+        self.room.leaves((self.free)()?)?;
         self.unasked = self.room.step;
         Ok(())
     }
@@ -69,8 +80,8 @@ impl<W: Write, F: FnMut() -> io::Result<u64>> Write for Sparing<W, F> {
     }
 }
 
-pub(crate) fn free(file: &File) -> io::Result<u64> {
-    let vfs = fstatvfs(file)?;
+pub(crate) fn free(place: impl AsFd) -> io::Result<u64> {
+    let vfs = fstatvfs(place)?;
     Ok(vfs.f_bavail.saturating_mul(vfs.f_frsize))
 }
 

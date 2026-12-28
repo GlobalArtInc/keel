@@ -201,7 +201,7 @@ async fn a_backup_that_is_only_in_the_storage_is_downloaded_and_put_back_from_th
 }
 
 #[tokio::test]
-async fn a_copy_that_does_not_come_back_or_is_not_vouched_for_changes_nothing_and_leaves_no_file() {
+async fn a_copy_that_does_not_come_back_or_is_not_the_one_recorded_changes_nothing() {
     let site = Site::new();
     let harness = started(&site).await;
     let (site_id, root) = hosted(&harness, &site).await;
@@ -238,7 +238,7 @@ async fn a_copy_that_does_not_come_back_or_is_not_vouched_for_changes_nothing_an
     let (end, _) = restored(Who::A1).await;
     assert_eq!(end, "failed backup.copy.error.space");
     execute(&harness, "UPDATE backup_copy SET size = bytes").await;
-    execute(&harness, "UPDATE hosting_backup SET tag = digest").await;
+    execute(&harness, "UPDATE hosting_backup SET digest = tag").await;
     let (end, _) = restored(Who::A1).await;
     assert_eq!(end, "failed host.error.policy");
 
@@ -258,7 +258,36 @@ async fn a_copy_that_does_not_come_back_or_is_not_vouched_for_changes_nothing_an
 }
 
 #[tokio::test]
-async fn a_backup_without_a_tag_and_one_that_is_nowhere_are_refused_before_a_task() {
+async fn a_backup_of_another_server_comes_back_with_its_database_and_the_journal_says_so() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, root) = hosted(&harness, &site).await;
+    let database = json!({ "name": DATABASE });
+    let database = created(&harness, "hosting.database.create", database).await;
+    state_is(&harness, "hosting_database", &database, "active").await;
+    let (_, id) = only_stored(&harness, &site, &site_id).await;
+    let foreign = "the copy was made by another server";
+    let dumped = format!("-- dump of {DATABASE}");
+
+    for (tag, is_foreign) in [("tag", false), ("digest", true), ("NULL", true)] {
+        execute(&harness, &format!("UPDATE hosting_backup SET tag = {tag}")).await;
+        fs::write(root.join("index.php"), "defaced").expect("a changed index");
+        let before = site.calls().len();
+        let reply = harness.call(Who::A1, RESTORE, json!({ "id": id })).await;
+        assert_eq!(ended(&harness, &reply).await, "done -", "{tag}");
+        let index = fs::read_to_string(root.join("index.php")).expect("the index");
+        assert_eq!(index, INDEX, "{tag}");
+        let calls = &site.calls()[before..];
+        assert!(calls.contains(&dumped), "{calls:?}");
+        let journal = detail(&harness, Who::A1, &reply).await;
+        assert_eq!(journal.contains(foreign), is_foreign, "{journal}");
+        assert!(leftovers(&site, "dumps").is_empty(), "{tag}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_backup_without_a_digest_and_one_that_is_nowhere_are_refused_before_a_task() {
     let site = Site::new();
     let harness = started(&site).await;
     let (site_id, _) = hosted(&harness, &site).await;
@@ -270,7 +299,7 @@ async fn a_backup_without_a_tag_and_one_that_is_nowhere_are_refused_before_a_tas
         }
     };
 
-    execute(&harness, "UPDATE hosting_backup SET tag = NULL").await;
+    execute(&harness, "UPDATE hosting_backup SET digest = NULL").await;
     let untagged = "hosting.backup.error.untagged";
     refusals(&[PREVIEW, RESTORE], untagged).await;
     assert_eq!(storage.asked(), 0);
