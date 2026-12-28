@@ -1665,7 +1665,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   last check), `update.notes` (the release notes as
   plain lines, markers and control characters stripped, at most twelve lines of four hundred
   characters) and `update.badge` (the text of the tile "Update", empty when the running version
-  is current). A stored result of another channel or of another running version is ignored.
+  is current or newer than the channel). The tone of a channel older than the running version is
+  `neutral`. A stored result of another channel or of another running version is ignored.
   All three are admin only; the tile opens `update.check`, the screen that offers the update when
   the channel allows one.
 - The module carries `backup.create` (a task whose archive `task.download` serves),

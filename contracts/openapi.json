@@ -69302,7 +69302,8 @@
         "type": "string",
         "enum": [
           "min_upgrade_from",
-          "contract"
+          "contract",
+          "ahead"
         ]
       },
       "BrandRow": {

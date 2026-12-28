@@ -16,10 +16,10 @@ const FUNCTION_NOT_FOUND: &str = "keel.error.function_not_found";
 pub(super) fn job() -> CronJob {
     CronJob::new(JOB_ID, SCHEDULE, |run| async move {
         let status: Status = serde_json::from_value(run.invoke(CHECK, json!({})).await?)?;
-        if status.up_to_date {
-            settle(&run, PROBLEM_CLEAR, pair(&status)).await
-        } else {
+        if status.offers_newer() {
             settle(&run, PROBLEM_RAISE, raise(&status)).await
+        } else {
+            settle(&run, PROBLEM_CLEAR, pair(&status)).await
         }
     })
 }

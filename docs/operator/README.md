@@ -1150,6 +1150,8 @@ before it is fetched: update Keel on the new server first.
 | Restore a backup | stop the service, `runuser -u keel -- keel restore <archive>`, with `--with-secret-key` when the archive has the key, whose passphrase comes from `--passphrase-file`, `KEEL_BACKUP_PASSPHRASE` or the terminal, copy `agent.yaml` from the tree the command names to `/etc/keel` as root, restart `keel-privileged.service`, start the service; the archive is checked against the binary first |
 | Bring the panel back on another server | `runuser -u keel -- keel backup fetch`, see [When the server is gone](#when-the-server-is-gone) |
 | Update | the screen Updates, or `runuser -u keel -- keel update check` and `keel update apply --wait`; `keel update rollback` returns to the previous version |
+| See where updates come from | "Channel" on the screen Updates, or `runuser -u keel -- keel ctl settings.get key=update.channel --out table`; the installer sets it to the channel it installed from |
+| Change the update channel | Settings, General, Parameters, the row `update.channel`, "Change", or `runuser -u keel -- keel ctl settings.set key=update.channel value=beta`; the value is `stable` or `beta` |
 | Change what is enabled | `runuser -u keel -- keel product list`, `keel product enable <id>`, `keel product disable <id>` |
 | Collect what support needs | `runuser -u keel -- keel support-bundle`; secrets are redacted |
 | Reset a password | `read -rs NEW`, type it, then `runuser -u keel -- keel ctl auth.password.set principal=<id> password="$NEW"`; written straight into the command it stays in the shell history |
@@ -1196,6 +1198,7 @@ home that is closed to the panel itself: for them there is only a line in the lo
 | A host operation fails with a timeout | the limits in `/etc/keel/agent.yaml`, section `timeouts`; "The host agent" of the manual |
 | A package operation is refused | the allowlist, section `packages` of `/etc/keel/agent.yaml` |
 | PostgreSQL for clients does not start | `systemctl status postgresql@17-clients`, `/var/log/postgresql/postgresql-17-clients.log`; `disabled` in its `start.conf` means it was turned off in the panel |
+| The update says the channel is older than the running version | the installation runs a version from `beta` and reads `stable`: change the update channel as in "Run it", or wait until `stable` passes it |
 | The update says the head expired | the channel's head is re-signed weekly; try again later, or read `keel update check` |
 | You need help | `keel support-bundle`, then send the archive |
 
