@@ -531,7 +531,8 @@ Site backups include these databases; see "Site backups" below.
 
 When the form names a setting instead of the button, the policy of the host agent does not allow the
 program: add it to that setting in `/etc/keel/agent.yaml` as root, restart
-`keel-privileged.service` and open the form again.
+`keel-privileged.service` and open the form again. The setting `software.deny` is the other way round: it
+forbids the programs it names, so take the program out of it.
 
 Sites and clients connect with the directory of the socket, `/run/keel-panel-pg`, as the host, and
 with the port. The clients of PostgreSQL take a directory there, PDO of PHP and `psql` among them:

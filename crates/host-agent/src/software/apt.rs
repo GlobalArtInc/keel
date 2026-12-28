@@ -48,6 +48,13 @@ const LOCK_NOTES: [&str; 2] = [
     "Note: removing the lock file is always wrong",
     "and the entire system. See <",
 ];
+const COMPLAINTS: [&str; 2] = ["E: ", "W: "];
+const NOT_FETCHED: [&str; 3] = [
+    "Failed to fetch ",
+    "Unable to fetch some archives",
+    "Some index files failed to download",
+];
+const DISK_FULL: &str = "No space left on device";
 const FAILED_PACKAGES: &str = "Errors were encountered while processing:";
 const HOLDER_NAME_LIMIT: usize = 64;
 const REASON_LINES: usize = 8;
@@ -266,6 +273,17 @@ pub(super) fn about_lock(line: &str) -> bool {
     LOCK_NOTES.iter().any(|note| line.starts_with(note)) || holder(line).is_some()
 }
 
+pub(super) fn not_fetched(output: &Output) -> bool {
+    let text = [&output.stderr, &output.stdout].map(|bytes| String::from_utf8_lossy(bytes));
+    let complaints = |words: &str| {
+        text.iter()
+            .flat_map(|text| text.lines())
+            .filter(|line| COMPLAINTS.iter().any(|head| line.starts_with(head)))
+            .any(|line| line.contains(words))
+    };
+    NOT_FETCHED.into_iter().any(complaints) && !complaints(DISK_FULL)
+}
+
 pub(super) fn reason(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -414,6 +432,28 @@ mod tests {
                 name: Some("apt-get".to_owned())
             })
         );
+    }
+
+    #[test]
+    fn a_download_that_failed_is_told_from_a_full_disk_and_from_the_words_of_a_package() {
+        for (stderr, expected) in [
+            (
+                "E: Failed to fetch http://deb.example.org/podman.deb  Could not connect to deb.example.org:80\nE: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?\n",
+                true,
+            ),
+            (
+                "W: Failed to fetch http://deb.example.org/InRelease  Temporary failure resolving 'deb.example.org'\nW: Some index files failed to download. They have been ignored, or old ones used instead.\n",
+                true,
+            ),
+            (
+                "E: Failed to fetch http://deb.example.org/podman.deb  Error writing to file - write (28: No space left on device)\n",
+                false,
+            ),
+            ("shop: Failed to fetch the settings\n", false),
+            ("E: Unable to locate package podman\n", false),
+        ] {
+            assert_eq!(not_fetched(&failed(stderr, "")), expected, "{stderr}");
+        }
     }
 
     #[test]

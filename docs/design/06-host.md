@@ -159,13 +159,14 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   `args`, `render_failed`, `validate_failed`, `config_broken` (a job of `host.software.*` met a service
   whose configuration does not pass its check) and `unsupported` are `validation`, `not_found` is
   `not_found`, `busy`, `conflict`, `port`, `held`, `foreign` and `stopped` are `conflict`,
-  `unavailable` and `no_space` are `unavailable`, and any other key, a product operation's own
-  included, is `internal`. The client adds `host.error.unreachable` (the socket is missing, refuses,
-  or closes without an answer, which is how the agent turns away a peer it does not admit) and
-  `host.error.timeout`, both `unavailable`; the agent answers `host.error.timeout` and
-  `host.error.busy` itself, when a process it runs outlasts its limit of the `timeouts` section and at
-  the answer limit of the operation ("Locks and the answer limit" below), so outside these long
-  operations a limit above the client timeout is never reached by a caller that waits for the answer.
+  `unavailable`, `no_space` and `download` (apt-get could not fetch what it needs) are `unavailable`,
+  and any other key, a product operation's own included, is `internal`. The client adds
+  `host.error.unreachable` (the socket is missing, refuses, or closes without an answer, which is how
+  the agent turns away a peer it does not admit) and `host.error.timeout`, both `unavailable`; the agent
+  answers `host.error.timeout` and `host.error.busy` itself, when a process it runs outlasts its limit of
+  the `timeouts` section and at the answer limit of the operation ("Locks and the answer limit" below), so
+  outside these long operations a limit above the client timeout is never reached by a caller that waits
+  for the answer.
   The error of an operation that names a node also has the parameter `node`, and, unless it is the
   final answer of the agent, `outcome`, which tells whether the operation may be sent again
   ([13-cluster.md](13-cluster.md#what-an-error-means-for-a-repeat)).
@@ -249,7 +250,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 | `host.template.apply` | render a configuration file from a `ConfigTemplate` | render → swap → validate → reload → rollback, the check running with the file in place; see "Configuration templates" |
 | `host.service.*` | reload, restart, list, and since M5 start, stop and status | only units named in `services`, an entry carrying at most one `*` that stands for a version of digits and dots (`php*-fpm`), expanded over `systemctl list-unit-files`; `systemctl` is executed as a process, without D-Bus, so the binary stays a musl static build; start and reload take an optional check; a reload of a unit that is `inactive` and `disabled` or masked is left out and answers `reload: false`, and any other unit that does not reload is an error; stop and start take an optional `boot`, false by default, which makes them `systemctl disable --now` and `enable --now`, so the service also stays away from or comes back at the next start of the host, and a unit that such a stop leaves `failed` is cleared with `systemctl reset-failed`, so that a unit stopped on purpose never reads as one that broke; `keel-host` sends `boot` only when it is asked for, since an agent before 0.8 refuses it with `host.error.args`; status runs one `systemctl show --timestamp=unix` for `LoadState`, `ActiveState`, `MemoryCurrent`, `ActiveEnterTimestamp` and `UnitFileState` and answers `name`, `state`, `installed`, `memory` in bytes (`null` without accounting), `since`, the start in unix seconds (`null` unless active), and `enabled`, whether the unit starts with the host (`null` when it is neither enabled nor disabled, as a static one, or from an older agent). Whatever `services` lists, no unit of PostgreSQL is ever accepted or listed but `postgresql@17-clients`, the server for clients, which follows the program `postgresql` instead of `services`; see "PostgreSQL for clients" |
 | `host.pkg.*` | packages: install, remove, get, refresh | `apt-get` with a fixed argument vector and `APT::Cmd::Pattern-Only=true`, each name taken as that package and never as a pattern or a trailing `+` or `-` action, and only a package of `packages.allow`; `changes` lists every requested package whose installed version moved, read from `dpkg-query` before and after; a removal is simulated first and refused with `host.error.policy` when it would take a package `postgresql*` along, since the database of the panel may run on it, or a package `mariadb-server*`, which an installation may not name either, since only `host.software.*` asks that server first; what an installation brings as a dependency is not looked at; install, remove and refresh answer `host.error.busy` while a software job is not finished |
-| `host.software.*` | programs of a catalogue built into the agent: `list`, `install`, `remove` and `progress`, the work done by a job in a unit of its own | the request carries ids of the catalogue only, never a package, a path or a command; `software.allow` names the programs; `install` takes the optional `port`, 1024 to 65535, for `postgresql` alone; see "The software catalogue" |
+| `host.software.*` | programs of a catalogue built into the agent: `list`, `preview`, `install`, `remove` and `progress`, the work done by a job in a unit of its own | the request carries ids of the catalogue only, never a package, a path or a command; `software` of the policy says which programs, and no section of the product is needed; `install` takes the optional `port`, 1024 to 65535, for `postgresql` alone; see "The software catalogue" |
 | `host.postgres.*` | the server for clients: `cluster` and `login`, both without arguments | `cluster` answers `{ cluster }`, `null` when there is none, else `version`, `name`, `port`, `running`, `enabled`, `service` and `data_bytes`; `login` needs the program `postgresql` in the policy, sets a new random password for the role `keel` of that server and answers `host`, `port`, `socket` (the directory of the socket), `user` and `password`; see "PostgreSQL for clients" |
 | `host.cron.*` | scheduled jobs on the host | drop-ins in `/etc/cron.d` under the product's `drop_in_prefix`, mode `0644`, written through a temporary file and a rename; a job runs an entry of `exec_allow`, never a command, as `keel` or as one of the product's own users, never as root; five fields or a nickname |
 | `host.quota.*` | disk quotas | `setquota` and `repquota`; `host.error.unavailable` on a host without them |
@@ -273,10 +274,11 @@ checks the request, writes a job down and starts a unit that does the work, and 
 its progress.
 
 The catalogue is code (`crates/host-agent/src/software/catalogue.rs`), not configuration: `nginx`,
-`php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix` and `dovecot`, each with the release of
-Debian 13, its packages, its services, the modules it has and whether the agent installs and removes
-it. This revision installs and removes `mariadb` (see "Installing and removing MariaDB"), the server
-for clients of `postgresql` (see "PostgreSQL for clients") and modules of PHP: `bcmath`, `curl`, `gd`,
+`php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix`, `dovecot` and `containers`, each with the
+release of Debian 13, its packages, its services, the modules it has and whether the agent installs and
+removes it. This revision installs and removes `mariadb` (see "Installing and removing MariaDB"), the
+server for clients of `postgresql` (see "PostgreSQL for clients"), installs and never removes
+`containers` (see "Installing containers") and installs and removes modules of PHP: `bcmath`, `curl`, `gd`,
 `imagick`, `intl`, `mbstring`, `mysql`,
 `pgsql`, `redis`, `soap`, `xml` and `zip`, each through its default package `php-<id>`, which brings
 `php<version>-<id>`. `opcache` is `php<version>-opcache`, which PHP-FPM depends on, so it is never
@@ -286,11 +288,14 @@ removed. The version is that of the installed `php-fpm`, and without that packag
 | Operation | Arguments | Answer |
 |---|---|---|
 | `host.software.list` | none | `{ job, programs }`: the id of the job that is not finished or `null`, and per program `id`, `title`, `release`, `state` (`installed`, `partial`, `foreign`, `absent`), `reason`, `version`, `packages` (`{ name, version }`), `services`, `installable`, `removable`, `allowed`, `missing` and `modules`, each module with `id`, `installed`, `version`, `installable`, `removable`, `allowed` and `missing`; all of it from one `dpkg-query` |
+| `host.software.preview` | `{ program }` | what an installation would do, and nothing is changed: `program`, `state`, `allowed`, `missing`, `system` (`{ id, version, fits }` from `/etc/os-release`, `fits` on Debian 13), `packages` (`{ name, version }` of everything apt-get would unpack, dependencies included), `download` and `disk` in bytes, `facts`, and `refusal`, `{ key, detail }` or `null` |
 | `host.software.install`, `remove` | `{ program, modules }`, and `port` for the installation of `postgresql` | `{ job }` at once |
 | `host.software.progress` | `{ job, from }` | `action`, `program`, `modules`, `state` (`running`, `done`, `failed`, `interrupted`), `started`, `elapsed`, `steps` (`check`, `packages`, `configure`, `start`, each `pending`, `running`, `done` or `failed`), `waiting` (`{ pid, name }` of the program that holds the package system), `space` (`{ needed, free }` in bytes), `error` (`{ key, detail }`) and `log`, whole lines from the byte `from` on, at most 64 KiB, with `next`, the offset to ask from, and `more` |
 
 `missing` is `{ key, add }`: the key of `agent.yaml` and what it lacks, `software.allow` or
-`packages.allow`, and for `mariadb` after those `services` or `exec_allow`. A package that dpkg left
+`packages.allow`, and for `mariadb` after those `services` or `exec_allow`. A program that
+`software.deny` names has `{ key: "software.deny", add: [], remove: [<id>] }` instead: root takes the
+name out, nothing is added. A package that dpkg left
 half-installed or not configured makes its program `partial`. The packages of `postgresql` alone,
 which `packages` shows, leave it `absent`: the panel keeps its own database in a cluster of that
 package, so only the cluster for clients (`17/clients`, the service `postgresql@17-clients`) makes
@@ -300,11 +305,19 @@ there, so the panel must not take the program for a removed one. `mariadb` goes 
 client alone leaves it `absent`, and a server without the client, or one whose installation or removal
 is not finished, is `partial`.
 
-These operations need the section of the product as every other one does, but take no part in the
-lock of the host; an object of their own keeps two requests from starting two jobs. A request that
-comes while a job is not finished answers `host.error.busy` with the id of that job. What this
-revision does not install or remove answers `host.error.unsupported`, a module without PHP on the
-host `host.error.not_found`.
+The preview takes at most 15 seconds in all, and on `postgresql` the look at its cluster on top. A
+program the policy does not allow is not looked into further: `packages` is empty and the rest `null`.
+The sizes come from `apt-get --simulate` and `--print-uris` over the lists on the disk, since a preview
+refreshes nothing. What cannot be told in time or at all is `null`, `download` and `disk` first, with a
+line in the journal of the agent, and is no `refusal`: the job refreshes the lists and judges for
+itself.
+
+These operations are taken before the section of the product, since a product whose program is not
+installed yet may have none; the `product` of a request is a name the panel sends, and what decides is
+`software` of the policy alone. They take no part in the lock of the host; an object of their own keeps
+two requests from starting two jobs. A request that comes while a job is not finished answers
+`host.error.busy` with the id of that job. What this revision does not install or remove answers
+`host.error.unsupported`, a module without PHP on the host `host.error.not_found`.
 
 **The job.** The agent keeps jobs in `/var/lib/keel-software` (the tool `software_dir`), which it
 creates as `root` with mode `0700`, outside `/var/lib/keel`, which belongs to `keel`. Every use
@@ -340,7 +353,8 @@ job twice.
    an interrupted installation.
    Then `dpkg --configure -a` with `--force-confdef --force-confold`, which finishes what an earlier
    run left; `apt-get update` for an installation, a failure or a timeout of which is a line of the
-   log only; `apt-get --simulate`, where a removal of any package that was not asked for, or an
+   log only, until apt-get then finds no plan with the lists on the disk, which ends the job with
+   `host.error.download`; `apt-get --simulate`, where a removal of any package that was not asked for, or an
    upgrade of one outside the program, ends the job with `host.error.conflict` and the names (new
    dependencies, the packages of the program's own family and the repair of a broken package are
    allowed); and the space from `--print-uris` against what is free
@@ -398,6 +412,10 @@ leave the unit refused.
 A program with a setup of its own, such as a cluster of PostgreSQL, adds its work to `configure` and
 `start` and its typed values to the job; the steps stay the same four.
 
+A failure of apt-get whose errors say that something was not fetched ends the job with
+`host.error.download`, and with `host.error.exec_failed` when the disk was full; every other failure of
+apt-get is `host.error.exec_failed`.
+
 While another program holds the package system the worker tries again every 2 seconds for 5 minutes
 in all, names the holder in `waiting`, and then ends with `host.error.busy`. It does the waiting
 itself and not through `DPkg::Lock::Timeout`: `apt-get update` and `dpkg` do not know that option,
@@ -409,6 +427,43 @@ a job can disturb is a check that runs at the same moment, such as `php-fpm -t` 
 answers `host.error.validate_failed`, and a repeat passes.
 
 A finished job may be repeated: when dpkg says that everything is as asked, no apt-get runs.
+
+**Installing containers.** The program `containers` has a recipe instead of a list to install: the
+command `keel containers setup` of the same binary ([15-containers.md](15-containers.md)), which finds
+or chooses the engine, writes the section `containers` into `/etc/keel/agent.yaml` and turns the
+services on. The request is `{ "program": "containers" }`. A field `packages`, `path`, `shared_ids` or
+`engine` is `host.error.args`, and so is a module or a port. The agent runs the program it runs itself,
+or the tool `keel` of the policy, with two fixed argument vectors, a cleared environment and no terminal,
+so the command never asks and answers itself with `shared_ids: refuse`. The steps are these:
+
+1. `check` begins with `keel containers setup --check --json`, which changes nothing and answers one
+   JSON value of at most 16 KiB with `found`, `packages`, `changes` and `refusal` among its fields. A
+   refusal ends the job before `dpkg` or `apt-get` runs, with the words of the command and a key of the
+   agent: `host.error.policy` for `policy`, `policy_not_plain`, `section`, `policy_layout`, `new_policy`
+   and `no_uid_range`, `host.error.unsupported` for `not_debian`, `host.error.unavailable` for
+   `no_docker`, `host.error.foreign` for any other. The answer names the packages that are missing.
+   Only names of the catalogue are taken, `podman`, `catatonit`, `crun`, `netavark`, `aardvark-dns`,
+   `uidmap` and `nftables`; any other ends the job with `host.error.conflict`, so no text of an answer
+   reaches apt-get. A binary built without the product `containers` has no such command and ends the job
+   with `host.error.unsupported`. The rest of the step is that of every program.
+2. `packages` installs the missing ones, and nothing when none is missing.
+3. `configure` runs `keel containers setup`, for at most 5 minutes. It ends with a restart of
+   `keel-privileged.service`; the job runs in its own unit and goes on, and the agent that started again
+   answers for it by its id.
+4. `start` runs the check again: one that refuses, or still names a change, fails the job.
+
+A repeat after a failure at any step starts with the check and does what is left. The command is run
+again even when the check names no change, since an earlier job may have ended before the restart that
+makes the agent read the new section. The program is `installed` in `host.software.list` with an engine,
+`podman`, `docker.io` or `docker-ce`, and the section in the policy the agent has loaded, `absent` without
+both, and `partial` otherwise. In a preview its `state` comes from the check, `facts` is the answer of
+the check as it is, and `refusal` carries the key of the command, such as `two_engines`, unless the check
+could not be run, which has a key of the agent. The engine is never removed from here: with it would go
+containers the panel did not make.
+
+The agent never writes the policy itself, and one job runs at a time, so two installations from the
+panel do not write `agent.yaml` together. A `keel containers setup` that root runs by hand in the same
+moment is not held back by the job.
 
 ### Resource identifiers instead of paths
 
@@ -490,7 +545,7 @@ place among the calls that may run at once, and the lock of the host.
 
 | Operation | Objects | Place | Lock of the host |
 |-----------|---------|-------|------------------|
-| a read: `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `host.node.facts`, `host.software.progress`, `host.postgres.cluster`, `AgentOp::read`, `AgentOp::stream`, and `host.panel.seen`, which changes nothing but the record of the agent itself | none | one of 8 of that operation, whichever product sends it | not taken |
+| a read: `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `host.node.facts`, `host.software.preview`, `host.software.progress`, `host.postgres.cluster`, `AgentOp::read`, `AgentOp::stream`, and `host.panel.seen`, which changes nothing but the record of the agent itself | none | one of 8 of that operation, whichever product sends it | not taken |
 | `AgentOp::on_object` | its key under its policy class | one of the 64 all changes of objects share | not taken |
 | `AgentOp::in_home`, such as `hosting.backup.pack` and `unpack` | every directory it names | one of the 64 | not taken |
 | `host.home.way` | the account | one of 8 of the operation | not taken |
@@ -743,8 +798,10 @@ again.
 
 The policy lives at `/etc/keel/agent.yaml` and is read by the privileged process. It is one file
 for the installation: the shared keys at the top, then a section per product for what stays per
-product. The release ships a section for every first-party product, so `keel product enable`
-never edits `/etc/keel`; the operator edits one file.
+product. The release ships the sections of its products but that of `containers`, which
+`keel containers setup` writes, run by root or by a job of the agent that installs the program
+`containers` (see "Installing containers"). `keel product enable` never edits `/etc/keel`; the operator
+edits one file.
 
 ```yaml
 policy:
@@ -760,7 +817,7 @@ policy:
     panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
   timeouts: { default_seconds: 120, tools: { apt_get: 1800, certbot: 600, keel: 600, mariadb: 3600, mariadb-dump: 3600, mail.archive: 3600 } }
   packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, php-curl, php-gd, php-intl, php-mbstring, php-mysql, php-xml, php-zip, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile, bind9, bind9-utils, bind9-dnsutils] }
-  software: { allow: [nginx, php, vsftpd, mariadb, postgresql, bind, postfix, dovecot] }
+  software: { allow: [nginx, php, vsftpd, mariadb, postgresql, bind, postfix, dovecot, containers] }
 ```
 
 This is `deploy/agent.yaml` as the release ships it; the installer writes the range it allotted
@@ -774,11 +831,11 @@ over `uid_range`.
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
 | `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` and the server for clients clear, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `dpkg`, `systemd_run`, `software_dir`, the directory of the software jobs, `/var/lib/keel-software` by default, `agent_dir`, the directory of the key of the agent, `/var/lib/keel-agent` by default and always absolute, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, `runuser`, `pg_createcluster`, `pg_lsclusters` and `systemd_tmpfiles` for the server for clients, `system_root`, the directory its configuration and data are under, `/` by default and always absolute, `setpriv`, `postgresql_bin`, the directory of `psql`, `pg_dump` and `pg_restore`, `/usr/lib/postgresql/17/bin` by default, and `postgresql_socket`, the directory of the socket and the PID file of that server, `/run/keel-panel-pg` by default and always absolute, which its creation and its dumps share, and for "Jobs" `journalctl` and the directories `jobs`, `credentials` and `units`, `/var/lib/keel-agent/jobs`, `/run/keel-agent/credentials` and `/run/systemd/system` by default; the tests point them at stubs. `job_sockets` is a list instead of a path: the directories a socket of a job may lie in, `[/run/keel-link]` by default and none when the list is empty. Only the very directory counts, not one below it or one whose name begins alike, and an entry that is not an absolute path without `.` and `..` fails the policy. Whatever listens in a directory of this list is spoken to by root, so `/run`, `/run/keel` or the directory of a container engine does not belong there |
-| `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; `host.system.info`, `host.node.facts` and `host.panel.seen` need none, and the `host.plugin.*` operations take the `plugins` section in its place, under the product `plugin`, which has no section. |
+| `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; `host.system.info`, `host.node.facts`, `host.panel.seen` and `host.software.*` need none, and the `host.plugin.*` operations take the `plugins` section in its place, under the product `plugin`, which has no section. |
 | `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`, `journalctl`, `runuser`, `pg_createcluster`, `pg_lsclusters`, `systemd_tmpfiles`; `dpkg` runs under the limit of `apt_get`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
-| `software` | `{ allow }`: the ids of the catalogue `host.software.install` and `remove` accept, a program with all its modules; an id the catalogue does not carry fails the policy. An update does not edit this file, so the key is missing on hosts installed before it. Without it the whole catalogue is allowed when `packages.allow` equals, as a set, one of the lists a release shipped, which the agent carries; a list an operator changed allows only the programs and modules whose packages it names |
+| `software` | `{ allow, deny }`, one of them at least: ids of the catalogue, a program with all its modules; an id the catalogue does not carry fails the policy. An update does not edit this file, so a list a release shipped says what the catalogue was then and not what root decided: `allow` that equals, as a set, one of the lists a release shipped, with or without `containers`, allows the whole catalogue, and a list an operator changed allows what it names and nothing else. Without `allow` the whole catalogue is allowed when `packages.allow` equals one of the lists a release shipped, and otherwise only the programs and modules whose packages it names. `deny` is stronger than all of that: `deny: [containers]` refuses the program whatever `allow` and `packages` say. Taking `containers` out of the shipped `allow` does not forbid it, because the list is then the one of an earlier release; `deny` does. An earlier release does not load a policy with `deny`, nor one whose `allow` names `containers`, so before going back to one take `deny` and that name out |
 | `plugins` | `{ root, user_prefix }`: `root`, the directory holding one directory per plugin, `/var/lib/keel/plugins` as shipped; `user_prefix`, the prefix of the plugin accounts, `kp_` as shipped, refused when it is a prefix of the `user_prefix` of a product or that one of it, so a plugin account is never a product's account; a plugin id longer than 29 characters gives no account name and its start fails; without the section every `host.plugin.*` operation answers `host.error.policy` |
 
 The placement rules hold for every file the agent writes. The root of `file_roots` is
@@ -2132,9 +2189,10 @@ revocation back ([13-cluster.md](13-cluster.md#operations-of-the-agent-itself)).
 so is the detail a record carries.
 
 A software job leaves two records. The first is that of `host.software.install` or `remove` itself
-and carries `program`, `modules` and `job` beside the usual fields; the second is written when the
-job ends, by the worker, or by the agent for a job that was interrupted, with the same actor and
-`request_id`, the outcome `software_done` or the key of the error, and the time the job took.
+and carries `program`, `modules` and `job` beside the usual fields; the record of a preview names its
+`program` as well. The second is written when the job ends, by the worker, or by the agent for a job that
+was interrupted, with the same actor and `request_id`, the outcome `software_done` or the key of the
+error, and the time the job took.
 
 The stderr of a plugin process is a pipe the agent reads, never a descriptor it shares: each
 line becomes a record `plugin output` of its own with the fields `plugin`, `pid`, `cut` and
@@ -2487,6 +2545,21 @@ module, start a service an administrator stopped, or write what the worker reads
 the agent's and the worker checks them against the catalogue and the policy again. What it can fill
 is bounded: one job at a time, 20 kept, a log of at most 4 MiB each. The packages themselves are
 trusted as far as apt trusts the sources of the host, and their scripts run as root.
+
+The program `containers` gives away more than the others. An administrator of the panel, and so a
+compromised panel, can install Podman on any server whose policy does not forbid it, without root. It can
+then pull any image and run the code in it, take memory up to the limit of the slice of the containers,
+fill the disk with images and open the ports of its containers. This changes most a server that only
+answers for DNS, where nothing of the panel ran foreign code before. What it does not get is root. Podman
+gives containers user numbers of their own always. The recipe writes `shared_ids: refuse` and nothing
+wider, and neither the request nor the answer of the check puts a word into its command line. No second
+way to the engine appears: the panel still reaches it only through the operations and rules of
+[15-containers.md](15-containers.md). A hole in the kernel or in the engine stays a risk, as it was for
+containers root had allowed by hand. Root alone keeps `shared_ids: accept`, `allow`, `folders`,
+`trusted_networks`, `labels`, `registries` and the change of the engine. Root who wants none of it writes
+`software: { deny: [containers] }` and restarts `keel-privileged.service`: the installation is then refused
+before anything is changed. `deny` does not take away containers that are already set up; that is the
+section `containers` of the policy.
 
 Three things about MariaDB are left open and known. Its package starts the server inside apt, and the
 agent can ask it only when apt is done. Settings an administrator left in `/etc/mysql` that are

@@ -1,12 +1,13 @@
 use serde::Serialize;
 
-use super::catalogue::{Kind, Module, Program};
+use super::catalogue::{CONTAINERS, Kind, Module, Program};
 use crate::ops::mariadb::server;
 use crate::policy::Policy;
 
 const SERVICES: &str = "services";
 const EXEC_ALLOW: &str = "exec_allow";
 const SOFTWARE_ALLOW: &str = "software.allow";
+const SOFTWARE_DENY: &str = "software.deny";
 const PACKAGES_ALLOW: &str = "packages.allow";
 
 const FIRST: [&str; 15] = [
@@ -37,21 +38,54 @@ const PHP_MODULES: [&str; 7] = [
     "php-zip",
 ];
 const SHIPPED: [&[&[&str]]; 3] = [&[&FIRST], &[&FIRST, &BIND], &[&FIRST, &BIND, &PHP_MODULES]];
+const FIRST_PROGRAMS: [&str; 8] = [
+    "nginx",
+    "php",
+    "vsftpd",
+    "mariadb",
+    "postgresql",
+    "bind",
+    "postfix",
+    "dovecot",
+];
+const SHIPPED_PROGRAMS: [&[&[&str]]; 2] = [&[&FIRST_PROGRAMS], &[&FIRST_PROGRAMS, &[CONTAINERS]]];
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Missing {
     key: &'static str,
     add: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    remove: Vec<String>,
+}
+
+impl Missing {
+    fn lacks(key: &'static str, add: Vec<String>) -> Self {
+        Self {
+            key,
+            add,
+            remove: Vec::new(),
+        }
+    }
 }
 
 impl std::fmt::Display for Missing {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{} lacks {}", self.key, self.add.join(", "))
+        if self.remove.is_empty() {
+            write!(formatter, "{} lacks {}", self.key, self.add.join(", "))
+        } else {
+            write!(formatter, "{} names {}", self.key, self.remove.join(", "))
+        }
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Grant<'p> {
+pub(crate) struct Grant<'p> {
+    denied: &'p [String],
+    allowed: Allowed<'p>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Allowed<'p> {
     Named(&'p [String]),
     Whole,
     Packages(&'p [String]),
@@ -60,18 +94,23 @@ pub(crate) enum Grant<'p> {
 impl<'p> Grant<'p> {
     pub(crate) fn of(policy: &'p Policy) -> Self {
         let packages = policy.allowed_packages();
-        match policy.allowed_software() {
-            Some(allowed) => Self::Named(allowed),
-            None if shipped(packages) => Self::Whole,
-            None => Self::Packages(packages),
+        let allowed = match policy.allowed_software() {
+            Some(programs) if shipped(&SHIPPED_PROGRAMS, programs) => Allowed::Whole,
+            Some(programs) => Allowed::Named(programs),
+            None if shipped(&SHIPPED, packages) => Allowed::Whole,
+            None => Allowed::Packages(packages),
+        };
+        Self {
+            denied: policy.denied_software(),
+            allowed,
         }
     }
 
     pub(crate) fn program(&self, program: &Program) -> Option<Missing> {
-        match self {
-            Self::Whole => None,
-            Self::Named(allowed) => named(allowed, program),
-            Self::Packages(allowed) => lacking(
+        self.denies(program).or_else(|| match self.allowed {
+            Allowed::Whole => None,
+            Allowed::Named(allowed) => named(allowed, program),
+            Allowed::Packages(allowed) => lacking(
                 allowed,
                 program
                     .packages
@@ -79,7 +118,7 @@ impl<'p> Grant<'p> {
                     .map(|package| (*package).to_owned())
                     .collect(),
             ),
-        }
+        })
     }
 
     pub(crate) fn module(
@@ -88,11 +127,22 @@ impl<'p> Grant<'p> {
         module: &Module,
         version: &str,
     ) -> Option<Missing> {
-        match self {
-            Self::Whole => None,
-            Self::Named(allowed) => named(allowed, program),
-            Self::Packages(allowed) => lacking(allowed, vec![module.asked(version)]),
-        }
+        self.denies(program).or_else(|| match self.allowed {
+            Allowed::Whole => None,
+            Allowed::Named(allowed) => named(allowed, program),
+            Allowed::Packages(allowed) => lacking(allowed, vec![module.asked(version)]),
+        })
+    }
+
+    fn denies(&self, program: &Program) -> Option<Missing> {
+        self.denied
+            .iter()
+            .any(|id| id == program.id)
+            .then(|| Missing {
+                key: SOFTWARE_DENY,
+                add: Vec::new(),
+                remove: vec![program.id.to_owned()],
+            })
     }
 }
 
@@ -107,40 +157,31 @@ pub(crate) fn unserved(policy: &Policy, program: &Program) -> Option<Missing> {
         .map(|service| (*service).to_owned())
         .collect();
     if !closed.is_empty() {
-        return Some(Missing {
-            key: SERVICES,
-            add: closed,
-        });
+        return Some(Missing::lacks(SERVICES, closed));
     }
-    server::reachable(policy).is_err().then(|| Missing {
-        key: EXEC_ALLOW,
-        add: vec![server::CLIENT_ENTRY.to_owned()],
-    })
+    server::reachable(policy)
+        .is_err()
+        .then(|| Missing::lacks(EXEC_ALLOW, vec![server::CLIENT_ENTRY.to_owned()]))
 }
 
 fn named(allowed: &[String], program: &Program) -> Option<Missing> {
-    (!allowed.iter().any(|id| id == program.id)).then(|| Missing {
-        key: SOFTWARE_ALLOW,
-        add: vec![program.id.to_owned()],
-    })
+    (!allowed.iter().any(|id| id == program.id))
+        .then(|| Missing::lacks(SOFTWARE_ALLOW, vec![program.id.to_owned()]))
 }
 
 fn lacking(allowed: &[String], mut packages: Vec<String>) -> Option<Missing> {
     packages.retain(|package| !allowed.contains(package));
-    (!packages.is_empty()).then_some(Missing {
-        key: PACKAGES_ALLOW,
-        add: packages,
-    })
+    (!packages.is_empty()).then(|| Missing::lacks(PACKAGES_ALLOW, packages))
 }
 
-fn shipped(packages: &[String]) -> bool {
-    SHIPPED.iter().any(|parts| {
+fn shipped(lists: &[&[&[&str]]], stated: &[String]) -> bool {
+    lists.iter().any(|parts| {
         let listed = |name: &str| parts.iter().any(|part| part.contains(&name));
-        packages.iter().all(|package| listed(package))
+        stated.iter().all(|name| listed(name))
             && parts
                 .iter()
                 .flat_map(|part| part.iter())
-                .all(|name| packages.iter().any(|package| package == name))
+                .all(|name| stated.iter().any(|known| known == name))
     })
 }
 
@@ -164,7 +205,7 @@ mod tests {
             let mut reordered = parts.concat();
             reordered.reverse();
             let policy = policy(&list(&[&reordered]));
-            assert_eq!(Grant::of(&policy), Grant::Whole);
+            assert_eq!(Grant::of(&policy).allowed, Allowed::Whole);
         }
         let short = policy(&list(&[&FIRST[1..]]));
         let longer = policy(&list(&[&FIRST, &["htop"]]));
@@ -175,14 +216,78 @@ mod tests {
             &part,
             &policy("  packages: { allow: [] }\n"),
         ] {
-            assert!(matches!(Grant::of(policy), Grant::Packages(_)));
+            assert!(matches!(Grant::of(policy).allowed, Allowed::Packages(_)));
         }
         let twice = policy(&list(&[&FIRST, &["curl"]]));
-        assert_eq!(Grant::of(&twice), Grant::Whole);
+        assert_eq!(Grant::of(&twice).allowed, Allowed::Whole);
         assert!(matches!(
-            Grant::of(&policy("  uid_range: { from: 1000, to: 2000 }\n")),
-            Grant::Packages([])
+            Grant::of(&policy("  uid_range: { from: 1000, to: 2000 }\n")).allowed,
+            Allowed::Packages([])
         ));
+    }
+
+    #[test]
+    fn a_list_of_programs_that_was_shipped_allows_the_whole_catalogue_and_a_changed_one_its_names()
+    {
+        let containers = program(CONTAINERS).unwrap();
+        let said = |tail: &str| {
+            let policy = policy(tail);
+            Grant::of(&policy)
+                .program(containers)
+                .map(|missing| missing.to_string())
+        };
+        let programs = |names: &[&str]| format!("allow: [{}]", names.join(", "));
+        let software = |inside: &str| format!("  software: {{ {inside} }}\n");
+        for parts in SHIPPED_PROGRAMS {
+            let mut reordered = parts.concat();
+            reordered.reverse();
+            assert_eq!(said(&software(&programs(&reordered))), None);
+        }
+        for changed in [
+            programs(&FIRST_PROGRAMS[1..]),
+            programs(&[]),
+            programs(&["nginx"]),
+        ] {
+            assert_eq!(
+                said(&software(&changed)).as_deref(),
+                Some("software.allow lacks containers"),
+                "{changed}"
+            );
+        }
+        assert_eq!(said(&software(&programs(&["nginx", CONTAINERS]))), None);
+    }
+
+    #[test]
+    fn a_denied_program_is_refused_whatever_else_the_policy_says() {
+        let packages = list(SHIPPED[0]);
+        for allowed in [
+            "software: { deny: [containers, php] }".to_owned(),
+            format!(
+                "software: {{ allow: [{}], deny: [containers, php] }}",
+                FIRST_PROGRAMS.join(", ")
+            ),
+            "software: { allow: [containers, php, nginx], deny: [containers, php] }".to_owned(),
+        ] {
+            let policy = policy(&format!("{packages}  {allowed}\n"));
+            let grant = Grant::of(&policy);
+            let php = program("php").unwrap();
+            for missing in [
+                grant.program(program(CONTAINERS).unwrap()),
+                grant.program(php),
+                grant.module(php, php.module("gd").unwrap(), "8.4"),
+            ] {
+                let missing = missing.expect("the denied program is refused");
+                assert_eq!(missing.key, SOFTWARE_DENY, "{allowed}");
+                assert!(missing.add.is_empty(), "{allowed}");
+            }
+            assert_eq!(grant.program(program("nginx").unwrap()), None, "{allowed}");
+        }
+        let denied = policy("  software: { deny: [containers] }\n");
+        let missing = Grant::of(&denied).program(program(CONTAINERS).unwrap());
+        assert_eq!(
+            missing.unwrap().to_string(),
+            "software.deny names containers"
+        );
     }
 
     #[test]
@@ -231,10 +336,15 @@ mod tests {
             Policy::parse("policy:\n  software: { allow: [nginx, apache2] }\n"),
             Err(PolicyError::SoftwareName(name)) if name == "apache2"
         ));
+        assert!(matches!(
+            Policy::parse("policy:\n  software: { deny: [apache2] }\n"),
+            Err(PolicyError::SoftwareDenied(name)) if name == "apache2"
+        ));
         for text in [
             "software:\n",
             "software: {}\n",
-            "software: { allow: [], deny: [] }\n",
+            "software: { deny: containers }\n",
+            "software: { allow: [], denied: [] }\n",
         ] {
             assert!(
                 matches!(
@@ -266,11 +376,13 @@ mod tests {
         let text = include_str!("../../../../deploy/agent.yaml");
         let policy = Policy::parse(text).unwrap();
         let grant = Grant::of(&policy);
-        assert!(matches!(grant, Grant::Named(_)));
+        assert_eq!(grant.allowed, Allowed::Whole);
         for program in &PROGRAMS {
             assert_eq!(grant.program(program), None, "{}", program.id);
             assert_eq!(unserved(&policy, program), None, "{}", program.id);
         }
-        assert!(shipped(policy.allowed_packages()));
+        assert!(shipped(&SHIPPED, policy.allowed_packages()));
+        let named = policy.allowed_software().unwrap();
+        assert_eq!(named.len(), PROGRAMS.len());
     }
 }

@@ -241,7 +241,8 @@ sent SIGTERM and SIGKILL, summed over the rounds, and the number of rounds:
   and never as a pattern or a trailing `+` or `-` action, and only for the packages listed under
   `packages.allow`: a request naming another package is refused with `host.error.policy` before
   any tool runs, and a policy without the section allows no package;
-- `host.software.*` over a catalogue built into the agent, today the modules of PHP: the agent writes
+- `host.software.*` over a catalogue built into the agent, today the modules of PHP, MariaDB, the
+  PostgreSQL server for clients and containers, which `keel containers setup` prepares: the agent writes
   a job into `/var/lib/keel-software`, a directory of root with mode `0700`, and starts the transient
   unit `keel-software` that installs or removes the packages and outlives a restart of the panel;
 - `host.cron.*` writing the product's drop-ins under `/etc/cron.d`, whose jobs run an entry of
@@ -318,10 +319,14 @@ touches it. Its shared keys are `uid_range`, `file_roots`, `services`, `checks`,
 `drop_in_prefix` and `classes`. `packages: { allow: [...] }` lists the packages `host.pkg.*` may
 install, remove or read, and the release lists exactly those `install.sh` installs: `curl`,
 `ca-certificates`, `openssl`, `zstd`, `postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the
-packages of `panel` named above. `software: { allow: [...] }` lists the programs `host.software.*`
-may change; a file without the key allows all of them while its `packages` are a list a release
-shipped, and otherwise only those whose packages it names. An agent of an earlier release does not
-read a file with the key `software`, so take the key out before going back to one. The file has no
+packages of `panel` named above. `software: { allow: [...], deny: [...] }` lists the programs
+`host.software.*` may change. A list `allow` as a release shipped it allows the whole catalogue, a
+changed one only what it names; a file without it allows all of them while its `packages` are a list a
+release shipped, and otherwise only those whose packages it names. `deny` is stronger than both: with
+`software: { deny: [containers] }`, or `deny: [containers]` beside `allow`, nobody installs Podman from
+the panel. Taking `containers` out of the shipped list does not forbid it. An agent of an earlier
+release does not read a file with `deny` or with `containers` in `allow`, so take them out before going
+back to one; an agent before 0.8.0 does not read the key `software` at all. The file has no
 secret and travels verbatim in the support bundle.
 
 ## Running KeelDNS

@@ -176,6 +176,8 @@ pub enum PolicyError {
     ReservedName(String),
     #[error("software.allow carries {0:?}, which is not a program of the catalogue")]
     SoftwareName(String),
+    #[error("software.deny carries {0:?}, which is not a program of the catalogue")]
+    SoftwareDenied(String),
     #[error("the software directory is not an absolute path: {0}")]
     SoftwareDir(PathBuf),
     #[error("the directory of the agent is not an absolute path: {0}")]
@@ -285,14 +287,28 @@ struct Packages {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Software {
-    allow: Vec<String>,
+    #[serde(default, deserialize_with = "stated_names")]
+    allow: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "stated_names")]
+    deny: Option<Vec<String>>,
 }
 
 fn stated_software<'de, D>(deserializer: D) -> Result<Option<Software>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Software::deserialize(deserializer).map(Some)
+    let software = Software::deserialize(deserializer)?;
+    if software.allow.is_none() && software.deny.is_none() {
+        return Err(de::Error::custom("software names neither allow nor deny"));
+    }
+    Ok(Some(software))
+}
+
+fn stated_names<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Vec::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -895,13 +911,17 @@ impl Policy {
         {
             return Err(PolicyError::PackageName(name.clone()));
         }
-        if let Some(name) = policy
-            .software
-            .iter()
-            .flat_map(|software| &software.allow)
-            .find(|name| catalogue::program(name).is_none())
-        {
-            return Err(PolicyError::SoftwareName(name.clone()));
+        let unknown = |names: &[String]| {
+            names
+                .iter()
+                .find(|name| catalogue::program(name).is_none())
+                .cloned()
+        };
+        if let Some(name) = policy.allowed_software().and_then(unknown) {
+            return Err(PolicyError::SoftwareName(name));
+        }
+        if let Some(name) = unknown(policy.denied_software()) {
+            return Err(PolicyError::SoftwareDenied(name));
         }
         for (tool, path) in [
             ("systemctl", &policy.tools.systemctl),
@@ -1076,9 +1096,14 @@ impl Policy {
     }
 
     pub(crate) fn allowed_software(&self) -> Option<&[String]> {
+        self.software.as_ref()?.allow.as_deref()
+    }
+
+    pub(crate) fn denied_software(&self) -> &[String] {
         self.software
             .as_ref()
-            .map(|software| software.allow.as_slice())
+            .and_then(|software| software.deny.as_deref())
+            .unwrap_or_default()
     }
 }
 

@@ -122,6 +122,7 @@ const BUILT_IN: [(&str, BuiltIn); 56] = [
     (OP_SYSTEM_INFO, BuiltIn::Read),
     (OP_POSTGRES_CLUSTER, BuiltIn::Read),
     (software::OP_LIST, BuiltIn::Read),
+    (software::OP_PREVIEW, BuiltIn::Read),
     (software::OP_PROGRESS, BuiltIn::Read),
     (OP_NODE_FACTS, BuiltIn::Read),
     (OP_PANEL_SEEN, BuiltIn::Contact),
@@ -488,6 +489,15 @@ impl Context {
         match op {
             plugin::OP_ACCOUNT => return Ok(locks.host()),
             OP_SYSTEM_INFO | OP_NODE_FACTS | OP_PANEL_SEEN => return Ok(locks.read(op)),
+            software::OP_LIST | software::OP_PREVIEW | software::OP_PROGRESS => {
+                return Ok(locks.read(op));
+            }
+            software::OP_INSTALL | software::OP_REMOVE => {
+                return Ok(locks.objects([Object::Named {
+                    class: CATALOGUE_CLASS.to_owned(),
+                    key: SOFTWARE.to_owned(),
+                }]));
+            }
             _ => {}
         }
         let call = self.call(&request.product)?;
@@ -499,15 +509,11 @@ impl Context {
             BuiltIn::HomeList => Ok(locks.read(op).then(locks.shared_accounts())),
             BuiltIn::HomeWay => Ok(home::claim_way(locks, &parse(args)?)),
             BuiltIn::Host => Ok(locks.host()),
-            BuiltIn::Software => Ok(locks.objects([Object::Named {
-                class: CATALOGUE_CLASS.to_owned(),
-                key: SOFTWARE.to_owned(),
-            }])),
             BuiltIn::PostgresCopy => pgdump::claim(&call, locks, request),
             BuiltIn::Mariadb => mariadb::claim(&call, locks, &parse(args)?),
             BuiltIn::Removal => fs::claim(&call, locks, &parse(args)?),
             BuiltIn::Deletion => user::claim(&call, locks, &parse(args)?),
-            BuiltIn::Process => Err(unknown(op)),
+            BuiltIn::Software | BuiltIn::Process => Err(unknown(op)),
         }
     }
 
@@ -645,11 +651,11 @@ fn execute(
             parse::<Empty>(&request.args).map(drop)?,
         );
     }
-    let call = context.call(&request.product)?;
     let node = context.node();
     if let Some(answer) = software::execute(&context.policy, &context.software, node, request) {
         return answer;
     }
+    let call = context.call(&request.product)?;
     if let Some(answer) = pgdump::execute(&call, held.since(), request) {
         return answer;
     }
@@ -1096,7 +1102,8 @@ mod tests {
                 "host.user.get host.user.list host.user.check host.policy.get host.group.get \
                  host.group.list host.fs.read host.fs.list host.service.list host.service.status \
                  host.pkg.get host.cron.list host.quota.list host.system.info \
-                 host.postgres.cluster host.software.list host.software.progress",
+                 host.postgres.cluster host.software.list host.software.preview \
+                 host.software.progress",
             ),
             (BuiltIn::HomeList, "host.home.list"),
             (BuiltIn::HomeWay, "host.home.way"),
@@ -1158,6 +1165,23 @@ mod tests {
         assert_eq!(context.locks.entries(), (0, 0));
         assert!(claim("host.system.info", "host").is_ok());
         assert_eq!(context.locks.entries(), (0, 1));
+    }
+
+    #[test]
+    fn a_product_without_a_section_reaches_the_programs_of_the_host_and_nothing_else() {
+        let context = Context::new(Policy::default(), 0, PathBuf::new());
+        let answer = |op: &str, args: Value| {
+            answered(&context, &asked(op, "containers", args))
+                .unwrap_err()
+                .key
+        };
+        for op in ["host.software.install", "host.software.preview"] {
+            let extra = json!({ "program": "containers", "engine": "docker" });
+            assert_eq!(answer(op, extra), ERROR_ARGS, "{op}");
+        }
+        for op in ["host.service.list", "host.pkg.refresh"] {
+            assert_eq!(answer(op, Value::Null), ERROR_POLICY, "{op}");
+        }
     }
 
     #[test]

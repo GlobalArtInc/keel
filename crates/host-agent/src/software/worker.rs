@@ -1,5 +1,6 @@
 mod cluster;
 mod mariadb;
+mod setup;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -19,8 +20,8 @@ use super::{
 use crate::policy::{Policy, tool};
 use crate::process::{self, Stream};
 use crate::protocol::{
-    ERROR_BUSY, ERROR_CONFIG_BROKEN, ERROR_CONFLICT, ERROR_EXEC_FAILED, ERROR_NO_SPACE,
-    ERROR_NOT_FOUND, ERROR_TIMEOUT, ERROR_UNSUPPORTED, Failure,
+    ERROR_BUSY, ERROR_CONFIG_BROKEN, ERROR_CONFLICT, ERROR_DOWNLOAD, ERROR_EXEC_FAILED,
+    ERROR_NO_SPACE, ERROR_NOT_FOUND, ERROR_TIMEOUT, ERROR_UNSUPPORTED, Failure,
 };
 
 pub(crate) use mariadb::startable as mariadb_startable;
@@ -70,6 +71,7 @@ struct Run<'p> {
     services: Services,
     found: BTreeMap<String, Standing>,
     touched: bool,
+    lists_are_old: bool,
     mariadb_at_risk: bool,
 }
 
@@ -122,6 +124,7 @@ impl<'p> Run<'p> {
             inherited,
             found: BTreeMap::new(),
             touched: false,
+            lists_are_old: false,
             mariadb_at_risk: false,
         })
     }
@@ -168,7 +171,7 @@ impl<'p> Run<'p> {
     fn steps(&mut self) -> Result<(), Failure> {
         self.enter(Step::Check)?;
         let before = inventory(self.policy)?;
-        let order = ordered(
+        let mut order = ordered(
             self.policy,
             &before,
             self.job.action,
@@ -181,6 +184,7 @@ impl<'p> Run<'p> {
         match order.program.kind {
             Kind::Cluster => self.check_cluster()?,
             Kind::Mariadb => self.check_mariadb(&before)?,
+            Kind::Setup => order.packages = self.check_setup(order.program)?,
             Kind::Packages | Kind::Php => {}
         }
         self.remember_services(&order, &before)?;
@@ -197,7 +201,8 @@ impl<'p> Run<'p> {
             self.update()?;
         }
         if needed {
-            self.plan(&order, &request)?;
+            self.plan(&order, &request)
+                .map_err(|failure| self.blamed_on_the_lists(failure))?;
         } else if self.job.action == Action::Install {
             offered(order.program, &Plan::default(), &found)?;
         }
@@ -266,8 +271,14 @@ impl<'p> Run<'p> {
         let apt_get = &self.policy.tools().apt_get;
         let refreshed = match self.patiently(|run| run.attempt(apt_get, &apt::UPDATE, UPDATE_LIMIT))
         {
-            Ok(output) => output.status.success(),
-            Err(failure) if failure.key == ERROR_TIMEOUT => false,
+            Ok(output) => {
+                self.lists_are_old = apt::not_fetched(&output);
+                output.status.success() && !self.lists_are_old
+            }
+            Err(failure) if failure.key == ERROR_TIMEOUT => {
+                self.lists_are_old = true;
+                false
+            }
             Err(failure) => return Err(failure),
         };
         if !refreshed {
@@ -277,8 +288,23 @@ impl<'p> Run<'p> {
         Ok(())
     }
 
+    fn blamed_on_the_lists(&self, failure: Failure) -> Failure {
+        if self.lists_are_old && failure.key == ERROR_EXEC_FAILED {
+            Failure::new(
+                ERROR_DOWNLOAD,
+                format!(
+                    "the package lists could not be refreshed, and with the lists on the disk apt-get says: {}",
+                    failure.detail
+                ),
+            )
+        } else {
+            failure
+        }
+    }
+
     fn plan(&self, order: &Order, request: &Request) -> Result<(), Failure> {
-        let text = self.dry(&apt::change(self.job.action, &[apt::SIMULATE], request))?;
+        let argv = apt::change(self.job.action, &[apt::SIMULATE], request);
+        let text = dry(self.policy, &argv, UPDATE_LIMIT)?;
         let plan = apt::plan(&text).map_err(|detail| Failure::new(ERROR_EXEC_FAILED, detail))?;
         let inventory = inventory(self.policy)?;
         let asked = &request.packages;
@@ -298,7 +324,8 @@ impl<'p> Run<'p> {
     }
 
     fn room(&mut self, request: &Request) -> Result<(), Failure> {
-        let text = self.dry(&apt::change(Action::Install, &[apt::PRINT_URIS], request))?;
+        let argv = apt::change(Action::Install, &[apt::PRINT_URIS], request);
+        let text = dry(self.policy, &argv, UPDATE_LIMIT)?;
         let sizes = apt::sizes(&text).map_err(|detail| Failure::new(ERROR_EXEC_FAILED, detail))?;
         let space = tightest(sizes, measured(ARCHIVES)?, measured(SYSTEM)?);
         self.state.space = Some(space);
@@ -343,6 +370,7 @@ impl<'p> Run<'p> {
         match order.program.kind {
             Kind::Packages | Kind::Mariadb => return Ok(()),
             Kind::Cluster => return self.configure_cluster(),
+            Kind::Setup => return self.run_setup(),
             Kind::Php => {}
         }
         let watched = self.watched(order, after);
@@ -469,6 +497,7 @@ impl<'p> Run<'p> {
             Kind::Cluster if self.job.action == Action::Install => return self.start_cluster(),
             Kind::Cluster => return Ok(()),
             Kind::Mariadb => return self.finish_mariadb(),
+            Kind::Setup => return self.prove_setup(),
             Kind::Php => {}
         }
         let mut failures = Vec::new();
@@ -623,17 +652,6 @@ impl<'p> Run<'p> {
         process::checked(systemctl, output).map(drop)
     }
 
-    fn dry(&self, argv: &[String]) -> Result<String, Failure> {
-        let output = process::tool(
-            &self.policy.tools().apt_get,
-            argv,
-            &ENVIRONMENT,
-            UPDATE_LIMIT,
-        )?;
-        succeeded(&output)?;
-        Ok(process::stdout(&output))
-    }
-
     fn attempt<S: AsRef<std::ffi::OsStr>>(
         &mut self,
         program: &Path,
@@ -711,32 +729,48 @@ fn unit_file(service: &str) -> String {
     format!("{service}.service")
 }
 
+pub(super) fn dry(policy: &Policy, argv: &[String], limit: Duration) -> Result<String, Failure> {
+    let output = process::tool(&policy.tools().apt_get, argv, &ENVIRONMENT, limit)?;
+    succeeded(&output)?;
+    Ok(process::stdout(&output))
+}
+
 fn succeeded(output: &Output) -> Result<(), Failure> {
     if output.status.success() {
-        Ok(())
-    } else {
-        Err(Failure::new(ERROR_EXEC_FAILED, apt::reason(output)))
+        return Ok(());
     }
+    let key = if apt::not_fetched(output) {
+        ERROR_DOWNLOAD
+    } else {
+        ERROR_EXEC_FAILED
+    };
+    Err(Failure::new(key, apt::reason(output)))
 }
 
 fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
     let whole = |name: &str| inventory.state(name) == Some(Held::Whole);
     let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     match action {
-        Action::Install if matches!(order.program.kind, Kind::Cluster | Kind::Mariadb) => order
-            .program
-            .packages
-            .iter()
-            .filter(|name| !whole(name))
-            .map(|name| (*name).to_owned())
-            .collect(),
+        Action::Install
+            if matches!(
+                order.program.kind,
+                Kind::Cluster | Kind::Mariadb | Kind::Setup
+            ) =>
+        {
+            order
+                .packages
+                .iter()
+                .filter(|name| !whole(name))
+                .map(|name| (*name).to_owned())
+                .collect()
+        }
         Action::Remove if order.program.kind == Kind::Cluster => Vec::new(),
         Action::Remove if order.program.kind == Kind::Mariadb => {
             let server = order.program.versioned_by;
             let held = inventory.state(server).is_some();
             held.then(|| server.to_owned()).into_iter().collect()
         }
-        Action::Install if order.modules.is_empty() => owned(order.program.packages),
+        Action::Install if order.modules.is_empty() => owned(&order.packages),
         Action::Install => order
             .modules
             .iter()
@@ -747,7 +781,7 @@ fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
             .collect(),
         Action::Remove => {
             let names: Vec<String> = if order.modules.is_empty() {
-                owned(order.program.packages)
+                owned(&order.packages)
             } else {
                 order
                     .modules
@@ -763,11 +797,15 @@ fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
     }
 }
 
-fn request(action: Action, order: &Order, inventory: &Inventory) -> Request {
+pub(super) fn request(action: Action, order: &Order, inventory: &Inventory) -> Request {
     let mut packages = asked(action, order, inventory);
     let needed: Vec<String> = match action {
+        Action::Install if order.program.kind == Kind::Setup => order
+            .packages
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect(),
         Action::Install if order.modules.is_empty() => order
-            .program
             .packages
             .iter()
             .chain([&order.program.versioned_by])
@@ -792,14 +830,21 @@ fn request(action: Action, order: &Order, inventory: &Inventory) -> Request {
     Request { packages, anew }
 }
 
-fn unfinished(order: &Order, request: &Request, found: &Inventory) -> bool {
-    !request.packages.is_empty() || !found.broken(order.program).is_empty()
+pub(super) fn unfinished(order: &Order, request: &Request, found: &Inventory) -> bool {
+    !request.packages.is_empty() || !broken(order, found).is_empty()
+}
+
+fn broken<'i>(order: &Order, inventory: &'i Inventory) -> Vec<&'i str> {
+    let mut broken = inventory.broken(order.program);
+    if order.program.kind == Kind::Setup {
+        broken.retain(|name| order.packages.contains(name));
+    }
+    broken
 }
 
 fn verified(action: Action, order: &Order, after: &Inventory) -> Result<(), Failure> {
     let wrong: Vec<String> = match action {
         Action::Install if order.modules.is_empty() => order
-            .program
             .packages
             .iter()
             .filter(|name| after.state(name) != Some(Held::Whole))
@@ -814,7 +859,7 @@ fn verified(action: Action, order: &Order, after: &Inventory) -> Result<(), Fail
         Action::Remove => asked(action, order, after),
     };
     if wrong.is_empty() {
-        let broken = after.broken(order.program);
+        let broken = broken(order, after);
         if broken.is_empty() {
             return Ok(());
         }
@@ -1039,14 +1084,11 @@ mod tests {
 
     fn order(modules: &[&str]) -> Order {
         let program = program("php").unwrap();
-        Order {
-            program,
-            modules: modules
-                .iter()
-                .map(|id| program.module(id).unwrap())
-                .collect(),
-            version: "8.4".to_owned(),
-        }
+        let modules = modules
+            .iter()
+            .map(|id| program.module(id).unwrap())
+            .collect();
+        Order::of(program, modules, "8.4".to_owned())
     }
 
     fn held(lines: &str) -> Inventory {
@@ -1150,16 +1192,11 @@ mod tests {
     #[test]
     fn a_package_dpkg_left_torn_is_unpacked_anew_and_a_whole_one_is_not() {
         let gd = order(&["gd"]);
-        let mariadb = Order {
-            program: program("mariadb").unwrap(),
-            modules: Vec::new(),
-            version: "11.8".to_owned(),
+        let whole = |id: &str| {
+            let program = program(id).unwrap();
+            Order::of(program, Vec::new(), program.release.to_owned())
         };
-        let cluster = Order {
-            program: program("postgresql").unwrap(),
-            modules: Vec::new(),
-            version: "17".to_owned(),
-        };
+        let (mariadb, cluster) = (whole("mariadb"), whole("postgresql"));
         let client = "mariadb-client\tii \t1\nmariadb-server";
         for (order, lines, packages, anew) in [
             (
@@ -1217,6 +1254,25 @@ mod tests {
         let removal = request(Action::Remove, &gd, &held("php8.4-gd\trH \t1\n"));
         assert_eq!(removal.packages, ["php8.4-gd"]);
         assert!(!removal.anew);
+    }
+
+    #[test]
+    fn a_setup_asks_for_what_its_check_named_and_leaves_the_other_packages_of_the_program_alone() {
+        let mut order = Order::of(program("containers").unwrap(), Vec::new(), String::new());
+        order.packages = vec!["nftables"];
+        let found = Inventory::parse("podman\tiF \t5.4.2\n");
+        let asked = request(Action::Install, &order, &found);
+        assert_eq!(
+            (asked.packages, asked.anew),
+            (vec!["nftables".to_owned()], false)
+        );
+        let found = Inventory::parse("podman\tiF \t5.4.2\nnftables\tii \t1.1.3\n");
+        assert!(!unfinished(
+            &order,
+            &request(Action::Install, &order, &found),
+            &found
+        ));
+        assert!(verified(Action::Install, &order, &found).is_ok());
     }
 
     #[test]
