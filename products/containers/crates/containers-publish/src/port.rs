@@ -85,6 +85,14 @@ pub(crate) fn target(address: IpAddr, server_port: u16) -> String {
     format!("http://{}", SocketAddr::new(address, server_port))
 }
 
+pub(crate) fn socket(target: &str) -> Result<SocketAddr> {
+    target
+        .strip_prefix("http://")
+        .unwrap_or_default()
+        .parse::<SocketAddr>()
+        .map_err(|error| KeelError::new(ErrorCode::Internal).source(error))
+}
+
 pub(crate) fn on_server(target: &str) -> Result<u16> {
     let port = target.rsplit(':').next().unwrap_or_default();
     port.parse::<u16>()
@@ -224,8 +232,11 @@ mod tests {
         assert_eq!(target(sixth, 8081), "http://[fd00::5]:8081");
         for address in [HERE, THERE, sixth] {
             assert_eq!(on_server(&target(address, 8081)).ok(), Some(8081));
+            let read = socket(&target(address, 8081)).ok();
+            assert_eq!(read, Some(SocketAddr::new(address, 8081)));
         }
         assert!(on_server("http://127.0.0.1").is_err());
+        assert!(socket("http://127.0.0.1").is_err());
     }
 
     #[test]

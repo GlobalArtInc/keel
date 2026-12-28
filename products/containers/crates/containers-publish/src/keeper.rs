@@ -242,11 +242,16 @@ impl Attached {
         if !admitted.contains(&target) {
             return Err(on_port(FOLLOW_CLOSED, container, row).param("to", to.to_string()));
         }
+        let from = port::socket(&row.target)?;
+        let now = port::socket(&target)?;
+        let is_readdressed = from.ip() != now.ip();
         Ok(Some(Moved {
             container: container.to_owned(),
             domain: row.domain.clone(),
-            from: port::on_server(&row.target)?,
+            from: from.port(),
             to,
+            from_address: is_readdressed.then(|| from.to_string()),
+            to_address: is_readdressed.then(|| now.to_string()),
         }))
     }
 }

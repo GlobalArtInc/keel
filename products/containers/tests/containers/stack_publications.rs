@@ -585,6 +585,29 @@ async fn a_domain_follows_a_service_that_an_apply_moves_to_another_port_of_the_s
 }
 
 #[tokio::test]
+async fn a_plan_names_both_addresses_when_a_website_follows_a_port_to_another_one() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = web_on(8081);
+    let there = json!({ "addresses": ["10.20.0.5"], "site": "10.20.0.5", "panel_known": true });
+    agent.answers("containers.addresses", Answer::Gives(there));
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let mut stack = saves(&harness, FILE, None).await;
+
+    let moved = web("ports: ['10.20.0.5:8081:80']");
+    let plan = looked_at(&harness, &mut stack, &moved).await;
+    assert!(blocked(&plan).is_empty());
+    assert_eq!(
+        plan["checked"]["websites"],
+        json!([{
+            "service": "web", "domain": DOMAIN, "from": 8081, "to": 8081,
+            "fromAddress": "127.0.0.1:8081", "toAddress": "10.20.0.5:8081",
+        }])
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_published_service_keeps_its_port_while_its_website_cannot_follow() {
     let transfer = tempfile::tempdir().expect("a directory");
     let agent = web_on(8081);

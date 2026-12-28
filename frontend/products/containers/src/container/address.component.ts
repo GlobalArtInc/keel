@@ -72,10 +72,11 @@ function menuEntries(offered: Offered[], source: EntrySource): MenuEntry[] {
 }
 
 function homeOf(ports: PortView[], inside: string): number {
-  const loopback = ports.findIndex(
-    (port) => port.containerPort === inside && port.address === LOOPBACK,
-  );
-  return loopback === -1 ? ports.findIndex((port) => port.containerPort === inside) : loopback;
+  const same = ports.filter((port) => port.containerPort === inside);
+  const fit = same.filter((port) => port.forWebsites);
+  const candidates = fit.length ? fit : same;
+  const home = candidates.find((port) => port.address === LOOPBACK) ?? candidates.at(0);
+  return home === undefined ? -1 : ports.indexOf(home);
 }
 
 @Component({
