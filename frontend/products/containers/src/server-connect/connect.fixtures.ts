@@ -11,7 +11,7 @@ export const INVITATION = {
   id: 'S3',
   node: '01J0000000000000000000000D',
   key: 'KN-DEMO-0000-DEMO-0000',
-  command: `curl -fsSL https://panel.example.com/install.sh | bash -s -- --node --product containers --panel panel.example.com:1501 --ca ${CA}`,
+  command: `curl -fsSL https://dl.globalart.hu/keel/install.sh | bash -s -- --node --product containers --version 0.8.0 --panel panel.example.com:1501 --ca ${CA}`,
   expiresAt: EXPIRES_AT,
 };
 
