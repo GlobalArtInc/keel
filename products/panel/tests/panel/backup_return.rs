@@ -16,8 +16,12 @@ use crate::backup::{
     DATABASE, DOWNLOAD_ROUTE, SCHEDULED_JOB, archive, created, hosted, leftovers, panel_of,
     state_is,
 };
-use crate::backup_rules::{CONNECTED, STORAGE, arrived, instant, refused, ruled, started, taken};
+use crate::backup_rules::{
+    CONNECTED, STORAGE, arrived, instant, neighbour, refused, ruled, started, taken,
+};
+use crate::rebuild::{LOST, REBUILD, STATES};
 use crate::remote::execute;
+use crate::restored::lose;
 use crate::stops::switch;
 use crate::support::{Site, composed_data, data, eventually, rows, run_job};
 
@@ -363,5 +367,58 @@ async fn a_restore_cancelled_stopped_or_paused_while_its_copy_arrives_leaves_no_
     assert!(leftovers(&site, "transfer").is_empty());
     let index = fs::read_to_string(root.join("index.php")).expect("the index");
     assert_eq!(index, "defaced");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restore_of_all_sites_goes_on_after_a_stop_and_a_cancel_fails_only_the_site_it_fetches() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    let old = neighbour(&harness, "old.example.org").await;
+    taken(&harness, &old).await;
+    let (storage, _) = only_stored(&harness, &site, &shop).await;
+    execute(&harness, "UPDATE backup_storage SET state = 'works'").await;
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+
+    storage.hold(true);
+    let press = async || harness.call(Who::Admin, REBUILD, json!({})).await;
+    let first = press().await;
+    landing(&site).await;
+    let drain = harness
+        .registry()
+        .services()
+        .get::<Drain>()
+        .expect("the tasks module provides the drain");
+    let quiesced = drain.quiesce(Id::generate()).await.expect("a drain");
+    assert!(quiesced.still_running.is_empty(), "{quiesced:?}");
+    assert!(leftovers(&site, "transfer").is_empty());
+    let middle = ["old.example.org queued", "shop.example.org running"];
+    assert_eq!(rows(&harness, STATES).await, middle);
+
+    drain.resume().expect("the queue goes on");
+    landing(&site).await;
+    assert_eq!(rows(&harness, STATES).await, middle);
+    let task = json!({ "id": task_of(&first) });
+    data(&harness.call(Who::Admin, "task.cancel", task).await);
+    let end = ended(&harness, &first).await;
+    assert!(end.starts_with("cancelled "), "{end}");
+    assert!(leftovers(&site, "transfer").is_empty());
+    assert_eq!(
+        rows(&harness, STATES).await,
+        [
+            "old.example.org waiting",
+            "shop.example.org failed hosting.backup.rebuild.error.stopped"
+        ]
+    );
+
+    storage.hold(false);
+    let second = press().await;
+    assert_eq!(ended(&harness, &second).await, "done -");
+    assert_eq!(
+        rows(&harness, STATES).await,
+        ["old.example.org done", "shop.example.org done"]
+    );
     harness.finish().await;
 }

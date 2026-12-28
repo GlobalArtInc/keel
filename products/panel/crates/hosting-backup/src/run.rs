@@ -506,6 +506,7 @@ pub(crate) async fn restore<P>(call: &Call<P>, id: &Id, share: Option<&Share>) -
         None => put_back(call, &row, &site, aim, None).await?,
         Some(coming) => {
             let landed = coming.fetched(call, &row).await?;
+            rebuild::reached(call, rebuild::UNPACKING).await?;
             match aimed_again(call, id, &site, share, &landed).await {
                 Ok(aim) => put_back(call, &row, &site, aim, Some(landed)).await?,
                 Err(refused) => {
@@ -775,6 +776,9 @@ impl<P> Work<'_, P> {
             postgres: Vec::with_capacity(contents.postgres.len()),
             mailboxes: contents.mailboxes,
         };
+        if !(contents.databases.is_empty() && contents.postgres.is_empty()) {
+            rebuild::reached(self.call, rebuild::IMPORTING).await?;
+        }
         for dump in &request.databases {
             if !contents.databases.contains(&dump.database) {
                 continue;

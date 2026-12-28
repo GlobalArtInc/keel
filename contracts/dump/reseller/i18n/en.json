@@ -8312,6 +8312,11 @@
           "waiting": "The copy waits to be sent and is only on this server for now"
         },
         "rebuild": {
+          "error": {
+            "none": "No site waits for its restore",
+            "running": "The sites are already coming back",
+            "stopped": "The restore was stopped before the site came back"
+          },
           "reason": {
             "held": "Without the databases {names}: a newer backup has them and does not open now",
             "home": "The directory {path} is taken",
@@ -8322,6 +8327,9 @@
             "storage": "The storage \"{name}\" does not answer",
             "suspended": "The account is suspended",
             "taken": "The name {name} is taken on the server"
+          },
+          "run": {
+            "title": "Restore of the sites"
           }
         },
         "restore": {

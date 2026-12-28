@@ -1,5 +1,6 @@
 mod plan;
 mod row;
+mod task;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -8,16 +9,18 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::{IntoCondition, OnConflict};
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, Set};
-use keel::sdk::system::ContextExt;
+use keel::sdk::sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, Set};
+use keel::sdk::system::{ContextExt, TaskRunner};
 use keel::sdk::{serde_json, tokio};
+use keel::types::{ErrorCode, TaskState};
 use keel_hosting_users::api::HostingUsers;
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::Copies;
 
 pub(crate) use plan::{Share, planned};
 pub(crate) use row::Column;
-use row::{ActiveModel, Entity};
+use row::{ActiveModel, Entity, Model};
+pub(crate) use task::{IMPORTING, UNPACKING, reached, run, start};
 
 use crate::STATE_ACTIVE;
 use crate::away::{SOURCE as ARCHIVES, begin, commit};
@@ -34,6 +37,7 @@ const RUNNING: &str = "running";
 const DONE: &str = "done";
 const PARTIAL: &str = "partial";
 const FAILED: &str = "failed";
+const STOPPED: &str = "hosting.backup.rebuild.error.stopped";
 const AWAITED: [&str; 4] = [WAITING, QUEUED, RUNNING, FAILED];
 const PAUSE: Duration = Duration::from_secs(2);
 const PAUSE_MAX: Duration = Duration::from_secs(300);
@@ -44,6 +48,7 @@ struct Watch {
     sites: Arc<dyn Sites>,
     copies: Arc<dyn Copies>,
     config: Arc<BackupConfig>,
+    runner: Arc<dyn TaskRunner>,
     now: DateTime<Utc>,
 }
 
@@ -54,6 +59,7 @@ impl Watch {
             sites: call.require::<dyn Sites>()?,
             copies: call.require::<dyn Copies>()?,
             config: call.config::<BackupConfig>()?,
+            runner: call.require::<dyn TaskRunner>()?,
             now: call.require::<dyn Clock>()?.now(),
         })
     }
@@ -72,6 +78,7 @@ impl Watch {
             site_id: Set(site),
             name: Set(name),
             state: Set(WAITING.to_owned()),
+            lost: Set(false),
             step: Set(None),
             backup_id: Set(None),
             databases: Set(Names::default()),
@@ -127,8 +134,10 @@ impl Watch {
         let copied = self.copied(db, &named).await?;
         let mut rows: Vec<ActiveModel> = sites
             .into_iter()
-            .filter(|site| copied.contains(&site.id))
-            .map(|site| self.row(site.account, site.user, Some(site.id), site.domain))
+            .map(|site| ActiveModel {
+                lost: Set(!copied.contains(&site.id)),
+                ..self.row(site.account, site.user, Some(site.id), site.domain)
+            })
             .collect();
         for user in absent {
             let id = user.id.to_string();
@@ -152,11 +161,48 @@ impl Watch {
         Ok(())
     }
 
+    async fn is_alive(&self, task: Option<&str>) -> Result<bool> {
+        let Some(task) = task.and_then(|task| task.parse::<Id>().ok()) else {
+            return Ok(false);
+        };
+        match self.runner.state(task).await {
+            Ok(state) => Ok([
+                TaskState::Queued,
+                TaskState::Running,
+                TaskState::Interrupted,
+            ]
+            .contains(&state)),
+            Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn free(&self, db: &Db) -> Result<()> {
+        let held: BTreeSet<Option<String>> = Entity::find()
+            .select_only()
+            .column(Column::TaskId)
+            .distinct()
+            .filter(Column::State.is_in([QUEUED, RUNNING]))
+            .into_tuple()
+            .all(db)
+            .await?
+            .into_iter()
+            .collect();
+        for task in held {
+            if !self.is_alive(task.as_deref()).await? {
+                let_go(db, self.now, task.as_deref(), &KeelError::conflict(STOPPED)).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn settle(&self, db: &Db) -> Result<()> {
+        self.free(db).await?;
         let rows = Entity::find().all(db).await?;
         if rows.is_empty() {
             return Ok(());
         }
+        let away = homeless(self.users.as_ref(), db, &rows).await?;
         let standing: BTreeSet<String> = self.sites.standing(db).await?.into_iter().collect();
         let unsettled: Vec<String> = rows
             .iter()
@@ -167,11 +213,18 @@ impl Watch {
         let mut parted = Vec::new();
         let mut gone = Vec::new();
         let mut back = Vec::new();
+        let mut lost = Vec::new();
+        let mut found = Vec::new();
         for row in rows {
             if let Some(site) = &row.site_id {
-                let is_unsettled = [WAITING, FAILED].contains(&row.state.as_str());
-                if !standing.contains(site) || (is_unsettled && !copied.contains(site)) {
+                if !standing.contains(site) {
                     parted.push(site.clone());
+                } else if [WAITING, FAILED].contains(&row.state.as_str()) {
+                    match (row.lost, copied.contains(site)) {
+                        (false, false) => lost.push(row.id),
+                        (true, true) if away.contains(&row.user_id) => found.push(row.id),
+                        _ => {}
+                    }
                 }
                 continue;
             }
@@ -202,8 +255,89 @@ impl Watch {
                 .exec(db)
                 .await?;
         }
+        for (rows, is_lost) in [(lost, true), (found, false)] {
+            if rows.is_empty() {
+                continue;
+            }
+            Entity::update_many()
+                .set(ActiveModel {
+                    lost: Set(is_lost),
+                    updated_at: Set(self.now),
+                    ..released()
+                })
+                .filter(Column::Id.is_in(rows))
+                .filter(Column::State.is_in([WAITING, FAILED]))
+                .exec(db)
+                .await?;
+        }
         forget_sites(db, &parted).await
     }
+}
+
+async fn homeless(users: &dyn HostingUsers, db: &Db, rows: &[Model]) -> Result<BTreeSet<String>> {
+    let lost: BTreeSet<&str> = rows
+        .iter()
+        .filter(|row| row.lost)
+        .map(|row| row.user_id.as_str())
+        .collect();
+    let mut homeless = BTreeSet::new();
+    for user in lost {
+        let id: Id = user
+            .parse()
+            .map_err(|_| KeelError::internal(SITE_ROW).param("site", user))?;
+        if users
+            .get(db, &id)
+            .await?
+            .is_some_and(|found| found.home.is_none())
+        {
+            homeless.insert(user.to_owned());
+        }
+    }
+    Ok(homeless)
+}
+
+fn released() -> ActiveModel {
+    ActiveModel {
+        state: Set(WAITING.to_owned()),
+        step: Set(None),
+        error: Set(None),
+        error_params: Set(None),
+        task_id: Set(None),
+        started_at: Set(None),
+        finished_at: Set(None),
+        ..Default::default()
+    }
+}
+
+fn failed(error: &KeelError, now: DateTime<Utc>) -> ActiveModel {
+    ActiveModel {
+        error: Set(Some(error.key().to_owned())),
+        error_params: Set(Some(Value::Object(error.params().clone()))),
+        ..finished(FAILED, now)
+    }
+}
+
+async fn let_go(db: &Db, now: DateTime<Utc>, task: Option<&str>, error: &KeelError) -> Result<()> {
+    let theirs = match task {
+        Some(task) => Column::TaskId.eq(task),
+        None => Column::TaskId.is_null(),
+    };
+    Entity::update_many()
+        .set(failed(error, now))
+        .filter(theirs.clone())
+        .filter(Column::State.eq(RUNNING))
+        .exec(db)
+        .await?;
+    Entity::update_many()
+        .set(ActiveModel {
+            updated_at: Set(now),
+            ..released()
+        })
+        .filter(theirs)
+        .filter(Column::State.eq(QUEUED))
+        .exec(db)
+        .await?;
+    Ok(())
 }
 
 fn finished(state: &str, now: DateTime<Utc>) -> ActiveModel {
@@ -221,19 +355,7 @@ fn finished(state: &str, now: DateTime<Utc>) -> ActiveModel {
 pub(crate) fn source() -> BackupSource {
     BackupSource::new(SOURCE, |_| async { Ok(()) }).restore(|dir: BackupDir| async move {
         forget(dir.db(), Column::State.is_in([DONE, PARTIAL])).await?;
-        Entity::update_many()
-            .set(ActiveModel {
-                state: Set(WAITING.to_owned()),
-                step: Set(None),
-                error: Set(None),
-                error_params: Set(None),
-                task_id: Set(None),
-                started_at: Set(None),
-                finished_at: Set(None),
-                ..Default::default()
-            })
-            .exec(dir.db())
-            .await?;
+        Entity::update_many().set(released()).exec(dir.db()).await?;
         Ok(())
     })
 }
@@ -243,6 +365,7 @@ pub(crate) async fn watch(ctx: Context) -> Result<()> {
     let sites = ctx.require::<dyn Sites>()?;
     let copies = ctx.require::<dyn Copies>()?;
     let config = ctx.config::<BackupConfig>()?;
+    let runner = ctx.require::<dyn TaskRunner>()?;
     let clock = ctx.require::<dyn Clock>()?;
     let db = ctx.db();
     ctx.spawn(async move {
@@ -253,6 +376,7 @@ pub(crate) async fn watch(ctx: Context) -> Result<()> {
                 sites: Arc::clone(&sites),
                 copies: Arc::clone(&copies),
                 config: Arc::clone(&config),
+                runner: Arc::clone(&runner),
                 now: clock.now(),
             };
             match looked(&watch, &db).await {
@@ -308,7 +432,7 @@ pub(crate) async fn forget_sites(db: &Db, sites: &[String]) -> Result<()> {
     let awaiting: BTreeSet<String> = Entity::find()
         .select_only()
         .column(Column::UserId)
-        .filter(Column::State.is_in(AWAITED))
+        .filter(protected())
         .into_tuple::<String>()
         .all(db)
         .await?
@@ -332,12 +456,18 @@ pub(crate) async fn forget_users(call: Call<Value>) -> Result<()> {
     forget(call.tx()?, Column::UserId.is_in(ids)).await
 }
 
+fn protected() -> Condition {
+    Condition::all()
+        .add(Column::State.is_in(AWAITED))
+        .add(Column::Lost.eq(false))
+}
+
 pub(crate) async fn awaited(db: &Db) -> Result<BTreeSet<String>> {
     Ok(Entity::find()
         .select_only()
         .column(Column::SiteId)
         .filter(Column::SiteId.is_not_null())
-        .filter(Column::State.is_in(AWAITED))
+        .filter(protected())
         .into_tuple::<String>()
         .all(db)
         .await?
@@ -360,7 +490,7 @@ pub(crate) async fn left_alone<P>(call: &Call<P>) -> Result<BTreeSet<String>> {
 pub(crate) async fn awaits(db: &Db, site: &str) -> Result<bool> {
     let waiting = Entity::find()
         .filter(Column::SiteId.eq(site))
-        .filter(Column::State.is_in(AWAITED))
+        .filter(protected())
         .one(db)
         .await?;
     Ok(waiting.is_some())
@@ -412,13 +542,17 @@ pub(crate) async fn returned(
     share: Option<&Share>,
     lacks_php: bool,
 ) -> Result<()> {
-    let (databases, postgres, without) = match share {
-        Some(share) => (&share.databases, &share.postgres, share.without.as_slice()),
-        None => (&from.databases.0, &from.postgres.0, [].as_slice()),
+    let (databases, postgres, is_short) = match share {
+        Some(share) => (
+            &share.databases,
+            &share.postgres,
+            !(share.without.is_empty() && share.held.is_empty()),
+        ),
+        None => (&from.databases.0, &from.postgres.0, false),
     };
     let is_whole = !lacks_php
         && !from.is_incomplete()
-        && without.is_empty()
+        && !is_short
         && are_among(databases, &restored.databases)
         && are_among(postgres, &restored.postgres)
         && are_among(&from.mailboxes.0, &restored.mailboxes);
@@ -426,17 +560,27 @@ pub(crate) async fn returned(
     let tx = begin(db).await?;
     let row = Entity::find()
         .filter(Column::SiteId.eq(from.site_id.as_str()))
-        .filter(Column::State.ne(DONE))
         .lock_exclusive()
         .one(&tx)
         .await?;
     if let Some(row) = row {
+        let settled = if row.state == DONE {
+            ActiveModel {
+                updated_at: Set(now),
+                ..Default::default()
+            }
+        } else {
+            ActiveModel {
+                backup_id: Set(Some(from.id.clone())),
+                lost: Set(false),
+                ..finished(state, now)
+            }
+        };
         Entity::update_many()
             .set(ActiveModel {
-                backup_id: Set(Some(from.id.clone())),
                 databases: Set(joined(row.databases, &restored.databases)),
                 postgres: Set(joined(row.postgres, &restored.postgres)),
-                ..finished(state, now)
+                ..settled
             })
             .filter(Column::Id.eq(row.id))
             .exec(&tx)

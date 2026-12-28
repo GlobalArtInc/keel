@@ -147,11 +147,7 @@ struct Laid {
 
 impl Laid {
     fn begin(path: PathBuf, size: u64) -> Result<Self> {
-        let folder = path
-            .parent()
-            .ok_or_else(|| unwritten(ErrorKind::NotFound))?;
-        let room = statvfs(folder).map_err(refused)?;
-        spare(free(&room), size.saturating_mul(COPIES))?;
+        roomy(&path, size)?;
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let file = open(path.as_path(), flags, Mode::RUSR | Mode::WUSR).map_err(refused)?;
@@ -195,6 +191,19 @@ async fn blocking<T: Send + 'static>(
     task::spawn_blocking(work)
         .await
         .map_err(|error| KeelError::internal("keel.error.internal").source(error))?
+}
+
+pub async fn room_for(path: &Path, size: u64) -> Result<()> {
+    let path = path.to_owned();
+    blocking(move || roomy(&path, size)).await
+}
+
+fn roomy(path: &Path, size: u64) -> Result<()> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| unwritten(ErrorKind::NotFound))?;
+    let room = statvfs(folder).map_err(refused)?;
+    spare(free(&room), size.saturating_mul(COPIES))
 }
 
 fn free(room: &StatVfs) -> u64 {

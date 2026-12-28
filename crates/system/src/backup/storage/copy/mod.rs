@@ -32,7 +32,7 @@ use super::uses::StorageUse;
 use crate::cron::api::CronJob;
 
 pub(in crate::backup) use archive::hex;
-pub use fetch::Fetched;
+pub use fetch::{Fetched, room_for};
 use found::Finder;
 pub use open::Opened;
 pub(super) use pass::awake;

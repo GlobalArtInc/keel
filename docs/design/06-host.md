@@ -1612,7 +1612,7 @@ does.
 **A site that waits for its restore.** After a restore of the panel a site can stand in its tables
 while its hosting user is not on the server: the comparison
 ([09-operations.md](09-operations.md#backup-and-restore)) left the user in `error` with
-`hosting.user.error.missing` or `.taken`. Each such site that has a copy gets a row in
+`hosting.user.error.missing` or `.taken`. Each such site gets a row in
 `hosting_backup_rebuild`, and a user without sites gets one with `site_id` `NULL`. `HostingUsers::absent` and `::unconfirmed` name the
 users, `Sites::of_users` their sites. The rows are written after the start until no user is left to
 compare, at the head of the hourly job, and by `hosting.user.repair` in its own transaction, so a user
@@ -1627,16 +1627,20 @@ has all its users there are no rows.
 
 The hourly job also leaves alone the copies of the sites whose user is absent or not compared yet, row
 or no row. A restore started by hand settles the row and keeps in it the copy and the databases that
-came back; another restore of a site in `partial` adds its databases to them. A row goes with its site,
-its user or its account. Only a row in `done` or `partial` that names databases outlives its site: it
+came back; another restore of a site in `done` or `partial` adds its databases to them. A row goes with
+its site, its user or its account. Only a row in `done` or `partial` that names databases outlives its site: it
 stays while another row of the same user is not settled, so that the plan below does not give those
 databases to another site, and goes with the first look after that. `keel restore` runs the source
 `hosting_backup.rebuild`: rows in `done` and `partial` go, and every other row is `waiting` again without
 its step and task. So nothing begun before the copy was made goes on, and a site that was still waiting
 when the panel was backed up stays protected, also when its user was already made again by then.
 
-A site without a copy does not wait, since there is nothing to restore it from and nothing to protect: it
-gets no row, and one in `waiting` or `failed` goes with the next look, at the latest in the hourly job.
+A site without a copy does not wait, since there is nothing to restore it from and nothing to protect. Its
+row is marked `lost`: it stands in the plan as a site that does not come back, also after its user was made
+again, and it blocks no backup and no counting. A row in `waiting` or `failed` whose last copy is gone is
+marked with the next look, at the latest in the hourly job. The mark goes when a copy is found while the
+user is still away, or with a restore by hand. Once the user is there, a new copy can only be one of the
+empty site, so it brings nothing back.
 A site counts as having a copy when one of its backups in `active` is not `local`, names a storage, has
 a row in `backup_copy` in any state, or has its archive on this server. The storage itself is not asked,
 so a copy that may be there counts as being there. Only an archive that was not found is missing; one that
@@ -1662,8 +1666,45 @@ storage is `down` or its copy does not open takes part with that copy: its datab
 site with an older copy that has them is `short` without them. A database that already came back
 with a site in `done` or `partial` is given to none. `hosting.backup.apply` takes the share of its site as
 `share` and leaves the other databases of the copy alone; without `share` it restores all of them. A
-restore with a share is whole when its share came back. A site that waits is `partial` when this server
+restore with a share is whole when its share came back and `held` in it is empty: `held` names the databases
+of the copy that wait for another site, and the site is `partial` without them. A site that waits is `partial` when this server
 has no PHP of its version.
+
+**The task of a restore.** `hosting.backup.rebuild`, for administrators, brings back everything that waits.
+Under the locks of the rows it puts every row in `waiting` or `failed` into `queued` with the id of one
+task and starts `hosting.backup.rebuild.run`. While a row is `queued` or `running` a second press is
+refused with `hosting.backup.rebuild.error.running`, and without a row to take with `.none`. The press
+asks nothing of the host, since it holds a transaction; the task makes the plan and gives the rows that
+are `barred` back to `waiting`. It works in this order:
+
+1. A copy that has to be fetched needs twice its size and 1 GiB free in the root `transfer`, the rule of
+   `Copies::fetch` (`room_for`). A site whose copy does not fit is `failed` before anything is changed, and
+   the room is asked for again before each site. An archive that is here is measured by the agent while it
+   unpacks.
+2. The users, one by one, with `hosting.user.repair`, until each is there or has an error. An error fails
+   the sites of this user alone. The user of a site without a copy is made as well.
+3. The databases of these users on MariaDB of this server: `Databases::compare` finds at once what the
+   hourly job would find, then `hosting.database.repair` and `hosting.database.user.repair` make again what
+   is in `error`. What cannot be made is a line of the journal, and its site comes back as `partial`.
+   When the comparison itself fails, the restore of a site with a database that is not there ends with an
+   error.
+4. The sites, one by one, the newest copy first, with `restore` inside the task and the share of the plan.
+   The plan is made anew before each site. A site that is no longer `queued` and not back, for example one
+   that failed in this task, holds its databases like one that is `barred`. A site goes on only when its row is still `queued`, so one that
+   was restored by hand or deleted meanwhile is passed over. An error makes the row `failed` with its key,
+   and the next site follows.
+5. The server blocks of all sites of these users are drawn at once (`Sites::refresh`).
+
+The state is in the rows, not in the task. The task is resumable: after a restart of the panel a row in
+`running` is `queued` again and its site is restored from the beginning, and no settled row is touched. A
+cancel fails the site whose copy is being fetched, with `hosting.backup.rebuild.error.stopped`; a site past
+that point comes back to its end, and the rest waits. A next press takes only what is `failed` or `waiting`.
+Rows in `done` and `partial` stay with their databases, so an older copy never overwrites them. Rows of a
+task that is gone, for example one cancelled before it began, are freed at the next press and in the hourly
+job.
+
+The task has the rights of who started it, limited to these three repairs and to itself. It shares the
+queue `hosting.backup`, so no backup and no restore by hand runs beside it.
 
 **Back from the storage.** A restore and a download look for the archive on this server first. When it is
 not there, they take the copy of this backup in the state `stored`, also when the row still says `local`,
