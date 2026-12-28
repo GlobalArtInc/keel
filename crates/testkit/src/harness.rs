@@ -125,7 +125,6 @@ pub struct Harness {
     database: AttachedDatabase,
     data_dir: DataDir,
     agent: Option<InProcessAgent>,
-    node_agents: Vec<InProcessAgent>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -267,10 +266,6 @@ impl Builder {
                 _ => sections.push((agent::SECTION.to_owned(), json!({ "socket": socket }))),
             }
         }
-        let nodes = match self.nodes {
-            Some(nodes) => Some((nodes.prepared()?, nodes)),
-            None => None,
-        };
         let instance = self.instance.unwrap_or_else(Id::generate);
         let instance_key = InstanceKey::generate()?;
         let mut composition = Composition::new()
@@ -293,8 +288,8 @@ impl Builder {
         for (key, value) in sections {
             composition = composition.section(&key, value);
         }
-        let kernel = match &nodes {
-            Some((_, nodes)) => {
+        let kernel = match &self.nodes {
+            Some(nodes) => {
                 let boot = Kernel::boot(composition.module(&NODES), &storage);
                 BOOTING.scope(nodes.clone(), boot).await?
             }
@@ -310,21 +305,12 @@ impl Builder {
             },
             None => None,
         };
-        let node_agents = match nodes {
-            Some((prepared, nodes)) => {
-                match nodes
-                    .start(prepared, kernel.registry().contributions())
-                    .await
-                {
-                    Ok(agents) => agents,
-                    Err(error) => {
-                        stop_quietly(kernel).await;
-                        return Err(error);
-                    }
-                }
-            }
-            None => Vec::new(),
-        };
+        if let Some(nodes) = &self.nodes
+            && let Err(error) = nodes.start(kernel.registry().contributions()).await
+        {
+            stop_quietly(kernel).await;
+            return Err(error);
+        }
         let readiness = Readiness::new();
         readiness.migrated();
         let dispatcher = match Dispatcher::new(kernel.registry().clone(), storage.db().clone()) {
@@ -362,7 +348,6 @@ impl Builder {
             database,
             data_dir,
             agent,
-            node_agents,
         })
     }
 }
@@ -571,7 +556,6 @@ impl Harness {
             database,
             data_dir,
             agent,
-            node_agents,
             ..
         } = self;
         readiness.draining();
@@ -586,7 +570,7 @@ impl Harness {
         if let Err(error) = storage.close().await {
             first.get_or_insert(error.into());
         }
-        for agent in agent.into_iter().chain(node_agents) {
+        if let Some(agent) = agent {
             agent.stop().await;
         }
         drop(data_dir);

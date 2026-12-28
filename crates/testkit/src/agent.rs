@@ -37,7 +37,7 @@ pub(crate) struct Prepared {
 }
 
 pub(crate) struct InProcessAgent {
-    dir: TempDir,
+    socket: PathBuf,
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
 }
@@ -72,49 +72,54 @@ impl Prepared {
         self,
         contributions: &Contributions,
     ) -> Result<InProcessAgent, Error> {
-        let socket = self.socket();
+        let Self {
+            dir,
+            policy,
+            uid,
+            node,
+        } = self;
         let operations = contributions
             .of::<AgentOp>()
             .cloned()
             .map(operation)
             .collect();
         let templates = contributions.of::<ConfigTemplate>().map(template).collect();
-        let root = self.dir.path();
+        let root = dir.path();
+        let socket = root.join(SOCKET_FILE);
         let opt = root.join(OPT_DIR);
         name_current(&opt).map_err(Error::AgentDirectory)?;
-        let agent = Agent::new(self.policy, self.uid, root.join(TEMPLATES_DIR))
-            .kept_in(opt, &root.join(STATE_DIR));
-        let agent = match self.node {
+        let agent =
+            Agent::new(policy, uid, root.join(TEMPLATES_DIR)).kept_in(opt, &root.join(STATE_DIR));
+        let agent = match node {
             Some(node) => agent.on_node(enrolled(node)),
             None => agent,
         };
         let bound = agent.extend(operations, templates)?.bind(&socket).await?;
         let (stop, stopped) = oneshot::channel::<()>();
-        let task = tokio::spawn(bound.serve(async move {
-            stopped.await.ok();
-        }));
-        Ok(InProcessAgent {
-            dir: self.dir,
-            stop,
-            task,
-        })
+        let task = tokio::spawn(async move {
+            let stopped = async move {
+                stopped.await.ok();
+            };
+            bound.serve(stopped).await;
+            drop(dir);
+        });
+        Ok(InProcessAgent { socket, stop, task })
     }
 }
 
 impl InProcessAgent {
     pub(crate) fn socket(&self) -> PathBuf {
-        self.dir.path().join(SOCKET_FILE)
+        self.socket.clone()
     }
 
     pub(crate) async fn stop(self) {
-        let InProcessAgent { dir, stop, task } = self;
+        let InProcessAgent { stop, task, .. } = self;
         if stop.send(()).is_err() {
             tracing::warn!("the in-process agent had stopped before the harness");
         }
         if let Err(error) = task.await {
             tracing::warn!(error = %error, "the in-process agent did not stop cleanly");
         }
-        drop(dir);
     }
 }
 
@@ -367,7 +372,8 @@ mod tests {
             let answer = asked(&mut stream, op, args).await;
             assert_eq!(answer["data"], data, "{op}: {answer}");
         }
-        assert!(agent.dir.path().join("state/contact.json").exists());
+        let contact = agent.socket().with_file_name("state/contact.json");
+        assert!(contact.exists());
         agent.stop().await;
     }
 }

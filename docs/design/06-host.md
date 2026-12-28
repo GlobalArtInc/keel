@@ -166,8 +166,8 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   `host.error.busy` itself, when a process it runs outlasts its limit of the `timeouts` section and at
   the answer limit of the operation ("Locks and the answer limit" below), so outside these long
   operations a limit above the client timeout is never reached by a caller that waits for the answer.
-  The error of an operation that names a node also has the parameters `node` and `outcome`, and
-  `outcome` tells whether the operation may be sent again
+  The error of an operation that names a node also has the parameter `node`, and, unless it is the
+  final answer of the agent, `outcome`, which tells whether the operation may be sent again
   ([13-cluster.md](13-cluster.md#what-an-error-means-for-a-repeat)).
   `Host::stream` answers the result of the operation and a `ByteStream` of `keel-sdk`, which reads
   and writes like any stream of tokio and says nothing about where the node is. The client timeout

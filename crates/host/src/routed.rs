@@ -440,8 +440,6 @@ mod tests {
             refusal("Host.error.busy", "no"),
             refusal("", "no"),
             refusal(&"k".repeat(129), "no"),
-            refusal("host.error.io", &"x".repeat(4 * 1024 + 1)),
-            refusal("host.error.io", &"x".repeat(MIB)),
             "{\"id\":0,\"ok\":true}\n".to_owned(),
             "{\"id\":ID,\"ok\":false}\n".to_owned(),
             "ready\n".to_owned(),
@@ -453,9 +451,27 @@ mod tests {
         }
         let detail = "x".repeat(4 * 1024);
         let (told, _) = answered(&refusal(&"k".repeat(128), &detail), None).await;
-        assert_failed(&told.unwrap_err(), &"k".repeat(128), None);
+        let error = told.unwrap_err();
+        assert_failed(&error, &"k".repeat(128), None);
+        assert_eq!(error.params()["detail"], detail);
         let (cut, _) = answered("{\"id\":ID,\"ok\":true}", None).await;
         assert_failed(&cut.unwrap_err(), "host.error.unreachable", Some("unknown"));
+    }
+
+    #[tokio::test]
+    async fn a_long_detail_of_a_node_is_cut_and_its_refusal_stays_what_it_was() {
+        for long in ["x".repeat(4 * 1024 + 1), "ж".repeat(MIB)] {
+            let (told, _) = answered(&refusal("host.error.exec_failed", &long), None).await;
+            let error = told.unwrap_err();
+            assert_failed(&error, "host.error.exec_failed", None);
+            let detail = error.params()["detail"].as_str().unwrap();
+            let kept = detail.strip_suffix('…').expect("a cut detail says so");
+            assert!(long.starts_with(kept), "{kept}");
+            assert!((4 * 1024 - 1..=4 * 1024).contains(&detail.len()));
+        }
+        let (told, _) =
+            answered(&refusal("host.error.args", &"x".repeat(MIB)), Some("0.8.0")).await;
+        assert_failed(&told.unwrap_err(), "host.error.outdated", Some("none"));
     }
 
     #[tokio::test(start_paused = true)]

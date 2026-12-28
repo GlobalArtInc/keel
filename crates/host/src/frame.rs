@@ -13,6 +13,7 @@ const NOT_KNOWN: &str = "unknown";
 const REQUEST_LIMIT: usize = 1024 * 1024;
 const KEY_LIMIT: usize = 128;
 const DETAIL_LIMIT: usize = 4 * 1024;
+const CUT: &str = "…";
 pub(crate) const ERROR_FRAME: &str = "host.error.frame";
 pub(crate) const ERROR_ARGS: &str = "host.error.args";
 pub(crate) const ERROR_UNREACHABLE: &str = "host.error.unreachable";
@@ -23,7 +24,7 @@ const ERROR_NOT_FOUND: &str = "host.error.not_found";
 const ERROR_RENDER_FAILED: &str = "host.error.render_failed";
 const ERROR_VALIDATE_FAILED: &str = "host.error.validate_failed";
 pub(crate) const ERROR_UNAVAILABLE: &str = "host.error.unavailable";
-const ERROR_BUSY: &str = "host.error.busy";
+pub(crate) const ERROR_BUSY: &str = "host.error.busy";
 const ERROR_CONFLICT: &str = "host.error.conflict";
 const ERROR_NO_SPACE: &str = "host.error.no_space";
 const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
@@ -125,14 +126,8 @@ pub(crate) fn answer_of_node(
 ) -> Result<Value> {
     let refusal = match said(id, origin, line)? {
         Said::Done(data) => return Ok(data),
-        Said::Refused(refusal) => refusal,
+        Said::Refused(refusal) => limited(refusal, op, origin)?,
     };
-    if !is_key(&refusal.key) || refusal.detail.len() > DETAIL_LIMIT {
-        let detail = format!(
-            "the node refused {op} with a key that is not one or a detail over {DETAIL_LIMIT} bytes"
-        );
-        return Err(unread(detail, origin));
-    }
     match (refusal.key.as_str(), other) {
         (ERROR_UNKNOWN_OP | ERROR_ARGS | ERROR_FRAME, Some(version)) => {
             Err(undone(failure(ERROR_OUTDATED, refusal.detail), origin)
@@ -141,6 +136,30 @@ pub(crate) fn answer_of_node(
         }
         _ => Err(refused(refusal, origin)),
     }
+}
+
+pub(crate) fn failure_of_job(key: String, detail: String, origin: &Origin) -> KeelError {
+    let failed = Failure { key, detail };
+    if origin.node().is_none() {
+        return failure(&failed.key, failed.detail);
+    }
+    match limited(failed, "a job", origin) {
+        Ok(Failure { key, detail }) => named(failure(&key, detail), origin),
+        Err(unread) => unread,
+    }
+}
+
+fn limited(refusal: Failure, what: &str, origin: &Origin) -> Result<Failure> {
+    let Failure { key, mut detail } = refusal;
+    if !is_key(&key) {
+        let detail = format!("the node failed {what} with a key that is not one");
+        return Err(unread(detail, origin));
+    }
+    if detail.len() > DETAIL_LIMIT {
+        detail.truncate(detail.floor_char_boundary(DETAIL_LIMIT - CUT.len()));
+        detail.push_str(CUT);
+    }
+    Ok(Failure { key, detail })
 }
 
 fn said(id: u64, origin: &Origin, line: &[u8]) -> Result<Said> {
@@ -198,7 +217,7 @@ fn told(error: KeelError, origin: &Origin, outcome: &str) -> KeelError {
     }
 }
 
-fn named(error: KeelError, origin: &Origin) -> KeelError {
+pub(crate) fn named(error: KeelError, origin: &Origin) -> KeelError {
     match origin.node() {
         Some(node) => error.param(NODE, node.to_string()),
         None => error,

@@ -720,20 +720,24 @@ A request to a node is one line of at most 1 MiB, the most an agent reads. A lon
 ### What an error means for a repeat
 
 The executor never sends an operation twice. When the call named a node, each of its errors has the
-parameter `node`, the number that was asked for, and tells in `outcome` what a caller may do:
+parameter `node`, the number that was asked for, and `outcome` tells what a caller may do:
 
 | `outcome` | When | A caller may |
 |-----------|------|--------------|
-| `none` | nothing of the request was sent: it is longer than a request may be, `NodeLinks` gave no tunnel, the tunnel or the socket took no byte, or the limit passed before that; the agent answered `host.error.busy`; the node is `host.error.outdated` or `host.error.frozen` | send it again, now or later |
+| `none` | the operation did not begin and will not. Either nothing of the request was sent: it is longer than a request may be, `NodeLinks` gave no tunnel (`host.error.unreachable`, `host.error.busy`, `host.error.outdated`, `host.error.frozen`), the tunnel or the socket took no byte, or the limit passed before that. Or the agent had the request and refused it before the handler: `host.error.busy`, and `host.error.outdated` of an agent of another version | send it again, now or later |
 | `unknown` | at least a byte was sent and no answer that can be read came: `host.error.unreachable`, `host.error.timeout`, `host.error.frame`; the agent itself answered `host.error.timeout`, so the operation goes on without its caller | repeat a read; repeat a change only under the same number of the operation, which the node remembers |
 | absent | the agent answered, with the key of its refusal or of what went wrong | go by the key; this answer is final |
 
 An answer without its line break is a connection that ended, however whole it looks, and never an
 empty answer. A request that was cut is unknown too: the agent may have got all of it but the line
 break. A node that is the server of the panel tells the same `outcome`, so a caller has one rule for
-both. A call that named no node has neither parameter: its errors are what they were before there were
-nodes. Only the executor writes `outcome` and `node`; what a node says about them is not read, and a
-node that answers with a key only the panel uses, such as `host.error.frozen`, gets `unknown`.
+both. The wrappers of the client that read a failure out of an answer, a service that was not
+reloaded and a job of the software that failed, add `node` to it as well and no `outcome`: that
+answer is final. `follow_software` asks a node for the progress of a job again when it is
+`host.error.busy`, for as long as when it is unreachable, because the job goes on. A call that named
+no node has neither parameter: its errors are what they were before there were nodes. Only the
+executor writes `outcome` and `node`; what a node says about them is not read, and a node that
+answers with a key only the panel uses, such as `host.error.frozen`, gets `unknown`.
 
 `node` and `detail` are for an administrator. A client knows nothing of nodes, so a function open to
 clients puts an error of its own in the place of one of the executor.
@@ -767,15 +771,18 @@ it.
 
 ### What is taken from a node
 
-A node may be taken over, so its answer is read with limits, and past any of them the call fails with
-`host.error.frame`:
+A node may be taken over, so its answer is read with limits:
 
-| What | Limit |
-|------|-------|
-| the answer of an operation | 4 MiB, one line |
-| the answer that opens a stream | 64 KiB, one line |
-| the key of an error | 1 to 128 of `a-z`, `0-9`, `_` and `.` |
-| the `detail` of an error | 4 KiB |
+| What | Limit | Past it |
+|------|-------|---------|
+| the answer of an operation | 4 MiB, one line | `host.error.frame`, `unknown` |
+| the answer that opens a stream | 64 KiB, one line | `host.error.frame`, `unknown` |
+| the key of an error | 1 to 128 of `a-z`, `0-9`, `_` and `.` | `host.error.frame`, `unknown` |
+| the `detail` of an error | 4 KiB | cut to 4 KiB, with `…` at its end |
+
+An agent does not shorten a `detail`: it may be all that a tool wrote to its standard error. So a long
+one is no fault of the node, and the refusal keeps its key and stays final. The key and the `detail` of
+a job of the software that failed on a node are held to the same limits.
 
 Reading stops at the limit. An answer longer than 64 KiB waits for its turn after its first 64 KiB:
 of one node one such answer at a time is read and parsed, because a parsed answer takes many times its
@@ -808,20 +815,51 @@ nodes.cut_after(third, 100);
 nodes.plug(second, socket);
 ```
 
-The harness starts one real agent for every `agent(node, policy)` named before the boot, with the
+A boot starts one real agent for every `agent(node, policy)` whose agent does not run yet, with the
 operations of the composition and a policy and directories of its own, as the agent of that node; the
 agent of `Harness::agent` stays the one of the server of the panel. `FakeNodes` is a handle: its clones
 are the same nodes, and it goes on steering them while the harness runs.
 
+The nodes belong to `FakeNodes` and not to the harness, so they outlive the panel. A second harness
+that is given the same `FakeNodes` finds them as they were: the same agents with the operations of the
+composition that started them, the same directories, and a node that was pulled out is still out.
+A node named between the two boots is started by the second one.
+
+```rust
+let (instance, key) = (harness.instance(), harness.key().clone());
+let database = harness.stop().await;
+let harness = Harness::new()
+    .instance(instance)
+    .key(key)
+    .database(database)
+    .module(&keel_host::MODULE)
+    .module(&PROBE)
+    .agent(PANEL_POLICY)
+    .nodes(&nodes)
+    .boot()
+    .await;
+```
+
+The agents stop and their directories are deleted when the last owner is gone: every clone of
+`FakeNodes`, and every harness and executor that has one. They run on the runtime of the test that
+booted them and end with it.
+
+A tunnel behaves as one of the link does ([Tunnels](#tunnels)). Its reader gets a clean end only when the
+agent or the product ended its side; after `unplug`, `cut_after` or any other break it gets what had
+arrived and then an error. A product that ended its output still gets what the panel sends, and the
+same ten seconds end what nobody goes on with. The tunnels are not counted: `busy` stands for a node
+that has no place left.
+
 | Method | What it does |
 |--------|--------------|
-| `agent(node, policy)` | the harness starts an agent with this policy on the node |
+| `agent(node, policy)` | the next boot starts an agent with this policy on the node; one that runs stays, and another policy for it is a panic |
 | `plug(node, socket)` | the node is reached at this socket: any agent, one a test has written too |
-| `unplug(node)` | pulls the node out together with its open tunnels and answers its socket, for `plug` later |
+| `unplug(node)` | pulls the node out, breaks its open tunnels and answers its socket, for `plug` later |
 | `local(node)` | the node is the server of the panel |
-| `cut_after(node, bytes)` | every later tunnel ends after so many bytes, both directions counted together; `None` ends that |
+| `cut_after(node, bytes)` | every later tunnel breaks after so many bytes, both directions counted together; `None` ends that |
 | `version(node, version)` | the agent of the node is of another version than the panel; `None` is the same version |
 | `doubt(node, true)` | the node is in doubt until `doubt(node, false)` |
+| `busy(node, true)` | the node gives no tunnel, `host.error.busy` before anything is sent, until `busy(node, false)` |
 
 `crates/host/tests/nodes.rs` is an example with three nodes.
 
