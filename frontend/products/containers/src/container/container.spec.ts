@@ -320,6 +320,7 @@ describe('the page of a container', () => {
     expect(element.querySelectorAll('phx-page-header')).toHaveLength(1);
     expect(find('phx-page-header')).toBe(header);
     expect(header?.nextElementSibling).toBe(find('phx-tab-group'));
+    expect(header?.classList).toContain('tabbed');
   });
 
   it('draws the buttons the server offers and no others', async () => {
