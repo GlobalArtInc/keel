@@ -35,6 +35,7 @@ import {
   PhxPanelComponent,
   PhxTabComponent,
   PhxTabGroupComponent,
+  type PhxTabGroupAppearance,
   PhxToastService,
   type PhxConfirmOptions,
   type PhxIconName,
@@ -151,7 +152,11 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   template: `
     @if (page()) {
       <ng-container *ngTemplateOutlet="header" />
-      <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
+      <phx-tab-group
+        [appearance]="appearance"
+        [selectedIndex]="tabIndex()"
+        (selectedIndexChange)="selectTab($event)"
+      >
         @for (entry of tabs(); track entry.id) {
           <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
             @if (tab() === entry.id) {
@@ -181,6 +186,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
         <phx-page-header
           [title]="page.name"
           [leading]="aside === null ? 'close' : null"
+          [tabbed]="tabbed"
           (leadingClick)="leave()"
         >
           <span phxTitleSuffix class="place">
@@ -474,6 +480,8 @@ export class KubeWorkloadComponent {
   protected readonly yamlKeys = YAML_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly lostKey = LOST_ERROR;
+  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'inline';
+  protected readonly tabbed = this.aside === null;
   protected readonly tabIndex = computed(() =>
     this.tabs().findIndex((entry) => entry.id === this.tab()),
   );

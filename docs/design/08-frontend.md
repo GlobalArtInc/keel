@@ -728,8 +728,9 @@ longer sentence or the text of a problem. A text value of several lines is shown
 label across the full width, with its line breaks kept.
 
 A page of an object that a product writes with tabs of its own, such as a container, a stack or an
-object of Kubernetes, has one page header in front of the tabs and draws them as the last strip of
-that header; in the panel beside a list the header stands above a plain strip of tabs.
+object of Kubernetes, has one page header in front of the tabs, and the library gives the look:
+`appearance="header"` on the tab group and `tabbed` on the header draw the tabs as its last strip,
+while `appearance="inline"` draws a plain strip under the header in the panel beside a list.
 
 The report renderer draws the report's parameters form above the bands, maps each band to
 `phx-list-table` with footer totals computed from its rows and each chart to `phx-chart` fed by

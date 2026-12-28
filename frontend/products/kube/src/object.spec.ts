@@ -263,6 +263,7 @@ describe('the page of an object', () => {
     expect(element.querySelectorAll('phx-page-header')).toHaveLength(1);
     expect(find('phx-page-header')).toBe(header);
     expect(header?.nextElementSibling).toBe(find('phx-tab-group'));
+    expect(header?.classList).toContain('tabbed');
   });
 
   it('shows the ports and the pods of a service and offers no log', async () => {
@@ -838,6 +839,8 @@ describe('the page of an object', () => {
 
     expect(element.querySelectorAll('phx-page-header')).toHaveLength(1);
     expect(header?.compareDocumentPosition(tabs as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(tabs?.classList).toContain('appearance_inline');
+    expect(header?.classList).not.toContain('tabbed');
     expect(text('[data-section="keys"] h2')).toBe('kube.object.view.keys');
     expect(find('phx-content-toggle')).toBeNull();
     expect(text('button.delete')).toBe('');

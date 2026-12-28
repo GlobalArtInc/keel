@@ -160,7 +160,11 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
   template: `
     @if (detail()) {
       <ng-container *ngTemplateOutlet="header" />
-      <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
+      <phx-tab-group
+        appearance="header"
+        [selectedIndex]="tabIndex()"
+        (selectedIndexChange)="selectTab($event)"
+      >
         <phx-tab [label]="t(keys.tabFile)" icon="file-code">
           @if (tab() === 'file') {
             <ng-container *ngTemplateOutlet="content" />
@@ -191,7 +195,12 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
     }
 
     <ng-template #header>
-      <phx-page-header [title]="title()" leading="close" (leadingClick)="leave()">
+      <phx-page-header
+        [title]="title()"
+        leading="close"
+        [tabbed]="detail() !== null"
+        (leadingClick)="leave()"
+      >
         @if (detail()) {
           <span phxTitleSuffix class="place">{{ kind() }}</span>
         }

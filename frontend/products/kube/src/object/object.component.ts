@@ -37,6 +37,7 @@ import {
   PhxPanelComponent,
   PhxTabComponent,
   PhxTabGroupComponent,
+  type PhxTabGroupAppearance,
   PhxTooltipDirective,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
@@ -156,7 +157,11 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
         @if (aside !== null) {
           <ng-container *ngTemplateOutlet="keptNote" />
         }
-        <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
+        <phx-tab-group
+          [appearance]="appearance"
+          [selectedIndex]="tabIndex()"
+          (selectedIndexChange)="selectTab($event)"
+        >
           @for (entry of tabs(); track entry.id) {
             <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
               @if (entry.id === 'terminal') {
@@ -192,6 +197,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
         <phx-page-header
           [title]="page.name"
           [leading]="aside === null ? 'close' : null"
+          [tabbed]="tabbed()"
           (leadingClick)="leave()"
         >
           <span phxTitleSuffix class="place">{{ place() }}</span>
@@ -458,6 +464,8 @@ export class KubeObjectComponent {
   protected readonly deleteLabel = 'kube.object.action.delete';
   protected readonly logSource = podLog(this.pick.id);
   protected readonly podId = this.pick.id;
+  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'inline';
+  protected readonly tabbed = computed(() => this.aside === null && this.page()?.refusal === null);
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
     this.i18n.t(key, params);

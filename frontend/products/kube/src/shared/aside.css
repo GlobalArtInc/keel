@@ -44,17 +44,3 @@
   margin-left: 8px;
   border-radius: var(--phx-radius-full);
 }
-:host(.beside) phx-tab-group ::ng-deep [role='tablist'] {
-  border-bottom: 1px solid var(--phx-selected);
-  margin-bottom: 12px;
-}
-:host(.beside) phx-tab-group ::ng-deep [role='tablist']::after {
-  content: none;
-}
-:host(.beside) phx-tab-group ::ng-deep [role='tab'] {
-  flex: 0 1 auto;
-  border-bottom: 0;
-}
-:host(.beside) phx-tab-group ::ng-deep [role='tab'][aria-selected='true'] {
-  box-shadow: inset 0 -2px var(--phx-accent);
-}

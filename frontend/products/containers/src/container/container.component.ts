@@ -102,7 +102,11 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
   template: `
     @if (page(); as page) {
       <ng-container *ngTemplateOutlet="header" />
-      <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
+      <phx-tab-group
+        appearance="header"
+        [selectedIndex]="tabIndex()"
+        (selectedIndexChange)="selectTab($event)"
+      >
         @for (entry of tabs(); track entry.id) {
           <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
             @if (entry.id === 'terminal') {
@@ -138,7 +142,7 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
 
     <ng-template #header>
       @if (page(); as page) {
-        <phx-page-header [title]="page.name" leading="close" (leadingClick)="leave()">
+        <phx-page-header [title]="page.name" leading="close" tabbed (leadingClick)="leave()">
           <span phxTitleSuffix class="place">
             {{ page.server }}
             @if (page.project) {

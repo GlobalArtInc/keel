@@ -13,7 +13,4 @@
   .place {
     flex-basis: 100%;
   }
-  :host(.beside) phx-tab-group ::ng-deep [role='tablist'] {
-    overflow-x: auto;
-  }
 }

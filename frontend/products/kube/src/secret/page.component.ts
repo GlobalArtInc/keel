@@ -27,6 +27,7 @@ import {
   PhxPageHeaderComponent,
   PhxTabComponent,
   PhxTabGroupComponent,
+  type PhxTabGroupAppearance,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
 import { filter } from 'rxjs';
@@ -87,7 +88,11 @@ const TABS: readonly SecretTabEntry[] = [
         </div>
       } @else {
         <ng-container *ngTemplateOutlet="header" />
-        <phx-tab-group [selectedIndex]="tabIndex()" (selectedIndexChange)="selectTab($event)">
+        <phx-tab-group
+          [appearance]="appearance"
+          [selectedIndex]="tabIndex()"
+          (selectedIndexChange)="selectTab($event)"
+        >
           @for (entry of tabs; track entry.id) {
             <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
               @if (current() === entry.id) {
@@ -106,6 +111,7 @@ const TABS: readonly SecretTabEntry[] = [
         <phx-page-header
           [title]="page.name"
           [leading]="aside === null ? 'close' : null"
+          [tabbed]="tabbed()"
           (leadingClick)="leave()"
         >
           <span phxTitleSuffix class="place">{{ place() }}</span>
@@ -179,6 +185,8 @@ export class KubeSecretPageComponent {
   readonly failed = signal<CallError | null>(null);
 
   protected readonly tabs = TABS;
+  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'inline';
+  protected readonly tabbed = computed(() => this.aside === null && this.page()?.refusal === null);
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
     this.i18n.t(key, params);
