@@ -30,9 +30,9 @@ pub use crate::error::{KeelError, Result};
 pub use crate::function::{FunctionDef, function};
 pub use crate::guard::Guard;
 pub use crate::host::{
-    AgentAccess, AgentCaller, AgentCommand, AgentConsole, AgentContact, AgentDuty, AgentHold,
-    AgentHome, AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf, AgentStream, AgentTool,
-    ConfigTemplate,
+    AgentAccess, AgentCaller, AgentCheck, AgentChecks, AgentCommand, AgentConsole, AgentContact,
+    AgentDuty, AgentHold, AgentHome, AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf,
+    AgentStream, AgentTool, CheckContext, CheckStage, CheckStatus, ConfigTemplate,
 };
 pub use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 pub use crate::limit::{LimitDef, LimitUsage, UsageSource};

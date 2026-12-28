@@ -96,7 +96,7 @@ The binary exposes the following subcommands:
 | `serve`          | `keel`       | the kernel process: HTTP/TLS listener, control socket, modules       |
 | `ctl`            | `keel`, or root, which becomes it | calls functions over the control socket; the caller is identified by peer credentials |
 | `privileged`     | root         | the single privileged code path: policies `update` and `host`        |
-| `agent`          | root         | the console of this host: `status` and the commands the products bring, over the agent socket, without the panel ([13-cluster.md](13-cluster.md), "Who calls the agent") |
+| `agent`          | root         | the console of this host: `status` and the commands the products bring, over the agent socket, without the panel ([13-cluster.md](13-cluster.md), "Who calls the agent"); `check` runs before Keel is installed too and as any user ([13-cluster.md](13-cluster.md), "Checks of a server") |
 | `migrate`        | `keel`       | migration operations                                                 |
 | `product`        | `keel`, or root, which becomes it | lists, enables and disables product bundles                          |
 | `update`         | `keel`, or root, which becomes it | checks the channel, applies an update or rolls back, over the control socket |
@@ -171,6 +171,7 @@ One installation per host; nothing is namespaced by product:
 | `/opt/keel/bin/previous`    | symlink to the version before it, the one a rollback returns to   |
 | `/etc/keel/config.yaml`     | startup configuration; may be absent                              |
 | `/etc/keel/agent.yaml`      | host agent policy, one file with a section per product            |
+| `/etc/keel/node.yaml`       | makes the host a node of a cluster: its panel, the authority and its number; root's alone, mode 0600 |
 | `/etc/keel/templates/`      | operator overrides of `ConfigTemplate` contributions              |
 | `/var/lib/keel/secret.key`  | AES-GCM key for `Secret` values, mode 0600, generated at first start |
 | `/var/lib/keel/instance.id` | instance identity                                                 |
@@ -186,6 +187,8 @@ One installation per host; nothing is namespaced by product:
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
 | `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
 | `/var/lib/keel-agent/`      | `archive.key`, the key the host agent signs its archives with, and `jobs/`, the records of its jobs; root's alone |
+| `/var/lib/keel-agent/contact.json` | on a node, when the panel last recorded it and whether it revoked it |
+| `/var/lib/keel-agent/update/` | on a node, `trial.json`, `held.json` and `last.json`: the update on trial, the held version and the last update |
 | database `keel`             | all tables of every enabled product, in the host's Postgres       |
 | cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
@@ -1345,6 +1348,11 @@ group, since the registrar admits a function only under its module's prefix; eve
 operating-system parameter of a check is a flag of the CLI (`--opt`, `--unit-dir`,
 `--systemctl`, `--agent-socket`) with the defaults of this document, and the function never
 lets a caller name a binary.
+
+On a node of a cluster, a host with `node.yaml` beside `config.yaml`, there is no database to ask, and
+`doctor` runs the checks of a running server instead, with the same output and exit codes
+([13-cluster.md](13-cluster.md), "Checks of a server"). There it is run as root, since the files of a
+node are closed to others.
 
 `support-bundle` collects the configuration with secrets redacted, logs, the migration ledger, the
 tail of the audit log, open problems and metrics, into

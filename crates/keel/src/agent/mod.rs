@@ -1,3 +1,4 @@
+mod check;
 mod console;
 mod identity;
 pub(crate) mod link;
@@ -10,6 +11,7 @@ use clap::Subcommand;
 use keel_sdk::AgentCommand;
 use nix::unistd::{Uid, geteuid};
 
+pub(crate) use self::check::{CheckArgs, Host};
 use self::console::{Console, Site, Tty, plain};
 pub(crate) use self::tool::{ToolError, Tools};
 use crate::cli::{AgentAction, AgentArgs};
@@ -138,6 +140,7 @@ fn refusal(user: Uid) -> Option<String> {
 fn perform(site: &Site<'_>, commands: &Commands, action: &AgentAction) -> ExitCode {
     match action {
         AgentAction::Status => status::run(site, commands),
+        AgentAction::Check(_) => unreachable!("keel agent check opens no console"),
         AgentAction::Product(words) => commands.run(site, words),
     }
 }
@@ -155,6 +158,9 @@ impl Runtime {
     }
 
     pub(crate) fn agent(&self, args: AgentArgs) -> Result<ExitCode, Error> {
+        if let AgentAction::Check(check) = &args.action {
+            return self.agent_check(args.opt, check);
+        }
         let user = geteuid();
         if let Some(refusal) = refusal(user) {
             eprintln!("error: {refusal}");

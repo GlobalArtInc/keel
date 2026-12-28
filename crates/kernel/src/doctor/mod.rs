@@ -94,15 +94,15 @@ pub struct Check {
 }
 
 impl Check {
-    pub(crate) fn ok(id: &str, message: impl Into<String>) -> Self {
+    pub fn ok(id: &str, message: impl Into<String>) -> Self {
         Self::new(id, Status::Ok, message)
     }
 
-    pub(crate) fn warn(id: &str, message: impl Into<String>) -> Self {
+    pub fn warn(id: &str, message: impl Into<String>) -> Self {
         Self::new(id, Status::Warn, message)
     }
 
-    pub(crate) fn fail(id: &str, message: impl Into<String>) -> Self {
+    pub fn fail(id: &str, message: impl Into<String>) -> Self {
         Self::new(id, Status::Fail, message)
     }
 

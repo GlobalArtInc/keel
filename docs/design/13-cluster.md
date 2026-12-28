@@ -1329,7 +1329,100 @@ Written with its step.
 
 ## Checks of a server
 
-Written with its step.
+One table answers whether a server does for a node, before Keel is on it and at every step after:
+
+```
+keel agent check --stage <bare|ready|start|empty|running> [--product <id>]... [--json]
+```
+
+It prints a line for each check, as `keel doctor` does, and exits 1 when one of them is `fail`. It
+changes nothing, takes no lock, needs neither the agent nor the panel nor a database, and is not kept
+for root: what the caller may not read is a `fail` with the reason. Nothing it prints is secret: of
+the identity of the node it tells the path, the owner and the mode, and of `agent.yaml` what is wrong
+with it.
+
+| Stage | When it is asked | Checks of Keel |
+|-------|------------------|----------------|
+| `bare` | before anything is installed; no file of Keel and no account `keel` is needed | `system`, `arch`, `container`, `systemd`, `clock`, `space` |
+| `ready` | the programs of the products are installed, Keel is not | the same |
+| `start` | a new version is about to become the running one, asked of its own binary | `versions`, `policy`, `identity`, `link` |
+| `empty` | the node is about to be let go | `holds` |
+| `running` | Keel works on the server | all of the table below but `holds` |
+
+| Check | `fail` | `warn` |
+|-------|--------|--------|
+| `system` | not Debian 13 | |
+| `arch` | not x86_64 | the same, when `release_key` of `node.yaml` names the key of a rehearsal channel |
+| `container` | the server is a container | it cannot be told |
+| `systemd` | systemd is not the init | |
+| `clock` | | not synchronized, or it cannot be told |
+| `policy` | `agent.yaml` is absent or not read, or the operations of the products do not make a catalogue. An `agent.yaml` that is not valid is told by its path, the line, the column and the names the schema has for the field, never by a key or a value of the file | |
+| `identity` | `/var/lib/keel-link/identity.json` is absent on an enrolled node, is not a regular file of `keel` alone with the mode 0600, or is not JSON of the version 1 | |
+| `link` | `node.yaml` or what the service of the link wrote cannot be read; the panel revoked the node | not enrolled yet, not connected, or not recorded by the panel for 3 minutes. The stage `start` only reads `node.yaml` |
+| `versions` | no version is `current` | another one is `current` than this binary, an update is on trial, the version is held, or the file that would say so cannot be read. The stage `start` only names the version of the binary |
+| `units` | `keel-privileged.service` is absent, not enabled or not active | systemd cannot be asked |
+| `space` | less than 100 MiB free under `/`, `/var/lib` or `/opt` | less than 1 GiB |
+| `jobs` | the records of jobs cannot be read | a job has neither a service nor an end; it is lost |
+| `panel` | the name in `node.yaml` is not found, no address of it answers, or the one that does shows another authority or installation; the outcome of every address tried is named, the strangers first | it answers, and the server is not enrolled yet and not invited either |
+| `holds` | a product keeps something here, or cannot tell ([AgentHold](#agenthold-why-a-node-is-busy)); it has 10 seconds | |
+
+A panel agrees to `keel-enrol/1` only while somebody is invited, so at any other time `panel` proves
+that the port answers and not whose it is, and says so. An enrolled node compares the authority in
+every session of its link. A server that is not a node is `ok` in `identity`, `link` and `panel`.
+At the stage `bare` there is no panel to look for yet: `keel agent enroll` checks its address.
+
+**Which products are asked.** `--product` names one and may be repeated; an id the binary does not
+carry is an error of usage that lists the known ones.
+
+| | `agent.yaml` is read | there is no `agent.yaml` |
+|-|----------------------|--------------------------|
+| without `--product` | the products it grants the class of their checks; the row `checks` of another says that it is left out | none; a row `checks` of Keel says so at `bare` and `ready`, and `policy` or `holds` is a `fail` at the other stages |
+| `--product` at `bare` and `ready` | the named ones alone, without a scope where the class is not granted yet | the named ones alone, without a scope |
+| `--product` at `start`, `empty` and `running` | the named ones alone; one without its class is a `fail` | a `fail` for each of them |
+
+With an `agent.yaml` that cannot be read nobody knows whose sections it has, so every product, or every
+named one, is asked without a scope. The same goes for `bare` and `ready` where an `agent.yaml` was
+left behind and there is no account `keel`. A named product that has no checks says so in its row `checks`.
+`holds` is about the whole node: it asks every product whatever `--product` names, or a node would
+pass for empty while another product still keeps something on it.
+
+`--json` prints `{ stage, version, at, checks }`, and a check is `{ product, id, status, params, detail }`;
+`product` is `null` for a check of Keel itself. `detail` is English and for the console. The panel
+translates `<module>.node.check.<id>` with `params`.
+
+On a host with a `node.yaml` beside the configuration, `keel doctor` runs the stage `running` in the
+place of the checks of a panel, with the output and the exit codes it has there.
+
+### AgentChecks: what a product asks of a server
+
+```rust
+r.contribute(AgentChecks::new("vm", |context| match context.stage() {
+    CheckStage::Bare => vec![kvm()],
+    CheckStage::Running => vec![kvm(), storage(context.scope(), context.deadline())],
+    _ => Vec::new(),
+}));
+```
+
+A check is `AgentCheck::ok`, `warn` or `fail` with an id, a text and any number of `param`. The product
+hears the stage and answers nothing where it has nothing to ask. `AgentCheck` has a schema, so an
+operation of the product may answer with the same list.
+
+Everything a check hears comes in `CheckContext`, which may get more methods later: `stage()`, `scope()`
+and `deadline()`, what is left of the time all products share. A test of a product makes one with
+`CheckContext::new(stage, deadline)` and `.scoped(&scope)`.
+
+`scope()` is there when `agent.yaml` is read and grants the class of the product, or the one
+`.policy(class)` names; otherwise it is `None`. It has the policy of that class, and `contact()` as the
+files have it. It has no `jobs()` and no key of the agent, because the check runs in the process of the
+command and not in the agent.
+
+The code of a product may fail, so it is asked on a thread of its own, all products at once:
+
+- all of them together have 10 seconds, 5 at the stage `start`, so the whole check of a new version
+  takes less than 10. One that has not answered by then, or panics, is a `fail` with the id `checks`
+  and the reason, and the rows of the others are there. Its thread ends with the process;
+- an id is cut to 64 characters and a text to 512. `params` over 4 KiB of JSON are left out;
+- the first 64 checks of a product are shown, and a `fail` with the id `checks` says how many there were.
 
 ## Updating a node
 

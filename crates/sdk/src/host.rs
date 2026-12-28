@@ -4,7 +4,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use keel_types::{AgentJob, JobState, without_value};
@@ -14,7 +14,7 @@ use serde::de::{
     self, Deserialize, DeserializeOwned, DeserializeSeed, Deserializer, EnumAccess,
     IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_RESULT: &str = "host.error.io";
@@ -665,6 +665,155 @@ impl fmt::Debug for AgentHold {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckStage {
+    Bare,
+    Ready,
+    Start,
+    Empty,
+    Running,
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckStatus {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub struct AgentCheck {
+    pub id: String,
+    pub status: CheckStatus,
+    pub params: Map<String, Value>,
+    pub detail: String,
+}
+
+impl AgentCheck {
+    pub fn new(id: &str, status: CheckStatus, detail: impl Into<String>) -> Self {
+        Self {
+            id: id.to_owned(),
+            status,
+            params: Map::new(),
+            detail: detail.into(),
+        }
+    }
+
+    pub fn ok(id: &str, detail: impl Into<String>) -> Self {
+        Self::new(id, CheckStatus::Ok, detail)
+    }
+
+    pub fn warn(id: &str, detail: impl Into<String>) -> Self {
+        Self::new(id, CheckStatus::Warn, detail)
+    }
+
+    pub fn fail(id: &str, detail: impl Into<String>) -> Self {
+        Self::new(id, CheckStatus::Fail, detail)
+    }
+
+    pub fn param(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.params.insert(name.to_owned(), value.into());
+        self
+    }
+}
+
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub struct CheckContext<'a> {
+    stage: CheckStage,
+    scope: Option<&'a dyn AgentScope>,
+    began: Instant,
+    limit: Duration,
+}
+
+impl<'a> CheckContext<'a> {
+    pub fn new(stage: CheckStage, deadline: Duration) -> Self {
+        Self {
+            stage,
+            scope: None,
+            began: Instant::now(),
+            limit: deadline,
+        }
+    }
+
+    pub fn scoped(mut self, scope: &'a dyn AgentScope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
+    pub fn stage(&self) -> CheckStage {
+        self.stage
+    }
+
+    pub fn scope(&self) -> Option<&'a dyn AgentScope> {
+        self.scope
+    }
+
+    pub fn deadline(&self) -> Duration {
+        self.limit.saturating_sub(self.began.elapsed())
+    }
+}
+
+impl fmt::Debug for CheckContext<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CheckContext")
+            .field("stage", &self.stage)
+            .finish_non_exhaustive()
+    }
+}
+
+type Checker = dyn Fn(&CheckContext<'_>) -> Vec<AgentCheck> + Send + Sync;
+
+#[derive(Clone)]
+pub struct AgentChecks {
+    product: String,
+    class: Option<String>,
+    run: Arc<Checker>,
+}
+
+impl AgentChecks {
+    pub fn new(
+        product: &str,
+        run: impl Fn(&CheckContext<'_>) -> Vec<AgentCheck> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            product: product.to_owned(),
+            class: None,
+            run: Arc::new(run),
+        }
+    }
+
+    pub fn policy(mut self, class: &str) -> Self {
+        self.class = Some(class.to_owned());
+        self
+    }
+
+    pub fn product(&self) -> &str {
+        &self.product
+    }
+
+    pub fn class(&self) -> &str {
+        self.class.as_deref().unwrap_or(&self.product)
+    }
+
+    pub fn run(&self, context: &CheckContext<'_>) -> Vec<AgentCheck> {
+        (self.run)(context)
+    }
+}
+
+impl fmt::Debug for AgentChecks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentChecks")
+            .field("product", &self.product)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AgentTool {
     name: String,
@@ -1119,6 +1268,57 @@ mod tests {
         assert_eq!(hold.policy("host").class(), "host");
         let tool = AgentTool::new("vm.carry", || ExitCode::from(7));
         assert_eq!((tool.name(), tool.run()), ("vm.carry", ExitCode::from(7)));
+    }
+
+    #[test]
+    fn the_checks_of_a_product_hear_the_stage_and_have_a_scope_only_where_there_is_a_policy() {
+        let checks = AgentChecks::new("vm", |context| {
+            let policy = context
+                .scope()
+                .map_or(Value::Null, |scope| scope.policy().clone());
+            vec![AgentCheck::warn("kvm", format!("{:?}", context.stage())).param("policy", policy)]
+        });
+        assert_eq!((checks.product(), checks.class()), ("vm", "vm"));
+        let scope = Scope(json!({ "root": "a" }));
+        let limit = Duration::from_secs(60);
+        let answered = checks.run(&CheckContext::new(CheckStage::Running, limit).scoped(&scope));
+        let told = serde_json::to_value(&answered).unwrap();
+        assert_eq!(
+            told,
+            json!([{
+                "id": "kvm",
+                "status": "warn",
+                "params": { "policy": { "root": "a" } },
+                "detail": "Running",
+            }])
+        );
+        assert_eq!(
+            serde_json::from_value::<Vec<AgentCheck>>(told).unwrap(),
+            answered
+        );
+        let bare = checks.run(&CheckContext::new(CheckStage::Bare, limit));
+        assert_eq!(bare[0].params["policy"], Value::Null);
+        assert_eq!(checks.policy("host").class(), "host");
+    }
+
+    #[test]
+    fn the_deadline_of_a_check_is_what_is_left_of_it() {
+        let limit = Duration::from_secs(60);
+        let context = CheckContext::new(CheckStage::Start, limit);
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(context.deadline() < limit);
+        let over = CheckContext::new(CheckStage::Start, Duration::ZERO);
+        assert_eq!(over.deadline(), Duration::ZERO);
+    }
+
+    #[test]
+    fn an_operation_may_answer_with_the_checks_of_a_server() {
+        let schema = schema_for!(Vec<AgentCheck>);
+        let check = &schema.as_value()["$defs"]["AgentCheck"];
+        assert_eq!(
+            check["required"],
+            json!(["id", "status", "params", "detail"])
+        );
     }
 
     #[derive(Deserialize, JsonSchema)]
