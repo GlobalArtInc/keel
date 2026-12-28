@@ -15,6 +15,7 @@ pub const ERROR_REVOKED: &str = "cluster.node.error.revoked";
 pub const ERROR_DOUBT: &str = "cluster.node.error.doubt";
 pub const ERROR_MODE: &str = "cluster.node.error.mode";
 pub const ERROR_NAME: &str = "cluster.node.error.name";
+pub const ERROR_REPLACED: &str = "cluster.error.replaced";
 pub const ERROR_STORED: &str = "cluster.error.stored";
 
 macro_rules! stored {
@@ -183,6 +184,21 @@ impl NodeCheck {
 impl fmt::Debug for NodeCheck {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("NodeCheck").field("id", &self.id).finish()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NodeProduct {
+    id: String,
+}
+
+impl NodeProduct {
+    pub fn new(id: &str) -> Self {
+        Self { id: id.to_owned() }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 }
 
