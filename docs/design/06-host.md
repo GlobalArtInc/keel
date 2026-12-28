@@ -1886,22 +1886,25 @@ never one the panel has given to a client:
 | after the row, before the database | the row | the start makes it an `error`, the hourly pass finds nothing on the server and sets `cleared` |
 | a role without a database, a database half full, a `pg_restore` still at work | all of it carries the mark | the task at once; after a crash the start makes the row an `error` and the hourly pass withdraws it. The temporary login expires by itself |
 | `pg_restore` has ended, the last step has not | a whole database with its mark, closed to all | withdrawn as an unfinished one |
-| the database is ready, the outcome was not written | a plain database without a mark | nobody drops it: the row becomes `done` without `commands` |
+| the database is ready, the outcome was not written | a whole database with the mark of a finished return | nobody drops it: the row becomes `done` without `commands` |
 | waiting for extensions | an empty database without a login | the button goes on with it; after 7 days the hourly pass makes it an `error` and withdraws it |
 
-When the name was taken by somebody else in the last moment, a whole database of that name is not taken for
-the outcome of the return. The start never asks a server. The hourly pass takes at most 10 uncleared rows,
-and a server that fails does not keep it from the others. It forgets what is `done` or cleared after 30
-days, and what could not be cleared in that time with a warning in the journal that names the database. The
-rows go with their server, in the transaction that deletes or forgets it, and the journal names the databases
-of the returns that were not over; a task that is still at work then clears by itself.
+When somebody else made a database of that name, it is not taken for the outcome of the return, whatever the
+error was: only the mark of this very return makes the row `done`. The start never asks a server. The
+hourly pass takes at most 10 uncleared rows, and a server that fails does not keep it from the others. It
+forgets what is `done` or cleared after 30 days, and what could not be cleared in that time with a
+warning in the journal that names the database. The rows go with their server, in the transaction that
+deletes or forgets it, and the journal names the databases of the returns that were not over; a task that
+is still at work then clears by itself.
 
-While a database is being put back, waits or is not cleared, no path starts a copy of it. Once it is whole,
-a rule that takes all databases takes it too: an application is about to move to it, and leaving it out
-silently would be worse. The notice says so. The new database gets no row in `hosting_database`, also when
-the former one belongs to a client: it takes nothing from the limits of the client and stands among the
-databases without an owner, from where the administrator gives it away in the usual way, which counts the
-limits.
+While a database is being put back, waits or is not cleared, it cannot be given to a client: a `within` hook
+on `hosting.database.adopt` refuses the whole call with `hosting.backup.database.error.unfinished`, which
+names such databases, and one on `hosting.database.create` refuses such a name on that server in the same
+way, so no row of a client appears for it. For as long no path starts a copy of it either. Once it is whole, a rule that takes
+all databases takes it too: an application is about to move to it, and leaving it out silently would be
+worse. The notice says so. The new database gets no row in `hosting_database`, also when the former one
+belongs to a client: it takes nothing from the limits of the client and stands among the databases
+without an owner, from where the administrator gives it away in the usual way, which counts the limits.
 
 The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a server.
 Its fields are those of the rule of all sites and two more: `which` is `all`, every database and the later

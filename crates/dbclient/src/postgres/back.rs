@@ -50,6 +50,7 @@ pub(crate) struct Claim {
     pub(crate) login: String,
     mark: String,
     restored: String,
+    finished: String,
 }
 
 #[derive(Clone, Copy)]
@@ -60,7 +61,7 @@ enum Stage {
 
 struct Mark {
     stage: Option<Stage>,
-    is_unfinished: bool,
+    is_finished: bool,
     is_plain: bool,
 }
 
@@ -80,6 +81,7 @@ impl Claim {
             owner: name::owner_of(database),
             login: format!("keel_restore_{id}"),
             restored: format!("{mark}; restored"),
+            finished: format!("{mark}; finished"),
             mark,
         };
         for role in [&claim.owner, &claim.login] {
@@ -187,7 +189,7 @@ async fn marked(session: &mut Session<'_>, role: &str, claim: &Claim) -> Result<
             } else {
                 None
             },
-            is_unfinished: comment.starts_with(APPLICATION),
+            is_finished: comment == claim.finished,
             is_plain: !logs_in && !privileged,
         }
     }))
@@ -484,7 +486,10 @@ pub(crate) async fn finish(
         session.run(&format!("REVOKE {owner} FROM {login}")).await?;
     }
     session
-        .run(&format!("COMMENT ON ROLE {owner} IS NULL"))
+        .run(&format!(
+            "COMMENT ON ROLE {owner} IS {}",
+            literal(&claim.finished)
+        ))
         .await?;
     session.run("COMMIT").await?;
     let mut login_left = None;
@@ -656,7 +661,7 @@ async fn is_whole(session: &mut Session<'_>, claim: &Claim) -> Result<bool> {
         return Ok(false);
     }
     let owner = marked(session, &claim.owner, claim).await?;
-    Ok(owner.is_some_and(|owner| !owner.is_unfinished))
+    Ok(owner.is_some_and(|owner| owner.is_finished))
 }
 
 async fn drop_made(session: &mut Session<'_>, claim: &Claim) -> Result<()> {

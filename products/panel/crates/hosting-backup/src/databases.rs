@@ -35,6 +35,7 @@ pub(crate) use screen::{rule_form, rule_options, rule_recompute};
 pub(crate) use shelf::held;
 pub(crate) use tend::{come_home, interrupted, storages, tended, total, unknown};
 pub(crate) use vault::Vault;
+pub(crate) use withdrawn::{refuse_adopted, refuse_created};
 
 pub(crate) const SOURCE: &str = "hosting.backup.database";
 pub(crate) const SCOPE_SERVER: &str = "server";

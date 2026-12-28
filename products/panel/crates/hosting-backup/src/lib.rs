@@ -58,6 +58,8 @@ const KEEP_REMOTE_DEFAULT: i32 = 14;
 const SITE_DELETE: &str = "hosting.site.delete";
 const SERVER_DELETE: &str = "hosting.database.server.delete";
 const SERVER_FORGET: &str = "hosting.database.server.forget";
+const DATABASE_ADOPT: &str = "hosting.database.adopt";
+const DATABASE_CREATE: &str = "hosting.database.create";
 const STORAGE_DELETE: &str = "backup.storage.delete";
 const STORAGE_LIST: &str = "backup.storage.list";
 const COPY_SETTLED: &str = "backup.copy.settled";
@@ -187,6 +189,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .within(SITE_DELETE, lifecycle::forget_sites)
         .within(SERVER_DELETE, databases::forget_servers)
         .within(SERVER_FORGET, databases::forget_servers)
+        .within(DATABASE_ADOPT, databases::refuse_adopted)
+        .within(DATABASE_CREATE, databases::refuse_created)
         .within(STORAGE_DELETE, rules::let_go)
         .start(|ctx| async move { lifecycle::interrupted(&ctx).await })
         .contribute(component::definition())
