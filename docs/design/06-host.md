@@ -433,7 +433,7 @@ command `keel containers setup` of the same binary ([15-containers.md](15-contai
 or chooses the engine, writes the section `containers` into `/etc/keel/agent.yaml` and turns the
 services on. The request is `{ "program": "containers" }`. A field `packages`, `path`, `shared_ids` or
 `engine` is `host.error.args`, and so is a module or a port. The agent runs the program it runs itself,
-or the tool `keel` of the policy, with two fixed argument vectors, a cleared environment and no terminal,
+or the tool `keel` of the policy, with three fixed argument vectors, a cleared environment and no terminal,
 so the command never asks and answers itself with `shared_ids: refuse`. The steps are these:
 
 1. `check` begins with `keel containers setup --check --json`, which changes nothing and answers one
@@ -446,7 +446,10 @@ so the command never asks and answers itself with `shared_ids: refuse`. The step
    `uidmap` and `nftables`; any other ends the job with `host.error.conflict`, so no text of an answer
    reaches apt-get. A binary built without the product `containers` has no such command and ends the job
    with `host.error.unsupported`. The rest of the step is that of every program.
-2. `packages` installs the missing ones, and nothing when none is missing.
+2. `packages` installs the missing ones, and nothing when none is missing. When `podman` is among them,
+   `keel containers setup --close-storage` runs before apt-get and makes or closes the storage of Podman
+   for root alone, so that it is closed before the first start of Podman. When it refuses, nothing is
+   installed.
 3. `configure` runs `keel containers setup`, for at most 5 minutes. It ends with a restart of
    `keel-privileged.service`; the job runs in its own unit and goes on, and the agent that started again
    answers for it by its id.
@@ -463,7 +466,8 @@ containers the panel did not make.
 
 The agent never writes the policy itself, and one job runs at a time, so two installations from the
 panel do not write `agent.yaml` together. A `keel containers setup` that root runs by hand in the same
-moment is not held back by the job.
+moment and that of the job take turns by a lock in `/run`
+([15-containers.md](15-containers.md#15-the-section-of-agentyaml)).
 
 ### Resource identifiers instead of paths
 
@@ -2560,6 +2564,20 @@ containers root had allowed by hand. Root alone keeps `shared_ids: accept`, `all
 `software: { deny: [containers] }` and restarts `keel-privileged.service`: the installation is then refused
 before anything is changed. `deny` does not take away containers that are already set up; that is the
 section `containers` of the policy.
+
+More is given away on a server where an engine is there already: any Docker, or a Podman with containers
+and a closed storage. There the check refuses nothing, and one job writes the section, which opens the
+containers root made by hand to the panel; until then the panel did not see them. By the table in
+section 5 of [15-containers.md](15-containers.md#5-operation-by-kind) a compromised panel can then read
+the logs of every one of them and the values of the environment of all but the violators, and these are
+often secrets of root: passwords of databases, tokens. It can stop every one of them; start and restart
+all but tainted violators, and open a terminal in a foreign one that has user numbers of its own, both
+after the checks of section 7; remove every stopped one but a violator; take a foreign one of Podman
+under management; and restart the engine with everything in it, unless section 6 forbids it.
+`shared_ids: refuse` closes none of this but the terminal: it forbids to create containers. The same
+goes for the containers a removed Podman left in its storage, which come back with the package. Root who
+keeps containers of his own on such a server and does not want them in the panel forbids the program
+before the panel is given to anybody.
 
 Three things about MariaDB are left open and known. Its package starts the server inside apt, and the
 agent can ask it only when apt is done. Settings an administrator left in `/etc/mysql` that are

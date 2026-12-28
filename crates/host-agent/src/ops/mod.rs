@@ -105,7 +105,7 @@ const CATALOGUE_CLASS: &str = "host";
 const SOFTWARE: &str = "software";
 const COPY_ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
 
-const BUILT_IN: [(&str, BuiltIn); 56] = [
+const BUILT_IN: [(&str, BuiltIn); 57] = [
     (OP_USER_GET, BuiltIn::Read),
     (OP_USER_LIST, BuiltIn::Read),
     (OP_USER_CHECK, BuiltIn::Read),

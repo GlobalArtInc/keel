@@ -13,6 +13,7 @@ use crate::protocol::{
 };
 
 const CHECK: [&str; 4] = ["containers", "setup", "--check", "--json"];
+pub(super) const CLOSE_STORAGE: [&str; 3] = ["containers", "setup", "--close-storage"];
 pub(super) const SETUP: [&str; 2] = ["containers", "setup"];
 const ANSWER_LIMIT: usize = 16 * 1024;
 const WRONG_USAGE: i32 = 2;

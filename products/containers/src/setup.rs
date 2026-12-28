@@ -14,6 +14,8 @@ use keel_containers_agent::{
 };
 use keel_containers_engine::{Engine, Kind, Timeouts};
 use keel_containers_rules::policy::{self, EngineChoice, Policy, SITE_USERS, Span};
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::{Errno, retry_on_intr};
 
 use crate::{section, service};
 
@@ -31,6 +33,7 @@ const GRAPH_ROOT: &str = "graphroot";
 const STORAGE_MARKS: [&str; 2] = ["db.sql", "libpod/bolt_state.db"];
 const CONTAINER_LISTS: [&str; 2] = ["containers.json", "volatile-containers.json"];
 const PODMAN_SINCE_BOOT: &str = "run/libpod/alive";
+const TURN: &str = "run/keel-containers-setup.lock";
 const PODMAN_SOCKET: &str = "run/keel-containers/podman.sock";
 pub(crate) const KEEPER: &str = "keel-containers.service";
 pub(crate) const AGENT: &str = "keel-privileged.service";
@@ -190,9 +193,18 @@ pub(crate) struct Asked {
         help = "Whether the panel may create containers in a Docker without separate user numbers; without a terminal the answer is refuse. It also changes the answer that is in the policy already"
     )]
     shared_ids: Option<SharedIds>,
+    #[arg(
+        long,
+        exclusive = true,
+        help = "Only make or close the storage of Podman for root alone, before Podman is installed"
+    )]
+    close_storage: bool,
 }
 
 const READY: &str = "the server is ready for containers";
+const CLOSED: &str = "the storage of Podman is closed to everyone but root";
+const WAITING: &str =
+    "another setup of containers is running on this server, and this one waits for its end";
 const NAMES_LATER: &str =
     "the name server of Podman is running, so its port changes at the next start of the server";
 
@@ -255,13 +267,39 @@ impl<'a> Setup<'a> {
     }
 
     pub(crate) fn run(&mut self) -> Result<(), Fault> {
-        self.steps()?;
+        let _turn = match self.asked.check {
+            true => None,
+            false => Some(self.turn()?),
+        };
+        let done = match self.asked.close_storage {
+            true => self.close_first().map(|_| CLOSED)?,
+            false => self.steps().map(|()| READY)?,
+        };
         match (self.changes.is_empty(), self.asked.check) {
             (true, _) => (self.say)("nothing to change"),
             (false, true) => (self.say)("nothing is changed: this was a check"),
-            (false, false) => (self.say)(READY),
+            (false, false) => (self.say)(done),
         }
         Ok(())
+    }
+
+    fn turn(&mut self) -> Result<File, Fault> {
+        let path = self.base.join(TURN);
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&path)
+            .map_err(at(&path))?;
+        let failed = |error: Errno| at(&path)(error.into());
+        match retry_on_intr(|| flock(&file, FlockOperation::NonBlockingLockExclusive)) {
+            Ok(()) => return Ok(file),
+            Err(Errno::WOULDBLOCK) => (self.say)(WAITING),
+            Err(error) => return Err(failed(error)),
+        }
+        retry_on_intr(|| flock(&file, FlockOperation::LockExclusive)).map_err(failed)?;
+        Ok(file)
     }
 
     pub(crate) fn answer(&mut self) -> Result<String, Fault> {
@@ -376,15 +414,7 @@ impl<'a> Setup<'a> {
                 (self.say)(PODMAN_SEPARATES);
             }
             self.names().plan().map_err(Fault::NameServer)?;
-            let podman = match brings_podman {
-                true => PodmanIs::ToInstall,
-                false => PodmanIs::There,
-            };
-            storage = match podman {
-                PodmanIs::There => self.known_storage()?,
-                PodmanIs::ToInstall | PodmanIs::JustInstalled => self.named_storage()?,
-            };
-            self.close_storage(&storage, podman)?;
+            storage = self.close_first()?;
         }
         self.install(wanted.engine)?;
         if brings_podman && !self.asked.check {
@@ -574,6 +604,15 @@ impl<'a> Setup<'a> {
 
     fn under_base(&self, path: &Path) -> PathBuf {
         self.base.join(path.strip_prefix("/").unwrap_or(path))
+    }
+
+    fn close_first(&mut self) -> Result<PathBuf, Fault> {
+        let (storage, podman) = match self.has(&PODMAN) {
+            true => (self.known_storage()?, PodmanIs::There),
+            false => (self.named_storage()?, PodmanIs::ToInstall),
+        };
+        self.close_storage(&storage, podman)?;
+        Ok(storage)
     }
 
     fn close_storage(&mut self, root: &Path, podman: PodmanIs) -> Result<(), Fault> {
@@ -1107,7 +1146,7 @@ pub(crate) mod tests {
     use std::io::{BufRead, BufReader};
     use std::os::unix::fs::symlink;
     use std::os::unix::net::UnixListener;
-    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
     use std::thread;
 
     use super::*;
@@ -1291,6 +1330,9 @@ esac
             while let Some(directory) = left.pop() {
                 for entry in fs::read_dir(directory).unwrap() {
                     let path = entry.unwrap().path();
+                    if path.ends_with(TURN) {
+                        continue;
+                    }
                     let found = fs::symlink_metadata(&path).unwrap();
                     let mut bytes = Vec::new();
                     if found.is_dir() {
@@ -1751,6 +1793,68 @@ esac
         room.put(&format!("{storage}/volumes/data/_data/file"), "", 0o600);
         room.run(Asked::default(), None).unwrap();
         assert_eq!(room.storage(), 0o700);
+    }
+
+    #[test]
+    fn a_storage_closed_before_another_hand_installs_podman_is_not_refused_afterwards() {
+        let close = Asked {
+            close_storage: true,
+            ..Asked::default()
+        };
+        for closes_first in [false, true] {
+            let room = Room::new();
+            let storage = &STORAGE[1..];
+            room.folder(storage, 0o755);
+            room.put(&format!("{storage}/volumes/data/_data/file"), "", 0o600);
+            let checked = room.json(Asked::default()).unwrap();
+            assert_eq!(checked["refusal"], Value::Null);
+            assert_eq!(checked["packages"], json!(FOR_PODMAN));
+            if closes_first {
+                assert_eq!(room.run(close, None).unwrap().last().unwrap(), CLOSED);
+                assert_eq!(room.storage(), 0o700);
+                assert_eq!(room.read(POLICY), FOREIGN);
+                assert!(!room.path("log").exists());
+                let again = room.run(close, None).unwrap();
+                assert_eq!(again, ["nothing to change"]);
+            }
+            room.put_podman("usr/bin/podman");
+            room.put("installed", &FOR_PODMAN.join("\n"), 0o644);
+            let ended = room.run(Asked::default(), None);
+            if closes_first {
+                assert_eq!(ended.unwrap().last().unwrap(), READY);
+            } else {
+                assert!(matches!(ended, Err(Fault::OpenStorage(_))), "{ended:?}");
+                let refused = room.run(close, None);
+                assert!(matches!(refused, Err(Fault::OpenStorage(_))), "{refused:?}");
+                assert_eq!(room.storage(), 0o755);
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_setup_waits_for_the_first_and_a_check_for_nobody() {
+        let room = Room::new();
+        let before = room.files();
+        let held = File::create(room.path(TURN)).unwrap();
+        flock(&held, FlockOperation::LockExclusive).unwrap();
+        let check = Asked {
+            check: true,
+            ..Asked::default()
+        };
+        assert!(!room.run(check, None).unwrap().contains(&WAITING.to_owned()));
+        let base = room.temporary.path().to_owned();
+        let (tell, told) = mpsc::channel();
+        let second = thread::spawn(move || {
+            let mut say = |line: &str| tell.send(line.to_owned()).unwrap();
+            let mut ask = |_: &str| Ok(None);
+            let ended = Setup::new(base, Asked::default(), &mut ask, &mut say).run();
+            ended.map_err(|fault| fault.to_string())
+        });
+        assert_eq!(told.recv().unwrap(), WAITING);
+        assert_eq!(room.files(), before);
+        drop(held);
+        second.join().unwrap().unwrap();
+        assert_eq!(told.iter().last().unwrap(), READY);
     }
 
     #[test]

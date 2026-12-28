@@ -17,10 +17,12 @@ impl Run<'_> {
         self.asked_setup()?.packages(program)
     }
 
+    pub(super) fn close_storage(&mut self) -> Result<(), Failure> {
+        self.keel(&recipe::CLOSE_STORAGE)
+    }
+
     pub(super) fn run_setup(&mut self) -> Result<(), Failure> {
-        let keel = keel(self.policy)?;
-        let output = self.attempt(&keel, &recipe::SETUP, SETUP_LIMIT)?;
-        process::checked(&keel, output).map(drop)
+        self.keel(&recipe::SETUP)
     }
 
     pub(super) fn prove_setup(&mut self) -> Result<(), Failure> {
@@ -36,6 +38,12 @@ impl Run<'_> {
                 left.join("; ")
             ),
         ))
+    }
+
+    fn keel(&mut self, argv: &[&str]) -> Result<(), Failure> {
+        let keel = keel(self.policy)?;
+        let output = self.attempt(&keel, argv, SETUP_LIMIT)?;
+        process::checked(&keel, output).map(drop)
     }
 
     fn asked_setup(&mut self) -> Result<recipe::Checked, Failure> {

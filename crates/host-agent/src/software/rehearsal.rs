@@ -23,6 +23,7 @@ const PACKAGES: [&str; 7] = [
 const SHIPPED: &str =
     "  software: { allow: [nginx, php, vsftpd, mariadb, postgresql, bind, postfix, dovecot] }\n";
 const CHECK: &str = "keel containers setup --check --json";
+const CLOSE: &str = "keel containers setup --close-storage";
 const SETUP: &str = "keel containers setup";
 const REFUSED: &str = "the policy is not laid out the way this command can change";
 
@@ -69,6 +70,8 @@ case "$*" in
     if [ -f ROOT/commandless ]; then echo "error: unrecognized subcommand 'containers'" >&2; exit 2; fi
     [ -f ROOT/slow ] && sleep 30
     cat ROOT/check.json ;;
+  "containers setup --close-storage")
+    if [ -f ROOT/open ]; then echo "error: the storage of Podman is not closed" >&2; exit 1; fi ;;
   "containers setup")
     if [ -f ROOT/broken ]; then echo "error: the new policy is not taken" >&2; exit 1; fi
     [ -f ROOT/unproven ] || cp ROOT/done.json ROOT/check.json ;;
@@ -227,6 +230,7 @@ fn the_check_goes_first_then_the_packages_then_the_command_and_a_repeat_installs
             "apt-get update real",
             "apt-get install plan",
             "apt-get install size",
+            CLOSE,
             "apt-get install plan",
             "apt-get install real",
             SETUP,
@@ -325,6 +329,7 @@ fn a_job_that_failed_at_any_step_is_finished_by_a_repeat_that_installs_nothing_t
     for (fault, expected, installed) in [
         ("commandless", "host.error.unsupported", 0),
         ("offline", "host.error.download", 0),
+        ("open", "host.error.exec_failed", 0),
         ("broken", "host.error.exec_failed", PACKAGES.len()),
         ("unproven", "host.error.exec_failed", PACKAGES.len()),
     ] {

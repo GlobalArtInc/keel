@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::apt::{self, Action, ENVIRONMENT, Plan, Request, Sizes};
-use super::catalogue::{Held, Inventory, Kind, Program, fpm, fpm_version};
+use super::catalogue::{Held, Inventory, Kind, PODMAN, Program, fpm, fpm_version};
 use super::store::{Job, Phase, Services, Space, State, Step, StepPhase, Store, now};
 use super::{
     ACTIVE, Change, DEACTIVATING, INACTIVE, LOCK_PATIENCE, Order, Standing, UPDATE_LIMIT,
@@ -215,6 +215,9 @@ impl<'p> Run<'p> {
             self.open_mariadb(&found)?;
         }
         if needed {
+            if order.program.kind == Kind::Setup && order.packages.contains(&PODMAN) {
+                self.close_storage()?;
+            }
             self.change(&order)?;
         } else if kept {
             self.log.say(&format!(

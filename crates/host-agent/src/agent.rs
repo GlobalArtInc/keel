@@ -1408,6 +1408,6 @@ mod tests {
         ] {
             assert!(ops.contains(&op), "{op}");
         }
-        assert_eq!(ops.len(), 56 + 5);
+        assert_eq!(ops.len(), 57 + 5);
     }
 }
