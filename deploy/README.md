@@ -59,6 +59,10 @@ Flags:
 | `--release-key <file>` | a public key file (`ed25519 <base64> [comment]`) in place of the embedded key, for a rehearsal channel signed with a rehearsal pair | the embedded key |
 | `--binary <path\|url>` | a bare `keel` binary or the tar.zst artifact of the Build workflow, or an https URL of either, in place of the channel; a `.sha256` file next to it is verified, no manifest signature is | the channel |
 | `--listen <addr:port>` | listen address written to `config.yaml` when it differs from the kernel's default `127.0.0.1:1500`; `<ipv4>:<port>` or `[<ipv6>]:<port>` | `0.0.0.0:1500` |
+| `--node` | make this server a node of a panel installed elsewhere, see [Installing a node](#installing-a-node) | off |
+| `--panel <host:port>` | with `--node`: the address the node calls its panel at | required with `--node` |
+| `--ca sha256:<hex>` | with `--node`: the fingerprint of the authority of the panel | required with `--node` |
+| `--key-file <file>` | with `--node`: the file with the one-time key | the terminal asks |
 | `--yes` | do not ask for confirmation | asks |
 
 The installer prints the https address, the certificate fingerprint and the one-time setup link
@@ -81,6 +85,46 @@ ssh root@host /root/keel-deploy/install.sh --product demo --binary /root/keel-<s
 The unit files, the policy template and `config-sample.yaml` come from the archive when it
 carries them and from the `deploy/` directory next to the script otherwise, which is why the
 whole directory is copied; a release archive carries all of them under `deploy/`.
+
+## Installing a node
+
+The panel shows the command when it invites a node:
+
+```
+curl -fsSL https://dl.globalart.hu/keel/install.sh | bash -s -- --node --product containers --version <version of the panel> --panel panel.example.net:1501 --ca sha256:<64 hex digits>
+```
+
+The server has to be a clean Debian 13, x86_64, no container. `--product` may be left out; of the
+products `containers` alone works on a node, and another one is refused. `--listen` is refused: a node
+opens no port, it calls the panel. The confirmation and the one-time key are asked on `/dev/tty`,
+since the script itself comes through the standard input; `--yes` and `--key-file <file>` take their
+place where there is no terminal. The key is never an argument.
+
+1. Checks the server, then fetches the release and verifies it exactly as for a panel.
+2. `keel agent check --stage bare` of the fetched binary, with every `--product`. Until here nothing is
+   on the server but missing packages (`curl`, `openssl`, `zstd`), and a refusal removes `/opt/keel`.
+3. `/opt/keel/versions/<version>/` with the same links as for a panel, `/etc/keel` (`0700 root:root`),
+   the system user and group `keel` without a home and a shell.
+4. `/etc/keel/agent.yaml` (`0600 root:root`) with the allotted `uid_range` and nothing else, no
+   `services`, `file_roots` or `exec_allow`; a product writes its own section. The binary reads it back
+   with `keel agent check --stage start`.
+5. `keel-privileged.service`, started, with the drop-in `keel-privileged.service.d/keel-node.conf`
+   (`OOMScoreAdjust=-900`), and `keel-link.service`, still off.
+6. The step of each product: `keel containers setup` for `containers`, without questions. It takes
+   Podman when the server has no engine or both, and does not let the panel create containers in a
+   Docker without separate user numbers; run it again by hand to answer otherwise.
+7. `keel agent enroll`, which shows the fingerprint of the key of this server, waits for the approval in
+   the panel and turns `keel-link.service` on.
+
+There is no Postgres, no `config.yaml`, no `/var/lib/keel`, no `keel.service` and no `keel-update.*`
+on a node. A server that has `config.yaml` or `/var/lib/keel` is refused, and so is one with an
+`agent.yaml` of an earlier installation, which may grant more, or with an account `keel` that is not a
+system one.
+
+An attempt that fails from step 3 on stays, the installer names what is there, and the same command goes
+on from it: the empty file `/opt/keel/node` tells such an attempt from the installation of a panel. It goes
+on with the version it began with; another `--version` is refused. On a node that is enrolled the
+command changes nothing and says so.
 
 ## What the installer does, in order
 

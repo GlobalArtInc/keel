@@ -957,6 +957,188 @@ check "uninstall.sh removes the drop-in of keel.service" grep -qF 'UNIT_DROP_INS
 check "the deploy README gives the operator the drop-in and the reload" test "$(grep -cF -e 'keel.service.d/keel-panel.conf' -e 'systemctl daemon-reload' deploy/README.md)" -ge 3
 check "panel-vm.sh install proves the transfer root among the ReadWritePaths of the unit" grep -qF 'among the ReadWritePaths of $UNIT' hack/panel-vm.sh
 
+node_ca=sha256:$(printf 'a%.0s' {1..64})
+node_flags=(--node --version 1.4.0 --panel panel.example.net:1501 --ca "$node_ca")
+
+refuses_node_flags() {
+  local reason=$1 out
+  shift
+  if out=$(bash deploy/install.sh "$@" 2>&1 </dev/null); then
+    return 1
+  fi
+  grep -qF -- "$reason" <<<"$out" && ! grep -qF -- '==>' <<<"$out"
+}
+
+run_node_install() {
+  local dir=$1
+  shift
+  bash -c '
+set -Eeuo pipefail
+source deploy/install.sh
+dir=$1
+shift
+calls=$dir/calls
+: >"$calls"
+export calls dir
+record() { printf "%s\n" "$*" >>"$calls"; }
+OPT=$dir/opt
+ETC=$dir/etc
+LIB=$dir/lib
+RUN=$dir/run
+UNIT_DIR=$dir/units
+LINK=$dir/keel
+AGENT_POLICY=$ETC/agent.yaml
+NODE_DROP_IN_DIR=$UNIT_DIR/$NODE_AGENT_UNIT.d
+NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
+NODE_MARK=$OPT/node
+NODE_CONFIG=$ETC/node.yaml
+NODE_STATE=$dir/state
+NODE_LOCK=$dir/lock
+OS_RELEASE=$dir/os-release
+SYSTEMD_BOOTED=$dir
+SUBID_FILES=("$dir/subuid")
+staged=$OPT/staging/keel
+mkdir -p "$UNIT_DIR"
+[ -e "$OS_RELEASE" ] || printf "ID=debian\nVERSION_ID=\"13\"\n" >"$OS_RELEASE"
+id() { echo 0; }
+uname() { case $1 in -s) echo Linux ;; *) echo x86_64 ;; esac; }
+in_container() { return 1; }
+need() { :; }
+flock() { :; }
+sync() { :; }
+has_terminal() { [ ! -e "$dir/no-terminal" ]; }
+getent() {
+  [ -n "${2:-}" ] || return 0
+  [ -e "$dir/$1" ] && cat "$dir/$1"
+}
+groupadd() { record groupadd "$@"; touch "$dir/group"; }
+useradd() { record useradd "$@"; echo "keel:x:999:999::/nonexistent:/usr/sbin/nologin" >"$dir/passwd"; }
+systemctl() { record systemctl "$@"; }
+agent_listens() { :; }
+ensure_tools() { :; }
+install() {
+  local directories=0
+  local -a paths=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -d) directories=1; shift ;;
+      -m|-o|-g) shift 2 ;;
+      *) paths+=("$1"); shift ;;
+    esac
+  done
+  if [ "$directories" -eq 1 ]; then
+    mkdir -p "${paths[@]}"
+  else
+    cp "${paths[0]}" "${paths[1]}"
+  fi
+}
+fetch_release() {
+  record fetch_release
+  tmp=$(mktemp -d)
+  version=1.4.0
+  mkdir -p "$OPT/staging/deploy"
+  cp -R deploy/systemd "$OPT/staging/deploy/systemd"
+  cp "$dir/fake" "$staged"
+}
+printf "%s\n" "#!/usr/bin/env bash" \
+  "[ \"\$1\" != --version ] || { echo keel 1.4.0; exit; }" \
+  "echo \"keel \$*\" >>\"\$calls\"" \
+  "[ ! -e \"\$dir/fails\" ] || [[ \"\$*\" != \$(cat \"\$dir/fails\")* ]]" >"$dir/fake"
+chmod 0755 "$dir/fake"
+for call in ensure_postgres pg_sql ensure_role_and_database check_peer_auth apt_install install_files install_units prepare_database start_service set_updates_channel psql runuser; do
+  eval "$call() { record forbidden $call; }"
+done
+main "$@"
+' bash "$dir" "$@" 2>&1 </dev/null
+}
+
+node_order() {
+  local last=0 line expected
+  for expected in "$@"; do
+    line=$(grep -nxF -- "$expected" "$node_dir/calls" | head -n 1 | cut -d: -f1)
+    if [ -z "$line" ] || [ "$line" -le "$last" ]; then
+      echo "  out of order or absent: $expected" >&2
+      return 1
+    fi
+    last=$line
+  done
+}
+
+for script_help in --node --panel --ca --key-file; do
+  check "install.sh --help names $script_help" lists_flag "$(bash deploy/install.sh --help)" "$script_help"
+done
+check "a node needs --panel and --ca" refuses_node_flags '--node needs --panel and --ca' --node --version 1.4.0 --panel panel.example.net:1501
+check "a node needs the version of its panel" refuses_node_flags '--node needs --version' --node --panel panel.example.net:1501 --ca "$node_ca"
+check "a node takes no --listen" refuses_node_flags '--listen does not go with --node' "${node_flags[@]}" --listen 0.0.0.0:1500
+check "--panel without --node is refused" refuses_node_flags 'belong to --node' --product demo --panel panel.example.net:1501
+check "a product without a part for a node is refused" refuses_node_flags 'the product dns has no part that works on a node' "${node_flags[@]}" --product dns
+check "a file of the key that is not there is refused" refuses_node_flags 'is not a file' "${node_flags[@]}" --key-file /nonexistent/key
+for address in 'panel.example.net' '-panel:1501' 'panel.example.net:0' 'panel.example.net:70000' 'a$(id):1501' $'panel\n:1501' '[::1:1501'; do
+  check "the address of the panel $(printf '%q' "$address") is refused" refuses_node_flags '--panel ' --node --version 1.4.0 --ca "$node_ca" --panel "$address"
+done
+for authority in "${node_ca#sha256:}" "${node_ca}a" 'sha256:$(id)'; do
+  check "the authority $authority is refused" refuses_node_flags '--ca must be' --node --version 1.4.0 --panel panel.example.net:1501 --ca "$authority"
+done
+
+node_dir=$(mktemp -d)
+node_run=(run_node_install "$node_dir" "${node_flags[@]}" --product containers --yes)
+node_enroll="keel agent enroll --panel=panel.example.net:1501 --ca=$node_ca"
+echo "agent check --stage bare" >"$node_dir/fails"
+check "a server that does not do for a node stops the installer" test -z "$("${node_run[@]}" >"$node_dir/out" && echo passed)"
+check "that server is left clean" test ! -e "$node_dir/opt" -a ! -e "$node_dir/etc" -a ! -e "$node_dir/passwd" -a -z "$(ls -A "$node_dir/units")"
+check "the installer says that nothing is left" grep -qF 'nothing of keel is left on the host' "$node_dir/out"
+echo "containers setup" >"$node_dir/fails"
+check "a product that is not prepared stops the installer" test -z "$("${node_run[@]}" >"$node_dir/out" && echo passed)"
+check "a node is not enrolled before its products are prepared" test "$(grep -c '^keel agent enroll' "$node_dir/calls")" = "0"
+check "the installer says what is left and that the same command goes on" test "$(grep -cE 'left in place: .*keel-link\.service.*the unix user keel|run the same command again and it goes on' "$node_dir/out")" = "2"
+check "the installer goes through the steps of a node in their order" node_order fetch_release \
+  "keel agent check --stage bare --product=containers" "groupadd --system keel" \
+  "useradd --system --gid keel --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin --comment keel keel" \
+  "keel agent check --stage start" "systemctl daemon-reload" "systemctl enable keel-privileged.service" \
+  "systemctl start keel-privileged.service" "keel containers setup"
+rm "$node_dir/fails"
+check "the same command goes on after a break" test -n "$("${node_run[@]}" >"$node_dir/out" && echo passed)"
+check "it takes no step of a panel" test "$(grep -c '^forbidden' "$node_dir/calls")" = "0"
+check "it neither fetches the release nor makes the user again" test "$(grep -cE '^(fetch_release|useradd|groupadd)' "$node_dir/calls")" = "0"
+check "it prepares the products and enrols the server last" test "$(tail -n 1 "$node_dir/calls")" = "$node_enroll"
+check "another version does not go on with the attempt of this one" grep -qF 'the command asks for 1.5.0' <<<"$(run_node_install "$node_dir" "${node_flags[@]}" --version 1.5.0 --yes)"
+check "a node has neither a panel nor its directories" test ! -e "$node_dir/etc/config.yaml" -a ! -e "$node_dir/lib" -a ! -e "$node_dir/units/keel.service" -a ! -e "$node_dir/units/keel-update.path"
+check "a node grants nothing but the range of its users" test "$(cat "$node_dir/etc/agent.yaml")" = "$(printf 'policy:\n  uid_range: { from: 100000, to: 165535 }')"
+check "the drop-in of a node names nothing the agent does not answer" test "$(cat "$node_dir/units/keel-privileged.service.d/keel-node.conf")" = "$(printf '[Service]\nOOMScoreAdjust=-900')"
+printf 'node: "01J9Q3W6B1R8N5X2K4T7M0V9Z3"\n' >"$node_dir/etc/node.yaml"
+check "a node that is enrolled is not installed again" grep -qF 'this server is a node already' <<<"$("${node_run[@]}")"
+rm "$node_dir/opt/node"
+check "an installation of a panel is not taken for a node" grep -qF 'this host carries an installation' <<<"$("${node_run[@]}")"
+rm -rf "$node_dir"
+
+node_dir=$(mktemp -d)
+mkdir -p "$node_dir/etc"
+node_refusal() {
+  grep -qF -- "$1" <<<"$(run_node_install "$node_dir" "${node_flags[@]}" --yes)" && [ ! -e "$node_dir/opt" ]
+}
+touch "$node_dir/etc/agent.yaml"
+check "the policy of an earlier installation is not taken over" node_refusal 'may grant more than a node grants'
+touch "$node_dir/etc/config.yaml"
+check "a server of a panel is not made a node" node_refusal 'this server runs a panel'
+rm "$node_dir/etc/config.yaml" "$node_dir/etc/agent.yaml"
+echo "keel:x:1000:1000::/home/keel:/bin/bash" >"$node_dir/passwd"
+check "an account of a person named keel is not given the way to the agent" node_refusal 'not an account of a service'
+rm "$node_dir/passwd"
+touch "$node_dir/no-terminal"
+check "without a terminal and a file there is no key" node_refusal 'give a file with it to --key-file'
+rm "$node_dir/no-terminal"
+printf 'ID=debian\nVERSION_ID="12"\n' >"$node_dir/os-release"
+check "a node runs Debian 13 alone" node_refusal 'a node runs Debian 13'
+rm -rf "$node_dir"
+
+node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
+check "the installer of a node never names Postgres" test "$(grep -ciE 'postgres|psql|pg_|run_keel|keel-update|keel\.service' <<<"$node_part")" = "0"
+check "the installer of a node evaluates nothing it is given" test "$(grep -cE '\beval\b|bash -c|sh -c' <<<"$node_part")" = "0"
+check "the step of enrolling is a command of the binary with the flags the installer gives" test "$("$keel" agent enroll --help | grep -cE '^ +--(panel|ca|key-file) ')" = "3"
+check "the checks of a server know the stages and the products the installer names" test "$("$keel" agent check --help | grep -cE '^ +--(stage|product) ')" = "2"
+check "the binary refuses a product it does not carry" test "$("$keel" agent check --stage bare --product=nosuch >/dev/null 2>&1; echo $?)" = "2"
+check "the binary prepares a server for containers" bash -c '"$1" containers setup --help >/dev/null' bash "$keel"
+
 if [ "$problems" -gt 0 ]; then
   echo "$problems problem(s)" >&2
   exit 1

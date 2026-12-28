@@ -73,6 +73,18 @@ DNS_NAMED_LOCAL=/etc/bind/named.conf.local
 DNS_NAMED_UNIT=named.service
 DNS_INCLUDE_LINE='include "/etc/bind/keel/keel-dns-zones.conf";'
 NOLOGIN=/usr/sbin/nologin
+NODE_PRODUCTS=(containers)
+NODE_AGENT_UNIT=keel-privileged.service
+NODE_UNITS=("$NODE_AGENT_UNIT" "$LINK_UNIT")
+NODE_DROP_IN_DIR=$UNIT_DIR/$NODE_AGENT_UNIT.d
+NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
+NODE_AGENT_TIMEOUT=30
+NODE_MARK=$OPT/node
+NODE_CONFIG=$ETC/node.yaml
+NODE_STATE=/var/lib/keel-link
+NODE_LOCK=/run/keel-install.lock
+OS_RELEASE=/etc/os-release
+SYSTEMD_BOOTED=/run/systemd/system
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
 products=""
@@ -87,6 +99,13 @@ insecure_rehearsal_channel=0
 requested_version=""
 release_key_file=""
 listen=$DEFAULT_LISTEN
+listen_given=0
+node=0
+node_panel=""
+node_ca=""
+node_key_file=""
+node_kept=0
+node_done=0
 yes=0
 step="parsing the arguments"
 tmp=""
@@ -104,6 +123,7 @@ products_prepared=0
 usage() {
   cat <<EOF
 usage: install.sh --product <id>[,<id>] [options]
+       install.sh --node [--product <id>[,<id>]] --version <ver> --panel <host:port> --ca sha256:<hex> [options]
 
 Installs keel on a clean Debian or Ubuntu host from the signed release channel:
 the release manifest's Ed25519 signature is verified with the key embedded in
@@ -129,6 +149,14 @@ $DNS_INDEX when there is none and the line $DNS_INCLUDE_LINE in
 $DNS_NAMED_LOCAL when it is not there yet, checks the configuration with
 named-checkconf -z, and enables and starts $DNS_NAMED_UNIT.
 
+With --node the server gets the host agent and the link to its panel alone: the
+verified release, the unix user keel, an $AGENT_POLICY that grants the uid
+range and what the products write themselves, ${NODE_UNITS[*]},
+and no database, no panel and no open port. It has to be a clean Debian 13. The products
+that work on a node: ${NODE_PRODUCTS[*]}. The last step is keel agent enroll, which
+asks for the one-time key and waits until the node is approved in the panel. An
+attempt that was cut off goes on when the same command is run again.
+
   --product <id>[,<id>]   product bundles to enable (required), for example demo
   --channel <name>        the release channel, stable or beta (default $DEFAULT_CHANNEL);
                           the panel takes its updates from the same channel; without it
@@ -147,6 +175,12 @@ named-checkconf -z, and enables and starts $DNS_NAMED_UNIT.
   --listen <addr:port>    listen address written to $ETC/config.yaml
                           (default $DEFAULT_LISTEN, every address of this server;
                           $KERNEL_LISTEN keeps the panel to the server itself)
+  --node                  make this server a node of a panel that is installed elsewhere;
+                          the panel shows the whole command when it invites a node
+  --panel <host:port>     with --node: the address the node calls its panel at
+  --ca sha256:<hex>       with --node: the fingerprint of the authority of the panel
+  --key-file <file>       with --node: the file with the one-time key; without it the
+                          terminal asks for the key
   --yes                   do not ask for confirmation
   -h, --help              print this text
 
@@ -180,6 +214,9 @@ on_error() {
 on_exit() {
   local code=$?
   trap - EXIT
+  if [ "$node" -eq 1 ]; then
+    on_node_exit "$code"
+  fi
   if [ "$code" -ne 0 ]; then
     if [ "$service_started" -eq 1 ]; then
       systemctl stop "${UNITS[@]}" >/dev/null 2>&1 || true
@@ -261,20 +298,27 @@ parse_args() {
       --version=*) requested_version=${1#*=}; shift ;;
       --release-key) [ $# -ge 2 ] || fail "--release-key needs a value"; release_key_file=$2; shift 2 ;;
       --release-key=*) release_key_file=${1#*=}; shift ;;
-      --listen) [ $# -ge 2 ] || fail "--listen needs a value"; listen=$2; shift 2 ;;
-      --listen=*) listen=${1#*=}; shift ;;
+      --listen) [ $# -ge 2 ] || fail "--listen needs a value"; listen=$2; listen_given=1; shift 2 ;;
+      --listen=*) listen=${1#*=}; listen_given=1; shift ;;
+      --node) node=1; shift ;;
+      --panel) [ $# -ge 2 ] || fail "--panel needs a value"; node_panel=$2; shift 2 ;;
+      --panel=*) node_panel=${1#*=}; shift ;;
+      --ca) [ $# -ge 2 ] || fail "--ca needs a value"; node_ca=$2; shift 2 ;;
+      --ca=*) node_ca=${1#*=}; shift ;;
+      --key-file) [ $# -ge 2 ] || fail "--key-file needs a value"; node_key_file=$2; shift 2 ;;
+      --key-file=*) node_key_file=${1#*=}; shift ;;
       --yes|-y) yes=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; fail "unknown argument: $1" ;;
     esac
   done
-  if [ -z "$products" ]; then
+  if [ -z "$products" ] && [ "$node" -eq 0 ]; then
     usage >&2
     fail "--product is required"
   fi
   IFS=, read -r -a product_ids <<<"$products"
   local id
-  for id in "${product_ids[@]}"; do
+  for id in ${product_ids[@]+"${product_ids[@]}"}; do
     if ! [[ $id =~ ^[a-z][a-z0-9]*$ ]]; then
       fail "the product id \"$id\" is not a lowercase identifier"
     fi
@@ -325,6 +369,7 @@ parse_args() {
     /*) ;;
     *) binary=$PWD/$binary ;;
   esac
+  check_node_args
 }
 
 listen_host() {
@@ -1461,10 +1506,390 @@ report() {
   say "product names the host module (see deploy/README.md)."
 }
 
+check_node_args() {
+  if [ "$node" -eq 0 ]; then
+    if [ -n "$node_panel$node_ca$node_key_file" ]; then
+      fail "--panel, --ca and --key-file belong to --node"
+    fi
+    return
+  fi
+  if [ "$listen_given" -eq 1 ]; then
+    fail "--listen does not go with --node: a node opens no port of its own and calls the panel"
+  fi
+  if [ -z "$node_panel" ] || [ -z "$node_ca" ]; then
+    fail "--node needs --panel and --ca; copy the whole command the panel shows when it invites a node"
+  fi
+  if ! [[ $node_panel =~ ^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9][A-Za-z0-9._-]*):([0-9]{1,5})$ ]]; then
+    fail "--panel must be <name>:<port> or [<ipv6>]:<port>, not \"$node_panel\""
+  fi
+  if [ "${BASH_REMATCH[2]}" -lt 1 ] || [ "${BASH_REMATCH[2]}" -gt 65535 ]; then
+    fail "--panel names the port ${BASH_REMATCH[2]}, which is not between 1 and 65535"
+  fi
+  if ! [[ $node_ca =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    fail "--ca must be sha256: and 64 hexadecimal digits, not \"$node_ca\""
+  fi
+  if [ -z "$requested_version" ] && [ -z "$binary" ]; then
+    fail "--node needs --version, the version of the panel: a node is never newer than its panel"
+  fi
+  local id
+  if [ -n "$products" ]; then
+    for id in "${product_ids[@]}"; do
+      case " ${NODE_PRODUCTS[*]} " in
+        *" $id "*) ;;
+        *) fail "the product $id has no part that works on a node; this installer prepares a node for: ${NODE_PRODUCTS[*]}" ;;
+      esac
+    done
+  fi
+  if [ -n "$node_key_file" ]; then
+    case $node_key_file in
+      /*) ;;
+      *) node_key_file=$PWD/$node_key_file ;;
+    esac
+    [ -f "$node_key_file" ] || fail "--key-file $node_key_file is not a file"
+  fi
+}
+
+has_terminal() {
+  (: </dev/tty) 2>/dev/null
+}
+
+os_value() {
+  sed -nE "s/^$1=[\"']?([^\"']*)[\"']?$/\1/p" "$OS_RELEASE" 2>/dev/null | head -n 1
+}
+
+is_enrolled() {
+  [ -f "$NODE_CONFIG" ] && [ ! -e "$NODE_STATE/identity.pending.json" ] \
+    && grep -qE '^node:[[:space:]]*"?[0-9A-Z]{26}"?[[:space:]]*$' "$NODE_CONFIG"
+}
+
+check_node_host() {
+  begin "checking the server"
+  if [ "$(id -u)" -ne 0 ]; then
+    fail "run as root"
+  fi
+  if [ "$(uname -s)" != "Linux" ]; then
+    fail "this is not a Linux host"
+  fi
+  if in_container; then
+    fail "this host is a container; a node is a server or a virtual machine of its own"
+  fi
+  if [ ! -d "$SYSTEMD_BOOTED" ] || ! command -v systemctl >/dev/null 2>&1; then
+    fail "systemd is not the running init; a node needs systemd"
+  fi
+  if [ "$(os_value ID) $(os_value VERSION_ID)" != "debian 13" ]; then
+    fail "a node runs Debian 13, and this server says it is $(os_value PRETTY_NAME)"
+  fi
+  if [ -z "$binary" ] && [ "$(uname -m)" != "x86_64" ]; then
+    fail "the channel publishes $ARCHIVE_TARGET alone; this host is $(uname -m). Pass --binary with a build for it"
+  fi
+  need apt-get tar useradd groupadd getent sha256sum install hostname awk base64 sed flock sync
+  exec 9>"$NODE_LOCK"
+  if ! flock -n 9; then
+    fail "another install.sh --node is running on this server"
+  fi
+  if [ -e "$ETC/config.yaml" ] || [ -e "$LIB" ]; then
+    fail "$ETC/config.yaml or $LIB is there, so this server runs a panel or keeps the data of one; a panel uses its own server without enrolling it"
+  fi
+  check_node_user
+  find_node_attempt
+  if ! command -v curl >/dev/null 2>&1; then
+    install_curl=1
+  fi
+  if [ -z "$binary" ] && ! command -v openssl >/dev/null 2>&1; then
+    install_openssl=1
+  fi
+}
+
+check_node_user() {
+  local entry uid
+  entry=$(getent passwd keel) || return 0
+  uid=$(awk -F: '{ print $3 }' <<<"$entry")
+  if ! [[ $uid =~ ^[0-9]+$ ]] || [ "$uid" -eq 0 ] || [ "$uid" -ge 1000 ]; then
+    fail "this server has an account keel with the uid $uid, which is not an account of a service; keel would give it the way to the host agent. Rename the account first"
+  fi
+}
+
+find_node_attempt() {
+  if [ ! -e "$OPT" ] || [ -z "$(ls -A -- "$OPT")" ]; then
+    if [ -e "$AGENT_POLICY" ]; then
+      fail "$AGENT_POLICY is left from an earlier installation and may grant more than a node grants; move it away and run the same command again"
+    fi
+    if [ -z "$node_key_file" ] && ! has_terminal; then
+      fail "there is no terminal to ask for the one-time key; give a file with it to --key-file"
+    fi
+    return
+  fi
+  if [ ! -f "$NODE_MARK" ]; then
+    fail "$OPT already exists and was not made by install.sh --node; this host carries an installation"
+  fi
+  if is_enrolled; then
+    fail "this server is a node already. keel agent status tells what became of its link; to use a new key, run keel agent enroll with --keep"
+  fi
+  local dir
+  local -a found=()
+  for dir in "$OPT"/versions/*/; do
+    [ -d "$dir" ] || continue
+    dir=${dir%/}
+    found+=("${dir##*/}")
+  done
+  if [ "${#found[@]}" -eq 0 ]; then
+    return
+  fi
+  if [ "${#found[@]}" -gt 1 ]; then
+    fail "$OPT/versions carries more than one version: ${found[*]}; this is no unfinished installation of a node"
+  fi
+  if [ -n "$requested_version" ] && [ "${found[0]}" != "$requested_version" ]; then
+    fail "the unfinished installation on this server is of keel ${found[0]}, and the command asks for $requested_version. Finish it with --version ${found[0]}, or clear it with $OPT/versions/${found[0]}/deploy/uninstall.sh --purge and start over"
+  fi
+  version=${found[0]}
+  node_kept=1
+}
+
+confirm_node() {
+  if [ "$node_kept" -eq 1 ]; then
+    say "an unfinished installation of this node was found; it goes on with keel $version"
+    return
+  fi
+  say ""
+  say "This will make $(hostname) a node of the panel $node_panel:"
+  say "  products:   ${products:-none}"
+  if [ -n "$binary" ]; then
+    say "  binary:     $binary (an override; the manifest signature is not checked)"
+  else
+    say "  release:    keel $requested_version from $channel_url"
+    say "  key:        ${RELEASE_KEY#ed25519 }"
+  fi
+  say "  authority:  $node_ca"
+  say "  paths:      $OPT $ETC $NODE_STATE $RUN"
+  say ""
+  if [ "$yes" -eq 1 ]; then
+    return
+  fi
+  if ! has_terminal; then
+    fail "there is no terminal to ask on; pass --yes to confirm"
+  fi
+  local answer
+  read -r -p 'Type "yes" to continue: ' answer </dev/tty
+  if [ "$answer" != "yes" ]; then
+    fail "cancelled"
+  fi
+}
+
+get_node_release() {
+  if [ "$node_kept" -eq 1 ]; then
+    tmp=$(mktemp -d /tmp/keel-install.XXXXXX)
+    staged=$OPT/versions/$version/keel
+    if [ "$("$staged" --version 2>&1)" != "keel $version" ]; then
+      fail "$staged does not run or is of another version; remove $OPT/versions/$version and run the same command again"
+    fi
+  else
+    ensure_tools
+    opt_installed=1
+    install -d -m 0755 -o root -g root "$OPT"
+    : >"$NODE_MARK"
+    rm -rf "$OPT/staging"
+    fetch_release
+    if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+      fail "the binary prints \"$version\" as its version, which is not a semantic version"
+    fi
+    if [ -n "$requested_version" ] && [ "$version" != "$requested_version" ]; then
+      fail "the binary is keel $version, and --version asks for $requested_version"
+    fi
+  fi
+}
+
+check_node_bare() {
+  begin "checking whether this server does for a node"
+  local -a args=(agent check --stage bare)
+  local id
+  if [ -n "$products" ]; then
+    for id in "${product_ids[@]}"; do
+      args+=("--product=$id")
+    done
+  fi
+  "$staged" "${args[@]}" </dev/null || fail "keel $version does not take this server for a node with the products asked for; the lines above say why"
+}
+
+install_node_files() {
+  begin "installing keel $version under $OPT/versions/$version"
+  node_kept=1
+  install -d -m 0755 -o root -g root "$OPT/versions" "$OPT/bin"
+  if [ ! -d "$OPT/versions/$version" ]; then
+    sync -f "$OPT/staging"
+    mv "$OPT/staging" "$OPT/versions/$version"
+  fi
+  ln -sfn "$OPT/versions/$version/keel" "$OPT/bin/current"
+  if [ -L "$LINK" ] || [ ! -e "$LINK" ]; then
+    ln -sfn "$OPT/bin/current" "$LINK"
+  else
+    say "$LINK exists and is not a symlink; left alone"
+  fi
+  install -d -m 0700 -o root -g root "$ETC"
+}
+
+ensure_node_user() {
+  begin "creating the unix user and group keel, whom the link to the panel runs as"
+  if ! getent group keel >/dev/null; then
+    groupadd --system keel
+  fi
+  if ! getent passwd keel >/dev/null; then
+    useradd --system --gid keel --home-dir /nonexistent --no-create-home --shell "$NOLOGIN" --comment "keel" keel
+  fi
+}
+
+render_node_policy() {
+  printf 'policy:\n  uid_range: { from: %s, to: %s }\n' "$uid_from" "$uid_to"
+}
+
+install_node_policy() {
+  if [ -e "$AGENT_POLICY" ]; then
+    say "$AGENT_POLICY is there from the attempt before; kept as it is"
+  else
+    allot_uid_range
+    begin "writing the host agent policy $AGENT_POLICY"
+    render_node_policy >"$tmp/agent.yaml"
+    install -m 0600 -o root -g root "$tmp/agent.yaml" "$AGENT_POLICY.new"
+    sync "$AGENT_POLICY.new"
+    mv -f "$AGENT_POLICY.new" "$AGENT_POLICY"
+    sed 's/^/  /' "$AGENT_POLICY"
+  fi
+  if ! grep -qE '^  products:' "$AGENT_POLICY"; then
+    begin "checking that keel $version reads its policy"
+    "$OPT/bin/current" agent check --stage start </dev/null || fail "keel $version does not start with what is on this server; the lines above say why"
+  fi
+}
+
+install_node_units() {
+  begin "installing the units ${NODE_UNITS[*]}"
+  local unit
+  for unit in "${NODE_UNITS[@]}"; do
+    if ! release_file "deploy/systemd/$unit" "$here/systemd/$unit"; then
+      fail "the release does not carry deploy/systemd/$unit, so keel $version cannot be a node"
+    fi
+    install -m 0644 -o root -g root "$OPT/versions/$version/deploy/systemd/$unit" "$UNIT_DIR/$unit"
+  done
+  printf '%s\n' "[Service]" "OOMScoreAdjust=-900" >"$tmp/keel-node.conf"
+  install -d -m 0755 -o root -g root "$NODE_DROP_IN_DIR"
+  install -m 0644 -o root -g root "$tmp/keel-node.conf" "$NODE_DROP_IN"
+  systemctl daemon-reload
+  systemctl enable "$NODE_AGENT_UNIT"
+  begin "starting $NODE_AGENT_UNIT"
+  systemctl start "$NODE_AGENT_UNIT"
+  wait_for_agent
+}
+
+agent_listens() {
+  systemctl is-active --quiet "$NODE_AGENT_UNIT" && [ -S "$RUN/agent.sock" ]
+}
+
+wait_for_agent() {
+  local waited=0
+  until agent_listens; do
+    if [ "$waited" -ge "$NODE_AGENT_TIMEOUT" ]; then
+      journalctl -u "$NODE_AGENT_UNIT" --no-pager -n 40 >&2 || true
+      fail "$NODE_AGENT_UNIT did not open $RUN/agent.sock within ${NODE_AGENT_TIMEOUT}s; see journalctl -u $NODE_AGENT_UNIT"
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
+prepare_node_products() {
+  [ -n "$products" ] || return 0
+  local id
+  for id in "${product_ids[@]}"; do
+    begin "preparing this server for $id"
+    products_prepared=1
+    case $id in
+      containers) "$OPT/bin/current" containers setup </dev/null || fail "keel containers setup stopped, and this server is not enrolled; the lines above say why" ;;
+      *) fail "there is no step that prepares a node for $id" ;;
+    esac
+    wait_for_agent
+  done
+}
+
+enroll_node() {
+  begin "enrolling this server at the panel $node_panel"
+  local -a args=(agent enroll "--panel=$node_panel" "--ca=$node_ca")
+  if [ -n "$node_key_file" ]; then
+    args+=("--key-file=$node_key_file")
+  fi
+  "$OPT/bin/current" "${args[@]}" </dev/null || fail "this server is not enrolled; the lines above say why"
+}
+
+report_node() {
+  say ""
+  say "keel $version is installed on $(hostname), a node of the panel $node_panel"
+  say ""
+  say "  products:     ${products:-none}"
+  say "  binary:       $OPT/versions/$version/keel"
+  say "  agent policy: $AGENT_POLICY"
+  say "  node:         $NODE_CONFIG, the key of the node under $NODE_STATE"
+  say "  units:        ${NODE_UNITS[*]} (enabled, running)"
+  say ""
+  say "Checks:"
+  say "  keel agent status"
+  say "  keel agent check --stage running"
+  say "  journalctl -u keel-link -f"
+}
+
+on_node_exit() {
+  local code=$1
+  if [ "$node_done" -eq 0 ]; then
+    [ "$code" -ne 0 ] || code=1
+    if [ "$node_kept" -eq 1 ]; then
+      tell_node_leftovers >&2
+    elif [ "$opt_installed" -eq 1 ]; then
+      rm -rf "$OPT"
+      say "install.sh: the installation did not complete; $OPT was removed and nothing of keel is left on the host. The packages named above, if any, stay installed" >&2
+    fi
+  fi
+  if [ -n "$tmp" ] && [ -d "$tmp" ]; then
+    rm -rf "$tmp"
+  fi
+  exit "$code"
+}
+
+tell_node_leftovers() {
+  local path kept=$OPT
+  for path in "$ETC" "$NODE_STATE" "${NODE_UNITS[@]/#/$UNIT_DIR/}" "$NODE_DROP_IN"; do
+    if [ -e "$path" ]; then
+      kept+=", $path"
+    fi
+  done
+  if getent passwd keel >/dev/null 2>&1; then
+    kept+=", the unix user keel"
+  fi
+  if [ "$products_prepared" -eq 1 ]; then
+    kept+=", the packages and the settings of the products $products"
+  fi
+  say "install.sh: the installation did not complete; left in place: $kept"
+  say "install.sh: run the same command again and it goes on from here."
+}
+
+install_node() {
+  check_node_host
+  confirm_node
+  get_node_release
+  check_node_bare
+  install_node_files
+  ensure_node_user
+  install_node_policy
+  install_node_units
+  prepare_node_products
+  enroll_node
+  node_done=1
+  report_node
+}
+
 main() {
   parse_args "$@"
   trap on_error ERR
   trap on_exit EXIT
+  if [ "$node" -eq 1 ]; then
+    install_node
+    return
+  fi
   check_host
   confirm
   check_panel_packages
