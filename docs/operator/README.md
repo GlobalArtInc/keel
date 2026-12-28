@@ -131,8 +131,31 @@ is separate and not installed until somebody asks for it: [below](#postgresql-fo
 
 On a host that already runs KeelDNS, enabling the product switches the modules on and restarts
 the service once, and one login then sees both products, but it installs none of the panel's
-daemons: install the packages and prepare the directories and configuration as "Running
-KeelPanel" describes first.
+daemons. Prepare the mail and the FTP server first, as root:
+
+```
+keel panel setup mail --check
+keel panel setup mail
+keel panel setup ftp --check
+keel panel setup ftp
+```
+
+With `--check` a command shows what would be changed and changes nothing. A mail or FTP server that was
+there and is stopped stays stopped; the same command with `--turn-on` enables and starts it.
+
+`keel panel setup mail` installs Postfix and Dovecot when they are missing and points them at the
+mailboxes of the panel. When another mail server is installed, or `/etc/postfix/main.cf` already serves
+virtual mailboxes of its own, the command refuses before anything changes and says what to do.
+
+`keel panel setup ftp` installs vsftpd when it is missing and points it at the FTP accounts of the
+panel; the `/etc/vsftpd.conf` of the package is kept as `/etc/vsftpd.conf.orig`. A running vsftpd with
+the file of the package switches to virtual accounts only: open sessions drop, logins of system users
+stop working, and it listens on IPv4 only. An `/etc/vsftpd.conf` somebody has changed is refused before
+anything changes, unless it is the one of keel with other keys added, such as a range of passive ports;
+that one stays as it is.
+
+The other packages, directories and configuration are prepared by hand as "Running KeelPanel"
+describes. Then enable the product:
 
 ```
 runuser -u keel -- keel product enable panel

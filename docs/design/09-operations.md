@@ -399,16 +399,17 @@ syntax of Debian 13, the PAM service `keel-panel-ftp` and a `vsftpd.conf` for gu
 previous one kept as `.orig`), checks each with the check the policy names, and enables and
 restarts `nginx`, `mariadb`, `postfix`, `dovecot`, `vsftpd` and every `php*-fpm` unit, stopping
 when one of them does not run. The preparation is idempotent and lives in the installer rather
-than in a hook of the release. For `dns` the same preparation is also the command `keel dns setup`
+than in a hook of the release. For `dns` the same preparation is also the command `keel dns setup`,
+and for the mail and the FTP part of `panel` it is `keel panel setup mail` and `keel panel setup ftp`
 ("Setups of products" below).
 
 Installing a second product later is `keel product enable <id>` followed by the restart it
 requests; the restart runs the same drain and pre-change logical dump as an update, and the new
 product's modules migrate before the port opens. Enabling `panel` this way prepares none of its
-daemons; the operator runs the installer's preparation or installs them by hand, the transfer
-root and the `ReadWritePaths` drop-in of the unit included, followed by a `daemon-reload` before
-the restart ([deploy/README.md](../../deploy/README.md)). `uninstall.sh` leaves the packages of a product
-and their configuration in place.
+daemons; the operator runs `keel panel setup mail` and `keel panel setup ftp` and installs the others
+by hand, the transfer root and the `ReadWritePaths` drop-in of the unit included, followed by a
+`daemon-reload` before the restart ([deploy/README.md](../../deploy/README.md)). `uninstall.sh`
+leaves the packages of a product and their configuration in place.
 
 `uninstall.sh --purge` removes the installation together with its data.
 
@@ -452,9 +453,10 @@ that sees both products ([../plan.md](../plan.md)).
 ### Setups of products
 
 The programs a product drives are prepared on the server by a command of the product that root runs:
-`keel dns setup`. `keel containers setup` ([15-containers.md](15-containers.md)) is older and has
-code of its own. What such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade
-that every product bundle depends on. A product gives it one function of steps; the module runs them.
+`keel dns setup`, and `keel panel setup <part>` with two parts so far, `mail` and `ftp`.
+`keel containers setup` ([15-containers.md](15-containers.md)) is older and has code of its own. What
+such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade that every product
+bundle depends on. A product gives it one function of steps; the module runs them.
 
 | Key | Meaning |
 |-----|---------|
@@ -475,13 +477,18 @@ the check itself broke, and 2 that the command line is not known.
   worker of the agent does, passes `--turn-on` when a person asked to turn the product on, to the
   check as well.
 - **A running service** is reloaded or restarted when a file of it was written, and only then.
-- **A run that was cut short is made good.** Before a file is replaced or a package installed, a
-  mark for the service is made in `/run/keel-setup`, and it is removed when the service has taken the
-  change or the file is put back; so a repeat reloads or starts what the earlier run did not get to.
-  A service that was disabled in between is not started.
+- **A start is looked at.** A service that was started or restarted and does not run half a second
+  later is an error, since systemd reports the start of a simple service before the program has read
+  its configuration or opened its port. A repeat starts a service that is `enabled` again.
+- **A run that was cut short is made good.** Before a file is replaced, a package installed or a
+  running service restarted, a mark for the service is made in `/run/keel-setup`, and it is removed when
+  the service has taken the change or the file is put back; so a repeat reloads or starts what the
+  earlier run did not get to, and starts what did not come back from the restart. A service that is not
+  enabled is not started then.
 - **Files of others.** A file is replaced by a rename, with its owner and mode kept, and only while it
   holds what the setup has read; a new one never takes the place of a file that appeared meanwhile.
-  A directory that is there is left as it is.
+  A directory that is there is left as it is; only the setup of the mail gives those that belong to
+  keel alone their owner and mode back.
 - Two setups never run at once: the second one ends with an error. Another program that is installing
   packages is waited for, up to five minutes.
 
@@ -500,6 +507,72 @@ reloads it.
 | `named_check` | `named-checkconf -z` refuses the configuration as it is |
 | `zones_refused` | it refuses the configuration with the index and one more zone behind it: a zone of the index is served already, or the configuration keeps its zones in views |
 | `masked` | `named.service` has to start and is masked |
+
+`keel panel setup mail` installs `postfix`, `dovecot-core`, `dovecot-imapd` and `dovecot-lmtpd`. After
+`apt-get update` and before the packages it looks once more at the version of dovecot on offer and
+answers the questions of postfix: `Internet Site` with the name of `/etc/mailname`, or else of the host;
+where a `main.cf` was left by a postfix that was removed, `No configuration`, which leaves that file
+as it is. Then it adds the system user `vmail`, makes `/etc/postfix/keel`, `/etc/dovecot/keel` and
+`/var/lib/keel-panel-mail`, the three empty maps with their `.db` files and the empty passwd-file, each
+only when it is missing, and writes two files. The three directories belong to keel, so one that is
+there with another owner or mode gets the right ones; what is in it is not touched. The files:
+
+- `/etc/dovecot/conf.d/90-keel-panel.conf`, which belongs to keel: other contents are replaced;
+- `/etc/postfix/main.cf`, where the settings `virtual_mailbox_domains`, `virtual_mailbox_maps`,
+  `virtual_alias_maps` and `virtual_transport` are added when they are not set, are empty or hold the
+  default of postfix. A value that names the map of keel, alone or among others, is left as it is.
+
+Then `doveconf -n` and `postfix check` have to pass and `postconf` has to show the four settings, else
+both files are put back as they were. A change of the first file restarts `dovecot.service`, one of the
+second reloads `postfix.service`. The check of the setup asks `postconf -n` instead of `postfix check`,
+since that one also writes to the spool of postfix.
+
+| Refusal | When |
+|---------|------|
+| `not_debian`, `not_a_folder`, `not_plain`, `masked` | as above |
+| `other_mail_server` | postfix is not installed and another package is the `mail-transport-agent` |
+| `old_dovecot` | dovecot, the installed one or the one on offer, is older than 2.4 |
+| `no_dovecot` | after the update of the package lists there is no `dovecot-core` in them; nothing is installed then. `--check` does not update the lists, so it passes when they do not name the package |
+| `no_main_cf` | postfix is installed and `/etc/postfix/main.cf` is missing |
+| `postfix_taken` | `main.cf` sets one of the four settings for somebody else's mailboxes, or `virtual_maps`, which the default of `virtual_alias_maps` reads; the refusal names them |
+| `own_dovecot_conf` | the configuration of dovecot is not the one of its packages, or `dovecot.conf` does not include `conf.d/*.conf` |
+| `system_mail` | dovecot was installed before keel and serves mail of the users of the server; the refusal names it |
+| `postfix_check`, `dovecot_check` | postfix or dovecot refuses its configuration |
+| `vmail_taken` | there is a user `vmail` with the number 0 or without a group of that name |
+
+The dovecot of Debian serves the mail of the users of the server out of the box, and
+`90-keel-panel.conf` moves every mailbox to `~/Maildir`. So while that file is not there, whatever it
+would hold, the setup looks whether dovecot has somebody to serve:
+
+- `dovecot.conf`, `local.conf`, `conf.d/*.conf` and `conf.d/*.conf.ext` have to be unchanged files of the
+  packages. `ucfq` tells, since ucf and not dpkg puts them there; a file it does not know counts as
+  changed. The files decide and not the state of the package, so a configuration left by a dovecot that
+  was removed counts as well.
+- When dovecot was there before keel, no user of `/etc/passwd` with a number from 1000 on, `nobody`
+  aside, may have mail in `/var/mail/<name>` or a directory `~/mail`. Before the setup installs a
+  dovecot that is absent it leaves the note `/var/lib/keel-setup/panel-dovecot`, which stays for good,
+  and with the note this look is skipped; so a repeat after a failed run is not refused.
+
+`keel panel setup ftp` installs `vsftpd` and `libpam-pwdfile` and makes `/etc/vsftpd`, in it `keel` and
+`keel-users` with mode `0700`, and an empty `keel/keel-panel-passwd` with mode `0600` when there is none.
+It writes the PAM service `/etc/pam.d/keel-panel-ftp` and a `/etc/vsftpd.conf` for virtual users; the file
+of the package is kept as `/etc/vsftpd.conf.orig` unless that name is taken. The texts are those of the
+installer, so a server the installer prepared has nothing to change. `vsftpd -v` parses the
+configuration from `/run` before the first file is written. The service is `vsftpd.service`; a change
+restarts it, which ends open FTP sessions.
+
+The file of the package is told by its digest among the `Conffiles` of `dpkg-query`. A file of keel to
+which root has added other keys, such as a range of passive ports, still counts as the one of keel and is
+not written: it is read as vsftpd reads it, every setting of keel has to be there, none of them may have
+another value anywhere in the file, and `chroot_list_enable` and `passwd_chroot_enable`, which turn the
+chroot around, have to be absent or `NO`. Any other content is refused.
+
+| Refusal | When |
+|---------|------|
+| `not_debian`, `not_a_folder`, `not_plain`, `masked` | as above, for `vsftpd.service` and the files of this setup |
+| `own_vsftpd_conf` | `/etc/vsftpd.conf` is neither the file of the package nor the one of keel, with or without added keys |
+| `own_pam_service` | `/etc/pam.d/keel-panel-ftp` is there with another content |
+| `vsftpd_check` | vsftpd refuses the file that is there or the one keel would write |
 
 ## TLS
 

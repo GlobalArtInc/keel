@@ -92,6 +92,7 @@ instant-acme = { version = "0.8", default-features = false, features = ["hyper-r
 ipnet = "2"
 jsonschema = { version = "0.56", default-features = false }
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+md-5 = "0.10"
 migrator = { package = "sqlmig", version = "0.2.1" }
 minijinja = { version = "2", features = ["custom_syntax"] }
 nix = { version = "0.29", features = ["fs", "net", "sched", "signal", "socket", "term", "uio", "user"] }

@@ -3001,6 +3001,7 @@ dependencies = [
 name = "keel-panel"
 version = "0.8.0-rc.61"
 dependencies = [
+ "clap",
  "keel",
  "keel-dbclient",
  "keel-dns",
@@ -3019,6 +3020,7 @@ dependencies = [
  "keel-kernel",
  "keel-system",
  "keel-testkit",
+ "md-5",
  "rcgen",
  "rustls",
  "tar",
