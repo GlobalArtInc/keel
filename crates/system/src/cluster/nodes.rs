@@ -268,6 +268,16 @@ pub async fn approve(
     Ok(issued)
 }
 
+pub(super) async fn is_spent(tx: &Db, id: &Id, fingerprint: &str) -> Result<bool> {
+    let known = certificate::Entity::find_by_id(fingerprint).one(tx).await?;
+    Ok(known.is_some_and(|known| {
+        known.node_id != id.to_string()
+            || known.used_at.is_some()
+            || known.ended_as.is_some()
+            || known.ended_at.is_some()
+    }))
+}
+
 pub async fn issue(
     tx: &Db,
     current: &Current,

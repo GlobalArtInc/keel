@@ -185,26 +185,30 @@ answer counts as one that holds.
 | 2. the key pair, into `/var/lib/keel-link/identity.pending.json` | every further attempt uses the same pair |
 | 3. the request, until the administrator decides | nothing new |
 | 4. the approval, checked, into the same file | from here on the command needs neither the key nor the panel |
-| 5. `identity.json`, then `node.yaml` with the numbers | the node knows itself |
-| 6. `keel-privileged.service` is started again, `keel-link.service` enabled and started again | the node calls the panel |
-| 7. `identity.pending.json` is removed | the enrolment is over |
+| 5. `identity.json` | the node knows itself |
+| 6. the pair and the approval leave that file, and `written` takes their place | from here on nothing touches `identity.json` |
+| 7. `node.yaml` with the numbers | the agent knows which node it is |
+| 8. `keel-privileged.service` is started again, `keel-link.service` enabled and started again | the node calls the panel |
+| 9. `identity.pending.json` is removed | the enrolment is over |
 
-Cut off at any point, the same command goes on from there. After step 4 it repeats steps 5 to 7, and an
-`identity.json` that has the approved key already is left alone, since the link may have counted sessions
-in it meanwhile. A break before the first `waiting` ends the command, because the address, the fingerprint
+Cut off at any point, the same command goes on from there. After step 6 it repeats
+steps 7 to 9 alone: the link may run already and have counted sessions or renewed its certificate, so
+`identity.json` stays as it is. The command says then that it used no key and did not ask the panel; to use
+the key of a new invitation, as after a revocation, it is run once more with `--keep`. A break before the first `waiting` ends the command, because the address, the fingerprint
 or the invitation is wrong; after it the command asks again every 5 seconds and gives up when the panel has
 not been heard for 5 minutes. `expired` and `rejected` remove the pair, and the next request is made with a
-new one; every other refusal keeps it. A pair made for another authority is not used.
+new one; the panel says `rejected` too to a pair whose certificate was used or has ended; every other refusal keeps it. A pair made for another authority is not used.
 
-`identity.pending.json` is `{ "version": 1, "ca", "key", "approved" }`, where `approved` is empty or what
-becomes `identity.json`. It has the mode and the owner of `identity.json` and is read under the same rules.
+`identity.pending.json` is `{ "version": 1, "ca", "written", "key", "approved" }`. `approved` is empty or
+what becomes `identity.json`; once `written` is `true`, `key` and `approved` are both empty. It has the mode and the owner of `identity.json` and is read under the same rules.
 
 **A server that comes back.** With `--keep` the request names the node and the installation of the present
 identity, and the panel has to have made the key for that node. The products are not asked, and what they
 keep stays. Nothing of the former node changes before the approval: step 1 is left out, so a node that still
 works goes on working, and one that is not approved is what it was. With `--keep --as-new` the request names
 nobody and the server becomes a new node: for a node that was removed from the panel, and for a server
-whose identity is lost. The new identity has the term 0, the session 0 and no proof, so it accepts any
+whose identity is lost. An `identity.json` that cannot be read is no lost one: the command refuses before it
+asks the panel and wants the file moved away. The new identity has the term 0, the session 0 and no proof, so it accepts any
 term, one below the former included.
 
 ## The session
@@ -1102,7 +1106,7 @@ that node leads nowhere; the name is free at once.
 Before that, every contribution `NodeHold` says what its product keeps on the node. One thing that `blocks`
 stops the removal with `cluster.node.error.held`, whose parameter `held` lists what blocks. The question is
 asked under the lock of the node, so work that has just been placed there is seen. A product that answers
-with an error counts as one that blocks, under the key `cluster.node.held.unknown` and without a count:
+with an error, or not within 3 seconds, counts as one that blocks, under the key `cluster.node.held.unknown` and without a count:
 nobody knows then that the node is empty. `cluster.node.get` answers the same list as `held`, the things that
 do not block included, so an administrator sees the warnings before typing the name. Revoking asks no
 product and is never refused for what a node holds: taking the access away must always work.

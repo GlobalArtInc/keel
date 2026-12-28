@@ -1,10 +1,15 @@
+use std::time::Duration;
+
 use keel_sdk::schemars::JsonSchema;
 use keel_sdk::serde::Serialize;
 use keel_sdk::serde_json;
 use keel_sdk::{Db, Id, KeelError, NodeHold, Result};
+use tokio::time::timeout;
 
 pub const ERROR_HELD: &str = "cluster.node.error.held";
 pub const HELD_UNKNOWN: &str = "cluster.node.held.unknown";
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde")]
@@ -19,7 +24,10 @@ pub(super) struct Held {
 pub(super) async fn asked(holds: &[NodeHold], db: &Db, node: &Id) -> Vec<Held> {
     let mut kept = Vec::new();
     for hold in holds {
-        match hold.held(db.clone(), *node).await {
+        let answer = timeout(ANSWERS_WITHIN, hold.held(db.clone(), *node))
+            .await
+            .unwrap_or_else(|_| Err(KeelError::unavailable(HELD_UNKNOWN)));
+        match answer {
             Ok(things) => kept.extend(things.into_iter().map(|thing| Held {
                 id: hold.id().to_owned(),
                 key: thing.key,
