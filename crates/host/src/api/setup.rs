@@ -2,8 +2,8 @@ use keel_sdk::prelude::*;
 use keel_sdk::{ProgramOffer, ProgramPresence, ProgramSetup, TaskHandle};
 
 use super::{
-    Host, HostExecutor, Origin, Software, SoftwareAction, SoftwarePhase, SoftwarePresence,
-    follow_software,
+    Host, HostExecutor, Origin, Patience, Software, SoftwareAction, SoftwarePhase,
+    SoftwarePresence, follow_software,
 };
 use crate::frame::{ERROR_BUSY, ERROR_NOT_FOUND, failure};
 
@@ -39,6 +39,20 @@ async fn installing(
     Ok(same.then_some(job))
 }
 
+async fn already_installing(software: &Software<'_>, program: &str) -> Result<Option<String>> {
+    let mut patience = Patience::default();
+    loop {
+        let found = match software.list().await {
+            Ok(list) => installing(software, list.job, program).await,
+            Err(error) => Err(error),
+        };
+        match found {
+            Err(error) if Patience::covers_a_read(&error) => patience.wait(error).await?,
+            found => return found,
+        }
+    }
+}
+
 #[async_trait]
 impl ProgramSetup for Setup {
     async fn preview(&self, call: &Call<()>, program: &str) -> Result<ProgramOffer> {
@@ -50,8 +64,7 @@ impl ProgramSetup for Setup {
         let software = host.software();
         match software.install(program, &[]).await {
             Err(busy) if busy.key() == ERROR_BUSY => {
-                let job = software.list().await?.job;
-                installing(&software, job, program).await?.ok_or(busy)
+                already_installing(&software, program).await?.ok_or(busy)
             }
             started => started,
         }
@@ -97,7 +110,7 @@ mod tests {
     use keel_sdk::types::{DownloadFile, ErrorCode, Scope, Via};
 
     use super::*;
-    use crate::frame::ERROR_UNREACHABLE;
+    use crate::frame::{ERROR_EXEC_FAILED, ERROR_UNREACHABLE};
 
     const JOB: &str = "00676c0f2a1b2c3d";
 
@@ -290,6 +303,38 @@ mod tests {
         assert_eq!(unknown.code(), ErrorCode::NotFound);
         let silent = setup.follow(&call, &task, JOB).await.unwrap_err();
         assert_eq!(silent.key(), ERROR_UNREACHABLE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_cut_off_by_a_restart_of_the_agent_is_repeated_and_a_failed_job_is_not() {
+        let mut failed = progress("containers", "failed").unwrap();
+        failed["error"] = json!({ "key": ERROR_EXEC_FAILED, "detail": "of the job" });
+        let mut answers = vec![
+            refused(ERROR_BUSY),
+            refused(ERROR_EXEC_FAILED),
+            listed(Some(JOB), "partial"),
+            refused(ERROR_EXEC_FAILED),
+            refused(ERROR_UNREACHABLE),
+            listed(Some(JOB), "partial"),
+            progress("containers", "running"),
+            refused(ERROR_EXEC_FAILED),
+            refused(ERROR_UNREACHABLE),
+            progress("containers", "done"),
+            Ok(failed),
+        ];
+        answers.extend((0..61).map(|_| refused(ERROR_EXEC_FAILED)));
+        let agent = Agent::answering(answers);
+        let setup = Setup::new(agent.clone());
+        let call = asking();
+        let task = TaskHandle::new(Arc::new(Sink::default()));
+        assert_eq!(setup.start(&call, "containers").await.unwrap(), JOB);
+        setup.follow(&call, &task, JOB).await.unwrap();
+        for detail in ["of the job", "words"] {
+            let error = setup.follow(&call, &task, JOB).await.unwrap_err();
+            assert_eq!(error.key(), ERROR_EXEC_FAILED);
+            assert_eq!(error.params()["detail"], detail);
+        }
+        assert!(agent.answers.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
