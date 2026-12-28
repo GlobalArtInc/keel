@@ -1245,6 +1245,65 @@ check "uninstall.sh --purge removes the key of a node" test ! -e "$node_dir/stat
 check "uninstall.sh names the paths install.sh --node makes" test "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/install.sh)" = "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/uninstall.sh)"
 rm -rf "$node_dir"
 
+run_uninstall() {
+  local dir=$1
+  shift
+  PATH=$dir/bin:$PATH bash -c '
+eval "$(sed "\$d" deploy/uninstall.sh)"
+set -Eeuo pipefail
+dir=$1
+shift
+OPT=$dir/opt ETC=$dir/etc LIB=$dir/lib SOFTWARE=$dir/software AGENT=$dir/agent RUN=$dir/run AGENT_RUN=$dir/agent-run
+NODE_CONFIG=$ETC/node.yaml
+NODE_STATE=$dir/state
+UNIT_DIR=$dir/units
+LINK=$dir/keel
+id() { echo 0; }
+has_containers_setup() { return 1; }
+for call in remove_service remove_container_units drop_database remove_user; do
+  eval "$call() { echo call $call; }"
+done
+main "$@"
+' bash "$dir" "$@" 2>&1 </dev/null
+}
+
+node_dir=$(mktemp -d)
+mkdir -p "$node_dir/etc" "$node_dir/state" "$node_dir/opt/bin" "$node_dir/bin"
+touch "$node_dir/etc/node.yaml" "$node_dir/state/identity.json"
+printf '%s\n' '#!/usr/bin/env bash' 'shift' 'exec "$@"' >"$node_dir/bin/timeout"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "asked $*"' "exit \$(cat '$node_dir/answer')" >"$node_dir/opt/bin/current"
+chmod 0755 "$node_dir/bin/timeout" "$node_dir/opt/bin/current"
+uninstall_refuses() {
+  local reason=$1 out
+  shift
+  if out=$(run_uninstall "$node_dir" --yes "$@"); then
+    return 1
+  fi
+  grep -qF -- "$reason" <<<"$out" && ! grep -q '^call' <<<"$out" && [ -x "$node_dir/opt/bin/current" ]
+}
+echo 1 >"$node_dir/answer"
+check "uninstall.sh stops on a node that is not empty" uninstall_refuses 'this node is not empty' --purge
+echo 124 >"$node_dir/answer"
+check "uninstall.sh stops when the check of a node does not answer" uninstall_refuses 'did not answer (exit 124)'
+mv "$node_dir/opt/bin/current" "$node_dir/moved"
+check "uninstall.sh stops when there is no binary to ask" grep -qF 'did not answer (exit 127)' <<<"$(run_uninstall "$node_dir" --yes)"
+mv "$node_dir/moved" "$node_dir/opt/bin/current"
+echo 0 >"$node_dir/answer"
+node_out=$(run_uninstall "$node_dir" --yes)
+check "uninstall.sh asks an empty node before it stops anything" test "$(grep -E '^(asked|call)' <<<"$node_out" | head -n 2 | tr '\n' ' ')" = "asked agent check --stage empty call remove_service "
+check "uninstall.sh tells to remove the node in the panel" grep -qF 'remove it there as well' <<<"$node_out"
+check "uninstall.sh keeps the key of the node" test -f "$node_dir/state/identity.json" -a ! -e "$node_dir/opt"
+node_out=$(run_uninstall "$node_dir" --yes --purge --with-machines)
+check "uninstall.sh --with-machines goes on without the check" test "$(grep -c '^asked' <<<"$node_out") $(grep -c '^call remove_service' <<<"$node_out")" = "0 1"
+check "uninstall.sh --purge says that a node comes back by a new invitation alone" grep -qF 'only by a new invitation' <<<"$node_out"
+check "uninstall.sh --purge removes the key of a node and drops no database there" test ! -e "$node_dir/state" -a "$(grep -c '^call drop_database' <<<"$node_out")" = "0"
+node_out=$(run_uninstall "$node_dir" --yes --purge)
+check "uninstall.sh asks a server that is no node nothing and drops its database" test "$(grep -cE '^asked|panel still lists' <<<"$node_out") $(grep -c '^call drop_database' <<<"$node_out")" = "0 1"
+rm -rf "$node_dir"
+for file in deploy/systemd/*; do
+  check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh
+done
+
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
 check "the installer of a node never names Postgres" test "$(grep -ciE 'postgres|psql|pg_|run_keel|keel-update|keel\.service' <<<"$node_part")" = "0"
 check "the installer of a node evaluates nothing it is given" test "$(grep -cE '\beval\b|bash -c|sh -c' <<<"$node_part")" = "0"

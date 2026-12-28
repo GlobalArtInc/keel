@@ -430,7 +430,9 @@ may write the transfer root only after one, and `mail` and `ftp`, or turns the c
 panel ([deploy/README.md](../../deploy/README.md)). `uninstall.sh`
 leaves the packages of a product and their configuration in place.
 
-`uninstall.sh --purge` removes the installation together with its data.
+`uninstall.sh --purge` removes the installation together with its data. On a node the script starts with
+`keel agent check --stage empty` and stops unless that says the node is empty; only `--with-machines` goes
+past it. It leaves the databases of a node alone and tells the operator to remove the node in the panel.
 
 The installer is `deploy/install.sh`, complete since M4, and `deploy/README.md` is its manual.
 It is a bash script: `hack/release.py` embeds the public release key into it and publishes it at

@@ -7,6 +7,8 @@ LIB=/var/lib/keel
 SOFTWARE=/var/lib/keel-software
 AGENT=/var/lib/keel-agent
 NODE_STATE=/var/lib/keel-link
+NODE_CONFIG=$ETC/node.yaml
+NODE_CHECK_LIMIT=60
 RUN=/run/keel
 UNIT_DIR=/etc/systemd/system
 UNITS=(keel.service keel-privileged.service keel-link.service keel-update.path keel-update.service)
@@ -29,13 +31,15 @@ PG_SOCKET_DIR=/run/postgresql
 
 purge=0
 keep_backups=0
+with_machines=0
+is_node=0
 yes=0
 step="parsing the arguments"
 container_leftovers=()
 
 usage() {
   cat <<EOF
-usage: uninstall.sh [--purge [--keep-backups]] [--yes]
+usage: uninstall.sh [--purge [--keep-backups]] [--with-machines] [--yes]
 
 Without --purge: stops and disables keel.service, keel-privileged.service,
 keel-link.service, keel-update.path and keel-update.service, ends the jobs of the host agent that
@@ -66,8 +70,16 @@ $LIB/backups go with $LIB; take one with "keel backup --with-secret-key"
 and copy it elsewhere first, or pass --keep-backups to leave $LIB/backups
 in place.
 
+On a node of a panel elsewhere, a server with $NODE_CONFIG, it asks
+keel agent check --stage empty first and stops when a product keeps something here
+or the check does not answer. --with-machines goes on without asking: what the
+products keep stays on the server and no panel manages it any more. --purge removes
+the key of the node, and the server comes back only by a new invitation. The node
+stays in the list of the panel until it is removed there. No database is dropped.
+
   --purge         remove the data as well
   --keep-backups  with --purge, keep $LIB/backups and remove the rest of $LIB
+  --with-machines on a node, go on although a product keeps something here
   --yes           do not ask for confirmation
   -h, --help      print this text
 
@@ -103,6 +115,7 @@ parse_args() {
     case $1 in
       --purge) purge=1; shift ;;
       --keep-backups) keep_backups=1; shift ;;
+      --with-machines) with_machines=1; shift ;;
       --yes|-y) yes=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; fail "unknown argument: $1" ;;
@@ -128,6 +141,30 @@ has_containers_setup() {
   [ -f "$UNIT_DIR/$CONTAINER_SLICE" ] || has_table
 }
 
+find_node() {
+  if [ -e "$NODE_CONFIG" ]; then
+    is_node=1
+  elif [ "$with_machines" -eq 1 ]; then
+    say "this server is not a node of a panel, so --with-machines changes nothing"
+  fi
+}
+
+check_node_empty() {
+  [ "$is_node" -eq 1 ] || return 0
+  if [ "$with_machines" -eq 1 ]; then
+    say "warning: what the products keep on this node is not looked at; it stays here and no panel manages it any more" >&2
+    return
+  fi
+  begin "checking that no product keeps anything on this node"
+  local code=0
+  timeout "$NODE_CHECK_LIMIT" "$OPT/bin/current" agent check --stage empty </dev/null || code=$?
+  case $code in
+    0) ;;
+    1) fail "this node is not empty, or a product cannot tell; the lines above say why. Move or remove what is there in the panel first, or pass --with-machines to leave it here without a panel. Nothing was changed" ;;
+    *) fail "keel agent check did not answer (exit $code), so it is not known whether this node is empty; pass --with-machines to go on all the same. Nothing was changed" ;;
+  esac
+}
+
 confirm() {
   say ""
   if [ "$purge" -eq 1 ]; then
@@ -146,6 +183,9 @@ confirm() {
   fi
   if has_containers_setup; then
     say "  The containers keel runs are stopped; they, their images and volumes stay."
+  fi
+  if [ "$is_node" -eq 1 ] && [ "$purge" -eq 1 ]; then
+    say "  This server is a node, and its key goes too: it comes back only by a new invitation of the panel. No database is dropped on a node."
   fi
   say "  The jobs of the host agent that run ($JOBS) end."
   say ""
@@ -446,6 +486,9 @@ report() {
     say "keel is removed from $(hostname). Kept: $ETC, $LIB, $SOFTWARE, $AGENT, the unix user keel and the database keel."
     say "Run uninstall.sh --purge to remove them as well."
   fi
+  if [ "$is_node" -eq 1 ]; then
+    say "The panel still lists this node: remove it there as well."
+  fi
 }
 
 main() {
@@ -457,6 +500,8 @@ main() {
   if [ "$(id -u)" -ne 0 ]; then
     fail "run as root"
   fi
+  find_node
+  check_node_empty
   confirm
   local had_containers=0
   if has_containers_setup; then
@@ -470,7 +515,9 @@ main() {
   fi
   remove_binary
   if [ "$purge" -eq 1 ]; then
-    drop_database
+    if [ "$is_node" -eq 0 ]; then
+      drop_database
+    fi
     remove_data
     remove_user
   fi
