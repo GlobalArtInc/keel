@@ -3,15 +3,17 @@ use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel::sdk::serde_json;
 use keel::sdk::system::SecretCipher;
-use keel::types::CallError;
+use keel::types::{CallError, Scope};
 use keel_containers_core::api::{Fault, Host, Login, Refused, RegistryProbe};
 use keel_system::audit::api::Flush;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, TestDatabase, Who, tokio};
 
 use crate::support::{
-    Agent, Answer, done, eventually, failed, hex, id_of, listing, own, polled, rows, running,
+    Agent, Answer, done, eventually, failed, hex, id_of, listing, own, polled, refused, rows,
+    running,
 };
+use crate::{REMOTE, run};
 
 pub(crate) const CREATE: &str = "containers.container.create";
 const PULL: &str = "containers.image.pull";
@@ -25,6 +27,9 @@ const STEPS: [&str; 4] = [PULL, VOLUME, NETWORK, MAKE];
 const PASSWORD: &str = "hunter2-of-the-registry";
 const OPEN_VALUE: &str = "https-of-the-magazine";
 const SECRET: &str = "correct-horse-battery";
+const FAR: &str = "zz-silent";
+const DEFAULTS: &str = "containers.server.defaults";
+const NO_ANSWER: &str = "containers.server.error.no_answer";
 const LOGIN_HOST: &str = "auth.example.net";
 pub(crate) const SEALED: &str = "SELECT coalesce(values_sealed, '-') FROM containers_operation";
 const LAST: &str =
@@ -776,6 +781,141 @@ async fn a_wrong_value_is_refused_on_its_field_before_anything_is_asked() {
                 .contains(SECRET)
         );
     }
+    assert!(rows(&harness, LAST).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn nothing_is_left_of_what_is_asked_of_a_server_that_is_unknown_or_does_not_answer() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    let here = rows(&harness, "SELECT id FROM containers_server").await;
+    for several in [false, true] {
+        if several {
+            run(harness.db(), REMOTE).await;
+        }
+        assert_eq!(
+            crate::data(&harness, DEFAULTS, json!({})).await,
+            json!({ "server": several.then_some(&here[0]), "severalServers": several })
+        );
+    }
+    for (function, mut params) in [
+        (PULL, json!({ "reference": "nginx" })),
+        (VOLUME, json!({ "name": "fresh" })),
+        (NETWORK, json!({ "name": "fresh" })),
+        (CREATE, json!({ "image": "nginx", "name": "fresh" })),
+    ] {
+        params["server"] = json!("nowhere");
+        let reply = harness.call(Who::Admin, function, params.clone()).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(
+            on_field(error, "server"),
+            "containers.container.error.server"
+        );
+        params["server"] = json!(FAR);
+        for _ in 0..2 {
+            let key = refused(&harness, function, params.clone()).await;
+            assert_eq!(key, NO_ANSWER, "{function}");
+        }
+    }
+    assert!(rows(&harness, LAST).await.is_empty());
+    assert!(rows(&harness, TASKS).await.is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn whoever_may_not_read_the_servers_is_told_of_none_and_pulls_to_that_of_the_panel() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    run(harness.db(), REMOTE).await;
+    ready(&agent);
+    let mut narrow = harness.principal(Who::Admin).clone();
+    narrow.scope = Scope::Functions(vec![PULL.to_owned(), DEFAULTS.to_owned()]);
+
+    let told = harness
+        .call_as_principal(&narrow, DEFAULTS, json!({}))
+        .await;
+    assert_eq!(
+        told.data(),
+        Some(&json!({ "server": null, "severalServers": false }))
+    );
+    let reference = json!({ "reference": "nginx" });
+    let pulled = harness.call_as_principal(&narrow, PULL, reference).await;
+    assert!(pulled.error().is_none(), "{:?}", pulled.error());
+    ended(&harness, PULL, "done").await;
+    assert_eq!(agent.asked(PULL).len(), 1);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_name_is_taken_only_on_the_server_that_has_it() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    run(harness.db(), REMOTE).await;
+    run(
+        harness.db(),
+        "INSERT INTO containers_container (id, server_id, name, image, kind, shared_ids, status, running, created_at, updated_at) VALUES ('far', 'zz-silent', 'next', 'nginx:1.29', 'own', false, 'running', true, now(), now())",
+    )
+    .await;
+    ready(&agent);
+    agent.answers(WAIT, running());
+    let here = |name: &str| json!({ "image": "nginx", "name": name });
+    let there = |name: &str| json!({ "image": "nginx", "name": name, "server": FAR });
+
+    crate::data(&harness, CREATE, here("shop")).await;
+    for name in ["shop", "web"] {
+        let key = refused(&harness, CREATE, there(name)).await;
+        assert_eq!(key, NO_ANSWER, "{name}");
+    }
+    let reply = harness.call(Who::Admin, CREATE, there("next")).await;
+    let error = reply.error().expect("a refusal");
+    assert_eq!(on_field(error, "name"), "containers.container.error.taken");
+    crate::data(&harness, CREATE, here("next")).await;
+
+    agent.answers(WAIT, done(json!({ "container": 4 })));
+    ended(&harness, CREATE, "done").await;
+    assert_eq!(agent.asked(MAKE).len(), 2);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_network_is_offered_and_joined_only_on_its_own_server() {
+    let agent = Agent::start();
+    let harness = booted(&agent).await;
+    run(harness.db(), REMOTE).await;
+    run(
+        harness.db(),
+        "INSERT INTO containers_network (id, server_id, engine_id, name, driver, own, seen_at) VALUES ('n1', 'zz-silent', 'abc', 'site', 'bridge', true, now())",
+    )
+    .await;
+    let here = rows(
+        &harness,
+        "SELECT id FROM containers_network WHERE server_id <> 'zz-silent'",
+    )
+    .await;
+    let here = here[0].as_str();
+    for (query, expected) in [
+        (json!({}), vec![here]),
+        (json!({ "scope": { "server": "" } }), vec![here]),
+        (json!({ "scope": { "server": FAR } }), vec!["n1"]),
+        (json!({ "scope": { "server": "nowhere" } }), vec![]),
+        (json!({ "values": ["n1"] }), vec![]),
+    ] {
+        let choices = crate::data(&harness, crate::NETWORK_OPTIONS, query.clone()).await;
+        let choices = choices["data"].as_array().expect("the choices").iter();
+        let choices: Vec<&Value> = choices.map(|one| &one["value"]).collect();
+        assert_eq!(choices, expected, "{query}");
+    }
+
+    let joining = |network: &str, server: &str| json!({ "image": "nginx", "name": "shop", "network": network, "server": server });
+    for foreign in [joining("n1", ""), joining(here, FAR)] {
+        assert_eq!(
+            refused_on_the_network(&harness, foreign).await,
+            "containers.network.error.id"
+        );
+    }
+    let key = refused(&harness, CREATE, joining("n1", FAR)).await;
+    assert_eq!(key, NO_ANSWER);
     assert!(rows(&harness, LAST).await.is_empty());
     harness.finish().await;
 }

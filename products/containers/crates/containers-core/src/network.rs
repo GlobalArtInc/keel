@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel_containers_servers::api::Servers;
 
-use crate::actions::{NETWORK_CREATE, NETWORK_REMOVE};
+use crate::actions::{FIELD_SERVER, NETWORK_CREATE, NETWORK_REMOVE, SERVERS};
 use crate::busy::{Busy, of_network};
 use crate::entity::network;
 use crate::offers;
@@ -14,7 +14,6 @@ use crate::text::{notes, on_row, removing, some_names};
 pub(crate) const OPTIONS: &str = "containers.network.options";
 const LIST: &str = "containers.network.list";
 const READ: &str = "containers.network.read";
-const SERVERS: &str = "containers.server.options";
 const MAX_OPTIONS: u32 = 100;
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -105,7 +104,15 @@ pub(crate) fn options() -> FunctionDef {
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
             let query = call.params();
-            let Some(server) = call.require::<dyn Servers>()?.local(call.db()).await? else {
+            let asked = query.scope.get(FIELD_SERVER).and_then(Value::as_str);
+            let server = match asked.filter(|id| !id.is_empty()) {
+                Some(id) => Some(id.to_owned()),
+                None => {
+                    let local = call.require::<dyn Servers>()?.local(call.db()).await?;
+                    local.map(|server| server.id)
+                }
+            };
+            let Some(server) = server else {
                 return Ok(Choices {
                     data: Vec::new(),
                     more: false,
@@ -113,7 +120,7 @@ pub(crate) fn options() -> FunctionDef {
                 });
             };
             let mut select = network::Entity::find()
-                .filter(network::Column::ServerId.eq(server.id))
+                .filter(network::Column::ServerId.eq(server))
                 .filter(network::Column::Own.eq(true));
             let limit = if query.values.is_empty() {
                 if !query.search.is_empty() {

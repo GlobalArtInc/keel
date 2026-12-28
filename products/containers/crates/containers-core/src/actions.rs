@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel::sdk::system::Texts;
+use keel::sdk::system::{PermissionCatalogue, Texts};
 use keel::types::ErrorCode;
 use keel_containers_rules::names::{ImageRef, Name};
 use keel_containers_servers::api::{Server, Servers};
@@ -31,6 +31,8 @@ pub(crate) const VOLUME_REMOVE: &str = "containers.volume.remove";
 pub(crate) const NETWORK_CREATE: &str = "containers.network.create";
 pub(crate) const NETWORK_REMOVE: &str = "containers.network.remove";
 pub(crate) const ENGINE_RESTART: &str = "containers.server.engine_restart";
+pub(crate) const SERVERS: &str = "containers.server.options";
+const SERVER_DEFAULTS: &str = "containers.server.defaults";
 
 const OPERATE: &str = "containers.container.operate";
 pub(crate) const MANAGE: &str = "containers.container.manage";
@@ -38,6 +40,7 @@ const IMAGE_MANAGE: &str = "containers.image.manage";
 const VOLUME_MANAGE: &str = "containers.volume.manage";
 const NETWORK_MANAGE: &str = "containers.network.manage";
 const SERVER_MANAGE: &str = "containers.server.manage";
+const SERVER_READ: &str = "containers.server.read";
 
 pub(crate) const ERROR_ID: &str = "containers.container.error.id";
 pub(crate) const ERROR_OFFER: &str = "containers.container.error.not_offered";
@@ -61,9 +64,12 @@ const REVERTING_OPENS: &str = "containers.container.confirm.revert_opens";
 const UNPUBLISH: &str = "unpublish";
 const OPEN: &str = "open";
 const FIELD_PORTS: &str = "ports";
+pub(crate) const FIELD_SERVER: &str = "server";
+const SEVERAL_SERVERS: &str = "severalServers";
 
 pub(crate) const NAME_MAX: usize = 63;
 pub(crate) const REFERENCE_MAX: usize = 255;
+pub(crate) const SERVER_MAX: usize = 64;
 const HUB: &str = "docker.io";
 const HUB_LIBRARY: &str = "docker.io/library";
 const LATEST: &str = "latest";
@@ -97,30 +103,74 @@ struct Reversion {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "ContainersImagePull")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersImagePull",
+    rename_all = "camelCase"
+)]
 struct Pull {
     #[schemars(length(min = 1, max = REFERENCE_MAX), extend("x-ui" = json!({ "help": "containers.image.hint.reference" })))]
     reference: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
+    server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    several_servers: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "ContainersVolumeCreate")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersVolumeCreate",
+    rename_all = "camelCase"
+)]
 struct NewVolume {
     #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "help": "containers.volume.hint.name" })))]
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
+    server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    several_servers: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "ContainersNetworkCreate")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersNetworkCreate",
+    rename_all = "camelCase"
+)]
 struct NewNetwork {
     #[schemars(length(min = 1, max = NAME_MAX), extend("x-ui" = json!({ "help": "containers.network.hint.name" })))]
     name: String,
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "help": "containers.network.hint.internal" })))]
     internal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(max = SERVER_MAX), extend("x-keel" = json!({ "options": SERVERS })))]
+    server: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    several_servers: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersServerNothing")]
+struct Nothing {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersServerDefaults",
+    rename_all = "camelCase"
+)]
+struct Defaults {
+    server: Option<String>,
+    several_servers: bool,
 }
 
 pub(crate) fn all() -> Vec<FunctionDef> {
@@ -140,6 +190,7 @@ pub(crate) fn all() -> Vec<FunctionDef> {
         network_create(),
         network_remove(),
         engine_restart(),
+        server_defaults(),
     ]
 }
 
@@ -381,14 +432,17 @@ fn image_pull() -> FunctionDef {
         .access(Level::Admin, IMAGE_MANAGE)
         .unowned()
         .ui(Form::new("containers.image.pull.title")
-            .page("main", ["reference"])
-            .submit("containers.image.pull.submit"))
+            .read(SERVER_DEFAULTS)
+            .submit("containers.image.pull.submit")
+            .page("main", ["reference", FIELD_SERVER])
+            .field(FIELD_SERVER)
+            .show_if(SEVERAL_SERVERS))
         .audit_result()
         .handler(|call: Call<Pull>| async move {
             let reference = whole(&call.params().reference);
             let reference = ImageRef::new(reference)
                 .map_err(|_| KeelError::validation(ERROR_REFERENCE).field("reference"))?;
-            let server = local(&call).await?;
+            let server = chosen(&call, call.params().server.as_deref()).await?;
             operation::start(
                 &call,
                 Order {
@@ -446,12 +500,16 @@ fn volume_create() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::Admin, VOLUME_MANAGE)
         .unowned()
-        .ui(Form::new("containers.volume.create.title").page("main", ["name"]))
+        .ui(Form::new("containers.volume.create.title")
+            .read(SERVER_DEFAULTS)
+            .page("main", ["name", FIELD_SERVER])
+            .field(FIELD_SERVER)
+            .show_if(SEVERAL_SERVERS))
         .audit_result()
         .handler(|call: Call<NewVolume>| async move {
             let name = Name::new(call.params().name.trim())
                 .map_err(|_| KeelError::validation(ERROR_VOLUME_NAME).field("name"))?;
-            let server = local(&call).await?;
+            let server = chosen(&call, call.params().server.as_deref()).await?;
             operation::start(
                 &call,
                 Order {
@@ -503,13 +561,17 @@ fn network_create() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::Admin, NETWORK_MANAGE)
         .unowned()
-        .ui(Form::new("containers.network.create.title").page("main", ["name", "internal"]))
+        .ui(Form::new("containers.network.create.title")
+            .read(SERVER_DEFAULTS)
+            .page("main", ["name", FIELD_SERVER, "internal"])
+            .field(FIELD_SERVER)
+            .show_if(SEVERAL_SERVERS))
         .audit_result()
         .handler(|call: Call<NewNetwork>| async move {
             let params = call.params();
             let name = Name::new(params.name.trim())
                 .map_err(|_| KeelError::validation(ERROR_NETWORK_NAME).field("name"))?;
-            let server = local(&call).await?;
+            let server = chosen(&call, call.params().server.as_deref()).await?;
             operation::start(
                 &call,
                 Order {
@@ -580,6 +642,31 @@ fn engine_restart() -> FunctionDef {
         })
 }
 
+fn server_defaults() -> FunctionDef {
+    function::<Nothing, Defaults>(SERVER_DEFAULTS)
+        .kind(Kind::Get)
+        .level(Level::Admin)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            let permissions = call.require::<dyn PermissionCatalogue>()?;
+            let servers = if may_choose(call.principal(), permissions.as_ref()) {
+                call.require::<dyn Servers>()?.list(call.db()).await?
+            } else {
+                Vec::new()
+            };
+            let several_servers = servers.len() > 1;
+            let local = servers.into_iter().find(|one| one.local);
+            Ok(Defaults {
+                server: local.filter(|_| several_servers).map(|one| one.id),
+                several_servers,
+            })
+        })
+}
+
+fn may_choose(principal: &Principal, permissions: &dyn PermissionCatalogue) -> bool {
+    principal.scope.admits(SERVERS) && permissions.holds(principal, SERVER_READ)
+}
+
 async fn container_of<P>(
     call: &Call<P>,
     id: &str,
@@ -613,7 +700,17 @@ async fn server_of<P>(call: &Call<P>, id: &str) -> Result<Server> {
         .ok_or_else(|| KeelError::not_found(ERROR_SERVER))
 }
 
-pub(crate) async fn local<P>(call: &Call<P>) -> Result<Server> {
+pub(crate) async fn chosen<P>(call: &Call<P>, asked: Option<&str>) -> Result<Server> {
+    let Some(id) = asked.filter(|id| !id.is_empty()) else {
+        return local(call).await;
+    };
+    call.require::<dyn Servers>()?
+        .get(call.tx()?, id)
+        .await?
+        .ok_or_else(|| KeelError::validation(ERROR_SERVER).field(FIELD_SERVER))
+}
+
+async fn local<P>(call: &Call<P>) -> Result<Server> {
     call.require::<dyn Servers>()?
         .local(call.tx()?)
         .await?

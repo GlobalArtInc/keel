@@ -426,10 +426,13 @@ The ports of a single container of Keel on the server of the panel are added, ch
 and removed in the panel (`containers.container.port.*`, section 19). The ports of a service of a stack
 are in the file of the stack, and those of a container somebody else made are not touched.
 
-- A new port is always TCP and stands on `127.0.0.1`. Opening it to the internet is a step of its own:
-  the port moves from `127.0.0.1` to one address out of those the agent tells of at that moment. The
-  panel refuses every other address, and `0.0.0.0`, `::`, a loopback and a multicast one even if the
-  agent named it. Closing brings the port back to `127.0.0.1`.
+- A new port is always TCP and stands on `127.0.0.1` of the server of the panel. For another server the
+  panel sends a port that is closed to the world, a new one or one just closed, without an address, and
+  the agent puts it on its `site_address`. Opening it to the internet is a step of its own: the port
+  moves from there to one address out of those the agent tells of at that moment. The panel refuses
+  every other address, and `0.0.0.0`, `::`, a loopback and a multicast one even if the agent named it.
+  Closing brings the port back to where a new one stands. A change of the numbers keeps the address, and
+  a port of another server that has none is sent without one again.
 - A port is open or closed by where it stands and not by a rule of nftables. The engine writes the
   address into the container, so it holds without Keel, after a restart of the server and with any
   firewall, and the list shows what the engine does. A port behind a rule would be open to everyone for
@@ -1516,6 +1519,19 @@ it is sent to the agent, after the same check as `containers.registry.check`. If
 reach the registry, the image is asked for without the login. The right
 `containers.container.manage` is enough for all of it, the kept login, the new volumes and the new
 network included.
+
+`containers.image.pull`, `containers.volume.create`, `containers.network.create` and
+`containers.container.create` take `server`, the number of a server. Without it, or with an empty one,
+it is the server of the panel; an unknown one is refused on `server`
+(`containers.container.error.server`). The lock, the names that are taken, the volumes, the network and
+the class of the task are those of the chosen server, and a network of another server is refused on
+`network`. While the server cannot be reached the answer is `containers.server.error.no_answer`, and
+neither an operation nor a task is made. `containers.network.options` takes the server in
+`scope.server` by the same rule and offers nothing for an unknown one. The forms of an image, a volume
+and a network are read with `containers.server.defaults`, which needs no permission beside the level, so
+it closes a form to nobody. It answers `severalServers`, whether there are several and the caller may
+read them, and then `server`, the one of the panel; the field is shown only then. The screen of a new
+container is a view of its own and does not show the field yet.
 
 `containers.container.remove` takes `unpublish`, which has to be `true` when the container is published
 (section 18). `containers.container.remove.preview` is what its confirmation is filled with: the usual
