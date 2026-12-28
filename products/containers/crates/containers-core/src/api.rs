@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel_containers_rules::names::{AdoptedName, ContainerId, ImageRef, Name, NetworkId};
 use keel_containers_rules::ports::{Port, Protocol};
 use keel_containers_rules::spec::{Spec, Variable};
-use keel_containers_servers::api::Server;
+use keel_containers_servers::api::{Server, Unfit};
 
 pub use keel_registry::{Fault, Host, Login, Refused};
 
@@ -85,20 +85,28 @@ pub struct HostPort {
 }
 
 impl HostPort {
-    pub fn is_for_websites(&self) -> bool {
-        let protocol = self.container_port.split_once('/').map(|(_, name)| name);
-        protocol == Some(Protocol::Tcp.as_str()) && self.address == Ipv4Addr::LOCALHOST.to_string()
-    }
-}
-
-impl From<&Port> for HostPort {
-    fn from(port: &Port) -> Self {
-        let address = port.address.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    pub fn at(site: IpAddr, port: &Port) -> Self {
+        let address = port.address.unwrap_or(site);
         Self {
             address: address.to_string(),
             server_port: port.server_port.get(),
             container_port: format!("{}/{}", port.container_port, port.protocol.as_str()),
         }
+    }
+
+    pub fn website_on(&self, server: &Server) -> Result<IpAddr, Unfit> {
+        server.website_at(self.tcp_address())
+    }
+
+    pub fn may_have_websites(&self, server: &Server) -> bool {
+        self.tcp_address()
+            .is_some_and(|address| server.may_have_websites_at(address))
+    }
+
+    pub fn tcp_address(&self) -> Option<IpAddr> {
+        let (_, protocol) = self.container_port.split_once('/')?;
+        let address = self.address.parse::<IpAddr>().ok()?;
+        (protocol == Protocol::Tcp.as_str()).then_some(address)
     }
 }
 

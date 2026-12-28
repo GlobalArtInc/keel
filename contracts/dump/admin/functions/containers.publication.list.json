@@ -98,6 +98,9 @@
               "null"
             ]
           },
+          "forWebsites": {
+            "type": "boolean"
+          },
           "publication": {
             "type": [
               "string",
@@ -160,6 +163,7 @@
           "container",
           "containerName",
           "port",
+          "forWebsites",
           "canPublish",
           "canEdit",
           "canUnpublish"

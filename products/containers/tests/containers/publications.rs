@@ -67,6 +67,10 @@ const NOT_OFFERED: &str = "containers.container.error.not_offered";
 const RECREATED: &str = "containers.container.error.recreated";
 pub(super) const PORTS_CHANGED: &str = "containers.container.error.ports_changed";
 pub(super) const CANCELLED: &str = "containers.container.error.cancelled";
+const UNCONFIRMED: &str = "containers.publication.error.address_unconfirmed";
+const ADDRESS_CHANGED: &str = "containers.publication.error.address_changed";
+const PANEL_UNKNOWN: &str = "containers.publication.error.panel_unknown";
+const PORT_ADDRESS: &str = "containers.publication.error.port_address";
 const LONGER_THAN_A_LOOK: Duration = Duration::from_millis(1500);
 
 pub(super) fn with_panel(transfer: &Path) -> Builder {
@@ -372,6 +376,32 @@ pub(super) async fn asked(
         "port": port,
         "user": user,
     })
+}
+
+async fn far_api(harness: &Harness) {
+    run(harness.db(), REMOTE).await;
+    run(
+        harness.db(),
+        "INSERT INTO containers_container (id, server_id, name, image, kind, shared_ids, status, running, ports, created_at, updated_at) SELECT 'far', 'zz-silent', name, image, kind, shared_ids, status, running, ports, now(), now() FROM containers_container WHERE name = 'api'",
+    )
+    .await;
+}
+
+async fn far_ports(harness: &Harness, address: &str, server_ports: [u16; 2]) {
+    let [first, second] = server_ports;
+    let ports = json!([
+        port(address, first, "80/tcp"),
+        port(address, second, "81/tcp")
+    ]);
+    let sql = format!("UPDATE containers_container SET ports = '{ports}' WHERE id = 'far'");
+    run(harness.db(), &sql).await;
+}
+
+async fn far_names(harness: &Harness, told: &str, confirmed: &str, panel_known: bool) {
+    let sql = format!(
+        "UPDATE containers_server SET state = 'connected', site_told = nullif('{told}', ''), site_address = nullif('{confirmed}', ''), panel_known = {panel_known} WHERE id = 'zz-silent'"
+    );
+    run(harness.db(), &sql).await;
 }
 
 pub(super) async fn error(harness: &Harness, func: &str, params: Value) -> CallError {
@@ -841,17 +871,25 @@ async fn a_container_of_another_server_is_not_published_and_not_taken_for_its_na
     let agent = docker();
     let harness = booted(&agent, with_panel(transfer.path())).await;
     let (_, mut wanted) = published(&harness).await;
-    run(harness.db(), REMOTE).await;
-    run(
-        harness.db(),
-        "INSERT INTO containers_container (id, server_id, name, image, kind, shared_ids, status, running, ports, created_at, updated_at) SELECT 'far', 'zz-silent', name, image, kind, shared_ids, status, running, ports, now(), now() FROM containers_container WHERE name = 'api'",
-    )
-    .await;
+    far_api(&harness).await;
     wanted["container"] = json!("far");
-    assert_eq!(
-        on_field(&harness, CREATE, wanted).await,
-        at("container", "containers.publication.error.remote")
-    );
+    wanted["domain"] = json!("far.example");
+    for (told, confirmed, panel_known, key) in [
+        ("", "", false, UNCONFIRMED),
+        ("10.20.0.5", "", true, UNCONFIRMED),
+        ("127.0.0.1", "127.0.0.1", true, UNCONFIRMED),
+        ("203.0.113.10", "203.0.113.10", true, UNCONFIRMED),
+        ("10.20.0.6", "10.20.0.5", true, ADDRESS_CHANGED),
+        ("10.20.0.5", "10.20.0.5", false, PANEL_UNKNOWN),
+    ] {
+        far_names(&harness, told, confirmed, panel_known).await;
+        assert_eq!(
+            on_field(&harness, CREATE, wanted.clone()).await,
+            at("container", key),
+            "{told} {confirmed}"
+        );
+    }
+    leads_to(&harness, 8081).await;
     let page = data(&harness, LIST, json!({ "scope": { "container": "far" } })).await;
     let shown = page["data"].as_array().expect("rows");
     assert_eq!(shown.len(), 4);
@@ -859,6 +897,161 @@ async fn a_container_of_another_server_is_not_published_and_not_taken_for_its_na
         assert_eq!(row["publication"], Value::Null, "{row}");
         assert_eq!(can(row), [false; 3], "{row}");
     }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_website_leads_to_the_confirmed_address_of_another_server_and_stays_when_it_changes() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    far_api(&harness).await;
+    far_names(&harness, "10.20.0.5", "10.20.0.5", true).await;
+    far_ports(&harness, "10.20.0.5", [8081, 8082]).await;
+    let mut wanted =
+        json!({ "container": "far", "domain": DOMAIN, "port": "80/tcp", "user": user });
+    let first = data(&harness, CREATE, wanted.clone()).await;
+    tried(&harness).await;
+    assert_eq!(
+        rows(&harness, SITES).await,
+        ["shop.example http://10.20.0.5:8081"]
+    );
+
+    far_ports(&harness, "10.20.0.5", [8090, 8082]).await;
+    assert_eq!(ran(&harness, CATCH_UP).await, Outcome::Ok);
+    let moved = ["shop.example http://10.20.0.5:8090"];
+    assert_eq!(rows(&harness, SITES).await, moved);
+    assert_eq!(rows(&harness, HELD).await, ["8081 api shop.example"]);
+
+    far_names(&harness, "10.20.0.6", "10.20.0.5", true).await;
+    far_ports(&harness, "10.20.0.6", [8090, 8082]).await;
+    assert_eq!(ran(&harness, CATCH_UP).await, Outcome::Ok);
+    assert_eq!(rows(&harness, SITES).await, moved);
+    assert_eq!(
+        rows(&harness, PUBLISHED).await,
+        ["shop.example 80 http://10.20.0.5:8090"]
+    );
+    wanted["port"] = json!("81/tcp");
+    wanted["domain"] = json!("next.example");
+    assert_eq!(
+        on_field(&harness, CREATE, wanted).await,
+        at("container", ADDRESS_CHANGED)
+    );
+    let other = json!({ "id": first["id"], "port": "81/tcp" });
+    assert_eq!(
+        on_field(&harness, EDIT, other).await,
+        at("port", ADDRESS_CHANGED)
+    );
+    let taken = json!({
+        "server": "zz-silent", "name": "next", "variables": [], "files": [],
+        "file": "services:\n  web:\n    image: nginx:1.29\n    ports: ['8090:80']\n",
+    });
+    let checked = data(&harness, "containers.stack.check", taken).await;
+    let blocked = checked["blocked"].as_array().expect("messages").iter();
+    let blocked: Vec<&Value> = blocked.map(|one| &one["key"]).collect();
+    assert!(blocked.contains(&&json!(SERVER_PORT_TAKEN)), "{checked}");
+    harness.finish().await;
+}
+
+fn site_told(agent: &Agent, panel_known: bool) {
+    let site = json!({ "addresses": [], "site": "10.20.0.5", "panel_known": panel_known });
+    agent.answers("containers.addresses", Answer::Gives(site));
+}
+
+#[tokio::test]
+async fn a_website_leads_to_the_server_of_the_panel_itself_and_to_the_address_it_tells() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let mut api = own("api", 'a', true, 1);
+    api["ports"] = json!([
+        port("10.20.0.5", 8081, "80/tcp"),
+        port("127.0.0.1", 8082, "81/tcp"),
+        port("10.20.0.5", 8083, "82/tcp"),
+        port("127.0.0.1", 8084, "82/tcp"),
+    ]);
+    let all = listing(vec![api], Vec::new());
+    agent.answers("containers.list", Answer::Gives(all));
+    site_told(&agent, false);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let user = hosted(&harness, "alice", 30001).await;
+    let wanted =
+        async |inside: &str, domain: &str| asked(&harness, "api", &user, inside, domain).await;
+    let fit = async || {
+        let shown = ports(&harness, "api").await;
+        let shown = shown.iter();
+        let shown = shown.map(|row| json!([row["address"], row["forWebsites"], row["canPublish"]]));
+        shown.collect::<Vec<Value>>()
+    };
+    let page = async || {
+        let page = picked(&harness, "api").await;
+        let page = data(&harness, "containers.container.get", page).await;
+        let ports = page["ports"].as_array().expect("the ports").iter();
+        ports
+            .map(|port| port["forWebsites"].as_bool().expect("a mark"))
+            .collect::<Vec<bool>>()
+    };
+    assert_eq!(
+        fit().await,
+        [
+            json!(["10.20.0.5:8081", false, false]),
+            json!(["127.0.0.1:8082", true, true]),
+            json!(["127.0.0.1:8084", true, true]),
+        ]
+    );
+    assert_eq!(page().await, [false, false, true, true]);
+    assert_eq!(
+        on_field(&harness, CREATE, wanted("80/tcp", DOMAIN).await).await,
+        at("container", PANEL_UNKNOWN)
+    );
+    data(&harness, CREATE, wanted("81/tcp", "one.example").await).await;
+    assert_eq!(
+        rows(&harness, SITES).await,
+        ["one.example http://127.0.0.1:8082"]
+    );
+
+    site_told(&agent, true);
+    polled(&harness).await;
+    assert_eq!(fit().await[0], json!(["10.20.0.5:8081", true, true]));
+    assert_eq!(page().await, [true; 4]);
+    data(&harness, CREATE, wanted("80/tcp", DOMAIN).await).await;
+    data(&harness, CREATE, wanted("82/tcp", "two.example").await).await;
+    assert_eq!(
+        rows(&harness, SITES).await,
+        [
+            "one.example http://127.0.0.1:8082",
+            "shop.example http://10.20.0.5:8081",
+            "two.example http://127.0.0.1:8084",
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_be_looked_at_does_not_keep_the_websites_of_another_back() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let (_, mut wanted) = published(&harness).await;
+    far_api(&harness).await;
+    far_names(&harness, "10.20.0.5", "10.20.0.5", true).await;
+    far_ports(&harness, "10.20.0.5", [8081, 8082]).await;
+    wanted["container"] = json!("far");
+    wanted["domain"] = json!("far.example");
+    data(&harness, CREATE, wanted).await;
+    tried(&harness).await;
+    let broken = "UPDATE containers_container SET reasons = '{}' WHERE id = 'far'";
+    run(harness.db(), broken).await;
+    api_on(&agent, 8090);
+    polled(&harness).await;
+    assert_eq!(ran(&harness, CATCH_UP).await, Outcome::Ok);
+    assert_eq!(
+        rows(&harness, PUBLISHED).await,
+        [
+            "far.example 80 http://10.20.0.5:8081",
+            "shop.example 80 http://127.0.0.1:8090",
+        ]
+    );
     harness.finish().await;
 }
 
@@ -905,12 +1098,7 @@ async fn what_a_website_cannot_lead_to_is_refused_on_its_field_and_leaves_nothin
             "containers.publication.error.port_tcp",
         ),
         ("api", "3306/tcp", "port", "hosting.site.error.target"),
-        (
-            "api",
-            "9000/tcp",
-            "port",
-            "containers.publication.error.port_address",
-        ),
+        ("api", "9000/tcp", "port", PORT_ADDRESS),
         (
             "api",
             "8080/tcp",
@@ -1225,6 +1413,23 @@ async fn a_former_port_is_held_until_the_website_works_on_the_new_one() {
     assert_eq!(refused_on(&harness, 8081).await, SERVER_PORT_RESTS);
     harness.clock().advance(TimeDelta::minutes(10));
     data(&harness, NEW, new_on("next", 8081)).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_former_port_is_held_while_the_website_leads_to_its_number_at_a_former_address() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    api_on(&agent, 8090);
+    polled(&harness).await;
+    leads_to(&harness, 8090).await;
+    works(&harness).await;
+    let back = "UPDATE hosting_site SET target = 'http://10.20.0.5:8081'";
+    run(harness.db(), back).await;
+    harness.clock().advance(TimeDelta::minutes(10));
+    assert_eq!(refused_on(&harness, 8081).await, SERVER_PORT_RESTS);
     harness.finish().await;
 }
 
@@ -1649,6 +1854,24 @@ async fn a_previous_version_without_the_published_port_does_not_return_whatever_
         assert_eq!(refused.code, ErrorCode::Conflict);
         assert_eq!(refused.params["domain"], json!(DOMAIN));
     }
+    leads_to(&harness, 8081).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_previous_version_on_an_address_a_website_may_not_lead_to_is_refused_for_the_address() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let mut before = opened(8090, 80);
+    before["address"] = json!("10.20.0.5");
+    let agent = updated(json!([before]));
+    site_told(&agent, false);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness).await;
+    let api = picked(&harness, "api").await;
+    let refused = not_returned(&harness, &agent, api).await;
+    assert_eq!(refused.key, PANEL_UNKNOWN);
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.params["domain"], json!(DOMAIN));
     leads_to(&harness, 8081).await;
     harness.finish().await;
 }

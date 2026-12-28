@@ -12,6 +12,7 @@ use crate::entity::{container, image, network, volume};
 use crate::offers;
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
+use crate::page;
 use crate::ports::{self, Recorded};
 use crate::text::say;
 
@@ -223,20 +224,23 @@ fn revert() -> FunctionDef {
             if row.engine_id.as_ref() != Some(&recorded.engine_id) {
                 return Err(ports::changed(&row));
             }
-            let opened = ports::opened_again(&recorded);
+            let server = server_of(&call, &row.server_id).await?;
+            let site = server.site();
+            let opened = ports::opened_again(&recorded, site);
             let previous = recorded.previous.ok_or_else(|| ports::changed(&row))?;
             if let Some(address) = opened.filter(|_| !open) {
                 return Err(KeelError::conflict(ERROR_REVERT_OPENS)
                     .param("name", row.name)
                     .param("address", address));
             }
-            let ports: Vec<HostPort> = previous.iter().map(HostPort::from).collect();
+            let ports = previous.iter().map(|port| HostPort::at(site, port));
+            let ports: Vec<HostPort> = ports.collect();
             let publications = call.require::<dyn Publications>()?;
             publications
                 .may_change(tx, &row.server_id, &row.name, &ports)
                 .await?;
             for port in &ports {
-                if port.is_for_websites() {
+                if port.may_have_websites(&server) {
                     let port = port.server_port;
                     publications
                         .may_take(tx, &row.server_id, &row.name, port, FIELD_PORTS)
@@ -244,7 +248,6 @@ fn revert() -> FunctionDef {
                         .map_err(without_field)?;
                 }
             }
-            let server = server_of(&call, &row.server_id).await?;
             operation::start(
                 &call,
                 Order {
@@ -280,7 +283,8 @@ fn revert_preview() -> FunctionDef {
                 text: Some(words(REVERTING, json!({}))),
                 ..ConfirmPreview::default()
             };
-            let Some(address) = ports::opened_again(&recorded) else {
+            let site = page::server_of(&call, &row).await?.site();
+            let Some(address) = ports::opened_again(&recorded, site) else {
                 return Ok(preview);
             };
             let told = words(REVERTING_OPENS, json!({ "address": address }));

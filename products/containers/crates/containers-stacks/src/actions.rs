@@ -152,7 +152,7 @@ pub(crate) fn apply() -> FunctionDef {
             let stored = Stored::load(call.tx()?, &row.id, Arc::clone(&cipher)).await?;
             let applied = stored.applied(&row)?;
             let looked = look(stored.text(&row)?, applied, row.expected, sight).await?;
-            let looked = websites::asked(&call, call.tx()?, &row.server_id, looked).await?;
+            let looked = websites::asked(&call, call.tx()?, &server, looked).await?;
             let plan = looked.plan(&row.id, row.revision)?;
             let (Some(plan), Some(ready)) = (plan, looked.ready) else {
                 return Err(KeelError::conflict(ERROR_NOT_APPLICABLE).param("name", row.name));

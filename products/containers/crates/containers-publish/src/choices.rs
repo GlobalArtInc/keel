@@ -7,7 +7,7 @@ use keel_containers_core::api::{Subject, subject, subject_named};
 
 use crate::api::{Asking, Websites};
 use crate::asker::Asker;
-use crate::change::{by_id, is_local};
+use crate::change::{by_id, server_of};
 use crate::entity::publication;
 use crate::keeper::confirmed_gone;
 use crate::{MANAGE, port};
@@ -44,10 +44,10 @@ pub(crate) fn ports() -> FunctionDef {
             };
             let websites = call.require::<dyn Websites>()?;
             let asker = Asker::of(&call)?;
-            let is_local = is_local(&call, &found).await?;
+            let server = server_of(&call, &found.server).await?;
             let caller = call.require::<dyn Caller>()?;
             let open =
-                port::open(websites.as_ref(), &asker, caller.as_ref(), is_local, &found).await?;
+                port::open(websites.as_ref(), &asker, caller.as_ref(), &server, &found).await?;
             let taken = taken(call.db(), websites.as_ref(), &asker, &found, own.as_deref()).await?;
             let search = call.params().search.trim();
             Ok(all(open

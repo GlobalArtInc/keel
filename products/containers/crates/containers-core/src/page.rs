@@ -10,6 +10,7 @@ use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::{RecordedSpec, Restart};
 use keel_containers_servers::api::{Fault, Server, Servers};
 
+use crate::api::HostPort;
 use crate::busy::Busy;
 use crate::clean;
 use crate::container::{self as listed, READ};
@@ -115,6 +116,7 @@ struct PortView {
     server_port: u16,
     container_port: String,
     reach: Option<&'static str>,
+    for_websites: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -209,7 +211,7 @@ pub(crate) fn get() -> FunctionDef {
                     if stays_down(&row, &detail) {
                         shown.noted(&say(texts.as_ref(), lang, STAYS_DOWN, json!({})));
                     }
-                    shown.told(&row, detail);
+                    shown.told(&row, detail, &server);
                     shown.sized(call.db(), &row.server_id).await?;
                 }
                 Err(error) => {
@@ -280,7 +282,7 @@ impl Shown {
                 .into_iter()
                 .map(|port| {
                     let reach = reach(&port, &Places::new());
-                    port_view(port, reach)
+                    port_view(port, reach, server)
                 })
                 .collect(),
             health: row.health.clone().map(|result| HealthView {
@@ -310,7 +312,7 @@ impl Shown {
         }
     }
 
-    fn told(&mut self, row: &container::Model, detail: ContainerDetail) {
+    fn told(&mut self, row: &container::Model, detail: ContainerDetail, server: &Server) {
         let is_own = row.kind == OWN && detail.view.kind == OWN;
         let spec = detail.spec.filter(|_| is_own);
         let previous = detail.previous.filter(|_| is_own);
@@ -326,7 +328,7 @@ impl Shown {
             .into_iter()
             .map(|port| {
                 let reach = reach(&port, &published);
-                port_view(port, reach)
+                port_view(port, reach, server)
             })
             .collect();
         self.health = health(detail.view.health, spec.as_ref());
@@ -458,8 +460,14 @@ fn reach(port: &Port, published: &Places) -> Option<&'static str> {
     }
 }
 
-fn port_view(port: Port, reach: Option<&'static str>) -> PortView {
+fn port_view(port: Port, reach: Option<&'static str>, server: &Server) -> PortView {
+    let port = HostPort {
+        address: port.address,
+        server_port: port.server_port,
+        container_port: port.container_port,
+    };
     PortView {
+        for_websites: port.website_on(server).is_ok(),
         address: port.address,
         server_port: port.server_port,
         container_port: port.container_port,

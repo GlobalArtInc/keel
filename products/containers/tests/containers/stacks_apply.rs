@@ -510,12 +510,15 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
             "target": target, "protocol": protocol,
         })
     };
+    let unread = Answer::Refuses("containers.failed.addresses", json!({}));
     let mut shop = Shop::saved(&web_at("'8080:80'")).await;
-    assert_eq!(shop.plan().await["checked"]["opens"], json!([]));
-    assert!(shop.agent.asked(OP_ADDRESSES).is_empty());
+    shop.agent.answers(OP_ADDRESSES, unread.clone());
+    let closed = shop.plan().await;
+    assert_eq!(closed["checked"]["opens"], json!([]));
+    assert_eq!(closed["checked"]["blocked"], json!([]));
 
-    let here = json!({ "addresses": ["203.0.113.10", "2001:db8::10"] });
-    shop.agent.answers(OP_ADDRESSES, Answer::Gives(here));
+    let here = Answer::Gives(json!({ "addresses": ["203.0.113.10", "2001:db8::10"] }));
+    shop.agent.answers(OP_ADDRESSES, here.clone());
     let open = web_at("'203.0.113.10:8080:80', '[2001:db8::10]:8081:80/udp'");
     shop.save(&open).await;
     let both = json!([
@@ -531,11 +534,11 @@ async fn a_port_is_opened_to_the_world_only_with_consent_to_the_plan_that_names_
     assert!(rows(&shop.harness, STATES).await.is_empty());
 
     asked["open"] = json!(true);
-    let looks = shop.agent.asked(OP_ADDRESSES).len();
+    shop.agent.answers(OP_ADDRESSES, unread);
     shop.agent.answers_next(OP_MAKE, made('1'));
     assert_eq!(data(&shop.harness, APPLY, asked).await["opens"], both);
     shop.ended(APPLY, "done").await;
-    assert_eq!(shop.agent.asked(OP_ADDRESSES).len(), looks);
+    shop.agent.answers(OP_ADDRESSES, here);
     nowhere(&shop.harness, &[PASSWORD, TOKEN]).await;
     let written = rows(&shop.harness, APPLIED).await;
     assert_eq!(written.len(), 1, "{written:?}");

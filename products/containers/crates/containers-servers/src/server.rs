@@ -1,9 +1,12 @@
+use std::net::IpAddr;
+
 use keel::prelude::*;
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
 use keel::sdk::sea_orm::sea_query::OnConflict;
 use keel::sdk::sea_orm::{FromJsonQueryResult, IntoActiveModel, QueryOrder, QuerySelect, Set};
 use keel::sdk::serde_json;
+use keel::types::ErrorCode;
 
 use crate::api::{Cause, Failed, Fault, Reader, STATE_CONNECTED, Seen, Server, Servers};
 use crate::words;
@@ -60,6 +63,9 @@ pub struct Model {
     pub updated_at: DateTimeUtc,
     #[sea_orm(column_type = "JsonBinary")]
     pub problems: Causes,
+    pub site_told: Option<String>,
+    pub site_address: Option<String>,
+    pub panel_known: Option<bool>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -90,25 +96,30 @@ pub(crate) struct Lookup;
 #[async_trait]
 impl Servers for Lookup {
     async fn get(&self, db: &Db, id: &str) -> Result<Option<Server>> {
-        Ok(Entity::find_by_id(id.to_owned()).one(db).await?.map(public))
+        Entity::find_by_id(id.to_owned())
+            .one(db)
+            .await?
+            .map(public)
+            .transpose()
     }
 
     async fn list(&self, db: &Db) -> Result<Vec<Server>> {
-        Ok(Entity::find()
+        Entity::find()
             .order_by_asc(Column::Id)
             .all(db)
             .await?
             .into_iter()
             .map(public)
-            .collect())
+            .collect()
     }
 
     async fn local(&self, db: &Db) -> Result<Option<Server>> {
-        Ok(Entity::find()
+        Entity::find()
             .filter(Column::Node.is_null())
             .one(db)
             .await?
-            .map(public))
+            .map(public)
+            .transpose()
     }
 
     async fn lock(&self, tx: &Db, id: &str) -> Result<bool> {
@@ -142,6 +153,14 @@ impl Servers for Lookup {
             problems: seen
                 .problems
                 .map_or_else(|| before.problems.clone(), Causes),
+            site_told: match seen.site {
+                Some(site) => site.address.map(|address| address.to_string()),
+                None => before.site_told.clone(),
+            },
+            panel_known: match seen.site {
+                Some(site) => Some(site.panel_known),
+                None => before.panel_known,
+            },
             ..before.clone()
         };
         store(tx, before, after, now).await
@@ -212,13 +231,22 @@ fn shown(row: &Model) -> Model {
     }
 }
 
-fn public(row: Model) -> Server {
-    Server {
+fn public(row: Model) -> Result<Server> {
+    Ok(Server {
+        site_told: address_in(row.site_told.as_deref())?,
+        site_address: address_in(row.site_address.as_deref())?,
+        panel_known: row.panel_known == Some(true),
         id: row.id,
         local: row.node.is_none(),
         node: row.node,
         name: row.name,
         engine: row.engine,
         state: row.state,
-    }
+    })
+}
+
+fn address_in(kept: Option<&str>) -> Result<Option<IpAddr>> {
+    kept.map(str::parse::<IpAddr>)
+        .transpose()
+        .map_err(|error| KeelError::new(ErrorCode::Internal).source(error))
 }

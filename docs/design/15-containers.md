@@ -1000,7 +1000,10 @@ compares it with the one on the screen before confirming the server.
   into a server it is revoked and the passwords that were sent to it are changed.
 - **The poll.** The job `containers.container.poll` reads a server every minute, and once right after
   the panel has started. The start does not wait for it, and two runs never overlap. The load of a
-  processor needs two readings: until the second one a running container shows `…`.
+  processor needs two readings: until the second one a running container shows `…`. The last thing it
+  asks is `containers.addresses`, for `site` and `panel_known` (section 18). When a server refuses it,
+  the rest of the reading is taken all the same and the former two stay; an agent too old to tell them
+  counts as one that has not told.
 - **What an engine tells of itself** (kind, version, API, storage, separation of user numbers) is read
   once while its process lives. Podman looks for the packages of its programs with `dpkg-query` on
   every `/version`, `/info` and `/libpod/info`, and a poll that asked each time took a tenth of a
@@ -1232,6 +1235,52 @@ network, port of the container. The port is closed to everyone but the panel ser
 is written on that server and not in an operation. This leg is not encrypted, so only a private
 network or WireGuard is used; a public address is refused.
 
+### The address of a server
+
+The website of a container leads to a port at an address of the server the container runs on. The
+server names its address for websites itself, and a server that was broken into can name any, the panel
+server or a neighbour of it, so the panel keeps two apart in `containers_server`: `site_told`, what the
+server said at the last reading, and `site_address`, what a person confirmed. One question,
+`Server::website_at`, answers for the address of a port whether a website may lead there, and `target`
+is built from the address of that port.
+
+- On the server of the panel a port at `127.0.0.1` always fits, whatever address the agent tells: nginx
+  is on the same machine, and the form of a container and Close put a port there. A port at `site_told`
+  fits too, once `panel_addresses` of the policy names the panel. The agent there is as trusted as the
+  panel, so nobody confirms the address.
+- On another server only a port at `site_address` fits, only while `site_told` is the same and
+  `panel_addresses` of its policy names the panel, and only when the address is private (`10/8`,
+  `172.16/12`, `192.168/16`, `100.64/10`, `fc00::/7`). A loopback address of another server never fits:
+  on the panel server it is the panel server itself.
+
+If a container opens one port inside at both addresses of the panel server, a website is led to the one
+at `127.0.0.1`. An ordinary installation tells no other address, so there nothing else ever fits.
+
+A port that does not fit is refused with the reason. For another server these come first, whatever the
+port: nobody confirmed the address (`address_unconfirmed`, a loopback and a public one included), the
+server names another one now (`address_changed`), or its policy does not name the panel
+(`panel_unknown`), so its ports are closed to it. On the server of the panel only `panel_unknown` is
+met, and only for a port at `site_told`. A port at any other address is `port_address`.
+
+What happens when the address changes depends on the server.
+
+- Another server names another address or none: what is published stays as it is, `target` does not
+  change and the website goes on leading where it led. A new publication, a move to another port and a
+  change that would put the published port elsewhere are refused with `address_changed`, and nothing
+  follows until the address is confirmed again. Confirming it is a deed of its own and is not in the
+  panel yet.
+- The server of the panel names another address: a website stays while its container still has the port
+  it leads to, and follows the container by itself once that one is made again at the new address.
+  `address_changed` is never answered there.
+
+On either server the port stays taken while a website leads to it, at a former address too: the question
+who holds a port asks for the server and the number and not for the address.
+
+A port described without an address stands on `site_told`, or on `127.0.0.1` while nothing is told,
+because the agent puts it there, and the panel compares, shows and names it at that address. Such a port
+is not open to the world. A public address told by another server is not believed, since an agent allows
+none in its policy, and a port there counts as open to the world.
+
 ### Publications
 
 A publication ties one TCP port inside a container to one website. It is a row of
@@ -1241,9 +1290,10 @@ are written in one transaction, and an error of KeelPanel undoes both. A website
 without its row or the other way round, so an error of a nested call is always passed on, at most
 with its field renamed to the one of the form (`target` is `port`).
 
-- Only a container Keel made itself, in a stack or not, on the server of the panel is published,
-  and only a port with the address `127.0.0.1`. Ports the server needs itself are refused by
-  KeelPanel, which `hosting.site.admitted` answers beforehand.
+- Only a container Keel made itself is published, in a stack or not, and only a port at an address
+  a website may lead to (above). A port elsewhere is refused with the address it should be at
+  (`port_address`), `127.0.0.1` on the server of the panel. Ports the server needs itself are refused
+  by KeelPanel, which `hosting.site.admitted` answers beforehand.
 - While an operation on the container is under way, one on its stack included, `create` and `edit` are
   refused with `containers.failed.in_progress`: an apply has already checked its ports, and a new
   publication would pass that check by. An operation of either kind that did not succeed
@@ -1259,7 +1309,7 @@ with its field renamed to the one of the form (`target` is `port`).
   the port in the last reading of the server with `target` and calls `Websites::retarget` only when
   they differ, so a repeat does nothing and of two checks at once one moves the website. The row and the
   website change in one transaction. It moves only to what may be published anew: a running, unchanged
-  container of Keel, a port at `127.0.0.1` which `hosting.site.admitted` allows. A
+  container of Keel, a port at an address a website may lead to, which `hosting.site.admitted` allows. A
   stopped container does not hold its port, so another may listen there. While an operation on the
   container is under way, or one that failed is newer than the last reading, nothing moves. While
   `target` is still one of the addresses of the port inside, nothing moves either. The new port must be
@@ -1272,27 +1322,33 @@ with its field renamed to the one of the form (`target` is `port`).
   every 5 minutes as the job `containers.publication.catch_up` for whatever was missed. It first asks
   `containers.publication.behind`, which writes at most a missing `gone_at`, what is to move, and calls
   `.follow` for these only, each in a transaction of its own: one that fails is told in the log and does
-  not hinder the others. While KeelPanel or the component Web server is off the answer is empty, and the job catches up
-  once they are on. If KeelPanel has no such website any more, the publication becomes `leaving` with
-  `gone_at`, as after Unpublish.
+  not hinder the others. The check goes through every server, that of the panel first, and on one whose
+  address may not be led to nothing moves. A server that cannot be looked at is told in the log by its
+  name and does not keep the next one back. While KeelPanel or the component Web server is off the
+  answer is empty, and the job catches up once they are on. If KeelPanel has no such website any more,
+  the publication becomes `leaving` with `gone_at`, as after Unpublish.
 - The former port of the server is held in `containers_publication_port`, since nginx finishes requests
   with the former settings: after following, after `containers.publication.edit`, when a live publication
   is published again after its container got another port, and when a `leaving` one that has not rested
   yet is published anew on another port. It is held for 10 minutes, and no less than about 5 after the
   website works on the new address: every run of the job gives another 10 minutes while the website is
-  not `active` or still has the former address, and while KeelPanel is off. If the website is gone, the
-  time runs as usual. The job deletes what expired.
+  not `active` or still leads to that port of the server, at whatever address, and while KeelPanel is
+  off. If the website is gone, the time runs as usual. The job deletes what expired.
 - The creation of a container locks the server first and asks the trait `Publications` about the port.
   It is refused on `serverPort`, with the domain, while a live publication of another container leads to
   that port, a `leaving` one has not rested its 60 seconds, or the port is held for another container.
   With KeelPanel off a website that is not known to be gone keeps the port, and the answer says to turn
   KeelPanel on. The container itself gets its own port back at once. A stack asks the same for every TCP
-  port at `127.0.0.1` of every service it is to make, under the same lock.
+  port of every service it is to make that stands where a website may lead, under the same lock. That is
+  `127.0.0.1`, `site_told` and `site_address`: while the last two differ, websites still lead to the
+  former one.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
-  stack. A port without an address is one at `127.0.0.1`.
+  stack. A port without an address is one at the address the server tells.
   The answer is a refusal or the list of the websites that will follow. A live publication refuses when
-  its port inside is gone or has no address at `127.0.0.1` (`port_published`), when the number on the
+  its port inside is gone or stands where no website may lead (`port_published`), when the port moves and
+  the address of the server may not be led to (`address_unconfirmed`, `address_changed`,
+  `panel_unknown`), when the number on the
   server changes while KeelPanel or its component Web server is off (`follow_off`), and when a website may
   not lead to the new number (`follow_closed`). A `leaving` one refuses until it has rested, unless the
   container keeps the port of the server the website leads to (`port_leaving`, or `still_leaving_off`
@@ -1303,16 +1359,17 @@ with its field renamed to the one of the form (`target` is `port`).
   lock.
 - `containers.container.revert` brings the previous version back with the ports it had, so once the
   ports it opens are confirmed (section 9) it asks the same as an apply: `may_change` with all those
-  ports, then `may_take` for every TCP port at `127.0.0.1`, under the lock of the server. The ports come
-  from the agent (`containers.get`), which is asked before the transaction; what a caller sends in their
-  place is overwritten. When the agent does not answer, its refusal is passed on and no operation is
+  ports, then `may_take` for every TCP port where a website may lead, under the lock of the server. The
+  ports come from the agent (`containers.get`), which is asked before the transaction; what a caller
+  sends in their place is overwritten. When the agent does not answer, its refusal is passed on and no operation is
   put. When it knows no previous version, or the container is not the one it told of, the answer is
   `containers.container.error.ports_changed`; the operation compares the container once more before the
   server is told to change it. The containers are read before the operation is closed and again after
   it: between its end and the reading nobody can publish a port that is gone.
 - The functions `containers.container.port.*` ask the same way: `may_change` with the whole new list and
-  `may_take` for a port that is new at `127.0.0.1`. A published port is therefore neither removed, nor
-  opened to the internet, nor given another port inside (`port_published`); unpublish it first. It may
+  `may_take` for a port that is new where a website may lead. A published port is therefore neither
+  removed, nor opened to the internet, nor given another port inside (`port_published`); unpublish it
+  first. It may
   get another port of the server, and the website follows it after the operation. When the new container
   does not come up, the website stays where it was.
 - The functions `containers.container.file.*` ask nothing: the ports stay as they are, and the website
@@ -1567,7 +1624,8 @@ publications whose port is gone:
 | Member | Meaning |
 |--------|---------|
 | `id`, `container`, `port` | `<container>:<port>`, the container, the port inside such as `8080/tcp` |
-| `address` | where the port comes out on the server, such as `127.0.0.1:8080` or `[::1]:8080`: the one at `127.0.0.1` if there are several, null when the port is gone |
+| `address` | where the port comes out on the server, such as `127.0.0.1:8080` or `[::1]:8080`: the one a website may lead to if there are several, at `127.0.0.1` before the others, null when the port is gone |
+| `forWebsites` | that a website may lead to this `address`: the port is not open to the world, and on another server the address is a confirmed one. Every port of `containers.container.get` has the same member |
 | `publication`, `domain`, `url` | null while the port is not published; `url` is null too when the website cannot be opened |
 | `state` | `active`, `waiting` or `error` |
 | `note` | why it waits or does not work, or why there is no certificate, in the language of the caller |
@@ -1579,7 +1637,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 
 | Table | Columns that matter |
 |-------|---------------------|
-| `containers_server` | unique `name`, unique `node` (null for the panel server, whose `name` is `local` and whose label comes from the dictionary), `address`, `engine`, `engine_version`, `shared_ids`, `state` (`new`, `connected`, `silent`, `no_engine`, `error`), load, disk and container counts, `seen_at` |
+| `containers_server` | unique `name`, unique `node` (null for the panel server, whose `name` is `local` and whose label comes from the dictionary), `address`, `engine`, `engine_version`, `shared_ids`, `state` (`new`, `connected`, `silent`, `no_engine`, `error`), load, disk and container counts, `seen_at`, `site_told` and `panel_known` (what the server said of its address for websites), `site_address` (what a person confirmed; section 18) |
 | `containers_container` | `server_id`, `engine_id`, `name` (unique per server), `project`, `service`, `image`, `digest`, `kind` (`own`, `foreign`, `violator`), `shared_ids`, `reasons`, `status` (`created`, `running`, `restarting`, `paused`, `stopped`, `failed`, `violates`, `unknown`), `health`, `exit_code`, `want`, `spec`, usage, `ports`, `address`, `update_tag` |
 | `containers_image` | `server_id`, `engine_id`, `repository`, `tag`, `digest`, `size`, `state` (`used`, `unused`, `ready`, `kept`), `used_by`, `update_tag` |
 | `containers_volume` | `server_id`, `name` (unique per server), `driver`, `size`, `own`, `used_by` |
