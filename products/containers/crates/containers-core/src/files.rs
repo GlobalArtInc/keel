@@ -21,7 +21,7 @@ use crate::ops;
 use crate::page::server_of;
 use crate::ports::{
     ID_MAX, SCOPE_CONTAINER, alone, asked_container, changeable, changed, changed_meanwhile,
-    detail, heard, is_changeable, locked, one_page, scoped, told,
+    detail, heard, is_changeable, locked, may_wake, one_page, scoped, told,
 };
 use crate::text::{on_row, removing, say};
 use crate::wire::{ContainerDetail, FileContent};
@@ -355,6 +355,7 @@ async fn altered<P>(
     given: Option<(FileName, Vec<u8>)>,
 ) -> Result<Accepted> {
     let Held { row, server, .. } = held;
+    may_wake(call, &server, &row).await?;
     let files = files.into_iter().map(|file| {
         json!({
             "name": file.name,

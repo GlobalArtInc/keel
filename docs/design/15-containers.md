@@ -1191,7 +1191,8 @@ found it. So another image does not ask again about a port that is open, while a
 does. The container is looked at and not the applied text, because after an apply that failed half way
 the text still names a port the container no longer opens, and going back to that text would open it
 without a question. A stopped container opens nothing, so its ports are asked about again when it is
-made again. Starting it as it is asks nothing: its ports were agreed to when it was made.
+made again. Starting it as it is needs no new consent: its ports were agreed to when it was made. Whether a
+website of another container leads to one of them is asked all the same (section 18).
 
 Applying with a list that is not empty needs `open: true`; without it the apply is refused with
 `containers.stack.error.opens`, which names the addresses, and nothing begins. The list is part of the
@@ -1403,6 +1404,14 @@ with its field renamed to the one of the form (`target` is `port`).
   KeelPanel on. The container itself gets its own port back at once. A stack asks the same for every TCP
   port of every service it is to make, under the same lock, and at an address where no website may lead only a
   website that leads to that very address counts (above).
+- A container that does not run holds no port, so whatever starts it asks `may_take` for every TCP port it
+  is to have, under the lock of the server: `containers.container.start`, `.update`,
+  `containers.container.port.*`, `containers.container.file.*`, `containers.stack.start`, and an apply for a
+  service it starts as it is. The refusal names the domain and the port. A container that runs, by the last
+  reading of the server, has its ports already and is not asked about: `containers.container.restart` and
+  `containers.stack.restart` begin only for one that runs. Nobody is asked when a container comes up without
+  the panel: the agent starts a fallen one again and those with `want: running` after a boot or a restart of
+  the engine, and a person may start one past Keel. That is a known limit.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
   stack. A port without an address is one at the address the server tells.
@@ -1428,13 +1437,13 @@ with its field renamed to the one of the form (`target` is `port`).
   server is told to change it. The containers are read before the operation is closed and again after
   it: between its end and the reading nobody can publish a port that is gone.
 - The functions `containers.container.port.*` ask the same way: `may_change` with the whole new list and
-  `may_take` for a TCP port that is new. A published port is therefore neither
-  removed, nor opened to the internet, nor given another port inside (`port_published`); unpublish it
-  first. It may
+  `may_take` for a TCP port that is new, or for every one when the container does not run. A published
+  port is therefore neither removed, nor opened to the internet, nor given another port inside
+  (`port_published`); unpublish it first. It may
   get another port of the server, and the website follows it after the operation. When the new container
   does not come up, the website stays where it was.
-- The functions `containers.container.file.*` ask nothing: the ports stay as they are, and the website
-  is not moved. It does not answer while the container is made again.
+- The functions `containers.container.file.*` ask nothing of a container that runs: the ports stay as they
+  are, and the website is not moved. It does not answer while the container is made again.
 - A repeat with the same container, port, domain and user answers the publication there is. Another
   domain on the same port is refused on `port`.
 - Deleting a container, whoever made or changed it, while its name on that server is published is

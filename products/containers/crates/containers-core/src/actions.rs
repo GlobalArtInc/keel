@@ -63,7 +63,6 @@ const REVERTING: &str = "containers.container.confirm.revert";
 const REVERTING_OPENS: &str = "containers.container.confirm.revert_opens";
 const UNPUBLISH: &str = "unpublish";
 const OPEN: &str = "open";
-const FIELD_PORTS: &str = "ports";
 pub(crate) const FIELD_SERVER: &str = "server";
 const SERVER_OFFERED: &str = "!empty(server)";
 
@@ -189,8 +188,8 @@ fn on_container(
         .unowned()
         .audit_result()
         .handler(move |call: Call<One>| async move {
-            let row = container_of(&call, &call.params().id, is_offered).await?;
-            let server = server_of(&call, &row.server_id).await?;
+            let (row, server) = locked(&call, &call.params().id, is_offered).await?;
+            ports::may_wake(&call, &server, &row).await?;
             operation::start(
                 &call,
                 Order {
@@ -214,10 +213,10 @@ fn update() -> FunctionDef {
         .unowned()
         .audit_result()
         .handler(|call: Call<One>| async move {
-            let row = container_of(&call, &call.params().id, |may| may.update).await?;
+            let (row, server) = locked(&call, &call.params().id, |may| may.update).await?;
             let reference = ImageRef::new(whole(&row.image))
                 .map_err(|_| KeelError::conflict(ERROR_NO_NAME).param("name", row.name.as_str()))?;
-            let server = server_of(&call, &row.server_id).await?;
+            ports::may_wake(&call, &server, &row).await?;
             operation::start(
                 &call,
                 Order {
@@ -248,16 +247,10 @@ fn revert() -> FunctionDef {
             let recorded = recorded.clone();
             let recorded = recorded.ok_or_else(|| KeelError::new(ErrorCode::Internal))?;
             let recorded: Recorded = serde_json::from_value(recorded)?;
-            let tx = call.tx()?;
-            let server = stored(tx, id).await?.server_id;
-            if !call.require::<dyn Servers>()?.lock(tx, &server).await? {
-                return Err(KeelError::not_found(ERROR_SERVER));
-            }
-            let row = container_of(&call, id, |may| may.revert).await?;
+            let (row, server) = locked(&call, id, |may| may.revert).await?;
             if row.engine_id.as_ref() != Some(&recorded.engine_id) {
                 return Err(ports::changed(&row));
             }
-            let server = server_of(&call, &row.server_id).await?;
             let site = server.site();
             let opened = ports::opened_again(&recorded, site);
             let previous = recorded.previous.ok_or_else(|| ports::changed(&row))?;
@@ -268,16 +261,10 @@ fn revert() -> FunctionDef {
             }
             let ports = previous.iter().map(|port| HostPort::at(site, port));
             let ports: Vec<HostPort> = ports.collect();
-            let publications = call.require::<dyn Publications>()?;
-            publications
-                .may_change(tx, &row.server_id, &row.name, &ports)
+            call.require::<dyn Publications>()?
+                .may_change(call.tx()?, &row.server_id, &row.name, &ports)
                 .await?;
-            for port in &ports {
-                publications
-                    .may_take(tx, &server, &row.name, port, FIELD_PORTS)
-                    .await
-                    .map_err(without_field)?;
-            }
+            ports::may_listen(&call, &server, &row.name, &ports).await?;
             operation::start(
                 &call,
                 Order {
@@ -652,6 +639,21 @@ async fn container_of<P>(
     is_offered: fn(&offers::Offers) -> bool,
 ) -> Result<container::Model> {
     offered(stored(call.tx()?, id).await?, is_offered)
+}
+
+async fn locked<P>(
+    call: &Call<P>,
+    id: &str,
+    is_offered: fn(&offers::Offers) -> bool,
+) -> Result<(container::Model, Server)> {
+    let tx = call.tx()?;
+    let server = stored(tx, id).await?.server_id;
+    if !call.require::<dyn Servers>()?.lock(tx, &server).await? {
+        return Err(KeelError::not_found(ERROR_SERVER));
+    }
+    let row = container_of(call, id, is_offered).await?;
+    let server = server_of(call, &row.server_id).await?;
+    Ok((row, server))
 }
 
 pub(crate) fn offered(

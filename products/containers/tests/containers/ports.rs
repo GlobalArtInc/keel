@@ -206,6 +206,48 @@ async fn a_port_another_domain_leads_to_is_refused_before_the_agent_is_asked() {
 }
 
 #[tokio::test]
+async fn a_change_does_not_bring_a_stopped_container_up_on_a_port_of_another_domain() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published(&harness, "jobs").await;
+    knows(&agent, 'a', &[(HERE, 8083, 80), (HERE, 8082, 81)], None);
+    let there = json!([port(HERE, 8083, "80/tcp"), port(HERE, 8082, "81/tcp")]);
+    let down = format!(
+        "UPDATE containers_container SET running = false, status = 'stopped', ports = '{there}' WHERE name = 'api'"
+    );
+    run(harness.db(), &down).await;
+    let id = api(&harness).await;
+    let of = |number: u16| format!("{id}/{HERE}:{number}/tcp");
+    let file = json!({ "id": id, "name": "app.conf", "target": "/etc/app.conf", "content": "a" });
+    for (function, wanted) in [
+        (ADD, json!({ "id": id, "port": 443, "serverPort": 8443 })),
+        (
+            EDIT,
+            json!({ "id": of(8082), "port": 81, "serverPort": 8090 }),
+        ),
+        (REMOVE, json!({ "id": of(8082) })),
+        ("containers.container.file.add", file),
+    ] {
+        let refused = error(&harness, function, wanted).await;
+        assert_eq!(refused.key, SERVER_PORT_TAKEN, "{function}");
+        assert!(refused.fields.is_empty(), "{refused:?}");
+        assert_eq!(refused.params["domain"], json!(DOMAIN));
+    }
+    let same_place = json!({ "id": of(8083), "port": 82, "serverPort": 8083 });
+    assert_eq!(
+        on_field(&harness, EDIT, same_place).await,
+        at("serverPort", SERVER_PORT_TAKEN)
+    );
+    nothing_is_ordered(&harness, &agent).await;
+
+    makes(&agent, 'c', &[(HERE, 8082, 81)]);
+    data(&harness, REMOVE, json!({ "id": of(8083) })).await;
+    ended(&harness, REMOVE, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_port_is_not_opened_at_a_former_address_while_a_website_leads_to_it_there() {
     let transfer = tempfile::tempdir().expect("a directory");
     let agent = docker();

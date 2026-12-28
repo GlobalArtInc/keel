@@ -22,6 +22,7 @@ const GET: &str = "containers.stack.get";
 const SAVE: &str = "containers.stack.save";
 const PLAN: &str = "containers.stack.plan";
 const APPLY: &str = "containers.stack.apply";
+const START: &str = "containers.stack.start";
 const RESTART: &str = "containers.stack.restart";
 const REMOVE: &str = "containers.stack.remove";
 const PREVIEW: &str = "containers.stack.remove.preview";
@@ -483,6 +484,56 @@ async fn a_port_of_another_domain_is_not_given_to_a_service_until_it_has_rested(
     finished(&harness).await;
     harness.clock().advance(TimeDelta::seconds(60));
     assert!(blocked(&planned(&harness, &stack).await).is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stopped_service_does_not_start_on_a_port_of_another_domain_by_itself_or_by_an_apply() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = Agent::start();
+    let opened = [port("127.0.0.1", 8081, "80/tcp")];
+    let mut api = own("api", 'c', true, 2);
+    api["ports"] = json!(opened);
+    serves(&agent, vec![service("web", 'a', 1, &opened), api.clone()]);
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let stack = saves(&harness, &web("ports: ['8081:80']"), None).await;
+    let plan = planned(&harness, &stack).await;
+    remakes_web(&agent, 'd');
+    let mut fallen = service("web", 'd', 1, &opened);
+    fallen["running"] = json!(false);
+    fallen["status"] = json!("exited");
+    fallen["exit_code"] = json!(1);
+    serves(&agent, vec![fallen, api]);
+    data(&harness, APPLY, to_apply(&stack, &plan)).await;
+    ended(&harness, APPLY, "done").await;
+    polled(&harness).await;
+    published_from(&harness, "api").await;
+
+    let before = rows(&harness, OPERATIONS).await;
+    let pick = json!({ "id": stack["id"] });
+    let refused = error(&harness, START, pick.clone()).await;
+    assert_eq!(refused.key, SERVER_PORT_TAKEN);
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert_eq!(refused.params["domain"], json!(DOMAIN));
+    let mut plan = planned(&harness, &stack).await;
+    assert_eq!(plan["checked"]["changes"][0]["action"], json!("start"));
+    assert_eq!(blocked(&plan), [SERVER_PORT_TAKEN]);
+    plan["plan"] = json!("none");
+    let refused = error(&harness, APPLY, to_apply(&stack, &plan)).await;
+    assert_eq!(refused.key, NOT_APPLICABLE);
+    assert_eq!(rows(&harness, OPERATIONS).await, before);
+
+    unpublished(&harness).await;
+    finished(&harness).await;
+    assert_eq!(
+        blocked(&planned(&harness, &stack).await),
+        [SERVER_PORT_RESTS]
+    );
+    harness.clock().advance(TimeDelta::seconds(60));
+    assert!(blocked(&planned(&harness, &stack).await).is_empty());
+    agent.answers("containers.start", done(json!({ "container": 1 })));
+    data(&harness, START, pick).await;
+    ended(&harness, START, "done").await;
     harness.finish().await;
 }
 

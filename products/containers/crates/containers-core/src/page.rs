@@ -395,6 +395,16 @@ pub(crate) fn recorded_ports(row: &container::Model) -> Vec<Port> {
     })
 }
 
+pub(crate) fn ports_there(row: &container::Model) -> Result<Vec<HostPort>> {
+    let ports: Vec<Port> = serde_json::from_value(row.ports.clone())?;
+    let ports = ports.into_iter().map(|port| HostPort {
+        address: port.address,
+        server_port: port.server_port,
+        container_port: port.container_port,
+    });
+    Ok(ports.collect())
+}
+
 fn stays_down(row: &container::Model, detail: &ContainerDetail) -> bool {
     row.kind != OWN
         && detail.view.kind != OWN

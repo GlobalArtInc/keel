@@ -30,6 +30,8 @@ const REMOVE: &str = "containers.container.remove";
 const PREVIEW: &str = "containers.container.remove.preview";
 pub(super) const OP_STOP: &str = "containers.stop";
 pub(super) const OP_REMOVE: &str = "containers.remove";
+const START: &str = "containers.container.start";
+const UPDATE: &str = "containers.container.update";
 const RESTART: &str = "containers.container.restart";
 pub(super) const REVERT: &str = "containers.container.revert";
 pub(super) const OP_REVERT: &str = "containers.update.revert";
@@ -39,6 +41,8 @@ pub(super) const LEFT: &str =
     "SELECT state || ' ' || (gone_at IS NOT NULL)::text FROM containers_publication";
 const WAITS: &str = "SELECT state FROM task_job WHERE state = 'running' AND message = 'containers.container.progress.unpublish'";
 pub(super) const OPERATIONS: &str = "SELECT id FROM containers_operation";
+const RUNS: &str =
+    "SELECT id::text FROM task_job WHERE function = 'containers.container.operation.run'";
 pub(super) const PUBLICATION: &str = "SELECT id FROM containers_publication";
 pub(super) const SITES: &str =
     "SELECT domain || ' ' || target FROM hosting_site WHERE state <> 'removing' ORDER BY domain";
@@ -1472,6 +1476,58 @@ async fn a_website_follows_a_stopped_container_only_after_its_start_and_everyone
     api_on(&agent, 8090);
     polled(&harness).await;
     leads_to(&harness, 8090).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stopped_container_does_not_come_up_on_a_port_of_another_domain() {
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = docker();
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    let (publication, _) = published(&harness).await;
+    let see = async |jobs_run: bool| {
+        let containers = [("api", 'a', false, 1), ("jobs", 'b', jobs_run, 2)];
+        let containers = containers.map(|(name, digit, is_running, number)| {
+            let mut one = own(name, digit, is_running, number);
+            one["ports"] = json!([port("127.0.0.1", 8081, "80/tcp")]);
+            one
+        });
+        let all = listing(Vec::from(containers), Vec::new());
+        agent.answers("containers.list", Answer::Gives(all));
+        polled(&harness).await;
+    };
+    agent.answers("containers.start", done(json!({ "container": 1 })));
+    agent.answers(
+        "containers.image.pull",
+        failed("containers.failed.no_container", json!({})),
+    );
+    see(false).await;
+    let jobs = picked(&harness, "jobs").await;
+    for function in [START, UPDATE] {
+        let refused = error(&harness, function, jobs.clone()).await;
+        assert_eq!(refused.key, SERVER_PORT_TAKEN, "{function}");
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert!(refused.fields.is_empty(), "{refused:?}");
+        assert_eq!(refused.params["domain"], json!(DOMAIN));
+        assert_eq!(refused.params["port"], json!("8081"));
+    }
+    assert!(rows(&harness, OPERATIONS).await.is_empty());
+    assert!(rows(&harness, RUNS).await.is_empty());
+
+    data(&harness, START, picked(&harness, "api").await).await;
+    ended(&harness, START, "done").await;
+    see(true).await;
+    data(&harness, UPDATE, jobs.clone()).await;
+    ended(&harness, UPDATE, "failed").await;
+
+    see(false).await;
+    data(&harness, DELETE, json!({ "id": publication })).await;
+    finished(&harness).await;
+    let resting = error(&harness, START, jobs.clone()).await;
+    assert_eq!(resting.key, SERVER_PORT_RESTS);
+    harness.clock().advance(TimeDelta::seconds(60));
+    data(&harness, START, jobs).await;
+    ended(&harness, START, "done").await;
     harness.finish().await;
 }
 

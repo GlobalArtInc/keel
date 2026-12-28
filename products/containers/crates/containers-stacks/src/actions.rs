@@ -6,7 +6,8 @@ use keel::sdk::sea_orm::{ActiveModelTrait, Set};
 use keel::sdk::system::{SecretCipher, Texts};
 use keel_containers_compose::{Service, Stack};
 use keel_containers_core::api::{
-    Accepted, Present, Publications, StackOrder, StackStep, StackValues, Until, known, start_stack,
+    Accepted, Present, Publications, StackOrder, StackStep, StackValues, Until, known, may_listen,
+    start_stack,
 };
 use keel_containers_publish::api::withdraw_all;
 use keel_containers_rules::names::NetworkId;
@@ -191,6 +192,9 @@ pub(crate) fn start() -> FunctionDef {
             .into_iter()
             .filter(|seat| is_startable(&seat.present, seat.restart()))
             .collect();
+        for Seat { present, .. } in &seats {
+            may_listen(&call, &held.server, &present.name, &present.ports).await?;
+        }
         let starts = seats.iter().map(Seat::start);
         let steps = starts.chain(seats.iter().map(Seat::wait));
         begin(&call, held, START, steps.collect::<Result<_>>()?).await

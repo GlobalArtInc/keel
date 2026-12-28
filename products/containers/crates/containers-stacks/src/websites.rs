@@ -6,6 +6,7 @@ use keel_containers_core::api::{HostPort, Publications};
 use keel_containers_servers::api::Server;
 
 use crate::check::Looked;
+use crate::deeds::Deed;
 use crate::ready::{Ready, Turn};
 use crate::sight::Message;
 
@@ -96,6 +97,15 @@ async fn told(
         }));
         for port in &ports {
             let take = publications.may_take(db, server, turn.name(), port, FIELD_PORTS);
+            told.unless_refused(take.await)?;
+        }
+    }
+    for turn in ready.turns.iter().filter(|turn| turn.deed == Deed::Start) {
+        let Some(one) = &turn.present else {
+            continue;
+        };
+        for port in &one.ports {
+            let take = publications.may_take(db, server, &one.name, port, FIELD_PORTS);
             told.unless_refused(take.await)?;
         }
     }
