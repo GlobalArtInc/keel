@@ -1,0 +1,64 @@
+name: containers pair
+
+on:
+  pull_request:
+    paths:
+      - 'hack/containers-stand/pair.sh'
+      - 'hack/containers-stand/lib.sh'
+      - '.github/workflows/containers-pair.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: containers-pair-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pair:
+    name: two machines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache the Debian 13 cloud image
+        uses: actions/cache@v4
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Fetch and verify the Debian image into the cache
+        run: hack/containers-stand/pair.sh --fetch
+
+      - name: Start the two machines and measure
+        run: hack/containers-stand/pair.sh
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-pair
+          path: |
+            ${{ env.STAND_OUT }}/logs
+            ${{ env.STAND_OUT }}/results.md
+            ${{ env.STAND_OUT }}/results.txt
+          if-no-files-found: ignore
