@@ -241,7 +241,8 @@ sent SIGTERM and SIGKILL, summed over the rounds, and the number of rounds:
   and never as a pattern or a trailing `+` or `-` action, and only for the packages listed under
   `packages.allow`: a request naming another package is refused with `host.error.policy` before
   any tool runs, and a policy without the section allows no package;
-- `host.software.*` over a catalogue built into the agent, today the modules of PHP: the agent writes
+- `host.software.*` over a catalogue built into the agent, today the modules of PHP, MariaDB, the
+  PostgreSQL server for clients and containers, which `keel containers setup` prepares: the agent writes
   a job into `/var/lib/keel-software`, a directory of root with mode `0700`, and starts the transient
   unit `keel-software` that installs or removes the packages and outlives a restart of the panel;
 - `host.cron.*` writing the product's drop-ins under `/etc/cron.d`, whose jobs run an entry of
@@ -311,18 +312,23 @@ the `timeouts` and `packages` sections of the shipped `deploy/agent.yaml` by han
 limit can leave work half-applied: a killed `apt-get` may need `dpkg --configure -a`, and a killed
 `mariadb` import leaves the part of the dump it had loaded.
 
-`agent.yaml` is the operator's file: the installer writes it from the release's
-`deploy/agent.yaml` with the allotted `uid_range`, keeps an existing one, and an update never
-touches it. Its shared keys are `uid_range`, `file_roots`, `services`, `checks`, `exec_allow`,
-`timeouts`, `packages` and `software`; under `products`, one section per product id carries `user_prefix`,
-`drop_in_prefix` and `classes`. `packages: { allow: [...] }` lists the packages `host.pkg.*` may
-install, remove or read, and the release lists exactly those `install.sh` installs: `curl`,
-`ca-certificates`, `openssl`, `zstd`, `postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the
-packages of `panel` named above. `software: { allow: [...] }` lists the programs `host.software.*`
-may change; a file without the key allows all of them while its `packages` are a list a release
-shipped, and otherwise only those whose packages it names. An agent of an earlier release does not
-read a file with the key `software`, so take the key out before going back to one. The file has no
-secret and travels verbatim in the support bundle.
+`agent.yaml` is the operator's file: the installer writes it from the release's `deploy/agent.yaml` with
+the allotted `uid_range`, keeps an existing one, and an update never touches it. Its shared keys are
+`uid_range`, `file_roots`, `services`, `checks`, `exec_allow`, `timeouts`, `packages` and `software`;
+under `products`, one section per product id carries `user_prefix`, `drop_in_prefix` and `classes`.
+`packages: { allow: [...] }` lists the packages `host.pkg.*` may install, remove or read, and the
+release lists exactly those `install.sh` installs: `curl`, `ca-certificates`, `openssl`, `zstd`,
+`postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the packages of `panel` named above.
+`software: { allow: [...], deny: [...] }` lists the programs `host.software.*` may change. `allow`
+allows what it names, and the shipped file, which has an empty `deny`, names every program: taking
+`containers` out of it forbids that program. A file of an earlier release has no `deny`, and there the
+untouched `allow` of eight programs still allows the whole catalogue. A file without `allow` allows all
+of them while its `packages` are a list a release shipped, and otherwise only those whose packages it
+names. `deny` is stronger than both, in every file: with `software: { deny: [containers] }`, or `deny:
+[containers]` beside `allow`, nobody installs Podman from the panel. An agent of an earlier release does
+not read a file with `deny` or with `containers` in `allow`, so take them out before going back to one;
+an agent before 0.8.0 does not read the key `software` at all. The file has no secret and travels
+verbatim in the support bundle.
 
 ## Running KeelDNS
 

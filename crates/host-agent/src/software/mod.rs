@@ -1,6 +1,10 @@
 mod apt;
 pub(crate) mod catalogue;
 mod grant;
+mod preview;
+mod recipe;
+#[cfg(test)]
+mod rehearsal;
 mod store;
 mod worker;
 
@@ -23,8 +27,8 @@ use crate::protocol::{
     ERROR_UNSUPPORTED, Failure, Request,
 };
 use apt::Action;
-use catalogue::{Inventory, Kind, Module, PROGRAMS, Presence, Program};
-use grant::Grant;
+use catalogue::{CONTAINERS, Inventory, Kind, Module, PROGRAMS, Presence, Program};
+use grant::{Grant, Missing};
 use store::{Job, Phase, State, now};
 
 pub(crate) use store::Store;
@@ -34,6 +38,7 @@ pub use worker::serve;
 pub(crate) const OP_LIST: &str = "host.software.list";
 pub(crate) const OP_INSTALL: &str = "host.software.install";
 pub(crate) const OP_REMOVE: &str = "host.software.remove";
+pub(crate) const OP_PREVIEW: &str = "host.software.preview";
 pub(crate) const OP_PROGRESS: &str = "host.software.progress";
 
 pub(crate) const SUBCOMMAND: &str = "agent-software";
@@ -96,6 +101,9 @@ pub(crate) fn execute(
         OP_REMOVE => Some(
             parse(args).and_then(|args| change(policy, desk, node, request, Action::Remove, args)),
         ),
+        OP_PREVIEW => {
+            Some(parse::<preview::Args>(args).and_then(|args| preview::preview(policy, &args)))
+        }
         OP_PROGRESS => Some(parse(args).and_then(|args| progress(policy, desk, args))),
         _ => None,
     }
@@ -115,7 +123,7 @@ pub(crate) struct Subject {
 }
 
 pub(crate) fn subject(request: &Request) -> Option<Subject> {
-    if ![OP_INSTALL, OP_REMOVE].contains(&request.op.as_str()) {
+    if ![OP_INSTALL, OP_REMOVE, OP_PREVIEW].contains(&request.op.as_str()) {
         return None;
     }
     let (program, modules) = parse::<Change>(&request.args)
@@ -128,9 +136,13 @@ pub(crate) fn subject(request: &Request) -> Option<Subject> {
 }
 
 pub(crate) fn permitted(policy: &Policy, id: &str) -> Result<(), Failure> {
-    let program = catalogue::program(id)
-        .ok_or_else(|| Failure::args("program is not an id of the software catalogue"))?;
+    let program = known(id)?;
     granted(policy, program, &[], program.release)
+}
+
+fn known(id: &str) -> Result<&'static Program, Failure> {
+    catalogue::program(id)
+        .ok_or_else(|| Failure::args("program is not an id of the software catalogue"))
 }
 
 pub(crate) fn planned_removals(text: &str) -> Result<Vec<String>, Failure> {
@@ -140,21 +152,11 @@ pub(crate) fn planned_removals(text: &str) -> Result<Vec<String>, Failure> {
 }
 
 fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
-    let (cluster, reason) = match Cluster::new(policy).state()? {
-        postgres::State::Ours => (Presence::Installed, None),
-        postgres::State::Unfinished | postgres::State::Loose => (Presence::Partial, None),
-        postgres::State::Absent => (Presence::Absent, None),
-        postgres::State::Foreign(reason) => {
-            (Presence::Foreign, Some(postgres::foreign(&reason).detail))
-        }
-    };
-    let unfinished = match Store::open(&policy.tools().software_dir)? {
-        Some(store) => worker::mariadb_unfinished(&store)?,
-        None => false,
-    };
+    let (cluster, reason) = clients_server(policy)?;
     let inventory = inventory(policy)?
         .with_cluster(cluster)
-        .with_mariadb_unfinished(unfinished);
+        .with_mariadb_unfinished(mariadb_unfinished(policy)?)
+        .with_containers(names_containers(policy));
     let grant = Grant::of(policy);
     let programs: Vec<Value> = PROGRAMS
         .iter()
@@ -162,6 +164,34 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
         .collect();
     let job = running(policy, desk)?.map(|running| running.id);
     Ok(json!({ "job": job, "programs": programs }))
+}
+
+fn clients_server(policy: &Policy) -> Result<(Presence, Option<String>), Failure> {
+    Ok(match Cluster::new(policy).state()? {
+        postgres::State::Ours => (Presence::Installed, None),
+        postgres::State::Unfinished | postgres::State::Loose => (Presence::Partial, None),
+        postgres::State::Absent => (Presence::Absent, None),
+        postgres::State::Foreign(reason) => {
+            (Presence::Foreign, Some(postgres::foreign(&reason).detail))
+        }
+    })
+}
+
+fn mariadb_unfinished(policy: &Policy) -> Result<bool, Failure> {
+    match Store::open(&policy.tools().software_dir)? {
+        Some(store) => worker::mariadb_unfinished(&store),
+        None => Ok(false),
+    }
+}
+
+fn names_containers(policy: &Policy) -> bool {
+    policy.class(CONTAINERS, CONTAINERS).is_some()
+}
+
+fn missing(policy: &Policy, grant: &Grant<'_>, program: &Program) -> Option<Missing> {
+    grant
+        .program(program)
+        .or_else(|| grant::unserved(policy, program))
 }
 
 fn described(
@@ -174,9 +204,7 @@ fn described(
     let version = inventory
         .php_version()
         .unwrap_or_else(|| program.release.to_owned());
-    let missing = grant
-        .program(program)
-        .or_else(|| grant::unserved(policy, program));
+    let missing = missing(policy, grant, program);
     let presence = program.presence(inventory);
     let packages: Vec<Value> = program
         .listed_packages(inventory)
@@ -218,8 +246,7 @@ fn described(
 }
 
 fn chosen(args: &Change) -> Result<(&'static Program, Vec<&'static Module>), Failure> {
-    let program = catalogue::program(&args.program)
-        .ok_or_else(|| Failure::args("program is not an id of the software catalogue"))?;
+    let program = known(&args.program)?;
     if args.modules.len() > program.modules.len() {
         return Err(Failure::args(format!(
             "{} has {} module(s) in the catalogue",
@@ -291,9 +318,7 @@ fn granted(
 ) -> Result<(), Failure> {
     let grant = Grant::of(policy);
     let missing = if modules.is_empty() {
-        grant
-            .program(program)
-            .or_else(|| grant::unserved(policy, program))
+        missing(policy, &grant, program)
     } else {
         modules
             .iter()
@@ -311,7 +336,19 @@ fn granted(
 struct Order {
     program: &'static Program,
     modules: Vec<&'static Module>,
+    packages: Vec<&'static str>,
     version: String,
+}
+
+impl Order {
+    fn of(program: &'static Program, modules: Vec<&'static Module>, version: String) -> Self {
+        Self {
+            program,
+            modules,
+            packages: program.packages.to_vec(),
+            version,
+        }
+    }
 }
 
 fn ordered(
@@ -339,11 +376,7 @@ fn ordered(
             format!("{} is not installed on this host", program.title),
         ));
     }
-    Ok(Order {
-        program,
-        modules,
-        version,
-    })
+    Ok(Order::of(program, modules, version))
 }
 
 fn change(
@@ -677,10 +710,14 @@ pub(crate) fn standing(policy: &Policy, unit: &str) -> Result<Standing, Failure>
 }
 
 fn inventory(policy: &Policy) -> Result<Inventory, Failure> {
+    inventory_within(policy, policy.timeout(tool::DPKG_QUERY))
+}
+
+fn inventory_within(policy: &Policy, limit: Duration) -> Result<Inventory, Failure> {
     let dpkg_query = &policy.tools().dpkg_query;
     let output = process::checked(
         dpkg_query,
-        process::tool(dpkg_query, apt::SHOW, &[], policy.timeout(tool::DPKG_QUERY))?,
+        process::tool(dpkg_query, apt::SHOW, &[], limit)?,
     )?;
     Ok(Inventory::parse(&process::stdout(&output)))
 }

@@ -969,16 +969,24 @@ Privileged containers, the engine socket, devices and the network of the server 
 in the first release in any way: such a container is started by hand, and Keel shows it as a
 violator.
 
-**Who writes the section and installs the engine.** `keel containers setup`, run by root on the
-server. It installs Podman from Debian when there is no engine, adds the section (a copy of the
-previous file, a check by loading the policy, then the replacement), asks about `shared_ids` when it
-finds Docker, and sets up the services. The installation of a remote server runs the same. Nothing
-is added to `packages.allow`: the panel does not install engines. `--check` shows what would be
-changed. A repeat changes only what is missing; every setup ends with a restart of a running
-`keel-privileged.service`, so one cut short is made good. The section is put in as text, so every
-other byte of the file stays; a file laid out in another way is refused with the lines to add by
-hand. Every refusal that can be known beforehand comes before the first change; for that the new text
-of the policy is loaded from a copy in `/run`, which is removed again, also with `--check`.
+**Who writes the section and installs the engine.** `keel containers setup`, run by root on the server
+or by a job of the root agent that the panel asks for ("Installing containers" in
+[06-host.md](06-host.md)). It installs Podman from Debian when there is no engine, adds the section (a
+copy of the previous file, a check by loading the policy, then the replacement), asks about `shared_ids`
+when it finds Docker, and sets up the services. The installation of a remote server runs the same. In a
+job the worker of the agent installs the packages itself, and the command, which finds them there, does
+the rest; without a terminal it asks nothing and `shared_ids` is `refuse`. The panel gives the name of
+the program and nothing else, `software` of the policy decides whether it may, and nothing is added to
+`packages.allow`. `--check` shows what would be changed. A repeat changes only what is missing; every
+setup ends with a restart of a running `keel-privileged.service`, so one cut short is made good. The
+section is put in as text, so every other byte of the file stays; a file laid out in another way is
+refused with the lines to add by hand. Every refusal that can be known beforehand comes before the first
+change; for that the new text of the policy is loaded from a copy in `/run`, which is removed again,
+also with `--check`.
+
+Every run without `--check` holds an exclusive `flock` on `/run/keel-containers-setup.lock` from its
+first look to its end, the questions included. A second one, by hand or by a job, says that it waits,
+and reads the policy only when its turn has come; a job waits for at most the 5 minutes its command has.
 
 **Answers without a terminal.** The keys are `--engine=docker|podman`, asked when both are installed,
 and `--shared-ids=refuse|accept`. With both engines and no `--engine` the setup takes Podman and says
@@ -1065,6 +1073,14 @@ with the name of the file. So the folder is looked at before Podman is installed
 one than the usual, is open and holds anything at all, the setup refuses with `open_storage` and
 does not close it: the files may be somebody else's. When Podman names yet another folder after its
 installation, that one is closed only while it holds no container, image or volume.
+
+`keel containers setup --close-storage` does this one step and nothing else: it makes or closes the
+storage by the rules above and touches neither the policy nor the packages nor the services. It takes
+no other key. A job runs it before apt-get when Podman is among the missing packages. Otherwise the
+setup would find a Podman that is there already, and an open storage with data in it, left by a Podman
+that was removed, would be refused after the installation though the check had promised to close it.
+When Podman turns out to be there after all, the rules of a present Podman hold: an open storage in use
+is refused and left as it is.
 
 Once the service runs, the setup looks at the storage the service names. The service does not mend
 it either: it starts nothing and shows the problem `containers.failed.open_folder` of the server

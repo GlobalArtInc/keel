@@ -135,6 +135,10 @@ mod tests {
         assert_eq!(code(&["address"]), ExitCode::from(2));
         assert_eq!(code(&["address", "--site=localhost"]), ExitCode::from(2));
         assert_eq!(code(&["setup", "--json"]), ExitCode::from(2));
+        for other in ["--check", "--engine=docker", "--shared-ids=accept"] {
+            let both = code(&["setup", "--close-storage", other]);
+            assert_eq!(both, ExitCode::from(2), "{other}");
+        }
         assert_eq!(code(&[]), ExitCode::from(2));
     }
 }

@@ -21,6 +21,7 @@ pub(crate) const ERROR_BUSY: &str = "host.error.busy";
 pub(crate) const ERROR_CONFLICT: &str = "host.error.conflict";
 pub(crate) const ERROR_INTERRUPTED: &str = "host.error.interrupted";
 pub(crate) const ERROR_NO_SPACE: &str = "host.error.no_space";
+pub(crate) const ERROR_DOWNLOAD: &str = "host.error.download";
 pub(crate) const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
 pub(crate) const ERROR_CONFIG_BROKEN: &str = "host.error.config_broken";
 pub(crate) const ERROR_PORT: &str = "host.error.port";

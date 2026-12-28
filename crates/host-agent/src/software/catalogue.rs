@@ -10,6 +10,9 @@ const PHP_COMMON: &str = "php-common";
 const APACHE_PHP: &str = "libapache2-mod-php";
 const EMBED_HEAD: &str = "libphp";
 const EMBED_TAIL: &str = "-embed";
+pub(crate) const CONTAINERS: &str = "containers";
+pub(crate) const PODMAN: &str = "podman";
+const ENGINES: [&str; 3] = [PODMAN, "docker.io", "docker-ce"];
 pub(crate) const MARIADB_SERVER: &str = "mariadb-server";
 const MARIADB_FAMILY: [&str; 2] = ["mariadb-", "libmariadb"];
 const MARIADB_PROVIDERS: &str = "mariadb-plugin-provider-";
@@ -28,6 +31,7 @@ pub(crate) enum Kind {
     Php,
     Cluster,
     Mariadb,
+    Setup,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -79,7 +83,7 @@ static PHP_MODULES: [Module; 13] = [
     module("zip"),
 ];
 
-pub(crate) static PROGRAMS: [Program; 8] = [
+pub(crate) static PROGRAMS: [Program; 9] = [
     Program {
         id: "nginx",
         title: "nginx",
@@ -176,6 +180,26 @@ pub(crate) static PROGRAMS: [Program; 8] = [
         removable: false,
         modules: &[],
     },
+    Program {
+        id: CONTAINERS,
+        title: "Containers",
+        release: "5.4",
+        packages: &[
+            PODMAN,
+            "catatonit",
+            "crun",
+            "netavark",
+            "aardvark-dns",
+            "uidmap",
+            "nftables",
+        ],
+        versioned_by: PODMAN,
+        services: &["keel-containers"],
+        kind: Kind::Setup,
+        installable: true,
+        removable: false,
+        modules: &[],
+    },
 ];
 
 pub(crate) fn program(id: &str) -> Option<&'static Program> {
@@ -215,6 +239,17 @@ impl Program {
                     Presence::Partial
                 }
             }
+            Kind::Setup => {
+                let engines: Vec<Held> = ENGINES
+                    .iter()
+                    .filter_map(|engine| inventory.state(engine))
+                    .collect();
+                match (engines.contains(&Held::Whole), inventory.containers) {
+                    (true, true) => Presence::Installed,
+                    (false, false) if engines.is_empty() => Presence::Absent,
+                    _ => Presence::Partial,
+                }
+            }
             Kind::Packages => presence_of(
                 &self
                     .packages
@@ -242,6 +277,7 @@ impl Program {
             Kind::Php => inventory
                 .php_version()
                 .and_then(|version| inventory.version(&fpm(&version))),
+            Kind::Setup => ENGINES.iter().find_map(|engine| inventory.version(engine)),
             Kind::Packages | Kind::Cluster | Kind::Mariadb => inventory.version(self.versioned_by),
         }
     }
@@ -253,7 +289,7 @@ impl Program {
                 .iter()
                 .map(|version| fpm(version))
                 .collect(),
-            Kind::Packages | Kind::Cluster | Kind::Mariadb => self
+            Kind::Packages | Kind::Cluster | Kind::Mariadb | Kind::Setup => self
                 .services
                 .iter()
                 .map(|service| (*service).to_owned())
@@ -295,7 +331,7 @@ impl Program {
                     || versioned_php(package)
             }
             Kind::Mariadb => MARIADB_FAMILY.iter().any(|head| package.starts_with(head)),
-            Kind::Packages | Kind::Cluster => false,
+            Kind::Packages | Kind::Cluster | Kind::Setup => false,
         }
     }
 
@@ -397,6 +433,7 @@ pub(crate) struct Inventory {
     torn: BTreeSet<String>,
     cluster: Presence,
     mariadb_unfinished: bool,
+    containers: bool,
 }
 
 impl Inventory {
@@ -440,6 +477,7 @@ impl Inventory {
             torn,
             cluster: Presence::Absent,
             mariadb_unfinished: false,
+            containers: false,
         }
     }
 
@@ -450,6 +488,11 @@ impl Inventory {
 
     pub(crate) fn with_mariadb_unfinished(mut self, unfinished: bool) -> Self {
         self.mariadb_unfinished = unfinished;
+        self
+    }
+
+    pub(crate) fn with_containers(mut self, section: bool) -> Self {
+        self.containers = section;
         self
     }
 
@@ -541,6 +584,7 @@ mod tests {
             ("bind", Presence::Absent, None),
             ("postfix", Presence::Absent, None),
             ("dovecot", Presence::Absent, None),
+            ("containers", Presence::Absent, None),
         ];
         assert_eq!(expected.len(), PROGRAMS.len());
         for (id, presence, version) in expected {
@@ -585,6 +629,27 @@ mod tests {
             let inventory = Inventory::parse(packages).with_mariadb_unfinished(unfinished);
             assert_eq!(mariadb.presence(&inventory), presence, "{packages}");
         }
+    }
+
+    #[test]
+    fn containers_are_there_with_an_engine_and_the_section_of_the_policy() {
+        let containers = program(CONTAINERS).unwrap();
+        let podman = "podman\tii \t5.4.2+ds1-2+b1\n";
+        let docker = "docker-ce\tii \t5:29.0.1-1\n";
+        for (packages, section, presence, version) in [
+            ("", false, Presence::Absent, None),
+            ("", true, Presence::Partial, None),
+            (podman, false, Presence::Partial, Some("5.4.2+ds1-2+b1")),
+            (podman, true, Presence::Installed, Some("5.4.2+ds1-2+b1")),
+            (docker, true, Presence::Installed, Some("5:29.0.1-1")),
+            ("podman\tiF \t5.4.2\n", true, Presence::Partial, None),
+        ] {
+            let inventory = Inventory::parse(packages).with_containers(section);
+            assert_eq!(containers.presence(&inventory), presence, "{packages}");
+            assert_eq!(containers.version(&inventory), version, "{packages}");
+        }
+        assert!(containers.covers("netavark"));
+        assert!(!containers.covers("docker-ce"));
     }
 
     #[test]

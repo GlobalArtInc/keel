@@ -102,7 +102,7 @@ async fn a_module_is_installed_by_one_job_at_a_time_and_a_repeat_changes_nothing
     let host = executor.on(origin());
     let software = host.software();
     let list = software.list().await.unwrap();
-    assert_eq!((list.job, list.programs.len()), (None, 8));
+    assert_eq!((list.job, list.programs.len()), (None, 9));
     assert_eq!(list.programs[1].state, SoftwarePresence::Installed);
     assert!(!module(&server, "gd").await.installed);
 
@@ -414,7 +414,7 @@ async fn a_foreign_package_a_full_disk_and_a_failing_tool_end_the_job_with_their
         .refuses("E: Failed to fetch http://deb.example.org/x\n")
         .unwrap();
     let failed = run().await;
-    assert_eq!(failure(&failed).key, "host.error.exec_failed");
+    assert_eq!(failure(&failed).key, "host.error.download");
     assert!(failure(&failed).detail.contains("E: Failed to fetch"));
     server.harness.finish().await;
 }
