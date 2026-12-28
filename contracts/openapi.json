@@ -8603,6 +8603,16 @@
                   "restart": {
                     "$ref": "#/components/schemas/ContainersRestartWhen",
                     "default": "always"
+                  },
+                  "server": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 64,
+                    "x-keel": {
+                      "options": "containers.server.options"
+                    }
                   }
                 },
                 "additionalProperties": false,
@@ -11522,6 +11532,16 @@
                     "x-ui": {
                       "help": "containers.image.hint.reference"
                     }
+                  },
+                  "server": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 64,
+                    "x-keel": {
+                      "options": "containers.server.options"
+                    }
                   }
                 },
                 "required": [
@@ -11708,6 +11728,16 @@
                     "x-ui": {
                       "control": "checkbox",
                       "help": "containers.network.hint.internal"
+                    }
+                  },
+                  "server": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 64,
+                    "x-keel": {
+                      "options": "containers.server.options"
                     }
                   }
                 },
@@ -13930,6 +13960,78 @@
         }
       }
     },
+    "/api/v1/call/containers.server.defaults": {
+      "post": {
+        "operationId": "containers.server.defaults",
+        "tags": [
+          "containers"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersServerNothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersServerDefaults",
+                      "type": "object",
+                      "properties": {
+                        "server": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "severalServers": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "severalServers"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/containers.server.delete": {
       "post": {
         "operationId": "containers.server.delete",
@@ -15736,6 +15838,16 @@
                     "maxLength": 63,
                     "x-ui": {
                       "help": "containers.volume.hint.name"
+                    }
+                  },
+                  "server": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 64,
+                    "x-keel": {
+                      "options": "containers.server.options"
                     }
                   }
                 },

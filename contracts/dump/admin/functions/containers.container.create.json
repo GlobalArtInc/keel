@@ -147,6 +147,16 @@
       "restart": {
         "$ref": "#/$defs/ContainersRestartWhen",
         "default": "always"
+      },
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64,
+        "x-keel": {
+          "options": "containers.server.options"
+        }
       }
     },
     "additionalProperties": false,

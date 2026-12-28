@@ -2081,6 +2081,7 @@
           "title": "Pull an image"
         },
         "reference": "Image",
+        "server": "Server",
         "state": {
           "kept": "Kept for rollback",
           "ready": "Ready for an update",
@@ -2123,7 +2124,8 @@
         "name": "Name",
         "page": {
           "main": "Network"
-        }
+        },
+        "server": "Server"
       },
       "refusal": {
         "capability_both": "The capability {capability} is both given and taken away",
@@ -2365,7 +2367,8 @@
         "name": "Name",
         "page": {
           "main": "Volume"
-        }
+        },
+        "server": "Server"
       },
       "publication": {
         "action": {

@@ -19,6 +19,16 @@
         "x-ui": {
           "help": "containers.volume.hint.name"
         }
+      },
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64,
+        "x-keel": {
+          "options": "containers.server.options"
+        }
       }
     },
     "required": [
@@ -70,13 +80,24 @@
   },
   "ui": {
     "title": "containers.volume.create.title",
+    "read": "containers.server.defaults",
     "pages": [
       {
         "id": "main",
         "fields": [
-          "name"
+          "name",
+          "server"
         ]
       }
-    ]
+    ],
+    "fields": {
+      "server": {
+        "show_if": {
+          "not": {
+            "empty": "server"
+          }
+        }
+      }
+    }
   }
 }

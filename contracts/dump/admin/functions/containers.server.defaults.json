@@ -1,0 +1,32 @@
+{
+  "keel": 1,
+  "name": "containers.server.defaults",
+  "module": "containers",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "ContainersServerNothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "ContainersServerDefaults",
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "severalServers": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "severalServers"
+    ]
+  }
+}

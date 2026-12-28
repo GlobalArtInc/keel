@@ -27,6 +27,16 @@
           "control": "checkbox",
           "help": "containers.network.hint.internal"
         }
+      },
+      "server": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 64,
+        "x-keel": {
+          "options": "containers.server.options"
+        }
       }
     },
     "required": [
@@ -78,14 +88,25 @@
   },
   "ui": {
     "title": "containers.network.create.title",
+    "read": "containers.server.defaults",
     "pages": [
       {
         "id": "main",
         "fields": [
           "name",
+          "server",
           "internal"
         ]
       }
-    ]
+    ],
+    "fields": {
+      "server": {
+        "show_if": {
+          "not": {
+            "empty": "server"
+          }
+        }
+      }
+    }
   }
 }
