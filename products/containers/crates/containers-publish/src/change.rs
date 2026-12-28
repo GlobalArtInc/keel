@@ -539,17 +539,21 @@ async fn opening<P>(
     let websites = call.require::<dyn Websites>()?;
     let caller = call.require::<dyn Caller>()?;
     let targets = port::targets(&found.ports, port, &server);
-    let target = port::first_admitted(websites.as_ref(), caller.as_ref(), targets).await?;
-    let target = target.unwrap_or(best);
-    if !found.is_running {
-        let place = port::socket(&target)?;
-        let beside = ports_beside(call.tx()?, &found.server, &found.name).await?;
-        if beside.iter().any(|one| port::covers(one, place)) {
-            return Err(KeelError::conflict(PORT_TAKEN)
-                .field(FIELD_PORT)
-                .param("port", place.port().to_string()));
-        }
+    let mut fit = port::all_admitted(websites.as_ref(), caller.as_ref(), targets).await?;
+    if fit.is_empty() {
+        fit.push(best);
     }
+    let best = fit[0].clone();
+    if found.is_running {
+        return Ok(Opening { port, target: best });
+    }
+    let beside = ports_beside(call, &server, &found.name).await?;
+    let Some(target) = port::first_free(fit, &beside)? else {
+        let number = port::on_server(&best)?;
+        return Err(KeelError::conflict(PORT_TAKEN)
+            .field(FIELD_PORT)
+            .param("port", number.to_string()));
+    };
     Ok(Opening { port, target })
 }
 

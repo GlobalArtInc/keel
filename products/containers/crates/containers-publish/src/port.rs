@@ -98,7 +98,7 @@ fn holds_at(port: &HostPort, held: &str) -> bool {
         .is_some_and(|address| target(address, port.server_port) == held)
 }
 
-pub(crate) fn covers(port: &HostPort, target: SocketAddr) -> bool {
+fn covers(port: &HostPort, target: SocketAddr) -> bool {
     let address = port.address.parse::<IpAddr>().ok();
     port.is_tcp()
         && port.server_port == target.port()
@@ -205,8 +205,28 @@ pub(crate) async fn first_admitted(
     caller: &dyn Caller,
     targets: Vec<String>,
 ) -> Result<Option<String>> {
+    let mut admitted = all_admitted(websites, caller, targets).await?.into_iter();
+    Ok(admitted.next())
+}
+
+pub(crate) async fn all_admitted(
+    websites: &dyn Websites,
+    caller: &dyn Caller,
+    mut targets: Vec<String>,
+) -> Result<Vec<String>> {
     let admitted = admitted(websites, caller, &targets).await?;
-    Ok(first(targets, &admitted))
+    targets.retain(|target| admitted.contains(target));
+    Ok(targets)
+}
+
+pub(crate) fn first_free(targets: Vec<String>, beside: &[HostPort]) -> Result<Option<String>> {
+    for target in targets {
+        let place = socket(&target)?;
+        if !beside.iter().any(|one| covers(one, place)) {
+            return Ok(Some(target));
+        }
+    }
+    Ok(None)
 }
 
 fn first(targets: Vec<String>, admitted: &BTreeSet<String>) -> Option<String> {

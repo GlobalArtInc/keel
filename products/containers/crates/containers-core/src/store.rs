@@ -16,6 +16,7 @@ use crate::words::Reason;
 
 pub(crate) const UNKNOWN: &str = "unknown";
 pub(crate) const RUNNING: &str = "running";
+pub(crate) const RESTARTING: &str = "restarting";
 const STOPPED: &str = "stopped";
 const FAILED: &str = "failed";
 const CREATED: &str = "created";
@@ -413,7 +414,7 @@ fn status_of(one: &wire::Container, want: Option<&str>) -> &'static str {
     }
     match one.status.as_str() {
         "running" => RUNNING,
-        "restarting" => "restarting",
+        RESTARTING => RESTARTING,
         "paused" => "paused",
         "created" | "configured" | "initialized" => CREATED,
         "exited" | "stopped" | "removing" | "stopping" => {

@@ -189,7 +189,9 @@ fn on_container(
         .audit_result()
         .handler(move |call: Call<One>| async move {
             let (row, server) = locked(&call, &call.params().id, is_offered).await?;
-            ports::may_wake(&call, &server, &row).await?;
+            if op != ops::STOP {
+                ports::may_wake(&call, &server, &row).await?;
+            }
             operation::start(
                 &call,
                 Order {

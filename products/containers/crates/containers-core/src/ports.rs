@@ -26,7 +26,7 @@ use crate::entity::container;
 use crate::offers::{self, OWN, Offers, takes_actions};
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
-use crate::page::{address_of, ports_there, recorded_ports, server_of};
+use crate::page::{address_of, holds_its_ports, ports_there, recorded_ports, server_of};
 use crate::reach::{self, NO_ANSWER, Reach};
 use crate::read;
 use crate::text::{on_row, removing};
@@ -475,7 +475,7 @@ pub(crate) async fn may_wake<P>(
     server: &Server,
     row: &container::Model,
 ) -> Result<()> {
-    if row.running {
+    if holds_its_ports(row) {
         return Ok(());
     }
     may_listen(call, server, &row.name, &ports_there(row)?).await
@@ -517,7 +517,7 @@ async fn altered<P>(
             return Err(on_field(KeelError::validation(PORT_CLOSED)));
         }
         let is_new = former.iter().all(|one| place_of(one, site) != place);
-        if is_new || !row.running {
+        if is_new || !holds_its_ports(&row) {
             let name = field.unwrap_or(SERVER_PORT);
             let port = HostPort::at(site, port);
             publications
@@ -534,7 +534,7 @@ async fn altered<P>(
     publications
         .may_change(tx, &row.server_id, &row.name, &wanted)
         .await?;
-    if !row.running {
+    if !holds_its_ports(&row) {
         may_listen(call, &server, &row.name, &wanted).await?;
     }
     let mut args = operation::asked_for(&row);
