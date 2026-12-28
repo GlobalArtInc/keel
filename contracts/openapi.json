@@ -25648,8 +25648,19 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "Unasked",
-                "type": "object"
+                "title": "HostingBackupRebuild",
+                "type": "object",
+                "properties": {
+                  "partial": {
+                    "type": "boolean",
+                    "default": false,
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "hosting.backup.rebuild.caption.partial",
+                      "help": "hosting.backup.rebuild.help.partial"
+                    }
+                  }
+                }
               }
             }
           }
@@ -25675,6 +25686,198 @@
                       },
                       "required": [
                         "task"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.rebuild.accept": {
+      "post": {
+        "operationId": "hosting.backup.rebuild.accept",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "site"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Accepted",
+                      "type": "object",
+                      "properties": {
+                        "site": {
+                          "$ref": "#/components/schemas/Id"
+                        }
+                      },
+                      "required": [
+                        "site"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.rebuild.accept.preview": {
+      "post": {
+        "operationId": "hosting.backup.rebuild.accept.preview",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "site"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "refused": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "items"
                       ]
                     },
                     "meta": {

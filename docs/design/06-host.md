@@ -1623,21 +1623,46 @@ has all its users there are no rows.
 |---|---|
 | `waiting`, `queued`, `running`, `failed` | the site is not back: the rule, a schedule of its own and "Run now" pass it over, a backup by hand is refused with `hosting.backup.error.waits`, and the hourly job neither sends, removes nor counts its copies |
 | `done` | a copy of the site was restored whole, or the user without sites is on the server again |
-| `partial` | a copy was restored that is incomplete or has databases or mailboxes the server did not take, or this server has no PHP of the version of the site |
+| `partial` | a copy was restored that is incomplete or has databases or mailboxes the server did not take, or this server has no PHP of the version of the site. While data is missing, its copies are kept like those of a site that is not back, and a backup by hand is refused with `hosting.backup.error.partial`. A site that lacks only its PHP is backed up as usual |
 
 The hourly job also leaves alone the copies of the sites whose user is absent or not compared yet, row
 or no row. A restore started by hand settles the row and keeps in it the copy and the databases that
-came back; another restore of a site in `done` or `partial` adds its databases to them. A row goes with
-its site, its user or its account. Only a row in `done` or `partial` that names databases outlives its site: it
-stays while another row of the same user is not settled, so that the plan below does not give those
+came back; another restore adds its databases to them. A row goes with
+its site, its user or its account. Only a row that names databases outlives its site, as `done`: it
+stays while another row of the same user is not `done`, so that the plan below does not give those
 databases to another site, and goes with the first look after that. `keel restore` runs the source
-`hosting_backup.rebuild`: rows in `done` and `partial` go, and every other row is `waiting` again without
-its step and task. So nothing begun before the copy was made goes on, and a site that was still waiting
+`hosting_backup.rebuild`: rows in `done` go, a row with `missing` is `partial` without its step and its task
+and keeps what came back, since on the same server the site is live, and every other row is `waiting`
+again. On a new server the comparison finds the user absent, and then, as at every look that writes the
+rows, a row with `missing` that no task holds becomes `waiting` without what came back. So nothing begun before the copy was made goes on, and a site that was still waiting
 when the panel was backed up stays protected, also when its user was already made again by then.
+
+**A site that came back in part.** The last copy with what is missing must not be pushed out by copies
+without it, so a site in `partial` whose data is missing stays protected until a restore makes it `done` or
+an administrator accepts it. When only PHP is lacking, `missing` names nothing and a new copy loses
+nothing, so the copies go on. A row from before the column has an empty object there: what it lacks is not
+known, so it is protected. The column `missing` keeps what the last restore left out: `databases`, `postgres`,
+`mailboxes` and the number of `files` the copy itself lacked. It is set in `partial` and says, while the
+site is restored once more, that it was back in part: a site the task gives back is `partial` again and not
+`waiting`, and one whose repeat fails is `failed`, stays protected and can still be accepted.
+
+A restore, by hand or by the task, makes the row `done` only when everything in `missing` came back with
+it. A database that came back with another site of the user counts as back. What an older copy does not
+have stays in `missing`, next to what that copy left out itself, and the site stays `partial`. The panel
+knows only the number of the `files` and not their names, so no restore proves that they are back: such a
+site is settled by an administrator who accepts it.
+
+- `hosting.backup.rebuild.accept.preview`, for administrators, takes the id of the `site` and answers with
+  the confirmation (`ConfirmPreview`): the names of what did not come back in `items`, and in `banner` that
+  the rule starts to remove old copies. A database that came back with another site of the user is not
+  named, and PHP is looked up at that moment.
+- `hosting.backup.rebuild.accept`, for administrators, takes the same `site` and makes the row `done`. The
+  databases that are back stay in it. A row that is not `partial`, and not `failed` after it was, is
+  refused with `hosting.backup.rebuild.error.not_partial`, an unknown one with `.gone`.
 
 A site without a copy does not wait, since there is nothing to restore it from and nothing to protect. Its
 row is marked `lost`: it stands in the plan as a site that does not come back, also after its user was made
-again, and it blocks no backup and no counting. A row in `waiting` or `failed` whose last copy is gone is
+again, and it blocks no backup and no counting. A row in `waiting`, `failed` or `partial` whose last copy is gone is
 marked with the next look, at the latest in the hourly job. The mark goes when a copy is found while the
 user is still away, or with a restore by hand. Once the user is there, a new copy can only be one of the
 empty site, so it brings nothing back.
@@ -1648,7 +1673,9 @@ cannot be looked at counts as there.
 
 **The plan of a restore.** `hosting.backup.rebuild.plan`, internal and for administrators, says of every
 site that waits whether it comes back: `ready`, `short` or `barred`, with the reasons as translation keys.
-It changes nothing and is computed anew each time.
+It changes nothing and is computed anew each time. It tells of a press without `partial`: a site that is
+back in part stands there with its state and without a copy, and the databases of its newest copy wait for
+it like those of a `barred` one.
 
 - The copy is the newest one this server can open: an archive that is here, or a copy in the state
   `stored`. A copy whose key or whose storage secret the panel cannot unseal (`Copies::locked`) is passed
@@ -1664,7 +1691,7 @@ A copy holds every database of the hosting user and not only those of the site, 
 database to one site: the one with the newest chosen copy that has it. A site that is `barred` because its
 storage is `down` or its copy does not open takes part with that copy: its databases wait for it, and a
 site with an older copy that has them is `short` without them. A database that already came back
-with a site in `done` or `partial` is given to none. `hosting.backup.apply` takes the share of its site as
+with any site is given to none, also not to its own site when that one is restored again. `hosting.backup.apply` takes the share of its site as
 `share` and leaves the other databases of the copy alone; without `share` it restores all of them. A
 restore with a share is whole when its share came back and `held` in it is empty: `held` names the databases
 of the copy that wait for another site, and the site is `partial` without them. A site that waits is `partial` when this server
@@ -1674,8 +1701,10 @@ has no PHP of its version.
 Under the locks of the rows it puts every row in `waiting` or `failed` into `queued` with the id of one
 task and starts `hosting.backup.rebuild.run`. While a row is `queued` or `running` a second press is
 refused with `hosting.backup.rebuild.error.running`, and without a row to take with `.none`. The press
+takes a site that is back in part, `partial` or `failed` after it was, only with the parameter `partial`,
+which is `false` by default: such a site is live, and its copy is older than what changed on it since. It
 asks nothing of the host, since it holds a transaction; the task makes the plan and gives the rows that
-are `barred` back to `waiting`. It works in this order:
+are `barred` back to `waiting` or `partial`. It works in this order:
 
 1. A copy that has to be fetched needs twice its size and 1 GiB free in the root `transfer`, the rule of
    `Copies::fetch` (`room_for`). A site whose copy does not fit is `failed` before anything is changed, and
@@ -1690,7 +1719,7 @@ are `barred` back to `waiting`. It works in this order:
    error.
 4. The sites, one by one, the newest copy first, with `restore` inside the task and the share of the plan.
    The plan is made anew before each site. A site that is no longer `queued` and not back, for example one
-   that failed in this task, holds its databases like one that is `barred`. A site goes on only when its row is still `queued`, so one that
+   that failed or came back in part in this task or a `partial` one the press did not take, holds its databases like one that is `barred`. A site goes on only when its row is still `queued`, so one that
    was restored by hand or deleted meanwhile is passed over. An error makes the row `failed` with its key,
    and the next site follows.
 5. The server blocks of all sites of these users are drawn at once (`Sites::refresh`).
@@ -1698,8 +1727,11 @@ are `barred` back to `waiting`. It works in this order:
 The state is in the rows, not in the task. The task is resumable: after a restart of the panel a row in
 `running` is `queued` again and its site is restored from the beginning, and no settled row is touched. A
 cancel fails the site whose copy is being fetched, with `hosting.backup.rebuild.error.stopped`; a site past
-that point comes back to its end, and the rest waits. A next press takes only what is `failed` or `waiting`.
-Rows in `done` and `partial` stay with their databases, so an older copy never overwrites them. Rows of a
+that point comes back to its end, and the rest waits. A next press takes what is `failed` or
+`waiting`. With `partial` it also takes the sites that are back in part: their files and letters are unpacked
+from the newest copy once more, over what changed since, while the databases that are back are left as they
+are. So a site whose database came back later with another one is `done` after such a press. Rows stay with their databases, so
+an older copy never overwrites them. Rows of a
 task that is gone, for example one cancelled before it began, are freed at the next press and in the hourly
 job.
 

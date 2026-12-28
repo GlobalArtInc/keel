@@ -13,7 +13,7 @@ use keel_hosting_web::api::Sites;
 use keel_system::backup::api::{Copies, CopyState, CopyView, StorageChoice, StorageState, choices};
 
 use super::row::{Column, Entity};
-use super::{BATCH, DONE, PARTIAL, WAITING, homeless};
+use super::{BATCH, DONE, WAITING, homeless};
 use crate::STATE_ACTIVE;
 use crate::away::SOURCE;
 use crate::back::is_there;
@@ -31,7 +31,7 @@ pub(super) const NONE: &str = "hosting.backup.rebuild.reason.none";
 const SEALED: &str = "hosting.backup.rebuild.reason.sealed";
 const STORAGE: &str = "hosting.backup.rebuild.reason.storage";
 const POSTGRES: &str = "hosting.backup.rebuild.reason.postgres";
-const PHP: &str = "hosting.backup.rebuild.reason.php";
+pub(super) const PHP: &str = "hosting.backup.rebuild.reason.php";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -351,11 +351,17 @@ pub(super) async fn plan<P>(
 
     let mut claimed: BTreeMap<String, Claimed> = BTreeMap::new();
     let mut planned = Vec::with_capacity(rows.len());
+    let mut in_part = BTreeSet::new();
     for row in rows {
-        if [DONE, PARTIAL].contains(&row.state.as_str()) {
-            let back = claimed.entry(row.user_id).or_default();
+        if row.is_in_part() {
+            in_part.insert(row.id.clone());
+        }
+        if row.has_databases_back() {
+            let back = claimed.entry(row.user_id.clone()).or_default();
             back.databases.extend(row.databases.0);
             back.postgres.extend(row.postgres.0);
+        }
+        if row.state == DONE {
             continue;
         }
         let is_gone = row.lost && !away.contains(&row.user_id);
@@ -438,8 +444,10 @@ pub(super) async fn plan<P>(
             one.bar(reason);
             continue;
         }
-        let is_passed_over =
-            queued.is_some_and(|queued| one.row.as_ref().is_none_or(|row| !queued.contains(row)));
+        let is_passed_over = match queued {
+            Some(queued) => one.row.as_ref().is_none_or(|row| !queued.contains(row)),
+            None => one.row.as_ref().is_some_and(|row| in_part.contains(row)),
+        };
         if is_passed_over {
             claimed.hold(&row);
             continue;
