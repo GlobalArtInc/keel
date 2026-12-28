@@ -19,10 +19,10 @@ const CONFIG_MAX: usize = 16_384;
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct SiteConfigSet {
     id: Id,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String", length(max = CONFIG_MAX), extend("x-ui" = json!({ "control": "code" })))]
     server: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String", length(max = CONFIG_MAX), extend("x-ui" = json!({ "control": "code" })))]
     pool: Option<String>,
 }
@@ -103,11 +103,7 @@ pub(crate) fn set(turn: Turn) -> FunctionDef {
                 .update(tx)
                 .await?;
                 apply_after_commit(&call, &turn, vec![row.id], Files::Keep)?;
-                Ok(SiteConfigSet {
-                    id: params.id,
-                    server: Some(row.server_config),
-                    pool: Some(row.pool_config),
-                })
+                Ok(params.clone())
             }
         })
 }

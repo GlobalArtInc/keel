@@ -1775,7 +1775,8 @@ An edit changes what it names. In `hosting.site.edit`, `hosting.site.config.set`
 the aliases a call names are checked against those of others. An empty value is a value: `[]` clears
 the aliases of a site and the aliases and forwards of a mailbox, an empty text clears an override, an
 empty `directory` of an FTP login is the document root of its site, and `php` sent as `null` turns PHP
-off.
+off. `hosting.site.config.set` answers the fields the call named and no other; what is saved is read
+with `hosting.site.config.get`.
 
 ### PostgreSQL for clients
 

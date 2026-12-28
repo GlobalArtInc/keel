@@ -35660,7 +35660,6 @@
                   "server": {
                     "type": "string",
                     "maxLength": 16384,
-                    "default": null,
                     "x-ui": {
                       "control": "code"
                     }
@@ -35668,7 +35667,6 @@
                   "pool": {
                     "type": "string",
                     "maxLength": 16384,
-                    "default": null,
                     "x-ui": {
                       "control": "code"
                     }
@@ -35702,7 +35700,6 @@
                         "server": {
                           "type": "string",
                           "maxLength": 16384,
-                          "default": null,
                           "x-ui": {
                             "control": "code"
                           }
@@ -35710,7 +35707,6 @@
                         "pool": {
                           "type": "string",
                           "maxLength": 16384,
-                          "default": null,
                           "x-ui": {
                             "control": "code"
                           }

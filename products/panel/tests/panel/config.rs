@@ -119,10 +119,12 @@ async fn an_override_is_rendered_into_the_server_block_and_the_pool_and_answered
         (json!({ "id": id, "pool": POOL }), SERVER, POOL),
         (json!({ "id": id, "server": "" }), "", POOL),
     ] {
-        let saved = harness.call(Who::Admin, SET, named).await;
-        assert_eq!(data(&saved)["server"], json!(server));
-        assert_eq!(data(&saved)["pool"], json!(pool));
+        let saved = harness.call(Who::Admin, SET, named.clone()).await;
+        assert_eq!(*data(&saved), named);
         active(&harness, &id).await;
+        let kept = harness.call(Who::Admin, GET, json!({ "id": id })).await;
+        assert_eq!(data(&kept)["server"], json!(server));
+        assert_eq!(data(&kept)["pool"], json!(pool));
         let vhost = read(&site.vhost(DOMAIN));
         assert_eq!(
             vhost.contains("location /status {"),
