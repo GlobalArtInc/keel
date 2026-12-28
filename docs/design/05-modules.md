@@ -734,7 +734,8 @@ r.contribute(
   attempt failed. What its services do, such as "Off, vsftpd is still running", is said in place of
   the last two. `taskId` leads to the task, and the reason stands above the list. Turn on of such a
   row opens a window from `keel.component.on_preview`, which names what is installed with its size,
-  or says why the server refuses. Without the window, from the API or from the Services screen, the
+  or says why the server refuses. A component whose programs have every package and only wait to be
+  prepared is not named there. Without the window, from the API or from the Services screen, the
   same call installs too.
 - A service that does not follow fails the task with `keel.component.error.not_stopped` or
   `not_started`, the reason of each service being in its log. The record keeps the choice, the list

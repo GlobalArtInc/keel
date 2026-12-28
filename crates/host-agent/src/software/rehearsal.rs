@@ -479,6 +479,9 @@ fn a_whole_bind_is_partial_until_the_index_of_the_zones_is_there_and_its_configu
     let elsewhere = server.path("elsewhere");
     let moved = format!("  file_roots: {{ named: {} }}\n", elsewhere.display());
     assert_eq!(state(&moved), "installed");
+    fs::remove_dir(server.path("etc/bind/keel")).unwrap();
+    server.set("etc/bind/keel", "");
+    assert_eq!(state(SHIPPED), "installed");
     assert_eq!(fs::read_to_string(server.path(conf)).unwrap(), own);
     assert_eq!(server.calls(), Vec::<String>::new());
 }

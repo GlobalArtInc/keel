@@ -2,8 +2,8 @@ use keel_kernel::Composition;
 use keel_sdk::prelude::*;
 use keel_sdk::system::TaskSpec;
 use keel_sdk::{
-    ComponentServices, ProgramPolicy, Registrar, ServiceNow, ServiceOutcome, ServiceTarget,
-    SetupWords,
+    ComponentPrograms, ComponentServices, ProgramNow, ProgramPolicy, ProgramState, Registrar,
+    ServiceNow, ServiceOutcome, ServiceTarget, SetupWords,
 };
 use keel_types::ui::Action;
 use keel_types::{Context, Scope};
@@ -50,6 +50,24 @@ impl ComponentServices for Unit {
     }
 }
 
+struct Engine;
+
+#[async_trait]
+impl ComponentPrograms for Engine {
+    async fn list(&self, _: &Call<()>) -> Result<Vec<ProgramNow>> {
+        Ok(vec![ProgramNow {
+            id: "podman".to_owned(),
+            title: "Podman".to_owned(),
+            state: ProgramState::Partial,
+            version: None,
+            note: None,
+            open: None,
+            count: None,
+            removal: None,
+        }])
+    }
+}
+
 static YARD: ModuleDef = ModuleDef {
     id: "yard",
     version: "0.1.0",
@@ -76,6 +94,7 @@ static YARD: ModuleDef = ModuleDef {
                 part("port")
                     .order(30)
                     .needs(["yard.gate"])
+                    .programs(Engine)
                     .installs(&["podman"])
                     .restarts_if(|| true),
             )
@@ -201,6 +220,22 @@ async fn one_press_installs_what_is_missing_then_turns_the_component_on_and_star
         (&json!(true), &Value::Null)
     );
     assert_eq!(bench.crane.queued(SETUP).len(), 1);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_program_that_only_waits_to_be_prepared_is_not_named_among_what_is_installed() {
+    let bench = yard().await;
+    let both = pick(&["yard.lift", "yard.port"]);
+    let named = "Will be installed: Podman. 31 MB to download, 118 MB on the disk";
+    let window = bench.data(ON_PREVIEW, both.clone()).await;
+    assert_eq!(window["items"][0], json!(named));
+    bench.crane.inner().unprepared = true;
+    let window = bench.data(ON_PREVIEW, both).await;
+    let starts = "At the end the services start, and from then on they start with the server";
+    let restart = "At the end the panel restarts. This takes a few seconds, and you stay signed in";
+    assert_eq!(window["items"], json!([starts, restart]));
+    press(&bench).await;
     bench.finish().await;
 }
 
