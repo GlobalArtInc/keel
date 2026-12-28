@@ -1652,7 +1652,7 @@ a server, also of those that take no connections. Every function is for administ
 | `hosting.backup.database.delete`, `.delete.preview` | as for sites: a stored copy leaves the server and stays in the storage, `everywhere` removes both |
 | `hosting.backup.database.download` | the dump from this server, or from the storage when it is only there |
 | `hosting.backup.database.rule.get`, `.rule.edit` | the rule of one `server`: which databases, when, how many copies and where. Neither asks the server which databases it has |
-| `hosting.backup.database.rule.form` | what the form of the rule opens with: the answer of `.rule.get` and `notes`, the warnings above its fields |
+| `hosting.backup.database.rule.form` | what the form of the rule opens with: the answer of `.rule.get`, save for the copies on the server and the storage of an unsaved rule, and `notes`, shown above its fields |
 | `hosting.backup.database.rule.options` | the databases of the form, with `scope.server`: the name, and as `hint` the size, the owner and whether the login of the panel cannot read it. A listed database the server no longer has says so |
 | `hosting.backup.database.rule.run` | starts the copies of the rule now, also while it is off, and answers their number in `started` |
 | `hosting.backup.database.check` | which databases of a `server` the login of the panel reads whole, what the others lack and the commands that give it |
@@ -1674,14 +1674,16 @@ one that was deleted and made again under the same name counts anew, and its cop
 earlier ones. Copies of a database the panel does not know are counted by its name. While a server has no
 rule, or its rule is off, a copy stays on this server and at least 7 are kept.
 
-The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a
-server. Its fields are those of the rule of all sites and two more: `which` is `all`, every database and
-the later ones too, or `chosen`, and `databases` lists the chosen ones as `{ database, copy }`, of which
-those with `copy` are kept. A call without `databases` keeps the saved list, which is what the form sends
-while it takes all. Until the rule is saved, `.rule.get` shows a rule that is off: every day at 01:00,
-all databases, 3 copies on the server and 30 in a storage. A rule that is on, chooses and has no database
-is refused on `databases`. The names are not compared with the server, which may be away while the rule
-is saved.
+The rule of a server is a row of `hosting_backup_rule` with the scope `databases`, at most one for a server.
+Its fields are those of the rule of all sites and two more: `which` is `all`, every database and the later
+ones too, or `chosen`, and `databases` lists the chosen ones as `{ database, copy }`, of which those with
+`copy` are kept. A call without `databases` keeps the saved list, which is what the form sends while it
+takes all. Until the rule is saved, `.rule.get` shows a rule that is off: every day at 01:00, all databases,
+3 copies on the server and 30 in a storage. While a storage that works has a password, `.rule.form` opens an
+unsaved rule with 1 copy on the server instead and with the first such storage by name chosen; `keepLocal`
+of `.rule.edit` is required, so a call has no default of its own. A rule that is on, chooses and has no
+database is refused on `databases`. The names are not compared with the server, which may be away while the
+rule is saved.
 
 The form of the rule has the sections of the rule of all sites, after one that says which databases.
 `.rule.form` and `.rule.options` share one look at a server: it is kept for 10 seconds, a second caller
@@ -1691,6 +1693,15 @@ and those that give more than reading in another, which says so. A further warni
 with large objects for which there is no command. When the server does not answer in time, a warning says
 that the list cannot be shown; when it cannot be asked for another reason, the warning gives that reason,
 in the words `.check` has for a database. The options are then the saved names, and saving keeps them.
+One more warning names the closed databases that have neither a command nor the warning about large objects,
+and another the databases whose rights were not checked: each 10 names at most and the number of the rest. A
+further one says that the storage of the saved rule has no password. The last note gives the size of the
+databases the rule takes, of those that told it, and the free space of the disk that holds the copies. It is
+a warning with its own text when that size times the copies kept on the server, counted as at least one
+since a copy is made here before it is sent, and the 1 GiB a copy has to leave free do not fit into the free
+space and what the finished copies of this server already take there. The free space it names is that of the
+disk alone. The note is left out when no database the rule takes told its size or the free space cannot be
+asked.
 
 The hourly job runs `hosting.backup.database.due` after the rules of sites. It moves `next_at` of all rules
 that came due in a transaction of its own, before it asks any server, so a panel that stops in between

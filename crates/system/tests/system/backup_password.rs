@@ -7,7 +7,7 @@ use keel_sdk::system::SecretCipher;
 use keel_system::backup::MODULE;
 use keel_system::backup::api::{Fault, Step};
 use keel_system::backup::storage::{
-    CHANGED, CONNECTED, CREATE, GET, KEY, LIST, PASSWORD, PREVIEW, REKEYED, UPDATE,
+    CHANGED, CONNECTED, CREATE, GET, KEY, LIST, OPTIONS, PASSWORD, PREVIEW, REKEYED, UPDATE,
 };
 use keel_testkit::{Harness, Who, tokio};
 
@@ -287,6 +287,25 @@ async fn a_password_that_was_not_changed_leaves_the_earlier_key_file() {
     refuses(bucket, 1, 2, Fault::Slow);
     let error = refused(&harness, PASSWORD, wanted).await;
     assert_eq!(error, at("", "unrestored"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn only_a_storage_without_a_password_is_marked_where_one_is_chosen() {
+    let harness = boot().await;
+    let bare = data(&harness, CREATE, given("bare-choice")).await;
+    let sealed = data(&harness, CREATE, locked("sealed-choice")).await;
+    let options = data(&harness, OPTIONS, json!({})).await;
+    let hint = |id: &Value| {
+        let choices = options["data"].as_array().expect("choices");
+        let choice = choices.iter().find(|choice| choice["value"] == *id);
+        choice.expect("a choice")["hint"].clone()
+    };
+    assert_eq!(
+        hint(&bare["id"]),
+        json!("without a password: copies lie there unencrypted")
+    );
+    assert_eq!(hint(&sealed["id"]), Value::Null);
     harness.finish().await;
 }
 
