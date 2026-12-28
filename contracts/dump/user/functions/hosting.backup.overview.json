@@ -165,6 +165,8 @@
       "HostingBackupStanding": {
         "type": "string",
         "enum": [
+          "lost",
+          "absent",
           "failed",
           "unsent",
           "waiting",
@@ -333,9 +335,11 @@
         "type": "status",
         "sortable": true,
         "map": {
+          "absent": "warning",
           "failed": "danger",
           "first": "neutral",
           "incomplete": "warning",
+          "lost": "danger",
           "off": "neutral",
           "ok": "success",
           "running": "info",

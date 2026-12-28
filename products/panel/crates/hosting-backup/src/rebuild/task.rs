@@ -17,6 +17,7 @@ use keel_hosting_users::api::{HostingTransfer, HostingUsers};
 use keel_hosting_web::api::Sites;
 use keel_system::backup::api::room_for;
 
+use super::accept::GONE;
 use super::plan::{Chosen, NONE, Outlook, Planned, Unasked, plan, read};
 use super::row::{ActiveModel, Column, Entity, Model};
 use super::{
@@ -26,10 +27,10 @@ use super::{
 use crate::run::{origin, restore};
 use crate::{CLASS, USER_REPAIR, names};
 
-const REBUILD: &str = "hosting.backup.rebuild";
+pub(super) const REBUILD: &str = "hosting.backup.rebuild";
 const RUN: &str = "hosting.backup.rebuild.run";
 const UNDERWAY: &str = "hosting.backup.rebuild.error.running";
-const NOTHING: &str = "hosting.backup.rebuild.error.none";
+pub(super) const NOTHING: &str = "hosting.backup.rebuild.error.none";
 const USER_GET: &str = "hosting.user.get";
 const USER_NOT_FAILED: &str = "hosting.user.error.not_failed";
 const DATABASE_REPAIR: &str = "hosting.database.repair";
@@ -37,7 +38,7 @@ const LOGIN_REPAIR: &str = "hosting.database.user.repair";
 const NEEDS: [&str; 4] = [RUN, USER_REPAIR, DATABASE_REPAIR, LOGIN_REPAIR];
 const USER_ERROR: &str = "error";
 const USER_HERE: [&str; 2] = ["active", "suspended"];
-const FETCHING: &str = "fetching";
+pub(super) const FETCHING: &str = "fetching";
 pub(crate) const UNPACKING: &str = "unpacking";
 pub(crate) const IMPORTING: &str = "importing";
 const STEP: Duration = Duration::from_millis(250);
@@ -59,6 +60,7 @@ struct Asked {
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.backup.rebuild.caption.partial", "help": "hosting.backup.rebuild.help.partial" })))]
     partial: bool,
+    site: Option<Id>,
 }
 
 #[derive(Deserialize)]
@@ -98,13 +100,18 @@ async fn asked(call: &Call<Asked>) -> Result<TaskRef> {
     }
     let users = call.require::<dyn HostingUsers>()?;
     let away = homeless(users.as_ref(), tx, &rows).await?;
-    let wanted: Vec<String> = rows
-        .into_iter()
-        .filter(|row| AT_REST.contains(&row.state.as_str()))
-        .filter(|row| call.params().partial || !row.is_in_part())
-        .filter(|row| !row.lost || away.contains(&row.user_id))
-        .map(|row| row.id)
-        .collect();
+    let wanted: Vec<String> = match &call.params().site {
+        Some(site) => {
+            let row = of_site(&rows, site)?;
+            let is_wanted = is_taken(row, true, &away);
+            is_wanted.then(|| row.id.clone()).into_iter().collect()
+        }
+        None => rows
+            .into_iter()
+            .filter(|row| is_taken(row, call.params().partial, &away))
+            .map(|row| row.id)
+            .collect(),
+    };
     if wanted.is_empty() {
         return Err(KeelError::conflict(NOTHING));
     }
@@ -133,6 +140,19 @@ async fn asked(call: &Call<Asked>) -> Result<TaskRef> {
         .await?;
     call.after_commit(move |_| async move { runner.wake(task).await });
     Ok(TaskRef::new(task))
+}
+
+pub(super) fn of_site<'a>(rows: &'a [Model], site: &Id) -> Result<&'a Model> {
+    let site = site.to_string();
+    rows.iter()
+        .find(|row| row.site_id.as_deref() == Some(site.as_str()))
+        .ok_or_else(|| KeelError::not_found(GONE).param("site", site))
+}
+
+pub(super) fn is_taken(row: &Model, partial: bool, away: &BTreeSet<String>) -> bool {
+    AT_REST.contains(&row.state.as_str())
+        && (partial || !row.is_in_part())
+        && (!row.lost || away.contains(&row.user_id))
 }
 
 pub(crate) fn run() -> FunctionDef {

@@ -1,7 +1,9 @@
 use std::io::{self, Write};
 use std::os::fd::AsFd;
+use std::path::Path;
 
-use rustix::fs::fstatvfs;
+use rustix::fs::{fstatvfs, statvfs};
+use rustix::io::Errno;
 
 pub(crate) const ROOM: Room = Room {
     spare: 1024 * 1024 * 1024,
@@ -83,6 +85,17 @@ impl<W: Write, F: FnMut() -> io::Result<u64>> Write for Sparing<W, F> {
 pub(crate) fn free(place: impl AsFd) -> io::Result<u64> {
     let vfs = fstatvfs(place)?;
     Ok(vfs.f_bavail.saturating_mul(vfs.f_frsize))
+}
+
+pub(crate) fn free_under(path: &Path) -> io::Result<u64> {
+    for folder in path.ancestors().skip(1) {
+        match statvfs(folder) {
+            Ok(vfs) => return Ok(vfs.f_bavail.saturating_mul(vfs.f_frsize)),
+            Err(Errno::NOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
 }
 
 pub(crate) fn lacking(error: &io::Error) -> bool {

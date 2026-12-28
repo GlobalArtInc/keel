@@ -16,6 +16,7 @@ use crate::databases::{self, Copied};
 use crate::functions::{CREATE, LIST, SITE_COPIES};
 use crate::listed::SCOPE_SITE;
 use crate::plan::Plan;
+use crate::rebuild::{self, Absence, Gone};
 use crate::rules::EDIT;
 use crate::seat::{Attempt, Kept, Passage, Seat, Voice};
 use crate::{
@@ -28,6 +29,7 @@ const OF_A_FORGOTTEN_SERVER: &str = "hosting.backup.overview.database_gone";
 const TOTAL: &str = "hosting.backup.overview.total";
 const TOTAL_FIRST: &str = "hosting.backup.overview.total_first";
 const TOTAL_OFF: &str = "hosting.backup.overview.total_off";
+const TOTAL_ABSENT: &str = "hosting.backup.overview.total_absent";
 const TOTAL_DATABASES: &str = "hosting.backup.overview.total_databases";
 const TOTAL_DATABASES_FIRST: &str = "hosting.backup.overview.total_databases_first";
 const TOTAL_DATABASES_OFF: &str = "hosting.backup.overview.total_databases_off";
@@ -37,6 +39,12 @@ const NOTICE_OPEN: &str = "hosting.backup.overview.notice.open";
 const NO_SITES_TITLE: &str = "hosting.backup.overview.no_sites.title";
 const NO_SITES_TEXT: &str = "hosting.backup.overview.no_sites.text";
 const NO_SITES_OPEN: &str = "hosting.backup.overview.no_sites.open";
+const ABSENT_TITLE: &str = "hosting.backup.overview.absent.title";
+const ABSENT_TEXT: &str = "hosting.backup.overview.absent.text";
+const ABSENT_OPEN: &str = "hosting.backup.overview.absent.open";
+const PARTIAL_TITLE: &str = "hosting.backup.overview.partial.title";
+const PARTIAL_TEXT: &str = "hosting.backup.overview.partial.text";
+const PARTIAL_OPEN: &str = "hosting.backup.overview.partial.open";
 const EVERY_STATE: &str = "hosting.backup.overview.every_state";
 const NEVER: &str = "hosting.backup.overview.never";
 const SITE_CREATE: &str = "hosting.site.create";
@@ -62,6 +70,8 @@ const DATABASE_PARAMS: [(&str, &str); 2] = [
     rename_all = "lowercase"
 )]
 enum Standing {
+    Lost,
+    Absent,
     Failed,
     Unsent,
     Waiting,
@@ -74,7 +84,9 @@ enum Standing {
 }
 
 impl Standing {
-    const EVERY: [Self; 9] = [
+    const EVERY: [Self; 11] = [
+        Self::Lost,
+        Self::Absent,
         Self::Failed,
         Self::Unsent,
         Self::Waiting,
@@ -88,6 +100,8 @@ impl Standing {
 
     const fn as_str(self) -> &'static str {
         match self {
+            Self::Lost => "lost",
+            Self::Absent => "absent",
             Self::Failed => "failed",
             Self::Unsent => "unsent",
             Self::Waiting => "waiting",
@@ -103,7 +117,12 @@ impl Standing {
     const fn needs_attention(self) -> bool {
         matches!(
             self,
-            Self::Failed | Self::Unsent | Self::Waiting | Self::Incomplete
+            Self::Lost
+                | Self::Absent
+                | Self::Failed
+                | Self::Unsent
+                | Self::Waiting
+                | Self::Incomplete
         )
     }
 
@@ -155,6 +174,18 @@ struct Row {
 }
 
 impl Row {
+    fn away(mut self, absence: Option<&Absence>) -> Self {
+        if let Some(absence) = absence {
+            self.state = if absence.is_lost {
+                Standing::Lost
+            } else {
+                Standing::Absent
+            };
+            self.reason.clone_from(&absence.reason);
+        }
+        self
+    }
+
     fn of(voice: &Voice, id: String, domain: String, kind: Subject, judged: &Judged<'_>) -> Self {
         let newest = judged.newest;
         Self {
@@ -314,6 +345,12 @@ fn told(voice: &Voice, rows: &[Row]) -> Option<String> {
         .filter(|row| row.kind == Subject::Database)
         .count();
     let sites = rows.len() - databases;
+    let absent = that_are(|state| state == Standing::Absent);
+    let lost = that_are(|state| state == Standing::Lost);
+    if absent + lost > 0 {
+        let numbers = json!({ "all": sites, "absent": absent, "lost": lost });
+        return Some(voice.say(TOTAL_ABSENT, numbers));
+    }
     if off == rows.len() {
         let key = if databases > 0 {
             TOTAL_DATABASES_OFF
@@ -354,6 +391,22 @@ fn invitation(voice: &Voice) -> Notice {
         .tone(NoticeTone::Info)
         .text(voice.say(NO_SITES_TEXT, Value::Null))
         .open(voice.say(NO_SITES_OPEN, Value::Null), SITE_CREATE, [])
+}
+
+fn absent(voice: &Voice, gone: &Gone) -> Notice {
+    let numbers = json!({ "sites": gone.sites.len(), "users": gone.users });
+    Notice::new(voice.say(ABSENT_TITLE, numbers))
+        .tone(NoticeTone::Warning)
+        .text(voice.say(ABSENT_TEXT, Value::Null))
+        .open(voice.say(ABSENT_OPEN, Value::Null), rebuild::LIST, [])
+}
+
+fn in_part(voice: &Voice, gone: &Gone) -> Notice {
+    let numbers = json!({ "count": gone.in_part });
+    Notice::new(voice.say(PARTIAL_TITLE, numbers))
+        .tone(NoticeTone::Warning)
+        .text(voice.say(PARTIAL_TEXT, Value::Null))
+        .open(voice.say(PARTIAL_OPEN, Value::Null), rebuild::LIST, [])
 }
 
 struct Overview;
@@ -480,13 +533,15 @@ impl ListSource for Overview {
             .collect();
         let copies = call.require::<dyn Copies>()?;
         let kept = Kept::of(db, copies.as_ref(), SOURCE, &doubtful).await?;
+        let gone = rebuild::gone(call, &voice).await?;
         let mut rows: Vec<Row> = sites
             .into_iter()
             .map(|site| {
                 let of_site = attempts.get(&site.id).map(Vec::as_slice);
                 let cover = Cover::of(rule.as_ref(), exceptions.get(&site.id));
                 let judged = judged(of_site.unwrap_or_default(), &kept, cover);
-                Row::of(&voice, site.id, site.domain, Subject::Site, &judged)
+                let absence = gone.sites.get(&site.id);
+                Row::of(&voice, site.id, site.domain, Subject::Site, &judged).away(absence)
             })
             .collect();
         if voice.is_of_an_administrator() {
@@ -519,7 +574,11 @@ impl ListSource for Overview {
         let before = size.saturating_mul(query.page.saturating_sub(1) as usize);
         let mut page = Page::new(rows.into_iter().skip(before).take(size).collect(), total);
         page.footer = footer;
-        Ok(if has_nothing {
+        Ok(if gone.is_offered {
+            page.notice(absent(&voice, &gone))
+        } else if gone.in_part > 0 {
+            page.notice(in_part(&voice, &gone))
+        } else if has_nothing {
             page.notice(invitation(&voice))
         } else if is_asleep {
             page.notice(warning(&voice))
@@ -554,6 +613,8 @@ fn screen() -> List {
             Column::new(STATE, ColumnType::Status)
                 .sortable()
                 .map([
+                    (Standing::Lost.as_str(), Tone::Danger),
+                    (Standing::Absent.as_str(), Tone::Warning),
                     (Standing::Failed.as_str(), Tone::Danger),
                     (Standing::Unsent.as_str(), Tone::Warning),
                     (Standing::Waiting.as_str(), Tone::Warning),

@@ -19,6 +19,24 @@
           "caption": "hosting.backup.rebuild.caption.partial",
           "help": "hosting.backup.rebuild.help.partial"
         }
+      },
+      "site": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
       }
     }
   },
