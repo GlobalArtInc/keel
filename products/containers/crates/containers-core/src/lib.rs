@@ -59,6 +59,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let poller = Arc::new(Poller::default());
     let started = Arc::clone(&poller);
+    let watching = Arc::clone(&poller);
     for op in ops::all() {
         r.contribute(op);
     }
@@ -160,11 +161,14 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(component::containers())
         .contribute(component::registries())
         .contribute(poller.job())
+        .contribute(busy::hold())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .start(move |ctx| async move { started.attach(&ctx) })
-        .ready(|ctx| async move {
+        .ready(move |ctx| async move {
             ctx.spawn(poll::first(ctx.require::<Scheduler>()?));
+            let caller = ctx.require::<dyn Caller>()?;
+            ctx.spawn(watching.watch(ctx.clone(), caller));
             Ok(())
         });
     logs::register(r);

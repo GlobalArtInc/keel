@@ -8,12 +8,11 @@ use crate::words::{moment, note, problem, say, shown_name};
 
 const LIST: &str = "containers.server.list";
 const OPTIONS: &str = "containers.server.options";
-const CREATE: &str = "containers.server.create";
 const DELETE: &str = "containers.server.delete";
 const ENGINE_RESTART: &str = "containers.server.engine_restart";
 const READ: &str = "containers.server.read";
-const MANAGE: &str = "containers.server.manage";
-const ONLY_LOCAL: &str = "containers.server.error.only_local";
+pub(crate) const MANAGE: &str = "containers.server.manage";
+pub(crate) const ONLY_LOCAL: &str = "containers.server.error.only_local";
 const MAX_OPTIONS: u32 = 100;
 const GIB: f64 = 1_073_741_824.0;
 
@@ -38,18 +37,6 @@ struct Listed {
     disk_used: Option<String>,
     problem: Option<String>,
     can_restart: bool,
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
-#[schemars(
-    crate = "keel::sdk::schemars",
-    rename = "ContainersServerCreate",
-    rename_all = "camelCase"
-)]
-struct Asked {
-    #[serde(default)]
-    name: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -162,11 +149,15 @@ pub(crate) fn list() -> FunctionDef {
                 Column::new("state", ColumnType::Status)
                     .map([
                         ("new", Tone::Neutral),
+                        ("pending", Tone::Warning),
                         ("connected", Tone::Success),
                         ("silent", Tone::Danger),
                         ("no_engine", Tone::Warning),
                         ("no_policy", Tone::Warning),
                         ("error", Tone::Danger),
+                        ("copied", Tone::Danger),
+                        ("restored", Tone::Warning),
+                        ("revoked", Tone::Danger),
                     ])
                     .filter_options(STATES)
                     .text_from("stateText")
@@ -200,14 +191,6 @@ pub(crate) fn list() -> FunctionDef {
             .empty("containers.server.empty", None)
             .invalidate_on(["containers.server.*"]))
         .source(Servers)
-}
-
-pub(crate) fn create() -> FunctionDef {
-    function::<Asked, Asked>(CREATE)
-        .kind(Kind::Action)
-        .access(Level::Admin, MANAGE)
-        .unowned()
-        .handler(|_: Call<Asked>| async move { Err(KeelError::conflict(ONLY_LOCAL)) })
 }
 
 pub(crate) fn delete() -> FunctionDef {

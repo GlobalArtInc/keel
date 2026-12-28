@@ -15123,6 +15123,87 @@
         }
       }
     },
+    "/api/v1/call/containers.server.approve": {
+      "post": {
+        "operationId": "containers.server.approve",
+        "tags": [
+          "containers_server"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.server.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersServerApprove",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "fingerprint": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "id",
+                  "fingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersServerPick",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/containers.server.create": {
       "post": {
         "operationId": "containers.server.create",
@@ -15150,6 +15231,19 @@
                       "string",
                       "null"
                     ],
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "default": null
+                  },
+                  "node": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
                     "default": null
                   }
                 }
@@ -15169,17 +15263,43 @@
                       "const": true
                     },
                     "data": {
-                      "title": "ContainersServerCreate",
+                      "title": "ContainersServerCreated",
                       "type": "object",
                       "properties": {
-                        "name": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "node": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "key": {
                           "type": [
                             "string",
                             "null"
                           ],
-                          "default": null
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "command": {
+                          "type": "string",
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "expiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
                         }
-                      }
+                      },
+                      "required": [
+                        "id",
+                        "node",
+                        "command"
+                      ]
                     },
                     "meta": {
                       "$ref": "#/components/schemas/Meta"
@@ -15434,6 +15554,108 @@
         }
       }
     },
+    "/api/v1/call/containers.server.invite": {
+      "post": {
+        "operationId": "containers.server.invite",
+        "tags": [
+          "containers_server"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.server.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersServerPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersServerCreated",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "node": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "key": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "command": {
+                          "type": "string",
+                          "x-keel": {
+                            "once": true
+                          }
+                        },
+                        "expiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "node",
+                        "command"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/containers.server.list": {
       "post": {
         "operationId": "containers.server.list",
@@ -15643,6 +15865,85 @@
                       "required": [
                         "data",
                         "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.server.reject": {
+      "post": {
+        "operationId": "containers.server.reject",
+        "tags": [
+          "containers_server"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.server.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersServerPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersServerRejected",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "removed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "removed"
                       ]
                     },
                     "meta": {

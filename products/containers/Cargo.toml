@@ -28,8 +28,9 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 keel-dns = { workspace = true }
+keel-link = { workspace = true }
 keel-panel = { workspace = true }
-keel-system = { workspace = true, features = ["audit", "auth", "backup", "cron", "notify", "settings", "stats", "tasks"] }
+keel-system = { workspace = true, features = ["audit", "auth", "backup", "cluster", "cron", "notify", "settings", "stats", "tasks"] }
 keel-testkit = { workspace = true }
 nix = { workspace = true }
 tempfile = { workspace = true }

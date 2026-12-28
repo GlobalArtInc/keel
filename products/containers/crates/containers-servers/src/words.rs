@@ -3,9 +3,12 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::Texts;
 
 use crate::api::{Cause, Reader, STATE_CONNECTED};
-use crate::server::{Model, STATE_ERROR, STATE_NO_ENGINE, STATE_NO_POLICY, STATE_SILENT};
+use crate::server::{
+    Model, STATE_COPIED, STATE_ERROR, STATE_NO_ENGINE, STATE_NO_POLICY, STATE_PENDING,
+    STATE_RESTORED, STATE_REVOKED, STATE_SILENT,
+};
 
-const SETUP: &str = "keel containers setup";
+pub(crate) const SETUP: &str = "keel containers setup";
 
 pub(crate) fn say(texts: &dyn Texts, lang: &str, key: &str, params: Value) -> String {
     texts
@@ -60,6 +63,10 @@ pub(crate) fn note(row: &Model, reader: Reader<'_>) -> Result<Option<String>> {
             "containers.server.note.error",
             json!({ "name": name, "reason": reason(row, reader)? }),
         ),
+        STATE_PENDING => tell("containers.server.note.pending", json!({ "name": name })),
+        STATE_COPIED => tell("containers.server.note.copied", json!({ "name": name })),
+        STATE_RESTORED => tell("containers.server.note.restored", json!({ "name": name })),
+        STATE_REVOKED => tell("containers.server.note.revoked", json!({ "name": name })),
         _ => None,
     })
 }

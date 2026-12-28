@@ -292,20 +292,28 @@
         "sortable": true,
         "map": {
           "connected": "success",
+          "copied": "danger",
           "error": "danger",
           "new": "neutral",
           "no_engine": "warning",
           "no_policy": "warning",
+          "pending": "warning",
+          "restored": "warning",
+          "revoked": "danger",
           "silent": "danger"
         },
         "filter": {
           "options": [
             "new",
+            "pending",
             "connected",
             "silent",
             "no_engine",
             "no_policy",
-            "error"
+            "error",
+            "copied",
+            "restored",
+            "revoked"
           ]
         },
         "beside": true,

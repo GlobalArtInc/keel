@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
-use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::NodeHold;
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use keel::sdk::system::Texts;
 use keel_containers_core::api::{Known, Present, Projects, known, notes, stacks_underway};
+use keel_containers_servers::api::blocking_hold;
 
 use crate::draft::SAVE;
 use crate::entity::listing;
@@ -13,6 +15,8 @@ use crate::state::{state_of, words};
 
 const LIST: &str = "containers.stack.list";
 const SERVERS: &str = "containers.server.options";
+const HOLD: &str = "containers.stacks";
+const HELD: &str = "containers.server.held.stacks";
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -132,4 +136,11 @@ pub(crate) fn list() -> FunctionDef {
             ]))
         .default_sort("name", SortDir::Asc)
         .source(Stacks)
+}
+
+pub(crate) fn hold() -> NodeHold {
+    blocking_hold(HOLD, HELD, |db, server| async move {
+        let stacks = listing::Entity::find().filter(listing::Column::ServerId.eq(server));
+        Ok(stacks.count(&db).await?)
+    })
 }

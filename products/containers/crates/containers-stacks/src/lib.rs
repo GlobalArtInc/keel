@@ -67,6 +67,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .order(20),
         )
         .contribute(component::definition())
+        .contribute(stack::hold())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     Ok(())

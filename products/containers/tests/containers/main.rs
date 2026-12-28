@@ -1,3 +1,4 @@
+mod connect;
 mod create;
 mod files;
 mod page;

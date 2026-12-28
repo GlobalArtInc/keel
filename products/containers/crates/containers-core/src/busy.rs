@@ -1,12 +1,15 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
+use keel::sdk::NodeHold;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select, Set,
+    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Select,
+    Set,
 };
 use keel::sdk::system::TaskRunner;
 use keel::types::{ErrorCode, TaskState};
+use keel_containers_servers::api::blocking_hold;
 
 use crate::actions::whole;
 use crate::entity::{container, image, operation};
@@ -18,9 +21,20 @@ pub(crate) const FRESH: TimeDelta = TimeDelta::hours(1);
 const CONTAINER: &str = "container:";
 const VOLUME: &str = "volume:";
 const NETWORK: &str = "network:";
+const HOLD: &str = "containers.operations";
+const HELD: &str = "containers.server.held.operations";
 const UNFINISHED: [State; 2] = [State::Waiting, State::Sent];
 
 pub(crate) struct Busy(BTreeSet<(String, String)>);
+
+pub(crate) fn hold() -> NodeHold {
+    blocking_hold(HOLD, HELD, |db, server| async move {
+        let open = operation::Entity::find()
+            .filter(operation::Column::ServerId.eq(server))
+            .filter(operation::Column::State.is_in(UNFINISHED.map(State::as_str)));
+        Ok(open.count(&db).await?)
+    })
+}
 
 pub(crate) fn of_container(row: &container::Model) -> Vec<String> {
     vec![of_row(&row.id), of_new(&row.name)]

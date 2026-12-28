@@ -1104,6 +1104,31 @@ compares it with the one on the screen before confirming the server.
   authority and the registry passwords are sealed in the database of the panel. After a break-in
   into the panel the authority is replaced and the servers are connected again. After a break-in
   into a server it is revoked and the passwords that were sent to it are changed.
+- **Connecting.** The nodes, the keys and the certificates belong to the module `cluster`
+  ([13-cluster.md](13-cluster.md)); here is one row of `containers_server` per node.
+  `containers-servers` finds `dyn ClusterNodes` when the panel starts and does not name `cluster` in
+  `requires`: in a binary without it `containers.server.create`, `.invite`, `.approve` and `.reject`
+  answer `containers.server.error.only_local`. `.create` takes either `name`, and calls
+  `cluster.node.invite` in the same transaction, or `node`, a usable node another product has
+  connected: then there is no key and the command is `keel containers setup`. The key and the command
+  are `once` fields. `.invite` issues a new key for the same row and the same node, `.approve` takes
+  the fingerprint the administrator compared, and `.reject` refuses the server that is waiting. It
+  also removes the row of a server that was never approved, unless a stack is kept for it; when its
+  invitation has run out there is nothing to refuse and the row is all that goes. The node keeps its
+  name, so `.create` with the name of a node that was never approved, waits for nobody and has no row
+  here issues a new key for that node, if containers are all it was invited for. An invitation for
+  another product is left alone and the answer is `cluster.node.error.name`. All of them
+  are of the level `admin` and take the number of the row; the number of its node is written once and
+  never changes, since an operation under way does not record it.
+- **What the node allows.** Only a server whose node is `active` and not in doubt is read and changed.
+  The rest is the state of the row: `new` while it is invited, `pending` while it waits for approval,
+  `copied` and `restored` for a doubt, `revoked`. It is settled under the lock of the row before every
+  reading and again before a reading is written, so an answer that comes after the doubt is thrown
+  away. A change in the cluster wakes the panel: a server that was approved, chosen or has just
+  connected is read at once.
+- **What holds a node.** The product tells it with `NodeHold`: `containers.servers` for the row itself,
+  which only warns, and `containers.operations`, `containers.stacks` and `containers.websites`, which
+  block. Nothing in `cluster` asks them yet, so a node can still be revoked with stacks on it.
 - **The poll.** The job `containers.container.poll` reads every server it can reach once a minute,
   and once right after the panel has started. The start does not wait for it, and two runs never
   overlap. Up to eight servers are read at once, those that let the time run out the last time last.
@@ -1854,7 +1879,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 
 | Table | Columns that matter |
 |-------|---------------------|
-| `containers_server` | unique `name`, unique `node` (null for the panel server, whose `name` is `local` and whose label comes from the dictionary), `address`, `engine`, `engine_version`, `shared_ids`, `state` (`new`, `connected`, `silent`, `no_engine`, `error`), load, disk and container counts, `seen_at`, `site_told` and `panel_known` (what the server said of its address for websites), `site_address` (what a person confirmed; section 18) |
+| `containers_server` | unique `name`, unique `node` (null for the panel server, whose `name` is `local` and whose label comes from the dictionary), `address`, `engine`, `engine_version`, `shared_ids`, `state` (`new`, `pending`, `connected`, `silent`, `no_engine`, `no_policy`, `error`, `copied`, `restored`, `revoked`), load, disk and container counts, `seen_at`, `site_told` and `panel_known` (what the server said of its address for websites), `site_address` (what a person confirmed; section 18) |
 | `containers_container` | `server_id`, `engine_id`, `name` (unique per server), `project`, `service`, `image`, `digest`, `kind` (`own`, `foreign`, `violator`), `shared_ids`, `reasons`, `status` (`created`, `running`, `restarting`, `paused`, `stopped`, `failed`, `violates`, `unknown`), `health`, `exit_code`, `want`, `spec`, usage, `ports`, `address`, `update_tag` |
 | `containers_image` | `server_id`, `engine_id`, `repository`, `tag`, `digest`, `size`, `state` (`used`, `unused`, `ready`, `kept`), `used_by`, `update_tag` |
 | `containers_volume` | `server_id`, `name` (unique per server), `driver`, `size`, `own`, `used_by` |

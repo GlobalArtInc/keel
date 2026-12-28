@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -9,10 +9,10 @@ use keel::sdk::TaskHandle;
 use keel::sdk::futures::future::BoxFuture;
 use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::serde_json;
-use keel::sdk::system::{Caller, CallerOptions, TaskRunner, Texts};
+use keel::sdk::system::{Caller, CallerOptions, ContextExt, TaskRunner, Texts};
 use keel::sdk::tokio::sync::Mutex as Exclusive;
 use keel::sdk::tokio::time::{Instant, sleep, timeout};
-use keel_containers_servers::api::{Fault, Server, Servers};
+use keel_containers_servers::api::{Fault, Presence, Server, Servers};
 use keel_host::api::HostExecutor;
 use keel_system::cron::api::{
     CronJob, ERROR_NOT_LEADER, ERROR_RUNNING, JobRun, JobRunExt, Scheduler, owner,
@@ -69,12 +69,15 @@ pub(crate) struct Polled {
     changed: Changed,
 }
 
+type Known = BTreeMap<String, Presence>;
 type Outcome<T> = std::result::Result<T, Fault>;
 
 #[async_trait]
 trait Visitor: Send + Sync {
     type Begun: Send;
     type Found: Send;
+
+    async fn opens(&self, server: &Server) -> Result<bool>;
 
     async fn begin(&self, server: &Server, former: &mut Former) -> Result<Outcome<Self::Begun>>;
 
@@ -139,10 +142,6 @@ impl Poller {
         let db = run.db();
         let servers = attached.servers.list(&db).await?;
         self.lanes.keep(&servers);
-        let reachable: Vec<&Server> = servers
-            .iter()
-            .filter(|server| reach::is_reachable(server))
-            .collect();
         let voice = Voice {
             principal: owner(),
             request_id: run.request_id(),
@@ -154,7 +153,80 @@ impl Poller {
             db: &db,
             voice: &voice,
         };
-        go_round(&self.lanes, &reachable, &visits).await
+        let servers: Vec<&Server> = servers.iter().collect();
+        go_round(&self.lanes, &servers, &visits).await
+    }
+
+    pub(crate) async fn watch(self: Arc<Self>, ctx: Context, caller: Arc<dyn Caller>) {
+        let changes = self
+            .attached()
+            .and_then(|attached| attached.servers.changes());
+        let mut changes = match changes {
+            Ok(Some(changes)) => changes,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::error!(%error, "a server that connects is polled within a minute and not at once");
+                return;
+            }
+        };
+        let mut known = None;
+        loop {
+            match self.look(&ctx, &caller, known.as_ref()).await {
+                Ok(seen) => known = Some(seen),
+                Err(error) => {
+                    tracing::warn!(%error, "what changed about the servers was not read; the poll reads it within a minute");
+                }
+            }
+            if !changes.next().await {
+                return;
+            }
+        }
+    }
+
+    async fn look(
+        self: &Arc<Self>,
+        ctx: &Context,
+        caller: &Arc<dyn Caller>,
+        known: Option<&Known>,
+    ) -> Result<Known> {
+        let attached = self.attached()?;
+        if !attached.components.shown(JOB) {
+            return Ok(Known::new());
+        }
+        let db = ctx.db();
+        let seen = attached.servers.presence(&db).await?;
+        let Some(known) = known else {
+            return Ok(seen);
+        };
+        let mut servers = attached.servers.list(&db).await?;
+        servers.retain(|server| {
+            let now = seen.get(&server.id);
+            now.is_some_and(|now| is_news(known.get(&server.id).copied(), *now))
+        });
+        if !servers.is_empty() {
+            let poller = Arc::clone(self);
+            let voice = Voice::of_the_panel(caller);
+            ctx.spawn(async move { poller.visit(&db, &voice, &servers).await });
+        }
+        Ok(seen)
+    }
+
+    async fn visit(&self, db: &Db, voice: &Voice, servers: &[Server]) {
+        let servers: Vec<&Server> = servers.iter().collect();
+        let visited = match self.attached() {
+            Ok(attached) => {
+                let visits = Visits {
+                    attached,
+                    db,
+                    voice,
+                };
+                go_round(&self.lanes, &servers, &visits).await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = visited {
+            tracing::warn!(%error, "the servers that connected were not read; the poll reads them within a minute");
+        }
     }
 
     pub(crate) async fn refresh(&self, db: &Db, server: &Server, voice: &Voice) -> Result<()> {
@@ -214,7 +286,8 @@ impl Lane {
 
     async fn wait_and_poll<V: Visitor>(&self, visitor: &V, server: &Server) -> Result<()> {
         let mut former = self.former.lock().await;
-        self.poll(visitor, server, &mut former, PER_READING).await
+        self.poll(visitor, server, &mut former, PER_READING).await?;
+        Ok(())
     }
 
     async fn poll_if_free<V: Visitor>(
@@ -226,8 +299,7 @@ impl Lane {
         let Ok(mut former) = self.former.try_lock() else {
             return Ok(false);
         };
-        self.poll(visitor, server, &mut former, patience).await?;
-        Ok(true)
+        self.poll(visitor, server, &mut former, patience).await
     }
 
     async fn poll<V: Visitor>(
@@ -236,7 +308,10 @@ impl Lane {
         server: &Server,
         former: &mut Former,
         patience: Duration,
-    ) -> Result<()> {
+    ) -> Result<bool> {
+        if !visitor.opens(server).await? {
+            return Ok(false);
+        }
         let until = Instant::now() + PER_READING;
         let begun = timeout(patience, visitor.begin(server, former)).await;
         self.is_hung.store(begun.is_err(), Ordering::Relaxed);
@@ -255,7 +330,8 @@ impl Lane {
                 "the containers of a server were not read; the former rows stay"
             );
         }
-        visitor.write(server, outcome).await
+        visitor.write(server, outcome).await?;
+        Ok(true)
     }
 }
 
@@ -299,10 +375,44 @@ async fn go_round<V: Visitor>(lanes: &Lanes, servers: &[&Server], visitor: &V) -
     }
 }
 
+fn is_news(was: Option<Presence>, now: Presence) -> bool {
+    was.is_none_or(|was| was != now && (was, now) != (Presence::Here, Presence::Away))
+}
+
+impl Visits<'_> {
+    async fn settle(&self, server: &Server) -> Result<bool> {
+        let servers = self.attached.servers.as_ref();
+        let now = self.attached.clock.now();
+        let (is_open, changed) = store::settle(self.db, servers, &server.id, now).await?;
+        self.tell(server, changed).await?;
+        Ok(is_open)
+    }
+
+    async fn tell(&self, server: &Server, changed: Changed) -> Result<()> {
+        if changed.any() {
+            let polled = Polled {
+                server_id: server.id.clone(),
+                changed,
+            };
+            self.voice
+                .tell(POLLED, serde_json::to_value(polled)?)
+                .await?;
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl<'a> Visitor for Visits<'a> {
     type Begun = (Reach, Basis<'a>);
     type Found = Reading;
+
+    async fn opens(&self, server: &Server) -> Result<bool> {
+        if server.local || !reach::is_reachable(server) {
+            return Ok(server.local);
+        }
+        self.settle(server).await
+    }
 
     async fn begin(&self, server: &Server, former: &mut Former) -> Result<Outcome<Self::Begun>> {
         let attached: &'a Attached = self.attached;
@@ -331,20 +441,20 @@ impl<'a> Visitor for Visits<'a> {
             self.attached.clock.now(),
         )
         .await?;
-        if changed.any() {
-            let polled = Polled {
-                server_id: server.id.clone(),
-                changed,
-            };
-            self.voice
-                .tell(POLLED, serde_json::to_value(polled)?)
-                .await?;
-        }
-        Ok(())
+        self.tell(server, changed).await
     }
 }
 
 impl Voice {
+    fn of_the_panel(caller: &Arc<dyn Caller>) -> Self {
+        Self {
+            principal: owner(),
+            request_id: Id::generate().to_string(),
+            caller: Arc::clone(caller),
+            task: None,
+        }
+    }
+
     pub(crate) async fn tell(&self, function: &str, params: Value) -> Result<Value> {
         self.caller
             .call(
@@ -411,8 +521,10 @@ mod tests {
     use super::*;
 
     const PACE: Duration = Duration::from_secs(5);
+    const LOCKED: Duration = Duration::from_secs(60);
 
     struct Fake {
+        locked: Option<&'static str>,
         hangs: Option<&'static str>,
         breaks: &'static [&'static str],
         lingers: bool,
@@ -432,6 +544,7 @@ mod tests {
     impl Fake {
         fn new(hangs: Option<&'static str>, breaks: &'static [&'static str]) -> Self {
             Self {
+                locked: None,
                 hangs,
                 breaks,
                 lingers: false,
@@ -450,6 +563,13 @@ mod tests {
     impl Visitor for Fake {
         type Begun = ();
         type Found = ();
+
+        async fn opens(&self, server: &Server) -> Result<bool> {
+            if self.locked == Some(server.id.as_str()) {
+                sleep(LOCKED).await;
+            }
+            Ok(true)
+        }
 
         async fn begin(&self, server: &Server, _: &mut Former) -> Result<Outcome<()>> {
             {
@@ -653,6 +773,36 @@ mod tests {
             .await
             .expect_err("nothing was written");
         assert_eq!(error.key(), NOT_STARTED);
+    }
+
+    #[test]
+    fn a_server_is_visited_at_once_when_its_node_changes_and_not_when_its_link_is_lost() {
+        let (waits, copied) = (Presence::Closed("pending"), Presence::Closed("copied"));
+        for (was, now, expected) in [
+            (None, waits, true),
+            (Some(waits), waits, false),
+            (Some(waits), Presence::Away, true),
+            (Some(Presence::Away), Presence::Here, true),
+            (Some(Presence::Here), Presence::Here, false),
+            (Some(Presence::Here), Presence::Away, false),
+            (Some(Presence::Here), copied, true),
+        ] {
+            assert_eq!(is_news(was, now), expected, "{was:?} {now:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_server_whose_row_is_locked_holds_back_only_itself() {
+        let (a, b) = (server("a"), server("b"));
+        let visitor = Fake {
+            locked: Some("a"),
+            ..Fake::new(None, &[])
+        };
+        go_round(&Lanes::default(), &[&a, &b], &visitor)
+            .await
+            .expect("the round");
+        let expected = [written("b", None, 5), written("a", None, 65)];
+        assert_eq!(visitor.notes().written, expected);
     }
 
     #[test]
