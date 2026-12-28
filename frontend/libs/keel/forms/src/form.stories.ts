@@ -688,7 +688,10 @@ const RECORD_FORM: Descriptor = {
       type: { type: 'string', enum: ['A', 'TXT'] },
       value: {
         type: 'string',
-        'x-keel': { optionsBy: { field: 'type', cases: { A: 'demo.address.options' } } },
+        'x-keel': {
+          checkBy: { field: 'type', cases: { A: 'ipv4' } },
+          optionsBy: { field: 'type', cases: { A: 'demo.address.options' } },
+        },
       },
     },
   },

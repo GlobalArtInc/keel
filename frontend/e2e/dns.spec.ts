@@ -114,7 +114,9 @@ keelTest.describe('dns', () => {
       await page.getByRole('option', { name: RECORD.type, exact: true }).click();
       await expect(field(record, 'Priority')).toHaveCount(0);
       await field(record, 'Name, @ for the zone itself').getByRole('textbox').fill(RECORD.name);
-      await field(record, 'Value').getByRole('textbox').fill(RECORD.value);
+      await field(record, 'Value').getByRole('combobox').click();
+      await page.locator('input:focus').fill(RECORD.value);
+      await page.getByRole('option', { name: new RegExp(`^${RECORD.value}\\b`) }).click();
       await saved(page, 'dns.record.create', () => record.locator('button.save').click());
 
       await page.goto(`${RECORD_LIST}?${PARENT}=${zone}`);
