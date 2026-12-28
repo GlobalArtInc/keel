@@ -67,7 +67,7 @@ pub(crate) enum Fault {
     NewPolicy(service::Fault),
     #[error("the new policy does not read as it was meant, the old one stays")]
     Misread,
-    #[error("{} has changed while the setup was running; run it again", .0.display())]
+    #[error("{} has changed while the command was running; run it again", .0.display())]
     Changed(PathBuf),
     #[error("{} is not a plain file", .0.display())]
     NotPlain(PathBuf),

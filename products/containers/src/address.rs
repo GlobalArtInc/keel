@@ -120,14 +120,14 @@ impl<'a> Address<'a> {
         if self.plan(&what) {
             setup::put_policy(&path, &before, &after, &new)?;
         }
-        let is_kept = self.restart(KEEPER)?;
+        self.restart(KEEPER)?;
         self.restart(AGENT)?;
         if self.asked.check {
             (self.say)("nothing is changed: this was a check");
             return Ok(());
         }
         self.tell(old.site_address(), &new);
-        if !is_kept {
+        if self.state(KEEPER).map_err(Fault::Stale)? != "active" {
             (self.say)(&format!(
                 "{KEEPER} does not run, so the rules of the ports stay as they were until it starts"
             ));
@@ -163,24 +163,25 @@ impl<'a> Address<'a> {
         }
     }
 
-    fn restart(&mut self, unit: &str) -> Result<bool, Fault> {
-        let is_on = self.is_on(unit).map_err(|error| self.stale(error))?;
+    fn restart(&mut self, unit: &str) -> Result<(), Fault> {
+        let state = self.state(unit).map_err(|error| self.stale(error))?;
+        let is_on = matches!(state.as_str(), "active" | "activating" | "reloading");
         if is_on && self.plan(&format!("restart {unit}")) {
             self.programs
                 .run(Program::Systemctl, &["restart", unit], None)
                 .and_then(|answer| answer.whole())
                 .map_err(Fault::Stale)?;
         }
-        Ok(is_on)
+        Ok(())
     }
 
-    fn is_on(&self, unit: &str) -> Result<bool, ProgramError> {
+    fn state(&self, unit: &str) -> Result<String, ProgramError> {
         let said = self
             .programs
             .run(Program::Systemctl, &["is-active", unit], None)?;
         match said.out.trim() {
-            "" => said.whole().map(|_| false),
-            state => Ok(matches!(state, "active" | "activating" | "reloading")),
+            "" => said.whole().map(|_| String::new()),
+            state => Ok(state.to_owned()),
         }
     }
 
@@ -207,6 +208,11 @@ impl<'a> Address<'a> {
         (self.say)(&format!(
             "the ports for sites are opened on {site} from now on, and {who} gets to them"
         ));
+        if old != site && !site.is_loopback() {
+            (self.say)(&format!(
+                "a port that was open to everyone on {site} is now closed to everyone but the panel too, so other servers no longer get to it"
+            ));
+        }
         if old == site || old.is_loopback() {
             return;
         }
@@ -215,7 +221,10 @@ impl<'a> Address<'a> {
             false => "nobody",
         };
         (self.say)(&format!(
-            "the containers made before with ports on {old} keep them there: {who} gets to them while the containers run, and a container that has stopped does not start again until it is recreated"
+            "the containers made before with ports for sites on {old} keep them there: {who} gets to them while the containers run, and a container that has stopped does not start again until it is recreated"
+        ));
+        (self.say)(&format!(
+            "a port with {old} written in its own description opens there to everyone when its container is recreated, and the panel does not ask; one without an address moves to {site}; one that was open to everyone on {old} before is so again"
         ));
     }
 }
@@ -238,6 +247,8 @@ fn listed<'t>(addresses: impl Iterator<Item = &'t IpAddr>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::symlink;
+
     use keel_containers_engine::Kind;
 
     use super::*;
@@ -261,6 +272,10 @@ mod tests {
             panel: (!panel.is_empty()).then_some(panel),
             check: false,
         }
+    }
+
+    fn tells(said: &[String], what: &str) -> bool {
+        said.iter().any(|line| line.contains(what))
     }
 
     fn run(room: &Room, asked: Asked) -> Result<Vec<String>, Fault> {
@@ -325,7 +340,8 @@ mod tests {
         assert_eq!(room.files(), before);
 
         let said = run(&room, wanted.clone()).unwrap();
-        assert!(said.last().unwrap().contains("10.20.0.1, 10.20.0.2 alone"));
+        assert!(tells(&said, "10.20.0.1, 10.20.0.2 alone"), "{said:?}");
+        assert!(tells(&said, "open to everyone on 10.20.0.5 is now closed"));
         let new = "site_address: 10.20.0.5\n          panel_addresses: [10.20.0.1, 10.20.0.2]\n          engine: podman";
         assert_eq!(room.read(POLICY), policy.replace("engine: podman", new));
         assert_eq!(room.mode(POLICY), 0o640);
@@ -341,8 +357,47 @@ mod tests {
         std::fs::remove_file(room.path("active-keel-containers.service")).unwrap();
         std::fs::remove_file(room.path("log")).unwrap();
         let said = run(&room, asked("10.20.0.5", &[PANEL])).unwrap();
-        assert!(said.last().unwrap().contains("does not run"), "{said:?}");
+        assert!(tells(&said, "does not run"), "{said:?}");
         assert_eq!(room.read("log"), "restart keel-privileged.service\n");
+    }
+
+    #[test]
+    fn the_service_the_restart_of_the_agent_brings_up_is_not_told_as_stopped() {
+        let (room, _) = prepared();
+        std::fs::remove_file(room.path("active-keel-containers.service")).unwrap();
+        let bringing = r#"#!/bin/sh
+up=${0%/usr/bin/*}/active-keel-containers.service
+case "$*" in
+  "is-active keel-containers.service") [ -e "$up" ] && echo active || echo inactive ;;
+  "is-active keel-privileged.service") echo active ;;
+  "restart keel-privileged.service") : >"$up" ;;
+  *) exit 1 ;;
+esac
+"#;
+        room.put("usr/bin/systemctl", bringing, 0o755);
+        let said = run(&room, asked("10.20.0.5", &[PANEL])).unwrap();
+        assert!(!tells(&said, "does not run"), "{said:?}");
+    }
+
+    #[test]
+    fn the_server_of_the_panel_names_its_own_address() {
+        let (room, _) = prepared();
+        run(&room, asked("10.20.0.5", &["10.20.0.5"])).unwrap();
+        assert!(room.read(POLICY).contains("panel_addresses: [10.20.0.5]"));
+    }
+
+    #[test]
+    fn a_policy_behind_a_link_is_refused_and_stays() {
+        let (room, policy) = prepared();
+        room.put("elsewhere.yaml", &policy, 0o640);
+        std::fs::remove_file(room.path(POLICY)).unwrap();
+        symlink(room.path("elsewhere.yaml"), room.path(POLICY)).unwrap();
+        let before = room.files();
+        let refused = run(&room, asked("10.20.0.5", &[PANEL])).unwrap_err();
+        let is_link = matches!(refused, Fault::Setup(setup::Fault::NotPlain(_)));
+        assert!(is_link, "{refused}");
+        assert!(room.path(POLICY).is_symlink());
+        assert_eq!(room.files(), before);
     }
 
     #[test]
@@ -351,10 +406,16 @@ mod tests {
         run(&room, asked("10.20.0.5", &[PANEL])).unwrap();
         let policy = room.read(POLICY);
         let said = run(&room, asked("127.0.0.1", &[])).unwrap();
-        let told = said.last().unwrap();
-        assert!(told.contains("on 10.20.0.5 keep them there: the panel alone"));
+        let kept = "on 10.20.0.5 keep them there: the panel alone";
+        assert!(tells(&said, kept), "{said:?}");
+        assert!(tells(&said, "10.20.0.5 written in its own description"));
         let back = policy.replace("site_address: 10.20.0.5", "site_address: 127.0.0.1");
         assert_eq!(room.read(POLICY), back);
+
+        run(&room, asked("10.20.0.5", &[PANEL])).unwrap();
+        let said = run(&room, asked("fd00::5", &["fd00::1"])).unwrap();
+        let kept = "on 10.20.0.5 keep them there: nobody";
+        assert!(tells(&said, kept), "{said:?}");
     }
 
     #[test]

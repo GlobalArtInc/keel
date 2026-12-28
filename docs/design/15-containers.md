@@ -354,9 +354,14 @@ there.
 The table is made from the addresses recorded with each container when it was created, recreated or
 adopted, and never from its description and the policy of today: the engine publishes a port where
 it was told to at the creation. After a change of `site_address` the ports of the containers made
-before stay closed at the old address to everyone but the panel, whether they run or not. Such a
-container is not started again (`containers.failed.address_changed`); recreating it moves it to the
-new address.
+before stay closed at the old address to everyone but the panel, whether they run or not, and to the
+panel too when `panel_addresses` has none of that family. Such a container is not started again
+(`containers.failed.address_changed`). Recreating it moves a port without an address of its own to
+the new address. A port whose description names the old address stays there and is open to everyone
+from then on, for that address is no longer the one for sites; the panel does not ask about it.
+
+Rule 2 also holds for a port that was opened to everyone on an address before it became
+`site_address`: neighbours lose it, and get it back when `site_address` moves on.
 
 - **The addresses of the panel are taken only from `agent.yaml` of this server.** Root writes them
   when the server is connected. An empty list refuses publication from this server. The frame of an
@@ -985,12 +990,16 @@ open the ports of the server.
 - The file is replaced the way the setup does it: the new one is loaded and compared before it takes
   the place of the old one, which is kept as `agent.yaml.before-containers`. Every other byte stays. A
   class in braces, a list over several lines or an anchor is refused with the lines to write by hand.
-- Then `keel-containers.service` and `keel-privileged.service` are restarted, those that run. A repeat
+- Then `keel-containers.service` and `keel-privileged.service` are restarted, those that run; the
+  second brings up the first, and when it still does not run the command says so. A repeat
   says "nothing to change" and restarts nothing; so after a run that was cut between the two, or lines
   written by hand, they are restarted by hand. `--check` shows what would be changed.
+- When `--site` becomes another address than loopback, a port already open to everyone on it is closed
+  to everyone but the panel, and the command says so (section 9).
 - When the address was another one than loopback before, the command warns of the containers whose
-  ports stand there (section 9): they keep them while they run, for the panel alone, and do not start
-  again once they have stopped, until they are recreated.
+  ports for sites stand there: they keep them while they run, for the panel alone or, when `--panel`
+  has none of that family, for nobody, and do not start again once they have stopped, until they are
+  recreated. A port whose description names the old address is then open to everyone there.
 
 Podman 5.4 of Debian makes its storage, `/var/lib/containers/storage`, with the mode 0755, and the
 agent does not work over an open storage. The setup makes it before the first start of Podman, or
