@@ -15,7 +15,7 @@ use crate::busy::Busy;
 use crate::clean;
 use crate::container::{self as listed, READ};
 use crate::entity::{container, volume};
-use crate::offers::{self, Offers};
+use crate::offers::{self, Offers, takes_actions};
 use crate::ops;
 use crate::ports::is_changeable;
 use crate::reach::{NO_ANSWER, Reach, is_reachable};
@@ -189,7 +189,8 @@ pub(crate) fn get() -> FunctionDef {
             let server = server_of(&call, &row).await?;
             let texts = call.require::<dyn Texts>()?;
             let lang = call.principal().lang.as_str();
-            let may = if Busy::now(&call).await?.holds_container(&row) {
+            let is_held = Busy::now(&call).await?.holds_container(&row);
+            let may = if is_held || !takes_actions(&server.state) {
                 Offers::default()
             } else {
                 offers::container(&row)

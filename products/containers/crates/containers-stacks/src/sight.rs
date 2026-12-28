@@ -3,8 +3,8 @@ use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
-use keel_containers_core::api::{Known, Present, Underway, known, stacks_underway};
-use keel_containers_servers::api::{STATE_CONNECTED, Server};
+use keel_containers_core::api::{Known, Present, Underway, known, stacks_underway, takes_actions};
+use keel_containers_servers::api::Server;
 
 use crate::spec::Whole;
 
@@ -26,7 +26,7 @@ pub(crate) struct Message {
 }
 
 pub(crate) struct Sight {
-    is_connected: bool,
+    pub(crate) is_connected: bool,
     pub(crate) underway: Option<Underway>,
     pub(crate) known: Known,
 }
@@ -93,7 +93,7 @@ impl Sight {
             None => None,
         };
         Ok(Self {
-            is_connected: server.state == STATE_CONNECTED,
+            is_connected: takes_actions(&server.state),
             underway,
             known: known(call, &server.id).await?,
         })

@@ -1076,6 +1076,10 @@ compares it with the one on the screen before confirming the server.
   text of a program.
 - **No connection.** Containers keep running. The panel shows the last snapshot marked with its
   time, actions are closed, and commands are not queued for later.
+- **Buttons follow the refusal.** Containers, images, volumes, networks and Compose stacks of a
+  server that is not `connected` offer no action that the same rule would refuse with
+  `containers.server.error.not_connected`; restarting the engine asks only that the agent answers,
+  and deleting a draft asks nothing of the server.
 - **A lost answer** leaves the state "outcome unknown" with no blind retry. When the connection is
   back the panel asks by the operation number. An update whose step has not changed for 16 minutes is
   also shown as unknown: the longest step, the health check, takes up to 15.

@@ -12,7 +12,7 @@ pub(crate) fn some_names(names: Vec<String>) -> Option<Vec<String>> {
     (!names.is_empty()).then_some(names)
 }
 
-pub(crate) async fn notes<P>(call: &Call<P>, mut notes: Vec<String>) -> Result<Vec<String>> {
+pub async fn notes<P>(call: &Call<P>, mut notes: Vec<String>) -> Result<Vec<String>> {
     let texts = call.require::<dyn Texts>()?;
     let reader = Reader {
         texts: texts.as_ref(),

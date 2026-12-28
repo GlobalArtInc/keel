@@ -4,7 +4,7 @@ use keel::sdk::sea_orm::EntityTrait;
 use crate::actions::{VOLUME_CREATE, VOLUME_REMOVE};
 use crate::busy::{Busy, of_volume};
 use crate::entity::volume;
-use crate::offers;
+use crate::offers::{self, OpenServers};
 use crate::text::{notes, on_row, removing, some_names};
 
 const LIST: &str = "containers.volume.list";
@@ -36,11 +36,13 @@ impl ListSource for Volumes {
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<Listed>> {
         let page = fetch_page(volume::Entity::find(), call, spec).await?;
         let busy = Busy::now(call).await?;
+        let open = OpenServers::now(call).await?;
         let data = page
             .data
             .into_iter()
             .map(|row| Listed {
                 can_remove: offers::volume(&row)
+                    && open.has(&row.server_id)
                     && !busy.holds(&row.server_id, &of_volume(&row.name)),
                 id: row.id,
                 name: row.name,

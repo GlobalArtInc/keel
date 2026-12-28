@@ -23,7 +23,7 @@ use crate::create::{
     port_without_address,
 };
 use crate::entity::container;
-use crate::offers::{self, OWN, Offers};
+use crate::offers::{self, OWN, Offers, takes_actions};
 use crate::operation::{self, Accepted, Order};
 use crate::ops;
 use crate::page::{address_of, recorded_ports, server_of};
@@ -559,9 +559,11 @@ async fn listed<P>(call: &Call<P>, row: &container::Model) -> Result<Vec<Listed>
         return Ok(seen.map(|port| bare(row, port)).collect());
     }
     let ports = read(call, row).await?.ports;
-    let site = server_of(call, row).await?.site();
-    let may =
-        is_changeable(row, &offers::container(row)) && !Busy::now(call).await?.holds_container(row);
+    let server = server_of(call, row).await?;
+    let site = server.site();
+    let may = takes_actions(&server.state)
+        && is_changeable(row, &offers::container(row))
+        && !Busy::now(call).await?.holds_container(row);
     let publications = call.require::<dyn Publications>()?;
     let mut listed = Vec::with_capacity(ports.len());
     for (place, port) in ports.iter().enumerate() {

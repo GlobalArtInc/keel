@@ -3,7 +3,6 @@ use keel::types::ErrorCode;
 use keel_testkit::{Harness, tokio};
 
 use crate::create::{ended, new_digest, reason, stopped_halfway};
-use crate::data;
 use crate::publications::{
     CREATE, DOMAIN, IN_PROGRESS, OP_REVERT, OPERATIONS, PORT_PUBLISHED, PORTS_CHANGED, REVERT,
     SERVER_PORT_TAKEN, asked, at, booted, error, hosted, leads_to, on_field, port, tried,
@@ -12,6 +11,7 @@ use crate::publications::{
 use crate::support::{
     Agent, Answer, container, done, eventually, hex, id_of, listing, own, refused, rows, running,
 };
+use crate::{data, run};
 
 const LIST: &str = "containers.container.port.list";
 const GET: &str = "containers.container.port.get";
@@ -142,6 +142,23 @@ async fn a_port_is_added_beside_the_former_ones_and_never_to_a_service_of_a_stac
         let page = data(&harness, PAGE, json!({ "id": id })).await;
         assert_eq!(page["canChangePorts"], json!(expected));
     }
+    let before = listed(&harness, "api").await;
+    assert!(before.iter().any(|(_, flags)| flags.contains(&true)));
+    run(
+        harness.db(),
+        "UPDATE containers_server SET state = 'silent'",
+    )
+    .await;
+    let closed = listed(&harness, "api").await;
+    assert!(closed.iter().all(|(_, flags)| *flags == [false; 4]));
+    let page = data(&harness, PAGE, json!({ "id": id })).await;
+    assert_eq!(page["canChangePorts"], json!(false));
+    run(
+        harness.db(),
+        "UPDATE containers_server SET state = 'connected'",
+    )
+    .await;
+    assert_eq!(listed(&harness, "api").await, before);
     assert_eq!(
         refused(&harness, ADD, json!({ "id": service, "port": 82 })).await,
         "containers.container.port.error.in_stack"
