@@ -653,6 +653,22 @@ check "ctl settings.set of an unknown key is not_found" keel_fails "$site/settin
 check "the unknown key answers not_found" json_is "$site/setting-unknown.json" 'doc["ok"] is False and doc["error"]["code"] == "not_found"'
 check "ctl settings.get auth.password.min_length" keel_ok "$site/setting-get.json" ctl settings.get key=auth.password.min_length
 check "settings.get answers the restored value at the root" json_is "$site/setting-get.json" 'doc["ok"] is True and doc["data"]["value"] == 12 and doc["data"]["scope"] == "00000000000000000000000000"'
+installer_updates_from() {
+  (
+    . deploy/install.sh
+    run_keel() {
+      "$keel" --config "$site/etc/config.yaml" "$@"
+    }
+    parse_args --product demo --channel "$1"
+    set_updates_channel >/dev/null
+    printf '%s\n' "$updates_channel"
+  )
+}
+check "install.sh --channel beta sets the update channel of the panel to beta" test "$(installer_updates_from beta)" = "beta"
+check "ctl settings.get update.channel" keel_ok "$site/update-channel.json" ctl settings.get key=update.channel
+check "after --channel beta the setting update.channel is beta" json_is "$site/update-channel.json" 'doc["ok"] is True and doc["data"]["value"] == "beta"'
+check "install.sh keeps an update channel that is already set" test "$(installer_updates_from stable)" = "beta"
+check "ctl settings.set update.channel=stable returns to the stable channel" keel_ok "$site/update-channel-back.json" ctl settings.set key=update.channel value=stable
 check "auth.password.set answers the principal" json_is "$site/password.json" "doc['ok'] is True and doc['data']['principal'] == '$principal_id'"
 check "ctl note.edit title=hers in the account of alice" keel_ok "$site/hers.json" ctl note.edit title=hers "account=$account_id"
 check "ctl keel.account.list --as alice" keel_ok "$site/accounts-as-alice.json" ctl keel.account.list --as alice

@@ -67,6 +67,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
 products=""
 binary=""
 channel=$DEFAULT_CHANNEL
+channel_given=0
+updates_channel=$DEFAULT_CHANNEL
+updates_missed=""
 channel_url=$DEFAULT_CHANNEL_URL
 channel_url_unsafe='[^][A-Za-z0-9._~:/@%+=,;-]'
 insecure_rehearsal_channel=0
@@ -115,7 +118,9 @@ $DNS_NAMED_LOCAL when it is not there yet, checks the configuration with
 named-checkconf -z, and enables and starts $DNS_NAMED_UNIT.
 
   --product <id>[,<id>]   product bundles to enable (required), for example demo
-  --channel <name>        the release channel, stable or beta (default $DEFAULT_CHANNEL)
+  --channel <name>        the release channel, stable or beta (default $DEFAULT_CHANNEL);
+                          the panel takes its updates from the same channel; without it
+                          --binary or --version with a pre-release (0.8.0-rc.1) sets beta
   --channel-url <url>     the release channel's address, https (default $DEFAULT_CHANNEL_URL)
   --insecure-rehearsal-channel
                           admit a plain http:// --channel-url for a rehearsal channel on a
@@ -235,8 +240,8 @@ parse_args() {
       --product=*) products=${1#*=}; shift ;;
       --binary) [ $# -ge 2 ] || fail "--binary needs a value"; binary=$2; shift 2 ;;
       --binary=*) binary=${1#*=}; shift ;;
-      --channel) [ $# -ge 2 ] || fail "--channel needs a value"; channel=$2; shift 2 ;;
-      --channel=*) channel=${1#*=}; shift ;;
+      --channel) [ $# -ge 2 ] || fail "--channel needs a value"; channel=$2; channel_given=1; shift 2 ;;
+      --channel=*) channel=${1#*=}; channel_given=1; shift ;;
       --channel-url) [ $# -ge 2 ] || fail "--channel-url needs a value"; channel_url=$2; shift 2 ;;
       --channel-url=*) channel_url=${1#*=}; shift ;;
       --insecure-rehearsal-channel) insecure_rehearsal_channel=1; shift ;;
@@ -1156,6 +1161,37 @@ start_service() {
   done
 }
 
+channel_for_updates() {
+  if [ "$channel_given" -eq 0 ] && { [ -n "$binary" ] || [ -n "$requested_version" ]; } && [[ ${version%%+*} == *-* ]]; then
+    printf 'beta\n'
+  else
+    printf '%s\n' "$channel"
+  fi
+}
+
+set_updates_channel() {
+  local wanted answer scope
+  wanted=$(channel_for_updates)
+  begin "setting the update channel of the panel to $wanted"
+  if answer=$(run_keel ctl settings.get key=update.channel --out table); then
+    scope=$(awk '$1 == "scope" { print $2 }' <<<"$answer")
+    if [ -n "$scope" ]; then
+      updates_channel=$(awk '$1 == "value" { print $2 }' <<<"$answer")
+      say "the setting update.channel is already $updates_channel; kept as it is"
+      return
+    fi
+    if [ "$wanted" = "$DEFAULT_CHANNEL" ]; then
+      return
+    fi
+    if run_keel ctl settings.set key=update.channel value="$wanted" >/dev/null; then
+      updates_channel=$wanted
+      return
+    fi
+  fi
+  updates_missed=$wanted
+  say "warning: the update channel was not set to $wanted; run: runuser -u keel -- keel ctl settings.set key=update.channel value=$wanted" >&2
+}
+
 certificate_fingerprint() {
   local fingerprint=""
   fingerprint=$(journalctl -u keel.service --no-pager -o cat 2>/dev/null | grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}' | tail -n 1) || true
@@ -1197,6 +1233,12 @@ report() {
   fi
   if [ -z "$binary" ]; then
     say "  release:      $channel channel at $channel_url, manifest signed by the release key"
+  fi
+  if [ -n "$updates_missed" ]; then
+    say "  updates:      the channel $updates_missed was not set; run"
+    say "                runuser -u keel -- keel ctl settings.set key=update.channel value=$updates_missed"
+  else
+    say "  updates:      from the $updates_channel channel (the setting update.channel)"
   fi
   if [ -f "$OPT/versions/$version/config-sample.yaml" ]; then
     say "  config:       $ETC/config.yaml (sample: $OPT/versions/$version/config-sample.yaml)"
@@ -1292,6 +1334,7 @@ main() {
   install_units
   prepare_database
   start_service
+  set_updates_channel
   report
 }
 

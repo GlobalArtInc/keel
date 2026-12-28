@@ -17,6 +17,7 @@
       "text": "{version} available"
     },
     "blockedBy": {
+      "ahead": "The newest version of the channel is older than the running one",
       "contract": "The update crosses a contract boundary",
       "min_upgrade_from": "The running version is below the minimum the channel upgrades from"
     },
@@ -56,6 +57,8 @@
       "rollback": "Keel is going back to {to}"
     },
     "error": {
+      "ahead": "The {channel} channel has {available}, older than the running {running}. Choose the beta channel to get newer versions.",
+      "ahead_beta": "The {channel} channel has {available}, older than the running {running}.",
       "channel": "The release channel at {url} could not be read: {reason}",
       "channel_insecure": "The channel address {url} in the update section is plain http; a release channel is read over https, and insecure_rehearsal_channel admits http for a rehearsal channel only",
       "channel_url": "The channel address {url} in the update section is not an http or https address",

@@ -413,6 +413,12 @@ a message that names the expiry and says to try later or to use another channel;
 a `--version` never expires. The installer creates no administrator; it prints the setup
 link the first start logs, and the page behind it calls `keel.setup.admin`.
 
+Once the service is ready the installer writes the channel into the setting `update.channel` over
+the control socket, so that the panel looks for updates where it came from: the one of `--channel`,
+or `beta` when `--channel` is absent and `--binary` or `--version` gives a pre-release. It writes
+nothing for `stable`, the default, and nothing over a value that is already stored. A failed write
+is a warning with the command and leaves the installation in place.
+
 Without `--listen` the installer writes `listen: "0.0.0.0:1500"`, so the panel opens over the
 network as soon as the installation ends; the kernel's own default stays on the loopback address.
 An installation on a server that answers on the loopback address alone looks broken to the person
@@ -794,7 +800,9 @@ An update runs in two halves separated by the privilege boundary:
    is enforced by the minimum version stated in the channel manifest. The kernel side reads the
    payload of the signed envelope without verifying it, and refuses a head that is expired or
    carries no `expires_at`: the root side is the one verifier. A daily cron job raises the problem
-   `update.available`, and the running version clears it.
+   `update.available`, and a head that is not newer than the running version clears it. Only an
+   equal version is `upToDate`: a head older than the running version is `blockedBy: ahead`, which
+   happens when an installation of a pre-release reads `stable`.
 2. The kernel drains the task queue ([05-modules.md](05-modules.md)) and takes a logical dump of
    the database: `COPY … TO STDOUT` over its own connection into
    `backups/pre-update-<version>-<instant>/`, one file per base table of the schema, loaded or
@@ -820,8 +828,9 @@ An update runs in two halves separated by the privilege boundary:
 3. The kernel writes `update.request` with the requested version, channel and the requesting
    principal; an unconsumed request is replaced. The whole of steps 1 to 3 is the task
    `update.apply`, run from the button of the screen "Updates" or by `keel update apply`. A call
-   that the channel does not allow (`update.error.up_to_date`, `update.error.min_upgrade_from`,
-   `update.error.contract`) or whose channel cannot be read is refused before the task is queued;
+   that the channel does not allow (`update.error.up_to_date`, `update.error.ahead` or, on `beta`,
+   `update.error.ahead_beta`, `update.error.min_upgrade_from`, `update.error.contract`) or
+   whose channel cannot be read is refused before the task is queued;
    the task checks again when it runs. A channel that has not answered in four seconds does not
    refuse the call: the task is queued and decides.
 4. `keel-update.path` fires. The root code path first reads the head of the channel and

@@ -125,7 +125,40 @@ done
 check "install.sh waits for the readiness notification of keel.service" grep -qF 'did not report READY=1 to the service manager' deploy/install.sh
 check "install.sh reads the setup key from the journal" grep -qF "grep -oE '/setup\?key=kok_[0-9a-f]{64}'" deploy/install.sh
 check "install.sh prints the setup link" grep -qF 'say "  setup link:   https://$host:$port/setup?key=$key"' deploy/install.sh
-check "install.sh creates no administrator over the socket" test "$(grep -cE 'run_keel ctl|keel\.principal\.create|auth\.password\.set|--admin' deploy/install.sh)" = "0"
+check "install.sh creates no administrator over the socket" test "$(grep -cE 'keel\.principal\.create|auth\.password\.set|--admin' deploy/install.sh)" = "0"
+check "install.sh calls only settings.get and settings.set over the socket" test "$(grep -oE 'run_keel ctl [^ ]+' deploy/install.sh | sort -u)" = "$(printf 'run_keel ctl settings.get\nrun_keel ctl settings.set')"
+check "install.sh sets the update channel after the service is ready and before the report" test "$(grep -nE '^  start_service$' deploy/install.sh | cut -d: -f1)" -lt "$(grep -nE '^  set_updates_channel$' deploy/install.sh | cut -d: -f1)" -a "$(grep -nE '^  set_updates_channel$' deploy/install.sh | cut -d: -f1)" -lt "$(grep -nE '^  report$' deploy/install.sh | cut -d: -f1)"
+updates_from() {
+  local stored=$1 release=$2
+  shift 2
+  bash -c '
+set -Eeuo pipefail
+source deploy/install.sh
+trap on_error ERR
+setting=$1
+version=$2
+shift 2
+parse_args --product demo "$@"
+run_keel() {
+  case "$*" in
+    "ctl settings.get key=update.channel --out table")
+      if [ "$setting" = refused ]; then return 1; fi
+      printf "key     update.channel\nvalue   %s\nscope   %s\n" "${setting:-stable}" "${setting:+00000000000000000000000000}"
+      ;;
+    "ctl settings.set key=update.channel value="*) setting=${4#value=} ;;
+    *) return 1 ;;
+  esac
+}
+set_updates_channel >/dev/null
+printf "%s %s\n" "${setting:-stable}" "${updates_missed:-$updates_channel}"
+' bash "$stored" "$release" "$@" 2>/dev/null
+}
+check "after --channel beta the setting update.channel is beta" test "$(updates_from '' 0.8.0-rc.1 --channel beta)" = "beta beta"
+check "without a channel the setting update.channel stays stable" test "$(updates_from '' 0.6.2)" = "stable stable"
+check "a pre-release from --binary sets update.channel to beta" test "$(updates_from '' 0.8.0-rc.1 --binary /tmp/keel)" = "beta beta"
+check "--channel stable stands over a pre-release from --binary" test "$(updates_from '' 0.8.0-rc.1 --binary /tmp/keel --channel stable)" = "stable stable"
+check "a stored update.channel is kept and named" test "$(updates_from stable 0.8.0-rc.1 --channel beta)" = "stable stable"
+check "an unreachable setting does not stop install.sh" test "$(updates_from refused 0.8.0-rc.1 --channel beta)" = "refused beta"
 check "uninstall.sh removes the agent and control sockets" grep -qF 'SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")' deploy/uninstall.sh
 check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN"; do' deploy/uninstall.sh
 uninstall_line() {

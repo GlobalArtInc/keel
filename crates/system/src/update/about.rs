@@ -22,6 +22,7 @@ const MAX_LINE_CHARS: usize = 400;
 const TONE_AVAILABLE: &str = "warning";
 const TONE_BLOCKED: &str = "danger";
 const TONE_CURRENT: &str = "success";
+const TONE_AHEAD: &str = "neutral";
 
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
@@ -96,6 +97,8 @@ fn running_of<P: Send + Sync>(call: &Call<P>) -> Result<Version> {
 fn tone_of(status: &Status) -> &'static str {
     if status.up_to_date {
         TONE_CURRENT
+    } else if status.is_ahead() {
+        TONE_AHEAD
     } else if status.allowed {
         TONE_AVAILABLE
     } else {
@@ -189,7 +192,7 @@ pub(super) fn badge() -> FunctionDef {
             let found = stored(call.db(), channel).await?;
             let available = found
                 .filter(|found| {
-                    found.status.running == running.to_string() && !found.status.up_to_date
+                    found.status.running == running.to_string() && found.status.offers_newer()
                 })
                 .map(|found| found.status.available);
             let text = match available {

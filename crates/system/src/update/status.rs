@@ -26,6 +26,7 @@ pub(super) struct Nothing {}
 pub(super) enum Blocker {
     MinUpgradeFrom,
     Contract,
+    Ahead,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -103,9 +104,11 @@ impl Status {
         running_contract: Option<u32>,
         previous: Option<Version>,
     ) -> Self {
-        let up_to_date = *running >= head.version;
+        let up_to_date = *running == head.version;
         let blocked_by = if up_to_date {
             None
+        } else if *running > head.version {
+            Some(Blocker::Ahead)
         } else if *running < head.min_upgrade_from {
             Some(Blocker::MinUpgradeFrom)
         } else if running_contract.is_some_and(|contract| contract != head.contract) {
@@ -130,6 +133,14 @@ impl Status {
             blocked_by,
             previous: previous.map(|version| version.to_string()),
         }
+    }
+
+    pub(super) fn is_ahead(&self) -> bool {
+        self.blocked_by == Some(Blocker::Ahead)
+    }
+
+    pub(super) fn offers_newer(&self) -> bool {
+        !self.up_to_date && !self.is_ahead()
     }
 }
 
@@ -225,6 +236,7 @@ mod tests {
         assert_eq!(allowed.running, "0.1.0");
         assert_eq!(allowed.channel_url, "http://127.0.0.1:1/");
         assert_eq!(allowed.previous, None);
+        assert!(allowed.offers_newer());
 
         let unknown_contract = of(
             "0.1.0",
@@ -245,19 +257,32 @@ mod tests {
         );
         assert!(current.up_to_date);
         assert!(!current.allowed);
+        assert!(!current.offers_newer());
         assert_eq!(current.blocked_by, None);
         assert_eq!(current.previous.as_deref(), Some("0.1.0"));
         assert_eq!(current.channel, Channel::Beta);
 
         let ahead = of(
-            "0.3.0",
+            "0.8.0-rc.39",
             Channel::Stable,
-            &head("0.2.0", "0.1.0", 1),
+            &head("0.6.2", "0.1.0", 1),
             Some(1),
             None,
         );
-        assert!(ahead.up_to_date);
+        assert!(!ahead.up_to_date);
         assert!(!ahead.allowed);
+        assert!(!ahead.offers_newer());
+        assert_eq!(ahead.blocked_by, Some(Blocker::Ahead));
+        assert_eq!(json!(ahead.blocked_by), json!("ahead"));
+
+        let released = of(
+            "0.8.0-rc.39",
+            Channel::Stable,
+            &head("0.8.0", "0.1.0", 1),
+            Some(1),
+            None,
+        );
+        assert!(released.allowed);
 
         let too_old = of(
             "0.1.0",

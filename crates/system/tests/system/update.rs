@@ -18,7 +18,7 @@ use keel_sdk::types::{ScreenResult, TaskState};
 use keel_system::tasks::api::Drain;
 use keel_system::update::{
     ABOUT, APPLY, BACKUPS_DIRECTORY, BADGE, CHANNEL_KEY, CHECK, DUMP_EXTENSION, DUMP_MANIFEST,
-    ERROR_CHANNEL, ERROR_CONTRACT, ERROR_CONTRACT_UNKNOWN, ERROR_HEAD_EXPIRED,
+    ERROR_AHEAD, ERROR_CHANNEL, ERROR_CONTRACT, ERROR_CONTRACT_UNKNOWN, ERROR_HEAD_EXPIRED,
     ERROR_HEAD_NO_EXPIRY, ERROR_MIN_UPGRADE_FROM, ERROR_NO_PREVIOUS, ERROR_UP_TO_DATE, MODULE,
     NOTES, REQUEST_FILE, ROLLBACK, SECTION,
 };
@@ -752,6 +752,13 @@ async fn apply_refuses_a_version_below_min_upgrade_from_and_across_a_contract() 
         json!(ERROR_UP_TO_DATE)
     );
 
+    channel.head("stable", "0.0.1", "0.0.1", 1);
+    let error = apply_refused(&harness).await;
+    assert_eq!(error["key"], json!(ERROR_AHEAD));
+    assert_eq!(error["params"]["running"], json!(RUNNING));
+    assert_eq!(error["params"]["available"], json!("0.0.1"));
+    assert_eq!(error["params"]["channel"], json!("stable"));
+
     channel.remove("stable/manifest.json");
     assert_eq!(apply_refused(&harness).await["key"], json!(ERROR_CHANNEL));
 
@@ -1116,6 +1123,14 @@ async fn the_home_cards_read_the_stored_check_and_two_refreshes_never_reach_the_
     let [about, notes, badge] = reads(&harness, Who::Admin).await;
     assert_eq!(about["tone"], json!("success"));
     assert_eq!(notes, json!({ "notes": [] }));
+    assert_eq!(badge, json!({ "text": "" }));
+
+    channel.head("stable", "0.0.1", "0.0.1", 1);
+    let checked = harness.call(Who::Admin, CHECK, json!({})).await;
+    assert_eq!(data(&checked)["upToDate"], json!(false));
+    assert_eq!(data(&checked)["blockedBy"], json!("ahead"));
+    let [about, _, badge] = reads(&harness, Who::Admin).await;
+    assert_eq!(about["tone"], json!("neutral"));
     assert_eq!(badge, json!({ "text": "" }));
 
     for who in [Who::Reseller, Who::A1] {

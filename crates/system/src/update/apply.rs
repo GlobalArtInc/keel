@@ -23,6 +23,8 @@ const CLASS: &str = "update";
 const ERROR_INLINE: &str = "update.error.inline";
 const ERROR_NOT_STARTED: &str = "update.error.not_started";
 pub const ERROR_UP_TO_DATE: &str = "update.error.up_to_date";
+pub const ERROR_AHEAD: &str = "update.error.ahead";
+pub const ERROR_AHEAD_BETA: &str = "update.error.ahead_beta";
 pub const ERROR_MIN_UPGRADE_FROM: &str = "update.error.min_upgrade_from";
 pub const ERROR_CONTRACT: &str = "update.error.contract";
 pub const ERROR_CONTRACT_UNKNOWN: &str = "update.error.contract_unknown";
@@ -285,6 +287,9 @@ async fn apply_target(site: &Site, db: &Db) -> Result<Version> {
             .param("available", status.available));
     }
     match status.blocked_by {
+        Some(Blocker::Ahead) => {
+            return Err(ahead(status.channel, &status.running, &status.available));
+        }
         Some(Blocker::MinUpgradeFrom) => {
             return Err(KeelError::conflict(ERROR_MIN_UPGRADE_FROM)
                 .param("running", status.running)
@@ -344,6 +349,17 @@ async fn contract_of(site: &Site, version: &Version) -> Result<u32> {
         })
 }
 
+fn ahead(channel: Channel, running: &str, available: &str) -> KeelError {
+    let key = match channel {
+        Channel::Stable => ERROR_AHEAD,
+        Channel::Beta => ERROR_AHEAD_BETA,
+    };
+    KeelError::conflict(key)
+        .param("running", running)
+        .param("available", available)
+        .param("channel", channel.as_str())
+}
+
 fn across(
     running: &Version,
     running_contract: Option<u32>,
@@ -388,6 +404,18 @@ mod tests {
             );
         }
         assert_eq!(STEPS, 3);
+    }
+
+    #[test]
+    fn a_channel_behind_the_running_version_is_named_and_beta_gets_no_advice() {
+        let error = ahead(Channel::Stable, "0.8.0-rc.39", "0.6.2");
+        assert_eq!(error.key(), ERROR_AHEAD);
+        assert_eq!(error.params()["running"], json!("0.8.0-rc.39"));
+        assert_eq!(error.params()["available"], json!("0.6.2"));
+        assert_eq!(error.params()["channel"], json!("stable"));
+        let error = ahead(Channel::Beta, "0.8.0-rc.39", "0.8.0-rc.38");
+        assert_eq!(error.key(), ERROR_AHEAD_BETA);
+        assert_eq!(error.params()["channel"], json!("beta"));
     }
 
     #[test]

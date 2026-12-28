@@ -43,7 +43,7 @@ Flags:
 | Flag | Meaning | Default |
 |---|---|---|
 | `--product <id>[,<id>]` | bundles to enable; the binary must carry each of them | required |
-| `--channel <name>` | the release channel to read, `stable` or `beta` | `stable` |
+| `--channel <name>` | the release channel to read, `stable` or `beta`; the panel takes its updates from it too, see [The update channel](#the-update-channel) | `stable` |
 | `--channel-url <url>` | the address of the channel, `https://`; a plain `http://` address is refused unless `--insecure-rehearsal-channel` names it a rehearsal | `https://dl.globalart.hu/keel/` |
 | `--insecure-rehearsal-channel` | admit an `http://` `--channel-url` for a rehearsal channel on a network you trust, with a warning (the signature protects the release either way, but not against an old signed head replayed until it expires), and write `update: { channel_url: <that address>, insecure_rehearsal_channel: true }` into `/etc/keel/config.yaml`; with an `https://` address it writes nothing about the rehearsal | off |
 | `--version <ver>` | a version of the channel (`versions/<ver>/manifest.json`) instead of the head | the head of the channel |
@@ -143,7 +143,14 @@ whole directory is copied; a release archive carries all of them under `deploy/`
     https with `--cacert /var/lib/keel/tls/cert.pem`, the certificate the binary generates at
     its first start (`KEEL_INSTALL_READY_TIMEOUT` changes the limit of that check). A unit
     that stops or a timeout prints the tail of the journal.
-12. Prints what was installed, the https address, the certificate path and its SHA-256
+12. Writes the channel of the installation into the setting `update.channel` over the control
+    socket, as the user `keel`, unless it is `stable`, the default of the setting. With `--channel`
+    it is that channel. Without it `--binary` and `--version` with a pre-release, a version with a
+    `-` such as `0.8.0-rc.1`, give `beta`. A value already stored, in a database kept from an
+    earlier installation, stays as it is. A failure is a warning with the command to run by hand
+    and does not undo the installation.
+13. Prints what was installed, the channel of the updates, the https address, the certificate path
+    and its SHA-256
     fingerprint read from the journal (through `openssl` when the journal has none), the setup
     link and the commands to check the service. When `listen` is `0.0.0.0` or `::` the printed
     address is the first interface address; the report says that the panel is open on every
@@ -621,6 +628,24 @@ runuser -u keel -- keel update apply --wait
 runuser -u keel -- keel update rollback
 ```
 
+### The update channel
+
+`install.sh` writes the channel it installed from into the setting `update.channel`; updates never
+change it. The screen "Updates" shows it as "Channel". To change it on a screen, open
+Settings, General, Parameters, find `update.channel` and press "Change". By command:
+
+```
+runuser -u keel -- keel ctl settings.get key=update.channel --out table
+runuser -u keel -- keel ctl settings.set key=update.channel value=beta
+```
+
+The value is `stable` or `beta`. When the newest version of the channel is older than the running
+one, as after a move from `beta` to `stable`, there is nothing to install: the screen says that the
+channel is older, `update.apply` answers `update.error.ahead` (`update.error.ahead_beta` on the
+channel `beta`), and the installation stays on its version until the channel passes it.
+
+### What an update leaves behind
+
 A finished dump removes the others: the newest dump of the version just updated from stays, and the
 newest one of each of the two highest of the other versions. The log of the task names what was
 removed, and the path in the log of an old task may name a dump that is gone. The archives of
@@ -990,7 +1015,9 @@ while a `--version` of the channel still reaches the unpacking under an expired 
 `date`; it requires `--channel-url` with an `http://` address to be refused without
 `--insecure-rehearsal-channel` and the `config.yaml` it renders to carry the channel and the
 setting for a rehearsal over `http://` and nothing for `https://`; and it runs the uid allotment against
-a stub `getent` and a subordinate range file. `hack/install-vm.sh` is the operator's proof on a
+a stub `getent` and a subordinate range file. It also runs the step that sets `update.channel`
+against a stub of the binary, and `hack/prove-binary.sh` runs it against a running one.
+`hack/install-vm.sh` is the operator's proof on a
 fresh machine: it serves a rehearsal channel and the installer, checks that `curl | sh` stops
 with the bash line, runs `curl | bash -s -- --product demo` against them and checks the units,
 the processes running as root, the policy and the setup link.
