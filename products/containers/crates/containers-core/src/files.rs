@@ -7,10 +7,12 @@ use keel::sdk::tokio;
 use keel::types::ErrorCode;
 use keel_containers_agent::{FILE_LIMIT, FILES_PER_OWNER};
 use keel_containers_rules::names::{ContainerPath, FileName};
+use keel_containers_rules::ports::Port;
 use keel_containers_rules::spec::FileMount;
 use keel_containers_servers::api::Server;
 
 use crate::actions::{MANAGE, NAME_MAX, stored};
+use crate::beside::RECORDED;
 use crate::busy::{Busy, of_container};
 use crate::container::READ;
 use crate::create::{ERROR_TARGET, PATH_MAX, TARGET_TWICE};
@@ -21,7 +23,7 @@ use crate::ops;
 use crate::page::server_of;
 use crate::ports::{
     ID_MAX, SCOPE_CONTAINER, alone, asked_container, changeable, changed, changed_meanwhile,
-    detail, heard, is_changeable, locked, may_wake, one_page, scoped, told,
+    detail, heard, is_changeable, locked, may_remake, one_page, scoped, told,
 };
 use crate::text::{on_row, removing, say};
 use crate::wire::{ContainerDetail, FileContent};
@@ -70,6 +72,7 @@ struct Recorded {
     engine_id: String,
     files: Vec<Attached>,
     targets: Vec<ContainerPath>,
+    ports: Vec<Port>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -212,6 +215,7 @@ impl Recorded {
             engine_id: view.id,
             files: open.chain(secret).collect(),
             targets: volumes.chain(folders).chain(in_memory).collect(),
+            ports: spec.ports,
         })
     }
 
@@ -354,8 +358,12 @@ async fn altered<P>(
     files: Vec<Attached>,
     given: Option<(FileName, Vec<u8>)>,
 ) -> Result<Accepted> {
-    let Held { row, server, .. } = held;
-    may_wake(call, &server, &row).await?;
+    let Held {
+        row,
+        server,
+        recorded,
+    } = held;
+    may_remake(call, &server, &row, &recorded.ports).await?;
     let files = files.into_iter().map(|file| {
         json!({
             "name": file.name,
@@ -367,6 +375,7 @@ async fn altered<P>(
     let mut args = operation::asked_for(&row);
     args["ports"] = Value::Null;
     args["files"] = files.collect();
+    args[RECORDED] = serde_json::to_value(&recorded.ports)?;
     let mut sealed = None;
     if let Some((name, content)) = given {
         args[GIVEN] = json!(name);

@@ -7,7 +7,8 @@ use keel_containers_rules::names::{ImageRef, Name};
 use keel_containers_servers::api::{Server, Servers};
 
 use crate::api::{HostPort, Publications};
-use crate::busy::{self, ENGINE, of_container, of_image, of_network, of_volume};
+use crate::beside::RECORDED;
+use crate::busy::{self, Busy, ENGINE, IN_PROGRESS, of_container, of_image, of_network, of_volume};
 use crate::entity::{container, image, network, volume};
 use crate::offers;
 use crate::operation::{self, Accepted, Order};
@@ -78,6 +79,16 @@ const LATEST: &str = "latest";
 #[schemars(crate = "keel::sdk::schemars", rename = "ContainersOne")]
 struct One {
     id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersOne")]
+struct Renewal {
+    id: String,
+    #[serde(default)]
+    #[schemars(skip)]
+    recorded: Option<Recorded>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -208,17 +219,26 @@ fn on_container(
 }
 
 fn update() -> FunctionDef {
-    function::<One, Accepted>(UPDATE)
+    function::<Renewal, Accepted>(UPDATE)
         .kind(Kind::Action)
         .access(Level::Admin, MANAGE)
         .key("id")
         .unowned()
         .audit_result()
-        .handler(|call: Call<One>| async move {
-            let (row, server) = locked(&call, &call.params().id, |may| may.update).await?;
+        .handler(|call: Call<Renewal>| async move {
+            let Renewal { id, recorded } = call.params();
+            let (row, server) = locked(&call, id, |may| may.update).await?;
             let reference = ImageRef::new(whole(&row.image))
                 .map_err(|_| KeelError::conflict(ERROR_NO_NAME).param("name", row.name.as_str()))?;
-            ports::may_wake(&call, &server, &row).await?;
+            match recorded {
+                Some(recorded) if row.engine_id.as_ref() == Some(&recorded.engine_id) => {
+                    ports::may_remake(&call, &server, &row, &recorded.ports).await?;
+                }
+                None if !ports::may_move(&row, server.site())? => {
+                    ports::may_wake(&call, &server, &row).await?;
+                }
+                _ => return Err(ports::changed(&row)),
+            }
             operation::start(
                 &call,
                 Order {
@@ -230,11 +250,27 @@ fn update() -> FunctionDef {
                     args: json!({
                         "reference": reference.as_str(),
                         "pull": Id::generate().to_string(),
+                        RECORDED: recorded.as_ref().map(|recorded| &recorded.ports),
                     }),
                 },
             )
             .await
         })
+}
+
+pub(crate) async fn look_at_the_ports(call: Call<Value>) -> Result<Before> {
+    let given: One = serde_json::from_value(call.params().clone())
+        .map_err(|_| KeelError::validation("keel.error.validation"))?;
+    let row = offered(stored(call.db(), &given.id).await?, |may| may.update)?;
+    let site = page::server_of(&call, &row).await?.site();
+    let mut recorded = None;
+    if ports::may_move(&row, site)? {
+        if Busy::now(&call).await?.holds_container(&row) {
+            return Err(KeelError::conflict(IN_PROGRESS));
+        }
+        recorded = Some(ports::read(&call, &row).await?);
+    }
+    Ok(Before::Enrich(json!({ "recorded": recorded })))
 }
 
 fn revert() -> FunctionDef {
