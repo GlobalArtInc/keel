@@ -119,6 +119,12 @@ nothing. An enabled product goes through the same task from its button Finish. W
 loaded, the task ends without a restart, unless a component that installs one of the same programs
 says that the panel has to restart: the drop-in of the web server, for example, is read only then.
 
+A program whose components are all off is left alone: the window does not name it, the task neither
+previews nor starts it, and the row is not `unfinished` for lack of it. A program no component
+installs is always needed. The modules of a product that is off are not loaded, so the kernel runs
+their `init` into a registrar it throws away and reads the components from it; the state of the
+components is in `keel_kv` and outlives the product.
+
 | Product      | `programs`   | What stays a separate button in Installation, Components |
 |--------------|--------------|----------------------------------------------------------|
 | `containers` | `containers` | |
@@ -155,7 +161,7 @@ composition error naming it. The loader computes the loaded set from it: the pla
 which no bundle names, plus the modules of every enabled bundle, plus one side of every bridge of
 an enabled bundle, plus the module every compiled-in bundle with a `setup` is installed through. A module named by two enabled bundles is loaded once and attributed to the
 bundle that comes first in the composition. Modules outside the loaded set are neither migrated
-nor initialised; their tables, if any, are orphaned ([04-storage.md](04-storage.md)). `disable`
+nor started, and their `init` runs only to read the components of a product with a `setup`; their tables, if any, are orphaned ([04-storage.md](04-storage.md)). `disable`
 refuses a product whose module another enabled bundle's module requires, and refuses a product
 another enabled bundle bridges to locally, when the remote side of that bridge needs a neighbour
 (`remote_needs_peer`), unless `--switch-remote` is given

@@ -247,6 +247,41 @@ async fn a_loaded_product_restarts_the_panel_when_a_component_of_its_programs_wa
 }
 
 #[tokio::test]
+async fn turning_a_product_on_leaves_the_program_of_components_that_are_off_alone() {
+    let composition = Composition::new()
+        .module(&TASKS)
+        .product(&KIT)
+        .enabled(Vec::<String>::new());
+    let bench = bench_of(composition).await;
+    let id = json!({ "id": "yard" });
+    let cases: [(&[&str], &[&str]); 2] = [
+        (&["yard.lift"], &["preview"]),
+        (&["yard.lift", "yard.gate"], &[]),
+    ];
+    for (off, asked) in cases {
+        let entry = json!({ "at": "2026-12-25T10:00:00Z", "by": "olga", "mode": "stopped" });
+        let record: Value = off
+            .iter()
+            .map(|id| ((*id).to_owned(), entry.clone()))
+            .collect();
+        let stored = format!(
+            "INSERT INTO keel_kv (key, value) VALUES ('components', '{record}') \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value RETURNING key"
+        );
+        bench.database.rows(&stored).await;
+        bench.data("keel.product.enable_preview", id.clone()).await;
+        assert_eq!(bench.crane.asked(), asked, "{off:?}");
+    }
+    bench.data("keel.product.enable", id).await;
+    let task = bench.crane.queued("keel.product.setup").pop();
+    let task = task.expect("the task is queued");
+    let done = bench.run(&task, None).await.0.expect("the product is on");
+    assert_eq!(done["changed"], json!(true));
+    assert!(bench.crane.asked().is_empty());
+    bench.finish().await;
+}
+
+#[tokio::test]
 async fn a_failed_installation_leaves_the_component_off_with_the_reason_until_the_next_press() {
     let bench = yard().await;
     let settle = bench.crane.queued(SETTLE).pop().expect("the services stop");

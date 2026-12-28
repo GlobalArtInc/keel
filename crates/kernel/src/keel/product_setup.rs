@@ -16,7 +16,7 @@ use tokio::time::{sleep, timeout};
 
 use super::lifecycle;
 use super::products::{ProductChange, ProductPick, ProductState, carried, restart_spec, stored};
-use crate::components::Switches;
+use crate::components::{ComponentState, ComponentsError, Switches};
 use crate::dispatcher::{Dispatcher, Unit};
 use crate::product_setup::{self, Attempt, Attempts, Step, Steps};
 use crate::products;
@@ -126,7 +126,8 @@ pub(super) fn enable_preview() -> FunctionDef {
             let Some(setup) = &manifest.setup else {
                 return Ok(plain(&words, "keel.product.confirm.enable"));
             };
-            let offers = offered(&call_with(&call, ()), setup.programs).await;
+            let needed = needed(&call, manifest, setup).await?;
+            let offers = offered(&call_with(&call, ()), &needed).await;
             let told = (setup.tell)(&offers);
             let enabled = products::enabled(call.db())
                 .await
@@ -147,7 +148,7 @@ pub(super) fn enable_preview() -> FunctionDef {
                     &offers,
                 )
             });
-            let restarts = restarts(&call, manifest)?;
+            let restarts = restarts(&call, manifest, &needed)?;
             Ok(window(&words, title, first, &told.on, restarts))
         })
 }
@@ -501,7 +502,9 @@ async fn run(
     if let Claim::Recorded = claim(&attempts, enabled.contains_key(id), id, task.id())? {
         return Ok(done(false, !loaded(call, id)?));
     }
+    let mut programs = Vec::new();
     if let Some(setup) = &manifest.setup {
+        programs = needed(call, manifest, setup).await?;
         let texts = call.require::<dyn Texts>()?;
         let words = Words {
             texts: texts.as_ref(),
@@ -513,13 +516,14 @@ async fn run(
             asking: call_with(call, ()),
             programs: call.require::<dyn ProgramSetup>()?,
             wanted: setup.programs,
+            needed: &programs,
             task,
             news,
             steps,
         };
         recipe.install(refusal).await?;
     }
-    let restart = restarts(call, manifest)?;
+    let restart = restarts(call, manifest, &programs)?;
     let last = last_step(task, steps, PROGRESS_ENABLE).await?;
     let changed = record(news, id, task.id(), restart).await?;
     if let Err(error) = task.progress(last, Some(last), Some(PROGRESS_ENABLE)).await {
@@ -552,6 +556,7 @@ pub(super) struct Recipe<'a> {
     pub(super) asking: Call<()>,
     pub(super) programs: Arc<dyn ProgramSetup>,
     pub(super) wanted: &'a [&'static str],
+    pub(super) needed: &'a [&'static str],
     pub(super) task: &'a TaskHandle,
     pub(super) news: &'a News,
     pub(super) steps: &'a Arc<Steps>,
@@ -582,9 +587,17 @@ impl Recipe<'_> {
         }
         let mut offers = Vec::new();
         for program in self.wanted {
-            if !mark.done.iter().any(|done| done == program) {
-                offers.push(self.preview(program).await?);
+            if mark.done.iter().any(|done| done == program) {
+                continue;
             }
+            if !self.needed.contains(program) {
+                task.log(&format!(
+                    "{program} is left as it is, for its component is turned off"
+                ))
+                .await?;
+                continue;
+            }
+            offers.push(self.preview(program).await?);
         }
         if offers.is_empty() {
             return Ok(());
@@ -660,19 +673,62 @@ pub(super) fn loaded<P>(call: &Call<P>, id: &str) -> Result<bool> {
     Ok(installation.products.iter().any(|known| known.id == id))
 }
 
-fn restarts<P>(call: &Call<P>, manifest: &ProductManifest) -> Result<bool> {
+pub(super) async fn needed<P>(
+    call: &Call<P>,
+    manifest: &ProductManifest,
+    setup: &ProductSetup,
+) -> Result<Vec<&'static str>> {
+    let switches = if loaded(call, manifest.id)? {
+        call.require::<Switches>()?
+    } else {
+        Arc::new(declared(manifest)?)
+    };
+    let states = switches
+        .states(call.db())
+        .await
+        .map_err(|error| match error {
+            ComponentsError::Database(error) => KeelError::from(error),
+            error => KeelError::internal("keel.component.error.unreadable")
+                .param("reason", error.to_string()),
+        })?;
+    let is_needed = |program: &&'static str| {
+        let mut owners = switches
+            .definitions()
+            .iter()
+            .filter(|def| def.to_install().contains(program))
+            .peekable();
+        owners.peek().is_none()
+            || owners.any(|def| states.get(def.id()) == Some(&ComponentState::On))
+    };
+    Ok(setup.programs.iter().copied().filter(is_needed).collect())
+}
+
+fn declared(manifest: &ProductManifest) -> Result<Switches> {
+    let mut defs = Vec::new();
+    for module in manifest.modules {
+        let mut registrar = Registrar::new(module.id);
+        (module.init)(&mut registrar)?;
+        let registered = registrar.into_registrations().map_err(|errors| {
+            tracing::error!(
+                product = manifest.id,
+                module = module.id,
+                errors = ?errors,
+                "the components of a product that is off cannot be read"
+            );
+            KeelError::internal("keel.error.internal")
+        })?;
+        defs.extend(registered.contributions.of::<ComponentDef>().cloned());
+    }
+    Ok(Switches::new(defs.iter()))
+}
+
+fn restarts<P>(call: &Call<P>, manifest: &ProductManifest, needed: &[&str]) -> Result<bool> {
     if !loaded(call, manifest.id)? {
         return Ok(true);
     }
-    let Some(setup) = &manifest.setup else {
-        return Ok(false);
-    };
     let switches = call.require::<Switches>()?;
     let waits = |def: &ComponentDef| {
-        def.to_install()
-            .iter()
-            .any(|id| setup.programs.contains(id))
-            && def.needs_restart()
+        def.to_install().iter().any(|id| needed.contains(id)) && def.needs_restart()
     };
     Ok(switches.definitions().iter().any(waits))
 }

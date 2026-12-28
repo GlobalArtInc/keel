@@ -266,6 +266,7 @@ async fn run(
         asking: call_with(call, ()),
         programs: call.require::<dyn ProgramSetup>()?,
         wanted: &programs,
+        needed: &programs,
         task,
         news,
         steps,

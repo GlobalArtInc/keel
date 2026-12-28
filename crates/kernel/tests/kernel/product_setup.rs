@@ -320,7 +320,7 @@ impl TaskSink for Sink {
 }
 
 pub(crate) struct Bench {
-    database: TestDatabase,
+    pub(crate) database: TestDatabase,
     storage: Storage,
     pub(crate) kernel: Kernel,
     dispatcher: Dispatcher,
