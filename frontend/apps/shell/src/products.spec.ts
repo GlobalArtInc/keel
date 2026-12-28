@@ -50,6 +50,7 @@ describe('the products of the shell application', () => {
         'containers.container.get',
         'containers.stack.save',
         'containers.stack.get',
+        'containers.server.create',
       ],
     ]);
   });

@@ -100,7 +100,7 @@ const STEP_OF: Record<Stage['step'], StepId> = {
         }
         @if (invitation(); as invitation) {
           <section class="part run">
-            <h3>{{ t(keys.runTitle, { name: asked() }) }}</h3>
+            <h2>{{ t(keys.runTitle, { name: asked() }) }}</h2>
             <phx-form-row [label]="t(keys.name)" data-field="name">
               <div class="cell">
                 <phx-input [formControl]="name" autocomplete="off" width="full" />
@@ -138,7 +138,7 @@ const STEP_OF: Record<Stage['step'], StepId> = {
         }
         @if (step() === 'waiting') {
           <section class="part waiting" role="status">
-            <h3>{{ t(keys.waitingTitle, { name: asked() }) }}</h3>
+            <h2>{{ t(keys.waitingTitle, { name: asked() }) }}</h2>
             <p class="help">{{ t(keys.waitingText) }}</p>
           </section>
           @if (unread(); as text) {
@@ -147,7 +147,7 @@ const STEP_OF: Record<Stage['step'], StepId> = {
         }
         @if (answer(); as answer) {
           <section class="part answered">
-            <h3>{{ t(keys.answeredTitle, { name: asked() }) }}</h3>
+            <h2>{{ t(keys.answeredTitle, { name: asked() }) }}</h2>
             <p>{{ t(keys.fingerprintText, { name: asked() }) }}</p>
             <p class="fingerprint">
               <span>{{ answer.shown }}</span>
@@ -176,7 +176,7 @@ const STEP_OF: Record<Stage['step'], StepId> = {
             </div>
           </section>
           <section class="part found">
-            <h3>{{ t(keys.foundTitle) }}</h3>
+            <h2>{{ t(keys.foundTitle) }}</h2>
             <dl>
               @if (answer.address; as address) {
                 <dt>{{ t(keys.address) }}</dt>
@@ -296,7 +296,7 @@ const STEP_OF: Record<Stage['step'], StepId> = {
     .run {
       gap: var(--phx-form-row-gap, 28px);
     }
-    h3 {
+    h2 {
       margin: 0;
       font: var(--phx-heading-18);
       overflow-wrap: anywhere;
