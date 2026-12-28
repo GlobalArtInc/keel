@@ -39,6 +39,7 @@ const CONTAINER_WORDS: [&str; 6] = [
     "libpod",
 ];
 const PRIVILEGED_UNIT: &str = "keel-privileged.service";
+const LINK_UNIT: &str = "keel-link.service";
 const PLACES: [&str; 3] = ["/", "/var/lib", "/opt"];
 const SPACE_WARN: u64 = 1024 * 1024 * 1024;
 const SPACE_FAIL: u64 = 100 * 1024 * 1024;
@@ -159,26 +160,45 @@ pub(super) async fn clock(host: &Host) -> AgentCheck {
     }
 }
 
-pub(super) async fn units(host: &Host) -> AgentCheck {
-    let path = host.unit_dir.join(PRIVILEGED_UNIT);
-    if let Err(error) = fs::metadata(&path) {
-        return AgentCheck::fail(UNITS, format!("{}: {error}", path.display()));
-    }
+pub(super) async fn units(host: &Host, node: Option<&Node>) -> AgentCheck {
+    let is_enrolled = node.is_some_and(|node| node.node.is_some());
+    let expected: &[&str] = if is_enrolled {
+        &[PRIVILEGED_UNIT, LINK_UNIT]
+    } else {
+        &[PRIVILEGED_UNIT]
+    };
     let mut findings = Findings::new(UNITS);
+    let mut is_heard = true;
+    for unit in expected {
+        let path = host.unit_dir.join(unit);
+        if let Err(error) = fs::metadata(&path) {
+            findings.fail(format!("{}: {error}", path.display()));
+        } else if is_heard {
+            is_heard = works(host, unit, &mut findings).await;
+        }
+    }
+    let shown: Vec<String> = expected
+        .iter()
+        .map(|unit| format!("{unit} is enabled and active"))
+        .collect();
+    findings.finish(shown.join(", "))
+}
+
+async fn works(host: &Host, unit: &str, findings: &mut Findings) -> bool {
     for (verb, expected) in [("is-enabled", "enabled"), ("is-active", "active")] {
-        match told(&host.systemctl, &[verb, PRIVILEGED_UNIT]).await {
+        match told(&host.systemctl, &[verb, unit]).await {
             Ok((true, _)) => {}
             Ok((false, state)) if state.is_empty() => {
-                findings.fail(format!("{PRIVILEGED_UNIT} is not {expected}"));
+                findings.fail(format!("{unit} is not {expected}"));
             }
-            Ok((false, state)) => findings.fail(format!("{PRIVILEGED_UNIT} is {state}")),
+            Ok((false, state)) => findings.fail(format!("{unit} is {state}")),
             Err(reason) => {
                 findings.warn(format!("systemd could not be asked: {reason}"));
-                break;
+                return false;
             }
         }
     }
-    findings.finish(format!("{PRIVILEGED_UNIT} is enabled and active"))
+    true
 }
 
 pub(super) fn space(host: &Host) -> AgentCheck {
@@ -337,7 +357,7 @@ async fn told(program: &Path, args: &[&str]) -> Result<(bool, String), String> {
 mod tests {
     use keel_sdk::CheckStatus::{Fail, Ok as Fine, Warn};
 
-    use super::super::testing::{Site, script};
+    use super::super::testing::{NODE, Site, script};
     use super::*;
 
     #[test]
@@ -408,21 +428,46 @@ mod tests {
         let site = Site::new();
         let mut host = site.host.clone();
         assert_eq!(clock(&host).await.status, Fine);
-        assert_eq!(units(&host).await.status, Fine);
+        assert_eq!(units(&host, None).await.status, Fine);
 
         host.timedatectl = script(&site.root().join("late"), "echo no");
         assert_eq!(clock(&host).await.status, Warn);
         host.systemctl = script(&site.root().join("stopped"), "echo failed; exit 3");
-        let stopped = units(&host).await;
+        let stopped = units(&host, None).await;
         assert_eq!(stopped.status, Fail);
         assert!(stopped.detail.contains("is failed"), "{stopped:?}");
 
         host.timedatectl = site.root().join("absent");
         host.systemctl = site.root().join("absent");
         assert_eq!(clock(&host).await.status, Warn);
-        assert_eq!(units(&host).await.status, Warn);
+        assert_eq!(units(&host, None).await.status, Warn);
         fs::remove_file(host.unit_dir.join(PRIVILEGED_UNIT)).unwrap();
-        assert_eq!(units(&host).await.status, Fail);
+        assert_eq!(units(&host, None).await.status, Fail);
+    }
+
+    #[tokio::test]
+    async fn the_link_has_to_work_on_an_enrolled_node_alone() {
+        let site = Site::new();
+        let mut host = site.host.clone();
+        host.systemctl = script(
+            &site.root().join("linkless"),
+            "test \"$2\" != keel-link.service || { echo inactive; exit 3; }",
+        );
+        for (id, status) in [(None, Fine), (Some(NODE), Fail)] {
+            site.node(id, "panel.example.net:1501", "c");
+            let node = Node::load(&host.node).unwrap();
+            let checked = units(&host, node.as_ref()).await;
+            assert_eq!(checked.status, status, "{checked:?}");
+        }
+        assert_eq!(units(&host, None).await.status, Fine);
+
+        let node = Node::load(&host.node).unwrap();
+        host.systemctl = site.host.systemctl.clone();
+        assert_eq!(units(&host, node.as_ref()).await.status, Fine);
+        fs::remove_file(host.unit_dir.join(LINK_UNIT)).unwrap();
+        let absent = units(&host, node.as_ref()).await;
+        assert_eq!(absent.status, Fail);
+        assert!(absent.detail.contains(LINK_UNIT), "{absent:?}");
     }
 
     #[test]
