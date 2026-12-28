@@ -885,7 +885,11 @@ export interface BesideTag {
       color: var(--phx-accent-text);
       text-decoration: none;
     }
-    .link:hover,
+    @media (hover: hover) {
+      .link:hover {
+        text-decoration: underline;
+      }
+    }
     .link:focus-visible {
       text-decoration: underline;
     }
@@ -908,8 +912,16 @@ export interface BesideTag {
     :host ::ng-deep .row[data-idle] {
       cursor: default;
     }
+    @media (hover: hover) {
+      :host
+        ::ng-deep
+        .sheet.sheet_appearance_sheet
+        .body
+        .row[role='row'][aria-current='true']:hover {
+        background-color: var(--phx-selected);
+      }
+    }
     :host ::ng-deep .row[role='row'][aria-current='true'],
-    :host ::ng-deep .sheet.sheet_appearance_sheet .body .row[role='row'][aria-current='true']:hover,
     :host ::ng-deep .card[role='row'][aria-current='true'] {
       background-color: var(--phx-selected);
     }
@@ -917,15 +929,17 @@ export interface BesideTag {
     :host ::ng-deep .card[data-closed] .card__primary {
       cursor: default;
     }
-    :host
-      ::ng-deep
-      .sheet.sheet_appearance_sheet
-      .body
-      .row[role='row'][data-closed]:not(.row_selected):not([aria-current]):hover {
-      background-color: var(--phx-surface);
-    }
-    :host ::ng-deep .cards__body .card[role='row'][data-closed]:hover {
-      box-shadow: none;
+    @media (hover: hover) {
+      :host
+        ::ng-deep
+        .sheet.sheet_appearance_sheet
+        .body
+        .row[role='row'][data-closed]:not(.row_selected):not([aria-current]):hover {
+        background-color: var(--phx-surface);
+      }
+      :host ::ng-deep .cards__body .card[role='row'][data-closed]:hover {
+        box-shadow: none;
+      }
     }
     :host ::ng-deep .card__label {
       overflow-wrap: anywhere;

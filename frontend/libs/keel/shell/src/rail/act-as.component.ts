@@ -123,7 +123,11 @@ export function principalQuery(search: string): ListQuery {
       outline: none;
       transition: background-color var(--phx-transition-fast);
     }
-    .row:hover,
+    @media (hover: hover) {
+      .row:hover {
+        background-color: var(--phx-ground);
+      }
+    }
     .row:focus-visible {
       background-color: var(--phx-ground);
     }

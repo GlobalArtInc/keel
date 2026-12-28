@@ -76,7 +76,11 @@ import { KEYS, type StackMember } from './stack';
       color: var(--phx-accent-text);
       text-decoration: none;
     }
-    a:hover,
+    @media (hover: hover) {
+      a:hover {
+        text-decoration: underline;
+      }
+    }
     a:focus-visible {
       text-decoration: underline;
     }

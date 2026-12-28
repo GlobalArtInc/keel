@@ -55,7 +55,11 @@ export const PUBLICATION_STYLES = `
     color: var(--phx-accent-text);
     text-decoration: none;
   }
-  a.domain:hover,
+  @media (hover: hover) {
+    a.domain:hover {
+      text-decoration: underline;
+    }
+  }
   a.domain:focus-visible {
     text-decoration: underline;
   }

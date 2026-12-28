@@ -96,7 +96,12 @@ export type CloudState =
       border-radius: var(--phx-radius-compact);
       cursor: pointer;
     }
-    .tag:hover,
+    @media (hover: hover) {
+      .tag:hover {
+        background-color: var(--phx-tonal-hover);
+        outline: none;
+      }
+    }
     .tag:focus-visible {
       background-color: var(--phx-tonal-hover);
       outline: none;

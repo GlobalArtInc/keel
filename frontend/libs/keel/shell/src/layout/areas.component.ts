@@ -149,9 +149,11 @@ interface AreaRow {
       border-radius: calc(var(--phx-radius-large) - 2px);
       outline: none;
     }
-    .area:hover {
-      color: var(--phx-ink);
-      background-color: var(--phx-surface-hover);
+    @media (hover: hover) {
+      .area:hover {
+        color: var(--phx-ink);
+        background-color: var(--phx-surface-hover);
+      }
     }
     .area.current {
       color: var(--phx-ink);

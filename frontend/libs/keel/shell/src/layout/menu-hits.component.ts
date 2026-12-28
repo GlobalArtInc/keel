@@ -70,8 +70,10 @@ export interface HitClick {
       border-radius: var(--phx-radius-medium);
       outline: none;
     }
-    .hit:hover {
-      background-color: var(--phx-surface-hover);
+    @media (hover: hover) {
+      .hit:hover {
+        background-color: var(--phx-surface-hover);
+      }
     }
     .hit.first {
       background-color: var(--phx-selected);

@@ -236,8 +236,10 @@ export const TASKS_DOWNLOAD_KEY = 'keel.log.download';
       border: 0;
       border-radius: var(--phx-radius-medium);
     }
-    .job:hover {
-      background-color: var(--phx-tonal-hover, var(--phx-tonal));
+    @media (hover: hover) {
+      .job:hover {
+        background-color: var(--phx-tonal-hover, var(--phx-tonal));
+      }
     }
     .job__main,
     .job__meta {
