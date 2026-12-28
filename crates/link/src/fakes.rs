@@ -3,7 +3,7 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
 
@@ -235,11 +235,18 @@ impl NodeSide for Site {
     }
 
     fn keep(&self, change: Change) -> io::Result<()> {
+        let mut answer = match self.keep.try_lock() {
+            Err(TryLockError::WouldBlock) => {
+                self.log.note("keep before the last one has ended");
+                self.keep.lock().unwrap()
+            }
+            free => free.unwrap(),
+        };
         self.log.note(match &change {
             Change::Session { number, proof } => format!("keep {number}, {}", proof.expose()),
             change => format!("keep {change:?}"),
         });
-        self.keep.lock().unwrap()(change)
+        answer(change)
     }
 
     fn linked(&self, state: &Linked) {
