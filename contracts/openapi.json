@@ -23828,6 +23828,7 @@
                     },
                     "x-ui": {
                       "help": "hosting.backup.help.storage",
+                      "helpFrom": "storageHint",
                       "clearable": true
                     }
                   }
@@ -24116,6 +24117,18 @@
                           "items": {
                             "$ref": "#/components/schemas/Notice"
                           }
+                        },
+                        "keepingNotes": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Notice"
+                          }
+                        },
+                        "storageHint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -24128,7 +24141,8 @@
                         "every",
                         "keepLocal",
                         "keepRemote",
-                        "notes"
+                        "notes",
+                        "keepingNotes"
                       ]
                     },
                     "meta": {
@@ -24406,6 +24420,86 @@
                       "required": [
                         "data",
                         "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.backup.database.rule.recompute": {
+      "post": {
+        "operationId": "hosting.backup.database.rule.recompute",
+        "tags": [
+          "hosting_backup"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.backup.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "HostingBackupDatabaseRuleChanged",
+                "type": "object",
+                "properties": {
+                  "values": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "changed": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "values",
+                  "changed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingBackupDatabaseRuleRecounted",
+                      "type": "object",
+                      "properties": {
+                        "values": {
+                          "$ref": "#/components/schemas/HostingBackupDatabaseRuleKeeping"
+                        }
+                      },
+                      "required": [
+                        "values"
                       ]
                     },
                     "meta": {
@@ -72317,6 +72411,26 @@
           "places",
           "available",
           "icon"
+        ]
+      },
+      "HostingBackupDatabaseRuleKeeping": {
+        "type": "object",
+        "properties": {
+          "keepingNotes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            }
+          },
+          "storageHint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "keepingNotes"
         ]
       },
       "HostingBackupDatabaseState": {

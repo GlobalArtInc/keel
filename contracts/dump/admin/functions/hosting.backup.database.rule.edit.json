@@ -136,6 +136,7 @@
         },
         "x-ui": {
           "help": "hosting.backup.help.storage",
+          "helpFrom": "storageHint",
           "clearable": true
         }
       }
@@ -451,7 +452,8 @@
           "keepLocal",
           "storage",
           "keepRemote"
-        ]
+        ],
+        "notes_from": "keepingNotes"
       }
     ],
     "fields": {
@@ -473,7 +475,8 @@
             "which",
             "chosen"
           ]
-        }
+        },
+        "recompute": "hosting.backup.database.rule.recompute"
       },
       "day": {
         "show_if": {
@@ -482,6 +485,9 @@
             "month"
           ]
         }
+      },
+      "keepLocal": {
+        "recompute": "hosting.backup.database.rule.recompute"
       },
       "keepRemote": {
         "show_if": {
@@ -496,6 +502,9 @@
           ]
         }
       },
+      "storage": {
+        "recompute": "hosting.backup.database.rule.recompute"
+      },
       "weekday": {
         "show_if": {
           "eq": [
@@ -503,6 +512,9 @@
             "week"
           ]
         }
+      },
+      "which": {
+        "recompute": "hosting.backup.database.rule.recompute"
       }
     }
   }

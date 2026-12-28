@@ -30,6 +30,7 @@ const RULE_EDIT: &str = "hosting.backup.database.rule.edit";
 const RULE_RUN: &str = "hosting.backup.database.rule.run";
 const RULE_FORM: &str = "hosting.backup.database.rule.form";
 const RULE_OPTIONS: &str = "hosting.backup.database.rule.options";
+const RULE_RECOMPUTE: &str = "hosting.backup.database.rule.recompute";
 const RULES: &str = "hosting.backup.rules";
 const OVERVIEW: &str = "hosting.backup.overview";
 const CHECK: &str = "hosting.backup.database.check";
@@ -286,6 +287,7 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
     let of = json!({ "server": Id::generate() });
     let rule = json!({ "server": Id::generate(), "enabled": true, "schedule": "0 3 * * *", "which": "all", "keepLocal": 3 });
     let offered = json!({ "scope": { "server": Id::generate() } });
+    let changed = json!({ "values": { "server": Id::generate() }, "changed": "storage" });
 
     for who in [Who::Reseller, Who::A1] {
         for (function, params) in [
@@ -303,6 +305,7 @@ async fn a_copy_is_deleted_here_or_everywhere_and_only_by_an_administrator() {
             (CHECK, of.clone()),
             (RULE_FORM, of.clone()),
             (RULE_OPTIONS, offered.clone()),
+            (RULE_RECOMPUTE, changed.clone()),
         ] {
             let (code, _) = refused(&harness, who, function, params).await;
             assert_eq!(code, ErrorCode::Forbidden, "{function}");
@@ -713,8 +716,10 @@ async fn the_form_of_a_new_rule_keeps_fewer_copies_beside_a_storage_and_says_wha
     let opened = async || {
         let form = harness.call(Who::Admin, RULE_FORM, of.clone()).await;
         let form = data(&form);
-        let notes = form["notes"].as_array().expect("notes").clone();
-        (json!([form["keepLocal"], form["storage"]]), notes)
+        let listed = |member: &str| form[member].as_array().expect("notes").clone();
+        let kept = json!([form["keepLocal"], form["storage"]]);
+        let hint = form["storageHint"].clone();
+        (kept, listed("notes"), listed("keepingNotes"), hint)
     };
     let said = |notes: &[Value], words: &str| {
         let found = notes
@@ -723,9 +728,9 @@ async fn the_form_of_a_new_rule_keeps_fewer_copies_beside_a_storage_and_says_wha
         found.map(|note| (note["tone"].clone(), note["text"].to_string()))
     };
 
-    let (kept, notes) = opened().await;
+    let (kept, notes, keeping, _) = opened().await;
     assert_eq!(kept, json!([3, null]));
-    let (_, room) = said(&notes, "The databases to copy take").expect("the room");
+    let (_, room) = said(&keeping, "The databases to copy take").expect("the room");
     assert!(room.contains("free for copies"), "{room}");
     let (tone, unread) = said(&notes, "The rights were not checked").expect("the unchecked");
     assert_eq!(tone, "warning");
@@ -733,9 +738,9 @@ async fn the_form_of_a_new_rule_keeps_fewer_copies_beside_a_storage_and_says_wha
 
     execute(&harness, CONNECTED).await;
     execute(&harness, "UPDATE backup_storage SET state = 'works'").await;
-    let (kept, notes) = opened().await;
+    let (kept, _, _, hint) = opened().await;
     assert_eq!(kept, json!([3, null]));
-    assert_eq!(said(&notes, "has no password"), None);
+    assert_eq!(hint, Value::Null);
     execute(
         &harness,
         "UPDATE backup_storage SET encrypt = true, key_id = 'one'",
@@ -746,12 +751,38 @@ async fn the_form_of_a_new_rule_keeps_fewer_copies_beside_a_storage_and_says_wha
 
     let rule = json!({ "server": remote.server, "enabled": true, "every": "day", "at": "03:00", "which": "chosen", "databases": [{ "database": shut, "copy": true }], "keepLocal": 3, "keepRemote": 30, "storage": STORAGE });
     data(&harness.call(Who::Admin, RULE_EDIT, rule).await);
-    let (kept, notes) = opened().await;
+    let (kept, notes, _, hint) = opened().await;
     assert_eq!(kept, json!([3, STORAGE]));
-    let (tone, bare) = said(&notes, "has no password").expect("the bare storage");
-    assert_eq!(tone, "warning");
-    assert!(bare.contains("Cellar"), "{bare}");
+    let bare = hint.as_str().expect("the bare storage");
+    assert!(
+        bare.contains("Cellar") && bare.contains("has no password"),
+        "{bare}"
+    );
+    assert_eq!(said(&notes, "has no password"), None);
     assert!(said(&notes, "The rights were not checked").is_some());
+
+    let recounted = async |values: Value| {
+        let wanted = json!({ "values": values, "changed": "storage" });
+        let reply = harness.call(Who::Admin, RULE_RECOMPUTE, wanted).await;
+        data(&reply)["values"].clone()
+    };
+    let filled =
+        json!({ "server": remote.server, "which": "all", "keepLocal": 0, "storage": STORAGE });
+    let told = recounted(filled.clone()).await;
+    assert_eq!(told["storageHint"], hint);
+    let room = told["keepingNotes"][0]["text"].to_string();
+    assert!(room.contains("The databases to copy take"), "{told}");
+    execute(&harness, "UPDATE backup_storage SET encrypt = true").await;
+    assert_eq!(recounted(filled).await["storageHint"], Value::Null);
+    let nothing = json!({ "keepingNotes": [], "storageHint": null });
+    for unfinished in [
+        json!({ "server": remote.server }),
+        json!({ "server": remote.server, "which": null, "keepLocal": 3, "storage": "gone" }),
+        json!({ "server": remote.server, "which": "chosen", "databases": null, "keepLocal": 3 }),
+        json!({ "server": remote.server, "which": "all", "keepLocal": "" }),
+    ] {
+        assert_eq!(recounted(unfinished.clone()).await, nothing, "{unfinished}");
+    }
     execute(&harness, &format!("DROP DATABASE \"{shut}\" WITH (FORCE)")).await;
     clean(&harness, &remote).await;
     harness.finish().await;

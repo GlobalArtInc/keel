@@ -179,16 +179,25 @@ fn form() -> Form {
     timed(
         Form::new("hosting.backup.rule.edit.title").read(GET),
         std::iter::once("enabled").chain(Timing::FIELDS),
+        None,
     )
 }
 
-pub(crate) fn timed<'a>(form: Form, when: impl IntoIterator<Item = &'a str>) -> Form {
-    Timing::shown(
-        form.page("when", when)
-            .page("keeping", ["keepLocal", "storage", "keepRemote"]),
-    )
-    .field("keepRemote")
-    .show_if(SHOWN_WITH_A_STORAGE)
+pub(crate) fn timed<'a>(
+    form: Form,
+    when: impl IntoIterator<Item = &'a str>,
+    told: Option<&str>,
+) -> Form {
+    let paged = form
+        .page("when", when)
+        .page("keeping", ["keepLocal", "storage", "keepRemote"]);
+    let paged = match told {
+        Some(member) => paged.notes_from(member),
+        None => paged,
+    };
+    Timing::shown(paged)
+        .field("keepRemote")
+        .show_if(SHOWN_WITH_A_STORAGE)
 }
 
 #[derive(Debug, PartialEq, Eq)]
