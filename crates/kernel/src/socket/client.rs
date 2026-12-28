@@ -30,30 +30,19 @@ pub enum ClientError {
         #[source]
         source: io::Error,
     },
+    #[error("the service closed the connection without an answer; it may be restarting")]
+    Closed,
     #[error(
-        "the control socket closed the connection without an answer; it admits the unix user the service runs as{}",
-        remedy(.user.as_deref())
+        "the control socket closed the connection without an answer; it admits {}",
+        admitted(*.uid, .user.as_deref())
     )]
-    Closed { user: Option<String> },
+    NotAdmitted { uid: u32, user: Option<String> },
     #[error("the control socket connection failed: {0}")]
     Io(#[from] io::Error),
     #[error("the frame could not be encoded: {0}")]
     Encode(#[source] serde_json::Error),
     #[error("the control socket answered with something that is not an envelope: {0}")]
     Decode(#[source] serde_json::Error),
-}
-
-fn remedy(user: Option<&str>) -> String {
-    user.map(|user| format!("; run it as that user: runuser -u {user} -- keel …"))
-        .unwrap_or_default()
-}
-
-fn other_owner(path: &Path) -> Option<String> {
-    let owner = Uid::from_raw(fs::symlink_metadata(path).ok()?.uid());
-    if owner == geteuid() {
-        return None;
-    }
-    User::from_uid(owner).ok()?.map(|user| user.name)
 }
 
 impl Client {
@@ -160,12 +149,35 @@ impl Client {
             | io::ErrorKind::UnexpectedEof
                 if !self.answered =>
             {
-                ClientError::Closed {
-                    user: other_owner(&self.path),
+                match fs::symlink_metadata(&self.path) {
+                    Ok(meta) => cut_by(meta.uid(), geteuid().as_raw()),
+                    Err(_) => ClientError::Closed,
                 }
             }
             _ => ClientError::Io(error),
         }
+    }
+}
+
+fn cut_by(owner: u32, me: u32) -> ClientError {
+    if owner == me {
+        return ClientError::Closed;
+    }
+    ClientError::NotAdmitted {
+        uid: owner,
+        user: User::from_uid(Uid::from_raw(owner))
+            .ok()
+            .flatten()
+            .map(|user| user.name),
+    }
+}
+
+fn admitted(uid: u32, user: Option<&str>) -> String {
+    match user {
+        Some(user) => {
+            format!("the user {user} alone; run it as that user: runuser -u {user} -- keel …")
+        }
+        None => format!("the uid {uid} alone"),
     }
 }
 
@@ -176,7 +188,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn a_connection_cut_before_the_first_answer_says_who_is_admitted() {
+    async fn a_connection_cut_before_the_first_answer_is_told_from_a_later_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("core.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -187,29 +199,30 @@ mod tests {
             io::ErrorKind::UnexpectedEof,
         ] {
             let failure = client.failure(kind.into());
-            assert!(
-                matches!(failure, ClientError::Closed { user: None }),
-                "{kind}: {failure}"
-            );
+            assert!(matches!(failure, ClientError::Closed), "{kind}: {failure}");
         }
         drop(listener.accept().await.unwrap());
         let failure = client.boot().await.unwrap_err();
-        assert!(matches!(failure, ClientError::Closed { .. }), "{failure}");
+        assert!(matches!(failure, ClientError::Closed), "{failure}");
         client.answered = true;
         let failure = client.boot().await.unwrap_err();
         assert!(matches!(failure, ClientError::Io(_)), "{failure}");
     }
 
     #[test]
-    fn a_closed_connection_names_the_command_when_the_owner_is_another_user() {
-        let told = ClientError::Closed {
+    fn the_command_is_named_only_when_the_socket_belongs_to_another_user() {
+        assert!(matches!(cut_by(990, 990), ClientError::Closed));
+        assert!(matches!(
+            cut_by(990, 0),
+            ClientError::NotAdmitted { uid: 990, .. }
+        ));
+        let named = ClientError::NotAdmitted {
+            uid: 990,
             user: Some("keel".to_owned()),
         };
         assert_eq!(
-            told.to_string(),
-            "the control socket closed the connection without an answer; it admits the unix user the service runs as; run it as that user: runuser -u keel -- keel …"
+            named.to_string(),
+            "the control socket closed the connection without an answer; it admits the user keel alone; run it as that user: runuser -u keel -- keel …"
         );
-        let own = ClientError::Closed { user: None };
-        assert!(own.to_string().ends_with("the service runs as"), "{own}");
     }
 }

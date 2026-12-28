@@ -724,9 +724,10 @@ is an open question ([11-decisions.md](11-decisions.md)). What M0 fixes:
   stale file no process answers on is replaced, a file that answers makes the start fail. Only
   the kernel's own uid is admitted, checked with `SO_PEERCRED`; every frame without `as` runs
   as the owner principal: nil id, login `owner`, level `owner`, the root account, `via: socket`.
-  A foreign peer, root included, is closed without an answer; the client reports a connection cut
-  before the first answer with the command that runs it as the owner of the socket, and `keel ctl`
-  started by root becomes that owner itself ([09-operations.md](09-operations.md)).
+  A foreign peer, root included, is closed without an answer; a client that is not the owner of the
+  socket reports a connection cut before the first answer with the command that runs it as that
+  owner, and the owner itself is told that the service may be restarting. `keel ctl` started by root
+  becomes the owner ([09-operations.md](09-operations.md)).
 - `keel ctl <func> key=value …` builds the parameters from the pairs: a value that parses as
   JSON is that value (`ttl=300`, `ids=["a","b"]`, `dnssec=true`), anything else is a string, and
   the last of repeated keys wins. `--out json` prints the envelope; `--out table` renders a

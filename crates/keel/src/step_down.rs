@@ -19,6 +19,10 @@ pub enum StepDownError {
     #[error("{0} is not a socket")]
     NotSocket(PathBuf),
     #[error(
+        "the data directory {0} is a link or not a directory, so root does not become its owner; run the command as the user of the service: runuser -u <user> -- keel …"
+    )]
+    NotDirectory(PathBuf),
+    #[error(
         "the socket {path} belongs to the uid {owner} and its directory to the uid {dir}, so root does not become its owner; run the command as the user of the service: runuser -u <user> -- keel …"
     )]
     ForeignDirectory { path: PathBuf, owner: u32, dir: u32 },
@@ -28,11 +32,9 @@ pub enum StepDownError {
         #[source]
         source: Errno,
     },
-    #[error("the socket {path} belongs to the uid {uid}, which is not an account of this host")]
+    #[error("{path} belongs to the uid {uid}, which is not an account of this host")]
     Unknown { path: PathBuf, uid: u32 },
-    #[error(
-        "root could not become the user {user}, the owner of the control socket: {step}: {source}"
-    )]
+    #[error("root could not become the user {user} of the service: {step}: {source}")]
     Refused {
         user: String,
         step: &'static str,
@@ -42,36 +44,65 @@ pub enum StepDownError {
     #[error("the process became the user {0} and still holds the rights of root; nothing was done")]
     Kept(String),
     #[cfg(not(target_os = "linux"))]
-    #[error("becoming the owner of the control socket is a Linux operation; this build refuses it")]
+    #[error("becoming the user of the service is a Linux operation; this build refuses it")]
     Unsupported,
 }
 
-pub(crate) fn to_owner_of(socket: &Path) -> Result<(), StepDownError> {
+pub(crate) fn to_service_user(socket: &Path, data_dir: Option<&Path>) -> Result<(), StepDownError> {
     if !geteuid().is_root() {
         return Ok(());
     }
-    let Some(uid) = owner_of(socket)? else {
+    let Some((path, uid)) = service_user(socket, data_dir)? else {
         return Ok(());
     };
     let user = User::from_uid(Uid::from_raw(uid))
         .map_err(|source| StepDownError::Lookup { uid, source })?
         .ok_or_else(|| StepDownError::Unknown {
-            path: socket.to_owned(),
+            path: path.to_owned(),
             uid,
         })?;
     become_user(&user)
 }
 
-fn owner_of(socket: &Path) -> Result<Option<u32>, StepDownError> {
-    let meta = match fs::symlink_metadata(socket) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => {
-            return Err(StepDownError::Inspect {
-                path: socket.to_owned(),
-                source,
-            });
-        }
+fn service_user<'a>(
+    socket: &'a Path,
+    data_dir: Option<&'a Path>,
+) -> Result<Option<(&'a Path, u32)>, StepDownError> {
+    if let Some(uid) = owner_of_socket(socket)? {
+        return Ok(unless_root(socket, uid));
+    }
+    let Some(data_dir) = data_dir else {
+        return Ok(None);
+    };
+    Ok(owner_of_directory(data_dir)?.and_then(|uid| unless_root(data_dir, uid)))
+}
+
+fn unless_root(path: &Path, uid: u32) -> Option<(&Path, u32)> {
+    (uid != ROOT).then_some((path, uid))
+}
+
+fn found(path: &Path) -> Result<Option<fs::Metadata>, StepDownError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(StepDownError::Inspect {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+fn owner_of_directory(path: &Path) -> Result<Option<u32>, StepDownError> {
+    match found(path)? {
+        Some(meta) if meta.is_dir() => Ok(Some(meta.uid())),
+        Some(_) => Err(StepDownError::NotDirectory(path.to_owned())),
+        None => Ok(None),
+    }
+}
+
+fn owner_of_socket(socket: &Path) -> Result<Option<u32>, StepDownError> {
+    let Some(meta) = found(socket)? else {
+        return Ok(None);
     };
     if !meta.file_type().is_socket() {
         return Err(StepDownError::NotSocket(socket.to_owned()));
@@ -84,21 +115,18 @@ fn owner_of(socket: &Path) -> Result<Option<u32>, StepDownError> {
         path: dir.to_owned(),
         source,
     })?;
-    choose(socket, meta.uid(), dir_meta.uid())
+    agreed(socket, meta.uid(), dir_meta.uid()).map(Some)
 }
 
-fn choose(socket: &Path, owner: u32, dir: u32) -> Result<Option<u32>, StepDownError> {
-    if owner == ROOT {
-        return Ok(None);
-    }
-    if owner != dir {
+fn agreed(socket: &Path, owner: u32, dir: u32) -> Result<u32, StepDownError> {
+    if owner != ROOT && owner != dir {
         return Err(StepDownError::ForeignDirectory {
             path: socket.to_owned(),
             owner,
             dir,
         });
     }
-    Ok(Some(owner))
+    Ok(owner)
 }
 
 #[cfg(target_os = "linux")]
@@ -145,16 +173,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn root_becomes_the_owner_of_the_socket_and_stays_root_for_a_socket_of_root() {
-        let socket = Path::new("/run/keel/core.sock");
-        assert_eq!(choose(socket, 990, 990).unwrap(), Some(990));
-        assert_eq!(choose(socket, ROOT, ROOT).unwrap(), None);
-        assert_eq!(choose(socket, ROOT, 990).unwrap(), None);
+    fn root_becomes_the_owner_and_stays_root_for_a_path_of_root() {
+        let path = Path::new("/run/keel/core.sock");
+        assert_eq!(unless_root(path, 990), Some((path, 990)));
+        assert_eq!(unless_root(path, ROOT), None);
     }
 
     #[test]
     fn a_socket_in_the_directory_of_another_user_is_refused() {
-        let error = choose(Path::new("/tmp/core.sock"), 1000, ROOT).unwrap_err();
+        let path = Path::new("/tmp/core.sock");
+        assert_eq!(agreed(path, 990, 990).unwrap(), 990);
+        assert_eq!(agreed(path, ROOT, 990).unwrap(), ROOT);
+        let error = agreed(path, 1000, ROOT).unwrap_err();
         assert!(
             matches!(
                 error,
@@ -169,18 +199,39 @@ mod tests {
     }
 
     #[test]
-    fn the_owner_is_read_from_a_socket_alone_and_never_through_a_link() {
+    fn the_socket_names_the_user_and_the_data_directory_does_while_there_is_no_socket() {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("core.sock");
-        assert_eq!(owner_of(&socket).unwrap(), None);
-        let _listener = UnixListener::bind(&socket).unwrap();
+        let data = dir.path().join("data");
+        let run = dir.path().join("run");
+        fs::create_dir(&run).unwrap();
+        let socket = run.join("core.sock");
         let me = geteuid().as_raw();
-        assert_eq!(owner_of(&socket).unwrap(), (me != ROOT).then_some(me));
-        let link = dir.path().join("link.sock");
-        std::os::unix::fs::symlink(&socket, &link).unwrap();
+        assert_eq!(service_user(&socket, None).unwrap(), None);
+        assert_eq!(service_user(&socket, Some(&data)).unwrap(), None);
+        fs::create_dir(&data).unwrap();
+        assert_eq!(
+            service_user(&socket, Some(&data)).unwrap(),
+            unless_root(&data, me)
+        );
+        let _listener = UnixListener::bind(&socket).unwrap();
+        assert_eq!(
+            service_user(&socket, Some(&data)).unwrap(),
+            unless_root(&socket, me)
+        );
+    }
+
+    #[test]
+    fn a_link_is_neither_the_socket_nor_the_data_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
         assert!(matches!(
-            owner_of(&link),
+            owner_of_socket(&link),
             Err(StepDownError::NotSocket(path)) if path == link
+        ));
+        assert!(matches!(
+            owner_of_directory(&link),
+            Err(StepDownError::NotDirectory(path)) if path == link
         ));
     }
 }

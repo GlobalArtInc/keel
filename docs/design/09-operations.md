@@ -107,8 +107,11 @@ of the socket before the first thread of the process starts: the configuration i
 taken from the socket itself (a socket, not a link, in a directory of the same owner), the
 supplementary groups, the gid and the uid of its account are set in this order, and the command goes
 on only when the three ids are those of the account and uid 0 cannot be taken back. A step that fails
-ends the command; none of them continues as root. A socket of root, or no socket, which is a stopped
-service, changes nothing. The rule of admission on the side of the service is the same for everybody.
+ends the command; none of them continues as root. Without a socket, which is a stopped service, the
+owner is that of `data_dir`, a directory and not a link; with `--socket` the configuration is not read
+and only that socket counts. Root as the owner, or neither path present, changes nothing. `doctor` and
+`support-bundle` read the configuration again afterwards, so a file the service cannot read is not
+reported as good. The rule of admission on the side of the service is the same for everybody.
 
 `product` is a client of `keel.product.*` over the control socket while the service runs (the
 call requests a restart), and a direct write of `keel_kv.products` under the

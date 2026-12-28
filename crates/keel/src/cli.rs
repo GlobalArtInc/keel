@@ -1083,20 +1083,34 @@ fn units_line(units: &[String]) -> String {
     }
 }
 
+fn leaves_root(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Ctl(_)
+            | Command::Update(_)
+            | Command::Product { .. }
+            | Command::Doctor(_)
+            | Command::SupportBundle(_)
+    )
+}
+
 fn stepped_down(command: &Command, path: Option<&Path>) -> Result<Option<Config>, Error> {
+    if !leaves_root(command) {
+        return Ok(None);
+    }
     let named = match command {
         Command::Ctl(args) => args.socket.as_deref(),
         Command::Update(args) => args.socket.as_deref(),
-        Command::Product { .. } | Command::Doctor(_) | Command::SupportBundle(_) => None,
-        _ => return Ok(None),
+        _ => None,
     };
     if let Some(socket) = named {
-        step_down::to_owner_of(socket)?;
+        step_down::to_service_user(socket, None)?;
         return Ok(None);
     }
     let config = load(path)?;
-    step_down::to_owner_of(&config.socket)?;
-    Ok(Some(config))
+    step_down::to_service_user(&config.socket, Some(&config.data_dir))?;
+    let read_again = matches!(command, Command::Doctor(_) | Command::SupportBundle(_));
+    Ok((!read_again).then_some(config))
 }
 
 fn load(path: Option<&Path>) -> Result<Config, Error> {
@@ -1191,6 +1205,33 @@ mod tests {
                 }
             }
         ));
+    }
+
+    #[test]
+    fn the_clients_of_the_socket_leave_root_and_the_commands_of_root_do_not() {
+        let leaves = |words: &[&str]| {
+            let words = std::iter::once("keel").chain(words.iter().copied());
+            leaves_root(&Cli::try_parse_from(words).unwrap().command)
+        };
+        for words in [
+            ["ctl", "keel.version"].as_slice(),
+            &["update", "check"],
+            &["product", "list"],
+            &["doctor"],
+            &["support-bundle"],
+        ] {
+            assert!(leaves(words), "{words:?}");
+        }
+        for words in [
+            ["serve"].as_slice(),
+            &["migrate"],
+            &["backup"],
+            &["restore", "a.tar.zst"],
+            &["privileged"],
+            &["agent", "status"],
+        ] {
+            assert!(!leaves(words), "{words:?}");
+        }
     }
 
     #[test]

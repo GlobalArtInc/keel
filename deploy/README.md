@@ -792,10 +792,10 @@ journalctl -u keel --no-pager -o cat | grep -oE 'https://[^ "]+/setup\?key=kok_[
 The control socket admits the uid of the user `keel` alone, root included in the refusal. Started by
 root, `keel ctl`, `keel update`, `keel product`, `keel doctor` and `keel support-bundle` become the
 owner of the socket for good before they do anything, so `runuser -u keel --` in front of them may be
-left out while the service runs. They then read and write files with the rights of `keel`: a file
-root names with `--config` or `--out` has to be open to that user. While the service is stopped there
-is no socket to take the owner from and the command stays root: start it through `runuser`. `keel
-migrate`, `keel backup` and `keel restore` always need `runuser`.
+left out. While the service is stopped there is no socket, and they become the owner of `data_dir`;
+with `--socket` only the socket named there counts. `keel doctor` and `keel support-bundle` read the
+file named with `--config` as `keel`, and `keel support-bundle --out` writes as `keel`, so both have to
+be open to that user. `keel migrate`, `keel backup` and `keel restore` still need `runuser`.
 
 The URL the installer prints serves the panel, the embedded shell, next to the API, over TLS
 with the generated certificate. The browser warns once about the self-signed certificate; the
@@ -896,7 +896,7 @@ writes the enabled set directly and the modules migrate at the next start:
 
 ```
 systemctl stop keel
-runuser -u keel -- keel product enable <id>
+keel product enable <id>
 systemctl start keel
 ```
 

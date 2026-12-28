@@ -1168,9 +1168,9 @@ is gone from the server with its data, so copy what you need first.
 
 Run these commands as root. The control socket admits the unix user `keel` and no other, root included,
 so `keel ctl`, `keel update`, `keel product`, `keel doctor` and `keel support-bundle` change from root
-to that user themselves. They find the user by the socket, so while the service is stopped write
-`runuser -u keel --` in front of them, as `keel backup` and `keel restore` always need it. A file you
-name to them, such as `keel support-bundle --out <path>`, has to be in a directory `keel` may write to.
+to that user themselves, also while the service is stopped; `keel backup` and `keel restore` need
+`runuser -u keel --` in front of them. The path of `keel support-bundle --out <path>` has to be in a
+directory `keel` may write to.
 
 Backups stay in `/var/lib/keel/backups/` until you copy them off the host.
 Keel removes the archives of `keel backup` only when you delete them, and those of the schedule by its numbers. The copies of the database it takes itself before
