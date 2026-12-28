@@ -8,6 +8,8 @@ use keel_containers_rules::ports::{Port, Protocol};
 use keel_containers_rules::spec::{Spec, Variable};
 use keel_containers_servers::api::{Server, Unfit};
 
+use crate::page::holds_ports;
+
 pub use keel_registry::{Fault, Host, Login, Refused};
 
 pub use crate::beside::ports_beside;
@@ -311,6 +313,12 @@ pub struct Present {
     pub memory_used: Option<i64>,
     pub ports: Vec<HostPort>,
     pub is_busy: bool,
+}
+
+impl Present {
+    pub fn holds_its_ports(&self) -> bool {
+        holds_ports(self.is_running, &self.status)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

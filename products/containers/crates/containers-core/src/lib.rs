@@ -99,6 +99,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(change::update())
         .function(change::delete())
         .function(change::check())
+        .before(actions::UPDATE, actions::look_at_the_ports)
         .before(actions::REVERT, actions::look_back)
         .before(ports::ADD, ports::look_at_the_container)
         .before(ports::EDIT, ports::look_at_the_port)

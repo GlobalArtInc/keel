@@ -481,6 +481,61 @@ pub(crate) async fn may_wake<P>(
     may_listen(call, server, &row.name, &ports_there(row)?).await
 }
 
+fn is_at(port: &HostPort, address: IpAddr) -> bool {
+    address_of(&port.address).is_some_and(|there| {
+        there == address || (there.is_unspecified() && there.is_ipv4() == address.is_ipv4())
+    })
+}
+
+fn is_among(present: &[HostPort], port: &Port, site: IpAddr) -> bool {
+    let address = stands_on(port, site);
+    present.iter().any(|one| {
+        is_at(one, address)
+            && one.server_port == port.server_port.get()
+            && one.is_tcp() == is_tcp(port)
+    })
+}
+
+pub(crate) fn may_move(row: &container::Model, site: IpAddr) -> Result<bool> {
+    Ok(ports_there(row)?.iter().any(|port| !is_at(port, site)))
+}
+
+async fn may_remake<P>(
+    call: &Call<P>,
+    server: &Server,
+    row: &container::Model,
+    ports: &[Port],
+) -> Result<()> {
+    let site = server.site();
+    let present = if holds_its_ports(row) {
+        ports_there(row)?
+    } else {
+        Vec::new()
+    };
+    let new = ports.iter().filter(|port| !is_among(&present, port, site));
+    let new: Vec<HostPort> = new.map(|port| HostPort::at(site, port)).collect();
+    may_listen(call, server, &row.name, &new).await
+}
+
+pub(crate) async fn may_make_again<P>(
+    call: &Call<P>,
+    server: &Server,
+    row: &container::Model,
+    ports: &[Port],
+) -> Result<()> {
+    let site = server.site();
+    let present = ports_there(row)?;
+    let is_moving = ports.iter().any(|port| !is_among(&present, port, site));
+    if is_moving && may_move(row, site)? {
+        let wanted = ports.iter().map(|port| HostPort::at(site, port));
+        let wanted: Vec<HostPort> = wanted.collect();
+        call.require::<dyn Publications>()?
+            .may_change(call.tx()?, &row.server_id, &row.name, &wanted)
+            .await?;
+    }
+    may_remake(call, server, row, ports).await
+}
+
 async fn altered<P>(
     call: &Call<P>,
     function: &'static str,
@@ -534,9 +589,7 @@ async fn altered<P>(
     publications
         .may_change(tx, &row.server_id, &row.name, &wanted)
         .await?;
-    if !holds_its_ports(&row) {
-        may_listen(call, &server, &row.name, &wanted).await?;
-    }
+    may_remake(call, &server, &row, &ports).await?;
     let mut args = operation::asked_for(&row);
     args["ports"] = serde_json::to_value(&ports)?;
     args["files"] = Value::Null;
@@ -908,6 +961,34 @@ mod tests {
             (Some("10.20.0.6"), true),
         ] {
             assert_eq!(is_open(&port(address), site), opens, "{address:?}");
+        }
+    }
+
+    #[test]
+    fn a_container_made_again_has_already_what_stands_at_the_same_address_number_and_protocol() {
+        let site: IpAddr = "10.20.0.5".parse().expect("an address");
+        let bare = Port {
+            address: None,
+            server_port: NonZeroU16::new(8080).expect("a port"),
+            container_port: NonZeroU16::new(80).expect("a port"),
+            protocol: Protocol::Tcp,
+        };
+        for (address, server_port, container_port, expected) in [
+            ("10.20.0.5", 8080, "80/tcp", true),
+            ("10.20.0.5", 8080, "81/tcp", true),
+            ("0.0.0.0", 8080, "80/tcp", true),
+            ("", 8080, "80/tcp", true),
+            ("::", 8080, "80/tcp", false),
+            ("10.20.0.6", 8080, "80/tcp", false),
+            ("10.20.0.5", 8081, "80/tcp", false),
+            ("10.20.0.5", 8080, "80/udp", false),
+        ] {
+            let present = [HostPort {
+                address: address.to_owned(),
+                server_port,
+                container_port: container_port.to_owned(),
+            }];
+            assert_eq!(is_among(&present, &bare, site), expected, "{present:?}");
         }
     }
 

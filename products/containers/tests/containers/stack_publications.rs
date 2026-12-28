@@ -24,6 +24,7 @@ const PLAN: &str = "containers.stack.plan";
 const APPLY: &str = "containers.stack.apply";
 const START: &str = "containers.stack.start";
 const RESTART: &str = "containers.stack.restart";
+const STOP: &str = "containers.stack.stop";
 const REMOVE: &str = "containers.stack.remove";
 const PREVIEW: &str = "containers.stack.remove.preview";
 const STACK: &str = "SELECT name FROM containers_stack";
@@ -534,6 +535,40 @@ async fn a_stopped_service_does_not_start_on_a_port_of_another_domain_by_itself_
     agent.answers("containers.start", done(json!({ "container": 1 })));
     data(&harness, START, pick).await;
     ended(&harness, START, "done").await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_service_that_keeps_restarting_is_stopped_but_not_restarted_on_a_port_of_another_domain()
+{
+    let transfer = tempfile::tempdir().expect("a directory");
+    let agent = Agent::start();
+    let see = |status: &str| {
+        let opened = [port("127.0.0.1", 8081, "80/tcp")];
+        let mut web = service("web", 'a', 1, &opened);
+        web["status"] = json!(status);
+        let mut api = own("api", 'c', true, 2);
+        api["ports"] = json!(opened);
+        serves(&agent, vec![web, api]);
+    };
+    see("restarting");
+    for op in [OP_STOP, "containers.restart"] {
+        agent.answers(op, done(json!({ "container": 1 })));
+    }
+    let harness = booted(&agent, with_panel(transfer.path())).await;
+    published_from(&harness, "api").await;
+    let stack = json!({ "id": saved(&harness).await });
+    let refused = error(&harness, RESTART, stack.clone()).await;
+    assert_eq!(refused.key, SERVER_PORT_TAKEN);
+    assert_eq!(refused.params["domain"], json!(DOMAIN));
+    assert!(rows(&harness, OPERATIONS).await.is_empty());
+    data(&harness, STOP, stack.clone()).await;
+    ended(&harness, STOP, "done").await;
+
+    see("running");
+    polled(&harness).await;
+    data(&harness, RESTART, stack).await;
+    ended(&harness, RESTART, "done").await;
     harness.finish().await;
 }
 

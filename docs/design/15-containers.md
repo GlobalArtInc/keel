@@ -1361,10 +1361,8 @@ with its field renamed to the one of the form (`target` is `port`).
   address or at every one (`containers.refusal.port_taken`): the domain would lead to that one. The other
   one is of any kind and runs by the last reading, or an operation under way, or newer than that reading,
   is to bring it up: then its ports of the last reading count and those written in the order. If the port
-  inside comes out at several addresses, the website is led to the first that is admitted and free. Known
-  limits: the order of `containers.container.revert` does not name the ports of the previous version, and a
-  port without an address that a repeated `.update` or `.file.*` moves to a new address of the server is
-  counted at the former one.
+  inside comes out at several addresses, the website is led to the first that is admitted and free. A known
+  limit: the order of `containers.container.revert` does not name the ports of the previous version.
 - While an operation on the container is under way, one on its stack included, `create` and `edit` are
   refused with `containers.failed.in_progress`: an apply has already checked its ports, and a new
   publication would pass that check by. An operation of either kind that did not succeed
@@ -1419,10 +1417,19 @@ with its field renamed to the one of the form (`target` is `port`).
   reading of the server, has its ports already and is not asked about: `containers.container.restart` and
   `containers.stack.restart` begin only for one that runs. One in the state `restarting` does not hold its
   port, though it is about to: its neighbours are refused that port, and it counts as one that does not run
-  when it is started again, changed, published or followed. The functions of a stack still take it for one
-  that runs and do not ask, a known limit. Nobody is asked when a container comes up without the panel: the agent starts a
+  when it is started again, changed, published or followed; `containers.stack.restart` asks for such a service
+  too. Stopping never asks. Nobody is asked when a container comes up without the panel: the agent starts a
   fallen one again and those with `want: running` after a boot or a restart of the engine, and a person may
   start one past Keel. That is a known limit.
+- Making a container again moves a port without an address to the address the server tells now, and a
+  website of another container may lead there. So `containers.container.update`,
+  `containers.container.port.*` and `containers.container.file.*` ask about a container that runs too, but
+  only for the ports it does not have yet at that address and number. The ports come from the record of the
+  agent. `.update` reads it before its transaction, and only when a port of the last reading stands elsewhere
+  than at the address the server tells; it is refused when the agent does not answer. When a port does move,
+  `.update` and `.file.*` ask `may_change` first (below), so a container does not leave while its own website
+  cannot follow. A known limit: the panel knows the address of the server from the last reading, so when it
+  changes after that, or while the operation waits in the queue, the port moves and nobody is asked.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
   stack. A port without an address is one at the address the server tells.
