@@ -95,6 +95,15 @@
           "waits": {
             "type": "boolean"
           },
+          "products": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
           "mode": {
             "type": "string"
           },
@@ -405,12 +414,33 @@
             }
           ]
         }
+      },
+      {
+        "id": "remove",
+        "role": "button",
+        "function": "cluster.node.remove",
+        "icon": "trash-2",
+        "params": {
+          "id": "$id",
+          "name": "$name"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name"
+        },
+        "hidden_if": {
+          "eq": [
+            "kind",
+            "local"
+          ]
+        }
       }
     ],
     "row_actions": [
       "confirm",
       "reject",
-      "revoke"
+      "revoke",
+      "remove"
     ],
     "empty": {
       "title": "cluster.node.empty",

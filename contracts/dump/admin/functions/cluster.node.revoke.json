@@ -53,6 +53,15 @@
       "waits": {
         "type": "boolean"
       },
+      "products": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        }
+      },
       "mode": {
         "type": "string"
       },
