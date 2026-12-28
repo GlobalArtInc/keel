@@ -1,5 +1,6 @@
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
+use keel_sdk::schemars::Schema;
 use keel_sdk::sea_orm::sea_query::Expr;
 use keel_sdk::sea_orm::{
     ActiveModelTrait, DbErr, EntityTrait, QueryFilter, QuerySelect, Set, SqlErr,
@@ -45,7 +46,8 @@ struct Create {
 #[schemars(
     crate = "keel_sdk::schemars",
     rename = "BackupStorageUpdate",
-    rename_all = "camelCase"
+    rename_all = "camelCase",
+    transform = kept
 )]
 struct Update {
     #[schemars(length(min = 1, max = ID_MAX))]
@@ -57,6 +59,15 @@ struct Update {
     secret_key: Option<Secret>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keyed: Option<bool>,
+}
+
+fn kept(schema: &mut Schema) {
+    for field in ["addressing", "encrypt"] {
+        let property = schema.pointer_mut(&format!("/properties/{field}"));
+        if let Some(property) = property.and_then(Value::as_object_mut) {
+            property.remove("default");
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -175,8 +186,8 @@ pub(super) fn create() -> FunctionDef {
 async fn connecting(call: Call<Create>, principal: Principal) -> Result<Saved> {
     let params = call.params();
     let secret = params.secret_key.expose().trim();
-    let wanted = Wanted::read(&params.given)?;
-    let password = params.given.first_password()?;
+    let wanted = Wanted::read(&params.given, None)?;
+    let password = params.given.first_password(wanted.encrypt)?;
     free(call.db(), &wanted.name, None).await?;
     let (proof, reach) = proven(&call, wanted.reached(secret)?).await?;
     let mut given = serde_json::to_value(Kept::from(wanted))?;
@@ -219,13 +230,13 @@ async fn updating(call: Call<Update>, principal: Principal) -> Result<Saved> {
         .as_ref()
         .map(|secret| secret.expose().trim())
         .filter(|secret| !secret.is_empty());
-    let wanted = Wanted::read(&params.given)?;
     let current = found(call.db(), &params.id).await?;
+    let wanted = Wanted::read(&params.given, Some(&current))?;
     let is_keyed = current.key_id.is_some();
     let password = if is_keyed {
         params.given.no_password()?
     } else {
-        params.given.first_password()?
+        params.given.first_password(wanted.encrypt)?
     };
     if new.is_none() && !wanted.is_where(&current) {
         return Err(retype());

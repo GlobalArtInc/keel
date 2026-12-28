@@ -500,6 +500,23 @@ async fn a_server_has_one_rule_and_what_it_cannot_keep_is_refused_by_field() {
         rows(&harness, RULED).await,
         std::slice::from_ref(&remote.server)
     );
+
+    execute(&harness, CONNECTED).await;
+    for (changes, wanted) in [
+        (
+            json!({ "storage": STORAGE, "keepRemote": 5 }),
+            json!([STORAGE, 5]),
+        ),
+        (json!({}), json!([STORAGE, 5])),
+        (json!({ "storage": null }), json!([null, 0])),
+    ] {
+        let mut named = rule("all", 1);
+        let changes = changes.as_object().expect("an object").clone();
+        named.as_object_mut().expect("an object").extend(changes);
+        let reply = harness.call(Who::Admin, RULE_EDIT, named).await;
+        let saved = data(&reply);
+        assert_eq!(json!([saved["storage"], saved["keepRemote"]]), wanted);
+    }
     clean(&harness, &remote).await;
     harness.finish().await;
 }

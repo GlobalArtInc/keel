@@ -1528,6 +1528,14 @@ async fn a_short_secret_is_refused_on_secret_and_a_generated_one_is_32_bytes() {
         .await;
     assert_eq!(data(&kept)["secret"], Value::Null);
     assert_eq!(data(&kept)["events"], json!(["probe.other.*"]));
+    assert_eq!(data(&kept)["enabled"], json!(true));
+    let named = json!({ "id": id, "name": "kept", "url": "http://127.0.0.1:9/hook/x", "events": ["probe.other.*"] });
+    let mut off = named.clone();
+    off["enabled"] = json!(false);
+    for params in [off, named] {
+        let edited = harness.call(Who::A1, SUBSCRIPTION_SET, params).await;
+        assert_eq!(data(&edited)["enabled"], json!(false));
+    }
     let stored = harness
         .database()
         .rows(&format!(

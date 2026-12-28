@@ -177,7 +177,9 @@ fn keep_default() -> u32 {
     u32::try_from(KEEP_DEFAULT).unwrap_or(1)
 }
 
-fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
+pub(crate) fn present<'de, D, T>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,
@@ -586,11 +588,7 @@ pub(crate) fn edit() -> FunctionDef {
                 params.timing.expression()?
             };
             let (text, next_at) = names::next_run(&text, now)?;
-            let keep = match params.keep {
-                Some(number) => stored(number),
-                None if is_admin(&call) => row.keep,
-                None => stored(keep_default()),
-            };
+            let keep = params.keep.map_or(row.keep, stored);
             let places = Places {
                 keep_local: match params.keep_local {
                     Some(number) => number.map(stored),

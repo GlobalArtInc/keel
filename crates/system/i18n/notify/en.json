@@ -18,6 +18,9 @@
       "email": "Email settings",
       "empty": "No channel delivers notifications yet",
       "enabled": "Enabled",
+      "error": {
+        "password_again": "The mail server is another one: type the password again"
+      },
       "id": "Channel",
       "kind": "Kind",
       "kind.email": "Email",

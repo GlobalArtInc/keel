@@ -1216,7 +1216,8 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   token or from userinfo, compared exactly at every sign-in and link. With `createLogin` the first
   sign-in of a member creates a login in the chosen account at the chosen level, role `owner`,
   language `en`, without a password, named by `preferred_username` in lower case; a taken name is
-  refused, never merged with the login that has it. Login, link and the event
+  refused, never merged with the login that has it. An edit that names another group has to say
+  anew whether its members get logins, and where, when the method creates them. Login, link and the event
   `keel.principal.created` are one transaction. Nothing later changes the level of such a login,
   and leaving the group takes effect at the next sign-in: open sessions and API tokens live on.
 - A person links a service or adds a passkey on the Security page: `auth.identity.overview`,
@@ -1551,7 +1552,9 @@ M8 adds `keel-system::cluster` with the node registry and the connections of the
   `system/settings/channels`.
 - Channels: the kinds `email`, `telegram` and `webhook` are declared; `email` over lettre is the
   one implemented, the other two refused on `kind` until their milestone. A channel row's
-  password is sealed through `SecretCipher` and never leaves the row. Delivery goes through the
+  password is sealed through `SecretCipher` and never leaves the row. An edit that changes the host or
+  the port of the mail server takes the stored password along to no other server: with a user name it
+  asks for the password again, without one the password is dropped. Delivery goes through the
   outbox: the consumer with the cursor `notify_cursor` reads the `notify.message.created` events
   through `OutboxSubscriber` and creates one `notify_delivery` per enabled channel; the sender
   retries on the ladder 1m, 5m, 30m, 2h, 12h and raises `notify.delivery_failed` for the channel
@@ -2269,7 +2272,8 @@ login, runs a version below the minimum or lets the login create neither databas
 saved, and the refusal stands at its field. The password is sealed with `SecretCipher` and sent to
 the address it was typed for: an edit that changes the address, the port, the login or the
 encryption without the password is refused before any connection, and an empty password keeps the
-sealed one. `Probe.identity` refuses a server added again under another address, naming the first; a
+sealed one. An edit that changes the address or the port and does not name `tls` never takes a stored
+`off` along: the server there is verified. `Probe.identity` refuses a server added again under another address, naming the first; a
 server that reports none is kept with a note. The list shows what the last check found: the version,
 missing rights, a superuser login, an open `public` schema, TLS off and the panel's own PostgreSQL,
 whose database and role are never offered or changed. A check that finds the server silent sets

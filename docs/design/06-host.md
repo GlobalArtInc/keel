@@ -1619,7 +1619,7 @@ the site, not the empty places of the row; the number on the server is the recor
 or else `keep`, also when it is 0 and a backup would keep more. A rule without a storage opens with 14
 copies to keep there. A schedule may leave the time out in the mode `off`: a new one keeps the time of
 every night, an old one keeps its own. The administrator sees `mode` and the three fields of the rule,
-everybody else `keep`; an `.edit` of an administrator that leaves `keep` out keeps the number the client
+everybody else `keep`; an `.edit` that leaves `keep` out keeps the number the client
 set. In the menu the section of backups holds the copies, and for an administrator the rules and the
 storages, for everybody else the schedules.
 

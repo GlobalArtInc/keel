@@ -6,6 +6,7 @@ use super::entity::Model;
 use super::reason::unfit;
 use super::seal::{PASSWORD_MAX, PASSWORD_MIN, accepted};
 use super::{ERROR_SEALED, unsealed};
+use crate::present::present;
 
 const NAME_MAX: usize = 60;
 const ENDPOINT_MAX: usize = 512;
@@ -69,26 +70,42 @@ pub(super) struct Given {
     pub endpoint: String,
     #[schemars(length(min = 1, max = BUCKET_MAX))]
     pub bucket: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = FOLDER_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.folder" })))]
-    pub folder: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>", length(max = FOLDER_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.folder" })))]
+    pub folder: Option<Option<String>>,
     #[schemars(length(min = 1, max = ACCESS_MAX))]
     pub access_key: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = REGION_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.region" })))]
-    pub region: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>", length(max = REGION_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.region" })))]
+    pub region: Option<Option<String>>,
     #[serde(default)]
-    #[schemars(extend("x-ui" = json!({ "control": "switcher", "help": "backup.storage.help.addressing" })))]
-    pub addressing: Addressing,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1, max = LIMIT_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.limit" })))]
-    pub limit_gib: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(length(max = CLASS_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.storage_class" })))]
-    pub storage_class: Option<String>,
-    #[serde(default = "yes")]
-    #[schemars(extend("x-ui" = json!({ "help": "backup.storage.help.encrypt" })))]
-    pub encrypt: bool,
+    #[schemars(with = "Addressing", extend("default" = "auto", "x-ui" = json!({ "control": "switcher", "help": "backup.storage.help.addressing" })))]
+    pub addressing: Option<Addressing>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<u32>", range(min = 1, max = LIMIT_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.limit" })))]
+    pub limit_gib: Option<Option<u32>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>", length(max = CLASS_MAX), extend("x-ui" = json!({ "help": "backup.storage.help.storage_class" })))]
+    pub storage_class: Option<Option<String>>,
+    #[serde(default)]
+    #[schemars(with = "bool", extend("default" = true, "x-ui" = json!({ "help": "backup.storage.help.encrypt" })))]
+    pub encrypt: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password", "generate": true, "help": "backup.storage.help.password" }), "minLength" = PASSWORD_MIN, "maxLength" = PASSWORD_MAX))]
     pub password: Option<Secret>,
@@ -98,8 +115,8 @@ pub(super) struct Given {
 }
 
 impl Given {
-    pub(super) fn first_password(&self) -> Result<Option<&Secret>> {
-        self.encrypt
+    pub(super) fn first_password(&self, encrypt: bool) -> Result<Option<&Secret>> {
+        encrypt
             .then(|| accepted(self.password.as_ref(), self.saved))
             .transpose()
     }
@@ -141,36 +158,59 @@ pub(super) struct Wanted {
 }
 
 impl Wanted {
-    pub(super) fn read(given: &Given) -> Result<Self> {
+    pub(super) fn read(given: &Given, before: Option<&Model>) -> Result<Self> {
         let name = given.name.trim();
         if name.is_empty() || name.chars().any(char::is_control) {
             return Err(KeelError::validation(ERROR_NAME).field("name"));
         }
-        let region = typed(given.region.as_deref());
+        let folder = match &given.folder {
+            Some(named) => named.as_deref(),
+            None => before.map(|row| row.prefix.as_str()),
+        };
+        let region = typed(match &given.region {
+            Some(named) => named.as_deref(),
+            None => before.map(|row| row.region.as_str()),
+        });
+        let addressing = given.addressing.unwrap_or_else(|| {
+            before.map_or(Addressing::default(), |row| {
+                Addressing::of(row.style.as_deref())
+            })
+        });
         let place = place(
             &given.endpoint,
             &given.bucket,
-            given.folder.as_deref().unwrap_or_default(),
+            folder.unwrap_or_default(),
             region,
-            given.addressing.style(),
+            addressing.style(),
         )
         .map_err(unfit)?;
-        let class = typed(given.storage_class.as_deref()).map(str::to_ascii_uppercase);
+        let class = typed(match &given.storage_class {
+            Some(named) => named.as_deref(),
+            None => before.and_then(|row| row.storage_class.as_deref()),
+        })
+        .map(str::to_ascii_uppercase);
         if class
             .as_deref()
             .is_some_and(|class| ARCHIVES.contains(&class))
         {
             return Err(KeelError::validation(ERROR_ARCHIVE).field("storageClass"));
         }
+        let encrypt = given
+            .encrypt
+            .unwrap_or_else(|| before.is_none_or(|row| row.encrypt) || given.password.is_some());
+        let limit_bytes = match given.limit_gib {
+            Some(named) => named.map(|gib| i64::from(gib) << GIB),
+            None => before.and_then(|row| row.limit_bytes),
+        };
         Ok(Self {
             name: name.to_owned(),
             place,
-            encrypt: given.encrypt,
+            encrypt,
             region: region.map(str::to_owned),
-            addressing: given.addressing,
+            addressing,
             class,
             access: given.access_key.trim().to_owned(),
-            limit_bytes: given.limit_gib.map(|gib| i64::from(gib) << GIB),
+            limit_bytes,
         })
     }
 
@@ -287,8 +327,4 @@ fn style_of(word: &str) -> Option<Style> {
 
 fn typed(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|text| !text.is_empty())
-}
-
-fn yes() -> bool {
-    true
 }

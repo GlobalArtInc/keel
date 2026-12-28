@@ -1616,7 +1616,6 @@
         },
         "tls": {
           "$ref": "#/$defs/DatabaseServerTls",
-          "default": "verify",
           "x-ui": {
             "control": "switcher",
             "help": "hosting.database.server.help.tls"

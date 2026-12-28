@@ -89,7 +89,7 @@ fn stored(schema: &mut Schema) {
     if let Some(required) = required.as_array_mut() {
         required.extend([json!("id"), json!("factor")]);
     }
-    for field in ["audience", "factor"] {
+    for field in ["audience", "createLogin", "factor"] {
         let property = schema.pointer_mut(&format!("/properties/{field}"));
         if let Some(property) = property.and_then(Value::as_object_mut) {
             property.remove("default");
@@ -174,7 +174,7 @@ pub async fn discover(external: Arc<External>, call: Call<Value>) -> Result<Befo
     let draft: MethodDraft = serde_json::from_value(call.params().clone())
         .map_err(|error| KeelError::validation("keel.error.validation").source(error))?;
     let kind = draft.service()?;
-    let wanted = draft.wanted(kind)?;
+    let wanted = draft.wanted(kind, None)?;
     let id = draft.method_id(kind)?.unwrap_or(kind.as_str());
     wanted.given_secret()?;
     let Some(entered) = draft.entered(&wanted, places(&call).as_ref())? else {
@@ -253,7 +253,7 @@ pub fn delete(external: Arc<External>) -> FunctionDef {
 async fn add(call: &Call<MethodDraft>, external: Arc<External>) -> Result<MethodSaved> {
     let draft = call.params();
     let kind = draft.service()?;
-    let wanted = draft.wanted(kind)?;
+    let wanted = draft.wanted(kind, None)?;
     let id = match draft.method_id(kind)? {
         Some(id) => id.to_owned(),
         None => Id::generate().to_string().to_lowercase(),
@@ -300,7 +300,7 @@ async fn change(call: &Call<MethodUpdate>, external: Arc<External>) -> Result<Me
     if kind == ServiceKind::Oidc && draft.audience.is_none() {
         return Err(required("audience"));
     }
-    let wanted = draft.wanted(kind)?;
+    let wanted = draft.wanted(kind, Some(&row))?;
     let home = home_of(call, &wanted).await?;
     let cipher = call.require::<dyn SecretCipher>()?;
     let sealed = match wanted.secret {
