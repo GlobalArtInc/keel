@@ -31,8 +31,8 @@ use crate::notify::Notifier;
 
 pub(crate) const DEFAULT_STATE: &str = "/var/lib/keel-link";
 pub(super) const STATE: &str = "state.json";
-const NODE: &str = "node.yaml";
-const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
+pub(super) const NODE: &str = "node.yaml";
+pub(super) const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 const STATE_VERSION: u32 = 1;
 const PRODUCT: &str = "host";
 const LOGIN: &str = "link";
@@ -290,15 +290,8 @@ impl NodeSide for Side {
     fn linked(&self, state: &Linked) {
         match state {
             Linked::On => {
-                let former = {
-                    let mut round = locked(&self.round);
-                    round.refusal = None;
-                    round.shows_former
-                };
+                locked(&self.round).refusal = None;
                 self.board.on();
-                if former && let Err(error) = self.keep(Change::Reverted) {
-                    tracing::error!(%error, "the certificate the panel does not know could not be forgotten");
-                }
             }
             Linked::Off(reason) => {
                 let is_told = {
@@ -315,6 +308,10 @@ impl NodeSide for Side {
                 }
             }
         }
+    }
+
+    fn settles(&self) -> Option<Change> {
+        locked(&self.round).shows_former.then_some(Change::Reverted)
     }
 }
 
@@ -833,7 +830,7 @@ mod tests {
         let running = office.start();
         until(|| office.says(true, "")).await;
         assert_eq!(office.shown(), [new, former]);
-        assert!(on_disk(office.dir.path())["next"].is_null());
+        until(|| on_disk(office.dir.path())["next"].is_null()).await;
         running.stop().await;
     }
 
