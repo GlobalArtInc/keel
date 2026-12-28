@@ -13,6 +13,7 @@ mod names;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
+use keel::sdk::system::{Components, ContextExt};
 use keel_host::api::HostExecutor;
 use keel_hosting_web::api::DnsProvider;
 
@@ -48,6 +49,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let mail = Arc::new(Mail::default());
     let attached = Arc::clone(&mail);
     let archived = Arc::clone(&mail);
+    let catching_up = Arc::clone(&mail);
     r.require::<dyn HostExecutor>()
         .require::<dyn DnsProvider>()
         .provide::<dyn api::Mailboxes>(Arc::new(Lookup))
@@ -113,6 +115,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .attach(move |ctx| async move { attached.attach(&ctx) });
+        .attach(move |ctx| async move { attached.attach(&ctx) })
+        .ready(move |ctx| async move {
+            ctx.spawn(catching_up.follow(ctx.require::<dyn Components>()?, ctx.db()));
+            Ok(())
+        });
     Ok(())
 }
