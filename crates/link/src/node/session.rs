@@ -255,6 +255,11 @@ impl Node {
                     if !confirmed {
                         confirmed = true;
                         self.side.linked(&Linked::On);
+                        if let Some(change) = self.side.settles()
+                            && let Err(error) = self.keep(change).await
+                        {
+                            tracing::error!(%error, "what the first recorded beat settles could not be saved");
+                        }
                         self.settle().await;
                     }
                 }

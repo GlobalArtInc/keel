@@ -40,6 +40,9 @@ pub trait NodeSide: Send + Sync + 'static {
     async fn refused(&self, reason: Refusal);
     fn keep(&self, change: Change) -> io::Result<()>;
     fn linked(&self, _state: &Linked) {}
+    fn settles(&self) -> Option<Change> {
+        None
+    }
 }
 
 #[derive(Clone, Debug)]
