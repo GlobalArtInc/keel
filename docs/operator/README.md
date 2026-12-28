@@ -71,15 +71,18 @@ check fails. Only `keel privileged` runs as root; `ps -eo user,comm | grep keel`
 The installer of `--product dns` has already installed bind, created the two directories Keel
 writes into and the include line, and started `named`: `named-checkconf -z` passes and
 `systemctl status named` shows it running. On a host that enabled `dns` later with
-`keel product enable dns`, install the packages and prepare them once by hand:
+`keel product enable dns`, run as root:
 
 ```
-apt-get install -y bind9 bind9-utils bind9-dnsutils
-install -d -m 0755 -o root -g bind /etc/bind/zones /etc/bind/keel
-install -m 0644 -o root -g root /dev/null /etc/bind/keel/keel-dns-zones.conf
-echo 'include "/etc/bind/keel/keel-dns-zones.conf";' >> /etc/bind/named.conf.local
-named-checkconf -z && systemctl reload named
+keel dns setup --check
+keel dns setup
 ```
+
+The first command shows what would be changed and changes nothing. The second installs bind when it is
+missing, makes the two directories and the empty index, adds the include line to
+`/etc/bind/named.conf.local` and lets `named-checkconf -z` pass. A bind that was there and is
+stopped stays stopped; `keel dns setup --turn-on` enables and starts it. A configuration the command
+does not understand is refused before anything changes, with the file and what to do.
 
 Then create a zone on the Zones screen of the panel, or from the command line:
 

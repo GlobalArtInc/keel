@@ -1,4 +1,9 @@
+mod command;
+mod setup;
+
 use keel::prelude::*;
+
+pub use command::COMMAND;
 
 pub const LOGO: &str = "product.dns.logo";
 pub const MARK: &str = "product.dns.mark";
