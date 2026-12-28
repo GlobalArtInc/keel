@@ -72,16 +72,18 @@ fn duty(name: &str, period: Duration, run: impl Fn(&DutyCall<'_>) + Send + Sync 
     Duty::new("demo", "probe", name, period, run)
 }
 
+fn machine(args: &Value) -> Result<Access, Failure> {
+    match args["machine"].as_str() {
+        Some(machine) => Ok(Access::Object(machine.to_owned())),
+        None => Err(Failure::new("host.error.args", "no machine")),
+    }
+}
+
 fn on_a_machine(
     name: &str,
     run: impl Fn(&Value) -> Result<Value, Failure> + Send + Sync + 'static,
 ) -> Operation {
-    Operation::new(name, "probe", move |_, args| run(&args)).access(|args| {
-        match args["machine"].as_str() {
-            Some(machine) => Ok(Access::Object(machine.to_owned())),
-            None => Err(Failure::new("host.error.args", "no machine")),
-        }
-    })
+    Operation::new(name, "probe", move |_, args| run(&args)).access(machine)
 }
 
 struct Site {
@@ -377,7 +379,7 @@ fn an_agent_that_stops_tells_its_duties_and_begins_no_call_of_theirs() {
     let (release, released) = mpsc::channel::<()>();
     let (go, gone) = mpsc::channel::<()>();
     let [released, gone] = [released, gone].map(Mutex::new);
-    let [slow, duties] = [(); 2].map(|()| told.clone());
+    let [slow, quick, duties] = [(); 3].map(|()| told.clone());
     let mut site = Site::serve(
         vec![
             on_a_machine("probe.slow", move |_| {
@@ -385,7 +387,12 @@ fn an_agent_that_stops_tells_its_duties_and_begins_no_call_of_theirs() {
                 let _ = locked(&released).recv_timeout(PATIENCE);
                 Ok(json!({}))
             }),
-            on_a_machine("probe.quick", |_| panic!("the operation was begun")),
+            on_a_machine("probe.quick", |_| panic!("the operation was begun")).access(
+                move |args| {
+                    let _ = quick.send(args["machine"].clone());
+                    machine(args)
+                },
+            ),
         ],
         vec![duty("stop.raise", HOUR, move |agent| {
             let _ = locked(&gone).recv_timeout(PATIENCE);
@@ -401,10 +408,11 @@ fn an_agent_that_stops_tells_its_duties_and_begins_no_call_of_theirs() {
     assert_eq!(next(&events), "slow begins");
     go.send(()).expect("the duty goes on");
     assert_eq!(next(&events), false);
-    thread::sleep(Duration::from_millis(100));
+    assert_eq!(next(&events), "a");
     site.stop();
-    for _ in ["a", "b"] {
-        assert_eq!(next(&events), json!(["host.error.unavailable", true]));
+    let refused = json!(["host.error.unavailable", true]);
+    for expected in [refused.clone(), json!("b"), refused] {
+        assert_eq!(next(&events), expected);
     }
     let lines = journal(&["op=probe.quick ", "actor=stop.raise ", "outcome=abandoned"]);
     assert!(
@@ -422,7 +430,7 @@ fn an_agent_that_stops_begins_nothing_that_waited_or_came_while_a_duty_kept_it()
     let (release, released) = mpsc::channel::<()>();
     let (go, gone) = mpsc::channel::<()>();
     let [released, gone] = [released, gone].map(Mutex::new);
-    let [slow, late, duties] = [(); 3].map(|()| told.clone());
+    let [slow, asked, late, duties] = [(); 4].map(|()| told.clone());
     let mut site = Site::serve(
         vec![
             on_a_machine("probe.slow", move |_| {
@@ -433,6 +441,10 @@ fn an_agent_that_stops_begins_nothing_that_waited_or_came_while_a_duty_kept_it()
             on_a_machine("probe.late", move |_| {
                 let _ = late.send("late begins");
                 Ok(json!({}))
+            })
+            .access(move |args| {
+                let _ = asked.send("late is asked");
+                machine(args)
             }),
         ],
         vec![duty("stop.keep", HOUR, move |agent| {
@@ -447,7 +459,7 @@ fn an_agent_that_stops_begins_nothing_that_waited_or_came_while_a_duty_kept_it()
     let slow = site.ask("probe.slow", json!({ "machine": "a" }));
     assert_eq!(next(&events), "slow begins");
     let late = site.ask("probe.late", json!({ "machine": "a" }));
-    thread::sleep(Duration::from_millis(100));
+    assert_eq!(next(&events), "late is asked");
     site.begin_to_stop();
     assert_eq!(next(&events), "stopping");
     release.send(()).expect("the operation is let go");

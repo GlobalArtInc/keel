@@ -45,6 +45,20 @@ pub(crate) fn operation(
     outcome: &Result<Value, Failure>,
     elapsed: Duration,
 ) {
+    let routine = request.op == OP_PANEL_SEEN && request.args["revoked"] != true;
+    if outcome.is_err() || !routine {
+        record(peer, node, request, class, outcome, elapsed);
+    }
+}
+
+pub(crate) fn record(
+    peer: Peer,
+    node: Option<Id>,
+    request: &Request,
+    class: Option<&str>,
+    outcome: &Result<Value, Failure>,
+    elapsed: Duration,
+) {
     let elapsed_ms = elapsed.as_millis();
     let subject = software::subject(request);
     let program = subject.as_ref().map(|subject| subject.program);
@@ -55,7 +69,6 @@ pub(crate) fn operation(
         .and_then(|data| data.get("job"))
         .and_then(Value::as_str);
     match outcome {
-        Ok(_) if request.op == OP_PANEL_SEEN && request.args["revoked"] != true => {}
         Ok(_) => tracing::info!(
             target: AUDIT,
             op = %request.op,

@@ -1,6 +1,6 @@
 use std::any::Any;
 use std::fs;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::io::{self, IoSlice};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::FileTypeExt;
@@ -9,6 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use nix::errno::Errno;
@@ -18,7 +19,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, Interest};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, watch};
-use tokio::task::coop::consume_budget;
+use tokio::task::coop::{consume_budget, unconstrained};
 
 use crate::accounts::Accounts;
 use crate::duty::{self, Clock, Duty, Hold};
@@ -601,11 +602,12 @@ async fn held_or_abandoned(
     limit: Duration,
     expired: Pin<&mut impl Future<Output = ()>>,
     asker: &mut Asker<'_>,
+    again: bool,
 ) -> Option<Result<Held, Failure>> {
     let Asker { stopped, incoming } = asker;
     let held = async {
         match incoming {
-            Some(incoming) => held_or_left(claim, limit, expired, incoming).await,
+            Some(incoming) => held_or_left(claim, limit, expired, incoming, again).await,
             None => Some(claim.hold(limit, expired).await),
         }
     };
@@ -621,11 +623,16 @@ async fn held_or_left(
     limit: Duration,
     expired: Pin<&mut impl Future<Output = ()>>,
     incoming: &mut Incoming,
+    again: bool,
 ) -> Option<Result<Held, Failure>> {
+    let mut hold = pin!(unconstrained(claim.hold(limit, expired)));
+    if !again && let Poll::Ready(held) = poll_fn(|cx| Poll::Ready(hold.as_mut().poll(cx))).await {
+        return Some(held);
+    }
     let held = tokio::select! {
         biased;
         flooded = incoming.closed() => return flooded.map(Err),
-        held = claim.hold(limit, expired) => held,
+        held = &mut hold => held,
     };
     (!incoming.is_closed()).then_some(held)
 }
@@ -639,12 +646,13 @@ async fn execute(
 ) -> Option<Outcome> {
     let limit = context.answer_limit(request);
     let mut expired = pin!(tokio::time::sleep(limit));
+    let mut again = false;
     loop {
         let claim = match claimed(context, request, limit, expired.as_mut()).await {
             Ok(claim) => claim,
             Err(failure) => return Some(Err(failure)),
         };
-        let held = match held_or_abandoned(&claim, limit, expired.as_mut(), asker).await {
+        let held = match held_or_abandoned(&claim, limit, expired.as_mut(), asker, again).await {
             Some(Ok(held)) => held,
             Some(Err(failure)) => return Some(Err(failure)),
             None => {
@@ -683,7 +691,7 @@ async fn execute(
         };
         match ended {
             Ok(Ended::Returned(returned)) => return Some(Ok(returned)),
-            Ok(Ended::Again) => {}
+            Ok(Ended::Again) => again = true,
             Err(failure) => return Some(Err(failure)),
         }
     }
@@ -881,6 +889,7 @@ mod tests {
     use std::sync::{Mutex, Once};
 
     use serde_json::{Value, json};
+    use tokio::task::coop::has_budget_remaining;
 
     use super::*;
     use crate::ops::Access;
@@ -1201,14 +1210,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_word_of_the_panel_is_recorded_when_it_revokes_or_is_refused_and_not_every_time() {
+    async fn the_word_of_the_panel_is_recorded_when_it_revokes_restores_or_is_refused_and_not_every_time()
+     {
         let host = Host::new(true, "word");
         let told = |term: i64| json!({ "recordedAt": 1_800_000_000_000_i64, "term": term });
         let revoked = json!({ "revoked": true });
         for (args, answered) in [
             (told(1), true),
             (revoked, true),
-            (told(1), true),
+            (told(2), true),
+            (told(2), true),
             (told(-1), false),
         ] {
             let answer = host.ask(KEEL, "host.panel.seen", args).await;
@@ -1219,12 +1230,14 @@ mod tests {
             .lines()
             .filter(|line| line.contains("request_id=word "))
             .collect();
-        let outcomes: Vec<bool> = ["ok", ERROR_ARGS]
+        let outcomes: Vec<bool> = ["ok", "ok", ERROR_ARGS]
             .iter()
             .zip(&lines)
             .map(|(outcome, line)| line.contains(&format!("outcome={outcome} ")))
             .collect();
-        assert_eq!((outcomes, lines.len()), (vec![true, true], 2), "{lines:?}");
+        assert_eq!((outcomes, lines.len()), (vec![true; 3], 3), "{lines:?}");
+        let restored = format!("product=demo peer_uid={KEEL} caller=link node={NODE} outcome=ok ");
+        assert!(lines[1].contains(&restored), "{lines:?}");
     }
 
     #[tokio::test]
@@ -1249,6 +1262,35 @@ mod tests {
         });
         assert!(before.iter().all(Option::is_some), "{before:?}");
         assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn a_free_place_is_taken_at_once_by_a_task_whose_budget_is_spent_and_only_the_first_time()
+    {
+        let host = Host::new(false, "budget");
+        let request = json!({
+            "id": 1,
+            "op": "probe.start",
+            "actor": { "login": "alice", "level": "user" },
+            "request_id": host.request_id,
+            "product": "demo",
+            "args": { "machine": "a" },
+        });
+        let request: Request = serde_json::from_value(request).unwrap();
+        let claim = host.context.claim(&request).unwrap();
+        let limit = Duration::from_secs(60);
+        for again in [false, true] {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            drop(theirs);
+            let mut incoming = Incoming::new(ours.into_split().0);
+            let expired = pin!(tokio::time::sleep(limit));
+            while has_budget_remaining() {
+                consume_budget().await;
+            }
+            let held = held_or_left(&claim, limit, expired, &mut incoming, again).await;
+            assert_eq!(matches!(held, Some(Ok(_))), !again);
+            assert_eq!(held.is_none(), again);
+        }
     }
 
     #[tokio::test]

@@ -38,6 +38,7 @@ use crate::accounts::{Accounts, User};
 use crate::agent::AgentError;
 use crate::contact::{Contact, Contacts, Moment, Seen};
 use crate::duty::Hold;
+use crate::journal;
 use crate::node::{self, Node, Updates};
 use crate::peer::{Caller, Peer};
 use crate::policy::{Naming, Policy, Product, UidRange};
@@ -605,17 +606,27 @@ pub(crate) fn run(
         let deleted = user::delete(&call, held, who, parse(args)?)?;
         return Ok(deleted.map_or(Ended::Again, |data| Ended::Returned(Returned::plain(data))));
     }
-    execute(context, request, held).map(|data| Ended::Returned(Returned::plain(data)))
+    execute(context, peer, request, held).map(|data| Ended::Returned(Returned::plain(data)))
 }
 
-fn execute(context: &Context, request: &Request, held: &mut Held) -> Result<Value, Failure> {
+fn execute(
+    context: &Context,
+    peer: Peer,
+    request: &Request,
+    held: &mut Held,
+) -> Result<Value, Failure> {
     if request.op == OP_NODE_FACTS {
         return parse::<Map<String, Value>>(&request.args).map(|_| context.facts());
     }
     if request.op == OP_PANEL_SEEN {
         let seen: Seen = parse(&request.args)?;
-        context.contacts.seen(&seen, &Moment::now())?;
-        return Ok(json!({}));
+        let restored = context.contacts.seen(&seen, &Moment::now())?;
+        let answer = Ok(json!({}));
+        if restored {
+            let elapsed = held.since().elapsed();
+            journal::record(peer, context.node(), request, None, &answer, elapsed);
+        }
+        return answer;
     }
     if request.op == plugin::OP_ACCOUNT {
         return plugin::account(context, parse(&request.args)?);

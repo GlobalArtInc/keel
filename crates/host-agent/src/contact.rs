@@ -209,29 +209,33 @@ impl Contacts {
             .map(|record| record.contact(&now()))
     }
 
-    pub(crate) fn seen(&self, seen: &Seen, now: &Moment) -> Result<(), Failure> {
+    pub(crate) fn seen(&self, seen: &Seen, now: &Moment) -> Result<bool, Failure> {
         let told = seen.told()?;
-        {
+        let restored = {
             let mut last = locked(&self.last);
-            *last = Some(Record::after(last.as_ref(), &told, now));
-        }
+            let record = Record::after(last.as_ref(), &told, now);
+            let restored = record.revoked_at.is_none()
+                && last.as_ref().is_some_and(|last| last.revoked_at.is_some());
+            *last = Some(record);
+            restored
+        };
         let mut written = locked(&self.written);
         let Some(record) = locked(&self.last).clone() else {
-            return Ok(());
+            return Ok(restored);
         };
         let revoked = record.revoked_at.is_some();
         let fresh = written
             .at
             .is_some_and(|at| now.instant.saturating_duration_since(at) < WRITTEN_EVERY);
         if fresh && written.revoked == revoked {
-            return Ok(());
+            return Ok(restored);
         }
         self.write(&record)?;
         *written = Written {
             at: Some(now.instant),
             revoked,
         };
-        Ok(())
+        Ok(restored)
     }
 
     fn write(&self, record: &Record) -> Result<(), Failure> {

@@ -554,7 +554,9 @@ hours the client waits for them, so that a copy that waits for its object is not
 heard. A copy of a PostgreSQL database waits for less, see "PostgreSQL dumps". The kernel's client
 waits 60 seconds by default for the rest, less than their limit, and closes the connection of a call
 it gives up on: one that still waits is dropped and never runs, one that has begun goes on to its end
-([13-cluster.md](13-cluster.md#a-caller-that-has-left)). `host.plugin.spawn` and `host.plugin.stop`
+([13-cluster.md](13-cluster.md#a-caller-that-has-left)). A client keeps its sending half open until
+it has the answer: that half alone, once closed, counts as leaving for a call that waits, and changes
+nothing for a call that had nothing to wait for. `host.plugin.spawn` and `host.plugin.stop`
 have no limit and wait for nothing. An agent that is told to stop waits for the operations that run,
 as long as systemd lets it, and drops the calls that still wait.
 
@@ -620,7 +622,7 @@ decides what may run, and a product sees its own jobs only.
 | `user` | `Temporary`, the default: a user that exists while the job runs, without capabilities and devices; or `Root { writable }`, which may write under the at most 64 paths it names |
 | `network` | `None`, the default; `Only(addresses)`, at most 64, none of them loopback, unspecified, multicast or IPv4-mapped; or `Full`. An address the host itself holds on an interface is not refused, and a job given one reaches the services of the host that listen there |
 | `credential` | a name and at most 64 KiB, read by the program from `$CREDENTIALS_DIRECTORY` |
-| `folder` | at most one directory where a job of a temporary user writes files that stay, such as the target of a backup. It belongs to root and to a group other than that of root, is not writable by everybody, and no part of its path is a link, `.` or `..`. The job is a member of that group while it runs, so the group is one made for the folder and nothing else on the host is open to it; it needs a name on the host, since systemd does not start a service in a group known by its number alone. What the job makes is open to the group (`UMask=0007`) and belongs to it when the folder carries the setgid bit; without the bit the next job, which is another user, cannot read it. There is no such folder below `/home`, `/root`, `/tmp` and `/var/tmp`, which are hidden from a job or its own. A job of root has its writable paths instead and is refused with a folder |
+| `folder` | at most one directory where a job of a temporary user writes files that stay, such as the target of a backup. It belongs to root and to a group other than that of root, is not writable by everybody, and no part of its path is a link, `.` or `..`. The job is a member of that group while it runs and may do whatever the group may, so the product names a folder whose group was made for it and opens nothing else on the host. The agent does not check that: it takes any group but that of root. The group needs a name on the host, since systemd does not start a service in a group known by its number alone. What the job makes is open to the group (`UMask=0007`) and belongs to it when the folder carries the setgid bit; without the bit the next job, which is another user, cannot read it. There is no such folder below `/home`, `/root`, `/tmp` and `/var/tmp`, which are hidden from a job or its own. A job of root has its writable paths instead and is refused with a folder |
 | `hosts` | names of hosts with the address each leads to, at most 16 names and 64 pairs, for a job with a list of addresses: the servers of names are not on the list, so a name leads nowhere without this. A name is one of the DNS, `localhost` excepted, and an address is one from the list. The names become the `/etc/hosts` of the job, with `localhost` in front; the host's own is not changed and not read. A name that is not there may still be answered by the resolver of the host where the host asks one through its socket, as with `nss-resolve`; what the job reaches is limited by the list either way |
 | `file` | at most 32; a regular file or a block device opened for the job, from descriptor 3 in the order given, so that a temporary user works on a disk it could not open. The program works on the descriptor itself: opening `/proc/self/fd/3` checks the rights on the file again, so for a temporary user it fails on a file of root with mode 0600 and works where the mode gives the access to everyone. The directories on the way to the file are not checked then, so a file with such a mode is kept in a directory of root with mode 0700. The agent opens the file in its own view of the host, where `/home` and `/root` are hidden and `/tmp` is its own, and follows no link in any part of the path. It needs systemd 253; Debian 12 has 252 and refuses the start |
 | `socket` | a listening socket the job is connected to, counted and numbered among the files; whose it may be is in [13-cluster.md](13-cluster.md#agenttool-a-program-of-the-product). It lies in one of the directories `tools.job_sockets` of the policy names, `/run/keel-link` alone by default; any other is refused with `host.error.args` |
@@ -1958,8 +1960,8 @@ Every operation — accepted or refused — is written to journald with the `act
 side with the same request id ([05-modules.md](05-modules.md)), so the two trails join on
 `request_id`: the audit table says who called `dns.zone.edit`, the journal says which files the
 agent touched for it and whether the validation passed. One operation is left out while it goes well:
-`host.panel.seen`, which comes every ten seconds
-([13-cluster.md](13-cluster.md#operations-of-the-agent-itself)). The frame fields that reach every record
+`host.panel.seen`, which comes every ten seconds; it is written when it revokes the node or takes a
+revocation back ([13-cluster.md](13-cluster.md#operations-of-the-agent-itself)). The frame fields that reach every record
 — the operation, the actor, the request id and the product — are capped at 1024 bytes each, and
 so is the detail a record carries.
 

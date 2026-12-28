@@ -573,6 +573,8 @@ fn a_call_whose_caller_leaves_while_it_waits_is_never_started() {
 #[test]
 fn a_call_whose_caller_leaves_while_the_agent_looks_up_what_it_works_on_is_never_started() {
     let site = Site::start("looked", 600);
+    let (_, change) = site.begin("probe.object", "first", "a");
+    site.stage.await_inside(&["first"]);
     let stream = site.connect();
     let request_id = site.write(&stream, "probe.object.looked", "gone", "a");
     site.stage.await_inside(&["look gone"]);
@@ -583,8 +585,35 @@ fn a_call_whose_caller_leaves_while_the_agent_looks_up_what_it_works_on_is_never
         line.contains("awaited=\"the lock of probe a and "),
         "{line}"
     );
+    site.stage.release("first");
+    assert_eq!(joined(change)["ok"], true);
     site.done("probe.object", "after", "a");
     assert!(!site.stage.entered("gone"));
+}
+
+#[test]
+fn a_call_that_waits_for_nothing_is_done_whatever_its_caller_has_closed() {
+    let site = Site::start("free", 600);
+    let [(ended, _), (left, gone)] = ["ended", "left"].map(|call| {
+        let stream = site.connect();
+        let request_id = site.write(&stream, "probe.object.looked", call, call);
+        site.stage.await_inside(&[&format!("look {call}")]);
+        (stream, request_id)
+    });
+    ended.shutdown(Shutdown::Write).expect("the half is closed");
+    drop(left);
+    for call in ["ended", "look ended", "left", "look left"] {
+        site.stage.release(call);
+    }
+    let mut ended = BufReader::new(ended);
+    let mut answer = String::new();
+    ended.read_line(&mut answer).expect("the answer is read");
+    let answer: Value = serde_json::from_str(&answer).expect("the answer is JSON");
+    assert_eq!(answer["ok"], true, "{answer}");
+    let rest = ended.read_line(&mut String::new());
+    assert_eq!(rest.expect("the connection is closed"), 0);
+    site.journal(&gone, "ok");
+    assert!(site.stage.entered("left"));
 }
 
 #[test]

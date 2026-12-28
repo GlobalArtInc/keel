@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ const CLASS: &str = "probe";
 const DELETE: &str = "host.user.delete";
 const ALICE: &str = "keel-demo-alice";
 const BOB: &str = "keel-demo-bob";
-const GETENT: &str = "[ \"$1\" = passwd ] || exit 2\nfound=$(grep \"^$3:\" ROOT/passwd) || exit 2\necho \"getent $3\" >> ROOT/calls\necho \"$found\"\n";
+const GETENT: &str = "[ \"$1\" = passwd ] || exit 2\nfound=$(grep \"^$3:\" ROOT/passwd) || exit 2\necho \"getent $3\" >> ROOT/calls\nwhile [ -e ROOT/getent-waits ]; do sleep 0.05; done\necho \"$found\"\n";
 const USERMOD: &str = "for last; do :; done\necho \"usermod $last\" >> ROOT/calls\n";
 const USERDEL: &str = "for last; do :; done\necho \"userdel $last\" >> ROOT/calls\ngrep -v \"^$last:\" ROOT/passwd > ROOT/passwd.new\nmv ROOT/passwd.new ROOT/passwd\n";
 const HOLD: &str = ": > ROOT/$copy-runs\nwhile [ ! -e ROOT/$copy-ends ]; do sleep 0.05; done\necho \"$copy $last\" >> ROOT/calls\n";
@@ -353,6 +354,27 @@ fn a_deletion_whose_caller_leaves_while_it_waits_for_the_new_home_is_never_done(
     present.done();
     assert_eq!(again.done(), json!({ "removed": true }));
     assert_eq!(site.called("userdel kd_alice"), 1);
+}
+
+#[test]
+fn a_deletion_that_begins_again_is_left_when_its_caller_has_ended_its_side() {
+    let site = Site::start();
+    let gate = site.dir.path().join("getent-waits");
+    fs::write(&gate, "").unwrap();
+    let left = site.demo(DELETE, json!({ "name": "kd_alice" }));
+    left.0.shutdown(Shutdown::Write).unwrap();
+    site.eventually("the account is looked up", || {
+        site.called("getent kd_alice") > 0
+    });
+    site.homes("keel-demo-moved");
+    fs::remove_file(gate).unwrap();
+    let mut answer = String::new();
+    let read = BufReader::new(left.0).read_line(&mut answer);
+    assert_eq!(read.unwrap(), 0, "{answer}");
+    assert_eq!(site.calls(), ["getent kd_alice"; 3]);
+
+    let again = site.demo(DELETE, json!({ "name": "kd_alice" }));
+    assert_eq!(again.done(), json!({ "removed": true }));
 }
 
 #[test]

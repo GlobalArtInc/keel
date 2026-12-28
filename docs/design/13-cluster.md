@@ -480,8 +480,8 @@ Two built-in operations need no section of a product and no readable policy, bec
 node in trouble is seen at all. An argument they do not know is ignored, unlike in every other
 operation, so a newer panel can tell an older node more. Neither is ever removed and no field changes
 its meaning. They take no lock of the host. `host.panel.seen` comes every ten seconds or so, so an
-answered one is not written to the audit journal unless it revokes the node; a refused or a failed
-one always is.
+answered one is not written to the audit journal unless it revokes the node or is the first to take
+the revocation back; a refused or a failed one always is.
 
 | Operation | Callers | Arguments and answer |
 |-----------|---------|----------------------|
@@ -537,13 +537,14 @@ read at the start, so after mending it `keel privileged` is restarted.
 
 ### A caller that has left
 
-A call that waits for its turn is dropped when its caller closes the connection, or only its sending
-half: while the agent looks up what the call works on, while it waits for that, and each time it waits
-again because that changed meanwhile. The handler never runs, nothing is answered, and the journal has
-`outcome=abandoned` with what the call `awaited`. Without this a command given up by the panel would run minutes later, after
-whatever the panel decided instead. An operation that has begun is not stopped: it goes on to its end
-and is recorded as ever. A request sent behind a waiting one on the same connection is kept for its
-turn and goes with the connection. The agent keeps no more than one line of the largest size, 1 MiB,
+A call that has to wait for its turn is dropped when its caller closes the connection, or only its
+sending half: while the agent looks up what the call works on, while it waits for that, and each time it
+begins again because that changed meanwhile. A call that finds what it works on free the first time has
+not waited, and it is done and answered whatever its caller has closed. The handler of a dropped call
+never runs, nothing is answered, and the journal has `outcome=abandoned` with what the call `awaited`.
+Without this a command given up by the panel would run minutes later, after whatever the panel decided
+instead. An operation that has begun is not stopped: it goes on to its end and is recorded as ever. A
+request sent behind a waiting one on the same connection is kept for its turn and goes with the connection. The agent keeps no more than one line of the largest size, 1 MiB,
 behind a call that waits: past that the call is refused with `host.error.frame`, its handler never
 runs, and the connection is closed.
 
