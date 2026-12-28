@@ -1,3 +1,5 @@
+pub(super) mod setup;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -9,6 +11,7 @@ use futures::future::join_all;
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::CallBuilder;
 use keel_sdk::system::{Caller, CallerOptions, TaskRunner, TaskSpec, Texts};
+use keel_sdk::types::TaskLink;
 use keel_sdk::{ComponentDef, ComponentFacts, MenuNode, ProgramSwitch, ServiceNow, ServiceTarget};
 use keel_types::ui::{Action as WireAction, ColumnLink, Confirm, ScreenUi};
 use keel_types::{Expr, Scope};
@@ -16,12 +19,14 @@ use serde_json::Map;
 use tokio::time::timeout;
 
 use super::lifecycle;
+use super::products::TASK;
 use crate::components::{
     Aim, ComponentState, ComponentsError, Outlook, Switches, belongs, declared, program_id,
 };
 use crate::dispatcher::{CallerHandle, Unit};
 use crate::home::reason;
 use crate::menu;
+use crate::product_setup::Steps;
 use crate::registry::Registry;
 
 pub(crate) const LIST: &str = "keel.component.list";
@@ -38,6 +43,7 @@ const PROGRAMS_TIMEOUT: Duration = Duration::from_secs(4);
 const FACTS: &str = "facts";
 const OPEN: &str = "openScreen";
 const STATE: &str = "state";
+const TASK_ID: &str = "taskId";
 const PROGRAM: &str = "program";
 const REMOVE_ID: &str = "removeId";
 const REMOVE_WITH: &str = "removeWith";
@@ -57,6 +63,9 @@ enum Standing {
     Installed,
     Partial,
     Absent,
+    Installing,
+    Failed,
+    Unfinished,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -75,6 +84,10 @@ struct ComponentRow {
     blocked: bool,
     startable: bool,
     stoppable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    installs: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_id: Option<Id>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     program: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,6 +131,19 @@ struct Switched {
     changed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     services: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task: Option<TaskLink>,
+}
+
+impl Switched {
+    fn unchanged(ids: &[String]) -> Self {
+        Self {
+            ids: ids.to_vec(),
+            changed: false,
+            services: Vec::new(),
+            task: None,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -150,6 +176,9 @@ pub(super) fn list() -> FunctionDef {
                         ("installed", Tone::Neutral),
                         ("partial", Tone::Warning),
                         ("absent", Tone::Neutral),
+                        ("installing", Tone::Info),
+                        ("failed", Tone::Danger),
+                        ("unfinished", Tone::Warning),
                     ])
                     .beside()
                     .text_from("stateText"),
@@ -159,7 +188,16 @@ pub(super) fn list() -> FunctionDef {
             .action(
                 Action::new("on", ActionRole::Group)
                     .function(ON)
-                    .hidden_if("startable == false"),
+                    .hidden_if("startable == false || installs"),
+            )
+            .action(
+                Action::new("on_install", ActionRole::Group)
+                    .function(ON)
+                    .confirm_with(ConfirmDetails {
+                        from: Some(setup::ON_PREVIEW.to_owned()),
+                        ..ConfirmDetails::default()
+                    })
+                    .hidden_if("!installs"),
             )
             .action(
                 Action::new("off", ActionRole::Group)
@@ -170,7 +208,7 @@ pub(super) fn list() -> FunctionDef {
                     })
                     .hidden_if("stoppable == false"),
             )
-            .row_actions(["on", "off"])
+            .row_actions(["on", "on_install", "off"])
             .empty("keel.component.empty", None)
             .invalidate_on(["keel.component.*"]))
         .handler(|call: Call<ListQuery>| async move { listed(&call).await })
@@ -182,6 +220,7 @@ pub(crate) struct ProgramLinks {
     pub modules: Option<String>,
     pub remove: BTreeMap<String, String>,
     pub switches: bool,
+    pub tasks: bool,
 }
 
 pub(crate) fn link_programs(ui: &mut ScreenUi, links: &ProgramLinks) {
@@ -195,6 +234,14 @@ pub(crate) fn link_programs(ui: &mut ScreenUi, links: &ProgramLinks) {
                 params: Map::new(),
             })
             .collect();
+    }
+    for column in ui.columns.iter_mut().filter(|column| column.key == STATE) {
+        let to_task = || ColumnLink {
+            when: Expr::Truthy(TASK_ID.to_owned()),
+            screen: Some(TASK.to_owned()),
+            params: Map::from_iter([("id".to_owned(), json!(format!("${TASK_ID}")))]),
+        };
+        column.links = links.tasks.then(to_task).into_iter().collect();
     }
     let absent = json!(Standing::Absent);
     let elsewhere = |screen: &str| Expr::Ne(OPEN.to_owned(), json!(screen));
@@ -287,6 +334,12 @@ pub(super) fn on() -> FunctionDef {
         .audit_result()
         .handler(|call: Call<Pick>| async move {
             let ids = call.params().ids.clone();
+            if let Some(task) = setup::begun(&call).await? {
+                return Ok(Switched {
+                    task: Some(TaskLink { id: task }),
+                    ..Switched::unchanged(&ids)
+                });
+            }
             switch(&call, ids, ServiceTarget::Running, false).await
         })
 }
@@ -300,6 +353,7 @@ pub(super) fn off() -> FunctionDef {
         .audit_result()
         .handler(|call: Call<TurnOff>| async move {
             let TurnOff { ids, hide } = call.params();
+            setup::left(&call).await?;
             switch(&call, ids.clone(), ServiceTarget::Stopped, *hide).await
         })
 }
@@ -713,6 +767,8 @@ fn program_row(
         blocked: false,
         startable,
         stoppable,
+        installs: false,
+        task_id: None,
         program: true,
         open_screen: screen,
         remove_id,
@@ -941,11 +997,15 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
             Some((id, heading))
         })
         .collect();
-    let (facts, services, programs) = tokio::join!(
+    let (setups, facts, services, programs) = tokio::join!(
+        setup::Surveyed::of(call, &switches),
         join_all(defs.iter().map(|def| gathered(call, &registry, def))),
         join_all(defs.iter().map(|def| looked(call, &registry, def))),
         join_all(defs.iter().map(|def| surveyed(call, &registry, def))),
     );
+    let setups = setups?;
+    let steps = call.require::<Steps>()?;
+    let mut notice = None;
     let sections = sections(&registry, &words);
     let linked = Linked::of(&registry);
     let mut rows = Vec::with_capacity(defs.len());
@@ -1001,7 +1061,10 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
             && programs
                 .iter()
                 .all(|program| program.state != ProgramState::Unknown);
-        rows.push(ComponentRow {
+        let on = *state == ComponentState::On;
+        let setup = setups.row(&words, &steps, def, on);
+        let installing = setup.as_ref().is_some_and(|found| !found.installs);
+        let row = ComponentRow {
             id: def.id().to_owned(),
             name,
             icon: def.icon_name().map(str::to_owned),
@@ -1040,20 +1103,36 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
             ),
             blocked,
             startable: !blocked
-                && (*state != ComponentState::On || reached(ServiceTarget::Running) == Some(false)),
+                && !installing
+                && (!on || reached(ServiceTarget::Running) == Some(false)),
             stoppable: match state {
+                _ if installing => false,
                 ComponentState::On => true,
                 ComponentState::Hidden | ComponentState::HiddenWith(_) => def.stops(),
                 ComponentState::Off | ComponentState::OffWith(_) => {
                     reached(ServiceTarget::Stopped) != Some(true)
                 }
             },
+            installs: !blocked && !installing && setup.is_some(),
+            task_id: setup.as_ref().and_then(|found| found.task),
             program: false,
             open_screen: None,
             remove_id: None,
             remove_with: None,
+        };
+        rows.push(match setup {
+            Some(found) => {
+                notice = notice.or(found.notice);
+                ComponentRow {
+                    state: found.state.or(row.state),
+                    state_text: found
+                        .text
+                        .or(row.state_text.filter(|_| found.state.is_none())),
+                    ..row
+                }
+            }
+            None => row,
         });
-        let on = *state == ComponentState::On;
         rows.extend(programs.into_iter().map(|program| {
             let mut switched = def.program_switches().iter();
             let switch = switched.find(|switch| switch.program() == program.id);
@@ -1089,7 +1168,11 @@ async fn listed(call: &Call<ListQuery>) -> Result<Page<ComponentRow>> {
         }));
     }
     let total = rows.len() as u64;
-    Ok(Page::new(rows, total).notes(notes))
+    let page = Page::new(rows, total).notes(notes);
+    Ok(match notice {
+        Some(notice) => page.notice(notice),
+        None => page,
+    })
 }
 
 async fn switch<P>(
@@ -1129,6 +1212,7 @@ async fn switch<P>(
         ids,
         changed: !turned.changed.is_empty(),
         services: turned.services.clone(),
+        task: None,
     };
     if !turned.settling.is_empty() {
         let ticket = settle_after(call, &turned.settling, target).await?;

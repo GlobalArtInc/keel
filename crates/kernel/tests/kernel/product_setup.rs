@@ -22,7 +22,7 @@ const EN: &str = r#"{ "product": { "boxes": { "brand": "KeelBoxes",
     "needs": "There is no engine on this server yet.", "shut": "the store is shut: {detail}"
 } } }"#;
 
-static CRANE: ModuleDef = ModuleDef {
+pub(crate) static CRANE: ModuleDef = ModuleDef {
     id: "crane",
     version: "0.1.0",
     sdk: keel_sdk::VERSION,
@@ -40,7 +40,7 @@ static CRANE: ModuleDef = ModuleDef {
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Nothing {}
 
-static TASKS: ModuleDef = ModuleDef {
+pub(crate) static TASKS: ModuleDef = ModuleDef {
     id: "task",
     version: "0.1.0",
     sdk: keel_sdk::VERSION,
@@ -114,28 +114,28 @@ fn tell(offers: &[ProgramOffer]) -> SetupWords {
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     tasks: Vec<(Id, TaskSpec, TaskState)>,
     asked: Vec<String>,
-    installed: bool,
+    pub(crate) installed: bool,
     sizeless: bool,
     old: bool,
-    missing: Option<ProgramPolicy>,
+    pub(crate) missing: Option<ProgramPolicy>,
     refusal: Option<ProgramRefusal>,
-    fails: Option<&'static str>,
+    pub(crate) fails: Option<&'static str>,
     stop: Option<TaskStop>,
     held: bool,
 }
 
 #[derive(Default)]
-struct Crane {
+pub(crate) struct Crane {
     state: Mutex<State>,
     reached: Notify,
     go: Notify,
 }
 
 impl Crane {
-    fn inner(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn inner(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -148,11 +148,11 @@ impl Crane {
         Ok(())
     }
 
-    fn asked(&self) -> Vec<String> {
+    pub(crate) fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.inner().asked)
     }
 
-    fn queued(&self, function: &str) -> Vec<(Id, TaskSpec)> {
+    pub(crate) fn queued(&self, function: &str) -> Vec<(Id, TaskSpec)> {
         self.inner()
             .tasks
             .iter()
@@ -273,7 +273,7 @@ impl TaskRunner for Crane {
     }
 }
 
-struct Sink {
+pub(crate) struct Sink {
     id: Id,
     mark: Mutex<Option<Value>>,
     steps: Mutex<Vec<(u64, Option<u64>)>>,
@@ -319,12 +319,12 @@ impl TaskSink for Sink {
     fn stored(&self, _: DownloadFile) {}
 }
 
-struct Bench {
+pub(crate) struct Bench {
     database: TestDatabase,
     storage: Storage,
-    kernel: Kernel,
+    pub(crate) kernel: Kernel,
     dispatcher: Dispatcher,
-    crane: Arc<Crane>,
+    pub(crate) crane: Arc<Crane>,
 }
 
 fn owner() -> Principal {
@@ -345,12 +345,16 @@ fn owner() -> Principal {
 }
 
 async fn bench() -> Bench {
-    let database = TestDatabase::create().await;
-    let storage = database.storage().await;
     let composition = Composition::new()
         .module(&TASKS)
         .product(&PRODUCT)
         .enabled(Vec::<String>::new());
+    bench_of(composition).await
+}
+
+pub(crate) async fn bench_of(composition: Composition) -> Bench {
+    let database = TestDatabase::create().await;
+    let storage = database.storage().await;
     let kernel = Kernel::boot(composition, &storage)
         .await
         .expect("the kernel boots");
@@ -378,13 +382,13 @@ impl Bench {
             .await
     }
 
-    async fn data(&self, func: &str, params: Value) -> Value {
+    pub(crate) async fn data(&self, func: &str, params: Value) -> Value {
         let reply = self.call(func, params).await;
         let data = reply.data().cloned();
         data.unwrap_or_else(|| panic!("{func}: {:?}", reply.error()))
     }
 
-    async fn refusal(&self, func: &str, params: Value) -> (String, Value) {
+    pub(crate) async fn refusal(&self, func: &str, params: Value) -> (String, Value) {
         let reply = self.call(func, params).await;
         let error = reply.error().expect("a refusal");
         (error.key.clone(), Value::Object(error.params.clone()))
@@ -406,7 +410,7 @@ impl Bench {
         (id, spec)
     }
 
-    async fn run(
+    pub(crate) async fn run(
         &self,
         (id, spec): &(Id, TaskSpec),
         mark: Option<Value>,
@@ -452,7 +456,7 @@ impl Bench {
             .contains_key("boxes")
     }
 
-    async fn finish(self) {
+    pub(crate) async fn finish(self) {
         self.kernel.stop().await.expect("the kernel stops");
         self.storage.close().await.expect("the pool closes");
         self.database.finish().await;

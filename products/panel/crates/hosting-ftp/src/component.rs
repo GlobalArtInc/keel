@@ -19,6 +19,7 @@ pub(crate) fn definition() -> ComponentDef {
             component_services(PRODUCT, [SERVICE]),
         )
         .programs(component_programs(PRODUCT, [SERVICE]))
+        .installs(&[SERVICE])
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

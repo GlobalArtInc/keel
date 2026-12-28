@@ -3,7 +3,7 @@ mod mail;
 
 use std::ffi::OsString;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use keel::setup::{self, Asked};
 use keel::{Command, ExitCode};
 
@@ -37,7 +37,19 @@ enum Part {
     #[command(
         about = "Install postfix and dovecot when they are missing, point them at the mailboxes of keel and start them when this run installed them"
     )]
-    Mail(Asked),
+    Mail(MailAsked),
+}
+
+#[derive(Debug, Args)]
+struct MailAsked {
+    #[command(flatten)]
+    asked: Asked,
+    #[arg(
+        long,
+        conflicts_with_all = ["check", "json", "turn_on"],
+        help = "Only answer the questions of the packages, for a program that installs them itself"
+    )]
+    before_packages: bool,
 }
 
 fn run(args: &[OsString]) -> ExitCode {
@@ -47,7 +59,13 @@ fn run(args: &[OsString]) -> ExitCode {
             action: Action::Setup(part),
         }) => match part {
             Part::Ftp(asked) => setup::perform(asked, ftp::steps),
-            Part::Mail(asked) => setup::perform(asked, mail::steps),
+            Part::Mail(MailAsked {
+                asked,
+                before_packages,
+            }) => match before_packages {
+                true => setup::perform(asked, mail::before_packages),
+                false => setup::perform(asked, mail::steps),
+            },
         },
         Err(error) => {
             let _ = error.print();
@@ -77,6 +95,14 @@ mod tests {
             assert_eq!(code(&["setup", part, "--help"]), ExitCode::SUCCESS);
             assert_eq!(code(&["setup", part, "--json"]), ExitCode::from(2));
         }
+        for with in ["--check", "--turn-on"] {
+            let both = code(&["setup", "mail", "--before-packages", with]);
+            assert_eq!(both, ExitCode::from(2));
+        }
+        assert_eq!(
+            code(&["setup", "ftp", "--before-packages"]),
+            ExitCode::from(2)
+        );
         assert_eq!(code(&["setup", "post"]), ExitCode::from(2));
         assert_eq!(code(&["setup"]), ExitCode::from(2));
     }

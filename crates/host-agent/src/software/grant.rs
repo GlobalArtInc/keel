@@ -141,14 +141,13 @@ impl<'p> Grant<'p> {
     }
 
     fn denies(&self, program: &Program) -> Option<Missing> {
-        self.denied
-            .iter()
-            .any(|id| id == program.id)
-            .then(|| Missing {
-                key: SOFTWARE_DENY,
-                add: Vec::new(),
-                remove: vec![program.id.to_owned()],
-            })
+        let names = |id: &&String| *id == program.id || program.parts.contains(&id.as_str());
+        let remove: Vec<String> = self.denied.iter().filter(names).cloned().collect();
+        (!remove.is_empty()).then(|| Missing {
+            key: SOFTWARE_DENY,
+            add: Vec::new(),
+            remove,
+        })
     }
 }
 
@@ -171,8 +170,21 @@ pub(crate) fn unserved(policy: &Policy, program: &Program) -> Option<Missing> {
 }
 
 fn named(allowed: &[String], program: &Program) -> Option<Missing> {
-    (!allowed.iter().any(|id| id == program.id))
-        .then(|| Missing::lacks(SOFTWARE_ALLOW, vec![program.id.to_owned()]))
+    let lacks = |id: &&str| !allowed.iter().any(|known| known == id);
+    if !lacks(&program.id) {
+        return None;
+    }
+    let whole = std::slice::from_ref(&program.id);
+    let parts = match program.parts {
+        [] => whole,
+        parts => parts,
+    };
+    let add: Vec<String> = parts
+        .iter()
+        .filter(|id| lacks(id))
+        .map(|id| (*id).to_owned())
+        .collect();
+    (!add.is_empty()).then(|| Missing::lacks(SOFTWARE_ALLOW, add))
 }
 
 fn lacking(allowed: &[String], mut packages: Vec<String>) -> Option<Missing> {
@@ -303,6 +315,33 @@ mod tests {
     }
 
     #[test]
+    fn mail_is_allowed_and_denied_by_its_own_name_and_by_the_names_of_its_two_servers() {
+        let mail = program("mail").unwrap();
+        for (inside, expected) in [
+            ("allow: [mail]", None),
+            ("allow: [postfix, dovecot]", None),
+            ("allow: [postfix]", Some("software.allow lacks dovecot")),
+            (
+                "allow: [nginx]",
+                Some("software.allow lacks postfix, dovecot"),
+            ),
+            (
+                "allow: [mail], deny: [dovecot]",
+                Some("software.deny names dovecot"),
+            ),
+            (
+                "allow: [postfix, dovecot], deny: [mail]",
+                Some("software.deny names mail"),
+            ),
+        ] {
+            let policy = policy(&format!("  software: {{ {inside} }}\n"));
+            let missing = Grant::of(&policy).program(mail);
+            let said = missing.map(|missing| missing.to_string());
+            assert_eq!(said.as_deref(), expected, "{inside}");
+        }
+    }
+
+    #[test]
     fn a_shortened_list_allows_what_it_names_and_says_which_package_is_missing() {
         let policy = policy("  packages: { allow: [nginx, php-gd, dovecot-core] }\n");
         let grant = Grant::of(&policy);
@@ -395,7 +434,8 @@ mod tests {
         }
         assert!(shipped(&SHIPPED, policy.allowed_packages()));
         let named = policy.allowed_software().unwrap();
-        assert_eq!(named.len(), PROGRAMS.len());
+        let of_its_own = PROGRAMS.iter().filter(|program| program.parts.is_empty());
+        assert_eq!(named.len(), of_its_own.count());
         assert!(policy.denied_software().is_some_and(<[String]>::is_empty));
         let shortened = text.replacen(", containers]", "]", 1);
         assert_ne!(shortened, text);

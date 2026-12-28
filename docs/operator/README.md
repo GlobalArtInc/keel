@@ -140,6 +140,9 @@ keel panel setup ftp --check
 keel panel setup ftp
 ```
 
+The panel does the same without a command: Installation, Components, Turn on installs the programs of the
+mail server, the FTP server or DNS when they are missing and starts them.
+
 With `--check` a command shows what would be changed and changes nothing. A mail or FTP server that was
 there and is stopped stays stopped; the same command with `--turn-on` enables and starts it.
 

@@ -25,6 +25,7 @@ pub(crate) fn definition() -> ComponentDef {
             component_services(PRODUCT, [POSTFIX, DOVECOT]),
         )
         .programs(component_programs(PRODUCT, ["postfix", "dovecot"]))
+        .installs(&["mail"])
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

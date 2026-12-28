@@ -12,6 +12,8 @@ const EMBED_HEAD: &str = "libphp";
 const EMBED_TAIL: &str = "-embed";
 pub(crate) const CONTAINERS: &str = "containers";
 pub(crate) const PODMAN: &str = "podman";
+const BIND_FAMILY: [&str; 1] = ["bind9-"];
+const MAIL_FAMILY: [&str; 2] = ["postfix-", "dovecot-"];
 const ENGINES: [&str; 3] = [PODMAN, "docker.io", "docker-ce"];
 pub(crate) const MARIADB_SERVER: &str = "mariadb-server";
 const MARIADB_FAMILY: [&str; 2] = ["mariadb-", "libmariadb"];
@@ -31,7 +33,15 @@ pub(crate) enum Kind {
     Php,
     Cluster,
     Mariadb,
-    Setup,
+    Setup(Recipe),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Recipe {
+    Containers,
+    Dns,
+    Ftp,
+    Mail,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +56,7 @@ pub(crate) struct Program {
     pub(crate) installable: bool,
     pub(crate) removable: bool,
     pub(crate) modules: &'static [Module],
+    pub(crate) parts: &'static [&'static str],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,7 +94,7 @@ static PHP_MODULES: [Module; 13] = [
     module("zip"),
 ];
 
-pub(crate) static PROGRAMS: [Program; 9] = [
+pub(crate) static PROGRAMS: [Program; 10] = [
     Program {
         id: "nginx",
         title: "nginx",
@@ -95,6 +106,7 @@ pub(crate) static PROGRAMS: [Program; 9] = [
         installable: false,
         removable: false,
         modules: &[],
+        parts: &[],
     },
     Program {
         id: PHP,
@@ -107,6 +119,7 @@ pub(crate) static PROGRAMS: [Program; 9] = [
         installable: false,
         removable: false,
         modules: &PHP_MODULES,
+        parts: &[],
     },
     Program {
         id: "vsftpd",
@@ -115,10 +128,11 @@ pub(crate) static PROGRAMS: [Program; 9] = [
         packages: &["vsftpd", "libpam-pwdfile"],
         versioned_by: "vsftpd",
         services: &["vsftpd"],
-        kind: Kind::Packages,
-        installable: false,
+        kind: Kind::Setup(Recipe::Ftp),
+        installable: true,
         removable: false,
         modules: &[],
+        parts: &[],
     },
     Program {
         id: "mariadb",
@@ -131,6 +145,7 @@ pub(crate) static PROGRAMS: [Program; 9] = [
         installable: true,
         removable: true,
         modules: &[],
+        parts: &[],
     },
     Program {
         id: postgres::PROGRAM,
@@ -143,18 +158,20 @@ pub(crate) static PROGRAMS: [Program; 9] = [
         installable: true,
         removable: true,
         modules: &[],
+        parts: &[],
     },
     Program {
         id: "bind",
         title: "BIND",
         release: "9.20",
-        packages: &["bind9", "bind9-utils"],
+        packages: &["bind9", "bind9-utils", "bind9-dnsutils"],
         versioned_by: "bind9",
         services: &["named"],
-        kind: Kind::Packages,
-        installable: false,
+        kind: Kind::Setup(Recipe::Dns),
+        installable: true,
         removable: false,
         modules: &[],
+        parts: &[],
     },
     Program {
         id: "postfix",
@@ -167,6 +184,7 @@ pub(crate) static PROGRAMS: [Program; 9] = [
         installable: false,
         removable: false,
         modules: &[],
+        parts: &[],
     },
     Program {
         id: "dovecot",
@@ -179,6 +197,20 @@ pub(crate) static PROGRAMS: [Program; 9] = [
         installable: false,
         removable: false,
         modules: &[],
+        parts: &[],
+    },
+    Program {
+        id: "mail",
+        title: "Mail",
+        release: "3.10",
+        packages: &["postfix", "dovecot-core", "dovecot-imapd", "dovecot-lmtpd"],
+        versioned_by: "postfix",
+        services: &["postfix", "dovecot"],
+        kind: Kind::Setup(Recipe::Mail),
+        installable: true,
+        removable: false,
+        modules: &[],
+        parts: &["postfix", "dovecot"],
     },
     Program {
         id: CONTAINERS,
@@ -195,10 +227,11 @@ pub(crate) static PROGRAMS: [Program; 9] = [
         ],
         versioned_by: PODMAN,
         services: &["keel-containers"],
-        kind: Kind::Setup,
+        kind: Kind::Setup(Recipe::Containers),
         installable: true,
         removable: false,
         modules: &[],
+        parts: &[],
     },
 ];
 
@@ -239,7 +272,7 @@ impl Program {
                     Presence::Partial
                 }
             }
-            Kind::Setup => {
+            Kind::Setup(Recipe::Containers) => {
                 let engines: Vec<Held> = ENGINES
                     .iter()
                     .filter_map(|engine| inventory.state(engine))
@@ -250,7 +283,7 @@ impl Program {
                     _ => Presence::Partial,
                 }
             }
-            Kind::Packages => presence_of(
+            Kind::Packages | Kind::Setup(_) => presence_of(
                 &self
                     .packages
                     .iter()
@@ -277,8 +310,12 @@ impl Program {
             Kind::Php => inventory
                 .php_version()
                 .and_then(|version| inventory.version(&fpm(&version))),
-            Kind::Setup => ENGINES.iter().find_map(|engine| inventory.version(engine)),
-            Kind::Packages | Kind::Cluster | Kind::Mariadb => inventory.version(self.versioned_by),
+            Kind::Setup(Recipe::Containers) => {
+                ENGINES.iter().find_map(|engine| inventory.version(engine))
+            }
+            Kind::Packages | Kind::Cluster | Kind::Mariadb | Kind::Setup(_) => {
+                inventory.version(self.versioned_by)
+            }
         }
     }
 
@@ -289,7 +326,7 @@ impl Program {
                 .iter()
                 .map(|version| fpm(version))
                 .collect(),
-            Kind::Packages | Kind::Cluster | Kind::Mariadb | Kind::Setup => self
+            Kind::Packages | Kind::Cluster | Kind::Mariadb | Kind::Setup(_) => self
                 .services
                 .iter()
                 .map(|service| (*service).to_owned())
@@ -330,8 +367,10 @@ impl Program {
                         .any(|module| module.shared && package == shared_name(module))
                     || versioned_php(package)
             }
-            Kind::Mariadb => MARIADB_FAMILY.iter().any(|head| package.starts_with(head)),
-            Kind::Packages | Kind::Cluster | Kind::Setup => false,
+            Kind::Mariadb => of_family(&MARIADB_FAMILY, package),
+            Kind::Setup(Recipe::Dns) => of_family(&BIND_FAMILY, package),
+            Kind::Setup(Recipe::Mail) => of_family(&MAIL_FAMILY, package),
+            Kind::Packages | Kind::Cluster | Kind::Setup(Recipe::Containers | Recipe::Ftp) => false,
         }
     }
 
@@ -360,6 +399,10 @@ impl Module {
         }
         packages
     }
+}
+
+fn of_family(heads: &[&str], package: &str) -> bool {
+    heads.iter().any(|head| package.starts_with(head))
 }
 
 fn shared_name(module: &Module) -> String {
@@ -584,6 +627,7 @@ mod tests {
             ("bind", Presence::Absent, None),
             ("postfix", Presence::Absent, None),
             ("dovecot", Presence::Absent, None),
+            ("mail", Presence::Absent, None),
             ("containers", Presence::Absent, None),
         ];
         assert_eq!(expected.len(), PROGRAMS.len());
@@ -650,6 +694,38 @@ mod tests {
         }
         assert!(containers.covers("netavark"));
         assert!(!containers.covers("docker-ce"));
+    }
+
+    #[test]
+    fn mail_is_there_with_both_servers_and_covers_what_comes_from_their_sources() {
+        let mail = program("mail").unwrap();
+        let whole = [
+            "postfix",
+            "dovecot-core",
+            "dovecot-imapd",
+            "dovecot-lmtpd",
+            "",
+        ]
+        .join("\tii \t3.10.4\n");
+        for (packages, presence) in [
+            ("", Presence::Absent),
+            ("postfix\tii \t3.10.4\n", Presence::Partial),
+            (whole.as_str(), Presence::Installed),
+        ] {
+            assert_eq!(mail.presence(&Inventory::parse(packages)), presence);
+        }
+        assert_eq!(mail.version(&Inventory::parse(&whole)), Some("3.10.4"));
+        for own in ["postfix-sqlite", "dovecot-sieve"] {
+            assert!(mail.covers(own), "{own}");
+        }
+        let bind = program("bind").unwrap();
+        assert!(bind.covers("bind9-libs") && !bind.covers("bind9utils"));
+        assert!(!mail.covers("bind9-libs") && !program("vsftpd").unwrap().covers("libpam0g"));
+        let parts = mail
+            .parts
+            .iter()
+            .flat_map(|part| program(part).unwrap().packages);
+        assert!(parts.eq(mail.packages));
     }
 
     #[test]

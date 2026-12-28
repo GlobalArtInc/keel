@@ -452,7 +452,8 @@ that sees both products ([../plan.md](../plan.md)).
 
 ### Setups of products
 
-The programs a product drives are prepared on the server by a command of the product that root runs:
+The programs a product drives are prepared on the server by a command of the product. Root runs it, or
+a job of the agent does when somebody turns the component on ([06-host.md](06-host.md)):
 `keel dns setup`, and `keel panel setup <part>` with two parts so far, `mail` and `ftp`.
 `keel containers setup` ([15-containers.md](15-containers.md)) is older and has code of its own. What
 such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade that every product

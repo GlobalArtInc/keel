@@ -26,6 +26,7 @@ pub struct ComponentDef {
     carries_panel: bool,
     programs: Option<Arc<dyn ComponentPrograms>>,
     program_switches: Vec<ProgramSwitch>,
+    installs: &'static [&'static str],
 }
 
 #[derive(Clone)]
@@ -213,6 +214,7 @@ impl ComponentDef {
             carries_panel: false,
             programs: None,
             program_switches: Vec::new(),
+            installs: &[],
         }
     }
 
@@ -279,6 +281,11 @@ impl ComponentDef {
         self
     }
 
+    pub fn installs(mut self, programs: &'static [&'static str]) -> Self {
+        self.installs = programs;
+        self
+    }
+
     pub fn program_switch(mut self, switch: ProgramSwitch) -> Self {
         self.program_switches.push(switch);
         self
@@ -324,6 +331,10 @@ impl ComponentDef {
         self.programs.as_ref()
     }
 
+    pub fn to_install(&self) -> &'static [&'static str] {
+        self.installs
+    }
+
     pub fn program_switches(&self) -> &[ProgramSwitch] {
         &self.program_switches
     }
@@ -353,6 +364,7 @@ impl fmt::Debug for ComponentDef {
                 &self.services().map(|services| services.names()),
             )
             .field("programs", &self.programs.is_some())
+            .field("installs", &self.installs)
             .field(
                 "program_switches",
                 &self

@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::apt::{self, Action, ENVIRONMENT, Plan, Request, Sizes};
-use super::catalogue::{Held, Inventory, Kind, PODMAN, Program, fpm, fpm_version};
+use super::catalogue::{Held, Inventory, Kind, Program, fpm, fpm_version};
 use super::store::{Job, Phase, Services, Space, State, Step, StepPhase, Store, now};
 use super::{
     ACTIVE, Change, DEACTIVATING, INACTIVE, LOCK_PATIENCE, Order, Standing, UPDATE_LIMIT,
@@ -184,7 +184,9 @@ impl<'p> Run<'p> {
         match order.program.kind {
             Kind::Cluster => self.check_cluster()?,
             Kind::Mariadb => self.check_mariadb(&before)?,
-            Kind::Setup => order.packages = self.check_setup(order.program)?,
+            Kind::Setup(recipe) => {
+                order.packages = self.check_setup(order.program, recipe)?;
+            }
             Kind::Packages | Kind::Php => {}
         }
         self.remember_services(&order, &before)?;
@@ -215,8 +217,8 @@ impl<'p> Run<'p> {
             self.open_mariadb(&found)?;
         }
         if needed {
-            if order.program.kind == Kind::Setup && order.packages.contains(&PODMAN) {
-                self.close_storage()?;
+            if let Kind::Setup(recipe) = order.program.kind {
+                self.before_packages(recipe, &order.packages)?;
             }
             self.change(&order)?;
         } else if kept {
@@ -373,7 +375,7 @@ impl<'p> Run<'p> {
         match order.program.kind {
             Kind::Packages | Kind::Mariadb => return Ok(()),
             Kind::Cluster => return self.configure_cluster(),
-            Kind::Setup => return self.run_setup(),
+            Kind::Setup(recipe) => return self.run_setup(recipe),
             Kind::Php => {}
         }
         let watched = self.watched(order, after);
@@ -500,7 +502,7 @@ impl<'p> Run<'p> {
             Kind::Cluster if self.job.action == Action::Install => return self.start_cluster(),
             Kind::Cluster => return Ok(()),
             Kind::Mariadb => return self.finish_mariadb(),
-            Kind::Setup => return self.prove_setup(),
+            Kind::Setup(recipe) => return self.prove_setup(recipe),
             Kind::Php => {}
         }
         let mut failures = Vec::new();
@@ -757,7 +759,7 @@ fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
         Action::Install
             if matches!(
                 order.program.kind,
-                Kind::Cluster | Kind::Mariadb | Kind::Setup
+                Kind::Cluster | Kind::Mariadb | Kind::Setup(_)
             ) =>
         {
             order
@@ -803,7 +805,7 @@ fn asked(action: Action, order: &Order, inventory: &Inventory) -> Vec<String> {
 pub(super) fn request(action: Action, order: &Order, inventory: &Inventory) -> Request {
     let mut packages = asked(action, order, inventory);
     let needed: Vec<String> = match action {
-        Action::Install if order.program.kind == Kind::Setup => order
+        Action::Install if matches!(order.program.kind, Kind::Setup(_)) => order
             .packages
             .iter()
             .map(|name| (*name).to_owned())
@@ -839,7 +841,7 @@ pub(super) fn unfinished(order: &Order, request: &Request, found: &Inventory) ->
 
 fn broken<'i>(order: &Order, inventory: &'i Inventory) -> Vec<&'i str> {
     let mut broken = inventory.broken(order.program);
-    if order.program.kind == Kind::Setup {
+    if matches!(order.program.kind, Kind::Setup(_)) {
         broken.retain(|name| order.packages.contains(name));
     }
     broken

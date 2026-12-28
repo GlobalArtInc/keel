@@ -353,6 +353,18 @@ impl Switches {
         Ok(turned)
     }
 
+    pub(crate) async fn may_turn_on<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        ids: &[String],
+    ) -> Result<(), ComponentsError> {
+        if let Some(id) = ids.iter().find(|id| !self.knows(id)) {
+            return Err(ComponentsError::Unknown { id: id.clone() });
+        }
+        let mut record = read(db).await?;
+        self.apply(&mut record, ids, &Press::On).map(drop)
+    }
+
     pub(crate) async fn outlook<C: ConnectionTrait>(
         &self,
         db: &C,

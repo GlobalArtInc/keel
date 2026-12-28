@@ -2364,6 +2364,8 @@ impl Freezer {
         }
         let mut links = ProgramLinks {
             switches: defs.iter().any(|def| !def.program_switches().is_empty()),
+            tasks: self.known.contains_key(PRODUCT_TASK)
+                && defs.iter().any(|def| !def.to_install().is_empty()),
             ..ProgramLinks::default()
         };
         for def in &defs {

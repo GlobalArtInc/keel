@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-use super::catalogue::{Presence, Program};
+use super::catalogue::{PODMAN, Presence, Program, Recipe};
 use super::keel;
 use crate::policy::Policy;
 use crate::process;
@@ -12,11 +12,38 @@ use crate::protocol::{
     ERROR_UNSUPPORTED, Failure,
 };
 
-const CHECK: [&str; 4] = ["containers", "setup", "--check", "--json"];
-pub(super) const CLOSE_STORAGE: [&str; 3] = ["containers", "setup", "--close-storage"];
-pub(super) const SETUP: [&str; 2] = ["containers", "setup"];
 const ANSWER_LIMIT: usize = 16 * 1024;
 const WRONG_USAGE: i32 = 2;
+
+impl Recipe {
+    fn check(self) -> &'static [&'static str] {
+        match self {
+            Self::Containers => &["containers", "setup", "--check", "--json"],
+            Self::Dns => &["dns", "setup", "--turn-on", "--check", "--json"],
+            Self::Ftp => &["panel", "setup", "ftp", "--turn-on", "--check", "--json"],
+            Self::Mail => &["panel", "setup", "mail", "--turn-on", "--check", "--json"],
+        }
+    }
+
+    pub(super) fn before(self, packages: &[&str]) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Containers if packages.contains(&PODMAN) => {
+                Some(&["containers", "setup", "--close-storage"])
+            }
+            Self::Mail => Some(&["panel", "setup", "mail", "--before-packages"]),
+            Self::Containers | Self::Dns | Self::Ftp => None,
+        }
+    }
+
+    pub(super) fn setup(self) -> &'static [&'static str] {
+        match self {
+            Self::Containers => &["containers", "setup"],
+            Self::Dns => &["dns", "setup", "--turn-on"],
+            Self::Ftp => &["panel", "setup", "ftp", "--turn-on"],
+            Self::Mail => &["panel", "setup", "mail", "--turn-on"],
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct Checked {
@@ -44,25 +71,26 @@ where
     Option::deserialize(deserializer)
 }
 
-pub(super) fn check(policy: &Policy, limit: Duration) -> Result<Checked, Failure> {
+pub(super) fn check(policy: &Policy, recipe: Recipe, limit: Duration) -> Result<Checked, Failure> {
     let program = keel(policy)?;
-    let output = process::tool(&program, CHECK, &[], limit)?;
+    let argv = recipe.check();
+    let output = process::tool(&program, argv, &[], limit)?;
     if output.status.code() == Some(WRONG_USAGE) {
         return Err(Failure::new(
             ERROR_UNSUPPORTED,
-            format!("this build of Keel has no command keel {}", CHECK.join(" ")),
+            format!("this build of Keel has no command keel {}", argv.join(" ")),
         ));
     }
     let output = process::checked(&program, output)?;
     let notes = String::from_utf8_lossy(&output.stderr).into_owned();
-    read(&output.stdout, notes)
+    read(recipe, &output.stdout, notes)
 }
 
-fn read(answer: &[u8], notes: String) -> Result<Checked, Failure> {
+fn read(recipe: Recipe, answer: &[u8], notes: String) -> Result<Checked, Failure> {
     let unfit = |what: String| {
         Failure::new(
             ERROR_EXEC_FAILED,
-            format!("keel {} answered {what}", CHECK.join(" ")),
+            format!("keel {} answered {what}", recipe.check().join(" ")),
         )
     };
     if answer.len() > ANSWER_LIMIT {
@@ -152,12 +180,12 @@ mod tests {
     #[test]
     fn an_answer_that_is_cut_short_or_does_not_say_whether_it_refuses_is_not_taken() {
         let whole = told(&["podman"], &Value::Null);
-        assert!(read(&whole, String::new()).is_ok());
+        assert!(read(Recipe::Containers, &whole, String::new()).is_ok());
         let silent = br#"{"found":[],"packages":[],"changes":[]}"#.to_vec();
         let twice = [whole.as_slice(), whole.as_slice()].concat();
         let long = [whole.as_slice(), &[b' '; ANSWER_LIMIT]].concat();
         for answer in [whole[1..].to_vec(), Vec::new(), silent, twice, long] {
-            let failure = read(&answer, String::new()).unwrap_err();
+            let failure = read(Recipe::Containers, &answer, String::new()).unwrap_err();
             assert_eq!(failure.key, ERROR_EXEC_FAILED, "{}", failure.detail);
         }
     }
@@ -170,13 +198,14 @@ mod tests {
             ("not_debian", ERROR_UNSUPPORTED),
             ("no_docker", ERROR_UNAVAILABLE),
             ("open_storage", ERROR_FOREIGN),
+            ("own_vsftpd_conf", ERROR_FOREIGN),
             ("invented_later", ERROR_FOREIGN),
         ] {
             let refusal = json!({ "key": key, "detail": "words" });
-            let checked = read(&told(&[], &refusal), String::new()).unwrap();
+            let checked = read(Recipe::Containers, &told(&[], &refusal), String::new()).unwrap();
             assert_eq!(checked.refused(), Some(Failure::new(expected, "words")));
         }
-        let checked = read(&told(&[], &Value::Null), String::new()).unwrap();
+        let checked = read(Recipe::Containers, &told(&[], &Value::Null), String::new()).unwrap();
         assert_eq!(checked.refused(), None);
     }
 
@@ -184,7 +213,12 @@ mod tests {
     fn only_packages_of_the_catalogue_are_taken_from_the_check_and_each_once() {
         let containers = program("containers").unwrap();
         let named = |packages: &[&str]| {
-            let checked = read(&told(packages, &Value::Null), String::new()).unwrap();
+            let checked = read(
+                Recipe::Containers,
+                &told(packages, &Value::Null),
+                String::new(),
+            )
+            .unwrap();
             checked.packages(containers)
         };
         assert_eq!(

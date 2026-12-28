@@ -290,11 +290,12 @@ checks the request, writes a job down and starts a unit that does the work, and 
 its progress.
 
 The catalogue is code (`crates/host-agent/src/software/catalogue.rs`), not configuration: `nginx`,
-`php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix`, `dovecot` and `containers`, each with the
+`php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix`, `dovecot`, `mail` and `containers`, each with the
 release of Debian 13, its packages, its services, the modules it has and whether the agent installs and
 removes it. This revision installs and removes `mariadb` (see "Installing and removing MariaDB"), the
 server for clients of `postgresql` (see "PostgreSQL for clients"), installs and never removes
-`containers` (see "Installing containers") and installs and removes modules of PHP: `bcmath`, `curl`, `gd`,
+`containers` (see "Installing containers"), `bind`, `vsftpd` and `mail` (see "Installing DNS, FTP and
+mail") and installs and removes modules of PHP: `bcmath`, `curl`, `gd`,
 `imagick`, `intl`, `mbstring`, `mysql`,
 `pgsql`, `redis`, `soap`, `xml` and `zip`, each through its default package `php-<id>`, which brings
 `php<version>-<id>`. `opcache` is `php<version>-opcache`, which PHP-FPM depends on, so it is never
@@ -480,6 +481,28 @@ both, and `partial` otherwise. In a preview its `state` comes from the check, `f
 the check as it is, and `refusal` carries the key of the command, such as `two_engines`, unless the check
 could not be run, which has a key of the agent. The engine is never removed from here: with it would go
 containers the panel did not make.
+
+**Installing DNS, FTP and mail.** `bind`, `vsftpd` and `mail` are installed the same way, by the
+commands their products already give root: the request names the program and nothing else, and the
+steps, the bounds and the keys of a refusal are those of `containers`. `mail` is `postfix` and
+`dovecot` together, since a mailbox needs both.
+
+| Program | Packages | `check` and `start` | Before `packages` | `configure` |
+|---|---|---|---|---|
+| `bind` | `bind9`, `bind9-utils`, `bind9-dnsutils` | `keel dns setup --turn-on --check --json` | | `keel dns setup --turn-on` |
+| `vsftpd` | `vsftpd`, `libpam-pwdfile` | `keel panel setup ftp --turn-on --check --json` | | `keel panel setup ftp --turn-on` |
+| `mail` | `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd` | `keel panel setup mail --turn-on --check --json` | `keel panel setup mail --before-packages` | `keel panel setup mail --turn-on` |
+
+`--before-packages` answers the questions the package of Postfix asks and remembers that Dovecot
+came from Keel, so that the command does not take its fresh configuration for somebody else's; it
+changes nothing when the packages are there. A command that finds a configuration Keel did not write
+refuses in the check, before `dpkg` or `apt-get` runs. `installed` means that every package is
+whole: whether the configuration is in place is known to the check alone, and Keel does not run it
+for every read of a list. None of the three is removed from here.
+
+The policy knows `mail` by its own name and by its two parts: `software.allow` takes `mail` or both
+`postfix` and `dovecot`, so a file written before `mail` existed needs no change, and
+`software.deny` with any of the three names refuses it.
 
 The agent never writes the policy itself, and one job runs at a time, so two installations from the
 panel do not write `agent.yaml` together. A `keel containers setup` that root runs by hand in the same
@@ -2600,6 +2623,12 @@ module, start a service an administrator stopped, or write what the worker reads
 the agent's and the worker checks them against the catalogue and the policy again. What it can fill
 is bounded: one job at a time, 20 kept, a log of at most 4 MiB each. The packages themselves are
 trusted as far as apt trusts the sources of the host, and their scripts run as root.
+
+`bind`, `vsftpd` and `mail` let an administrator of the panel, and so a compromised panel, open a
+name server, an FTP server and a mail server on a host whose policy does not forbid them, without
+root. The packages are fixed in the agent, the commands take nothing from the request, and a
+configuration that is not Keel's is left as it is. Root who wants none of them writes `deny: [bind,
+vsftpd, postfix]` into `software`.
 
 The program `containers` gives away more than the others. An administrator of the panel, and so a
 compromised panel, can install Podman on any server whose policy does not forbid it, without root. It

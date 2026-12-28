@@ -46,11 +46,40 @@
         "items": {
           "type": "string"
         }
+      },
+      "task": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskLink"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
       "ids",
       "changed"
-    ]
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
   }
 }

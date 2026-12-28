@@ -650,7 +650,7 @@ async fn the_programs_of_a_part_stand_under_it_and_link_only_to_screens_that_exi
     assert_eq!(screens, ["yard.ftp.list", "yard.site.list"]);
     assert_eq!(
         ui.row_actions,
-        ["on", "off", "modules", "install", "remove"]
+        ["on", "on_install", "off", "modules", "install", "remove"]
     );
     assert_eq!(ui.fixed_if, None);
     let install = ui

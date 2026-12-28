@@ -134,6 +134,19 @@
           "stoppable": {
             "type": "boolean"
           },
+          "installs": {
+            "type": "boolean"
+          },
+          "taskId": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "program": {
             "type": "boolean"
           },
@@ -174,8 +187,17 @@
           "stopped",
           "installed",
           "partial",
-          "absent"
+          "absent",
+          "installing",
+          "failed",
+          "unfinished"
         ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
       },
       "Notice": {
         "type": "object",
@@ -309,13 +331,16 @@
         "type": "status",
         "map": {
           "absent": "neutral",
+          "failed": "danger",
           "hidden": "neutral",
           "installed": "neutral",
+          "installing": "info",
           "off": "neutral",
           "on": "success",
           "partial": "warning",
           "running": "success",
-          "stopped": "neutral"
+          "stopped": "neutral",
+          "unfinished": "warning"
         },
         "beside": true,
         "text_from": "stateText"
@@ -335,10 +360,30 @@
         "role": "group",
         "function": "keel.component.on",
         "hidden_if": {
-          "eq": [
-            "startable",
-            false
+          "or": [
+            {
+              "eq": [
+                "startable",
+                false
+              ]
+            },
+            {
+              "truthy": "installs"
+            }
           ]
+        }
+      },
+      {
+        "id": "on_install",
+        "role": "group",
+        "function": "keel.component.on",
+        "confirm": {
+          "from": "keel.component.on_preview"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "installs"
+          }
         }
       },
       {
@@ -358,6 +403,7 @@
     ],
     "row_actions": [
       "on",
+      "on_install",
       "off"
     ],
     "empty": {

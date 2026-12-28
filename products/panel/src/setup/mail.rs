@@ -241,6 +241,19 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     setup.service(&POSTFIX_UNIT)
 }
 
+pub(super) fn before_packages(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    let mut missing = Vec::new();
+    for package in [POSTFIX, DOVECOT] {
+        if is_absent(setup, package)? {
+            missing.push(package);
+        }
+    }
+    if missing.is_empty() || !setup.plan("answer the questions of the packages of the mail") {
+        return Ok(());
+    }
+    prepare(setup, &missing)
+}
+
 fn prepare(setup: &mut Setup<'_>, missing: &[&'static str]) -> Result<(), Fault> {
     if missing.contains(&DOVECOT) {
         dovecot_fits(setup, false)?;
@@ -691,6 +704,7 @@ mod tests {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::PathBuf;
+    use std::process::Command;
     use std::sync::{MutexGuard, PoisonError};
 
     use keel::sdk::serde_json::{self, Value, json};
@@ -970,6 +984,29 @@ reload postfix.service
             assert_eq!(room.run(asked).unwrap(), ["nothing to change"]);
         }
         assert_eq!(room.files(), before);
+    }
+
+    #[test]
+    fn packages_another_program_installs_after_the_answers_are_taken_for_those_of_keel() {
+        let room = Room::empty();
+        room.add_anna();
+        room.put(INBOX, "a letter");
+        let answer_first = || {
+            let mut say = |_: &str| {};
+            Setup::new(room.path(""), APPLY, &mut say).run(before_packages)
+        };
+        answer_first().unwrap();
+        assert_eq!(room.read("log"), "debconf\n");
+        assert!(room.read("answers").contains("mail.example.test"));
+
+        let mut apt = Command::new(room.path("usr/bin/apt-get"));
+        assert!(apt.arg("install").status().unwrap().success());
+        room.put("log", "");
+        answer_first().unwrap();
+        assert_eq!(room.read("log"), "");
+        assert_eq!(room.json()["refusal"], Value::Null);
+        room.run(TURN_ON).unwrap();
+        assert_eq!(room.run(CHECK).unwrap(), ["nothing to change"]);
     }
 
     #[test]

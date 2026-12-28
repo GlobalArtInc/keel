@@ -428,7 +428,15 @@ async fn each_program_is_offered_its_own_installation_and_removal() {
     let ui = list.descriptor().ui.as_ref().expect("the screen");
     assert_eq!(
         ui.row_actions,
-        ["on", "off", "install", "install_2", "remove", "remove_2"]
+        [
+            "on",
+            "on_install",
+            "off",
+            "install",
+            "install_2",
+            "remove",
+            "remove_2"
+        ]
     );
     let labels: Vec<Option<&str>> = ui
         .actions
@@ -438,6 +446,7 @@ async fn each_program_is_offered_its_own_installation_and_removal() {
     assert_eq!(
         labels,
         [
+            None,
             None,
             None,
             None,
