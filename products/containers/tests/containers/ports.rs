@@ -312,9 +312,16 @@ async fn a_port_does_not_move_to_a_new_address_of_the_server_while_another_domai
     }
     agent.answers(OP_GET, Answer::Silent);
     assert_eq!(
-        refused(&harness, UPDATE, one).await,
+        refused(&harness, UPDATE, one.clone()).await,
         "containers.server.error.no_answer"
     );
+
+    let there = json!([port(NEXT, 8081, "80/tcp")]);
+    let down = format!(
+        "UPDATE containers_container SET running = false, status = 'stopped', ports = '{there}' WHERE name = 'api'"
+    );
+    run(harness.db(), &down).await;
+    assert_eq!(refused(&harness, UPDATE, one).await, SERVER_PORT_TAKEN);
     assert_eq!(rows(&harness, OPERATIONS).await, before);
     harness.finish().await;
 }
@@ -355,7 +362,10 @@ async fn a_website_follows_a_container_made_again_at_a_new_address_of_the_server
 async fn a_container_does_not_leave_its_website_behind_at_a_former_address_of_the_server() {
     let transfer = tempfile::tempdir().expect("a directory");
     let agent = docker();
-    runs(&agent, 'a', &[(PRIVATE, 8081, 80)]);
+    let there = [(PRIVATE, 8081, 80), (PUBLIC, 9000, 9000)];
+    let recorded = [(BARE, 8081, 80), (PUBLIC, 9000, 9000)];
+    runs(&agent, 'a', &there);
+    knows(&agent, 'a', &recorded, None);
     tells(&agent, PRIVATE, true);
     agent.answers(OP_PULL, done(json!({ "image": new_digest() })));
     let harness = booted(&agent, with_panel(transfer.path())).await;
@@ -364,12 +374,13 @@ async fn a_container_does_not_leave_its_website_behind_at_a_former_address_of_th
     let one = json!({ "id": id });
     tells(&agent, PRIVATE, false);
     polled(&harness).await;
-    makes(&agent, 'c', &[(PRIVATE, 8081, 80)]);
+    makes(&agent, 'c', &there);
     data(&harness, UPDATE, one.clone()).await;
     ended(&harness, UPDATE, "done").await;
     assert_eq!(agent.asked(OP_UPDATE).len(), 1);
+    assert_eq!(agent.asked(OP_GET).len(), 1);
 
-    knows(&agent, 'c', &[(BARE, 8081, 80)], None);
+    knows(&agent, 'c', &recorded, None);
     tells(&agent, NEXT, false);
     polled(&harness).await;
     let before = rows(&harness, OPERATIONS).await;
@@ -382,6 +393,10 @@ async fn a_container_does_not_leave_its_website_behind_at_a_former_address_of_th
     assert_eq!(rows(&harness, OPERATIONS).await, before);
     assert_eq!(agent.asked(OP_UPDATE).len(), 1);
     assert!(agent.asked(OP_CHANGE).is_empty());
+    assert_eq!(
+        rows(&harness, SITES).await,
+        [format!("{DOMAIN} http://{PRIVATE}:8081")]
+    );
     harness.finish().await;
 }
 

@@ -1428,7 +1428,8 @@ with its field renamed to the one of the form (`target` is `port`).
   agent. `.update` reads it before its transaction, and only when a port of the last reading stands elsewhere
   than at the address the server tells; it is refused when the agent does not answer. When a port does move,
   `.update` and `.file.*` ask `may_change` first (below), so a container does not leave while its own website
-  cannot follow.
+  cannot follow. A known limit: the panel knows the address of the server from the last reading, so when it
+  changes after that, or while the operation waits in the queue, the port moves and nobody is asked.
 - Whoever is to change the ports of a container asks `Publications::may_change` first, with all the ports
   the container will have, or with none if it goes away or its name passes to another service of the
   stack. A port without an address is one at the address the server tells.
