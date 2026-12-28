@@ -402,7 +402,7 @@ fn write_stubs(root: &Path) {
         root,
         "systemctl",
         &format!(
-            "echo \"systemctl $*\" >> LOG\nif [ \"$1\" = list-unit-files ]; then if [ -f ROOT/unit-files ]; then cat ROOT/unit-files; fi; exit 0; fi\nif [ \"$1\" = is-active ]; then shift; for unit; do if [ -e ROOT/inactive-$unit ]; then echo inactive; else echo active; fi; done; exit 0; fi\nif [ \"$1\" = show ]; then if [ -f ROOT/show ]; then cat ROOT/show; fi; exit 0; fi\nif [ -e ROOT/fail-systemctl ]; then rm -f ROOT/fail-systemctl; echo '{SYSTEMCTL_MESSAGE}' >&2; exit 1; fi\n"
+            "echo \"systemctl $*\" >> LOG\nif [ \"$1\" = list-unit-files ]; then if [ -e ROOT/fail-listing ]; then echo '{SYSTEMCTL_MESSAGE}' >&2; exit 1; fi; [ -f ROOT/unit-files ] || exit 1; cat ROOT/unit-files; exit 0; fi\nif [ \"$1\" = is-active ]; then shift; for unit; do if [ -e ROOT/inactive-$unit ]; then echo inactive; else echo active; fi; done; exit 0; fi\nif [ \"$1\" = show ]; then if [ -f ROOT/show ]; then cat ROOT/show; fi; exit 0; fi\nif [ -e ROOT/fail-systemctl ]; then rm -f ROOT/fail-systemctl; echo '{SYSTEMCTL_MESSAGE}' >&2; exit 1; fi\n"
         ),
     );
     stub(
@@ -1898,6 +1898,32 @@ fn a_service_pattern_lists_and_reloads_the_installed_versions_alone() {
             "systemctl reload php8.4-fpm"
         ]
     );
+}
+
+#[test]
+fn a_pattern_without_a_unit_hides_no_other_service_and_a_listing_that_fails_is_an_error() {
+    let mut site = Site::start("pattern-empty");
+    fs::write(
+        site.root().join("show"),
+        "ActiveState=active\nLoadState=loaded\nMemoryCurrent=7340032\nActiveEnterTimestamp=@1790000000\nUnitFileState=enabled\n",
+    )
+    .unwrap();
+    let answer = site.call("host.service.status", "dns", json!({}));
+    assert_eq!(
+        answer["data"],
+        json!({ "services": [
+            { "name": "named", "state": "active", "installed": true, "memory": 7340032, "since": 1790000000, "enabled": true }
+        ] }),
+        "{answer}"
+    );
+    fs::write(site.root().join("fail-listing"), "").unwrap();
+    for op in ["host.service.status", "host.service.list"] {
+        let answer = site.call(op, "dns", json!({}));
+        assert_eq!(
+            refused(&answer, "host.error.exec_failed"),
+            SYSTEMCTL_MESSAGE
+        );
+    }
 }
 
 #[test]
