@@ -2740,6 +2740,7 @@ dependencies = [
  "keel-hosting-web",
  "rand 0.10.2",
  "sha-crypt",
+ "tracing",
 ]
 
 [[package]]
@@ -2973,9 +2974,16 @@ dependencies = [
 name = "keel-link"
 version = "0.8.0-rc.56"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
+ "bytes",
+ "futures",
+ "h2",
  "hmac 0.13.0",
+ "http",
+ "rand 0.10.2",
  "rcgen",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",
@@ -2983,6 +2991,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "tracing",
  "x509-parser",
 ]
 
@@ -3163,6 +3172,7 @@ dependencies = [
  "keel-release",
  "keel-sdk",
  "keel-types",
+ "rustix",
  "sea-orm",
  "serde_json",
  "tempfile",

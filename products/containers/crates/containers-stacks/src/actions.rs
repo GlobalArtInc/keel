@@ -192,9 +192,7 @@ pub(crate) fn start() -> FunctionDef {
             .into_iter()
             .filter(|seat| is_startable(&seat.present, seat.restart()))
             .collect();
-        for Seat { present, .. } in &seats {
-            may_listen(&call, &held.server, &present.name, &present.ports).await?;
-        }
+        may_wake(&call, &held.server, &seats).await?;
         let starts = seats.iter().map(Seat::start);
         let steps = starts.chain(seats.iter().map(Seat::wait));
         begin(&call, held, START, steps.collect::<Result<_>>()?).await
@@ -215,8 +213,12 @@ pub(crate) fn restart() -> FunctionDef {
     on_stack(RESTART).handler(|call: Call<Pick>| async move {
         let held = held(&call, &call.params().id).await?;
         let seats = seats(&call, &held).await?;
-        let steps = seats.iter().filter(|seat| seat.present.is_running);
-        let steps = steps.map(Seat::restarted).collect::<Result<_>>()?;
+        let seats: Vec<Seat> = seats
+            .into_iter()
+            .filter(|seat| seat.present.is_running)
+            .collect();
+        may_wake(&call, &held.server, &seats).await?;
+        let steps = seats.iter().map(Seat::restarted).collect::<Result<_>>()?;
         begin(&call, held, RESTART, steps).await
     })
 }
@@ -327,6 +329,15 @@ async fn held<P>(call: &Call<P>, id: &str) -> Result<Held> {
 async fn seats<P>(call: &Call<P>, held: &Held) -> Result<Vec<Seat>> {
     let applied = applied_of(call, &held.row).await?;
     Ok(seated(held, &applied))
+}
+
+async fn may_wake<P>(call: &Call<P>, server: &Server, seats: &[Seat]) -> Result<()> {
+    for Seat { present, .. } in seats {
+        if !present.holds_its_ports() {
+            may_listen(call, server, &present.name, &present.ports).await?;
+        }
+    }
+    Ok(())
 }
 
 fn seated(held: &Held, applied: &Applied) -> Vec<Seat> {

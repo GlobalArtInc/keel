@@ -3,15 +3,19 @@ mod config;
 mod frame;
 mod local;
 mod machine;
+mod remote;
+mod routed;
 mod summary;
+mod term;
 
 use keel_sdk::prelude::*;
-use keel_sdk::system::{PluginLauncher, Texts};
+use keel_sdk::system::{NodeLinks, PluginLauncher, Texts};
 
 use api::HostExecutor;
 use config::{HostConfig, SECTION};
 use local::Local;
 use machine::Machine;
+use routed::Routed;
 
 pub static MODULE: ModuleDef = ModuleDef {
     id: "host",
@@ -24,10 +28,11 @@ pub static MODULE: ModuleDef = ModuleDef {
 
 fn init(r: &mut Registrar) -> Result<()> {
     let local = Arc::new(Local::default());
-    let attached = Arc::clone(&local);
-    let machine = Arc::new(Machine::new(local.clone()));
+    let routed = Arc::new(Routed::new(Arc::clone(&local)));
+    let attached = Arc::clone(&routed);
+    let machine = Arc::new(Machine::new(routed.clone()));
     let started = Arc::clone(&machine);
-    r.provide::<dyn HostExecutor>(local.clone())
+    r.provide::<dyn HostExecutor>(routed)
         .provide::<dyn PluginLauncher>(local)
         .require::<dyn Texts>()
         .function(machine::get(Arc::clone(&machine)))
@@ -47,7 +52,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("ru", include_str!("../i18n/ru.json"))
         .attach(move |ctx| async move {
             let config = ctx.config::<HostConfig>()?;
-            if !attached.attach(config.target()) {
+            let links = ctx.require::<dyn NodeLinks>().ok();
+            if !attached.attach(config.target(), links) {
                 tracing::warn!("the host module was attached twice; the first socket stands");
             }
             Ok(())

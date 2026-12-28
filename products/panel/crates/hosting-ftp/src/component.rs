@@ -4,10 +4,11 @@ use keel_host::api::{HostExecutor, Origin, component_programs, component_service
 
 use crate::{PRODUCT, account};
 
-const SERVICE: &str = "vsftpd";
+pub(crate) const COMPONENT: &str = "hosting.ftp";
+pub(crate) const SERVICE: &str = "vsftpd";
 
 pub(crate) fn definition() -> ComponentDef {
-    ComponentDef::new("hosting.ftp", "hosting.ftp.component.title")
+    ComponentDef::new(COMPONENT, "hosting.ftp.component.title")
         .icon("upload")
         .order(30)
         .covers(["hosting_ftp"])

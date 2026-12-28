@@ -71,15 +71,21 @@ jobs:
           grep -qE '(^|[^0-9])[1-9][0-9]* passed' "$RUNNER_TEMP/live.log"
 
   remote:
-    name: dumps of another server on PostgreSQL ${{ matrix.version }}
+    name: copies of another server on PostgreSQL ${{ matrix.server }} by the programs of ${{ matrix.client }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        version: ['14', '17']
+        include:
+          - { server: '14', client: '14' }
+          - { server: '14', client: '17' }
+          - { server: '16', client: '17' }
+          - { server: '17', client: '17' }
+          - { server: '18', client: '18' }
     env:
-      VERSION: ${{ matrix.version }}
+      SERVER: ${{ matrix.server }}
+      CLIENT: ${{ matrix.client }}
 
     steps:
       - name: Checkout
@@ -92,15 +98,16 @@ jobs:
         with:
           shared-key: task
 
-      - name: Leave pg_dump of this version alone on the host
+      - name: Leave the programs of this version alone on the host
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install --yes --no-install-recommends "postgresql-client-$VERSION"
-          sudo find /usr/lib/postgresql -mindepth 1 -maxdepth 1 ! -name "$VERSION" -exec rm -rf {} +
-          test "$(ls /usr/lib/postgresql)" = "$VERSION"
-          "/usr/lib/postgresql/$VERSION/bin/pg_dump" --version
+          sudo apt-get install --yes --no-install-recommends "postgresql-client-$CLIENT"
+          sudo find /usr/lib/postgresql -mindepth 1 -maxdepth 1 ! -name "$CLIENT" -exec rm -rf {} +
+          test "$(ls /usr/lib/postgresql)" = "$CLIENT"
+          "/usr/lib/postgresql/$CLIENT/bin/pg_dump" --version
+          "/usr/lib/postgresql/$CLIENT/bin/pg_restore" --version
 
       - name: Start PostgreSQL with TLS
         run: |
@@ -114,14 +121,14 @@ jobs:
           openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout server.key -out server.csr
           openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 \
             -extfile <(echo subjectAltName=DNS:localhost) -out server.pem
-          image="mirror.gcr.io/library/postgres:$VERSION"
+          image="mirror.gcr.io/library/postgres:$SERVER"
           docker pull --quiet "$image"
           sudo chown "$(docker run --rm --entrypoint id "$image" -u postgres)" server.key
           docker run --detach --name postgres --publish 127.0.0.1:55432:5432 --volume "$tls:/tls:ro" \
             --env POSTGRES_USER=keel --env POSTGRES_PASSWORD=keel --env POSTGRES_DB=postgres "$image" \
             -c ssl=on -c ssl_cert_file=/tls/server.pem -c ssl_key_file=/tls/server.key
           for _ in $(seq 1 30); do
-            if "/usr/lib/postgresql/$VERSION/bin/pg_isready" -h 127.0.0.1 -p 55432; then exit 0; fi
+            if "/usr/lib/postgresql/$CLIENT/bin/pg_isready" -h 127.0.0.1 -p 55432; then exit 0; fi
             sleep 2
           done
           docker logs postgres
@@ -130,7 +137,7 @@ jobs:
       - name: Test
         env:
           KEEL_TEST_DATABASE_URL: postgres://keel:keel@127.0.0.1:55432/postgres
-          KEEL_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/${{ matrix.version }}/bin
+          KEEL_TEST_POSTGRESQL_BIN: /usr/lib/postgresql/${{ matrix.client }}/bin
           KEEL_TEST_TLS_DIR: ${{ runner.temp }}/tls
           KEEL_TEST_TLS_POSTGRES_URL: postgres://keel:keel@localhost:55432/postgres
         run: |
@@ -139,7 +146,7 @@ jobs:
           test "$(grep -cE '^test result: ok\. [1-9]' "$RUNNER_TEMP/remote.log")" -eq 2
 
       - name: Test the copies the panel makes
-        if: matrix.version == '17'
+        if: matrix.server == '17' && matrix.client == '17'
         env:
           KEEL_TEST_DATABASE_URL: postgres://keel:keel@127.0.0.1:55432/postgres
         run: |

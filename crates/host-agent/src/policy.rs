@@ -46,6 +46,7 @@ const DEFAULT_JOURNALCTL: &str = "journalctl";
 const DEFAULT_JOBS: &str = "/var/lib/keel-agent/jobs";
 const DEFAULT_CREDENTIALS: &str = "/run/keel-agent/credentials";
 const DEFAULT_UNITS: &str = "/run/systemd/system";
+const DEFAULT_JOB_SOCKETS: [&str; 1] = ["/run/keel-link"];
 const VERSION_WILDCARD: char = '*';
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
@@ -130,6 +131,8 @@ pub enum PolicyError {
     UidRange { from: u32, to: u32 },
     #[error("the tool {tool} has an empty path")]
     EmptyTool { tool: &'static str },
+    #[error("tools.job_sockets carries {0:?}, which is not an absolute path without . and ..")]
+    JobSockets(PathBuf),
     #[error("the plugins root is not an absolute path: {0}")]
     PluginsRoot(PathBuf),
     #[error("the user_prefix {0} of the plugins is not a prefix of an account name")]
@@ -500,6 +503,8 @@ pub(crate) struct Tools {
     pub(crate) postgresql_bin: PathBuf,
     #[serde(default = "default_postgresql_socket")]
     pub(crate) postgresql_socket: PathBuf,
+    #[serde(default = "default_job_sockets")]
+    pub(crate) job_sockets: Vec<PathBuf>,
 }
 
 fn default_systemctl() -> PathBuf {
@@ -634,6 +639,10 @@ fn default_postgresql_socket() -> PathBuf {
     PathBuf::from(DEFAULT_POSTGRESQL_SOCKET)
 }
 
+fn default_job_sockets() -> Vec<PathBuf> {
+    DEFAULT_JOB_SOCKETS.map(PathBuf::from).into()
+}
+
 impl Default for Tools {
     fn default() -> Self {
         Self {
@@ -670,6 +679,7 @@ impl Default for Tools {
             setpriv: default_setpriv(),
             postgresql_bin: default_postgresql_bin(),
             postgresql_socket: default_postgresql_socket(),
+            job_sockets: default_job_sockets(),
         }
     }
 }
@@ -946,6 +956,14 @@ impl Policy {
                 policy.tools.postgresql_socket.clone(),
             ));
         }
+        if let Some(dir) = policy
+            .tools
+            .job_sockets
+            .iter()
+            .find(|dir| !valid_directory(dir))
+        {
+            return Err(PolicyError::JobSockets(dir.clone()));
+        }
         Ok(policy)
     }
 
@@ -1073,6 +1091,14 @@ pub(crate) fn valid_package(name: &str) -> bool {
             .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
         && chars
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '+' | '-' | '.'))
+}
+
+fn valid_directory(dir: &Path) -> bool {
+    dir.is_absolute()
+        && !dir
+            .to_string_lossy()
+            .split('/')
+            .any(|part| matches!(part, "." | ".."))
 }
 
 fn valid_unit_name(name: &str) -> bool {
@@ -1499,6 +1525,35 @@ policy:
             Policy::parse("policy:\n  tools: { sudo: /usr/bin/sudo }\n").unwrap_err(),
             PolicyError::Parse(_)
         ));
+    }
+
+    #[test]
+    fn the_sockets_of_jobs_lie_in_the_directories_the_policy_names_by_their_whole_path() {
+        let of = |tools: &str| Policy::parse(&format!("policy:\n  tools: {{ {tools} }}\n"));
+        for (tools, dirs) in [
+            ("", &["/run/keel-link"][..]),
+            ("job_sockets: []", &[]),
+            ("job_sockets: [/run/a, /srv/b.d]", &["/run/a", "/srv/b.d"]),
+        ] {
+            let dirs: Vec<PathBuf> = dirs.iter().map(PathBuf::from).collect();
+            assert_eq!(of(tools).unwrap().tools().job_sockets, dirs, "{tools}");
+        }
+        for wrong in [
+            "run/a",
+            "",
+            "/run/../keel",
+            "/run/a/..",
+            "/run/./a",
+            "/run/a/.",
+        ] {
+            assert!(
+                matches!(
+                    of(&format!("job_sockets: [/run/a, \"{wrong}\"]")).unwrap_err(),
+                    PolicyError::JobSockets(dir) if dir == Path::new(wrong)
+                ),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]

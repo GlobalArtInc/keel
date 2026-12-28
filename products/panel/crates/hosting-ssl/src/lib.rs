@@ -1,10 +1,12 @@
 mod acme;
 mod certificate;
 mod config;
+mod confirm;
 mod functions;
 mod hooks;
 mod install;
 mod pem;
+mod reissue;
 
 use keel::prelude::*;
 use keel::sdk::schemars::json_schema;
@@ -34,6 +36,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let store = Arc::new(Store::new());
     let started = Arc::clone(&store);
+    let comparing = Arc::clone(&store);
     let forgetting = Arc::clone(&store);
     r.require::<dyn HostExecutor>()
         .require::<dyn Sites>()
@@ -48,6 +51,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::sites())
         .function(functions::issue(Arc::clone(&store)))
         .function(functions::renew(Arc::clone(&store)))
+        .function(reissue::reissue(Arc::clone(&store)))
         .permission("hosting.certificate.read", &[Level::User, Level::Reseller])
         .permission("hosting.certificate.manage", &[Level::User, Level::Reseller])
         .menu(
@@ -76,9 +80,12 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .contribute(hooks::lifecycle(Arc::clone(&store)))
         .contribute(hooks::renewal())
+        .contribute(reissue::job())
+        .contribute(confirm::source())
         .contribute(hooks::problems(Arc::clone(&store)))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .start(move |ctx| async move { started.attach(&ctx) });
+        .start(move |ctx| async move { started.attach(&ctx) })
+        .ready(move |ctx| async move { confirm::start(&ctx, &comparing) });
     Ok(())
 }

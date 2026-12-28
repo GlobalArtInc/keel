@@ -397,7 +397,11 @@ pub(crate) fn recorded_ports(row: &container::Model) -> Vec<Port> {
 }
 
 pub(crate) fn holds_its_ports(row: &container::Model) -> bool {
-    row.running && row.status != RESTARTING
+    holds_ports(row.running, &row.status)
+}
+
+pub(crate) fn holds_ports(running: bool, status: &str) -> bool {
+    running && status != RESTARTING
 }
 
 pub(crate) fn ports_there(row: &container::Model) -> Result<Vec<HostPort>> {

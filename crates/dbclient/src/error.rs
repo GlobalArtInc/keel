@@ -35,6 +35,15 @@ pub(crate) const OWNS: &str = "dbclient.error.owns";
 pub(crate) const PASSWORD: &str = "dbclient.error.password";
 pub(crate) const PUBLIC_ADDRESS: &str = "dbclient.error.public_address";
 pub(crate) const RESERVED: &str = "dbclient.error.reserved";
+pub(crate) const RESTORE_DENIED: &str = "dbclient.error.restore_denied";
+pub(crate) const RESTORE_FAILED: &str = "dbclient.error.restore_failed";
+pub(crate) const RESTORE_FILE: &str = "dbclient.error.restore_file";
+pub(crate) const RESTORE_LOGIN: &str = "dbclient.error.restore_login";
+pub(crate) const RESTORE_PROGRAM: &str = "dbclient.error.restore_program";
+pub(crate) const RESTORE_SPACE: &str = "dbclient.error.restore_space";
+pub(crate) const RESTORE_STOPPED: &str = "dbclient.error.restore_stopped";
+pub(crate) const RESTORE_TIMEOUT: &str = "dbclient.error.restore_timeout";
+pub(crate) const RESTORE_VERSION: &str = "dbclient.error.restore_version";
 pub(crate) const RIGHTS_LEFT: &str = "dbclient.error.rights_left";
 pub(crate) const ROW_SECURITY: &str = "dbclient.error.row_security";
 pub(crate) const SERVER: &str = "dbclient.error.server";
@@ -73,12 +82,17 @@ pub(crate) fn detail(error: &KeelError) -> String {
 
 fn code(key: &str) -> ErrorCode {
     match key {
-        NAME | HOST | CLIENT_HOST | PASSWORD | UNSUPPORTED | DUMP_VERSION => ErrorCode::Validation,
-        DENIED | RESERVED | OWNER | PUBLIC_ADDRESS | ROW_SECURITY => ErrorCode::Forbidden,
+        NAME | HOST | CLIENT_HOST | PASSWORD | UNSUPPORTED | DUMP_VERSION | RESTORE_VERSION => {
+            ErrorCode::Validation
+        }
+        DENIED | RESERVED | OWNER | PUBLIC_ADDRESS | ROW_SECURITY | RESTORE_DENIED => {
+            ErrorCode::Forbidden
+        }
         EXISTS | BUSY | OWNS | RIGHTS_LEFT | MIXED => ErrorCode::Conflict,
         NOT_FOUND => ErrorCode::NotFound,
         CONNECT | LOST | AUTH | TLS | TIMEOUT | ENVIRONMENT | DUMP_PROGRAM | DUMP_SPACE
-        | DUMP_STOPPED | DUMP_TIMEOUT => ErrorCode::Unavailable,
+        | DUMP_STOPPED | DUMP_TIMEOUT | RESTORE_FILE | RESTORE_LOGIN | RESTORE_PROGRAM
+        | RESTORE_SPACE | RESTORE_STOPPED | RESTORE_TIMEOUT => ErrorCode::Unavailable,
         _ => ErrorCode::Internal,
     }
 }
@@ -251,6 +265,10 @@ mod tests {
         assert_eq!(failure(NOT_FOUND, "x").code(), ErrorCode::NotFound);
         assert_eq!(failure(AUTH, "x").code(), ErrorCode::Unavailable);
         assert_eq!(failure(SERVER, "x").code(), ErrorCode::Internal);
+        assert_eq!(failure(RESTORE_VERSION, "x").code(), ErrorCode::Validation);
+        assert_eq!(failure(RESTORE_DENIED, "x").code(), ErrorCode::Forbidden);
+        assert_eq!(failure(RESTORE_LOGIN, "x").code(), ErrorCode::Unavailable);
+        assert_eq!(failure(RESTORE_FAILED, "x").code(), ErrorCode::Internal);
         assert_eq!(postgres_key("28P01"), AUTH);
         assert_eq!(postgres_key("42P04"), EXISTS);
         assert_eq!(postgres_key("55006"), BUSY);

@@ -66,10 +66,10 @@ on that socket yield a principal of level `owner`, whose call context records th
 
 So the arrows are: plugin → `serve`; plugin (stderr) → `privileged`; `ctl` and `install.sh` → `serve`; `serve` → `privileged`.
 Beside them only root at the console of the host, with `keel agent`, connects to the privileged
-process, and the privileged process never initiates a connection on a single host. In a cluster the
-direction of the transport is reversed — the node's agent initiates an mTLS connection to the
-kernel — but the protocol is the same, and a module does not know whether its server is local or
-remote (see "Cluster" below).
+process, and the privileged process never initiates a connection. In a cluster it does not either: on
+a node the service of the link, which is not root, calls the panel and carries its operations to the
+same socket ([13-cluster.md](13-cluster.md)). The protocol is the same, and a module does not know
+whether its server is local or remote (see "Cluster" below).
 
 The `update` policy is driven differently from the `host` policy: the kernel does not call it over
 `agent.sock`. It waits for tasks to drain, writes `update.request` under
@@ -127,14 +127,16 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   public SDK knows nothing about hosts, and the cargo invariant "kernel does not depend on host"
   holds without exceptions. A module obtains the executor with `call.require::<dyn HostExecutor>()`;
   the registry freeze at start-up fails if a module requires the `host` service and no module
-  provides it ([05-modules.md](05-modules.md)). The one host seam outside `keel_host::api` is
-  `PluginLauncher` with `PluginProcess` (create a plugin's account, spawn its process as that
-  account and hand its stdio back, stop it): the system module `plugin` may depend only on
-  `keel-sdk`, so the seam lives in the hidden `keel_sdk::system`, and `keel-host` provides it next
-  to `HostExecutor`.
-- two implementations of the trait: `Local`, which speaks over the unix socket `agent.sock`, and
-  later `Remote`, which speaks the same protocol over mTLS gRPC to a node. The module code is
-  identical for both.
+  provides it ([05-modules.md](05-modules.md)). Two host seams are outside `keel_host::api`, in the
+  hidden `keel_sdk::system`, because the system modules may depend only on `keel-sdk`.
+  `PluginLauncher` with `PluginProcess` is for the module `plugin` (create a plugin's account, spawn
+  its process as that account and hand its stdio back, stop it), and `keel-host` provides it next to
+  `HostExecutor`. `NodeLinks` goes the other way: whoever holds the connections of the nodes provides
+  it, and `keel-host` takes it when it is there.
+- the executor behind the trait. It sends an operation without a node, and one for the node the kernel
+  runs on, over the unix socket `agent.sock`, and an operation for any other node through a tunnel
+  that `NodeLinks` opens ([13-cluster.md](13-cluster.md#a-call-on-a-node)). The frames, the typed
+  client and the code of the module are the same for both.
 - the typed client API: `users()` (with `check(name)` and `remove(name, remove_home)`, which answers `home_removed`), `fs()`, `services()`, `pkg()`, `cron()`,
   `quota()`, `template()`, `exec()` (allowlisted), `policy()`, `op::<A, R>(name)` for
   product-defined operations and `stream::<A, R>(name)` for those made with `AgentOp::stream`;
@@ -164,6 +166,9 @@ enabled bundle names `host` in its `modules`, and product modules that need the 
   `host.error.busy` itself, when a process it runs outlasts its limit of the `timeouts` section and at
   the answer limit of the operation ("Locks and the answer limit" below), so outside these long
   operations a limit above the client timeout is never reached by a caller that waits for the answer.
+  The error of an operation that names a node also has the parameter `node`, and, unless it is the
+  final answer of the agent, `outcome`, which tells whether the operation may be sent again
+  ([13-cluster.md](13-cluster.md#what-an-error-means-for-a-repeat)).
   `Host::stream` answers the result of the operation and a `ByteStream` of `keel-sdk`, which reads
   and writes like any stream of tokio and says nothing about where the node is. The client timeout
   covers the opening alone: an open stream lives until either side ends it, and a call given up
@@ -252,7 +257,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 is `used` and the blocks available to an unprivileged user), measured in one thread of its own,
 which the answer waits for at most 2 seconds: while a measure has not returned, as on a hung network
 mount, no other starts, and the answer carries the last measure that returned, or no disks before
-the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `processes` (the numeric entries of `/proc`), `node`, `kernel` (`/proc/sys/kernel/hostname` and `osrelease`), `os` (`PRETTY_NAME` of `/etc/os-release`, then `/usr/lib/os-release`), `arch` of the build and `ticks`, the `{ busy, total }` counters of the `cpu` line of `/proc/stat` (`total` the first eight states, the guests already inside `user` and `nice`; `busy` less `idle` and `iowait`), from which a caller takes the share between two answers | reads `/proc`, `/etc/os-release` and the roots of the loaded policy, runs no program and changes nothing; every source is parsed on its own and one that cannot be read or understood answers `null` (a host without `/proc` answers the disks and `arch`), never a failure; the one operation besides `host.plugin.*` taken before the section of the product, so the `host` module sends it under the product `host`, which has no section |
+the first, `load` (`{ one, five, fifteen }`), `uptime` in whole seconds, `processes` (the numeric entries of `/proc`), `node`, `kernel` (`/proc/sys/kernel/hostname` and `osrelease`), `os` (`PRETTY_NAME` of `/etc/os-release`, then `/usr/lib/os-release`), `arch` of the build and `ticks`, the `{ busy, total }` counters of the `cpu` line of `/proc/stat` (`total` the first eight states, the guests already inside `user` and `nice`; `busy` less `idle` and `iowait`), from which a caller takes the share between two answers | reads `/proc`, `/etc/os-release` and the roots of the loaded policy, runs no program and changes nothing; every source is parsed on its own and one that cannot be read or understood answers `null` (a host without `/proc` answers the disks and `arch`), never a failure; like `host.plugin.*` and the operations of the agent itself ([13-cluster.md](13-cluster.md#operations-of-the-agent-itself)) it is taken before the section of the product, so the `host` module sends it under the product `host`, which has no section |
 | `host.policy.get` | how the section of the calling product names its accounts: `names` (`strict` or `bare`), `user_prefix` (`null` without one), `uid_range` (`{ from, to }` or `null`) and `home_roots` | reads the loaded policy, changes nothing |
 | `host.exec` | run an external binary | only entries of `exec_allow`: a name runs without arguments, `name: [binary, arguments…]` with exactly that vector; with a `dest` the output goes into a fresh file of a root, created with `O_EXCL` and `O_NOFOLLOW`, owned by the calling uid with mode `0600` |
 | `host.home.*` | list, mkdir, rename, remove, chmod, read and write in the home of a product's account | the account under `user_prefix`, or by the rules of `names: bare`, with its uid and gid inside `uid_range`; the path joined under the home and canonicalised, a parent, an absolute path or a link leaving the home answering `host.error.policy` before anything runs; the work runs as that uid through `agent-exec --uid`, which starts the hidden worker `keel agent-home` from the policy's tool `keel` (`/proc/self/exe`), and the worker checks every path again, never follows a link at the last component and writes through a temporary; a transfer is staged in the root `transfer`, an upload only from a file the kernel's uid owns and a download owned by that uid with mode `0600`; a mode is three octal digits |
@@ -485,7 +490,7 @@ place among the calls that may run at once, and the lock of the host.
 
 | Operation | Objects | Place | Lock of the host |
 |-----------|---------|-------|------------------|
-| a read: `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `host.software.progress`, `host.postgres.cluster`, `AgentOp::read`, `AgentOp::stream` | none | one of 8 of that operation, whichever product sends it | not taken |
+| a read: `get`, `list`, `check` and `status` of the catalogue, `host.fs.read`, `host.policy.get`, `host.system.info`, `host.node.facts`, `host.software.progress`, `host.postgres.cluster`, `AgentOp::read`, `AgentOp::stream`, and `host.panel.seen`, which changes nothing but the record of the agent itself | none | one of 8 of that operation, whichever product sends it | not taken |
 | `AgentOp::on_object` | its key under its policy class | one of the 64 all changes of objects share | not taken |
 | `AgentOp::in_home`, such as `hosting.backup.pack` and `unpack` | every directory it names | one of the 64 | not taken |
 | `host.software.install` and `remove` | one they share | one of the 64 | not taken |
@@ -552,10 +557,13 @@ its own. The copies of databases and the packing and unpacking of a site are ans
 30 minutes whatever the policy says: above the longest limit a process may have, and below the 25
 hours the client waits for them, so that a copy that waits for its object is not cut and its end is
 heard. A copy of a PostgreSQL database waits for less, see "PostgreSQL dumps". The kernel's client
-waits 60 seconds by default for the rest, less than their limit: a call it gave up on stays in the
-queue of the agent and may still run. `host.plugin.spawn` and `host.plugin.stop` have no limit and
-wait for nothing. An agent that is told to stop waits for the operations that run, as long as
-systemd lets it, and drops the calls that still wait.
+waits 60 seconds by default for the rest, less than their limit, and closes the connection of a call
+it gives up on: one that still waits is dropped and never runs, one that has begun goes on to its end
+([13-cluster.md](13-cluster.md#a-caller-that-has-left)). A client keeps its sending half open until
+it has the answer: that half alone, once closed, counts as leaving for a call that waits, and changes
+nothing for a call that had nothing to wait for. `host.plugin.spawn` and `host.plugin.stop`
+have no limit and wait for nothing. An agent that is told to stop waits for the operations that run,
+as long as systemd lets it, and drops the calls that still wait.
 
 ### Operations in a home
 
@@ -614,12 +622,15 @@ decides what may run, and a product sees its own jobs only.
 | Of a job | What it says |
 |----------|--------------|
 | `id` | 1 to 64 lowercase letters, digits and `-`, no `-` at either end; the unit is `keel-job-<product>-<id>.service` |
-| program, `args`, `env` | an absolute path, no shell in between; at most 32 KiB each and 128 KiB together. Variables that steer a program of root, such as `LD_*`, are refused. They are visible to every user of the host (`systemctl show`, the unit file), so a secret never goes there |
-| `limits` | memory and run time are mandatory, the run time at most 7 days; processor, number of tasks (16 at least) and size of a written file are optional |
+| program, `args`, `env` | an absolute path, no shell in between, or a program of the product inside `keel` itself, `AgentJob::tool` ([13-cluster.md](13-cluster.md#agenttool-a-program-of-the-product)); at most 32 KiB each and 128 KiB together. Variables that steer a program of root, such as `LD_*`, are refused. They are visible to every user of the host (`systemctl show`, the unit file), so a secret never goes there |
+| `limits` | memory and run time are mandatory, the run time at most 7 days; processor, number of tasks (at least 16, and one more for every file) and size of a written file are optional |
 | `user` | `Temporary`, the default: a user that exists while the job runs, without capabilities and devices; or `Root { writable }`, which may write under the at most 64 paths it names |
 | `network` | `None`, the default; `Only(addresses)`, at most 64, none of them loopback, unspecified, multicast or IPv4-mapped; or `Full`. An address the host itself holds on an interface is not refused, and a job given one reaches the services of the host that listen there |
 | `credential` | a name and at most 64 KiB, read by the program from `$CREDENTIALS_DIRECTORY` |
-| `file` | a regular file or a block device opened for the job, from descriptor 3 in the order given, so that a temporary user works on a disk it could not open. The program works on the descriptor itself: opening `/proc/self/fd/3` checks the rights on the file again, so for a temporary user it fails on a file of root with mode 0600 and works where the mode gives the access to everyone. The directories on the way to the file are not checked then, so a file with such a mode is kept in a directory of root with mode 0700. The agent opens the file in its own view of the host, where `/home` and `/root` are hidden and `/tmp` is its own, and follows no link in any part of the path. It needs systemd 253; Debian 12 has 252 and refuses the start |
+| `folder` | at most one directory where a job of a temporary user writes files that stay, such as the target of a backup. It belongs to root and to a group other than that of root, is not writable by everybody, and no part of its path is a link, `.` or `..`. The job is a member of that group while it runs and may do whatever the group may, so the product names a folder whose group was made for it and opens nothing else on the host. The agent does not check that: it takes any group but that of root. The group needs a name on the host, since systemd does not start a service in a group known by its number alone. What the job makes is open to the group (`UMask=0007`) and belongs to it when the folder carries the setgid bit; without the bit the next job, which is another user, cannot read it. There is no such folder below `/home`, `/root`, `/tmp` and `/var/tmp`, which are hidden from a job or its own. A job of root has its writable paths instead and is refused with a folder |
+| `hosts` | names of hosts with the address each leads to, at most 16 names and 64 pairs, for a job with a list of addresses: the servers of names are not on the list, so a name leads nowhere without this. A name is one of the DNS, `localhost` excepted, and an address is one from the list. The names become the `/etc/hosts` of the job, with `localhost` in front; the host's own is not changed and not read. A name that is not there may still be answered by the resolver of the host where the host asks one through its socket, as with `nss-resolve`; what the job reaches is limited by the list either way |
+| `file` | at most 32; a regular file or a block device opened for the job, from descriptor 3 in the order given, so that a temporary user works on a disk it could not open. The program works on the descriptor itself: opening `/proc/self/fd/3` checks the rights on the file again, so for a temporary user it fails on a file of root with mode 0600 and works where the mode gives the access to everyone. The directories on the way to the file are not checked then, so a file with such a mode is kept in a directory of root with mode 0700. The agent opens the file in its own view of the host, where `/home` and `/root` are hidden and `/tmp` is its own, and follows no link in any part of the path. It needs systemd 253; Debian 12 has 252 and refuses the start |
+| `socket` | a listening socket the job is connected to, counted and numbered among the files; whose it may be is in [13-cluster.md](13-cluster.md#agenttool-a-program-of-the-product). It lies in one of the directories `tools.job_sockets` of the policy names, `/run/keel-link` alone by default; any other is refused with `host.error.args` |
 
 Whatever the user, the file system is read-only but for the paths named, `/home` is hidden, `/tmp`
 and `/var/tmp` are the job's own and go with it, and privileges cannot be gained. Where the host
@@ -643,6 +654,7 @@ The record of a job is `/var/lib/keel-agent/jobs/<product>/<id>`, root's alone:
   credentials. A second `start` with the same job answers the state of the first, which makes it
   safe to repeat after a lost answer as long as the record is kept; another job under the same id is
   `host.error.exists`;
+- `hosts`, the `/etc/hosts` of a job that names hosts, mode 0644;
 - `cancelled`, the mark of `cancel`;
 - `ended` and `report`, written by root as the last step of the service: how it ended, and the last
   status text. The step is not part of the service itself but of a drop-in for all `keel-job-*`
@@ -687,15 +699,41 @@ without a key answers `host.error.unsupported`.
 
 The key is `archive.key` in `/var/lib/keel-agent` (the tool `agent_dir`): 32 random bytes in a file
 of `root` with mode `0600`, in a directory of `root` with mode `0700`, outside `/var/lib/keel`, which
-belongs to `keel`. The directory also holds the records of the jobs; whichever is written first makes
-it with that mode, and nothing that deletes a record touches the key. The first `authenticate` makes
-the key: it writes it beside its place, syncs it, renames it and syncs the directory, under a lock on
-the directory, so two first requests get one key.
+belongs to `keel`. The directory also holds the records of the jobs and, on a node, the last contact
+with the panel; whichever is written first makes it with that mode, and nothing that deletes a record
+touches the key. The first `authenticate` makes the key: it writes it beside its place, syncs it,
+renames it and syncs the directory, under a lock on the directory, so two first requests get one key.
 A key that is a link, belongs to another uid, has another mode or another length is refused with
 `host.error.policy` and stays as it is, since a new key in its place would quietly disown every tag
-given before; a directory that others may enter is refused as well. `is_authentic` never makes a key:
-without one no tag is authentic. The key goes into no answer, journal line or error, `keel backup`
-does not hold it, and what the agent signed on one server means nothing on another.
+given before. `is_authentic` never makes a key: without one no tag is authentic. The key goes into no
+answer, journal line or error, `keel backup` does not hold it, and what the agent signed on one server
+means nothing on another.
+
+The key, the jobs and the contact hold their directory to one rule. When it belongs to `root` and lets
+others look into it, the agent closes it to them, says so in its log and goes on, since they could
+see names there and nothing else. When it belongs to somebody else or lets others write to it, it is
+refused and stays as it is, since what lies there may not be the agent's own. So `agent_dir` names a
+directory for the agent alone, never one that other programs use.
+
+### Duties
+
+A product that looks after something on the host by the clock contributes an `AgentDuty`, which the
+agent calls without a caller; how it is written and what it may do is in
+[13-cluster.md](13-cluster.md#agentduty-work-by-the-clock). The duties of all products share one thread
+and wait for each other, which is right for nearly all of them: no two run at once, and a server does
+not get a thread for everything that is looked at twice an hour.
+
+`.apart()` gives a duty a thread of its own, `keel-duty-<name>`. It is for a duty that undoes something
+others are waiting for, where a minute late is a fault of its own: lifting the pause of a machine whose
+job has died, or cancelling a copy that nobody wants any more. The common thread may be busy for
+minutes, raising machines after a reboot for one. It is not for a duty that is merely frequent, nor for
+one that takes long: that one moves its work into a job and stays on the common thread. A duty kept
+apart runs beside the others, so it relies on the locks of the operations it calls and shares no state
+with another duty of its product without a lock of its own. It is called no more precisely than any
+other, and it waits like any other for the object an operation holds. A thread that breaks takes only
+its own duties with it. When the host gives no thread for a duty kept apart, the agent says so in its
+journal and calls the duty on the common thread, where it may wait for others, until the agent starts
+again.
 
 ## Policy: agent.yaml
 
@@ -731,8 +769,8 @@ over `uid_range`.
 | `services` | units the service operations may act on, an entry carrying at most one `*` for a version |
 | `checks` | named validation commands with a fixed argument vector; `validate` in a request refers to a check by name |
 | `exec_allow` | entries `host.exec` and cron jobs may run: a binary name, or `name: [binary, arguments…]`; a name appearing twice fails the policy |
-| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` and the server for clients clear, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `dpkg`, `systemd_run`, `software_dir`, the directory of the software jobs, `/var/lib/keel-software` by default, `agent_dir`, the directory of the key of the agent, `/var/lib/keel-agent` by default and always absolute, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, `runuser`, `pg_createcluster`, `pg_lsclusters` and `systemd_tmpfiles` for the server for clients, `system_root`, the directory its configuration and data are under, `/` by default and always absolute, `setpriv`, `postgresql_bin`, the directory of `psql`, `pg_dump` and `pg_restore`, `/usr/lib/postgresql/17/bin` by default, and `postgresql_socket`, the directory of the socket and the PID file of that server, `/run/keel-panel-pg` by default and always absolute, which its creation and its dumps share, and for "Jobs" `journalctl` and the directories `jobs`, `credentials` and `units`, `/var/lib/keel-agent/jobs`, `/run/keel-agent/credentials` and `/run/systemd/system` by default; the tests point them at stubs |
-| `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; the `host.plugin.*` operations alone take the `plugins` section in its place, under the product `plugin`, which has no section. |
+| `tools` | the paths of the tools the agent runs, each with a default: `systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, the `shells` file, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `cron_dir`, `cron_spool`, the directory of the per-user crontabs `host.user.delete` and the server for clients clear, `/var/spool/cron/crontabs` by default, `kill`, which `host.plugin.stop` runs under a plugin's account to end every process of it, `dpkg`, `systemd_run`, `software_dir`, the directory of the software jobs, `/var/lib/keel-software` by default, `agent_dir`, the directory of the key of the agent, `/var/lib/keel-agent` by default and always absolute, `keel`, the binary `host.home.*` re-executes, `/proc/self/exe` by default, `runuser`, `pg_createcluster`, `pg_lsclusters` and `systemd_tmpfiles` for the server for clients, `system_root`, the directory its configuration and data are under, `/` by default and always absolute, `setpriv`, `postgresql_bin`, the directory of `psql`, `pg_dump` and `pg_restore`, `/usr/lib/postgresql/17/bin` by default, and `postgresql_socket`, the directory of the socket and the PID file of that server, `/run/keel-panel-pg` by default and always absolute, which its creation and its dumps share, and for "Jobs" `journalctl` and the directories `jobs`, `credentials` and `units`, `/var/lib/keel-agent/jobs`, `/run/keel-agent/credentials` and `/run/systemd/system` by default; the tests point them at stubs. `job_sockets` is a list instead of a path: the directories a socket of a job may lie in, `[/run/keel-link]` by default and none when the list is empty. Only the very directory counts, not one below it or one whose name begins alike, and an entry that is not an absolute path without `.` and `..` fails the policy. Whatever listens in a directory of this list is spoken to by root, so `/run`, `/run/keel` or the directory of a container engine does not belong there |
+| `products` | a section per product id: `user_prefix`, the prefix of the operating-system user names the agent creates and manages for that product; `drop_in_prefix`, the prefix of that product's own files in include directories; `account_roots`, the file roots whose file names are account names under `user_prefix` instead of names under `drop_in_prefix` (the per-login files of vsftpd), each of them a file root of a product with a `user_prefix`; `classes`, the policy classes of its `AgentOp` contributions; `names`, `strict` when the key is missing or `bare`, which only one product may name and only with a `uid_range` (see "Account names and homes"); `home_roots`, the file roots that hold the homes of its accounts, each a file root that is not one of its `account_roots`, admitted only with `names: bare`; `home_group`, the group the web server runs in, which gets search on every home the agent makes in a home root, admitted only with `home_roots`. The agent applies the section named by the `product` field of the request and refuses a request whose product has no section; `host.system.info`, `host.node.facts` and `host.panel.seen` need none, and the `host.plugin.*` operations take the `plugins` section in its place, under the product `plugin`, which has no section. |
 | `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`, `journalctl`, `runuser`, `pg_createcluster`, `pg_lsclusters`, `systemd_tmpfiles`; `dpkg` runs under the limit of `apt_get`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
@@ -1261,6 +1299,44 @@ typed:
 | `hosting-backup` | `backups` (`keel-panel-<backup id>.tar.zst` with `manifest.json`, `files/`, `databases/<name>.sql`, `postgresql/<name>.dump` and `mail/<address>/`), `dumps` | the contributed operations `hosting.backup.pack`, `hosting.backup.unpack` and `hosting.backup.vouch` of the class `backup`, which the section grants with the roots it may reach (`archives`, `homes`, `maildirs`, `dumps` and, for an archive that comes back, `transfer`, the root of that name when the key is missing) |
 | `hosting-services` | none | `host.service.*` over the policy's one `services` list, shared by every product |
 
+The pairs under `certs` are not in the backup of the panel, so `hosting-ssl` compares the
+certificates a restore brought back with the host. Its source `hosting_certificate.confirmed` makes
+every restore, of an older archive too, forget the column `confirmed` of `hosting_certificate`; an
+installation and a renewal set it, and the migration that adds it marks every row, so an update of
+the panel compares nothing. After the start the panel reads the names of `certs` once with
+`host.fs.list` and looks at the rows that are installed and not marked:
+
+| On the host | The row |
+|-------------|---------|
+| both files of the row | gets the mark and nothing else |
+| not both, but the server block of the site names another whole pair of this root | takes that pair and its expiry and is `active` again: the certificate was renewed after the copy was made, and the site keeps TLS |
+| anything else | `installed` and the expiry are cleared, so nothing reports the certificate as expiring, and the site is rendered without TLS and opens over http |
+| no answer, or an error in place of the list | stays as it is with its server block and is compared again after 2 seconds, then with growing pauses, at least every 5 minutes |
+| a list, but a server block that cannot be read | stays as it is and is compared again after 2 seconds, then with growing pauses, at least once an hour |
+
+The source of a certificate, the directory or an upload, is the one of the copy even when the pair in
+force is newer: if it was changed after the copy was made, issue or upload the certificate again. A
+certificate first issued after the copy was made has no row in the restored panel and is issued or
+uploaded again too.
+
+An uploaded certificate whose files are gone goes into `error` with `hosting.certificate.error.lost`:
+the panel never had its key anywhere else. One from an ACME directory stays `pending` with
+`hosting.certificate.error.awaited`, and the cron job `hosting.certificate.reissue`, which looks every
+ten minutes and orders ten certificates at most each time, orders it again once the server block of
+the site is on the host. The next order of the same certificate waits an hour, then 2, 4, 8, 16 and 24, and
+`reissue_at` and `reissue_tries` keep that over a restart; the pause is written before the order
+starts, so an interrupted one counts. The panel does not ask where the domain points: the directory
+finds out, and its answer is in the log of the task. Only its refusal of the domain leaves the row
+`pending`; any other failure, an account that does not open, a directory or an agent that does not
+answer, puts the row into `error` with its reason, and the orders go on with the same pauses.
+"Renew now" orders at once, and the next order of the panel comes no sooner than an hour after it.
+While the web server is turned off nothing is ordered; the nightly renewal and the turning on take
+the same place in the queue, so one certificate is not ordered twice.
+
+A site whose own lines of configuration send http to https, a `return 301 https://…` for one, does
+not open while it has no certificate: https is closed, and the check of the directory over http is
+sent there as well, so nothing is issued. Take that line out until the first certificate is there.
+
 The rules the review of M5 settled for these files: the archive walk goes by descriptor, `openat`
 with `O_NOFOLLOW` one directory at a time, so a link swapped in during a backup is archived as a
 link and never followed, and it takes a regular file only when the owner of the walked tree owns
@@ -1619,7 +1695,7 @@ the site, not the empty places of the row; the number on the server is the recor
 or else `keep`, also when it is 0 and a backup would keep more. A rule without a storage opens with 14
 copies to keep there. A schedule may leave the time out in the mode `off`: a new one keeps the time of
 every night, an old one keeps its own. The administrator sees `mode` and the three fields of the rule,
-everybody else `keep`; an `.edit` of an administrator that leaves `keep` out keeps the number the client
+everybody else `keep`; an `.edit` that leaves `keep` out keeps the number the client
 set. In the menu the section of backups holds the copies, and for an administrator the rules and the
 storages, for everybody else the schedules.
 
@@ -1953,7 +2029,9 @@ Every operation — accepted or refused — is written to journald with the `act
 `request_id` carried in the request. The kernel's `audit` module records the function call on its
 side with the same request id ([05-modules.md](05-modules.md)), so the two trails join on
 `request_id`: the audit table says who called `dns.zone.edit`, the journal says which files the
-agent touched for it and whether the validation passed. The frame fields that reach every record
+agent touched for it and whether the validation passed. One operation is left out while it goes well:
+`host.panel.seen`, which comes every ten seconds; it is written when it revokes the node or takes a
+revocation back ([13-cluster.md](13-cluster.md#operations-of-the-agent-itself)). The frame fields that reach every record
 — the operation, the actor, the request id and the product — are capped at 1024 bytes each, and
 so is the detail a record carries.
 
@@ -2032,6 +2110,35 @@ edit, or after the site was deleted. A site whose block is not on the host has n
 when its user is missing too. While the agent does not answer at all, nothing is known of the blocks:
 the log says that, and the open problems stand. A `panel/nginx-site.conf.j2` an operator placed under
 `/etc/keel/templates` wins over the new text and has to be brought up to date by hand.
+
+At every start `hosting-mail` and `hosting-ftp` compare their files with the rows in the background as
+well, so mailboxes and FTP logins that came back with a restore work without being saved again. What is
+the same costs neither a check nor a reload, and the row of what is served does not change; a row left
+`pending` or in `error` becomes `active` once its files are accepted, unless it was changed meanwhile.
+A suspended FTP login is in no list, and a start leaves its state as it is.
+Without a row the files are compared only when the host has them, so a login or a domain that was
+deleted does not work after a start either; a host without them gets none. Nothing is done and nothing
+is said while the component is turned off or its packages, `postfix` and `dovecot-core` or `vsftpd`,
+are not installed; nothing is installed for the sake of the rows. That, an agent that does not answer
+and a write that is refused are looked at again after 2 seconds and then at growing intervals, up to an
+hour. The three maps of postfix and the passwd-file of dovecot are written for all mailboxes at once,
+whether the account has a hosting user on the host or not, since a mailbox belongs to `vmail`; dovecot
+makes the maildir with the first letter. `postmap` runs when a map was written, and at a start also when one
+of the three `.db` files is missing or a row is not `active` yet. Before the first changed map the
+panel writes the empty file `keel-panel-maps.pending` beside the maps and removes it after `postmap`,
+so a start that finds it builds the maps again; neither postfix nor the installer reads it.
+
+A login of vsftpd without its own file would sign in with the settings all logins share, so
+`hosting-ftp` writes the files of the logins first and the list of passwords after them, at a start and
+at every save, and lists a login only when its file is there. A save looks which files there are and
+writes the missing ones too. A login whose file cannot be written, because its hosting user is not on
+the host or not compared yet ([09-operations.md](09-operations.md)) or its directory is refused, is
+left out of the list with a line in the log and tried again at the intervals above, and within seconds
+after "Retry" of a hosting user is pressed; the others work. Its row is in `error` with the reason while
+the host has no file of it. An `active` login that this save did not change stays as it is when its file
+and its line with the same hash are already on the host; a login that was changed leaves the list until
+its file is written. The file of a deleted login is removed only after the list without it is accepted;
+one whose name the policy refuses stays, with one line in the log.
 
 A site that forwards to an application ([05-modules.md](05-modules.md)) gets a `location /` with
 `proxy_pass` to `http://<address>:<port>`. The address is an IP address and never a name:
@@ -2127,7 +2234,7 @@ where `named` keeps its process and its serial and answers every query during th
 ## The agent protocol
 
 One request and one response per operation; the same frames go over the unix socket on a single
-host and over mTLS gRPC to a remote node.
+host and through a tunnel of the link to a remote node ([13-cluster.md](13-cluster.md#tunnels)).
 
 ```
 → {"id":1,"op":"host.template.apply","actor":{"login":"alice","level":"user"},"request_id":"req-1a2b","product":"dns",
@@ -2141,15 +2248,16 @@ host and over mTLS gRPC to a remote node.
 A request carries `id`, `op`, the `actor` (login and level of the principal on whose behalf the
 kernel is calling), the `request_id` of the kernel call, the `product` that owns the calling
 module (the bundle that names it, [05-modules.md](05-modules.md)), and `args` shaped by the
-operation's schema. A response carries the same `id` and either `ok: true` with `data` or
-`ok: false` with an `error` whose `key` is an i18n key and whose `detail` is the raw output of the
-failed step. The key surfaces unchanged in the call envelope, so a validation failure on the host
+operation's schema. A request to a node of a cluster also names it in `node`
+([13-cluster.md](13-cluster.md#the-number-in-a-call)). A response carries the same `id` and either
+`ok: true` with `data` or `ok: false` with an `error` whose `key` is an i18n key and whose `detail`
+is the raw output of the failed step. The key surfaces unchanged in the call envelope, so a validation failure on the host
 reaches the form as a keyed error ([10-contracts.md](10-contracts.md)). A request is one line of
 at most 1 MiB; a frame with a field it does not know, a duplicate field or a nesting deeper than
 the parser's limit is refused with `host.error.frame`, and an argument of the catalogue with a
-field the operation does not know with `host.error.args`. The answers
-of the catalogue are `created`, `removed`, `changed`, `entries` and `services`, as each operation
-fits.
+field the operation does not know with `host.error.args`; `host.node.facts` and `host.panel.seen`
+alone ignore such a field. The answers of the catalogue are `created`, `removed`, `changed`,
+`entries` and `services`, as each operation fits.
 
 Two kinds of answers carry a descriptor: the answer to `host.plugin.spawn` hands the kernel's end
 of the plugin's socket pair, and the answer of an operation made with `AgentOp::stream` hands the
@@ -2167,19 +2275,9 @@ the software (see "The software catalogue"), which the caller polls.
 
 ## Cluster
 
-The cluster milestone (M8) does not change the model. `Remote`, the second implementation of
-`HostExecutor`, speaks the same protocol over mTLS gRPC (tonic, protox — no `protoc` at build
-time) with a PKI issued by the kernel (rcgen). A node is enrolled with `agent enroll` and a
-one-time token; the node's agent initiates the connection, so nodes need no open ports. A used
-enrolment token is refused on reuse.
-
-`Remote` opens a stream over a bidirectional stream of gRPC, which brings its own back pressure: the
-agent of the node takes the `UnixStream` the operation opened and relays its bytes itself. The module
-and the kernel see the same `ByteStream` as on the local host, so nothing above the executor changes.
-
-`keel-system::cluster` adds the node registry, node drain and status, automatic update of node
-agents when the kernel is updated, and the problem "node unreachable". The acceptance test: `dns`
-manages a secondary server on a remote node with the same module code ([../plan.md](../plan.md)).
+One installation can manage several servers, each with its own agent. How a node joins, how its
+connection is kept and what an operation sent to it can answer is in
+[13-cluster.md](13-cluster.md). What this document says about the agent holds on a node too.
 
 ### Choosing the node
 
@@ -2208,9 +2306,9 @@ The rules:
 - The id is one the function read from its own rows. A node named by a caller, as when an
   administrator picks where to create something, is first looked up in the registry within the
   caller's rights; a parameter never reaches `host.node` directly.
-- The frame carries the node id. An agent knows its own id from its certificate and refuses a frame
-  addressed to another with `host.error.policy`, so a mistake in routing cannot act on the wrong
-  machine.
+- The frame that leaves the panel carries the node id. An agent knows its own from `node.yaml` and
+  refuses a frame addressed to another with `host.error.policy`, so a mistake in routing cannot act
+  on the wrong machine ([13-cluster.md](13-cluster.md#the-number-in-a-call)).
 - The node is in both trails. The agent writes it into every journal record. The audit event of the
   kernel is raised after the commit or the rollback and does not wait for `after_commit`, where the
   host operations run, so the function names the nodes it is about to address with
@@ -2218,8 +2316,9 @@ The rules:
 - A node that is unreachable fails the operation and not the function: `host.error.unreachable`,
   code `unavailable`, with the parameter `node`. A call that only changes rows succeeds, and what the
   node must do is left to a task, which can wait for the node and try again.
-- An operation that got no answer has an unknown outcome. A change that must not happen twice
-  carries an id chosen by the caller, under which the node remembers what it did.
+- An operation that got no answer has an unknown outcome, and its error says so. A change that must
+  not happen twice carries an id chosen by the caller, under which the node remembers what it did; the
+  id is written down before the operation is sent.
 - Work longer than the answer limit of an operation runs on the node as a job ("Jobs" above), which
   outlives the agent, the connection and the kernel; the task on the kernel side polls it.
 - A page never asks a node. What screens show of the nodes comes from rows a background loop keeps,

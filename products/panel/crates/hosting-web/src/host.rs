@@ -14,7 +14,9 @@ use keel_host::api::{Dest, Host, HostExecutor, Origin};
 use keel_hosting_users::api::{HostingHomes, HostingUsers, NOT_A_DIRECTORY};
 use keel_system::cron::api::owner;
 
-use crate::api::{DocumentRoot, SiteCertificates, SiteTls, Sites, StandingSite, ZoneFailure};
+use crate::api::{
+    DocumentRoot, ServedBlock, SiteCertificates, SiteTls, Sites, StandingSite, TlsPair, ZoneFailure,
+};
 use crate::problems::Outdated;
 use crate::target::Target;
 use crate::{PRODUCT, functions, names, overrides, page, site};
@@ -803,6 +805,24 @@ impl Sites for Renderer {
             .await
     }
 
+    fn refresh(&self, site: &Id) {
+        self.turn.leave(&site.to_string());
+    }
+
+    async fn served(&self, db: &Db, origin: Origin, site: &Id) -> Result<Option<ServedBlock>> {
+        let effects = self.attached()?;
+        let _turn = self.turn.lock().await;
+        let Some(row) = site::Entity::find_by_id(site.to_string()).one(db).await? else {
+            return Ok(None);
+        };
+        let file = file_of(&names::host_name(&row.domain, "domain")?);
+        let host = effects.host.on(origin);
+        let block = installed_file(&host, &Dest::new(VHOSTS, &file)).await?;
+        Ok(block.map(|block| ServedBlock {
+            pair: pair_of(&block),
+        }))
+    }
+
     async fn document_root(&self, db: &Db, site: &Id) -> Result<Option<DocumentRoot>> {
         let effects = self.attached()?;
         let Some(row) = site::Entity::find_by_id(site.to_string()).one(db).await? else {
@@ -929,6 +949,22 @@ async fn installed_file(host: &Host<'_>, dest: &Dest) -> Result<Option<String>> 
     }
 }
 
+fn pair_of(block: &str) -> Option<TlsPair> {
+    let path = |directive: &str| {
+        block.lines().find_map(|line| {
+            line.trim()
+                .strip_prefix(directive)?
+                .strip_prefix(' ')?
+                .strip_suffix(';')
+                .map(str::to_owned)
+        })
+    };
+    Some(TlsPair {
+        certificate: path("ssl_certificate")?,
+        key: path("ssl_certificate_key")?,
+    })
+}
+
 fn link_check(home: &str) -> String {
     format!("disable_symlinks if_not_owner from={home};")
 }
@@ -1030,5 +1066,23 @@ mod tests {
         assert_eq!(pool_root("8.4"), "pools-8.4");
         assert_eq!(pool_service("8.4"), "php8.4-fpm");
         assert_eq!(pool_check("8.4"), "php8.4-fpm.test");
+    }
+
+    #[test]
+    fn the_pair_of_a_server_block_is_read_back_only_when_both_files_are_named() {
+        let certificate = "    ssl_certificate /etc/ssl/keel/keel-panel-a.crt;\n";
+        let key = "    ssl_certificate_key /etc/ssl/keel/keel-panel-a.key;\n";
+        assert_eq!(
+            pair_of(&format!(
+                "server {{\n    listen 443 ssl;\n{certificate}{key}}}\n"
+            )),
+            Some(TlsPair {
+                certificate: "/etc/ssl/keel/keel-panel-a.crt".to_owned(),
+                key: "/etc/ssl/keel/keel-panel-a.key".to_owned(),
+            })
+        );
+        for block in ["server {\n    listen 80;\n}\n", certificate, key] {
+            assert_eq!(pair_of(block), None, "{block}");
+        }
     }
 }

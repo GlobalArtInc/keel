@@ -1,7 +1,8 @@
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::OnConflict;
-use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
+use keel_sdk::sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, NotSet, Set};
+use keel_sdk::types::ErrorCode;
 
 use super::entity::{ActiveModel, Column, Entity, Model, found, locked};
 use super::summary::failure;
@@ -11,6 +12,7 @@ use crate::backup::storage::Words;
 use crate::backup::storage::copy::ERROR_OPEN;
 use crate::backup::storage::uses::{StorageUse, StorageUser, choices, health, held};
 use crate::cron::api::{Pace, Timing, next_run};
+use crate::present::present;
 
 const KEEP_LOCAL_MAX: u32 = 30;
 const KEEP_REMOTE_MAX: u32 = 365;
@@ -38,13 +40,14 @@ struct Edited {
     enabled: bool,
     #[serde(flatten)]
     timing: Timing,
-    #[serde(default)]
-    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "backup.schedule.caption.customerData", "help": "backup.schedule.help.customerData" })))]
-    customer_data: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool", extend("x-ui" = json!({ "control": "checkbox", "caption": "backup.schedule.caption.customerData", "help": "backup.schedule.help.customerData" })))]
+    customer_data: Option<bool>,
     #[schemars(range(min = 0, max = KEEP_LOCAL_MAX))]
     keep_local: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     #[schemars(
+        with = "Option<String>",
         length(min = 1, max = STORAGE_MAX),
         extend(
             "x-keel" = json!({ "options": STORAGES }),
@@ -56,10 +59,36 @@ struct Edited {
             })
         )
     )]
+    storage: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u32", range(min = 0, max = KEEP_REMOTE_MAX))]
+    keep_remote: Option<u32>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Kept {
+    here: i32,
     storage: Option<String>,
-    #[serde(default)]
-    #[schemars(range(min = 0, max = KEEP_REMOTE_MAX))]
-    keep_remote: u32,
+    there: i32,
+}
+
+impl Kept {
+    fn of(params: &Edited, row: Option<&Model>) -> Self {
+        let storage = match &params.storage {
+            Some(named) => named.clone(),
+            None => row.and_then(|row| row.storage_id.clone()),
+        };
+        let there = match params.keep_remote {
+            Some(number) => stored(number),
+            None if storage.is_none() => 0,
+            None => row.map_or(0, |row| row.keep_remote),
+        };
+        Self {
+            here: stored(params.keep_local),
+            storage,
+            there,
+        }
+    }
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -142,19 +171,23 @@ pub(super) fn edit() -> FunctionDef {
                     .field("schedule")
                     .param("schedule", expression.as_str())
             })?;
-            sound(params)?;
             let tx = call.tx()?;
-            if let Some(storage) = &params.storage {
+            let kept = Kept::of(params, found(tx).await?.as_ref());
+            sound(&kept)?;
+            if let Some(storage) = &kept.storage {
                 fit(tx, storage).await?;
             }
             let row = ensured(tx, now).await?;
+            if Kept::of(params, Some(&row)) != kept {
+                return Err(KeelError::new(ErrorCode::Conflict));
+            }
             let mut row = row.into_active_model();
             row.enabled = Set(params.enabled);
             row.schedule = Set(schedule);
-            row.customer_data = Set(params.customer_data);
-            row.keep_local = Set(stored(params.keep_local));
-            row.storage_id = Set(params.storage.clone());
-            row.keep_remote = Set(stored(params.keep_remote));
+            row.customer_data = params.customer_data.map_or(NotSet, Set);
+            row.keep_local = Set(kept.here);
+            row.storage_id = Set(kept.storage);
+            row.keep_remote = Set(kept.there);
             row.next_at = Set(params.enabled.then_some(next_at));
             row.updated_at = Set(now);
             let row = row.update(tx).await?;
@@ -232,14 +265,14 @@ pub(super) async fn ensured(tx: &Db, now: DateTime<Utc>) -> Result<Model> {
         .ok_or_else(|| KeelError::internal("keel.error.internal"))
 }
 
-fn sound(params: &Edited) -> Result<()> {
-    if params.keep_remote > 0 && params.storage.is_none() {
+fn sound(kept: &Kept) -> Result<()> {
+    if kept.there > 0 && kept.storage.is_none() {
         return Err(KeelError::validation(NO_STORAGE).field("storage"));
     }
-    if params.keep_remote == 0 && params.storage.is_some() {
+    if kept.there == 0 && kept.storage.is_some() {
         return Err(KeelError::validation(NO_NUMBER).field("keepRemote"));
     }
-    if params.keep_local == 0 && params.keep_remote == 0 {
+    if kept.here == 0 && kept.there == 0 {
         return Err(KeelError::validation(NO_PLACE).field("keepLocal"));
     }
     Ok(())
@@ -263,13 +296,10 @@ mod tests {
 
     #[test]
     fn a_schedule_names_a_place_for_its_copies() {
-        let asked = |keep_local, storage: Option<&str>, keep_remote| Edited {
-            enabled: true,
-            timing: Timing::default(),
-            customer_data: false,
-            keep_local,
+        let asked = |here, storage: Option<&str>, there| Kept {
+            here,
             storage: storage.map(str::to_owned),
-            keep_remote,
+            there,
         };
         for (here, storage, there) in [(1, None, 0), (0, Some("main"), 1), (3, Some("main"), 30)] {
             assert!(sound(&asked(here, storage, there)).is_ok());

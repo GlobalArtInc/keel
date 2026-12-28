@@ -4,6 +4,7 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use keel_types::Id;
 use nix::unistd::geteuid;
 use rustix::fs::{self as at, AtFlags, Dir, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
@@ -39,6 +40,8 @@ pub(crate) struct Job {
     pub(crate) level: String,
     pub(crate) request_id: String,
     pub(crate) product: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) node: Option<Id>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -487,6 +490,7 @@ mod tests {
             level: "admin".to_owned(),
             request_id: "req-1".to_owned(),
             product: "panel".to_owned(),
+            node: Some("01J9Q3W6B1R8N5X2K4T7M0V9Z3".parse().unwrap()),
         }
     }
 

@@ -16,12 +16,14 @@ use self::handed::Handed;
 use self::record::{Credentials, Record, Started};
 use self::unit::{Placement, Shown};
 use super::Call;
+use crate::node;
 use crate::policy::{Policy, tool};
 use crate::process;
 use crate::protocol::{
     ERROR_BUSY, ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_NOT_FOUND, ERROR_TIMEOUT, ERROR_UNAVAILABLE,
     Failure,
 };
+use crate::state;
 
 const BOOTED: &str = "/run/systemd/system";
 const UNFINISHED_LIMIT: usize = 64;
@@ -36,6 +38,7 @@ type Key = (String, String);
 
 pub(super) struct Table {
     booted: PathBuf,
+    opt: PathBuf,
     admission: Mutex<()>,
     locks: Mutex<BTreeMap<Key, Weak<Mutex<()>>>>,
     handed: Mutex<BTreeMap<String, Handed>>,
@@ -43,6 +46,7 @@ pub(super) struct Table {
 
 pub struct Jobs<'a> {
     call: &'a Call<'a>,
+    open: bool,
 }
 
 struct Slot<'a> {
@@ -58,6 +62,7 @@ impl Default for Table {
     fn default() -> Self {
         Self {
             booted: PathBuf::from(BOOTED),
+            opt: PathBuf::from(node::DEFAULT_OPT),
             admission: Mutex::default(),
             locks: Mutex::default(),
             handed: Mutex::default(),
@@ -66,6 +71,10 @@ impl Default for Table {
 }
 
 impl Table {
+    pub(super) fn tools_from(&mut self, opt: &Path) {
+        self.opt = opt.to_owned();
+    }
+
     fn lock(&self, product: &str, id: &str) -> Arc<Mutex<()>> {
         let key = (product.to_owned(), id.to_owned());
         let mut locks = held(&self.locks);
@@ -85,12 +94,19 @@ pub(super) fn empty_credentials(policy: &Policy) -> Result<(), Failure> {
 
 impl<'a> Jobs<'a> {
     pub(super) fn of(call: &'a Call<'a>) -> Self {
-        Self { call }
+        Self { call, open: true }
+    }
+
+    pub(super) fn closed(call: &'a Call<'a>) -> Self {
+        Self { call, open: false }
     }
 
     pub fn start(&self, job: &AgentJob) -> Result<JobState, Failure> {
         let slot = self.slot(&job.id)?;
         unit::check(job)?;
+        if !job.hosts.is_empty() {
+            slot.may_give_hosts()?;
+        }
         let digest = unit::digest(job)?;
         let _held = held(&slot.lock);
         if let Some(started) = slot.record.started()? {
@@ -102,7 +118,9 @@ impl<'a> Jobs<'a> {
             }
             return slot.state(&started);
         }
-        let handed = Handed::open(&job.files)?;
+        let program = self.program(job)?;
+        let sockets = &self.call.policy.tools().job_sockets;
+        let handed = Handed::open(job, self.call.admitted, sockets)?;
         if slot.ask()? != Shown::Absent {
             return Err(Failure::new(
                 ERROR_EXISTS,
@@ -117,7 +135,19 @@ impl<'a> Jobs<'a> {
         }
         self.sweep();
         self.admit(&slot)?;
-        slot.launch(job, digest, handed)
+        slot.launch(job, digest, &program, handed)
+    }
+
+    fn program(&self, job: &AgentJob) -> Result<PathBuf, Failure> {
+        if job.tool.is_none() {
+            return Ok(job.program.clone());
+        }
+        node::current(&self.call.jobs.opt).map_err(|detail| {
+            Failure::new(
+                ERROR_UNAVAILABLE,
+                format!("the binary the tools of the products come from is not known: {detail}"),
+            )
+        })
     }
 
     pub fn state(&self, id: &str) -> Result<JobState, Failure> {
@@ -180,6 +210,12 @@ impl<'a> Jobs<'a> {
     }
 
     fn slot(&self, id: &str) -> Result<Slot<'a>, Failure> {
+        if !self.open {
+            return Err(Failure::new(
+                ERROR_UNAVAILABLE,
+                "a job is reached by an operation of its product alone; a duty calls the operation",
+            ));
+        }
         let product = self.call.product_id;
         if !unit::valid_product(product) {
             return Err(Failure::policy(format!(
@@ -240,6 +276,9 @@ impl<'a> Jobs<'a> {
         end::ensure(&tools.jobs, &tools.units, || {
             slot.systemctl(["daemon-reload"]).map(drop)
         })?;
+        if tools.jobs.parent() == Some(tools.agent_dir.as_path()) {
+            state::made(&tools.agent_dir)?;
+        }
         slot.record.create()
     }
 
@@ -323,6 +362,17 @@ impl Slot<'_> {
         }
     }
 
+    fn may_give_hosts(&self) -> Result<(), Failure> {
+        let jobs = &self.call.policy.tools().jobs;
+        if jobs.to_string_lossy().contains(':') {
+            return Err(Failure::policy(format!(
+                "the directory {} of the jobs carries a colon, so systemd cannot be told of the names of hosts of a job",
+                jobs.display()
+            )));
+        }
+        Ok(())
+    }
+
     fn systemctl<const N: usize>(&self, args: [&str; N]) -> Result<Output, Failure> {
         self.booted()?;
         let systemctl = &self.call.policy.tools().systemctl;
@@ -390,16 +440,28 @@ impl Slot<'_> {
         self.record.remove()
     }
 
-    fn launch(&self, job: &AgentJob, digest: String, handed: Handed) -> Result<JobState, Failure> {
+    fn launch(
+        &self,
+        job: &AgentJob,
+        digest: String,
+        program: &Path,
+        handed: Handed,
+    ) -> Result<JobState, Failure> {
         let tools = self.call.policy.tools();
         let started = Started::now(digest, self.unit.clone());
         let prepared = self.record.begin(&started).and_then(|()| {
+            let hosts = unit::hosts(job)
+                .map(|text| self.record.place_hosts(&text))
+                .transpose()?;
             let arguments = unit::arguments(
                 job,
                 &Placement {
                     label: &self.label,
+                    program,
                     credentials: &Credentials::dir(&tools.credentials, &self.label),
                     files: &handed.paths(),
+                    folder: handed.folder(),
+                    hosts: hosts.as_deref(),
                 },
             )?;
             let credentials =
@@ -500,7 +562,7 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::time::SystemTime;
 
-    use keel_types::{JobFileMode, JobLimits};
+    use keel_types::{JobFileMode, JobLimits, JobNetwork};
     use tracing_subscriber::fmt::MakeWriter;
 
     use super::*;
@@ -857,6 +919,94 @@ esac
         assert_eq!(site.handed(), 0);
     }
 
+    #[test]
+    fn a_folder_that_is_a_link_a_file_absent_or_open_to_everybody_starts_nothing() {
+        let site = Site::new();
+        let root = site.root().canonicalize().unwrap();
+        fs::create_dir(root.join("open")).unwrap();
+        fs::set_permissions(root.join("open"), fs::Permissions::from_mode(0o777)).unwrap();
+        symlink(root.join("open"), root.join("link")).unwrap();
+        fs::write(root.join("file"), "").unwrap();
+        for (name, why) in [
+            ("open", "everybody can write there"),
+            ("link", "reached through a link"),
+            ("absent", "not there"),
+            ("file", "not a directory"),
+            ("open/../open", "without .."),
+        ] {
+            let failure = site.start(&job("a").folder(root.join(name))).unwrap_err();
+            assert_eq!(failure.key, ERROR_ARGS, "{name}");
+            assert!(failure.detail.contains(why), "{name}: {}", failure.detail);
+        }
+        assert!(!site.record("a").exists());
+        assert_eq!(site.calls("systemd-run"), 0);
+    }
+
+    #[test]
+    fn the_hosts_of_a_job_are_a_file_of_its_record_that_everybody_reads_and_go_with_it() {
+        let mut site = Site::new();
+        let near = std::net::IpAddr::from([192, 0, 2, 1]);
+        let named = |id: &str| {
+            job(id)
+                .network(JobNetwork::Only(vec![near]))
+                .hosts(vec![("s3.example.org".to_owned(), near)])
+        };
+        site.start(&named("a")).unwrap();
+        let hosts = site.record("a").join("hosts");
+        assert_eq!(
+            fs::read_to_string(&hosts).unwrap(),
+            "127.0.0.1 localhost\n::1 localhost\n192.0.2.1 s3.example.org\n"
+        );
+        let mode = fs::metadata(&hosts).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        let bound = format!(
+            "--property=BindReadOnlyPaths={}:/etc/hosts\n",
+            hosts.display()
+        );
+        assert!(site.read("argv").contains(&bound), "{}", site.read("argv"));
+        site.end("a", "success exited 0\n");
+        site.with("vm", |jobs| jobs.forget("a")).unwrap();
+        assert!(!site.record("a").exists());
+        site.write("run", "echo 'refused' >&2\nexit 1\n");
+        assert_eq!(site.start(&named("a")).unwrap_err().detail, "refused");
+        assert!(!site.record("a").exists());
+        site.context.policy =
+            Policy::parse("policy:\n  tools: { jobs: '/a:b' }\n  products:\n    vm: {}\n").unwrap();
+        assert_eq!(site.start(&named("a")).unwrap_err().key, ERROR_POLICY);
+    }
+
+    #[test]
+    fn a_tool_runs_from_the_version_current_at_its_start_and_an_update_does_not_make_it_another_job()
+     {
+        let mut site = Site::new();
+        let opt = site.root().join("opt");
+        site.context.jobs.tools_from(&opt);
+        let tool = |id: &str| AgentJob::tool(id, "vm.carry", job(id).limits).args(["send"]);
+        let failure = site.start(&tool("a")).unwrap_err();
+        assert_eq!(failure.key, ERROR_UNAVAILABLE);
+        assert!(!site.record("a").exists());
+        fs::create_dir_all(opt.join("bin")).unwrap();
+        let link = opt.join("bin/current");
+        let current = |version: &str| {
+            let _ = fs::remove_file(&link);
+            let binary = opt.join("versions").join(version).join("keel");
+            symlink(&binary, &link).unwrap();
+            format!("--\n{}\nagent-tool\nvm.carry\nsend\n", binary.display())
+        };
+        let first = current("0.9.0");
+        site.start(&tool("a")).unwrap();
+        assert!(site.read("argv").ends_with(&first), "{}", site.read("argv"));
+        let second = current("0.9.1");
+        assert_eq!(site.start(&tool("a")).unwrap().phase, JobPhase::Running);
+        assert_eq!(site.calls("systemd-run"), 1);
+        site.start(&tool("b")).unwrap();
+        assert!(
+            site.read("argv").ends_with(&second),
+            "{}",
+            site.read("argv")
+        );
+    }
+
     #[derive(Clone, Default)]
     struct Journal(Arc<Mutex<Vec<u8>>>);
 
@@ -1034,6 +1184,11 @@ esac
             assert!(!site.record("old").exists(), "{key_first}");
             assert_eq!(fs::read(dir.join("archive.key")).unwrap(), key);
             assert!(attest::is_authentic(dir, &message, &tag).unwrap());
+
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+            site.start(&job("later")).unwrap();
+            let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{key_first}");
         }
     }
 

@@ -1011,6 +1011,81 @@ async fn a_change_that_names_no_audience_or_factor_is_refused_and_the_group_stay
 }
 
 #[tokio::test]
+async fn a_change_that_says_nothing_of_new_logins_keeps_them_and_false_ends_them() {
+    let stand = Stand::open().await;
+    let account = stand.harness.principal(Who::Admin).account_id.to_string();
+    let grouped = |changes: Value| {
+        let group = json!({ "audience": "group", "group": "engineers" });
+        stand.staff(merged(group, changes))
+    };
+    let creating = json!({ "createLogin": true, "account": account, "level": "admin" });
+    data(stand.call("create", grouped(creating)).await);
+    let held = async || {
+        let sql = "SELECT concat_ws('|', create_login, new_account_id, new_level) FROM auth_method WHERE id = '";
+        stand.rows(&format!("{sql}{STAFF}'")).await.remove(0)
+    };
+    let whole = format!("t|{account}|admin");
+    data(stand.call("update", grouped(json!({}))).await);
+    assert_eq!(held().await, whole);
+    data(
+        stand
+            .call("update", grouped(json!({ "createLogin": true })))
+            .await,
+    );
+    assert_eq!(held().await, whole);
+
+    let elsewhere = json!({ "account": stand.harness.principal(Who::A1).account_id });
+    let reply = stand.call("update", grouped(elsewhere)).await;
+    blamed(&reply, "level", "auth.error.level_account");
+    for field in ["account", "level"] {
+        let mut emptied = grouped(json!({}));
+        emptied[field] = Value::Null;
+        blamed(
+            &stand.call("update", emptied).await,
+            field,
+            "keel.schema.required",
+        );
+    }
+    assert_eq!(held().await, whole);
+
+    for (changes, field) in [
+        (json!({}), "createLogin"),
+        (json!({ "createLogin": true, "level": "admin" }), "account"),
+        (json!({ "createLogin": true, "account": account }), "level"),
+    ] {
+        let moved = merged(grouped(json!({ "group": "admins" })), changes);
+        for func in ["check", "update"] {
+            let reply = stand.call(func, moved.clone()).await;
+            blamed(&reply, field, "keel.schema.required");
+        }
+    }
+    assert_eq!(held().await, whole);
+    data(stand.call("check", grouped(json!({}))).await);
+    let named = json!({
+        "group": "admins", "createLogin": true, "account": account, "level": "admin"
+    });
+    data(stand.call("update", grouped(named)).await);
+    assert_eq!(held().await, whole);
+    let ended = json!({ "group": "engineers", "createLogin": false });
+    data(stand.call("update", grouped(ended)).await);
+    assert_eq!(held().await, "f");
+    let creating = json!({ "createLogin": true, "account": account, "level": "admin" });
+    data(stand.call("update", grouped(creating)).await);
+
+    data(
+        stand
+            .call("update", grouped(json!({ "createLogin": false })))
+            .await,
+    );
+    assert_eq!(held().await, "f");
+    let creating = json!({ "createLogin": true, "account": account, "level": "admin" });
+    data(stand.call("update", grouped(creating)).await);
+    data(stand.call("update", stand.staff(json!({}))).await);
+    assert_eq!(held().await, "f");
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
 async fn another_client_id_drops_the_links_unless_kept_and_never_strands_a_login() {
     let stand = Stand::open().await;
     data(stand.call("create", stand.staff(json!({}))).await);

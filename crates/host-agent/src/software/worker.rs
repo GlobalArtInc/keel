@@ -1065,6 +1065,7 @@ mod tests {
             level: "admin".to_owned(),
             request_id: "req-1".to_owned(),
             product: "panel".to_owned(),
+            node: None,
         }
     }
 

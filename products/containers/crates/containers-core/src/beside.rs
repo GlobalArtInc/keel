@@ -15,6 +15,8 @@ use crate::ops;
 use crate::page::ports_there;
 use crate::subject::ENDED;
 
+pub(crate) const RECORDED: &str = "recorded";
+
 pub async fn ports_beside<P>(
     call: &Call<P>,
     server: &Server,
@@ -61,9 +63,14 @@ fn brought_up(
     match order.op.as_str() {
         ops::START | ops::RESTART | ops::UPDATE_START | ops::UPDATE_REVERT | ops::CHANGE => {
             rows.extend(others.iter().filter(|row| is_about(order, row)));
-            if order.op == ops::CHANGE {
-                let asked: Option<Vec<Port>> = serde_json::from_value(order.args["ports"].clone())?;
-                ports.extend(asked.unwrap_or_default());
+            let named: &[&str] = match order.op.as_str() {
+                ops::CHANGE => &["ports", RECORDED],
+                ops::UPDATE_START => &[RECORDED],
+                _ => &[],
+            };
+            for name in named {
+                let told: Option<Vec<Port>> = serde_json::from_value(order.args[*name].clone())?;
+                ports.extend(told.unwrap_or_default());
             }
         }
         ops::CREATE => {
@@ -140,6 +147,13 @@ mod tests {
             (ops::CREATE, single, all.clone()),
             (ops::CHANGE, json!({ "ports": ports }), all.clone()),
             (ops::CHANGE, json!({ "ports": null }), Vec::new()),
+            (
+                ops::CHANGE,
+                json!({ "ports": null, "recorded": ports }),
+                all.clone(),
+            ),
+            (ops::UPDATE_START, json!({ "recorded": ports }), all.clone()),
+            (ops::UPDATE_START, json!({ "recorded": null }), Vec::new()),
             (stack::OP, of_stack("site-web"), all),
             (stack::OP, of_stack("api"), Vec::new()),
             (ops::STOP, json!({}), Vec::new()),

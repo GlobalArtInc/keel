@@ -420,6 +420,50 @@ async fn a_backup_is_deleted_here_or_everywhere_and_a_deleted_site_leaves_its_co
 }
 
 #[tokio::test]
+async fn an_edit_of_the_rule_keeps_the_storage_and_the_number_it_does_not_name() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 2, 5).await;
+    let named = |here: u32, changes: Value| {
+        let mut rule = json!({ "enabled": true, "schedule": "0 4 * * *", "keepLocal": here });
+        let changes = changes.as_object().expect("an object").clone();
+        rule.as_object_mut().expect("an object").extend(changes);
+        rule
+    };
+    for (here, changes, wanted) in [
+        (0, json!({}), json!([STORAGE, 5])),
+        (0, json!({ "keepRemote": 7 }), json!([STORAGE, 7])),
+        (1, json!({ "storage": null }), json!([null, 0])),
+        (1, json!({}), json!([null, 0])),
+    ] {
+        let edited = harness
+            .call(Who::Admin, RULE_EDIT, named(here, changes))
+            .await;
+        let rule = data(&edited);
+        assert_eq!(json!([rule["storage"], rule["keepRemote"]]), wanted);
+    }
+    let blamed = async |here: u32, changes: Value| {
+        let reply = harness
+            .call(Who::Admin, RULE_EDIT, named(here, changes))
+            .await;
+        let error = reply.error().expect("a refusal");
+        error.fields[0].path.clone()
+    };
+    let chosen = json!({ "storage": STORAGE });
+    assert_eq!(blamed(1, chosen).await, "keepRemote");
+    ruled(&harness, 0, 5).await;
+    let nowhere = json!({ "storage": null });
+    assert_eq!(blamed(0, nowhere).await, "keepLocal");
+    let emptied = json!({ "keepRemote": null });
+    assert_eq!(blamed(1, emptied).await, "keepRemote");
+    let lost = "UPDATE hosting_backup_rule SET storage_id = 'gone'";
+    execute(&harness, lost).await;
+    assert_eq!(blamed(1, json!({})).await, "storage");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_storage_that_is_disconnected_leaves_the_rule_and_its_exceptions_with_it() {
     let site = Site::new();
     let harness = started(&site).await;
@@ -502,6 +546,9 @@ async fn a_client_moves_its_schedule_and_neither_what_the_administrator_set_nor_
     let moved = json!({ "id": id, "schedule": "0 4 * * *", "keep": 5 });
     let moved = harness.call(Who::A1, SCHEDULE_EDIT, moved).await;
     assert_eq!(rows(&harness, state).await, ["own 0 4 * * * 5 2 1 2026"]);
+    let later = json!({ "id": id, "schedule": "0 6 * * *" });
+    data(&harness.call(Who::A1, SCHEDULE_EDIT, later).await);
+    assert_eq!(rows(&harness, state).await, ["own 0 6 * * * 5 2 1 2026"]);
     let opened = harness
         .call(Who::A1, SCHEDULE_GET, json!({ "id": id }))
         .await;

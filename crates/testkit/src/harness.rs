@@ -28,6 +28,7 @@ use crate::clock::FixedClock;
 use crate::database::{DatabaseError, DatabaseHandle, TestDatabase};
 use crate::fixtures::{Fixtures, SeedError, Who, recover, seed};
 use crate::http::{HttpError, TestHttp, with_test_principal};
+use crate::nodes::{BOOTING, FakeNodes, MODULE as NODES};
 use crate::snapshots;
 
 pub const BOOTS_AT_ONCE: usize = 4;
@@ -44,6 +45,7 @@ pub struct Builder {
     database: Option<AttachedDatabase>,
     key: Option<Key>,
     agent: Option<String>,
+    nodes: Option<FakeNodes>,
     instance: Option<Id>,
     enabled: Option<Vec<String>>,
     trusted_proxies: Vec<String>,
@@ -208,6 +210,11 @@ impl Builder {
         self
     }
 
+    pub fn nodes(mut self, nodes: &FakeNodes) -> Self {
+        self.nodes = Some(nodes.clone());
+        self
+    }
+
     pub fn instance(mut self, id: Id) -> Self {
         self.instance = Some(id);
         self
@@ -281,7 +288,13 @@ impl Builder {
         for (key, value) in sections {
             composition = composition.section(&key, value);
         }
-        let kernel = Kernel::boot(composition, &storage).await?;
+        let kernel = match &self.nodes {
+            Some(nodes) => {
+                let boot = Kernel::boot(composition.module(&NODES), &storage);
+                BOOTING.scope(nodes.clone(), boot).await?
+            }
+            None => Kernel::boot(composition, &storage).await?,
+        };
         let agent = match prepared {
             Some(prepared) => match prepared.start(kernel.registry().contributions()).await {
                 Ok(agent) => Some(agent),
@@ -292,6 +305,12 @@ impl Builder {
             },
             None => None,
         };
+        if let Some(nodes) = &self.nodes
+            && let Err(error) = nodes.start(kernel.registry().contributions()).await
+        {
+            stop_quietly(kernel).await;
+            return Err(error);
+        }
         let readiness = Readiness::new();
         readiness.migrated();
         let dispatcher = match Dispatcher::new(kernel.registry().clone(), storage.db().clone()) {

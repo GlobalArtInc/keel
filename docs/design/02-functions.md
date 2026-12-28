@@ -110,6 +110,16 @@ form function itself performs the write. A form with a key is read by that key. 
 (`zone_id` of a child list) arrive through `params` of the action and are visible to conditions
 as `$screen.params.*`.
 
+An edit function that takes optional fields changes what the call names. A field left out keeps the
+stored value, while an empty one, `null`, `[]`, `""` or `false`, is written where the field may be
+empty. A function that both creates and edits takes its defaults only for what it creates. The checks
+look at the outcome, the given values together with the ones that stay. `notify.channel.set`,
+`webhook.subscription.set`, `settings.brand.set`, `auth.method.update`, `backup.schedule.edit`,
+`backup.storage.update`, `hosting.backup.rule.edit`, `hosting.backup.database.rule.edit`,
+`hosting.backup.schedule.edit`, `hosting.database.server.edit`, `hosting.site.edit`,
+`hosting.site.config.set`, `hosting.mail.mailbox.edit` and `hosting.ftp.edit` follow this. A function
+to which a field left out means something else says so in its schema.
+
 ### Closed vocabulary
 
 Every enumerable member of a descriptor is a closed enum in `keel-types`, serialised by name and
