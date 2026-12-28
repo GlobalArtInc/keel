@@ -731,22 +731,25 @@ send. The first that holds is the answer:
 | Reason | Answer |
 |--------|--------|
 | there is no such node, or it is not `active` | `host.error.unreachable` |
+| the certificate of its session does not hold any more, or a later number was given to the node; the session ends at once, without waiting for its next beat | `host.error.unreachable` |
 | it has no session whose first beat is recorded: such a session has not proven its number yet, and a copy may hold it | `host.error.unreachable` |
 | the last beat says that the agent does not answer, or the agent has not told yet what it can do | `host.error.unreachable` |
 | the node is in doubt, or a newer panel manages the cluster, and the operation is not a read ([Another version](#another-version)) | `host.error.frozen` |
 | the agent has no such operation | `host.error.outdated` with `op` and `version` |
 | as many tunnels are open as may be | `host.error.busy` |
-| the session ends while the tunnel is opened | `host.error.unreachable` |
+| the session ends while the tunnel is opened, or another one of the node takes its place | `host.error.unreachable` |
 
 `call` says whether the operation answers with a line or with a stream, `other` in `Remote` is the
 version of the agent when it is not the version of the panel. A route is good for one operation.
 
-The doubt is read from the database for each operation, and once more when a node was decided about while
-the tunnel was opened. A database that does not answer within 2 seconds stops no operation: what the last
-beat or the last operation read counts, as long as this panel has decided nothing about any node since;
-after that the answer is `host.error.unreachable`. The arguments may hold a password. `open` gives them to
-the `access` of the operation and to nothing else: they are in no error, no line of the journal and no
-table, and when `access` cannot read them the answer is `host.error.frozen` without its reason.
+The node, the certificate and the number of its session and the doubt are read from the database for
+each operation, and once more when a node was decided about while the tunnel was opened. A database that
+does not answer within 2 seconds stops no operation: what the last beat or the last operation read
+counts, as long as this panel has decided nothing about any node since and no operation has read that
+the node or its session may not be asked; otherwise the answer is `host.error.unreachable`. The
+arguments may hold a password. `open` gives them to the `access` of the operation and to nothing else:
+they are in no error, no line of the journal and no table, and when `access` cannot read them the answer
+is `host.error.frozen` without its reason.
 
 A request to a node is one line of at most 1 MiB, the most an agent reads. A longer one is refused with
 `host.error.args` before `NodeLinks` is asked, whether the node is this server or another.
@@ -944,12 +947,15 @@ backup and a restore never reach, so the throwaway key they run with cannot lose
 problem `cluster.authority.lost` stands until the next invitation makes a new authority. Every node
 has to be enrolled again then: the old key is gone, and with it the only thing the nodes trust.
 
-**The port** is open only while somebody may call: a server with an open request, or a node with a
-certificate of the present authority that has not run out, a revoked one too, because that node has to
-hear that it is revoked. The panel looks at this after every change of a node and once a minute. When
-the authority is replaced, the port is closed, which ends the sessions of all the former certificates,
-and opened with the new one. A port that cannot be opened stops nothing else: the critical problem
-`cluster.listen` names the address and the error, and the panel tries again every 5 seconds.
+**The port** is open only while somebody may call. That is any node but the panel's own server that was
+not removed, with a certificate or an open request in the database or without: the database may be an
+older copy that lacks both, and a node it does not recognise has to reach the administrator
+([below](#a-certificate-the-database-does-not-know)). And it is a removed node with a certificate of the
+present authority that has not run out, because that node has to hear that it is revoked. The panel
+looks at this after every change of a node and once a minute. When the authority is replaced, the port
+is closed, which ends the sessions of all the former certificates, and opened with the new one. A port
+that cannot be opened stops nothing else: the critical problem `cluster.listen` names the address and
+the error, and the panel tries again every 5 seconds.
 
 **An invitation** lets one server in. `cluster.node.invite` takes a name for a new node or the number of
 a known one and answers a key and a command. The key, `NODE-` and 16 symbols, works once and for 30
@@ -1230,6 +1236,9 @@ A session without a beat yet proves nothing by its silence, because the node may
 number to a slow disk. Such a session is not asked; the number and its proof decide, and the session
 is closed when the new one opens. A session whose own certificate has ended is not asked either.
 
+**A limit of the doubt.** A former certificate can still put a node that was enrolled again in doubt. It
+lets nobody in and gets no operation, and such a doubt is lifted like any other.
+
 **What a number means.** The greeting reads the term, the last number given and the last one proven under
 one lock, decides and writes the new number in the same transaction, so nothing the panel answers is
 older than what it has stored:
@@ -1296,8 +1305,8 @@ Written with its step.
 | the database, at the end of a session | the end is written later; the panel tries again every 5 seconds |
 | the database, while an operation is sent | the last known state of the node counts until somebody decides about a node |
 | the database, while the facts of an agent are written | they are kept with the session and written with the next beat |
-| the certificate, the node or the authority is taken away, by a function or in the database itself | the next beat is not recorded, and the session ends as `revoked` |
-| the node was given a later number | the next beat of the session before it is not recorded, and that session ends as `replaced` |
+| the certificate, the node or the authority is taken away, by a function or in the database itself | no operation goes to the node any more; the next beat is not recorded, and the session ends as `revoked` |
+| the node was given a later number | no operation goes over the session before it; its next beat is not recorded, and it ends as `replaced` |
 | the port is taken | the problem `cluster.listen`; the panel works on without its nodes |
 | the panel stops | every node hears `stopped`; the panel waits up to 5 seconds for them to leave |
 | the panel is killed | the next start writes the last beat as the time the node was lost |

@@ -7,6 +7,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::{NodeCall, NodeLinks, NodeRoute};
 use tokio::time::timeout;
 
+use super::gate::carried;
 use super::nodes::Registry;
 use super::records::{self, Way};
 use super::sessions::{Agent, Known, Live};
@@ -53,12 +54,14 @@ impl NodeLinks for Offered {
 
 pub struct Routing {
     pub db: Db,
+    pub clock: Arc<dyn Clock>,
     pub keel: String,
     pub operations: Vec<AgentOp>,
 }
 
 struct Route {
     db: Db,
+    clock: Arc<dyn Clock>,
     keel: String,
     operations: HashMap<String, AgentOp>,
 }
@@ -94,6 +97,7 @@ impl Links {
         let operations = routing.operations.into_iter();
         let route = Route {
             db: routing.db,
+            clock: routing.clock,
             keel: routing.keel,
             operations: operations.map(|op| (op.name().to_owned(), op)).collect(),
         };
@@ -104,18 +108,15 @@ impl Links {
 
     async fn way(&self, route: &Route, node: &Id, live: Option<&Live>) -> Result<Way> {
         let decisions = self.registry.decisions();
-        let read = timeout(READ_WITHIN, records::way(&route.db, &node.to_string())).await;
-        let reason = match read {
-            Ok(Ok(None)) => return Err(unreachable("there is no such node")),
-            Ok(Ok(Some(way))) => {
-                match way {
-                    Way::Local => {
-                        self.local.get_or_init(|| *node);
-                    }
-                    Way::Link { is_frozen } => self.learn(live, decisions, is_frozen),
-                    Way::Closed => {}
+        let (name, session, now) = (node.to_string(), live.map(carried), route.clock.now());
+        let reading = records::way(&route.db, &name, session.as_ref(), now);
+        let reason = match timeout(READ_WITHIN, reading).await {
+            Ok(Ok(way)) => {
+                if way == Some(Way::Local) {
+                    self.local.get_or_init(|| *node);
                 }
-                return Ok(way);
+                self.learn(live, decisions, way);
+                return way.ok_or_else(|| unreachable("there is no such node"));
             }
             Ok(Err(error)) => error.to_string(),
             Err(_) => "no answer in time".to_owned(),
@@ -124,17 +125,18 @@ impl Links {
             return Ok(Way::Local);
         }
         tracing::warn!(%node, reason, "the database does not tell the state of a node; the last known one counts");
-        live.and_then(|live| live.known)
-            .filter(|known| known.decisions == decisions)
+        live.and_then(|live| self.registry.sessions().known(&live.session))
+            .filter(|known| known.decisions == decisions && !known.is_closed)
             .map(|Known { is_frozen, .. }| Way::Link { is_frozen })
             .ok_or_else(|| unreachable("the database does not tell whether the node may be asked"))
     }
 
-    fn learn(&self, live: Option<&Live>, decisions: u64, is_frozen: bool) {
+    fn learn(&self, live: Option<&Live>, decisions: u64, way: Option<Way>) {
         if let Some(live) = live {
             let known = Known {
                 decisions,
-                is_frozen,
+                is_frozen: way == Some(Way::Link { is_frozen: true }),
+                is_closed: !matches!(way, Some(Way::Link { .. })),
             };
             self.registry.sessions().learn(&live.session, known);
         }
@@ -146,6 +148,12 @@ impl Links {
         let is_frozen = match self.way(route, node, live.as_ref()).await? {
             Way::Local => return Ok(None),
             Way::Closed => return Err(unreachable("the node is not approved")),
+            Way::Over { reason } => {
+                if let Some(live) = &live {
+                    live.session.close(reason);
+                }
+                return Err(unreachable("the node is not connected"));
+            }
             Way::Link { is_frozen } => is_frozen,
         };
         let live = live
@@ -199,6 +207,11 @@ impl NodeLinks for Links {
             .map_err(|error| refused(error, op, &agent.version))?;
         if self.registry.decisions() != decisions {
             self.ready(node, &asked).await?;
+        }
+        if !self.registry.sessions().is_live(&live.session) {
+            return Err(unreachable(
+                "the session of the node ended while the tunnel was opened",
+            ));
         }
         Ok(NodeRoute::Remote {
             stream: ByteStream::new(pipe),

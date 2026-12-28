@@ -8,6 +8,7 @@ use keel_sdk::serde_json::Value;
 use tokio::time::Instant;
 
 pub(super) const REPLACED: &str = "replaced";
+pub(super) const REVOKED: &str = "revoked";
 pub(super) const STOPPED: &str = "stopped";
 const UNTOLD: &str = "unknown";
 
@@ -31,6 +32,7 @@ impl Agent {
 pub(super) struct Known {
     pub(super) decisions: u64,
     pub(super) is_frozen: bool,
+    pub(super) is_closed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +57,7 @@ pub(super) struct Live {
     pub(super) answered: Arc<tokio::sync::Mutex<Option<Instant>>>,
     pub(super) agent_up: bool,
     pub(super) agent: Option<Arc<Agent>>,
-    pub(super) known: Option<Known>,
+    known: Option<Known>,
     untold: Option<Arc<Value>>,
 }
 
@@ -182,11 +184,20 @@ impl Sessions {
                 Some(former) if former.decisions > known.decisions => former,
                 Some(former) if former.decisions == known.decisions => Known {
                     is_frozen: former.is_frozen || known.is_frozen,
+                    is_closed: former.is_closed || known.is_closed,
                     ..known
                 },
                 _ => known,
             });
         }
+    }
+
+    pub(super) fn known(&self, session: &Session) -> Option<Known> {
+        self.memory().live_of(session)?.known
+    }
+
+    pub(super) fn is_live(&self, session: &Session) -> bool {
+        self.memory().live_of(session).is_some()
     }
 
     pub(super) fn record(&self, session: &Session, agent_up: bool) -> bool {
