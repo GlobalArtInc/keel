@@ -109,7 +109,7 @@ async function booted(http: HttpTestingController, boot: KeelBoot, payload = BOO
     headers: { ETag: `"${payload.meta}"` },
   });
   await loading;
-  TestBed.flushEffects();
+  TestBed.tick();
 }
 
 function unchanged(http: HttpTestingController): void {
@@ -142,7 +142,7 @@ describe('KeelEvents', () => {
 
     events.subscribe();
     events.subscribe();
-    TestBed.flushEffects();
+    TestBed.tick();
     expect(QuietEventSource.opened).toHaveLength(0);
     expect(events.state().phase).toBe('idle');
 
@@ -168,7 +168,7 @@ describe('KeelEvents', () => {
       headers: { ETag: `"${GUEST.meta}"` },
     });
     await leaving;
-    TestBed.flushEffects();
+    TestBed.tick();
     expect(last().readyState).toBe(CLOSED);
     expect(events.state()).toEqual({ phase: 'idle', lastEventId: null, reconnects: 0 });
     expect(QuietEventSource.opened).toHaveLength(1);
@@ -178,7 +178,7 @@ describe('KeelEvents', () => {
     expect(events.state().phase).toBe('connecting');
 
     boot.drop();
-    TestBed.flushEffects();
+    TestBed.tick();
     expect(last().readyState).toBe(CLOSED);
     expect(events.state().phase).toBe('idle');
   });
@@ -194,13 +194,13 @@ describe('KeelEvents', () => {
     const abandoned = http.expectOne({ method: 'GET', url: '/api/v1/boot' });
     expect(abandoned.request.headers.get('If-None-Match')).toBe(`"${BOOT.meta}"`);
     boot.drop();
-    TestBed.flushEffects();
+    TestBed.tick();
     expect(last().readyState).toBe(CLOSED);
     expect(events.state().phase).toBe('idle');
 
     abandoned.flush({ ...BOOT, meta: 'm-later' }, { headers: { ETag: '"m-later"' } });
     await settled();
-    TestBed.flushEffects();
+    TestBed.tick();
     expect(boot.loaded()).toBe(false);
     expect(boot.principal()).toBeNull();
     expect(QuietEventSource.opened).toHaveLength(1);
@@ -375,7 +375,7 @@ describe('KeelEvents', () => {
       .expectOne({ method: 'GET', url: '/api/v1/boot' })
       .flush({ ...BOOT, meta: 'm-own' }, { headers: { ETag: '"m-own"' } });
     await settled();
-    TestBed.flushEffects();
+    TestBed.tick();
     expect(boot.principal()?.id).toBe(own.id);
     expect(ends).toBe(1);
     expect(last().url).toBe('/api/v1/events');

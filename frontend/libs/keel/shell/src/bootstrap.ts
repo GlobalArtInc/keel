@@ -4,6 +4,7 @@ import {
   type ApplicationRef,
   type EnvironmentProviders,
   type Provider,
+  provideZoneChangeDetection,
 } from '@angular/core';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { provideKeelClient } from '@globalart/keel/client';
@@ -45,5 +46,7 @@ export function keelProviders(options: KeelShellOptions = {}): (Provider | Envir
 }
 
 export function bootstrapKeel(options: KeelShellOptions = {}): Promise<ApplicationRef> {
-  return bootstrapApplication(KeelShellComponent, { providers: keelProviders(options) });
+  return bootstrapApplication(KeelShellComponent, {
+    providers: [provideZoneChangeDetection(), ...keelProviders(options)],
+  });
 }

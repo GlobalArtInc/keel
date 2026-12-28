@@ -1,3 +1,4 @@
+import { provideZoneChangeDetection } from '@angular/core';
 import { registerKeelDumps } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { withThemeByDataAttribute } from '@storybook/addon-themes';
@@ -34,7 +35,7 @@ const preview: Preview = {
     },
   },
   decorators: [
-    applicationConfig({ providers: [providePhoenixIcons()] }),
+    applicationConfig({ providers: [provideZoneChangeDetection(), providePhoenixIcons()] }),
     withThemeByDataAttribute({
       themes: { light: 'light', dark: 'dark' },
       defaultTheme: 'light',

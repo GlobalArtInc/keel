@@ -10,7 +10,7 @@
   },
   "sideEffects": false,
   "peerDependencies": {
-    "@angular/core": "^19.1.0",
+    "@angular/core": "^21.2.0",
     "@globalart/keel": "workspace:^"
   },
   "dependencies": {

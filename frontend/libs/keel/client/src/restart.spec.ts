@@ -62,16 +62,16 @@ async function start(): Promise<Harness> {
   restart.recovered$.subscribe(() => recovered.push(recovered.length));
   await TestBed.inject(KeelBoot).load();
   TestBed.inject(KeelEvents).subscribe();
-  TestBed.flushEffects();
+  TestBed.tick();
   QuietEventSource.last()?.open();
-  TestBed.flushEffects();
+  TestBed.tick();
   const refetched = jest.spyOn(TestBed.inject(KeelBoot), 'refresh');
   return { client, server, restart, refetched, recovered };
 }
 
 async function advance(ms: number): Promise<void> {
   await jest.advanceTimersByTimeAsync(ms);
-  TestBed.flushEffects();
+  TestBed.tick();
 }
 
 function silence(client: KeelMockClient): jest.SpyInstance {
@@ -80,7 +80,7 @@ function silence(client: KeelMockClient): jest.SpyInstance {
 
 function dropStream(): void {
   QuietEventSource.last()?.drop();
-  TestBed.flushEffects();
+  TestBed.tick();
 }
 
 describe('KeelRestart', () => {
@@ -163,7 +163,7 @@ describe('KeelRestart', () => {
     expect(restart.visible()).toBe(true);
 
     QuietEventSource.last()?.open();
-    TestBed.flushEffects();
+    TestBed.tick();
     await advance(0);
     expect(refetched).toHaveBeenCalledTimes(1);
     expect(restart.visible()).toBe(false);
@@ -240,7 +240,7 @@ describe('KeelRestart', () => {
     const { client, restart } = await start();
     restart.expect();
     TestBed.inject(KeelBoot).drop();
-    TestBed.flushEffects();
+    TestBed.tick();
     expect(restart.visible()).toBe(false);
 
     restart.expect();

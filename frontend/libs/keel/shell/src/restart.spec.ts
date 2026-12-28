@@ -14,6 +14,10 @@ import type { Boot, Descriptor } from '@globalart/keel/meta';
 import { KeelShellComponent, KeelWorkspace, keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 
+function flush(): void {
+  TestBed.inject(NgZone).run(() => TestBed.tick());
+}
+
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const BOOT: Boot = {
   ...(JSON.parse(readFileSync(join(FIXTURES, 'boot-none.json'), 'utf8')) as Boot),
@@ -146,12 +150,12 @@ describe('the restart cover of the shell', () => {
     expect(cover(element)).toBeNull();
 
     QuietEventSource.last()?.open();
-    TestBed.flushEffects();
+    flush();
     fakeTimers();
     server.up = false;
     TestBed.inject(NgZone).runOutsideAngular(() => restart.expect());
     QuietEventSource.last()?.drop();
-    TestBed.flushEffects();
+    flush();
     fixture.detectChanges();
     const shown = cover(element);
     expect(shown?.querySelector('h2')?.textContent?.trim()).toBe('Keel is restarting');
@@ -202,11 +206,11 @@ describe('the restart cover of the shell', () => {
     const { fixture, element, server, client, restart } = await open('/login');
     const boots = jest.spyOn(client, 'boot');
     QuietEventSource.last()?.open();
-    TestBed.flushEffects();
+    flush();
     fakeTimers();
     server.up = false;
     QuietEventSource.last()?.drop();
-    TestBed.flushEffects();
+    flush();
     await jest.advanceTimersByTimeAsync(2000);
     fixture.detectChanges();
     expect(cover(element)?.querySelector('h2')?.textContent?.trim()).toBe('No connection to Keel');

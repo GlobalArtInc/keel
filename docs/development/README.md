@@ -16,7 +16,7 @@ bin/keel/    keel-bin — the binary keel: the composition of every module and e
              the workspace; the only crate that depends on product crates. Its cargo feature
              demo is on by default so the workspace, CI and hack/prove-binary.sh carry the
              demo bundle; release builds pass --no-default-features and carry no demo
-frontend/    pnpm workspace (node 24, pnpm 11, Angular 19): libs/keel is @globalart/keel with
+frontend/    pnpm workspace (node 24, pnpm 11, Angular 21): libs/keel is @globalart/keel with
              the entry points meta, client, forms, renderer, shell and testing and the nested
              testing/playwright; apps/shell the one shell application the binary embeds;
              products/demo the demo's view library; .storybook, e2e (Playwright) and tools (the

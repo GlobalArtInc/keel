@@ -51,7 +51,7 @@ function returned(navigation: Navigation): boolean {
 }
 
 export function arrivalOf(router: Router, running: boolean): Arrival {
-  const navigation = router.getCurrentNavigation() ?? router.lastSuccessfulNavigation;
+  const navigation = router.getCurrentNavigation() ?? router.lastSuccessfulNavigation();
   const before = navigation?.previousNavigation ?? null;
   if (navigation === null || before === null || navigation.trigger !== 'imperative') {
     return 'leave';

@@ -49,7 +49,7 @@ export function withFacts(i18n: KeelI18n, target: ScreenTarget, data: unknown): 
 }
 
 export function passedFacts(router: Router, screen: string): Facts {
-  const navigation = router.getCurrentNavigation() ?? router.lastSuccessfulNavigation;
+  const navigation = router.getCurrentNavigation() ?? router.lastSuccessfulNavigation();
   const held: unknown = navigation?.extras.state?.[FACTS_STATE];
   return isObject(held) && held['screen'] === screen ? factsOf(held['facts']) : {};
 }
