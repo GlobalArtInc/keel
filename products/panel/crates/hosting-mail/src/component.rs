@@ -10,10 +10,12 @@ use keel_system::notify::api::Channels;
 use crate::host::{DOVECOT, POSTFIX};
 use crate::{PRODUCT, domain, mailbox};
 
+pub(crate) const COMPONENT: &str = "hosting.mail";
+pub(crate) const PACKAGES: [&str; 2] = ["postfix", "dovecot-core"];
 const RESOLVE: Duration = Duration::from_secs(1);
 
 pub(crate) fn definition() -> ComponentDef {
-    ComponentDef::new("hosting.mail", "hosting.mail.component.title")
+    ComponentDef::new(COMPONENT, "hosting.mail.component.title")
         .icon("mail")
         .order(60)
         .covers(["hosting_mail"])
@@ -29,8 +31,9 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     let host = call.require::<dyn HostExecutor>()?;
     let host = host.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
     let packages = host.pkg();
-    let postfix = packages.get("postfix").await;
-    let dovecot = packages.get("dovecot-core").await;
+    let [postfix, dovecot] = PACKAGES;
+    let postfix = packages.get(postfix).await;
+    let dovecot = packages.get(dovecot).await;
     let sends = !matches!(postfix, Ok(None));
     let mailboxes = mailbox::Entity::find().count(call.db()).await?;
     let facts = package_fact(ComponentFacts::new(), "Postfix", postfix);

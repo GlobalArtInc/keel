@@ -2111,6 +2111,35 @@ when its user is missing too. While the agent does not answer at all, nothing is
 the log says that, and the open problems stand. A `panel/nginx-site.conf.j2` an operator placed under
 `/etc/keel/templates` wins over the new text and has to be brought up to date by hand.
 
+At every start `hosting-mail` and `hosting-ftp` compare their files with the rows in the background as
+well, so mailboxes and FTP logins that came back with a restore work without being saved again. What is
+the same costs neither a check nor a reload, and the row of what is served does not change; a row left
+`pending` or in `error` becomes `active` once its files are accepted, unless it was changed meanwhile.
+A suspended FTP login is in no list, and a start leaves its state as it is.
+Without a row the files are compared only when the host has them, so a login or a domain that was
+deleted does not work after a start either; a host without them gets none. Nothing is done and nothing
+is said while the component is turned off or its packages, `postfix` and `dovecot-core` or `vsftpd`,
+are not installed; nothing is installed for the sake of the rows. That, an agent that does not answer
+and a write that is refused are looked at again after 2 seconds and then at growing intervals, up to an
+hour. The three maps of postfix and the passwd-file of dovecot are written for all mailboxes at once,
+whether the account has a hosting user on the host or not, since a mailbox belongs to `vmail`; dovecot
+makes the maildir with the first letter. `postmap` runs when a map was written, and at a start also when one
+of the three `.db` files is missing or a row is not `active` yet. Before the first changed map the
+panel writes the empty file `keel-panel-maps.pending` beside the maps and removes it after `postmap`,
+so a start that finds it builds the maps again; neither postfix nor the installer reads it.
+
+A login of vsftpd without its own file would sign in with the settings all logins share, so
+`hosting-ftp` writes the files of the logins first and the list of passwords after them, at a start and
+at every save, and lists a login only when its file is there. A save looks which files there are and
+writes the missing ones too. A login whose file cannot be written, because its hosting user is not on
+the host or not compared yet ([09-operations.md](09-operations.md)) or its directory is refused, is
+left out of the list with a line in the log and tried again at the intervals above, and within seconds
+after "Retry" of a hosting user is pressed; the others work. Its row is in `error` with the reason while
+the host has no file of it. An `active` login that this save did not change stays as it is when its file
+and its line with the same hash are already on the host; a login that was changed leaves the list until
+its file is written. The file of a deleted login is removed only after the list without it is accepted;
+one whose name the policy refuses stays, with one line in the log.
+
 A site that forwards to an application ([05-modules.md](05-modules.md)) gets a `location /` with
 `proxy_pass` to `http://<address>:<port>`. The address is an IP address and never a name:
 `127.0.0.1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10` or `fc00::/7`. The

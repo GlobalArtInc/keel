@@ -1007,7 +1007,8 @@ Until a row is compared nothing is done in the home of its name: the file manage
 `hosting.site.error.user_pending`. The server block and the pool of its sites stay as they are, so a
 change of a site, its suspension included, reaches the server only after the comparison, at the next
 of the retries that start at 30 seconds; no error is written to the site. An FTP login changed in the
-meantime goes into error and is written again with the next change of any FTP login.
+meantime goes into error and is written again when the user is there, at the retries that start at 2
+seconds ([06-host.md](06-host.md)).
 
 The log names the number of unclear rows and the first of them, once for as long as the same rows are
 unclear. An account whose home was put back is taken again by "Retry", by the first row of
