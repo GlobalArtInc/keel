@@ -242,6 +242,15 @@ administrator enters it: the setting `host.address.outside` maps an address of t
 visitors see, both of the same family. An entry whose address left the server stays and works again when
 the address returns. Both settings are written through `settings.set`, in the transaction of the call.
 
+**Records that hold the old address.** The form of an address offers to replace the old one in the DNS
+records when there are any. The `dns_record` module provides `keel_sdk::AddressRecords`: `count(db,
+address)` and `replace(call, from, to)`; without DNS in the composition the form has no such box. `from`
+is the address visitors saw before the change and `to` the one they see after it. Only A records, or AAAA
+for IPv6, whose value is exactly `from` change, in the zones of every account, in the transaction that
+saves the address. The serial of a zone grows once, each record emits `dns.record.updated`, and each zone
+is published after the commit as after an edit of a record. Zones transferred from another server and the
+records of the name servers are not rows of `dns_record` and stay as they are.
+
 `host.address.list`, `host.address.get`, `host.address.edit` and `host.address.main` are for
 administrators; the list is the node `monitor/addresses`. A main address that is private, of
 `100.64.0.0/10` or a unique local IPv6 one and has no outside address stands as `inside`, and the list

@@ -187,7 +187,10 @@ The panel finds the addresses of the server itself and fills the main one into n
 published containers. When the server has only an internal address, such as `10.0.0.15`, sites do not open
 from the internet at it, and Server, IP addresses says so. Open the address there and enter the outside
 one: the address of the router or the provider whose ports 80 and 443 lead to this server. With several
-addresses, "Make main" chooses the one the panel fills in. Zones that exist already keep their records.
+addresses, "Make main" chooses the one the panel fills in.
+
+The records of the zones that exist keep the old address. When there are such records, the form offers
+"Replace the old address in the DNS records", which changes them in the zones of all accounts.
 
 ## Add a secondary name server
 

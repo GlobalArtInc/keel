@@ -8,7 +8,7 @@ use keel_sdk::sea_orm::ConnectionTrait;
 use keel_sdk::serde::de::DeserializeOwned;
 use keel_sdk::system::Texts;
 use keel_sdk::types::Check;
-use keel_sdk::{ServerAddress, ServerAddresses, serde_json};
+use keel_sdk::{AddressRecords, ServerAddress, ServerAddresses, serde_json};
 use nix::ifaddrs::getifaddrs;
 use nix::net::if_::InterfaceFlags;
 
@@ -38,6 +38,7 @@ const HINT_MAIN: &str = "host.address.hint.main";
 const HINT_MAIN_ON: &str = "host.address.hint.main_on";
 const HINT_ON: &str = "host.address.hint.on";
 const HINT_OTHER: &str = "host.address.hint.other";
+const HINT_RECORDS: &str = "host.address.hint.records";
 
 const SERIALISE: &str = "SELECT pg_advisory_xact_lock(hashtextextended('host:addresses', 0))";
 const TEXT_MAX: usize = 64;
@@ -262,8 +263,12 @@ struct Pick {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel_sdk::serde")]
-#[schemars(crate = "keel_sdk::schemars", rename = "HostAddressEdit")]
+#[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel_sdk::schemars",
+    rename = "HostAddressEdit",
+    rename_all = "camelCase"
+)]
 struct AddressEdit {
     #[schemars(length(min = 1, max = TEXT_MAX))]
     id: String,
@@ -273,6 +278,11 @@ struct AddressEdit {
     #[serde(default)]
     #[schemars(length(max = TEXT_MAX), extend("x-ui" = json!({ "help": "host.address.outside_help" })))]
     outside: Option<String>,
+    #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "component": "dns" }), "x-ui" = json!({ "control": "checkbox", "caption": "host.address.caption.records", "helpFrom": "recordsHint" })))]
+    records: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    records_offered: Option<bool>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -282,6 +292,21 @@ struct Shown {
     id: String,
     address: String,
     outside: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel_sdk::schemars",
+    rename = "HostAddressOpened",
+    rename_all = "camelCase"
+)]
+struct Opened {
+    id: String,
+    address: String,
+    outside: Option<String>,
+    records_offered: bool,
+    records_hint: Option<String>,
 }
 
 impl Shown {
@@ -427,7 +452,7 @@ fn list(addresses: Arc<Addresses>) -> FunctionDef {
 }
 
 fn get(addresses: Arc<Addresses>) -> FunctionDef {
-    function::<Pick, Shown>(GET)
+    function::<Pick, Opened>(GET)
         .kind(Kind::Get)
         .level(Level::Admin)
         .unowned()
@@ -436,9 +461,37 @@ fn get(addresses: Arc<Addresses>) -> FunctionDef {
             let addresses = Arc::clone(&addresses);
             async move {
                 let one = addresses.standing(&call.params().id, call.db()).await?;
-                Ok(Shown::of(one.address, one.outside))
+                let records_hint = records_hint(&call, one.for_visitors()).await?;
+                let Shown {
+                    id,
+                    address,
+                    outside,
+                } = Shown::of(one.address, one.outside);
+                Ok(Opened {
+                    id,
+                    address,
+                    outside,
+                    records_offered: records_hint.is_some(),
+                    records_hint,
+                })
             }
         })
+}
+
+async fn records_hint<P>(call: &Call<P>, address: IpAddr) -> Result<Option<String>> {
+    let Ok(records) = call.require::<dyn AddressRecords>() else {
+        return Ok(None);
+    };
+    let found = records.count(call.db(), address).await?;
+    if found.records == 0 {
+        return Ok(None);
+    }
+    let params = json!({
+        "address": address.to_string(),
+        "records": found.records,
+        "zones": found.zones,
+    });
+    Ok(Some(Words::of(call)?.say(HINT_RECORDS, params)))
 }
 
 fn edit(addresses: Arc<Addresses>) -> FunctionDef {
@@ -449,17 +502,20 @@ fn edit(addresses: Arc<Addresses>) -> FunctionDef {
         .key("id")
         .ui(Form::new("host.address.edit.title")
             .read(GET)
-            .page("main", ["address", "outside"])
+            .page("main", ["address", "outside", "records"])
             .note("host.address.edit.note")
             .field("address")
-            .readonly_if("$mode == 'edit'"))
+            .readonly_if("$mode == 'edit'")
+            .field("records")
+            .show_if("recordsOffered"))
         .handler(move |call: Call<AddressEdit>| {
             let addresses = Arc::clone(&addresses);
             async move {
                 let params = call.params();
                 let tx = call.tx()?;
                 tx.execute_unprepared(SERIALISE).await?;
-                let address = addresses.standing(&params.id, tx).await?.address;
+                let before = addresses.standing(&params.id, tx).await?;
+                let address = before.address;
                 let outside = given(address, params.outside.as_deref())?;
                 let mut kept: BTreeMap<String, String> = addresses.stored(OUTSIDE_KEY, tx).await?;
                 match outside {
@@ -468,6 +524,13 @@ fn edit(addresses: Arc<Addresses>) -> FunctionDef {
                 };
                 call.invoke(SET, json!({ "key": OUTSIDE_KEY, "value": kept }))
                     .await?;
+                let (from, to) = (before.for_visitors(), outside.unwrap_or(address));
+                if params.records
+                    && from != to
+                    && let Ok(records) = call.require::<dyn AddressRecords>()
+                {
+                    records.replace(&call.unit(), from, to).await?;
+                }
                 Ok(Shown::of(address, outside))
             }
         })
@@ -900,6 +963,8 @@ mod tests {
         assert!(page.get("notice").is_none(), "{page}");
         let read = data(&harness, Who::Admin, GET, json!({ "id": "10.0.0.15" })).await;
         assert_eq!(read["outside"], json!("203.0.113.10"));
+        assert_eq!(read["recordsOffered"], json!(false));
+        assert_eq!(read["recordsHint"], Value::Null);
 
         data(&harness, Who::Admin, MAIN, json!({ "id": "10.0.0.16" })).await;
         let page = data(&harness, Who::Admin, LIST, json!({})).await;

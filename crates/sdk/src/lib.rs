@@ -54,7 +54,7 @@ pub use serde_json;
 pub use tokio;
 
 pub use access::{AccountScope, DefaultScopePolicy, Owned, ScopePolicy, scope_by_account};
-pub use address::{ServerAddress, ServerAddresses};
+pub use address::{AddressRecords, RecordCount, ServerAddress, ServerAddresses};
 pub use backup::{BackupDir, BackupSource};
 pub use call::{AfterContext, Call};
 pub use clock::Clock;

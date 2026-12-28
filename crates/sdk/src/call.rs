@@ -389,7 +389,7 @@ impl<P> Call<P> {
         Ok(())
     }
 
-    pub(crate) fn unit(&self) -> Call<()> {
+    pub fn unit(&self) -> Call<()> {
         Call::from_parts(self.state.clone(), ())
     }
 

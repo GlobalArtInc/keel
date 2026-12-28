@@ -2,6 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use async_trait::async_trait;
 
+use crate::call::Call;
 use crate::db::Db;
 use crate::error::Result;
 
@@ -33,6 +34,18 @@ pub trait ServerAddresses: Send + Sync {
                 IpAddr::V6(_) => None,
             }))
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecordCount {
+    pub records: u64,
+    pub zones: u64,
+}
+
+#[async_trait]
+pub trait AddressRecords: Send + Sync {
+    async fn count(&self, db: &Db, address: IpAddr) -> Result<RecordCount>;
+    async fn replace(&self, call: &Call<()>, from: IpAddr, to: IpAddr) -> Result<u64>;
 }
 
 #[cfg(test)]

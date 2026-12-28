@@ -15,6 +15,7 @@ use crate::{LIMIT, record};
 const READ: &str = "dns.zone.read";
 const MANAGE: &str = "dns.zone.manage";
 const SUBJECT: &str = "dns.record";
+pub(crate) const UPDATED: &str = "dns.record.updated";
 const PARENT: &str = "zone_id";
 const ZONES: &str = "dns.zone.options";
 const ADDRESSES: &str = "host.address.options";
@@ -437,7 +438,7 @@ pub(crate) fn edit() -> FunctionDef {
             }
             .update(tx)
             .await?;
-            announce(&call, "dns.record.updated", &row, &zone)?;
+            announce(&call, UPDATED, &row, &zone)?;
             publish_after_commit(&call, zone.id)?;
             Ok(row)
         })
@@ -491,7 +492,7 @@ fn conditions(form: Form) -> Form {
         .required_if("type == 'SRV'")
 }
 
-async fn change<P>(
+pub(crate) async fn change<P>(
     call: &Call<P>,
     zone: &str,
     now: keel::sdk::chrono::DateTime<keel::sdk::chrono::Utc>,
@@ -504,13 +505,18 @@ async fn change<P>(
         .await
 }
 
-fn publish_after_commit<P>(call: &Call<P>, zone: Id) -> Result<()> {
+pub(crate) fn publish_after_commit<P>(call: &Call<P>, zone: Id) -> Result<()> {
     let zones = call.require::<dyn Zones>()?;
     call.after_commit(move |ctx| async move { zones.publish(&ctx, &zone).await });
     Ok(())
 }
 
-fn announce<P>(call: &Call<P>, kind: &str, row: &record::Model, zone: &ZoneRef) -> Result<()> {
+pub(crate) fn announce<P>(
+    call: &Call<P>,
+    kind: &str,
+    row: &record::Model,
+    zone: &ZoneRef,
+) -> Result<()> {
     let id: Id = row
         .id
         .parse()
