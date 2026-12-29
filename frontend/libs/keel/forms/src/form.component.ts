@@ -260,11 +260,16 @@ export class KeelFormComponent {
     afterNextRender(
       () => {
         const target = this.element.nativeElement
-          .querySelector(`keel-field[data-field="${CSS.escape(first.name)}"]`)
+          .querySelector(`keel-field[data-field="${CSS.escape(failingOf(first).name)}"]`)
           ?.querySelector<HTMLElement>(FOCUSABLE);
         target?.focus();
       },
       { injector: this.injector },
     );
   }
+}
+
+function failingOf(field: FormField): FormField {
+  const part = field.parts.find((entry) => entry.control.invalid);
+  return part === undefined ? field : failingOf(part);
 }

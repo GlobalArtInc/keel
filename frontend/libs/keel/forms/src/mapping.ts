@@ -63,6 +63,7 @@ export type ControlMapping = { preset: Check | null } & (
   | { component: 'phx-key-value-field'; keyPattern: string | null }
   | { component: 'phx-transfer-list'; choices: string[]; remote: string | null }
   | { component: 'keel-matrix'; shape: MatrixShape; remote: string | null }
+  | { component: 'keel-object'; properties: FieldSchema[]; required: string[] }
 );
 
 export type PhxControl = ControlMapping['component'];
@@ -98,6 +99,19 @@ export function takesTyped(mapping: ControlMapping, keel: KeelAttrs): boolean {
     mapping.remote !== null &&
     isChecked(keel)
   );
+}
+
+export function fieldSchemaOf(name: string, property: unknown, defs: JsonObject): FieldSchema {
+  const resolved = resolveSchema(property, defs);
+  return {
+    name,
+    schema: resolved.schema,
+    nullable: resolved.nullable,
+    type: resolved.type,
+    keel: attrsOf<KeelAttrs>(resolved.schema['x-keel']),
+    ui: attrsOf<UiAttrs>(resolved.schema['x-ui']),
+    defs,
+  };
 }
 
 export function mapControl(field: FieldSchema): ControlMapping {
@@ -183,14 +197,26 @@ export function mapControl(field: FieldSchema): ControlMapping {
         unlimited: field.nullable && field.ui.unlimited !== false,
         preset,
       };
+    case 'object':
+      return {
+        component: 'keel-object',
+        properties: Object.entries(propertiesOf(field.schema)).map(([name, property]) =>
+          fieldSchemaOf(name, property, field.defs),
+        ),
+        required: requiredOf(field.schema),
+        preset,
+      };
   }
 }
 
-type Inferred = Control | 'number' | 'datetime';
+type Inferred = Control | 'number' | 'datetime' | 'object';
 
 function inferControl(field: FieldSchema): Inferred {
   if (field.type === 'boolean') {
     return 'toggle';
+  }
+  if (field.type === 'object' && Object.keys(propertiesOf(field.schema)).length > 0) {
+    return 'object';
   }
   if (field.keel.options && field.type === 'array' && itemsOf(field).type === 'string') {
     return 'transfer';
@@ -211,6 +237,10 @@ function inferControl(field: FieldSchema): Inferred {
     return 'tags';
   }
   return 'input';
+}
+
+function attrsOf<T extends object>(value: unknown): T {
+  return (isObject(value) ? value : {}) as T;
 }
 
 function inputType(schema: JsonObject): InputType {

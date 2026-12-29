@@ -389,3 +389,25 @@ describe('mapControl of several values', () => {
     ).toMatchObject({ choices: ['dns', 'mail'], multiple: true });
   });
 });
+
+describe('mapControl of an object', () => {
+  const mail = {
+    type: 'object',
+    properties: { level: { $ref: '#/$defs/Level', default: 'user' } },
+    required: ['level'],
+  };
+
+  it('groups an object that declares properties, referenced and nullable ones too', () => {
+    expect(mappingOf({ anyOf: [mail, { type: 'null' }] })).toMatchObject({
+      component: 'keel-object',
+      required: ['level'],
+      properties: [{ name: 'level', type: 'string', nullable: false }],
+    });
+  });
+
+  it('leaves a map and a secret object as they were', () => {
+    const map = { type: 'object', additionalProperties: { type: 'string' } };
+    expect(mappingOf(map).component).toBe('phx-input');
+    expect(mappingOf({ ...mail, 'x-keel': { secret: true } }).component).toBe('phx-password');
+  });
+});

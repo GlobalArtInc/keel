@@ -1,5 +1,5 @@
 import { computed, signal, untracked, type Signal, type WritableSignal } from '@angular/core';
-import { FormControl, FormGroup } from '@angular/forms';
+import { FormControl, FormGroup, type AbstractControl, type ValidatorFn } from '@angular/forms';
 import type { KeelClient } from '@globalart/keel/client';
 import {
   entityPrefix,
@@ -20,31 +20,34 @@ import {
 import { Subject, Subscription } from 'rxjs';
 import { applyConditions, contextOf, holds, type ConditionScope } from './conditions';
 import {
+  fieldSchemaOf,
   isChecked,
   mapControl,
   takesTyped,
   type ControlMapping,
   type FieldSchema,
 } from './mapping';
+import {
+  defaultOf,
+  dropSecretProperties,
+  isBlankObject,
+  propertyValue,
+  splitObjectFindings,
+} from './object';
 import { RemoteOptions } from './options';
 import { OptionsSwitch } from './options-by';
 import { RECOMPUTE_DEBOUNCE_MS, bindRecompute } from './recompute';
-import {
-  defsOf,
-  isObject,
-  propertiesOf,
-  requiredOf,
-  resolveSchema,
-  type JsonObject,
-} from './schema';
+import { defsOf, isObject, propertiesOf, requiredOf, type JsonObject } from './schema';
 import { newIdempotencyKey, submitForm } from './submit';
 import { RemoteUpload } from './upload';
-import { fieldValidator, isEmptyValue } from './validators';
+import { FINDINGS, fieldValidator, findingsOf, isEmptyValue } from './validators';
 import type { KeelWidget } from './widgets';
 
 export type FormMode = 'create' | 'edit';
 
 export const MAIN_PAGE = 'main';
+
+const MAX_PART_DEPTH = 8;
 
 export interface FormOptions {
   mode?: FormMode;
@@ -77,6 +80,7 @@ export interface FormField {
   readonly visible: Signal<boolean>;
   readonly required: Signal<boolean>;
   readonly readonly: Signal<boolean>;
+  readonly parts: readonly FormField[];
 }
 
 export interface FormNote {
@@ -262,6 +266,9 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
       }
     },
   };
+  for (const field of fields) {
+    teardown.add(bindParts(field));
+  }
   applyConditions(form);
   let applying = false;
   teardown.add(
@@ -308,29 +315,35 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
       ? holds(own.required_if, site.context(), false)
       : site.requiredNames.includes(name),
   );
-  const control = new FormControl<unknown>(initialOf(shape, site.initial), {
-    validators: fieldValidator({
-      name,
-      schema: shape.schema,
-      defs: site.defs,
-      required,
-      siblings: () => untracked(site.values),
-    }),
-  });
+  const mapping = mapControl(shape);
+  const properties = mapping.component === 'keel-object' ? mapping.properties : undefined;
+  const initial = initialOf(shape, site.initial);
+  const control = new FormControl<unknown>(
+    properties === undefined ? initial : dropSecretProperties(initial, properties),
+    {
+      validators: fieldValidator({
+        name,
+        schema: shape.schema,
+        defs: site.defs,
+        required,
+        siblings: () => untracked(site.values),
+        properties,
+      }),
+    },
+  );
   const labelKey = `${site.prefix}.${name}`;
   const options = remoteOptionsOf(shape, site);
-  const mapping = mapControl(shape);
   if (options !== null && !takesTyped(mapping, shape.keel)) {
     for (const value of pickedOf(mapping, control.value)) {
       options.resolve(value);
     }
   }
-  return {
+  const field: Omit<FormField, 'parts'> = {
     name,
     labelKey,
     hintKey: shape.ui.help ?? null,
     help: computed(() => helpOf(shape.ui, site.answer())),
-    checkHintKey: computed(() => checkHintKeyOf(labelKey, shape.keel, site)),
+    checkHintKey: computed(() => checkHintKeyOf(labelKey, shape.keel, site.values)),
     placeholderKey: shape.ui.placeholder ?? null,
     schema: shape.schema,
     nullable: shape.nullable,
@@ -348,6 +361,136 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
     required,
     readonly: computed(() => holds(own.readonly_if, site.context(), false)),
   };
+  const held = computed(() => site.values()[name]);
+  return { ...field, parts: partsOf(field, held, site, 0) };
+}
+
+function partsOf(
+  parent: Omit<FormField, 'parts'>,
+  held: Signal<unknown>,
+  site: Site,
+  depth: number,
+): FormField[] {
+  const mapping = parent.mapping;
+  if (mapping.component !== 'keel-object' || depth >= MAX_PART_DEPTH) {
+    return [];
+  }
+  const names = mapping.properties.map((property) => property.name);
+  return mapping.properties
+    .map((shape) => {
+      const name = `${parent.name}.${shape.name}`;
+      const labelKey = `${parent.labelKey}.${shape.name}`;
+      const inner = mapping.required.includes(shape.name);
+      const value = computed(() => propertyValue(held(), shape.name));
+      const part: Omit<FormField, 'parts'> = {
+        name,
+        labelKey,
+        hintKey: shape.ui.help ?? null,
+        help: computed(() => helpOf(shape.ui, site.answer())),
+        checkHintKey: computed(() => checkHintKeyOf(labelKey, shape.keel, () => objectOf(held()))),
+        placeholderKey: shape.ui.placeholder ?? null,
+        schema: shape.schema,
+        nullable: shape.nullable,
+        keel: shape.keel,
+        ui: shape.ui,
+        conditions: {},
+        mapping: mapControl(shape),
+        control: new FormControl<unknown>(
+          partValue(parent.control.value, shape.name, defaultOf(shape)),
+          { validators: partValidator(parent.control, parent.name, shape.name, names) },
+        ),
+        options: null,
+        switched: null,
+        upload: null,
+        choices: signal<readonly Choice[] | null>(null),
+        cut: signal(false),
+        visible: parent.visible,
+        required: computed(
+          () => inner && (parent.required() || !isBlankObject(held(), mapping.properties)),
+        ),
+        readonly: parent.readonly,
+      };
+      return { ...part, parts: partsOf(part, value, site, depth + 1) };
+    })
+    .sort(byOrder);
+}
+
+function partValue(held: unknown, property: string, initial: unknown): unknown {
+  const value = propertyValue(held, property);
+  return value === undefined ? initial : value;
+}
+
+function partValidator(
+  parent: AbstractControl,
+  field: string,
+  property: string,
+  names: readonly string[],
+): ValidatorFn {
+  return () => {
+    const findings = splitObjectFindings(findingsOf(parent), field, names).parts.get(property);
+    return findings === undefined ? null : { [FINDINGS]: findings };
+  };
+}
+
+function bindParts(field: FormField): Subscription {
+  const bound = new Subscription();
+  const { mapping, control: parent } = field;
+  if (mapping.component !== 'keel-object') {
+    return bound;
+  }
+  const names = mapping.properties.map((property) => property.name);
+  const links = mapping.properties.flatMap((shape) => {
+    const part = field.parts.find((entry) => entry.name === `${field.name}.${shape.name}`);
+    return part === undefined ? [] : [{ part, property: shape.name, initial: defaultOf(shape) }];
+  });
+  let reflecting = false;
+  const reflect = (): void => {
+    const findings = splitObjectFindings(findingsOf(parent), field.name, names).parts;
+    const outer = reflecting;
+    reflecting = true;
+    try {
+      for (const { part, property, initial } of links) {
+        const control = part.control;
+        const value = partValue(parent.value, property, initial);
+        if (!Object.is(control.value, value)) {
+          control.setValue(value);
+        }
+        if (control.disabled !== parent.disabled) {
+          if (parent.disabled) {
+            control.disable();
+          } else {
+            control.enable();
+          }
+        }
+        const own = findings.get(property);
+        control.setErrors(own === undefined ? null : { [FINDINGS]: own });
+        if (parent.touched) {
+          control.markAsTouched();
+        }
+      }
+    } finally {
+      reflecting = outer;
+    }
+  };
+  for (const { part, property, initial } of links) {
+    bound.add(bindParts(part));
+    bound.add(
+      part.control.valueChanges.subscribe((value) => {
+        if (reflecting || Object.is(value, partValue(parent.value, property, initial))) {
+          return;
+        }
+        parent.setValue({ ...objectOf(parent.value), [property]: value });
+        parent.markAsDirty();
+      }),
+    );
+  }
+  bound.add(parent.events.subscribe(reflect));
+  reflect();
+  return bound;
+}
+
+function objectOf(value: unknown): JsonObject {
+  return isObject(value) ? value : {};
 }
 
 function pickedOf(mapping: ControlMapping, value: unknown): string[] {
@@ -379,9 +522,13 @@ function noteOf(note: PageNote, site: Site): FormNote {
   return { note, visible: computed(() => holds(showIf, site.context(), true)) };
 }
 
-function checkHintKeyOf(labelKey: string, keel: KeelAttrs, site: Site): string | null {
+function checkHintKeyOf(
+  labelKey: string,
+  keel: KeelAttrs,
+  values: () => Record<string, unknown>,
+): string | null {
   const source = keel.checkBy?.field;
-  const value = source === undefined ? undefined : site.values()[source];
+  const value = source === undefined ? undefined : values()[source];
   return typeof value === 'string' ? `${labelKey}.hint.${value}` : null;
 }
 
@@ -443,16 +590,7 @@ function remoteUploadOf(
 }
 
 function shapeOf(name: string, site: Site): FieldSchema {
-  const resolved = resolveSchema(site.properties[name], site.defs);
-  return {
-    name,
-    schema: resolved.schema,
-    nullable: resolved.nullable,
-    type: resolved.type,
-    keel: attrsOf<KeelAttrs>(resolved.schema['x-keel']),
-    ui: attrsOf<UiAttrs>(resolved.schema['x-ui']),
-    defs: site.defs,
-  };
+  return fieldSchemaOf(name, site.properties[name], site.defs);
 }
 
 function carriedOf(
@@ -486,27 +624,11 @@ function pagesOf(descriptor: Descriptor, properties: JsonObject): ScreenPage[] {
   return [{ id: MAIN_PAGE, fields }];
 }
 
-function attrsOf<T extends object>(value: unknown): T {
-  return (isObject(value) ? value : {}) as T;
-}
-
 function initialOf(shape: FieldSchema, values: Record<string, unknown>): unknown {
   if (Object.hasOwn(values, shape.name) && values[shape.name] !== undefined) {
     return values[shape.name];
   }
-  if (shape.schema['default'] !== undefined) {
-    return shape.schema['default'];
-  }
-  switch (shape.type) {
-    case 'boolean':
-      return false;
-    case 'array':
-      return [];
-    case 'object':
-      return {};
-    default:
-      return null;
-  }
+  return defaultOf(shape);
 }
 
 function byOrder(left: FormField, right: FormField): number {

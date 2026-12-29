@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { ApplicationRef } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { KeelClient, KeelI18n } from '@globalart/keel/client';
 import { KeelFormComponent, buildForm, type KeelForm } from '@globalart/keel/forms';
 import type { Descriptor } from '@globalart/keel/meta';
-import { KeelMockClient } from '@globalart/keel/testing';
+import { KeelMockClient, errorEnvelope } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
@@ -119,6 +120,29 @@ describe('keel-form', () => {
     fixture.componentRef.setInput('closable', false);
     fixture.detectChanges();
     expect(element.querySelector('phx-form-sheet .header__close')).toBeNull();
+  });
+
+  it('a refusal of one property of an object moves the focus to that property', async () => {
+    const descriptor = load<Descriptor>('../dump/admin/functions/notify.channel.set.json');
+    const client = new KeelMockClient({
+      answers: {
+        'notify.channel.set': errorEnvelope({
+          code: 'validation',
+          key: 'keel.error.validation',
+          fields: [{ path: 'email.password', key: 'notify.channel.error.password_again' }],
+        }),
+      },
+    });
+    const email = { host: 'mail', port: 25, from: 'a@example.org', to: 'b@example.org' };
+    const values = { kind: 'email', name: 'Operations', email };
+    const fixture = await render(buildForm(descriptor, { values, client }));
+    await fixture.componentInstance.submit();
+    fixture.detectChanges();
+    TestBed.inject(ApplicationRef).tick();
+    await fixture.whenStable();
+    expect(document.activeElement?.closest('keel-field')?.getAttribute('data-field')).toBe(
+      'email.password',
+    );
   });
 
   it('a form that declares one page draws its fields without a section', async () => {
