@@ -42,6 +42,14 @@ pub struct ZoneHolder {
     pub account: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Added,
+    Same,
+    Taken,
+    NotOurs,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placed {
     Here,
@@ -75,6 +83,18 @@ pub trait DnsProvider: Send + Sync {
         zone: &SiteZone,
         records: &[ZoneRecord],
     ) -> Result<bool>;
+    async fn place(
+        &self,
+        invoke: &Invoke<'_>,
+        zone: &SiteZone,
+        records: &[ZoneRecord],
+    ) -> Result<Vec<Placement>>;
+    async fn withdraw(
+        &self,
+        invoke: &Invoke<'_>,
+        zone: &SiteZone,
+        records: &[ZoneRecord],
+    ) -> Result<u64>;
     async fn holding(&self, invoke: &Invoke<'_>, site: &SiteZone) -> Result<Option<HeldZone>>;
     async fn holder(
         &self,
