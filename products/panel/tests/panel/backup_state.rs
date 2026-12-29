@@ -298,6 +298,99 @@ async fn a_backup_without_the_files_of_another_user_is_incomplete_for_everyone()
 }
 
 #[tokio::test]
+async fn a_site_served_by_a_container_is_not_in_order_while_its_volumes_are_not_backed_up() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let plain = neighbour(&harness, "blog.example.org").await;
+    let fresh = neighbour(&harness, "new.example.org").await;
+    ruled(&harness, 5, 0).await;
+    taken(&harness, &site_id).await;
+    taken(&harness, &plain).await;
+    let forwarded = format!(
+        "UPDATE hosting_site SET php = NULL, target = 'http://127.0.0.1:3000', origin = 'containers:' || domain WHERE id IN ('{site_id}', '{fresh}')"
+    );
+    execute(&harness, &forwarded).await;
+
+    let by_site = json!({ "scope": { "site": site_id } });
+    let by_plain = json!({ "scope": { "site": plain } });
+    let mut told = Vec::new();
+    for who in [Who::Admin, Who::A1] {
+        let page = seen(&harness, who, OVERVIEW, json!({})).await;
+        assert_eq!(
+            domains(&page),
+            [DOMAIN, "new.example.org", "blog.example.org"],
+            "{who:?}"
+        );
+        let rows = &page["data"];
+        assert_eq!(
+            json!([rows[0]["state"], rows[1]["state"], rows[2]["state"]]),
+            json!(["incomplete", "first", "ok"]),
+            "{who:?}"
+        );
+        assert_eq!(
+            json!([rows[0]["copies"], rows[2]["reason"], page["footer"]]),
+            json!([
+                1,
+                null,
+                "Sites: 3. In order: 1, need attention: 1, not backed up yet: 1, not backed up: 0"
+            ]),
+            "{who:?}"
+        );
+        let attention = seen(&harness, who, OVERVIEW, filtered("attention")).await;
+        assert_eq!(domains(&attention), [DOMAIN], "{who:?}");
+        let copies = seen(&harness, who, SITE_COPIES, by_site.clone()).await;
+        assert_eq!(copies["data"][0]["stage"], "ready", "{who:?}");
+        let other = seen(&harness, who, SITE_COPIES, by_plain.clone()).await;
+        assert_eq!(other["notice"], Value::Null, "{who:?}");
+        told.push(json!([
+            rows[0]["reason"],
+            rows[1]["reason"],
+            copies["notice"]
+        ]));
+    }
+    let hidden = seen(&harness, Who::A2, SITE_COPIES, by_site).await;
+    assert_eq!(
+        json!([hidden["total"], hidden["heading"], hidden["notice"]]),
+        json!([0, null, null])
+    );
+
+    execute(&harness, CONNECTED).await;
+    ruled(&harness, 5, 5).await;
+    taken(&harness, &fresh).await;
+    let by_fresh = json!({ "scope": { "site": fresh } });
+    let mut kept_here = Vec::new();
+    for change in ["SELECT 1", CHANGED] {
+        execute(&harness, change).await;
+        for who in [Who::Admin, Who::A1] {
+            let page = seen(&harness, who, SITE_COPIES, by_fresh.clone()).await;
+            assert_eq!(
+                page["notice"]["title"], "The backup of 2026-09-26 02:32 is only on the server",
+                "{who:?}"
+            );
+            kept_here.push(page["notice"]["text"].clone());
+        }
+    }
+
+    let volumes = "The data in the volumes of the container that serves the site is not backed up";
+    let warned =
+        json!({ "tone": "warning", "title": "Container data is not backed up", "text": volumes });
+    let expected = json!([volumes, volumes, warned]);
+    assert_eq!(told, [expected.clone(), expected]);
+    let whys = [
+        "The storage “Cellar” is not available.",
+        "The copy waits to be sent and is only on this server for now.",
+        "The archive on this server is not the one this copy was made of, so it is not sent. Choose the backup and press “Send to the storage”.",
+        "The copy did not reach the storage and is only on this server.",
+    ];
+    assert_eq!(
+        kept_here,
+        whys.map(|why| Value::from(format!("{why} {volumes}")))
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn the_overview_is_searched_sorted_and_narrowed_to_what_needs_attention() {
     let site = Site::new();
     let harness = started(&site).await;

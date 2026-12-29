@@ -723,10 +723,74 @@ async fn the_screens_of_a_restore_are_for_administrators_and_follow_what_is_back
     let (back, open) = shown(&harness, Who::Admin, LIST).await;
     assert_eq!(back, ["shop.example.org done", "blank.example.org barred"]);
     assert_eq!(open["screen"], "hosting.site.list");
+    let page = harness.call(Who::Admin, LIST, json!({})).await;
+    let page = data(&page);
+    assert_eq!(page["data"][0]["reason"], Value::Null);
+    let text = page["notice"]["text"].as_str().expect("a text");
+    assert!(!text.contains("volumes"), "{text}");
     let none = "hosting.backup.rebuild.error.none".to_owned();
     assert_eq!(
         refused(&harness, Who::Admin, WINDOW, json!({})).await,
         (ErrorCode::Conflict, none)
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_served_by_a_container_comes_back_with_the_word_that_its_volumes_did_not() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    let old = neighbour(&harness, "old.example.org").await;
+    let blank = neighbour(&harness, "blank.example.org").await;
+    taken(&harness, &shop).await;
+    taken(&harness, &old).await;
+    let forwarded = format!(
+        "UPDATE hosting_site SET php = NULL, target = 'http://127.0.0.1:3000', origin = 'containers:' || domain WHERE id IN ('{shop}', '{blank}')"
+    );
+    execute(&harness, &forwarded).await;
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+    run_job(&harness, SCHEDULED_JOB).await;
+
+    let page = harness.call(Who::Admin, OVERVIEW, json!({})).await;
+    let away = &data(&page)["data"];
+    assert_eq!(
+        json!([
+            away[0]["state"],
+            away[1]["state"],
+            away[2]["state"],
+            away[2]["reason"]
+        ]),
+        json!(["lost", "absent", "absent", null])
+    );
+    let none = away[0]["reason"].as_str().expect("a reason");
+    assert!(!none.contains("volumes"), "{none}");
+
+    let first = pressed(&harness).await;
+    assert_eq!(
+        finished(&harness, &first).await,
+        json!({ "done": 2, "partial": 0, "failed": 0 })
+    );
+    let (back, _) = shown(&harness, Who::Admin, LIST).await;
+    assert_eq!(
+        back,
+        [
+            "old.example.org done",
+            "shop.example.org done",
+            "blank.example.org barred"
+        ]
+    );
+    let page = harness.call(Who::Admin, LIST, json!({})).await;
+    let page = data(&page);
+    let rows = &page["data"];
+    assert_eq!(rows[0]["reason"], Value::Null);
+
+    let volumes = "The data in the volumes of the container that serves the site is not backed up";
+    let ended = "Now point the domains to this server. The panel issues a certificate by itself once its domain points here.";
+    assert_eq!(
+        json!([rows[1]["reason"], page["notice"]["text"]]),
+        json!([volumes, format!("{ended} {volumes}")])
     );
     harness.finish().await;
 }

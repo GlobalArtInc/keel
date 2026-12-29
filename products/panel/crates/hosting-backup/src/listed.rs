@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::slice;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
@@ -15,6 +16,8 @@ const HEADING: &str = "hosting.backup.list.heading";
 const ONLY_HERE: &str = "hosting.backup.list.only_here";
 const ONLY_HERE_MANY: &str = "hosting.backup.list.only_here_many";
 const SEND_BY_HAND: &str = "hosting.backup.list.send_by_hand";
+const VOLUMES_TITLE: &str = "hosting.backup.list.volumes";
+pub(crate) const IN_VOLUMES: &str = "hosting.backup.reason.volumes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -97,20 +100,34 @@ pub(crate) enum Listing {
 }
 
 impl Listing {
-    async fn domain_of(
+    async fn domain_and_forwarding(
         call: &Call<ListQuery>,
         site: &str,
         shown: &[backup::Model],
-    ) -> Result<Option<String>> {
-        let standing = call
-            .require::<dyn Sites>()?
+    ) -> Result<(Option<String>, bool)> {
+        let sites = call.require::<dyn Sites>()?;
+        let standing = sites
             .standing_in(call.db(), call.account_scope())
-            .await?;
-        Ok(standing
+            .await?
             .into_iter()
-            .find(|standing| standing.id == site)
+            .find(|standing| standing.id == site);
+        let is_forwarding = match &standing {
+            Some(seen) => !sites
+                .forwarding(call.db(), slice::from_ref(&seen.id))
+                .await?
+                .is_empty(),
+            None => false,
+        };
+        let domain = standing
             .map(|standing| standing.domain)
-            .or_else(|| shown.first().map(|row| row.domain.clone())))
+            .or_else(|| shown.first().map(|row| row.domain.clone()));
+        Ok((domain, is_forwarding))
+    }
+
+    fn without_volumes(voice: &Voice) -> Notice {
+        Notice::new(voice.say(VOLUMES_TITLE, Value::Null))
+            .tone(NoticeTone::Warning)
+            .text(voice.say(IN_VOLUMES, Value::Null))
     }
 
     async fn only_here(
@@ -118,6 +135,7 @@ impl Listing {
         voice: &Voice,
         site: &str,
         is_sent: bool,
+        is_forwarding: bool,
     ) -> Result<Option<Notice>> {
         let newest_first = call
             .account_scope()
@@ -154,16 +172,24 @@ impl Listing {
         } else {
             voice.say(ONLY_HERE_MANY, json!({ "count": left.len() }))
         };
-        let notice = Notice::new(title).tone(NoticeTone::Warning);
-        let Some(why) = voice.reason(*worst) else {
-            return Ok(Some(notice));
-        };
         let is_up_to_the_reader = *passage == Passage::Failed && voice.is_of_an_administrator();
-        Ok(Some(notice.text(if is_up_to_the_reader {
-            voice.say(SEND_BY_HAND, json!({ "why": why }))
-        } else {
-            why
-        })))
+        let why = voice.reason(*worst).map(|why| {
+            if is_up_to_the_reader {
+                voice.say(SEND_BY_HAND, json!({ "why": why }))
+            } else {
+                why
+            }
+        });
+        let volumes = is_forwarding.then(|| voice.say(IN_VOLUMES, Value::Null));
+        let text = match (why, volumes) {
+            (Some(why), Some(volumes)) => Some(format!("{}. {volumes}", why.trim_end_matches('.'))),
+            (why, volumes) => why.or(volumes),
+        };
+        let notice = Notice::new(title).tone(NoticeTone::Warning);
+        Ok(Some(match text {
+            Some(text) => notice.text(text),
+            None => notice,
+        }))
     }
 }
 
@@ -196,14 +222,18 @@ impl ListSource for Listing {
             .collect();
         let sent = storages_of(call.db(), &sites).await?;
         let (heading, notice) = match site {
-            Some(site) => (
-                Self::domain_of(call, site, &page.data)
+            Some(site) => {
+                let (domain, is_forwarding) =
+                    Self::domain_and_forwarding(call, site, &page.data).await?;
+                let is_sent = sent.contains_key(site);
+                let notice = Self::only_here(call, &voice, site, is_sent, is_forwarding)
                     .await?
-                    .map(|domain| voice.say(HEADING, json!({ "domain": domain }))),
-                Self::only_here(call, &voice, site, sent.contains_key(site))
-                    .await?
-                    .map(Box::new),
-            ),
+                    .or_else(|| is_forwarding.then(|| Self::without_volumes(&voice)));
+                (
+                    domain.map(|domain| voice.say(HEADING, json!({ "domain": domain }))),
+                    notice.map(Box::new),
+                )
+            }
             None => (page.heading, page.notice),
         };
         let ids: Vec<String> = page.data.iter().map(|row| row.id.clone()).collect();
