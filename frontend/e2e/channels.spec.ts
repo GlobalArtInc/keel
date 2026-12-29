@@ -18,6 +18,15 @@ const SETTINGS = {
 const PASSWORD = 'e2e-mail-password';
 const CHANGED_TO = 'oncall@example.org';
 const BROKEN = '[object Object]';
+const LABELS = {
+  host: 'Mail server',
+  port: 'Port',
+  security: 'Encryption',
+  username: 'Login',
+  password: 'Password',
+  from: 'From address',
+  to: 'To address',
+};
 
 interface ChannelRow {
   id: Id;
@@ -29,6 +38,10 @@ interface ChannelRow {
 
 function field(scope: Locator, label: string): Locator {
   return scope.getByRole('group', { name: label, exact: true });
+}
+
+function part(scope: Locator, property: string): Locator {
+  return scope.locator(`keel-field[data-field="email.${property}"]`);
 }
 
 async function fill(scope: Locator, label: string, value: string): Promise<void> {
@@ -97,13 +110,17 @@ keelTest.describe('delivery channels', () => {
           await expect(enabled).toBeChecked();
           await field(created, 'Enabled').locator('phx-toggle label').click();
           await expect(enabled).not.toBeChecked();
-          await fill(created, 'Mail server', SETTINGS.host);
-          await fill(created, 'Port', String(SETTINGS.port));
-          await choose(page, created, 'Encryption', 'STARTTLS');
-          await fill(created, 'Login', SETTINGS.username);
-          await fill(created, 'Password', PASSWORD);
-          await fill(created, 'From address', SETTINGS.from);
-          await fill(created, 'To address', SETTINGS.to);
+          for (const [property, label] of Object.entries(LABELS)) {
+            await expect.soft(part(created, property).locator('.label__text')).toHaveText(label);
+          }
+          await part(created, 'host').locator('input').fill(SETTINGS.host);
+          await part(created, 'port').locator('input').fill(String(SETTINGS.port));
+          await part(created, 'security').getByRole('combobox').click();
+          await page.getByRole('option', { name: /starttls/i }).click();
+          await part(created, 'username').locator('input').fill(SETTINGS.username);
+          await part(created, 'password').locator('input').fill(PASSWORD);
+          await part(created, 'from').locator('input').fill(SETTINGS.from);
+          await part(created, 'to').locator('input').fill(SETTINGS.to);
           await save(page, created);
 
           const added = await stored(admin, name);
@@ -115,13 +132,13 @@ keelTest.describe('delivery channels', () => {
           const edited = page.locator(
             'keel-form[data-form="notify.channel.set"][data-mode="edit"]',
           );
-          await expect(field(edited, 'Mail server').locator('input')).toHaveValue(SETTINGS.host);
-          await expect(field(edited, 'Password').locator('input')).toHaveValue('');
+          await expect(part(edited, 'host').locator('input')).toHaveValue(SETTINGS.host);
+          await expect(part(edited, 'password').locator('input')).toHaveValue('');
           await expect(edited).not.toContainText(BROKEN);
           for (const input of await edited.locator('input:not([type="checkbox"])').all()) {
             await expect(input).not.toHaveValue(BROKEN);
           }
-          await fill(edited, 'To address', CHANGED_TO);
+          await part(edited, 'to').locator('input').fill(CHANGED_TO);
           await save(page, edited);
 
           const changed = await stored(admin, name);
