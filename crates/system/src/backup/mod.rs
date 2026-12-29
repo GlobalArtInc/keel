@@ -1,4 +1,5 @@
 pub mod api;
+mod assistant;
 mod back;
 mod create;
 mod delete;
@@ -13,6 +14,7 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::{Backups, TaskRunner};
 use keel_sdk::types::Platform;
 
+pub use assistant::{ERROR_DAILY, ERROR_RECENT, ERROR_SPACE, ERROR_UNMEASURED};
 pub use back::{ERROR_NAME, ERROR_NOT_FOUND};
 pub use create::{CLASS, ERROR_INLINE, ERROR_LINK, PROGRESS_ARCHIVE, PROGRESS_LINK};
 pub use list::{ARCHIVE_SUFFIX, ERROR_DIRECTORY};
@@ -47,6 +49,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         AssistantRight::Read,
         &["backup.list", "backup.schedule.get"],
     );
+    r.for_assistants(AssistantRight::Change, &[CREATE]);
     r.require::<dyn Backups>()
         .require::<dyn TaskRunner>()
         .require::<Platform>()
@@ -57,6 +60,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(download::download())
         .function(delete::delete())
         .function(delete::preview())
+        .before(CREATE, assistant::spare_the_disk)
         .contribute(DashboardShortcut::new(CREATE, "backup.shortcut.create", "save").order(50))
         .menu(
             MenuNode::new(MENU_PATH, LIST)

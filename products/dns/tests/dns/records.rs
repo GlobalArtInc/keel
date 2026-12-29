@@ -2,11 +2,12 @@ use std::fs;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::ErrorCode;
+use keel::types::{AssistantRight, ErrorCode};
 use keel_testkit::{Harness, Reply, Who, tokio};
 
 use crate::support::{
-    Site, composed, create, data, dns, eventually, rows, state_becomes, zone_file_has,
+    Site, audited, composed, create, data, dns, eventually, rows, state_becomes, traced, unmarked,
+    zone_file_has,
 };
 
 const LIMIT: &str = "dns.record.max";
@@ -949,5 +950,74 @@ async fn a_new_outside_address_replaces_the_old_one_in_the_records_only_when_ask
 
     edit(Value::Null, true).await;
     assert_eq!(pointing(&inner).await, moved);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_assistant_adds_edits_and_deletes_one_record_at_a_time_and_leaves_its_mark() {
+    let site = Site::new();
+    let harness = audited(&site).await;
+    let zone = create(&harness, Who::A1, "example.org").await;
+    served(&harness, &site, &zone, "example.org").await;
+    let reading = harness.assistant(Who::A1, &[]);
+    let changing = harness.assistant(Who::A1, &[AssistantRight::Change]);
+    let removing = harness.assistant(Who::A1, &[AssistantRight::Remove]);
+    let added = json!({ "zone": zone, "type": "A", "name": "www", "value": "192.0.2.7" });
+    for assistant in [&reading, &removing] {
+        let reply = harness
+            .call_as_principal(assistant, "dns.record.create", added.clone())
+            .await;
+        assert_eq!(
+            reply.error().expect("a refusal").key,
+            "keel.error.token_scope"
+        );
+    }
+
+    let function = "dns.record.create";
+    let created = traced(&harness, &changing, "req-create", function, added).await;
+    let id = created["id"].clone();
+    zone_file_has(
+        &site,
+        "example.org",
+        &["www 3600 IN A 192.0.2.7".to_owned()],
+    )
+    .await;
+    let edit = json!({ "id": id, "type": "A", "name": "www", "value": "192.0.2.8", "ttl": 300 });
+    traced(&harness, &changing, "req-edit", "dns.record.edit", edit).await;
+    zone_file_has(&site, "example.org", &["www 300 IN A 192.0.2.8".to_owned()]).await;
+    let other = record(
+        &harness,
+        Who::A1,
+        json!({ "zone": zone, "type": "A", "name": "kept", "value": "192.0.2.9" }),
+    )
+    .await;
+
+    for (assistant, ids, key) in [
+        (&changing, json!([id]), "keel.error.token_scope"),
+        (
+            &removing,
+            json!([id, other["id"]]),
+            "keel.error.assistant.one",
+        ),
+    ] {
+        let reply = harness
+            .call_as_principal(assistant, "dns.record.delete", json!({ "ids": ids }))
+            .await;
+        assert_eq!(reply.error().expect("a refusal").key, key);
+    }
+    let function = "dns.record.delete";
+    let single = json!({ "ids": [id] });
+    let deleted = traced(&harness, &removing, "req-delete", function, single).await;
+    assert_eq!(deleted, json!({ "deleted": 1 }));
+    let left = "SELECT name FROM dns_record WHERE name IN ('www', 'kept')";
+    assert_eq!(rows(&harness, left).await, ["kept"]);
+
+    for request in ["req-create", "req-edit", "req-delete"] {
+        assert_eq!(
+            unmarked(&harness, request).await,
+            Vec::<String>::new(),
+            "{request}"
+        );
+    }
     harness.finish().await;
 }

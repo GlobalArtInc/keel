@@ -803,6 +803,8 @@ anew. A call waits 30 seconds for its change. The change is not cut then: the an
 and brings its result. Ownership is checked before the key, so the repeat of a deletion that has
 ended answers `keel.error.not_found` when the object has an owner. A function that answers a task
 gives `{ task: { id } }`, with a hint to look for it in `task.list` when that is open to the token.
+`backup.create` also answers `backup.error.recent`, `backup.error.daily`, `backup.error.space` or
+`backup.error.unmeasured` to an assistant ([02-functions.md](02-functions.md)).
 
 **Answers.** A result is `structuredContent` and the same JSON as text:
 `{ function?, untrusted: true, notice, data, hint?, truncated? }`, the notice saying that `data` is

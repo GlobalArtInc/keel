@@ -520,6 +520,18 @@ remove, unless `expiresAt` says otherwise, 365 at most, may be held to `ipAllow`
 once. `auth.assistant.list` lists these tokens and `auth.token.list` leaves them out. It ends as
 any token does: by `auth.token.revoke`, with its person, and with the way they signed in.
 
+**What `change` and `remove` risk.** An assistant reads text that others wrote: DNS records,
+names, the words of errors. An instruction can be hidden in that text, and the assistant may
+follow it as if its person had given it. A token with `change` can then, without asking anybody,
+add or rewrite DNS records and zones, which can lead a site or its mail to another server, start,
+stop and restart containers, restart a service of the server and make a backup of the panel. A
+token with `remove` can delete DNS records, one a call, and a deleted record does not come back.
+One object a call, the rate limit and the trail make the damage slower and visible; they do not
+prevent it. A revoked token makes no new call, but a task it has queued still runs. Whatever the
+assistant reads, names and addresses of people included, goes on to the provider of the
+assistant. Give these rights only when they are needed, and for a short time: such a token lives
+30 days unless told otherwise.
+
 ## What the SDK gives to modules
 
 ### `Owned` and `scope_by_account`

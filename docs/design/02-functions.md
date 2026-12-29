@@ -407,12 +407,60 @@ These rules judge what the module of the function declares, its own patches and 
 When the patch or the action of another module, an extension among them, makes the function break
 a rule, the server starts, the function loses its right and the log carries a warning.
 
-For a principal of `Scope::Assistant` the token-scope guard reads no mask: the name must not be
-on the closed list, the function must declare a right, the token must hold it and `mode` must
-agree with it. The check stands on the entered call, on `call.invoke_internal` and on
-`keel.export`, and a group call is refused whole. An array of more than one id in the `key` of
-the function answers `keel.error.assistant.one`. Level, permission, component, module guards and
-ownership apply as they do to the person.
+Besides its scope the principal of an assistant carries a mark, `Principal.assistant`, with the
+rights of the token. The mark stays when a function hands a nested call or a task a narrower
+scope, and a task stores it with its principal. For a marked principal the token-scope guard reads
+no mask: the scope must be the token's own `Scope::Assistant` or `Scope::Functions` naming the
+function letter for letter, so `Full`, `ReadOnly`, `Peer` and `x.*` are refused; the name must not
+be on the closed list; and the function must either declare a right that the token holds and
+`mode` agrees with, or be a step. The check stands on the entered call, on `call.invoke_internal`
+and on `keel.export`, and a group call is refused whole. An array of more than one id in the `key`
+of the function answers `keel.error.assistant.one`. Level, permission, component, module guards
+and ownership apply as they do to the person.
+
+A step is an internal function that finishes the work of an open one:
+
+```rust
+r.steps_for_assistants(&["containers.container.operation.run"]);
+```
+
+It is a function of the declaring module, without a right of its own, that opens no byte stream
+and is not on the closed list, or the server does not start. It stays unreachable from outside. A
+write step runs for a token with `change` or `remove`, a read step for any.
+
+The task runner asks the same question before it stores a task of a marked principal, so a
+refusal there cancels the whole call instead of leaving an operation that waits for a task which
+may never run. An open function therefore queues its task with `enqueue`, inside its transaction;
+a `spawn` after the commit only logs the refusal. No rule catches a function that builds a
+principal of its own and calls as that one, so every function given `Change` or `Remove` has a
+test that lists what grew from its call without the mark. The only such calls today are
+`containers.publication.behind` and `containers.publication.follow`, which the panel makes for
+itself after a container operation; the request id ties them to the call.
+
+The functions given today:
+
+| Right    | Functions                                                                                                     |
+|----------|---------------------------------------------------------------------------------------------------------------|
+| `Change` | `dns.record.create`, `dns.record.edit`, `dns.zone.create`, `dns.zone.edit`, `containers.container.start`, `containers.container.stop`, `containers.container.restart`, `hosting.service.restart`, `backup.create` |
+| `Remove` | `dns.record.delete`                                                                                           |
+
+The steps are `containers.container.operation.run`, `containers.container.operation.close` and
+`containers.container.polled`.
+
+`backup.create` fills the disk and nothing removes an archive made by hand, so a marked caller is
+refused, before the task is queued, when:
+
+- the newest archive of the panel is an hour old or younger: `backup.error.recent`;
+- three or more archives were made by hand, not by the schedule, in the last 24 hours:
+  `backup.error.daily`;
+- the free space of the backup directory is less than twice the size of the newest archive:
+  `backup.error.space`;
+- there is no archive yet, or an archive or the free space cannot be read:
+  `backup.error.unmeasured`.
+
+The same is checked again when the task starts, so of two tasks queued close together the second
+one fails. A repeat with the key of a queued backup is answered from the stored result before the
+check. A person is not held to any of this.
 
 Every call of an assistant that reaches the dispatcher raises an audit event, reads and refusals
 included, and its `via` column reads `assistant:<token id>`, whatever the transport of the nested

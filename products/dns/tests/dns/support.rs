@@ -5,10 +5,11 @@ use std::time::{Duration, SystemTime};
 
 use keel::prelude::*;
 use keel_dns_zones::api::Following;
+use keel_system::audit::api::Flush;
 use keel_system::cron::ERROR_RUNNING;
 use keel_system::cron::api::{Outcome, Scheduler};
 use keel_system::notify::POLL_JOB;
-use keel_testkit::{Builder, Harness, Reply, Who, tokio};
+use keel_testkit::{Builder, CallOptions, Harness, Reply, Who, tokio};
 
 use crate::named::Named;
 
@@ -290,6 +291,40 @@ pub(crate) async fn create(harness: &Harness, who: Who, name: &str) -> String {
         .call(who, "dns.zone.create", json!({ "name": name }))
         .await;
     data(&reply)["id"].as_str().expect("an id").to_owned()
+}
+
+pub(crate) async fn audited(site: &Site) -> Harness {
+    composed(site)
+        .module(&keel_system::audit::MODULE)
+        .boot()
+        .await
+}
+
+pub(crate) async fn traced(
+    harness: &Harness,
+    assistant: &Principal,
+    request: &str,
+    func: &str,
+    params: Value,
+) -> Value {
+    let options = CallOptions {
+        request_id: Some(request.to_owned()),
+        ..CallOptions::default()
+    };
+    let reply = harness.call_with(assistant, func, params, options).await;
+    data(&reply).clone()
+}
+
+pub(crate) async fn unmarked(harness: &Harness, request: &str) -> Vec<String> {
+    harness
+        .registry()
+        .services()
+        .get::<Flush>()
+        .expect("the audit module provides the flush")
+        .flush()
+        .await
+        .expect("the audit is written");
+    harness.unmarked(request).await
 }
 
 pub(crate) async fn rows(harness: &Harness, sql: &str) -> Vec<String> {

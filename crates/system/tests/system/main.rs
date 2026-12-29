@@ -63,6 +63,8 @@ mod backup;
 mod backup_alone;
 #[cfg(feature = "backup")]
 mod backup_archives;
+#[cfg(all(feature = "backup", feature = "audit"))]
+mod backup_assistants;
 #[cfg(feature = "backup")]
 mod backup_copies;
 #[cfg(feature = "backup")]
@@ -105,7 +107,7 @@ mod home;
 mod idp;
 #[cfg(all(feature = "auth", feature = "settings"))]
 mod mcp;
-#[cfg(all(feature = "auth", feature = "settings"))]
+#[cfg(all(feature = "auth", feature = "settings", feature = "backup"))]
 mod mcp_official;
 #[cfg(any(
     all(feature = "auth", feature = "audit"),

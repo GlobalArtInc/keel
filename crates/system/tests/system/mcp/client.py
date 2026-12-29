@@ -9,6 +9,9 @@ from mcp.client.streamable_http import streamable_http_client
 
 ERAS = {"auto": "2026-07-28", "legacy": "2025-11-25"}
 TOOLS = {"keel_find", "keel_describe", "keel_read"}
+CHANGE = "keel_change"
+BACKUP = "backup.create"
+BACKUP_KEY = "client-backup-1"
 LISTING = "keel.account.list"
 CLOSED = "auth.token.list"
 UNAVAILABLE = "keel.error.assistant.unavailable"
@@ -76,6 +79,20 @@ async def reads(url, token, mode, account, parent):
     check(set(statuses) <= {200, 202}, f"{mode} met the statuses {statuses}")
 
 
+async def backs_up(url, token, mode):
+    statuses = []
+    async with connected(url, token, mode, statuses) as client:
+        tools = {tool.name for tool in (await client.list_tools()).tools}
+        check(tools == TOOLS | {CHANGE}, f"the tools with the right to change are {tools}")
+
+        arguments = {"function": BACKUP, "idempotencyKey": BACKUP_KEY}
+        first = await answered(client, CHANGE, arguments)
+        again = await answered(client, CHANGE, arguments)
+        check(again == first, f"the repeat answered {again}, not {first}")
+    check(set(statuses) <= {200, 202}, f"{mode} met the statuses {statuses}")
+    return first["task"]["id"]
+
+
 async def turned_away(url, token, mode, status, origin=None):
     statuses = []
     try:
@@ -92,11 +109,15 @@ async def main():
     token = os.environ["KEEL_MCP_TOKEN"]
     account = os.environ["KEEL_MCP_ACCOUNT"]
     parent = os.environ["KEEL_MCP_PARENT"]
+    change_token = os.environ["KEEL_MCP_CHANGE_TOKEN"]
+    tasks = set()
     for mode, version in ERAS.items():
         await reads(url, token, mode, account, parent)
+        tasks.add(await backs_up(url, change_token, mode))
         await turned_away(url, f"kmt_{secrets.token_hex(24)}", mode, 401)
         await turned_away(url, token, mode, 403, FOREIGN_ORIGIN)
         print(f"passed {mode} {version}", flush=True)
+    check(len(tasks) == 1, f"one key started the tasks {tasks}")
 
 
 asyncio.run(main())

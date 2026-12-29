@@ -1095,6 +1095,8 @@ learn it from `BackupDir::customer_data()`. `keel backup` and `backup.create` al
 `<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup inspect
 <archive>` prints its manifest; the screen "Backups" runs `backup.create` as a task whose archive is
 offered for download. Both stay on this server; only the copies of the schedule below go to a storage.
+An assistant that asks for `backup.create` is held to limits of its own
+([02-functions.md](02-functions.md), "Functions open to assistants").
 Backups are readable by `keel` alone: the panel makes `<data_dir>/backups/` and the directories
 `.staging-*`, `.restore-*` and `pre-restart-*` with the mode 0700 and the files with 0600, also those it
 writes on the way. The dump before an update from the screen, `pre-update-*`, has the usual modes, and so
