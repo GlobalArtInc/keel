@@ -1048,6 +1048,11 @@ function selectingClick(event: Event): MouseEvent | null {
     .table_gone {
       display: none;
     }
+    @media ${MOBILE_QUERY} {
+      .pins {
+        flex-basis: 100%;
+      }
+    }
     .count {
       display: inline-block;
       height: 16px;

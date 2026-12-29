@@ -470,9 +470,9 @@ A column with `pinned` keeps its filter in sight: after the search and sort butt
 chosen value, else the first label and the number of the others ("memo +2"). A press opens the same
 choice of values as the header of the column, `phx-column-filter` over the same filters of the table,
 so both show one state, which is kept with the tab as every filter is; its reset button clears it
-and Escape closes it with the focus back on the pill. At 640 px and below the pills wrap after the
-search and sort buttons and share a line with the actions when they fit. The pill stands for the
-chip of its filter, so there is none beside it. A column cut from the descriptor has no pill.
+and Escape closes it with the focus back on the pill. At 640 px and below the pills take a line of
+their own under the search and sort buttons. The pill stands for the chip of its filter, so there is
+none beside it. A column cut from the descriptor has no pill.
 
 A filter with `unless` gives way to a choice made elsewhere: while the `scope` the list was opened
 with has a value for the parameter it names, the header of the column offers no filter and the pill
