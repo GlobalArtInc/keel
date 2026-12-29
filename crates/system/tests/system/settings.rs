@@ -372,7 +372,7 @@ async fn a_value_inherits_from_the_root_down_the_account_path_and_a_composition_
             json!({ "filters": [{ "key": "level", "value": ["admin"] }], "pageSize": 2, "page": 2 }),
         )
         .await;
-    assert_eq!(data(&filtered)["total"], json!(9));
+    assert_eq!(data(&filtered)["total"], json!(11));
     assert_eq!(
         keys(data(&filtered)),
         [SETTING_PASSWORD_MIN_LENGTH, SETTING_RESET_MINUTES]

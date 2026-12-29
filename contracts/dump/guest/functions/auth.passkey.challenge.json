@@ -8,8 +8,16 @@
     "level": "guest"
   },
   "params": {
-    "title": "Nothing",
-    "type": "object"
+    "title": "PasskeyAsk",
+    "type": "object",
+    "properties": {
+      "remember": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      }
+    }
   },
   "result": {
     "title": "PasskeyChallenge",
