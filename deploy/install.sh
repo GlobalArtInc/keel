@@ -1281,7 +1281,7 @@ CONF
 
 prepare_panel_signer() {
   begin "setting up the signer of the mail of panel"
-  if ! "$OPT/bin/current" panel setup mail --help >/dev/null 2>&1; then
+  if ! "$OPT/bin/current" panel setup mail --help 2>/dev/null | grep -F rspamd >/dev/null; then
     say "keel $version carries no signer of the mail"
     return
   fi

@@ -89,6 +89,16 @@ mod tests {
     pub(super) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     #[test]
+    fn the_help_of_the_mail_names_the_filter_the_installer_looks_for() {
+        use clap::CommandFactory;
+
+        let mut cli = Cli::command();
+        let setup = cli.find_subcommand_mut("setup").unwrap();
+        let mail = setup.find_subcommand_mut("mail").unwrap();
+        assert!(mail.render_long_help().to_string().contains("rspamd"));
+    }
+
+    #[test]
     fn the_command_line_is_whole_and_refuses_what_it_does_not_know() {
         use clap::CommandFactory;
 

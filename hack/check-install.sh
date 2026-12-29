@@ -857,9 +857,11 @@ prepared=$(mktemp -d)
 trap 'rm -rf "$prepared"; [ -z "${rehearsal:-}" ] || rm -rf "$rehearsal"' EXIT
 check "install.sh names the packages of panel" test "$(packages_of panel)" = "${panel_packages[*]} "
 check "install.sh installs the packages of dns" test "$(packages_of dns)" = "bind9 bind9-utils bind9-dnsutils "
+old_help='Install postfix and dovecot when they are missing, point them at the mailboxes of keel and start them when this run installed them'
+new_help=$(sed -n 's/^ *about = "\(Install postfix.*\)"$/\1/p' products/panel/src/setup/mod.rs)
 stub_keel() {
   mkdir -p "$1/opt/bin"
-  printf '%s\n' '#!/usr/bin/env bash' "case \"\$*\" in *--help) exit $2 ;; esac" 'echo "keel $*" >>"$calls"' "exit $3" >"$1/opt/bin/current"
+  printf '%s\n' '#!/usr/bin/env bash' "case \"\$*\" in *--help) echo '$2'; exit $(( ${#2} == 0 ? 2 : 0 )) ;; esac" 'echo "keel $*" >>"$calls"' "exit $3" >"$1/opt/bin/current"
   chmod 0755 "$1/opt/bin/current"
 }
 signer_after() {
@@ -871,9 +873,10 @@ signer_after() {
   printf '%s %s %s\n' "$(grep -c '^keel ' "$dir/calls")" "$missed" "$(grep -c 'goes unsigned' "$dir/said")"
   rm -rf "$dir"
 }
-check "install.sh does not ask a release without the signer to set it up" test "$(signer_after 2 0)" = "0 0 0"
-check "a refused signer stops no installation and is said" test "$(signer_after 0 1)" = "1 1 1"
-stub_keel "$prepared" 0 0
+check "install.sh does not ask a release that sets up the mail without the signer" test "$(signer_after "$old_help" 0)" = "0 0 0"
+check "install.sh does not ask a release that sets up no mail" test "$(signer_after '' 0)" = "0 0 0"
+check "a refused signer stops no installation and is said" test "$(signer_after "$new_help" 1)" = "1 1 1"
+stub_keel "$prepared" "$new_help" 0
 if prepare_panel_under "$prepared"; then
   check "install.sh sets up the signer of the mail after the units of panel are started" recorded_before "$prepared" "systemctl restart ${panel_units[*]}" "keel panel setup mail"
   check "a signer that is set up needs nothing more" test "$(cat "$prepared/mail-unsigned")" = 0
