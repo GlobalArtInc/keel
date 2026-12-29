@@ -11,7 +11,7 @@ use keel_containers_rules::names::{
 use keel_containers_rules::policy::RESERVED_NETWORKS;
 use keel_containers_rules::taint::{Seen, Uses};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::check::is_prepared;
 use crate::closed::Turn;
