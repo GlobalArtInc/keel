@@ -5,35 +5,42 @@ cd "$(dirname "$0")"
 . ../containers-stand/lib.sh
 
 SSH_PORT=${STAND_SSH_PORT:-2222}
-MEM=${STAND_MEM:-2048}
+MEM=${STAND_MEM:-4096}
+BEFORE=${STAND_BEFORE:-0.8.0-rc.75}
 ROOT=../..
-SIGNER=products/panel/src/setup/mail/signer
-UNIT=deploy/systemd/keel-mail-filter.service
-FILES=("$SIGNER/rspamd.conf" "$SIGNER/sign.lua" "$SIGNER/keel-panel-origin" "$SIGNER/master.cf"
-  "$UNIT")
+SCENARIO=
+KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/agent.yaml
+  bin/deploy/systemd/keel-mail-filter.service release.pub channel/version channel/beta/manifest.json)
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh [--fetch]
+usage: hack/mail-stand/run.sh <fresh | update | --fetch>
 
-Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the files
-that sign the mail of the programs of a server: $SIGNER and
-$UNIT. Nothing of keel is built: inside.sh applies the files
-to Postfix and rspamd of Debian, and says which letters are signed, that every letter arrives
-whatever happens to the signer, and who may reach its socket and keys.
+Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
+the mail that the programs of a server send, as the product panel sets it up.
 
-Output goes to \$STAND_OUT: results.md and logs/. --fetch only downloads and verifies the image.
+fresh installs keel of this tree: which letters are signed, that every letter arrives whatever
+happens to the signer, and who may reach its socket and keys: see fresh.sh.
+
+update installs keel $BEFORE, a release without the signer, or the one \$STAND_BEFORE names, updates
+it to keel of this tree and finishes the row Mail of the components, with letters on their way all
+the time: see update.sh.
+
+It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the product panel, and the
+directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
+version that names it) and release.pub, the key the channel is signed with. Output goes to
+\$STAND_OUT: results.md and logs/. --fetch only downloads and verifies the image.
 EOF
 }
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
-  '') ;;
+  fresh|update) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
 esac
-for file in "${FILES[@]}"; do
-  [ -f "$ROOT/$file" ] || die "$file is missing"
+for file in "${KEEL_FILES[@]}"; do
+  [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
 done
 
 OUT=${STAND_OUT:-$(mktemp -d)}
@@ -52,12 +59,24 @@ trap cleanup EXIT
 
 inside() { machine_ssh "$SSH_PORT" "$@"; }
 
+installer_of_the_release() {
+  local tag=refs/tags/keel-v$BEFORE
+  git -C "$ROOT" cat-file -e "$tag" 2>/dev/null \
+    || git -C "$ROOT" fetch -q --depth 1 origin "$tag:$tag" || die "there is no $tag"
+  git -C "$ROOT" show "$tag:deploy/install.sh"
+}
+
 copy_stand() {
-  local kit=$WORK/kit
+  local kit=$WORK/kit part=bin
   mkdir -p "$kit"
-  cp inside.sh ../containers-stand/lib.sh "$ROOT/$UNIT" "$kit/"
-  cp -r "$ROOT/$SIGNER" "$kit/signer"
+  cp fresh.sh update.sh mail.sh ../containers-stand/lib.sh "$kit/"
+  if [ "$SCENARIO" = update ]; then
+    part=channel
+    cp "$STAND_KEEL/release.pub" "$kit/"
+    installer_of_the_release >"$kit/install-before.sh"
+  fi
   tar -C "$kit" -cf - . | inside 'mkdir -p /root/stand && tar -C /root/stand --no-same-owner -xf -'
+  tar -C "$STAND_KEEL" -cf - "$part" | inside 'tar -C /root/stand --no-same-owner -xf -'
 }
 
 require_virtualisation
@@ -74,12 +93,13 @@ answers_ssh "$SSH_PORT" 5 "$!" || {
 copy_stand
 
 finished=1
-inside 'bash /root/stand/inside.sh' </dev/null 2>&1 | tee "$OUT/transcript.log" || finished=
+inside "STAND_BEFORE=$BEFORE timeout 2400 bash /root/stand/$SCENARIO.sh" </dev/null 2>&1 | tee "$OUT/transcript.log" || finished=
 inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
 if [ -z "$finished" ]; then
   tail -n 80 "$OUT/logs/mail.log" || true
-  printf 'FAIL E0 harness — inside.sh did not reach its end; see the logs\n' >>"$OUT/results.txt"
+  printf 'FAIL E0 harness — %s.sh did not reach its end; see the logs\n' "$SCENARIO" \
+    >>"$OUT/results.txt"
 fi
-render_results "Mail stand" "What broke"
+render_results "Mail stand: $SCENARIO" "What broke"
 [ "$STAND_FAILS" -eq 0 ] || die "$STAND_FAILS check(s) failed"
 say "the stand finished; results in $OUT"

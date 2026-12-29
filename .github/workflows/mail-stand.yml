@@ -5,9 +5,20 @@ on:
     paths:
       - 'hack/mail-stand/**'
       - 'hack/containers-stand/lib.sh'
+      - 'hack/release.py'
       - '.github/workflows/mail-stand.yml'
+      - 'deploy/install.sh'
+      - 'deploy/uninstall.sh'
+      - 'deploy/agent.yaml'
       - 'deploy/systemd/keel-mail-filter.service'
-      - 'products/panel/src/setup/mail/signer/**'
+      - 'crates/keel/src/setup.rs'
+      - 'crates/keel/src/policy_text.rs'
+      - 'crates/keel/src/privileged/**'
+      - 'crates/host-agent/src/policy.rs'
+      - 'crates/host-agent/src/software/**'
+      - 'crates/kernel/src/keel/components/**'
+      - 'products/panel/src/setup/**'
+      - 'products/panel/crates/hosting-mail/src/**'
   workflow_dispatch:
 
 permissions:
@@ -18,18 +29,100 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  signer:
-    name: signed mail of local programs
+  words:
+    name: words
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-
-    env:
-      STAND_CACHE: ${{ github.workspace }}/.image-cache
-      STAND_OUT: ${{ github.workspace }}/stand-out
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
+  build:
+    name: keel and a channel that offers it
+    needs: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    env:
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Build keel with demo, dns and panel, without its frontend
+        run: |
+          mkdir -p frontend/dist/shell "$STAND_KEEL/bin/deploy"
+          echo '<!doctype html>' >frontend/dist/shell/index.html
+          cargo build -p keel-bin --no-default-features --features demo,dns,panel
+          cargo build -p keel-release
+          cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/bin/"
+          cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
+            deploy/config-sample.yaml deploy/systemd "$STAND_KEEL/bin/deploy/"
+          strip --strip-debug "$STAND_KEEL/bin/keel"
+
+      - name: Sign a channel that offers it with a key of this run
+        run: |
+          release="${CARGO_TARGET_DIR:-target}/debug/keel-release"
+          version=$("$STAND_KEEL/bin/keel" --version | cut -d' ' -f2)
+          "$release" keygen --out "$RUNNER_TEMP/keys" --comment "mail stand" >/dev/null
+          echo "The mail stand." >"$RUNNER_TEMP/notes.txt"
+          python3 hack/release.py --dry-run --out "$STAND_KEEL/channel" --zstd-level 3 \
+            --tag "keel-v$version" --binary "$STAND_KEEL/bin/keel" \
+            --notes-file "$RUNNER_TEMP/notes.txt" --keel-release "$release" \
+            --key "$RUNNER_TEMP/keys/release.key" --verify-key "$RUNNER_TEMP/keys/release.pub"
+          cp "$RUNNER_TEMP/keys/release.pub" "$STAND_KEEL/"
+          echo "$version" >"$STAND_KEEL/channel/version"
+
+      - name: Hand them to the stand
+        uses: actions/upload-artifact@v4
+        with:
+          name: mail-stand-keel
+          path: ${{ env.STAND_KEEL }}
+          retention-days: 1
+          if-no-files-found: error
+
+  signer:
+    name: signed mail of local programs, ${{ matrix.scenario }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, update]
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take keel and the channel
+        uses: actions/download-artifact@v4
+        with:
+          name: mail-stand-keel
+          path: ${{ env.STAND_KEEL }}
 
       - name: Cache the Debian 13 cloud image
         uses: actions/cache@v4
@@ -49,13 +142,15 @@ jobs:
           test -e /dev/kvm
 
       - name: Prove the signer of the mail
-        run: hack/mail-stand/run.sh
+        run: |
+          chmod 0755 "$STAND_KEEL/bin/keel"
+          hack/mail-stand/run.sh ${{ matrix.scenario }}
 
       - name: Upload the logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-mail-stand
+          name: logs-mail-stand-${{ matrix.scenario }}
           path: |
             ${{ env.STAND_OUT }}/logs
             ${{ env.STAND_OUT }}/results.md
