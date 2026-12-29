@@ -1446,6 +1446,15 @@ start keel-mail-filter.service
         let room = Room::with_mail();
         room.run(APPLY).unwrap();
         room.put(FILTER_CONF, "older");
+        assert_eq!(
+            room.json()["changes"],
+            json!([
+                "remove /etc/keel-mail-filter/ready",
+                "write /etc/keel-mail-filter/rspamd.conf",
+                "restart keel-mail-filter.service",
+                "write /etc/keel-mail-filter/ready",
+            ])
+        );
         room.put("late-filter", "");
         let before = room.files();
         assert!(room.run(APPLY).is_err());

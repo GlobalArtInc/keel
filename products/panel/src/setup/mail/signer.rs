@@ -109,6 +109,7 @@ pub(super) struct Signer {
     policy: Option<(Found, String)>,
     ready: Found,
     is_wired: bool,
+    is_unmarked: bool,
 }
 
 pub(super) fn keep_the_stock_one_off(setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -217,6 +218,7 @@ impl Signer {
             policy: allowed(setup)?,
             ready: setup.file(READY)?,
             is_wired,
+            is_unmarked: false,
         })
     }
 
@@ -224,6 +226,7 @@ impl Signer {
         let changes = |change: &Change| change.found.content() != Some(change.after.as_slice());
         if self.policy.is_some() || self.files.iter().any(changes) {
             setup.remove(&self.ready)?;
+            self.is_unmarked = self.ready.content().is_some();
         }
         for (folder, rights) in FOLDERS {
             setup.own_folder(folder, rights)?;
@@ -254,6 +257,10 @@ impl Signer {
         setup.read_units(UNIT.unit)?;
         setup.service(&UNIT)?;
         setup.refresh(&AGENT)?;
+        if setup.is_check() && self.is_unmarked {
+            setup.plan(&format!("write {READY}"));
+            return Ok(());
+        }
         say_ready(setup)
     }
 }
