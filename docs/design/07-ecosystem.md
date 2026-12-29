@@ -924,8 +924,9 @@ addresses, is `Same`: it was written when the server had fewer. `withdraw` remov
 answers how many. A mail domain places its MX, its SPF and `_dmarc` = `v=DMARC1; p=none` when it
 is created and again by the action "publish records" (`hosting.mail.record.publish`);
 `hosting.mail.record.list` shows the same records to copy into a zone that is not here, and names
-in `zone` the zone of this server that has the exact name of the domain, null when there is none
-that the caller may see. `hosting.mail.domain.create` answers `needsRecords` when the zone is
+in `zone` the zone of this server that has the exact name of the domain, null when there is none;
+`zoneHidden` is true, and `zone` null, when the caller may not ask about zones.
+`hosting.mail.domain.create` answers `needsRecords` when the zone is
 elsewhere or a record did not get in. The SPF is
 `v=spf1 mx`, an `ip4:` or `ip6:` for every public address of the server and `-all`; an address
 behind NAT that nobody has named adds nothing. A zone at `dns.record.max` goes without its DMARC

@@ -8,7 +8,7 @@ use keel::sdk::sea_orm::{
     QuerySelect, Set,
 };
 use keel::types::ErrorCode;
-use keel_hosting_web::api::{DnsProvider, Placement, SiteZone};
+use keel_hosting_web::api::{DnsProvider, HeldZone, Placement, SiteZone};
 
 use crate::host::{Changed, Mail};
 use crate::{MANAGE, READ, STATE_ERROR, STATE_PENDING, check, domain, mailbox, names, records};
@@ -325,25 +325,34 @@ pub(crate) fn site_zone<P>(call: &Call<P>, row: &domain::Model) -> Result<SiteZo
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ZoneSeen {
+    Here(String),
+    Elsewhere,
+    Hidden,
+}
+
 pub(crate) async fn zone_held<P: Send + Sync>(
     call: &Call<P>,
     row: &domain::Model,
-) -> Result<Option<String>> {
+) -> Result<ZoneSeen> {
     let zone = site_zone(call, row)?;
     let dns = call.require::<dyn DnsProvider>()?;
     let invoke = |func: &str, params: Value| call.invoke(func, params);
-    match dns.holding(&invoke, &zone).await {
-        Ok(held) => Ok(held.filter(|one| one.name == row.name).map(|one| one.id)),
-        Err(error) if unseen(&error) => Ok(None),
-        Err(error) => Err(error),
-    }
+    seen(dns.holding(&invoke, &zone).await, &row.name)
 }
 
-fn unseen(error: &KeelError) -> bool {
-    match error.code() {
-        ErrorCode::Conflict | ErrorCode::Forbidden => true,
-        ErrorCode::NotFound => error.key() == NO_FUNCTION,
-        _ => false,
+fn seen(answer: Result<Option<HeldZone>>, name: &str) -> Result<ZoneSeen> {
+    match answer {
+        Ok(held) => Ok(held
+            .filter(|one| one.name == name)
+            .map_or(ZoneSeen::Elsewhere, |one| ZoneSeen::Here(one.id))),
+        Err(error) => match error.code() {
+            ErrorCode::Forbidden => Ok(ZoneSeen::Hidden),
+            ErrorCode::Conflict => Ok(ZoneSeen::Elsewhere),
+            ErrorCode::NotFound if error.key() == NO_FUNCTION => Ok(ZoneSeen::Elsewhere),
+            _ => Err(error),
+        },
     }
 }
 
@@ -406,5 +415,36 @@ async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
             .field("name")
             .param("name", name)),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_zone_the_caller_may_not_see_is_not_said_to_be_elsewhere() {
+        let asked = |error| seen(Err(error), "example.org").expect("an answer");
+        let refused = KeelError::with_key(ErrorCode::Forbidden, "keel.error.forbidden");
+        assert_eq!(asked(refused), ZoneSeen::Hidden);
+        let peer = KeelError::conflict("dns.peer.error.elsewhere");
+        assert_eq!(asked(peer), ZoneSeen::Elsewhere);
+        let absent = KeelError::with_key(ErrorCode::NotFound, NO_FUNCTION);
+        assert_eq!(asked(absent), ZoneSeen::Elsewhere);
+        let other = KeelError::not_found(NOT_FOUND);
+        assert!(seen(Err(other), "example.org").is_err());
+
+        let held = |name: &str| {
+            let zone = HeldZone {
+                id: "zone-1".to_owned(),
+                name: name.to_owned(),
+            };
+            seen(Ok(Some(zone)), "mail.example.org").expect("an answer")
+        };
+        assert_eq!(
+            held("mail.example.org"),
+            ZoneSeen::Here("zone-1".to_owned())
+        );
+        assert_eq!(held("example.org"), ZoneSeen::Elsewhere);
     }
 }

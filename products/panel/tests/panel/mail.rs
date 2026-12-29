@@ -260,6 +260,7 @@ async fn a_domain_with_a_zone_gets_mx_and_spf_through_the_bridge() {
         .call(Who::A1, RECORD_LIST, json!({ "id": domain }))
         .await;
     assert_eq!(data(&listed)["zone"], json!(zone));
+    assert_eq!(data(&listed)["zoneHidden"], false);
     let records = format!(
         "SELECT type || ' ' || name || ' ' || value || ' ' || coalesce(priority::text, '-') FROM dns_record WHERE zone_id = '{zone}' ORDER BY type, name COLLATE \"C\""
     );

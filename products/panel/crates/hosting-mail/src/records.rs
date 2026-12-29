@@ -8,7 +8,7 @@ use keel::sdk::{ServerAddress, ServerAddresses};
 use keel::types::{ErrorCode, net};
 use keel_hosting_web::api::{DnsProvider, Invoke, Placement, SiteZone, ZoneRecord};
 
-use crate::domains::{self, Batch};
+use crate::domains::{self, Batch, ZoneSeen};
 use crate::{MANAGE, READ, domain};
 
 const LIST: &str = "hosting.mail.record.list";
@@ -55,6 +55,8 @@ struct Listed {
     records: Vec<Needed>,
     note: Option<String>,
     zone: Option<String>,
+    #[serde(rename = "zoneHidden")]
+    zone_hidden: bool,
 }
 
 #[derive(Default, Serialize, JsonSchema)]
@@ -207,6 +209,7 @@ fn listed(domain: &str, public: &[IpAddr], key: Option<SigningKey<'_>>) -> Liste
         records,
         note,
         zone: None,
+        zone_hidden: false,
     }
 }
 
@@ -219,8 +222,14 @@ pub(crate) fn list() -> FunctionDef {
             let row = domains::held(&call, &call.params().id).await?;
             let addresses = call.require::<dyn ServerAddresses>()?;
             let public = public(&addresses.list(call.db()).await?);
+            let (zone, zone_hidden) = match domains::zone_held(&call, &row).await? {
+                ZoneSeen::Here(id) => (Some(id), false),
+                ZoneSeen::Elsewhere => (None, false),
+                ZoneSeen::Hidden => (None, true),
+            };
             Ok(Listed {
-                zone: domains::zone_held(&call, &row).await?,
+                zone,
+                zone_hidden,
                 ..listed(&row.name, &public, None)
             })
         })

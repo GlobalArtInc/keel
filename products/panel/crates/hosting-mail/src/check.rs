@@ -69,6 +69,11 @@ impl Finding {
         self
     }
 
+    fn uncut(mut self, name: &str, value: String) -> Self {
+        self.params.insert(name.to_owned(), value);
+        self
+    }
+
     fn expected(mut self, value: impl Into<Option<String>>) -> Self {
         self.expected = value.into();
         self
@@ -327,7 +332,7 @@ async fn spf(dns: &dyn Dns, domain: &str, server: &Server) -> Finding {
         let add: Vec<String> = refused.into_iter().map(records::sender).collect();
         return answer(Status::Error, "hosting.mail.check.spf.refused")
             .param("addresses", addresses.join(", "))
-            .param("add", add.join(" "));
+            .uncut("add", add.join(" "));
     }
     match stopped {
         Some(stop) => answer(Status::Unknown, stop.key()),
@@ -1203,6 +1208,22 @@ mod tests {
             assert_eq!(keys, [first.as_slice(), &["asked_itself"]].concat());
             assert_eq!(rows[4].status, Status::Unknown);
         }
+    }
+
+    #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]
+    async fn every_sender_to_add_is_named_whole() {
+        let addresses: Vec<String> = (1..=40).map(|host| format!("2001:db8::1:{host}")).collect();
+        let standing: Vec<(&str, Option<&str>)> = addresses
+            .iter()
+            .map(|address| (address.as_str(), None))
+            .collect();
+        let dns = Fake::but(&[("example.org", "TXT", "v=spf1 -all")]);
+        let row = spf(&dns, "example.org", &server(&standing)).await;
+        let senders: Vec<String> = addresses
+            .iter()
+            .map(|address| format!("ip6:{address}"))
+            .collect();
+        assert_eq!(row.params["add"], senders.join(" "));
     }
 
     #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]

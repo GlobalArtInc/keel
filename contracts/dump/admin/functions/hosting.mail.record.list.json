@@ -50,10 +50,14 @@
           "string",
           "null"
         ]
+      },
+      "zoneHidden": {
+        "type": "boolean"
       }
     },
     "required": [
-      "records"
+      "records",
+      "zoneHidden"
     ],
     "$defs": {
       "HostingMailRecord": {
