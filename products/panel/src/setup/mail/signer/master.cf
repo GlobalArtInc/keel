@@ -1,4 +1,6 @@
 keel-cleanup unix n       -       n       -       0       cleanup
-  -o header_checks=regexp:/etc/postfix/keel/keel-panel-origin
+  -o { header_checks = @header_checks@ }
+  -o { mime_header_checks = @mime_header_checks@ }
+  -o { nested_header_checks = @nested_header_checks@ }
   -o { non_smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=accept } }
   -o milter_macro_daemon_name=keel-local

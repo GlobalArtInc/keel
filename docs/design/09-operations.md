@@ -427,18 +427,26 @@ user file and per-login directory), writes the `main.cf` keys, the dovecot drop-
 syntax of Debian 13, the PAM service `keel-panel-ftp` and a `vsftpd.conf` for guest users (the
 previous one kept as `.orig`), checks each with the check the policy names, and enables and
 restarts `nginx`, `mariadb`, `postfix`, `dovecot`, `vsftpd` and every `php*-fpm` unit, stopping
-when one of them does not run. The preparation is idempotent and lives in the installer rather
+when one of them does not run. Then it runs `keel panel setup mail` of the release, which finds the mail
+prepared and adds the signer with its package `rspamd`; a refusal of that command does not stop the
+installation, since the mail works without the signer, and the report repeats that the mail of the
+programs of the server goes unsigned. The preparation is idempotent and lives in the installer rather
 than in a hook of the release. For `dns` the same preparation is also the command `keel dns setup`,
 and for the parts of `panel` it is `keel panel setup web`, `mail` and `ftp` ("Setups of products" below);
 the agent installs MariaDB itself ("Installing and removing MariaDB" in [06-host.md](06-host.md)).
 
-Installing a second product later is `keel product enable <id>` followed by the restart it
-requests; the restart runs the same drain and pre-change logical dump as an update, and the new
-product's modules migrate before the port opens. Enabling `panel` this way prepares none of its
-daemons; the operator runs `keel panel setup web`, best before the restart, since `keel.service`
-may write the transfer root only after one, and `mail` and `ftp`, or turns the components on in the
-panel ([deploy/README.md](../../deploy/README.md)). `uninstall.sh`
-leaves the packages of a product and their configuration in place.
+Installing a second product later is `keel product enable <id>` followed by the restart it requests;
+the restart runs the same drain and pre-change logical dump as an update, and the new product's
+modules migrate before the port opens. Enabling `panel` this way prepares none of its daemons; the
+operator runs `keel panel setup web`, best before the restart, since `keel.service` may write the
+transfer root only after one, and `mail` and `ftp`, or turns the components on in the panel
+([deploy/README.md](../../deploy/README.md)). `uninstall.sh` leaves the packages of a product and
+their configuration in place, but takes the signer of the mail out of postfix: `master.cf` reads files
+of keel for it. It removes `cleanup_service_name=keel-cleanup` and the service `keel-cleanup`, reloads
+postfix and then removes `keel-mail-filter.service`, `/etc/keel-mail-filter` and
+`/var/lib/keel-mail-filter`; when postfix does not take the change, all of them stay and the script
+says what is left. The keys in `/var/lib/keel-panel-dkim` go with `--purge` alone, and
+`rspamd.service` stays masked.
 
 `uninstall.sh --purge` removes the installation together with its data. On a node the script starts with
 `keel agent check --stage empty` and stops unless that says the node is empty; only `--with-machines` goes
@@ -541,13 +549,14 @@ reloads it. BIND counts as prepared in the lists of the panel when the index is 
 | `zones_refused` | it refuses the configuration with the index and one more zone behind it: a zone of the index is served already, or the configuration keeps its zones in views |
 | `masked` | `named.service` has to start and is masked |
 
-`keel panel setup mail` installs `postfix`, `dovecot-core`, `dovecot-imapd` and `dovecot-lmtpd`. After
-`apt-get update` and before the packages it looks once more at the version of dovecot on offer and
-answers the questions of postfix: `Internet Site` with the name of `/etc/mailname`, or else of the host;
-where a `main.cf` was left by a postfix that was removed, `No configuration`, which leaves that file
-as it is. Then it adds the system user `vmail`, makes `/etc/postfix/keel`, `/etc/dovecot/keel` and
-`/var/lib/keel-panel-mail`, the three empty maps with their `.db` files and the empty passwd-file, each
-only when it is missing, and writes two files. The three directories belong to keel, so one that is
+`keel panel setup mail` installs `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd` and
+`rspamd`. After `apt-get update` and before the packages it looks once more at the version of dovecot
+on offer, masks `rspamd.service` when rspamd is not installed, and answers the questions of postfix:
+`Internet Site` with the name of `/etc/mailname`, or else of the host; where a `main.cf` was left by a
+postfix that was removed, `No configuration`, which leaves that file as it is. Then it adds the system
+user `vmail`, makes `/etc/postfix/keel`, `/etc/dovecot/keel` and `/var/lib/keel-panel-mail`, the three
+empty maps with their `.db` files and the empty passwd-file, each only when it is missing, and writes
+these two files and those of the signer below. The three directories belong to keel, so one that is
 there with another owner or mode gets the right ones; what is in it is not touched. The files:
 
 - `/etc/dovecot/conf.d/90-keel-panel.conf`, which belongs to keel: other contents are replaced;
@@ -555,10 +564,11 @@ there with another owner or mode gets the right ones; what is in it is not touch
   `virtual_alias_maps` and `virtual_transport` are added when they are not set, are empty or hold the
   default of postfix. A value that names the map of keel, alone or among others, is left as it is.
 
-Then `doveconf -n` and `postfix check` have to pass and `postconf` has to show the four settings, else
-both files are put back as they were. A change of the first file restarts `dovecot.service`, one of the
-second reloads `postfix.service`. The check of the setup asks `postconf -n` instead of `postfix check`,
-since that one also writes to the spool of postfix.
+Then `doveconf -n` and `postfix check` have to pass, `postconf` has to show the four settings and the
+two services of the signer, and `rspamadm configtest` has to accept the configuration of the signer,
+else every file is put back as it was. A change of the first file restarts `dovecot.service`, one of
+the second or of `master.cf` reloads `postfix.service`. The check of the setup asks `postconf -n`
+instead of `postfix check`, since that one also writes to the spool of postfix.
 
 | Refusal | When |
 |---------|------|
@@ -571,7 +581,11 @@ since that one also writes to the spool of postfix.
 | `own_dovecot_conf` | the configuration of dovecot is not the one of its packages, or `dovecot.conf` does not include `conf.d/*.conf` |
 | `system_mail` | dovecot was installed before keel and serves mail of the users of the server; the refusal names it |
 | `postfix_check`, `dovecot_check` | postfix or dovecot refuses its configuration |
-| `vmail_taken` | there is a user `vmail` with the number 0 or without a group of that name |
+| `vmail_taken`, `mail_filter_taken` | there is a user `vmail` or `keel-mail-filter` with the number 0 or without a group of that name |
+| `own_milter` | the mail of the programs of the server goes through somebody else's filter already: `main.cf` sets `non_smtpd_milters` or `cleanup_service_name`, or in `master.cf` the service `pickup` names another cleanup service or the service `cleanup` has options of its own |
+| `own_master_cf` | `/etc/postfix/master.cf` is missing or does not have exactly one service `pickup` |
+| `mail_filter_check` | rspamd refuses the configuration of the signer |
+| `policy`, `policy_layout` | `/etc/keel/agent.yaml` does not parse, or is laid out so that the class `mail_signing` cannot be added to it without a change of anything else |
 
 The dovecot of Debian serves the mail of the users of the server out of the box, and
 `90-keel-panel.conf` moves every mailbox to `~/Maildir`. So while that file is not there, whatever it
@@ -589,6 +603,39 @@ would hold, the setup looks whether dovecot has somebody to serve:
   a repeat after a run that failed or was killed is not refused, and a dovecot root installed after
   such a run is looked at like any other. Without an entry, after the log was rotated for instance,
   dovecot counts as somebody else's.
+
+The signer puts a DKIM signature on the letters the programs of the server hand to `sendmail`: PHP,
+cron, scripts. It is a second rspamd beside the one of the distribution, which stays off: the unit
+`keel-mail-filter.service` of the user `keel-mail-filter`, without a network and without capabilities,
+reads `/etc/keel-mail-filter/rspamd.conf`, runs the DKIM module and nothing else and listens on
+`/run/keel-mail-filter/milter.sock`. An rspamd that was on the server before is neither masked nor
+stopped, and its configuration is not touched.
+
+- In `master.cf` the service `pickup` gets `-o cleanup_service_name=keel-cleanup`, and at the end of the
+  file comes the service `keel-cleanup`, a second `cleanup` that asks the signer. Mail that comes over
+  SMTP goes through the service `cleanup` as before. The rest of the file stays as it is.
+- `keel-cleanup` reads `/etc/keel-mail-filter/origin` as its first `header_checks`. The rules drop
+  every header `X-Keel-Origin` a program has written and add one with the number of the user postfix
+  names in the `Received` line of its own. `sign.lua` reads it and lets the domain of `From` be signed
+  only when `/var/lib/keel-panel-dkim/signers` names that user for that domain.
+  The file is root's and lies outside the `file_roots` of the policy, so the panel cannot rewrite it.
+  A `header_checks` of `main.cf` follows after ours, and of a line both have a rule for, postfix
+  applies the first. `mime_header_checks` and `nested_header_checks` are written out as `main.cf` has
+  them, or empty: by default postfix takes `header_checks` for them, and an attached letter would be
+  changed.
+- When the signer does not answer, postfix sends the letter as it is; a signer that hangs costs a letter
+  about ten seconds. A process of the signer that hangs is killed and replaced by its main process in
+  about half a minute.
+  When the signer cannot tell who sent a letter, it leaves the letter unsigned. The setup makes no keys of domains: while there is no
+  `signers`, every letter goes unsigned.
+- `/etc/keel/mail-keys.key`, `0600` of root, is the key that seals the private keys of the domains. It is
+  made once, from 32 bytes of the generator of the kernel, and never written again.
+- `/etc/keel/agent.yaml` gets the class `mail_signing` of the product `panel` when it does not have it
+  ([06-host.md](06-host.md)); then `keel-privileged.service` is restarted.
+
+Dovecot and postfix are started and reloaded before the signer, so a signer that does not start leaves
+the mail working. Once the signer is set up, a later run without `--turn-on` does not start it when root
+has stopped it.
 
 `keel panel setup ftp` installs `vsftpd` and `libpam-pwdfile` and makes `/etc/vsftpd`, in it `keel` and
 `keel-users` with mode `0700`, and an empty `keel/keel-panel-passwd` with mode `0600` when there is none.

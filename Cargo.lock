@@ -3212,6 +3212,7 @@ dependencies = [
  "keel-system",
  "keel-testkit",
  "md-5",
+ "rand 0.10.2",
  "rcgen",
  "rustls",
  "tar",

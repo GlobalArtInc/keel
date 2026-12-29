@@ -36,7 +36,7 @@ enum Part {
     )]
     Ftp(Asked),
     #[command(
-        about = "Install postfix and dovecot when they are missing, point them at the mailboxes of keel and start them when this run installed them"
+        about = "Install postfix, dovecot and rspamd when they are missing, point them at the mailboxes of keel, sign the mail of the programs of this server and start what this run installed"
     )]
     Mail(MailAsked),
     #[command(
@@ -52,7 +52,7 @@ struct MailAsked {
     #[arg(
         long,
         conflicts_with_all = ["check", "json", "turn_on"],
-        help = "Only answer the questions of the packages, for a program that installs them itself"
+        help = "Only answer the questions of the packages and keep the stock filter of rspamd from starting, for a program that installs them itself"
     )]
     before_packages: bool,
 }

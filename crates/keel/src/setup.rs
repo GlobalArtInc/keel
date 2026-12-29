@@ -391,20 +391,29 @@ impl<'a> Setup<'a> {
 
     pub fn own_folder(&mut self, folder: &str, rights: Rights) -> Result<(), Fault> {
         self.folder(folder, rights)?;
-        let Some(found) = self.look(folder)? else {
-            return Ok(());
-        };
+        match self.look(folder)? {
+            Some(found) => self.own(folder, Owned::of(&found), rights),
+            None => Ok(()),
+        }
+    }
+
+    pub fn own_file(&mut self, file: &'static str, rights: Rights) -> Result<(), Fault> {
+        match self.file(file)?.owned {
+            Some(now) => self.own(file, now, rights),
+            None => Ok(()),
+        }
+    }
+
+    fn own(&mut self, path: &str, now: Owned, rights: Rights) -> Result<(), Fault> {
         let owned = match self.owned(rights) {
             Ok(owned) => Some(owned),
             Err(Fault::Unknown { .. }) if self.asked.check => None,
             Err(fault) => return Err(fault),
         };
-        if owned == Some(Owned::of(&found))
-            || !self.plan(&format!("set the owner and the mode of {folder}"))
-        {
+        if owned == Some(now) || !self.plan(&format!("set the owner and the mode of {path}")) {
             return Ok(());
         }
-        let path = self.path(folder);
+        let path = self.path(path);
         let owned = self.owned(rights)?;
         File::open(&path)
             .and_then(|found| owned.give(&found))
@@ -513,6 +522,15 @@ impl<'a> Setup<'a> {
         self.put_back(found.file)
     }
 
+    pub fn keep(&self, found: &Found, beside: &'static str) -> Result<(), Fault> {
+        match (found.content(), found.owned) {
+            (Some(content), Some(owned)) => {
+                Staged::write(self.path(beside), content, owned)?.put(false)
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn trial(&self, text: &str) -> Result<NamedTempFile, Fault> {
         let run = self.path(RUN);
         let mut trial = tempfile::Builder::new()
@@ -521,6 +539,39 @@ impl<'a> Setup<'a> {
             .map_err(at(&run))?;
         trial.write_all(text.as_bytes()).map_err(at(&run))?;
         Ok(trial)
+    }
+
+    pub fn bring(&mut self, service: &Service, is_new: bool) -> Result<(), Fault> {
+        let unit = service.unit;
+        if !is_new && !self.is_marked(unit, START)? {
+            return Ok(());
+        }
+        self.brought.insert(unit);
+        match self.asked.check {
+            true => Ok(()),
+            false => self.mark(unit, START),
+        }
+    }
+
+    pub fn read_units(&mut self, unit: &str) -> Result<(), Fault> {
+        let args = ["show", "--property=NeedDaemonReload", "--value", unit];
+        let answer = self.ask(SYSTEMCTL, &args, FOR_A_QUESTION)?.whole()?;
+        if answer.out.trim() != "yes" || !self.plan("make systemd read its units again") {
+            return Ok(());
+        }
+        self.done(SYSTEMCTL, &["daemon-reload"], FOR_A_SERVICE)
+    }
+
+    pub fn refresh(&mut self, service: &Service) -> Result<(), Fault> {
+        let unit = service.unit;
+        let is_stale = self.stale.contains(unit) || self.is_marked(unit, STALE)?;
+        if is_stale && is_up(&self.state("is-active", unit)?) {
+            self.turn(service.refresh.verb(), unit)?;
+        }
+        match self.asked.check {
+            true => Ok(()),
+            false => self.unmark(unit, STALE),
+        }
     }
 
     pub fn service(&mut self, service: &Service) -> Result<(), Fault> {
@@ -1031,6 +1082,31 @@ mod tests {
             setup.restore(&first, b"one").unwrap();
             let is_marked = setup.is_marked(THING.unit, STALE).unwrap();
             assert_eq!(is_marked, is_left || has_other);
+        }
+    }
+
+    #[test]
+    fn a_file_gets_its_rights_back_and_is_kept_as_it_was_beside_the_new_one() {
+        const KEPT_AS: &str = "/etc/thing.conf.before";
+        let room = room();
+        let path = room.path().join("etc/thing.conf");
+        let kept = room.path().join("etc/thing.conf.before");
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o7777;
+        let mut say = |_: &str| {};
+        let mut setup = Setup::new(room.path(), Asked::default(), &mut say);
+        setup.own_file(FILE, RIGHTS).unwrap();
+        assert!(!path.exists());
+        fs::write(&path, "one").unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o666)).unwrap();
+        setup.own_file(FILE, RIGHTS).unwrap();
+        assert_eq!(mode(&path), 0o640);
+
+        for text in ["one", "two"] {
+            fs::write(&path, text).unwrap();
+            let found = setup.file(FILE).unwrap();
+            setup.keep(&found, KEPT_AS).unwrap();
+            assert_eq!(fs::read_to_string(&kept).unwrap(), text);
+            assert_eq!(mode(&kept), 0o640);
         }
     }
 
