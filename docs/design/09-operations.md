@@ -81,8 +81,11 @@ every first-party product, with the one shell build embedded:
   next build to 80,059,792, without a new dependency, and the cap went to 85,000,000. The backups of
   databases on other servers, the containers turned on from the panel and the installation of the
   programs of a component brought rc.63 to 84,978,384 and the next build to 85,256,944, again code of
-  the product, so `hack/size-cap` holds 90,000,000 bytes for the rebuilding of a server from its
-  copies and for a second server. `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build workflow after
+  the product, and the cap went to 90,000,000 for the rebuilding of a server from its copies and for
+  a second server. The check of the DNS records of a mail domain and the reading of the panel by an
+  assistant brought 0.8.0-rc.77 to 89,337,808, so `hack/size-cap` holds 100,000,000 bytes for the
+  signing of mail, the firewall, the catalogue of applications and the changes made by an assistant.
+  `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build workflow after
   `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
   cap given as an argument and a cap file without a number, and in the release workflow in place of
   its 40 MB limit. The last size measured before the cap, at the start of M5, was 33,777,536 bytes;

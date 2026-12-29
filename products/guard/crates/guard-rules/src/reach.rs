@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use ipnet::IpNet;
 
-use crate::rules::{Opening, Protocol, Version, Who};
+use crate::rules::{Opening, PortRange, Protocol, Version, Who};
 
 const WORK_LIMIT: usize = 50_000_000;
 
@@ -13,6 +13,12 @@ pub fn verdict(version: &Version, protocol: Protocol, port: u16, address: IpAddr
         opening.protocol == protocol
             && opening.ports.iter().any(|ports| ports.contains(port))
             && opening.who.admits(address)
+    })
+}
+
+pub fn is_shut(version: &Version, protocol: Protocol, port: u16) -> bool {
+    !version.openings().iter().any(|opening| {
+        opening.protocol == protocol && opening.ports.iter().any(|ports| ports.contains(port))
     })
 }
 
@@ -26,6 +32,21 @@ pub fn narrows(old: Option<&Version>, new: &Version) -> bool {
         || [Protocol::Tcp, Protocol::Udp]
             .into_iter()
             .any(|protocol| closes(&before, &after, protocol))
+}
+
+pub fn closes_datagrams(old: Option<&Version>, new: &Version, heard: &[PortRange]) -> bool {
+    let before = old.map_or_else(
+        || {
+            vec![Opening {
+                protocol: Protocol::Udp,
+                ports: heard.to_vec(),
+                who: Who::Everyone,
+            }]
+        },
+        Version::openings,
+    );
+    old.is_some_and(|old| !new.uplinks().is_subset(old.uplinks()))
+        || closes(&before, &new.openings(), Protocol::Udp)
 }
 
 fn closes(before: &[Opening<'_>], after: &[Opening<'_>], protocol: Protocol) -> bool {

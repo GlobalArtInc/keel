@@ -507,7 +507,7 @@ jobs:
   guard-rules:
     name: firewall rules on the kernel of Debian 13
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && contains(needs.scope.outputs.crates, 'keel-guard-rules') }}
+    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && contains(needs.scope.outputs.crates, 'keel-guard-') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 

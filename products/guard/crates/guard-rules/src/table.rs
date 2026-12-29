@@ -4,11 +4,17 @@ use std::net::IpAddr;
 use std::num::{NonZeroU16, NonZeroU32};
 
 use ipnet::IpNet;
+use serde::{Deserialize, Serialize};
 
 use crate::rules::{FTP_PORT, PortRange, Version, Who};
 
 pub const TABLE: &str = "keel_guard";
 pub const VERSION_ID_LIMIT: usize = 32;
+
+pub(crate) const VERSION_CHAIN: &str = "version_";
+pub(crate) const TRIAL: &str = "trial";
+pub(crate) const OPENED: &str = "opened4";
+pub(crate) const OPENED_V6: &str = "opened6";
 
 const ACCEPT: &str = "accept";
 const TAKEN: &str = "goto taken";
@@ -30,8 +36,17 @@ pub enum Unwritable {
     EntryIsSsh,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
 pub struct VersionId(String);
+
+impl TryFrom<String> for VersionId {
+    type Error = Unwritable;
+
+    fn try_from(text: String) -> Result<Self, Unwritable> {
+        Self::new(text)
+    }
+}
 
 impl VersionId {
     pub fn new(text: impl Into<String>) -> Result<Self, Unwritable> {
@@ -119,10 +134,10 @@ impl Trial<'_> {
         next.extend(decisions(self.new, UPLINKS, TAKEN));
         let body = [
             helper(&versions),
-            countdown("trial", trial),
+            countdown(TRIAL, trial),
             countdown("grace", grace),
-            opened_of("opened4", "ipv4_addr", opened),
-            opened_of("opened6", "ipv6_addr", opened),
+            opened_of(OPENED, "ipv4_addr", opened),
+            opened_of(OPENED_V6, "ipv6_addr", opened),
             uplinks_of(UPLINKS, self.new),
             former_uplinks,
             input(self.id, "        meta nfproto @trial goto next\n"),
@@ -145,7 +160,7 @@ impl Trial<'_> {
         let mut lines = Vec::new();
         if !ports.is_empty() {
             let ports = set_of(ports);
-            for (family, set) in [("ip", "opened4"), ("ip6", "opened6")] {
+            for (family, set) in [("ip", OPENED), ("ip6", OPENED_V6)] {
                 lines.push(format!(
                     "{OPENING_FLAGS} == syn tcp dport {ports} \
                      add @{set} {{ {family} saddr . tcp sport . tcp dport }}"
@@ -157,8 +172,12 @@ impl Trial<'_> {
     }
 }
 
+pub fn absent() -> String {
+    format!("add table inet {TABLE}\ndelete table inet {TABLE}\n")
+}
+
 fn table(body: &str) -> String {
-    format!("add table inet {TABLE}\ndelete table inet {TABLE}\ntable inet {TABLE} {{\n{body}}}\n")
+    format!("{}table inet {TABLE} {{\n{body}}}\n", absent())
 }
 
 fn helper(versions: &[&Version]) -> String {
@@ -199,7 +218,7 @@ fn uplinks_of(set: &str, version: &Version) -> String {
 fn input(id: &VersionId, trial: &str) -> String {
     let id = id.as_str();
     format!(
-        r#"    chain version_{id} {{
+        r#"    chain {VERSION_CHAIN}{id} {{
     }}
     chain input {{
         type filter hook input priority filter; policy accept;
@@ -223,8 +242,8 @@ fn reset(entry: Entry) -> String {
     let address = entry.address.to_canonical();
     let port = entry.port;
     let (family, set) = match address {
-        IpAddr::V4(_) => ("ip", "opened4"),
-        IpAddr::V6(_) => ("ip6", "opened6"),
+        IpAddr::V4(_) => ("ip", OPENED),
+        IpAddr::V6(_) => ("ip6", OPENED_V6),
     };
     format!(
         "{family} saddr {address} tcp dport {port} {OPENING_FLAGS} != syn \

@@ -12,11 +12,11 @@ repository.workspace = true
 [dependencies]
 ipnet = { workspace = true, features = ["serde"] }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
 nix = { workspace = true }
 proptest = { workspace = true }
-serde_json = { workspace = true }
 socket2 = { workspace = true }
