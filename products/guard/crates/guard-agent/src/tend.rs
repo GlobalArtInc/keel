@@ -92,6 +92,7 @@ impl<S: System> Guard<S> {
         let grown = self.proven_system().and_then(|()| {
             let grown = grown(&version, &added, published)?;
             let id = fresh_id(store)?;
+            store.ask(&id)?;
             self.apply(store, Some(&current), &id, &grown)
         });
         if tended.note(grown).is_some() {

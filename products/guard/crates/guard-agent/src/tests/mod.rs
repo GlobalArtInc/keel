@@ -10,6 +10,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::num::NonZeroU16;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use keel_guard_rules::foreign::Signs;
@@ -49,7 +50,8 @@ struct World {
     refuses: fn(&str) -> bool,
 }
 
-struct Fake(RefCell<World>);
+#[derive(Clone)]
+struct Fake(Rc<RefCell<World>>);
 
 fn port(number: u16) -> NonZeroU16 {
     NonZeroU16::new(number).unwrap()
@@ -139,7 +141,7 @@ fn release(id: &str, version: &str) -> Release {
 
 impl Fake {
     fn new() -> Self {
-        Self(RefCell::new(World {
+        Self(Rc::new(RefCell::new(World {
             now: 0,
             boot: 1,
             kernel: None,
@@ -150,7 +152,7 @@ impl Fake {
             ruleset: Ok(EMPTY.to_owned()),
             seat: Err("nobody sits here".to_owned()),
             refuses: |_| false,
-        }))
+        })))
     }
 }
 
@@ -298,15 +300,23 @@ fn ask(name: &str, rules: Rules) -> Change {
     }
 }
 
+fn guard_at(root: PathBuf, system: Fake) -> Guard<Fake> {
+    let owner = nix::unistd::geteuid().as_raw();
+    Guard::new(system, BTreeSet::new())
+        .at(root, owner)
+        .timed(Times::default(), Duration::from_millis(50))
+}
+
 impl Room {
+    fn another(&self) -> Guard<Fake> {
+        guard_at(self.root.clone(), self.guard.system.clone())
+    }
+
     fn new() -> Self {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap().join("guard");
-        let owner = nix::unistd::geteuid().as_raw();
         Self {
-            guard: Guard::new(Fake::new(), BTreeSet::new())
-                .at(root.clone(), owner)
-                .timed(Times::default(), Duration::from_millis(200)),
+            guard: guard_at(root.clone(), Fake::new()),
             root,
             _temporary: temporary,
         }

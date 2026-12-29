@@ -93,6 +93,12 @@ takes no room on the disk, and the same change asked again is not tried again. A
 older release, is neither dropped nor read as empty: nothing is changed, the loaded and the confirmed
 rules stay, and the panel says so.
 
+Loading rules and moving links happen under a short lock of their own, after the links are compared with
+the ones the step began from; `keel guard off` takes that lock alone and goes on without it when it is
+stuck. A change marks what it asks with a link `asked`, which turning off removes, so a change that was
+on its way cannot turn the firewall back on. The tables are checked by `nft` before anything on the disk
+points at them.
+
 A change that only opens, and turning the firewall off, take effect without a trial. One trial runs
 at a time. Whether a change closes anything is judged on two whole versions, so a port or a
 network of `always_from` that is gone and a bridge that now leads outside count too, and a comparison too large to finish counts as

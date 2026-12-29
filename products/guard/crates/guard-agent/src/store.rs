@@ -1,16 +1,13 @@
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use keel_guard_rules::rules::Version;
 use keel_guard_rules::table::{VersionId, confirmed};
-use rustix::fs::{FlockOperation, flock};
-use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 
-use crate::dir::Dir;
+use crate::dir::{Dir, Gate, hold};
 
 pub const ROOT: &str = "/var/lib/keel-guard";
 
@@ -18,11 +15,11 @@ const LOCK: &str = "lock";
 const VERSIONS: &str = "versions";
 const CURRENT: &str = "current";
 const NEXT: &str = "next";
+const ASKED: &str = "asked";
 const RULES: &str = "rules.json";
 const READY: &str = "rules.nft";
 const BOOT: &str = "boot";
 const FORMAT: u32 = 1;
-const POLL: Duration = Duration::from_millis(20);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum StoreError {
@@ -117,18 +114,7 @@ impl Store {
 
     fn locked(root: Dir, patience: Duration) -> Result<Self, StoreError> {
         let lock = root.lock_file(LOCK)?;
-        let deadline = Instant::now() + patience;
-        loop {
-            match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => break,
-                Err(Errno::WOULDBLOCK | Errno::INTR) => {}
-                Err(error) => return Err(StoreError::disk(&root.path_of(LOCK), error)),
-            }
-            if Instant::now() >= deadline {
-                return Err(StoreError::Busy);
-            }
-            thread::sleep(POLL);
-        }
+        hold(&lock, &root.path_of(LOCK), patience)?;
         if !root.still_holds(LOCK, &lock)? {
             return Err(StoreError::Busy);
         }
@@ -230,12 +216,31 @@ impl Store {
         self.versions.sync()
     }
 
+    pub(crate) fn gate(&self, patience: Duration) -> Result<Gate<'_>, StoreError> {
+        self.root.gate(patience)
+    }
+
+    pub(crate) fn ask(&self, id: &VersionId) -> Result<(), StoreError> {
+        self.root.link(&target(id), ASKED)
+    }
+
     pub(crate) fn propose(&self, id: &VersionId) -> Result<(), StoreError> {
-        self.root.link(&target(id), NEXT)
+        self.move_asked(id, NEXT)
     }
 
     pub(crate) fn adopt(&self, id: &VersionId) -> Result<(), StoreError> {
-        self.root.link(&target(id), CURRENT)
+        self.move_asked(id, CURRENT)
+    }
+
+    fn move_asked(&self, id: &VersionId, to: &str) -> Result<(), StoreError> {
+        if self.linked(ASKED)?.as_ref() != Some(id) {
+            return Err(StoreError::Busy);
+        }
+        self.root.rename(ASKED, to)
+    }
+
+    pub(crate) fn return_to(&self, id: &VersionId) -> Result<(), StoreError> {
+        self.root.relink(&target(id), CURRENT)
     }
 
     pub(crate) fn promote(&self) -> Result<(), StoreError> {
@@ -269,19 +274,7 @@ impl Store {
     }
 
     pub(crate) fn drop_every_link(&self) -> Result<(), StoreError> {
-        self.root.unlink(CURRENT)?;
-        self.root.unlink(NEXT)?;
-        self.root.sync()?;
-        self.forget_rolled_back()
-    }
-
-    pub(crate) fn drop_links_by_force(root: &Path) -> Result<(), StoreError> {
-        let Some(root) = Dir::open_as_it_is(root)? else {
-            return Ok(());
-        };
-        root.unlink(CURRENT)?;
-        root.unlink(NEXT)?;
-        root.sync()
+        drop_links(&self.root)
     }
 
     pub(crate) fn sweep(&self) -> Result<(), StoreError> {
@@ -296,6 +289,15 @@ impl Store {
         }
         Ok(())
     }
+}
+
+pub(crate) fn drop_links(root: &Dir) -> Result<(), StoreError> {
+    let words = Why::EVERY.map(Why::link);
+    let unlinked = [ASKED, NEXT, CURRENT].into_iter().chain(words);
+    let failed = unlinked.filter_map(|name| root.unlink(name).err());
+    let failed = failed.collect::<Vec<_>>().into_iter().next();
+    let synced = root.sync();
+    failed.map_or(synced, Err)
 }
 
 fn target(id: &VersionId) -> String {

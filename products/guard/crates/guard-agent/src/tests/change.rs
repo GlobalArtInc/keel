@@ -312,7 +312,6 @@ fn only_what_the_table_lets_through_is_not_a_loss() {
         from_list(vec![
             only("panel", "198.51.100.0/24"),
             only("ssh", "198.51.100.0/24"),
-            json!({ "id": "web", "what": { "service": "web" }, "from": "everyone" }),
         ])
     };
     let with_person = |peer: &str, prepare: Prepare| {

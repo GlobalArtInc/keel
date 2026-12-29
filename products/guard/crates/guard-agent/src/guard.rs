@@ -10,10 +10,11 @@ use keel_guard_rules::rules::{Rules, Server, Version, What};
 use keel_guard_rules::table::{Entry, Times, Trial, VersionId, absent, confirmed};
 use serde::{Deserialize, Serialize};
 
+use crate::dir::Dir;
 use crate::entry::{Arrival, Way, is_ssh_proven};
 use crate::losses::{Loss, Party, losses};
 use crate::refused::Refused;
-use crate::store::{Links, ROOT, Store, Why};
+use crate::store::{Links, ROOT, Store, Why, drop_links};
 use crate::system::{Facts, Seat, System};
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -52,6 +53,7 @@ pub struct Kept {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Running {
     pub(crate) id: VersionId,
+    pub(crate) former: Option<VersionId>,
     pub(crate) left: u32,
     pub(crate) opened: Vec<Opened>,
 }
@@ -64,6 +66,8 @@ pub(crate) struct Stand {
     pub(crate) rolled_back: Option<(Why, VersionId)>,
     pub(crate) is_loaded: bool,
 }
+
+type Linked<'a> = (Option<&'a VersionId>, Option<&'a VersionId>);
 
 #[derive(Debug)]
 pub struct Guard<S> {
@@ -167,7 +171,12 @@ impl<S: System> Guard<S> {
                 phase: Phase::Trial { left },
                 opened,
             } if id == next => {
-                stand.trial = Some(Running { id, left, opened });
+                stand.trial = Some(Running {
+                    id,
+                    former: stand.current.clone(),
+                    left,
+                    opened,
+                });
             }
             _ => {
                 let why = self.why_dead(store, &next)?;
@@ -195,27 +204,63 @@ impl<S: System> Guard<S> {
         if stand.trial.is_some() {
             return Ok(stand);
         }
-        if let Some(why) = stand.dead {
-            store.set_aside(why)?;
+        if stand.dead.is_none() && stand.is_loaded {
+            return Ok(stand);
         }
-        if !stand.is_loaded {
-            self.align(store, stand.current.as_ref())?;
-            stand.is_loaded = true;
-        }
+        let current = stand.current.as_ref();
+        let dead = stand.dead.zip(stand.rolled_back.as_ref());
+        self.switch(store, (current, dead.map(|(_, (_, id))| id)), || {
+            if let Some((why, _)) = dead {
+                store.set_aside(why)?;
+            }
+            if !stand.is_loaded {
+                self.align(store, (current, None))?;
+            }
+            Ok(())
+        })?;
+        stand.is_loaded = true;
         Ok(stand)
     }
 
-    fn align(&self, store: &Store, current: Option<&VersionId>) -> Result<(), Refused> {
-        let Some(id) = current else {
-            return self.system.load(&absent()).map_err(Refused::NotLoaded);
+    fn switch<T>(
+        &self,
+        store: &Store,
+        before: Linked<'_>,
+        job: impl FnOnce() -> Result<T, Refused>,
+    ) -> Result<T, Refused> {
+        let _gate = store.gate(self.patience)?;
+        let links = store.links()?;
+        if (links.current.as_ref(), links.next.as_ref()) != before {
+            return Err(Refused::Busy);
+        }
+        job()
+    }
+
+    fn load(&self, store: &Store, linked: Linked<'_>, text: &str) -> Result<(), Refused> {
+        let loaded = self.system.load(text);
+        let links = store.links()?;
+        if (links.current.as_ref(), links.next.as_ref()) == linked {
+            return loaded.map_err(Refused::NotLoaded);
+        }
+        if links.current.is_none() {
+            self.system.load(&absent()).map_err(Refused::NotLoaded)?;
+        }
+        Err(Refused::Busy)
+    }
+
+    fn align(&self, store: &Store, linked: Linked<'_>) -> Result<(), Refused> {
+        let Some(id) = linked.0 else {
+            return self.load(store, linked, &absent());
         };
         let loaded = match store.ready(id) {
-            Ok(text) if is_of(&text, id) => self.system.load(&text),
-            Ok(_) => Err("the ready rules are of another version".to_owned()),
-            Err(error) => Err(error.to_string()),
+            Ok(text) if is_of(&text, id) => self.load(store, linked, &text),
+            Ok(_) => Err(Refused::NotLoaded(
+                "the ready rules are of another version".to_owned(),
+            )),
+            Err(error) => Err(Refused::NotLoaded(error.to_string())),
         };
-        let Err(reason) = loaded else {
-            return Ok(());
+        let Err(Refused::NotLoaded(reason)) = loaded else {
+            return loaded;
         };
         if let Err(error) = self.proven_system() {
             return Err(Refused::NotLoaded(format!("{reason}; {error}")));
@@ -225,7 +270,7 @@ impl<S: System> Guard<S> {
             .version(id)
             .map_err(|error| Refused::NotLoaded(format!("{reason}; {error}")))?;
         let text = confirmed(id, &version);
-        self.system.load(&text).map_err(Refused::NotLoaded)?;
+        self.load(store, linked, &text)?;
         store.restore_ready(id, &text)?;
         Ok(())
     }
@@ -250,6 +295,7 @@ impl<S: System> Guard<S> {
             return Ok(answer);
         }
         tidy(&store);
+        store.ask(&change.id)?;
         let old = match &stand.current {
             Some(id) => Some(store.version(id)?),
             None => None,
@@ -306,24 +352,21 @@ impl<S: System> Guard<S> {
         let text = confirmed(id, version);
         store.write(id, version, &boot)?;
         self.system.check(&text).map_err(Refused::NotLoaded)?;
-        if store.links()?.current.as_ref() != current {
-            return Err(Refused::Busy);
-        }
-        store.adopt(id)?;
-        let Err(reason) = self.system.load(&text) else {
-            return Ok(());
-        };
-        if store.links()?.current.as_ref() != Some(id) {
-            return Err(Refused::Busy);
-        }
-        let back = match current {
-            Some(current) => store.adopt(current),
-            None => store.drop_every_link(),
-        };
-        back.map_err(Refused::from)
-            .and_then(|()| self.align(store, current))
-            .map_err(|error| Refused::NotLoaded(format!("{reason}; {error}")))?;
-        Err(Refused::NotLoaded(reason))
+        self.switch(store, (current, None), || {
+            store.adopt(id)?;
+            let loaded = self.load(store, (Some(id), None), &text);
+            let Err(Refused::NotLoaded(reason)) = loaded else {
+                return loaded;
+            };
+            let back = match current {
+                Some(current) => store.return_to(current),
+                None => store.drop_every_link(),
+            };
+            back.map_err(Refused::from)
+                .and_then(|()| self.align(store, (current, None)))
+                .map_err(|error| Refused::NotLoaded(format!("{reason}; {error}")))?;
+            Err(Refused::NotLoaded(reason))
+        })
     }
 
     fn try_out(
@@ -347,22 +390,23 @@ impl<S: System> Guard<S> {
             .text()
             .map_err(|error| Refused::NotLoaded(error.to_string()))?;
         store.write(id, version, &boot)?;
-        store.propose(id)?;
-        let checked = self
-            .system
+        self.system
             .check(&confirmed(id, version))
-            .and_then(|()| self.system.check(&trial));
-        if let Err(reason) = checked {
-            store.drop_next()?;
-            return Err(Refused::NotLoaded(reason));
-        }
-        if let Err(reason) = self.system.load(&trial) {
-            self.align(store, stand.current.as_ref())
+            .and_then(|()| self.system.check(&trial))
+            .map_err(Refused::NotLoaded)?;
+        let current = stand.current.as_ref();
+        self.switch(store, (current, None), || {
+            store.propose(id)?;
+            let linked = (current, Some(id));
+            let loaded = self.load(store, linked, &trial);
+            let Err(Refused::NotLoaded(reason)) = loaded else {
+                return loaded;
+            };
+            self.align(store, linked)
                 .and_then(|()| Ok(store.drop_next()?))
                 .map_err(|error| Refused::NotLoaded(format!("{reason}; {error}")))?;
-            return Err(Refused::NotLoaded(reason));
-        }
-        Ok(())
+            Err(Refused::NotLoaded(reason))
+        })
     }
 
     pub fn keep(&self, keep: &Keep) -> Result<Kept, Refused> {
@@ -378,7 +422,7 @@ impl<S: System> Guard<S> {
         if !way.is_proven_by(&running.opened) {
             return Err(Refused::NotEntered);
         }
-        self.commit(&store, &running.id)
+        self.commit(&store, &running)
     }
 
     pub fn keep_from_seat(
@@ -410,7 +454,7 @@ impl<S: System> Guard<S> {
         {
             return Err(Refused::NotEntered);
         }
-        self.commit(&store, &running.id)
+        self.commit(&store, &running)
     }
 
     fn awaited(&self, store: &Store, id: &VersionId) -> Result<Option<Running>, Refused> {
@@ -423,18 +467,23 @@ impl<S: System> Guard<S> {
         }
     }
 
-    fn commit(&self, store: &Store, id: &VersionId) -> Result<Kept, Refused> {
+    fn commit(&self, store: &Store, running: &Running) -> Result<Kept, Refused> {
+        let Running { id, former, .. } = running;
         store.version(id)?;
-        store.promote()?;
-        let loaded = self.align(store, Some(id));
-        if let Err(error) = &loaded {
-            tracing::error!(%error, "the confirmed rules wait for the watch to load them");
-        }
+        let is_loaded = self.switch(store, (former.as_ref(), Some(id)), || {
+            store.promote()?;
+            match self.align(store, (Some(id), None)) {
+                Err(Refused::Busy) => Err(Refused::Busy),
+                Err(error) => {
+                    tracing::error!(%error, "the confirmed rules wait for the watch to load them");
+                    Ok(false)
+                }
+                Ok(()) => Ok(true),
+            }
+        })?;
         forget(store);
         tidy(store);
-        Ok(Kept {
-            is_loaded: loaded.is_ok(),
-        })
+        Ok(Kept { is_loaded })
     }
 
     pub fn revert(&self, id: &VersionId) -> Result<(), Refused> {
@@ -446,8 +495,11 @@ impl<S: System> Guard<S> {
             if running.id != *id {
                 return Err(Refused::NoTrial);
             }
-            self.align(&store, stand.current.as_ref())?;
-            store.set_aside(Why::Reverted)?;
+            let linked = (running.former.as_ref(), Some(&running.id));
+            self.switch(&store, linked, || {
+                self.align(&store, linked)?;
+                Ok(store.set_aside(Why::Reverted)?)
+            })?;
             tidy(&store);
             return Ok(());
         }
@@ -458,25 +510,31 @@ impl<S: System> Guard<S> {
         if let Some((why, gone)) = stand.rolled_back
             && gone == *id
         {
-            store.dismiss(why)?;
+            let linked = (stand.current.as_ref(), None);
+            self.switch(&store, linked, || Ok(store.dismiss(why)?))?;
         }
         Ok(())
     }
 
     pub fn off(&self) -> Result<(), Refused> {
-        let store = Store::find(&self.root, self.owner, self.patience);
-        let forgotten = match &store {
-            Ok(Some(store)) => store.drop_every_link(),
-            Ok(None) => Ok(()),
+        let root = Dir::open_as_it_is(&self.root);
+        let found = root.as_ref().ok().and_then(Option::as_ref);
+        let gate = found.and_then(|root| match root.gate(self.patience) {
+            Ok(gate) => Some(gate),
             Err(error) => {
-                tracing::warn!(%error, "the firewall is turned off past the lock and the checks");
-                Store::drop_links_by_force(&self.root)
+                tracing::warn!(%error, "the firewall is turned off past the gate");
+                None
             }
-        };
+        });
+        let forgotten = found.map_or(Ok(()), drop_links);
         self.system.load(&absent()).map_err(Refused::NotLoaded)?;
+        drop(gate);
         forgotten?;
-        if let Ok(Some(store)) = store {
-            tidy(&store);
+        root?;
+        match Store::find(&self.root, self.owner, Duration::ZERO) {
+            Ok(Some(store)) => tidy(&store),
+            Ok(None) => {}
+            Err(error) => tracing::debug!(%error, "the watch sweeps the versions later"),
         }
         Ok(())
     }

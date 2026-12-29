@@ -17,6 +17,7 @@ pub(crate) mod planned {
         seen: Vec<String>,
         crash_at: Option<usize>,
         is_full: bool,
+        between: Option<(usize, Box<dyn FnOnce()>)>,
     }
 
     struct Crash;
@@ -26,6 +27,13 @@ pub(crate) mod planned {
     }
 
     pub(crate) fn before(step: &str) -> io::Result<()> {
+        let between = PLAN.with_borrow_mut(|plan| {
+            let place = plan.seen.len();
+            plan.between.take_if(|(at, _)| *at == place)
+        });
+        if let Some((_, act)) = between {
+            act();
+        }
         let (crashes, is_full) = PLAN.with_borrow_mut(|plan| {
             let crashes = plan.crash_at == Some(plan.seen.len());
             if !crashes {
@@ -54,6 +62,13 @@ pub(crate) mod planned {
         PLAN.with_borrow_mut(|plan| plan.seen.clear());
         let done = job();
         (done, PLAN.with_borrow(|plan| plan.seen.clone()))
+    }
+
+    pub(crate) fn act_before(step: usize, act: impl FnOnce() + 'static) {
+        PLAN.with_borrow_mut(|plan| {
+            plan.seen.clear();
+            plan.between = Some((step, Box::new(act)));
+        });
     }
 
     pub(crate) fn crash_before(step: usize, job: impl FnOnce()) {

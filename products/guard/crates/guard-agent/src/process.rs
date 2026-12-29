@@ -108,7 +108,6 @@ pub(crate) fn terminal(base: &Path, pid: u32) -> Result<u32, String> {
 
 fn read(folder: &Path) -> io::Result<Option<Process>> {
     let status = text_of(&folder.join("status"))?;
-    let groups = text_of(&folder.join("cgroup"))?;
     let field = |name: &str| {
         status
             .lines()
@@ -122,10 +121,17 @@ fn read(folder: &Path) -> io::Result<Option<Process>> {
             field("Name")?.to_owned(),
             field("PPid")?.parse().ok()?,
             [user()?, user()?],
-            groups.lines().find_map(|line| line.strip_prefix("0::"))?,
         ))
     };
-    let Some((name, parent, users, group)) = parsed() else {
+    let Some((name, parent, users)) = parsed() else {
+        return Ok(None);
+    };
+    let groups = match text_of(&folder.join("cgroup")) {
+        Err(error) if users != ROOT && !is_gone(&error) => String::new(),
+        read => read?,
+    };
+    let group = groups.lines().find_map(|line| line.strip_prefix("0::"));
+    let Some(group) = group.or((users != ROOT).then_some("")) else {
         return Ok(None);
     };
     let link = folder.join("exe");
@@ -152,7 +158,10 @@ fn sockets(folder: &Path) -> io::Result<BTreeSet<u64>> {
     };
     let mut sockets = BTreeSet::new();
     for entry in entries {
-        let Some(target) = there(entry.and_then(|entry| fs::read_link(entry.path())))? else {
+        let Some(entry) = there(entry)? else {
+            continue;
+        };
+        let Ok(target) = fs::read_link(entry.path()) else {
             continue;
         };
         let inode = target

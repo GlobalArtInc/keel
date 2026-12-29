@@ -41,7 +41,10 @@ pub(crate) fn losses(
 ) -> BTreeSet<Loss> {
     let is_tunnel_closed = closes_datagrams(old, version, &facts.heard_datagrams());
     let is_cut_off = |who: Party, address: IpAddr| {
-        is_tunnel_closed && who != Party::Nodes && facts.may_come_by_a_tunnel(address)
+        is_tunnel_closed
+            && who != Party::Nodes
+            && !facts.passes_unfiltered(address, version.uplinks())
+            && facts.may_come_by_a_tunnel(address)
     };
     let is_lost = |address: IpAddr, port: u16| {
         !facts.passes_unfiltered(address, version.uplinks())

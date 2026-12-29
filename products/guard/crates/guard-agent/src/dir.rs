@@ -2,8 +2,10 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use rustix::fs::{self as at, AtFlags, Mode, OFlags};
+use rustix::fs::{self as at, AtFlags, FlockOperation, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 
 use crate::faults;
@@ -11,12 +13,39 @@ use crate::store::StoreError;
 
 const LIMIT: u64 = 8 << 20;
 const STAGED: &str = ".new";
+const POLL: Duration = Duration::from_millis(20);
 
 #[derive(Debug)]
 pub(crate) struct Dir {
     file: File,
     path: PathBuf,
     owner: u32,
+}
+
+#[derive(Debug)]
+pub(crate) struct Gate<'a>(&'a Dir);
+
+impl Drop for Gate<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = at::flock(&self.0.file, FlockOperation::Unlock) {
+            tracing::error!(%error, "the gate of the firewall stays shut");
+        }
+    }
+}
+
+pub(crate) fn hold(file: &File, path: &Path, patience: Duration) -> Result<(), StoreError> {
+    let deadline = Instant::now() + patience;
+    loop {
+        match at::flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(Errno::WOULDBLOCK | Errno::INTR) => {}
+            Err(error) => return Err(StoreError::disk(path, error)),
+        }
+        if Instant::now() >= deadline {
+            return Err(StoreError::Busy);
+        }
+        thread::sleep(POLL);
+    }
 }
 
 fn directory() -> OFlags {
@@ -80,6 +109,10 @@ impl Dir {
             ));
         }
         Ok(Self { file, path, owner })
+    }
+
+    pub(crate) fn gate(&self, patience: Duration) -> Result<Gate<'_>, StoreError> {
+        hold(&self.file, &self.path, patience).map(|()| Gate(self))
     }
 
     pub(crate) fn path_of(&self, name: &str) -> PathBuf {
@@ -179,12 +212,25 @@ impl Dir {
         self.rename(STAGED, name)
     }
 
-    pub(crate) fn link(&self, target: &str, name: &str) -> Result<(), StoreError> {
+    fn stage(&self, target: &str, name: &str) -> Result<(), StoreError> {
         self.unlink(STAGED)?;
         faults::before(&format!("link {name}")).map_err(self.told(name))?;
         at::symlinkat(target, &self.file, STAGED)
-            .map_err(|error| StoreError::disk(&self.path_of(name), error))?;
+            .map_err(|error| StoreError::disk(&self.path_of(name), error))
+    }
+
+    pub(crate) fn link(&self, target: &str, name: &str) -> Result<(), StoreError> {
+        self.stage(target, name)?;
         self.rename(STAGED, name)
+    }
+
+    pub(crate) fn relink(&self, target: &str, name: &str) -> Result<(), StoreError> {
+        self.stage(target, name)?;
+        faults::before(&format!("swap {name}")).map_err(self.told(name))?;
+        at::renameat_with(&self.file, STAGED, &self.file, name, RenameFlags::EXCHANGE)
+            .map_err(|error| StoreError::disk(&self.path_of(name), error))?;
+        self.unlink(STAGED)?;
+        self.sync()
     }
 
     pub(crate) fn target_of(&self, name: &str) -> Result<Option<String>, StoreError> {

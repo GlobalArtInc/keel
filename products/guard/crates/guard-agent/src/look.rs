@@ -117,17 +117,21 @@ impl<S: System> Guard<S> {
         look.is_on = stand.current.is_some();
         look.is_loaded = stand.is_loaded || stand.trial.is_some() || stand.dead.is_some();
         look.rules = stand.current.as_ref().and_then(&mut rules_of);
-        look.trial = stand.trial.map(|Running { id, left, opened }| TrialLook {
-            rules: rules_of(&id),
-            id,
-            left,
-            entered: way.is_some_and(|way| way.is_proven_by(&opened)),
-            ssh_seen: opened
-                .iter()
-                .filter(|one| facts.ssh.ports.iter().any(|port| port.get() == one.to))
-                .map(|one| one.address.to_canonical())
-                .collect(),
-        });
+        look.trial = stand.trial.map(
+            |Running {
+                 id, left, opened, ..
+             }| TrialLook {
+                rules: rules_of(&id),
+                id,
+                left,
+                entered: way.is_some_and(|way| way.is_proven_by(&opened)),
+                ssh_seen: opened
+                    .iter()
+                    .filter(|one| facts.ssh.ports.iter().any(|port| port.get() == one.to))
+                    .map(|one| one.address.to_canonical())
+                    .collect(),
+            },
+        );
         let told = stand.rolled_back.filter(|(why, _)| *why != Why::Reverted);
         look.rolled_back = told.map(|(why, id)| RolledBack {
             rules: rules_of(&id),

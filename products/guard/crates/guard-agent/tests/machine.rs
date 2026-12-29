@@ -191,6 +191,7 @@ fn listeners_connections_and_their_owners_are_read_from_proc() {
     let fake = "/user.slice/user-1000.slice/user@1000.service/app.slice/keel.service";
     tree.process(50, 1, 1000, fake, "/opt/keel/bin/keel", &[106]);
     tree.sshd(60, 1000, 107);
+    tree.put("proc/20/fd/3", "not a link");
 
     let facts = tree.machine().facts().unwrap();
     assert!(facts.ssh.is_installed && facts.ssh.is_running);
@@ -256,6 +257,14 @@ fn what_is_broken_in_proc_is_an_error_and_a_process_that_ended_is_not() {
     .unwrap();
     fs::write(tree.at("proc/78/cgroup"), b"0::/\xd0\n").unwrap();
     assert!(tree.machine().facts().is_ok(), "a name is any bytes");
+
+    tree.put("proc/78/fd/3", "not a link, as a name that is too long");
+    fs::remove_file(tree.at("proc/78/cgroup")).unwrap();
+    fs::create_dir(tree.at("proc/78/cgroup")).unwrap();
+    tree.sockets("tcp", &["00000000:1F90 00000000:0000 0A 200"]);
+    tree.link("proc/78/fd/4", "socket:[200]");
+    let listeners = tree.machine().facts().unwrap().listeners;
+    assert!(listeners[0].program.is_some() && listeners[0].unit.is_none());
 
     let closed = tree.at("closed");
     fs::create_dir(&closed).unwrap();
