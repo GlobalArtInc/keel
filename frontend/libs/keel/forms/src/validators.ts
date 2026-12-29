@@ -1,5 +1,7 @@
 import type { AbstractControl, ValidatorFn } from '@angular/forms';
 import { validate, type FieldError } from '@globalart/keel/meta';
+import type { FieldSchema } from './mapping';
+import { isBlankObject, wireObject } from './object';
 import type { JsonObject } from './schema';
 
 export const FINDINGS = 'keel';
@@ -13,6 +15,7 @@ export interface FieldRule {
   defs: JsonObject;
   required: () => boolean;
   siblings?: () => Record<string, unknown>;
+  properties?: readonly FieldSchema[];
 }
 
 export function isEmptyValue(value: unknown): boolean {
@@ -26,7 +29,9 @@ export function isFileList(value: unknown): value is File[] {
 }
 
 export function validateField(rule: FieldRule, value: unknown): FieldError[] {
-  if (isEmptyValue(value)) {
+  const properties = rule.properties;
+  const blank = properties === undefined ? isEmptyValue(value) : isBlankObject(value, properties);
+  if (blank) {
     return rule.required() ? [requiredFinding(rule.name)] : [];
   }
   if (isFileList(value)) {
@@ -37,7 +42,8 @@ export function validateField(rule: FieldRule, value: unknown): FieldError[] {
     properties: { [rule.name]: rule.schema },
     $defs: rule.defs,
   };
-  return validate(wrapper, { ...rule.siblings?.(), [rule.name]: value });
+  const checked = properties === undefined ? value : wireObject(value, properties);
+  return validate(wrapper, { ...rule.siblings?.(), [rule.name]: checked });
 }
 
 export function fieldValidator(rule: FieldRule): ValidatorFn {

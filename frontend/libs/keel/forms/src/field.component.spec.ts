@@ -26,6 +26,8 @@ const MESSAGES = {
       'value.dns': 'DNS',
       'value.mail': 'Mail',
       'value.web': 'Web',
+      'value.host': 'Server',
+      'value.port': 'Port',
       page: { main: 'Main' },
       column: { kind: 'Kind', host: 'Host', ttl: 'TTL' },
       'kind.mail': 'Mail server',
@@ -240,6 +242,37 @@ describe('keel-field', () => {
       expect(row?.querySelector(COMPONENT[control])).not.toBeNull();
       TestBed.resetTestingModule();
     }
+  });
+
+  it('a group renders its parts with labels of their own and an error under the right one', async () => {
+    const field = fieldOf({
+      type: 'object',
+      properties: { host: { type: 'string' }, port: { type: 'integer' } },
+      required: ['host', 'port'],
+    });
+    const fixture = await render(field);
+    const group = element(fixture).querySelector(':scope > [role="group"]');
+    const title = group?.querySelector('.group__title');
+    expect(title?.textContent?.trim()).toBe('Value');
+    expect(group?.getAttribute('aria-labelledby')).toBe(title?.id);
+    const parts = [...element(fixture).querySelectorAll<HTMLElement>('keel-field')];
+    expect(parts.map((part) => part.querySelector('.label__text')?.textContent)).toEqual([
+      'Server',
+      'Port',
+    ]);
+
+    const [host, port] = parts;
+    typeInto(host.querySelector('input') ?? undefined, 'mail.example.org');
+    field.parts[1].control.markAsTouched();
+    await settle(fixture);
+    expect(port.querySelector('phx-field-error')?.textContent).toContain('Required');
+    expect(host.querySelector('phx-field-error')).toBeNull();
+    expect(group?.querySelector(':scope > phx-field-error')).toBeNull();
+
+    fixture.componentRef.setInput('alone', true);
+    fixture.detectChanges();
+    expect(group?.querySelector('.group__title')).toBeNull();
+    expect(group?.getAttribute('aria-label')).toBe('Value');
   });
 
   it('the help is text beside the control that is tied to it, with no question mark and no popover', async () => {

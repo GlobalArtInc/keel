@@ -233,7 +233,8 @@ select with remote options that starts with a value its loaded options do not ho
 function once for that value, which the function finds by its exact key, so a preset or read-only
 select shows the label of its value. A form of one page is drawn without the collapsible header of
 that page, and the simple controls of a page stop at 640 px (`--keel-form-control-max`) while the
-list, key-value, transfer and matrix controls keep the width of the sheet.
+list, key-value, transfer and matrix controls and the group of an object keep the width of the
+sheet.
 
 The help of a field (`x-ui.help`, `x-ui.helpFrom`, the `checkBy` variant) is muted text of 14 px, plain
 text and never markup, with no question mark and no popover. When the form is 880 px wide or more,
@@ -268,8 +269,24 @@ components, with the schema deciding what the descriptor leaves open:
 | `matrix` | `keel-matrix`, built from `phx-checkbox`, `phx-searchbar` and the tokens of the theme | an array whose items are an object with one string property marked `x-ui.key` and one or more booleans; its rows from the choices a recompute served, else from the options function of `x-keel.options`, every page of it, with `hint` after the label muted and `locked` naming the boxes of that row that stay disabled and keep what the form holds; the value holds only the rows with a box set and the body sends the same; a property that has `x-ui.implies` sets what it names when it is set and is cleared when one it implies is cleared, a locked box never moving; the header carries the `<field>.title` key and the short label of each column (`<field>.<property>`, the full one `<field>.<property>.full` as the tooltip and the name of the box with the row's label); more than 200 rows put a filter above the table; at 640 px and below a row wraps, the name above and the boxes below with their short labels; an error at `field[i]` or `field[i].property` shows at the i-th row of the body |
 | `tags` | `phx-tags-field` | |
 | `textarea` | `phx-input` with `multiline`, never lower than three rows, also with a short text, and growing with the text | a string; the limits of the schema (`minLength`, `maxLength`, `pattern`) work as for the input |
+| none, an object | `keel-object`, a group of fields, one for each property | inferred for an `object` that declares `properties` and asks for no control and is not secret; a map without `properties` is not one |
 | none | inferred | a `boolean` is a toggle; an array of strings with `x-keel.options` a transfer list; an `enum` or `x-keel.options` a select; an `integer` or `number` a `phx-number-field` with the bounds, `unlimited` for a nullable field; a `string` with `format: date` a date and with `format: date-time` a `phx-datetime-field` that shows the zone of the browser and keeps the value an RFC 3339 instant in UTC, null when empty; an array of strings the tags field; anything else an input |
 
+- Objects. The group is inferred and has no `control` of its own. Each property is a field like
+  any other, mapped by the same table from the property's schema, `x-keel` and `x-ui`, shown and
+  read-only as the whole object is; it takes no options function and no upload. The group has no
+  row of its own: it is a `role="group"` named by the label of the field, drawn as a small heading
+  over the rows, the heading left out when the group is the only row of its page. The label of a
+  property is `<module>.<entity>.<field>.<property>`, of a value of its enum
+  `<module>.<entity>.<field>.<property>.<value>`. A secret property is never filled from the values
+  of the form, and while empty it is not sent. An object is blank while every declared property is
+  empty or holds its initial value (the `default` of the schema, `false` for a boolean). A blank
+  object has one finding at most, that the field is required; otherwise what is sent is checked
+  against the schema, so the required properties of an optional object are required once it is
+  filled in. Only declared properties are sent, an empty nullable one as null and any other empty
+  one not at all; a blank object of a field that is nullable and not required is sent as null. A
+  finding at `<field>.<property>`, or under it, stands under that property, any other under the
+  group.
 - Pages. `ui.page(...)` groups fields into pages; a page or a field may carry `show_if`,
   `required_if` or `readonly_if`, evaluated by the `/meta` interpreter with `$mode` set to the
   screen mode (for example `$mode == 'edit'` makes the zone name read-only). A form of one page
@@ -292,7 +309,8 @@ components, with the schema deciding what the descriptor leaves open:
 - Sending. The button that sends a form is "Save", or the text `ui.submit` names with the icon
   `ui.submit_icon`; a "Cancel" button beside it closes the form as the cross does and is absent
   where the cross is. A submit that fails validation or is refused with errors opens every
-  section that holds a field in error and focuses the first such field.
+  section that holds a field in error and focuses the first such field, in a group the first
+  property in error.
 - Level. A field whose `x-keel.level` is above the caller's level is already stripped from the
   descriptor the server serves, so the form never shows it; writing such a field anyway yields
   `403 forbidden_field` with the field path, which the form reports by path like a validation
@@ -1754,6 +1772,7 @@ a manual list.
 |---------------------------------------|-------------------------------------------|
 | `<module>.<entity>.<field>`           | field label; derived for every field of the parameter schema |
 | `<module>.<entity>.<field>.<enum>`    | label of an enum value; derived for every value of an enum field |
+| `<module>.<entity>.<field>.<property>`, `.<property>.<value>` | label of a property of an object field and of a value of its enum; derived by `keel-dev i18n` for every object that is drawn as a group, nested ones too, with the `placeholder` and `help` a property names; the freeze does not check them |
 | `<module>.<entity>.action.<id>`       | action label; derived for every action    |
 | `<module>.<entity>.page.<id>`         | page or tab label; derived for every page |
 | `<module>.<entity>.column.<key>`      | column header; derived for every column, of a list screen and of a `list` field, with `<key>` the wire name (`createdAt`) |

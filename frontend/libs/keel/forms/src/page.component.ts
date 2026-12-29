@@ -25,7 +25,7 @@ import { KeelNoteComponent } from './note.component';
     }
     @for (row of rows(); track row.field.name) {
       @if (shown(row)) {
-        <keel-field [field]="row.field" [beside]="row.beside" />
+        <keel-field [field]="row.field" [beside]="row.beside" [alone]="rows().length === 1" />
       }
     }
     @for (later of page().notesAfter; track $index) {

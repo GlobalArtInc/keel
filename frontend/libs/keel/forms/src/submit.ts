@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { applyCallError, clearFieldErrors } from './errors';
 import type { FormField, KeelForm } from './model';
 import { submittedRows } from './matrix';
+import { isBlankObject, wireObject } from './object';
 import { isEmptyValue, isFileList } from './validators';
 
 export type Saved<T = unknown> = Extract<Envelope<T>, { ok: true }>;
@@ -31,6 +32,13 @@ export function bodyOf(
       continue;
     }
     const mapping = field.mapping;
+    if (mapping.component === 'keel-object') {
+      const held = raw[field.name];
+      const dropped =
+        field.nullable && !field.required() && isBlankObject(held, mapping.properties);
+      body[field.name] = dropped ? null : (wireObject(held, mapping.properties) ?? null);
+      continue;
+    }
     const value =
       mapping.component === 'keel-matrix'
         ? submittedRows(raw[field.name], mapping.shape)

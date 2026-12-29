@@ -65,6 +65,7 @@ import {
 } from './matrix.component';
 import { splitFindings, submittedRows, type MatrixFindings } from './matrix';
 import type { FormField } from './model';
+import { splitObjectFindings } from './object';
 import { toSelectOption } from './options';
 import { KeelTypedFieldComponent } from './typed-field.component';
 import { findingsOf } from './validators';
@@ -92,6 +93,7 @@ const WIDE_COMPONENTS: readonly string[] = [
   'keel-matrix',
   'phx-code-editor',
   'phx-file-field',
+  'keel-object',
 ];
 
 export const UPLOAD_KEY = 'keel.form.upload';
@@ -168,6 +170,29 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
       @if (help(); as help) {
         <p class="help under" [id]="helpId">{{ help }}</p>
       }
+    } @else if (component() === 'keel-object') {
+      <div
+        class="group"
+        role="group"
+        [attr.aria-labelledby]="alone() ? null : titleId"
+        [attr.aria-label]="alone() ? label() : null"
+        [attr.aria-describedby]="help() ? helpId : null"
+      >
+        @if (!alone()) {
+          <div class="group__title" [id]="titleId">{{ label() }}</div>
+        }
+        @for (part of field().parts; track part.name) {
+          @if (part.visible()) {
+            <keel-field [field]="part" />
+          }
+        }
+        @if (error(); as error) {
+          <phx-field-error [text]="error" />
+        }
+        @if (help(); as help) {
+          <p class="help" [id]="helpId">{{ help }}</p>
+        }
+      </div>
     } @else {
       <phx-form-row [label]="label()" [required]="required()">
         <div class="cell" [class.cell_help]="!!help() && !row()">
@@ -505,6 +530,19 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
       min-width: 0;
       max-width: 100%;
     }
+    .group {
+      display: flex;
+      flex-direction: column;
+      gap: var(--phx-form-row-gap, 28px);
+      min-width: 0;
+    }
+    .group__title {
+      font: var(--phx-heading-14);
+      color: var(--phx-ink);
+    }
+    .group > .help {
+      padding-top: 0;
+    }
     .under {
       order: 1;
       flex-basis: 100%;
@@ -647,10 +685,12 @@ export class KeelFieldComponent {
   readonly field = input.required<FormField>();
   readonly beside = input<readonly FormField[]>([]);
   readonly inline = input(false, { transform: booleanAttribute });
+  readonly alone = input(false, { transform: booleanAttribute });
 
   protected readonly mirror = new FormControl<number | null>(null);
 
   protected readonly helpId = `keel-field-help-${++helpSeq}`;
+  protected readonly titleId = `keel-field-title-${helpSeq}`;
 
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
@@ -726,7 +766,7 @@ export class KeelFieldComponent {
       return this.i18n.t(failure.key, failure.params);
     }
     const { shown, findings } = this.state();
-    const finding = (this.matrixFindings()?.rest ?? findings)[0];
+    const finding = (this.matrixFindings()?.rest ?? this.objectFindings()?.own ?? findings)[0];
     if (!shown || finding === undefined) {
       return null;
     }
@@ -893,6 +933,17 @@ export class KeelFieldComponent {
       submittedRows(value, matrix.shape),
       matrix.shape.key,
     );
+  });
+
+  private readonly objectFindings = computed(() => {
+    const object = member(this.mapping(), 'keel-object');
+    return object === null
+      ? null
+      : splitObjectFindings(
+          this.state().findings,
+          this.field().name,
+          object.properties.map((property) => property.name),
+        );
   });
 
   private readonly numeric = computed(

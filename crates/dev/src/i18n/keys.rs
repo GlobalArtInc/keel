@@ -56,13 +56,9 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
                 );
             }
         }
+        push_object(&mut keys, &field, schema, defs, 0);
         if let Some(attrs) = attrs {
-            if let Some(placeholder) = attrs.placeholder {
-                keys.explicit(&format!("field {field} {X_UI}.placeholder"), &placeholder);
-            }
-            if let Some(help) = attrs.help {
-                keys.explicit(&format!("field {field} {X_UI}.help"), &help);
-            }
+            push_words(&mut keys, &field, attrs);
         }
     }
     for page in &ui.pages {
@@ -117,6 +113,83 @@ pub fn of(descriptor: &Descriptor) -> Vec<DerivedKey> {
         }
     }
     keys.derived
+}
+
+fn push_words(keys: &mut Keys, field: &str, attrs: UiAttrs) {
+    if let Some(placeholder) = attrs.placeholder {
+        keys.explicit(&format!("field {field} {X_UI}.placeholder"), &placeholder);
+    }
+    if let Some(help) = attrs.help {
+        keys.explicit(&format!("field {field} {X_UI}.help"), &help);
+    }
+}
+
+fn push_object(
+    keys: &mut Keys,
+    field: &str,
+    schema: &Value,
+    defs: Option<&Map<String, Value>>,
+    depth: usize,
+) {
+    let secret = schema
+        .get(X_KEEL)
+        .and_then(|value| serde_json::from_value::<KeelAttrs>(value.clone()).ok())
+        .is_some_and(|attrs| attrs.secret);
+    let asked = schema
+        .get(X_UI)
+        .and_then(|value| serde_json::from_value::<UiAttrs>(value.clone()).ok())
+        .is_some_and(|attrs| attrs.control.is_some());
+    if secret || asked {
+        return;
+    }
+    let Some(properties) = object_properties(schema, defs, depth) else {
+        return;
+    };
+    for (name, property) in properties {
+        let nested = format!("{field}.{name}");
+        keys.push(&format!("field {nested}"), &nested);
+        for value in enum_values(property, defs, depth + 1) {
+            keys.push(
+                &format!("field {nested} value {value}"),
+                &format!("{nested}.{value}"),
+            );
+        }
+        push_object(keys, &nested, property, defs, depth + 1);
+        if let Some(attrs) = property
+            .get(X_UI)
+            .and_then(|value| serde_json::from_value::<UiAttrs>(value.clone()).ok())
+        {
+            push_words(keys, &nested, attrs);
+        }
+    }
+}
+
+fn object_properties<'a>(
+    schema: &'a Value,
+    defs: Option<&'a Map<String, Value>>,
+    depth: usize,
+) -> Option<&'a Map<String, Value>> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    if let Some(properties) = schema.get("properties").and_then(Value::as_object) {
+        return Some(properties);
+    }
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        let target = defs?.get(reference.strip_prefix("#/$defs/")?)?;
+        return object_properties(target, defs, depth + 1);
+    }
+    let branches = schema
+        .get("anyOf")
+        .or_else(|| schema.get("oneOf"))?
+        .as_array()?;
+    let mut live = branches
+        .iter()
+        .filter(|branch| branch.get("type").and_then(Value::as_str) != Some("null"));
+    match (live.next(), live.next()) {
+        (Some(only), None) => object_properties(only, defs, depth + 1),
+        _ => None,
+    }
 }
 
 struct Keys {
@@ -298,6 +371,9 @@ fn enum_values(schema: &Value, defs: Option<&Map<String, Value>>, depth: usize) 
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::Path;
+
     use serde_json::json;
 
     use super::*;
@@ -347,6 +423,24 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn an_object_field_asks_for_a_word_of_each_property_and_of_its_enum_values() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../contracts/dump/admin/functions/notify.channel.set.json");
+        let descriptor: Descriptor =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let derived: Vec<String> = of(&descriptor)
+            .into_iter()
+            .map(|derived| derived.key)
+            .collect();
+        for key in [
+            "notify.channel.email.host",
+            "notify.channel.email.security.tls",
+        ] {
+            assert!(derived.iter().any(|derived| derived == key), "{key}");
+        }
     }
 
     #[test]
