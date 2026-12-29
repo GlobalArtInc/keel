@@ -814,8 +814,3 @@ Unverified, to be settled by the fixture review and the S1.10 proof:
 9. The layout of maildirs (the reader takes `email.path`).
 10. That `python3` exists on a typical source (Debian 12/13 with the panel; EL 8 has
     `/usr/libexec/platform-python` 3.6).
-
-## Noted nearby (not part of this design)
-
-- `hosting.mail.domain.create` adds `v=spf1 …` through `DnsProvider::add_records` without looking
-  for an SPF already in the zone; a zone that has one ends with two, which is an SPF `permerror`.

@@ -11,7 +11,8 @@ use keel::sdk::system::{Installation, PeerLinks, TaskRunner};
 use keel::types::Scope;
 use keel_hosting_users::api::HostingUsers;
 use keel_hosting_web::api::{
-    AfterCommit, DnsProvider, HeldZone, Invoke, Placed, SiteZone, Sites, ZoneHolder, ZoneRecord,
+    AfterCommit, DnsProvider, HeldZone, Invoke, Placed, Placement, SiteZone, Sites, ZoneHolder,
+    ZoneRecord,
 };
 
 use neighbour::{Customer, Neighbour};
@@ -154,6 +155,19 @@ impl DnsProvider for Peer {
 
     async fn add_records(&self, _: &Invoke<'_>, _: &SiteZone, _: &[ZoneRecord]) -> Result<bool> {
         Ok(false)
+    }
+
+    async fn place(
+        &self,
+        _: &Invoke<'_>,
+        _: &SiteZone,
+        records: &[ZoneRecord],
+    ) -> Result<Vec<Placement>> {
+        Ok(vec![Placement::NotOurs; records.len()])
+    }
+
+    async fn withdraw(&self, _: &Invoke<'_>, _: &SiteZone, _: &[ZoneRecord]) -> Result<u64> {
+        Ok(0)
     }
 
     async fn holding(&self, _: &Invoke<'_>, _: &SiteZone) -> Result<Option<HeldZone>> {

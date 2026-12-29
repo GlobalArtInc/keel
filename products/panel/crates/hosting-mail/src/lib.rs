@@ -1,4 +1,5 @@
 pub mod api;
+mod check;
 mod component;
 mod config;
 mod domain;
@@ -7,11 +8,14 @@ mod host;
 mod lifecycle;
 mod limit;
 mod lookup;
+mod lookup_dns;
 mod mailbox;
 mod mailboxes;
 mod names;
+mod records;
 
 use keel::prelude::*;
+use keel::sdk::ServerAddresses;
 use keel::sdk::limit::Unit;
 use keel::sdk::system::{Components, ContextExt};
 use keel_host::api::HostExecutor;
@@ -52,11 +56,15 @@ fn init(r: &mut Registrar) -> Result<()> {
     let catching_up = Arc::clone(&mail);
     r.require::<dyn HostExecutor>()
         .require::<dyn DnsProvider>()
+        .require::<dyn ServerAddresses>()
         .provide::<dyn api::Mailboxes>(Arc::new(Lookup))
         .function(domains::list())
         .function(domains::create(Arc::clone(&mail)))
         .function(domains::delete(Arc::clone(&mail)))
         .function(domains::options())
+        .function(records::list())
+        .function(records::publish())
+        .function(check::definition(check::Running::default()))
         .function(mailboxes::list())
         .function(mailboxes::get())
         .function(mailboxes::create(Arc::clone(&mail)))
