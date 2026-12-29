@@ -1,0 +1,25 @@
+id: gitea
+revision: 1
+version: "29.0.0"
+name: Gitea
+category: code
+website: https://about.gitea.com
+license: MIT
+memory: { least: 900, advised: 1800 }
+disk: 1024
+fields:
+  - { name: adminLogin, kind: login }
+  - { name: adminEmail, kind: email }
+variables:
+  DOMAIN: { from: domain }
+  PORT: { from: port }
+  ADMIN_LOGIN: { from: field, field: adminLogin, phase: setup }
+  ADMIN_EMAIL: { from: field, field: adminEmail, phase: setup }
+  ADMIN_PASSWORD: { from: generated, length: 24, phase: setup, show: admin }
+  SECRET_KEY: { from: generated, length: 64 }
+  INTERNAL_TOKEN: { from: generated, length: 64 }
+files:
+  - { name: setup.sh, phase: setup }
+publish: { service: web, port: 3000, signIn: /user/login }
+copy: { volumes: [data, config], stop: true }
+update: { from: 1, major: false }

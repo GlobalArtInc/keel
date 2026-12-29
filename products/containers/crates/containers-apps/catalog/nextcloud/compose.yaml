@@ -1,0 +1,62 @@
+services:
+  db:
+    image: public.ecr.aws/docker/library/mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      MARIADB_DATABASE: nextcloud
+      MARIADB_USER: nextcloud
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_AUTO_UPGRADE: "1"
+    volumes: ["db:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+  redis:
+    image: public.ecr.aws/docker/library/redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    restart: unless-stopped
+    mem_limit: 128m
+    volumes: ["redis:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+  web:
+    image: public.ecr.aws/docker/library/nextcloud:35.0.4-apache@sha256:8c1f902eaa3790823facb734357a6697d606ef483a19a9db2b4999635085cfe1
+    restart: unless-stopped
+    mem_limit: 1536m
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      REDIS_HOST: redis
+      OVERWRITEPROTOCOL: https
+      OVERWRITECLIURL: https://${DOMAIN}
+      TRUSTED_PROXIES: 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+      KEEL_DOMAIN: ${DOMAIN}
+    volumes: ["site:/var/www/html"]
+    ports: ["127.0.0.1:${PORT}:80"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -H \"Host: $$KEEL_DOMAIN\" -H 'X-Forwarded-Proto: https' http://127.0.0.1/status.php | grep -q '\"installed\":true,\"maintenance\":false'"]
+      interval: 15s
+      retries: 10
+      start_period: 60s
+  cron:
+    image: public.ecr.aws/docker/library/nextcloud:35.0.4-apache@sha256:8c1f902eaa3790823facb734357a6697d606ef483a19a9db2b4999635085cfe1
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    entrypoint: ["/cron.sh"]
+    environment:
+      REDIS_HOST: redis
+      OVERWRITEPROTOCOL: https
+      OVERWRITECLIURL: https://${DOMAIN}
+    volumes: ["site:/var/www/html"]
+volumes: { db: {}, site: {}, redis: {} }

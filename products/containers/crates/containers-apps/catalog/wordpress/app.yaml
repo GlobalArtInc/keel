@@ -1,0 +1,29 @@
+id: wordpress
+revision: 1
+version: "PHP 8.4"
+name: WordPress
+category: site
+website: https://wordpress.org
+license: GPL-2.0-or-later
+memory: { least: 1536, advised: 2048 }
+disk: 2048
+fields:
+  - { name: title, kind: text, max: 80, default: "" }
+  - { name: adminLogin, kind: login }
+  - { name: adminEmail, kind: email }
+variables:
+  DOMAIN: { from: domain }
+  PORT: { from: port }
+  TITLE: { from: field, field: title, phase: setup }
+  ADMIN_LOGIN: { from: field, field: adminLogin, phase: setup }
+  ADMIN_EMAIL: { from: field, field: adminEmail, phase: setup }
+  ADMIN_PASSWORD: { from: generated, length: 24, phase: setup, show: admin }
+  DB_PASSWORD: { from: generated, length: 32 }
+  DB_ROOT_PASSWORD: { from: generated, length: 32 }
+files:
+  - { name: setup.php, phase: setup }
+  - { name: workers.conf }
+  - { name: limits.ini }
+publish: { service: web, port: 80, signIn: /wp-login.php }
+copy: { volumes: [site, db], stop: true }
+update: { from: 1, major: false }

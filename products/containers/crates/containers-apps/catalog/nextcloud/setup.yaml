@@ -1,0 +1,44 @@
+services:
+  db:
+    image: public.ecr.aws/docker/library/mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      MARIADB_DATABASE: nextcloud
+      MARIADB_USER: nextcloud
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_AUTO_UPGRADE: "1"
+    volumes: ["db:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+  setup:
+    image: public.ecr.aws/docker/library/nextcloud:35.0.4-apache@sha256:8c1f902eaa3790823facb734357a6697d606ef483a19a9db2b4999635085cfe1
+    restart: "no"
+    mem_limit: 1024m
+    depends_on: { db: { condition: service_healthy } }
+    command: ["php", "/keel/setup.php"]
+    environment:
+      NEXTCLOUD_UPDATE: "1"
+      OVERWRITEPROTOCOL: https
+      OVERWRITECLIURL: https://${DOMAIN}
+      KEEL_DOMAIN: ${DOMAIN}
+      KEEL_ADMIN_LOGIN: ${ADMIN_LOGIN}
+      KEEL_ADMIN_EMAIL: ${ADMIN_EMAIL}
+      KEEL_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      KEEL_DB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - site:/var/www/html
+      - ./setup.php:/keel/setup.php:ro
+  done:
+    image: public.ecr.aws/docker/library/nextcloud:35.0.4-apache@sha256:8c1f902eaa3790823facb734357a6697d606ef483a19a9db2b4999635085cfe1
+    restart: "no"
+    mem_limit: 32m
+    depends_on: { setup: { condition: service_completed_successfully } }
+    entrypoint: ["true"]
+    tmpfs: ["/var/www/html"]
+volumes: { db: {}, site: {} }

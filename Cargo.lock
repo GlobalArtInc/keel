@@ -2551,6 +2551,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-containers-apps"
+version = "0.8.0-rc.76"
+dependencies = [
+ "keel-containers-compose",
+ "serde",
+ "serde_yaml_ng",
+ "sha2 0.11.0",
+ "thiserror",
+]
+
+[[package]]
 name = "keel-containers-compose"
 version = "0.8.0-rc.82"
 dependencies = [

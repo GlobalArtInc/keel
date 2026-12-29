@@ -1,0 +1,39 @@
+services:
+  db:
+    image: public.ecr.aws/docker/library/mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_AUTO_UPGRADE: "1"
+    volumes: ["db:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+  web:
+    image: public.ecr.aws/docker/library/wordpress:php8.4-apache@sha256:0e2cddfaa14243973d6954a01d82f73e6c493cb350b4458a1a9230694118b311
+    restart: unless-stopped
+    mem_limit: 768m
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - site:/var/www/html
+      - ./workers.conf:/etc/apache2/conf-enabled/keel.conf:ro
+      - ./limits.ini:/usr/local/etc/php/conf.d/keel.ini:ro
+    ports: ["127.0.0.1:${PORT}:80"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "-H", "Host: ${DOMAIN}", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1/wp-login.php"]
+      interval: 15s
+      retries: 10
+      start_period: 60s
+volumes: { db: {}, site: {} }

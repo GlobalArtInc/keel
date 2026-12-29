@@ -1,0 +1,17 @@
+[package]
+name = "keel-containers-apps"
+description = "The applications Keel ships: their descriptions, the reader of them and the rules they keep"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel-containers-compose.workspace = true
+serde.workspace = true
+serde_yaml_ng.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
