@@ -292,6 +292,15 @@
         "icon": "plus"
       },
       {
+        "id": "publish",
+        "role": "group",
+        "function": "hosting.mail.record.publish",
+        "icon": "upload",
+        "confirm": {
+          "items": "name"
+        }
+      },
+      {
         "id": "delete",
         "role": "delete",
         "function": "hosting.mail.domain.delete",
@@ -303,6 +312,7 @@
       }
     ],
     "row_actions": [
+      "publish",
       "delete"
     ],
     "empty": {

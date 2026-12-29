@@ -1,4 +1,5 @@
 use keel::prelude::*;
+use keel::sdk::ServerAddresses;
 use keel::sdk::escape_like;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
@@ -7,10 +8,10 @@ use keel::sdk::sea_orm::{
     QuerySelect, Set,
 };
 use keel::types::ErrorCode;
-use keel_hosting_web::api::{DnsProvider, SiteZone, ZoneRecord};
+use keel_hosting_web::api::{DnsProvider, Placement, SiteZone};
 
 use crate::host::{Changed, Mail};
-use crate::{MANAGE, READ, STATE_ERROR, STATE_PENDING, domain, mailbox, names};
+use crate::{MANAGE, READ, STATE_ERROR, STATE_PENDING, domain, mailbox, names, records};
 
 const LIST: &str = "hosting.mail.domain.list";
 pub(crate) const CREATE: &str = "hosting.mail.domain.create";
@@ -22,9 +23,8 @@ const FOREIGN_ZONE: &str = "hosting.mail.domain.error.foreign_zone";
 const UNPROVEN: &str = "hosting.mail.domain.error.unproven";
 const CLAIM: &str = "dns.zone.claim";
 const NO_FUNCTION: &str = "keel.error.function_not_found";
-const MX_PRIORITY: u16 = 10;
-const SPF: &str = "\"v=spf1 mx -all\"";
-const APEX: &str = "@";
+const NOT_FOUND: &str = "keel.error.not_found";
+const INTERNAL: &str = "keel.error.internal";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -72,6 +72,15 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("plus"),
             )
             .action(
+                Action::new("publish", ActionRole::Group)
+                    .function(records::PUBLISH)
+                    .icon("upload")
+                    .confirm_with(ConfirmDetails {
+                        items: Some("name".to_owned()),
+                        ..ConfirmDetails::default()
+                    }),
+            )
+            .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
                     .confirm_with(ConfirmDetails {
@@ -81,7 +90,7 @@ pub(crate) fn list() -> FunctionDef {
                         ..ConfirmDetails::default()
                     }),
             )
-            .row_actions(["delete"])
+            .row_actions(["publish", "delete"])
             .empty("hosting.mail.domain.empty", Some("create"))
             .invalidate_on(["hosting.mail.*"]))
         .default_sort("name", SortDir::Asc)
@@ -141,8 +150,28 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
                 }
                 .insert(tx)
                 .await?;
-                dns.add_records(&invoke, &zone, &mail_records(&name))
-                    .await?;
+                let addresses = call.require::<dyn ServerAddresses>()?;
+                let public = records::public(&addresses.list(tx).await?);
+                let (dmarc, mail_records): (Vec<_>, Vec<_>) = records::needed(&name, &public, None)
+                    .into_iter()
+                    .partition(records::is_dmarc);
+                let mut placed = dns.place(&invoke, &zone, &mail_records).await?;
+                for record in &dmarc {
+                    placed.extend(
+                        records::place_within_limit(tx, dns.as_ref(), &invoke, &zone, record)
+                            .await?,
+                    );
+                }
+                for (record, placement) in mail_records.iter().chain(&dmarc).zip(placed) {
+                    if placement == Placement::Taken {
+                        tracing::info!(
+                            domain = %name,
+                            kind = record.kind,
+                            record = %record.name,
+                            "the zone holds another record, it was left as it is"
+                        );
+                    }
+                }
                 let changed = Changed {
                     domains: vec![row.id.clone()],
                     ..Changed::default()
@@ -242,21 +271,33 @@ pub(crate) fn apply_after_commit<P>(call: &Call<P>, mail: Arc<Mail>, gone: Vec<S
     call.after_commit(move |ctx| async move { mail.apply(&ctx, changed).await });
 }
 
-fn mail_records(domain: &str) -> [ZoneRecord; 2] {
-    [
-        ZoneRecord {
-            kind: "MX",
-            name: APEX.to_owned(),
-            value: domain.to_owned(),
-            priority: Some(MX_PRIORITY),
-        },
-        ZoneRecord {
-            kind: "TXT",
-            name: APEX.to_owned(),
-            value: SPF.to_owned(),
-            priority: None,
-        },
-    ]
+pub(crate) async fn held<P>(call: &Call<P>, id: &Id) -> Result<domain::Model> {
+    call.account_scope()
+        .apply(domain::Entity::find())
+        .filter(domain::Column::Id.eq(id.to_string()))
+        .one(call.db())
+        .await?
+        .ok_or_else(|| KeelError::not_found(NOT_FOUND))
+}
+
+pub(crate) async fn zone_is_here<P>(call: &Call<P>, row: &domain::Model) -> Result<bool> {
+    let account: Id = row
+        .account_id
+        .parse()
+        .map_err(|_| KeelError::internal(INTERNAL))?;
+    let requested = (account != call.principal().account_id).then_some(account);
+    match call
+        .invoke(CLAIM, json!({ "name": row.name, "account": requested }))
+        .await
+    {
+        Ok(answer) => Ok(answer["foreign"].as_bool() != Some(false)
+            || answer["covered"].as_bool() != Some(false)),
+        Err(error) if error.code() == ErrorCode::NotFound && error.key() == NO_FUNCTION => {
+            Ok(false)
+        }
+        Err(error) if error.code() == ErrorCode::Forbidden => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 async fn prove(call: &Call<DomainCreate>, name: &str, account: Id) -> Result<()> {
