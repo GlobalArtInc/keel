@@ -248,7 +248,13 @@
     "columns": [
       {
         "key": "name",
-        "type": "text",
+        "type": "link",
+        "to": {
+          "screen": "hosting.mail.domain.check",
+          "params": {
+            "id": "$id"
+          }
+        },
         "sortable": true,
         "primary": true
       },
@@ -292,6 +298,17 @@
         "icon": "plus"
       },
       {
+        "id": "open",
+        "role": "child",
+        "screen": "hosting.mail.domain.check",
+        "icon": "list-checks",
+        "default": true,
+        "params": {
+          "id": "$id"
+        },
+        "row_only": true
+      },
+      {
         "id": "publish",
         "role": "group",
         "function": "hosting.mail.record.publish",
@@ -312,6 +329,7 @@
       }
     ],
     "row_actions": [
+      "open",
       "publish",
       "delete"
     ],

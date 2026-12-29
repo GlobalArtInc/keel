@@ -44,6 +44,12 @@
           "string",
           "null"
         ]
+      },
+      "zone": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [

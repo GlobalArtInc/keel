@@ -54,6 +54,7 @@ struct Needed {
 struct Listed {
     records: Vec<Needed>,
     note: Option<String>,
+    zone: Option<String>,
 }
 
 #[derive(Default, Serialize, JsonSchema)]
@@ -202,7 +203,11 @@ fn listed(domain: &str, public: &[IpAddr], key: Option<SigningKey<'_>>) -> Liste
             priority: record.priority,
         })
         .collect();
-    Listed { records, note }
+    Listed {
+        records,
+        note,
+        zone: None,
+    }
 }
 
 pub(crate) fn list() -> FunctionDef {
@@ -214,7 +219,10 @@ pub(crate) fn list() -> FunctionDef {
             let row = domains::held(&call, &call.params().id).await?;
             let addresses = call.require::<dyn ServerAddresses>()?;
             let public = public(&addresses.list(call.db()).await?);
-            Ok(listed(&row.name, &public, None))
+            Ok(Listed {
+                zone: domains::zone_held(&call, &row).await?,
+                ..listed(&row.name, &public, None)
+            })
         })
 }
 
@@ -240,15 +248,7 @@ pub(crate) fn publish() -> FunctionDef {
             let invoke = |func: &str, params: Value| call.invoke(func, params);
             let mut published = Published::default();
             for row in rows {
-                let account: Id = row
-                    .account_id
-                    .parse()
-                    .map_err(|_| KeelError::internal(INTERNAL))?;
-                let zone = SiteZone {
-                    name: row.name.clone(),
-                    account,
-                    own_account: account == call.principal().account_id,
-                };
+                let zone = domains::site_zone(&call, &row)?;
                 tx.execute(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     SERIALISE,

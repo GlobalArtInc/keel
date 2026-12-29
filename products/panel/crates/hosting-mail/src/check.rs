@@ -12,7 +12,7 @@ use crate::lookup_dns::{Dns, Family, Resolver, Unanswered};
 use crate::records::{self, MX_PRIORITY, Pick, SigningKey};
 use crate::{READ, domain, domains};
 
-const CHECK: &str = "hosting.mail.domain.check";
+pub(crate) const CHECK: &str = "hosting.mail.domain.check";
 const BUSY: &str = "hosting.mail.domain.error.checking";
 const ADDRESS_UNKNOWN: &str = "hosting.mail.check.address_unknown";
 const UNANSWERED: &str = "hosting.mail.check.unanswered";
@@ -673,7 +673,14 @@ async fn dmarc(dns: &dyn Dns, domain: &str, signs: bool) -> Finding {
             Some(policy) if policy != "none" && !signs => {
                 row(Status::Warning, "hosting.mail.check.dmarc.strict").param("policy", policy)
             }
-            Some(_) => row(Status::Ok, "hosting.mail.check.dmarc.ok"),
+            Some(policy) => row(
+                Status::Ok,
+                match policy {
+                    "reject" => "hosting.mail.check.dmarc.reject",
+                    "quarantine" => "hosting.mail.check.dmarc.quarantine",
+                    _ => "hosting.mail.check.dmarc.none",
+                },
+            ),
         }
         .found(record),
         several => row(Status::Error, "hosting.mail.check.dmarc.several")
@@ -1069,7 +1076,7 @@ mod tests {
                 "unanswered",
             ),
             ("dkim", &[], Warning, "dkim.no_key"),
-            ("dmarc", &[], Ok, "dmarc.ok"),
+            ("dmarc", &[], Ok, "dmarc.none"),
             ("dmarc", &[(POLICY, "TXT", "")], Error, "dmarc.missing"),
             (
                 "dmarc",
@@ -1152,9 +1159,14 @@ mod tests {
             key: Some(("s1", "QUJD")),
             hostname: None,
         };
-        let strict = [("_dmarc.example.org", "TXT", "v=DMARC1; p=reject")];
-        let found = answered(&strict, &mapped, &signed, "dmarc").await;
-        assert_eq!(found, (Status::Ok, "dmarc.ok".to_owned()));
+        for (policy, key) in [
+            ("v=DMARC1; p=reject", "dmarc.reject"),
+            ("v=DMARC1; p=quarantine", "dmarc.quarantine"),
+        ] {
+            let strict = [("_dmarc.example.org", "TXT", policy)];
+            let found = answered(&strict, &mapped, &signed, "dmarc").await;
+            assert_eq!(found, (Status::Ok, key.to_owned()), "{policy}");
+        }
         let found = answered(&[], &mapped, &signed, "dkim").await;
         assert_eq!(found, (Status::Unknown, "dkim.unchecked".to_owned()));
     }

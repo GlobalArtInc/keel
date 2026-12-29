@@ -11,7 +11,7 @@ use keel::types::ErrorCode;
 use keel_hosting_web::api::{DnsProvider, Placement, SiteZone};
 
 use crate::host::{Changed, Mail};
-use crate::{MANAGE, READ, STATE_ERROR, STATE_PENDING, domain, mailbox, names, records};
+use crate::{MANAGE, READ, STATE_ERROR, STATE_PENDING, check, domain, mailbox, names, records};
 
 const LIST: &str = "hosting.mail.domain.list";
 pub(crate) const CREATE: &str = "hosting.mail.domain.create";
@@ -36,6 +36,19 @@ struct DomainCreate {
     account: Option<Id>,
 }
 
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingMailDomainCreated",
+    rename_all = "camelCase"
+)]
+struct Created {
+    #[serde(flatten)]
+    domain: domain::Model,
+    needs_records: bool,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
@@ -58,7 +71,12 @@ pub(crate) fn list() -> FunctionDef {
         .owned::<domain::Entity>()
         .ui(List::new("hosting.mail.domain.list.title")
             .search(["name"])
-            .column(Column::new("name", ColumnType::Text).sortable().primary())
+            .column(
+                Column::new("name", ColumnType::Link)
+                    .to(check::CHECK, [("id", "$id")])
+                    .sortable()
+                    .primary(),
+            )
             .column(state_column())
             .column(Column::new("error", ColumnType::Text).message())
             .column(
@@ -70,6 +88,14 @@ pub(crate) fn list() -> FunctionDef {
                 Action::new("create", ActionRole::New)
                     .screen(CREATE)
                     .icon("plus"),
+            )
+            .action(
+                Action::new("open", ActionRole::Child)
+                    .screen(check::CHECK)
+                    .params([("id", "$id")])
+                    .icon("list-checks")
+                    .default()
+                    .row_only(),
             )
             .action(
                 Action::new("publish", ActionRole::Group)
@@ -90,7 +116,7 @@ pub(crate) fn list() -> FunctionDef {
                         ..ConfirmDetails::default()
                     }),
             )
-            .row_actions(["publish", "delete"])
+            .row_actions(["open", "publish", "delete"])
             .empty("hosting.mail.domain.empty", Some("create"))
             .invalidate_on(["hosting.mail.*"]))
         .default_sort("name", SortDir::Asc)
@@ -108,7 +134,7 @@ pub(crate) fn state_column() -> Column {
 }
 
 pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
-    function::<DomainCreate, domain::Model>(CREATE)
+    function::<DomainCreate, Created>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
         .owned::<domain::Entity>()
@@ -162,6 +188,10 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
                             .await?,
                     );
                 }
+                let needs_records = placed.len() < mail_records.len() + dmarc.len()
+                    || placed
+                        .iter()
+                        .any(|one| matches!(one, Placement::Taken | Placement::NotOurs));
                 for (record, placement) in mail_records.iter().chain(&dmarc).zip(placed) {
                     if placement == Placement::Taken {
                         tracing::info!(
@@ -177,7 +207,10 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
                     ..Changed::default()
                 };
                 call.after_commit(move |ctx| async move { mail.apply(&ctx, changed).await });
-                Ok(row)
+                Ok(Created {
+                    domain: row,
+                    needs_records,
+                })
             }
         })
 }
@@ -278,6 +311,40 @@ pub(crate) async fn held<P>(call: &Call<P>, id: &Id) -> Result<domain::Model> {
         .one(call.db())
         .await?
         .ok_or_else(|| KeelError::not_found(NOT_FOUND))
+}
+
+pub(crate) fn site_zone<P>(call: &Call<P>, row: &domain::Model) -> Result<SiteZone> {
+    let account: Id = row
+        .account_id
+        .parse()
+        .map_err(|_| KeelError::internal(INTERNAL))?;
+    Ok(SiteZone {
+        name: row.name.clone(),
+        account,
+        own_account: account == call.principal().account_id,
+    })
+}
+
+pub(crate) async fn zone_held<P: Send + Sync>(
+    call: &Call<P>,
+    row: &domain::Model,
+) -> Result<Option<String>> {
+    let zone = site_zone(call, row)?;
+    let dns = call.require::<dyn DnsProvider>()?;
+    let invoke = |func: &str, params: Value| call.invoke(func, params);
+    match dns.holding(&invoke, &zone).await {
+        Ok(held) => Ok(held.filter(|one| one.name == row.name).map(|one| one.id)),
+        Err(error) if unseen(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn unseen(error: &KeelError) -> bool {
+    match error.code() {
+        ErrorCode::Conflict | ErrorCode::Forbidden => true,
+        ErrorCode::NotFound => error.key() == NO_FUNCTION,
+        _ => false,
+    }
 }
 
 pub(crate) async fn zone_is_here<P>(call: &Call<P>, row: &domain::Model) -> Result<bool> {
