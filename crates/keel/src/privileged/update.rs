@@ -30,8 +30,12 @@ const UNITS: &str = "deploy/systemd";
 const KERNEL_UNIT: &str = "keel.service";
 const PRIVILEGED_UNIT: &str = "keel-privileged.service";
 
+pub(crate) struct Releases {
+    opt: PathBuf,
+}
+
 pub(crate) struct Runner {
-    pub(crate) opt: PathBuf,
+    pub(crate) releases: Releases,
     pub(crate) unit_dir: PathBuf,
     pub(crate) systemctl: PathBuf,
     pub(crate) keys: KeyRing,
@@ -187,7 +191,11 @@ pub(super) fn io_error(action: &'static str, path: &Path) -> impl FnOnce(io::Err
     }
 }
 
-impl Runner {
+impl Releases {
+    pub(crate) fn new(opt: PathBuf) -> Self {
+        Self { opt }
+    }
+
     fn versions(&self) -> PathBuf {
         self.opt.join("versions")
     }
@@ -204,8 +212,91 @@ impl Runner {
         self.opt.join("bin").join("previous")
     }
 
-    pub(crate) async fn install(&self, request: &Request) -> Result<Installed, UpdateError> {
+    fn read_link(&self, link: &Path) -> Result<Link, UpdateError> {
+        let target = fs::read_link(link).map_err(io_error("read the link", link))?;
+        let versions = self.versions();
+        let shape = || UpdateError::LinkShape {
+            link: link.to_owned(),
+            versions: versions.clone(),
+            target: target.clone(),
+        };
+        if target.file_name().and_then(|name| name.to_str()) != Some(BINARY) {
+            return Err(shape());
+        }
+        let dir = target.parent().ok_or_else(shape)?;
+        if dir.parent() != Some(versions.as_path()) {
+            return Err(shape());
+        }
+        let version = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.parse().ok())
+            .ok_or_else(shape)?;
+        Ok(Link {
+            version,
+            target: target.clone(),
+        })
+    }
+
+    pub(crate) fn prune(&self) {
+        let surplus = match self.surplus() {
+            Ok(surplus) => surplus,
+            Err(error) => {
+                eprintln!("warning: the old versions are left in place: {error}");
+                return;
+            }
+        };
+        let mut removed = Vec::new();
+        for version in surplus {
+            let dir = self.version_dir(&version);
+            match fs::remove_dir_all(&dir).map_err(io_error("remove", &dir)) {
+                Ok(()) => removed.push(version.to_string()),
+                Err(error) => eprintln!("warning: an old version is left in place: {error}"),
+            }
+        }
+        if !removed.is_empty() {
+            println!("update: removed the old versions {}", removed.join(", "));
+        }
+    }
+
+    fn surplus(&self) -> Result<Vec<Version>, UpdateError> {
         let current = self.read_link(&self.current_link())?;
+        if !current.target.is_file() {
+            return Err(UpdateError::CurrentGone(current.target));
+        }
+        let mut linked = BTreeSet::from([current.version]);
+        match self.read_link(&self.previous_link()) {
+            Ok(previous) if previous.target.is_file() => {
+                linked.insert(previous.version);
+            }
+            Ok(previous) => return Err(UpdateError::PreviousGone(previous.target)),
+            Err(UpdateError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let versions = self.versions();
+        let mut others = BTreeSet::new();
+        for entry in fs::read_dir(&versions).map_err(io_error("read", &versions))? {
+            let entry = entry.map_err(io_error("read", &versions))?;
+            let kind = entry
+                .file_type()
+                .map_err(io_error("read the type of", &entry.path()))?;
+            if !kind.is_dir() {
+                continue;
+            }
+            if let Some(version) = version_named(&entry.file_name())
+                && !linked.contains(&version)
+            {
+                others.insert(version);
+            }
+        }
+        let kept = KEPT_VERSIONS.saturating_sub(linked.len());
+        Ok(others.into_iter().rev().skip(kept).collect())
+    }
+}
+
+impl Runner {
+    pub(crate) async fn install(&self, request: &Request) -> Result<Installed, UpdateError> {
+        let current = self.releases.read_link(&self.releases.current_link())?;
         if current.version == request.version {
             return self.finish(current.version, request);
         }
@@ -243,7 +334,7 @@ impl Runner {
             "update: the manifest of {} verified (contract {}, min_upgrade_from {})",
             manifest.version, manifest.contract, manifest.min_upgrade_from
         );
-        let versions = self.versions();
+        let versions = self.releases.versions();
         fs::create_dir_all(&versions).map_err(io_error("create", &versions))?;
         let staging = tempfile::Builder::new()
             .prefix(".update-")
@@ -264,13 +355,13 @@ impl Runner {
         let unpacked_manifest = unpacked.join(MANIFEST);
         fs::write(&unpacked_manifest, &manifest_bytes)
             .map_err(io_error("write", &unpacked_manifest))?;
-        let dest = self.version_dir(&request.version);
+        let dest = self.releases.version_dir(&request.version);
         if dest.exists() {
             fs::remove_dir_all(&dest).map_err(io_error("remove", &dest))?;
         }
         fs::rename(&unpacked, &dest).map_err(io_error("move the release to", &dest))?;
         println!("update: installed {}", dest.display());
-        let previous_link = self.previous_link();
+        let previous_link = self.releases.previous_link();
         let previous = if previous_link.is_symlink() {
             Some(fs::read_link(&previous_link).map_err(io_error("read the link", &previous_link))?)
         } else {
@@ -314,12 +405,12 @@ impl Runner {
     }
 
     pub(crate) async fn rollback(&self, restore: Option<&Path>) -> Result<Switched, UpdateError> {
-        let current = self.read_link(&self.current_link())?;
-        let previous_link = self.previous_link();
+        let current = self.releases.read_link(&self.releases.current_link())?;
+        let previous_link = self.releases.previous_link();
         if !previous_link.is_symlink() {
             return Err(UpdateError::NoPrevious(previous_link));
         }
-        let previous = self.read_link(&previous_link)?;
+        let previous = self.releases.read_link(&previous_link)?;
         if !previous.target.is_file() {
             return Err(UpdateError::PreviousGone(previous.target));
         }
@@ -415,8 +506,8 @@ impl Runner {
     }
 
     fn point_back(&self, back: &Back) -> Result<(), UpdateError> {
-        replace_link(&self.current_link(), &back.to.target)?;
-        let previous_link = self.previous_link();
+        replace_link(&self.releases.current_link(), &back.to.target)?;
+        let previous_link = self.releases.previous_link();
         match &back.previous {
             Some(target) => replace_link(&previous_link, target)?,
             None => fs::remove_file(&previous_link).map_err(io_error("remove", &previous_link))?,
@@ -427,11 +518,11 @@ impl Runner {
     }
 
     fn recorded_previous(&self) -> Result<Option<Link>, UpdateError> {
-        let link = self.previous_link();
+        let link = self.releases.previous_link();
         if !link.is_symlink() {
             return Ok(None);
         }
-        Ok(Some(self.read_link(&link)?))
+        Ok(Some(self.releases.read_link(&link)?))
     }
 
     fn admits_descent(&self, current: &Link, target: &Manifest) -> Result<(), UpdateError> {
@@ -469,7 +560,7 @@ impl Runner {
     }
 
     fn installed_manifest(&self, version: &Version) -> Result<Manifest, UpdateError> {
-        let path = self.version_dir(version).join(MANIFEST);
+        let path = self.releases.version_dir(version).join(MANIFEST);
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -480,37 +571,11 @@ impl Runner {
         Ok(Signed::parse(&bytes)?.verify(&self.keys)?)
     }
 
-    fn read_link(&self, link: &Path) -> Result<Link, UpdateError> {
-        let target = fs::read_link(link).map_err(io_error("read the link", link))?;
-        let versions = self.versions();
-        let shape = || UpdateError::LinkShape {
-            link: link.to_owned(),
-            versions: versions.clone(),
-            target: target.clone(),
-        };
-        if target.file_name().and_then(|name| name.to_str()) != Some(BINARY) {
-            return Err(shape());
-        }
-        let dir = target.parent().ok_or_else(shape)?;
-        if dir.parent() != Some(versions.as_path()) {
-            return Err(shape());
-        }
-        let version = dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.parse().ok())
-            .ok_or_else(shape)?;
-        Ok(Link {
-            version,
-            target: target.clone(),
-        })
-    }
-
     fn switch(&self, current: &Link, to: &Version) -> Result<(), UpdateError> {
-        let previous_link = self.previous_link();
+        let previous_link = self.releases.previous_link();
         replace_link(&previous_link, &current.target)?;
-        let target = self.version_dir(to).join(BINARY);
-        replace_link(&self.current_link(), &target)?;
+        let target = self.releases.version_dir(to).join(BINARY);
+        replace_link(&self.releases.current_link(), &target)?;
         println!(
             "update: bin/current -> {} (previous {})",
             target.display(),
@@ -520,7 +585,7 @@ impl Runner {
     }
 
     fn refresh_units(&self, version: &Version) -> Result<Vec<String>, UpdateError> {
-        let shipped = self.version_dir(version).join(UNITS);
+        let shipped = self.releases.version_dir(version).join(UNITS);
         let entries = match fs::read_dir(&shipped) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -556,61 +621,6 @@ impl Runner {
             );
         }
         Ok(names)
-    }
-
-    pub(crate) fn prune(&self) {
-        let surplus = match self.surplus() {
-            Ok(surplus) => surplus,
-            Err(error) => {
-                eprintln!("warning: the old versions are left in place: {error}");
-                return;
-            }
-        };
-        let mut removed = Vec::new();
-        for version in surplus {
-            let dir = self.version_dir(&version);
-            match fs::remove_dir_all(&dir).map_err(io_error("remove", &dir)) {
-                Ok(()) => removed.push(version.to_string()),
-                Err(error) => eprintln!("warning: an old version is left in place: {error}"),
-            }
-        }
-        if !removed.is_empty() {
-            println!("update: removed the old versions {}", removed.join(", "));
-        }
-    }
-
-    fn surplus(&self) -> Result<Vec<Version>, UpdateError> {
-        let current = self.read_link(&self.current_link())?;
-        if !current.target.is_file() {
-            return Err(UpdateError::CurrentGone(current.target));
-        }
-        let mut linked = BTreeSet::from([current.version]);
-        match self.read_link(&self.previous_link()) {
-            Ok(previous) if previous.target.is_file() => {
-                linked.insert(previous.version);
-            }
-            Ok(previous) => return Err(UpdateError::PreviousGone(previous.target)),
-            Err(UpdateError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        let versions = self.versions();
-        let mut others = BTreeSet::new();
-        for entry in fs::read_dir(&versions).map_err(io_error("read", &versions))? {
-            let entry = entry.map_err(io_error("read", &versions))?;
-            let kind = entry
-                .file_type()
-                .map_err(io_error("read the type of", &entry.path()))?;
-            if !kind.is_dir() {
-                continue;
-            }
-            if let Some(version) = version_named(&entry.file_name())
-                && !linked.contains(&version)
-            {
-                others.insert(version);
-            }
-        }
-        let kept = KEPT_VERSIONS.saturating_sub(linked.len());
-        Ok(others.into_iter().rev().skip(kept).collect())
     }
 
     async fn restart(&self, stop_kernel: bool) -> Result<(), UpdateError> {
@@ -749,38 +759,29 @@ fn unpack(archive: &Path, dest: &Path, limit: u64) -> Result<(), UpdateError> {
 
 #[cfg(test)]
 mod tests {
-    use keel_release::SecretKey;
-
     use super::*;
 
-    fn runner(dir: &Path, versions: &[&str], current: &str, previous: Option<&str>) -> Runner {
+    fn releases(dir: &Path, versions: &[&str], current: &str, previous: Option<&str>) -> Releases {
         let opt = dir.join("opt");
         for version in versions {
             let version_dir = opt.join("versions").join(version);
             fs::create_dir_all(version_dir.join("deploy")).unwrap();
             fs::write(version_dir.join(BINARY), version).unwrap();
         }
-        let key = SecretKey::generate("test").unwrap();
-        let runner = Runner {
-            opt,
-            unit_dir: dir.join("units"),
-            systemctl: dir.join("systemctl"),
-            keys: KeyRing::new(key.public(), Vec::new()),
-            source: Source::parse(dir.to_str().unwrap(), false).unwrap(),
-        };
+        let releases = Releases::new(opt);
         for (link, version) in [
-            (runner.current_link(), Some(current)),
-            (runner.previous_link(), previous),
+            (releases.current_link(), Some(current)),
+            (releases.previous_link(), previous),
         ] {
             if let Some(version) = version {
-                replace_link(&link, &runner.versions().join(version).join(BINARY)).unwrap();
+                replace_link(&link, &releases.versions().join(version).join(BINARY)).unwrap();
             }
         }
-        runner
+        releases
     }
 
-    fn names(runner: &Runner) -> BTreeSet<String> {
-        fs::read_dir(runner.versions())
+    fn names(releases: &Releases) -> BTreeSet<String> {
+        fs::read_dir(releases.versions())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect()
@@ -804,23 +805,23 @@ mod tests {
             ("0.7.0", ["0.7.0", "0.8.0-rc.10", "0.8.0-rc.11"]),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let runner = runner(dir.path(), &versions, "0.8.0-rc.11", Some(previous));
+            let releases = releases(dir.path(), &versions, "0.8.0-rc.11", Some(previous));
             let outside = dir.path().join("outside");
             fs::create_dir(&outside).unwrap();
             fs::write(outside.join("file"), b"x").unwrap();
-            symlink(&outside, runner.versions().join("0.1.0")).unwrap();
-            fs::write(runner.versions().join("0.2.0"), b"x").unwrap();
-            fs::create_dir(runner.versions().join(".update-x")).unwrap();
-            fs::create_dir(runner.versions().join("stand")).unwrap();
+            symlink(&outside, releases.versions().join("0.1.0")).unwrap();
+            fs::write(releases.versions().join("0.2.0"), b"x").unwrap();
+            fs::create_dir(releases.versions().join(".update-x")).unwrap();
+            fs::create_dir(releases.versions().join("stand")).unwrap();
 
-            runner.prune();
+            releases.prune();
 
             let mut expected = set(&["0.1.0", "0.2.0", ".update-x", "stand"]);
             expected.extend(set(&kept));
-            assert_eq!(names(&runner), expected);
+            assert_eq!(names(&releases), expected);
             assert!(outside.join("file").is_file());
             for version in kept {
-                assert!(runner.versions().join(version).join(BINARY).is_file());
+                assert!(releases.versions().join(version).join(BINARY).is_file());
             }
         }
     }
@@ -829,36 +830,36 @@ mod tests {
     fn pruning_removes_nothing_when_a_link_is_broken() {
         let versions = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"];
         let dir = tempfile::tempdir().unwrap();
-        let runner = runner(dir.path(), &versions, "0.5.0", None);
-        let previous = runner.previous_link();
+        let releases = releases(dir.path(), &versions, "0.5.0", None);
+        let previous = releases.previous_link();
         fs::write(&previous, b"not a link").unwrap();
-        runner.prune();
-        assert_eq!(names(&runner), set(&versions));
+        releases.prune();
+        assert_eq!(names(&releases), set(&versions));
         for target in [
             dir.path().join("elsewhere/keel"),
-            runner.versions().join("0.0.9").join(BINARY),
+            releases.versions().join("0.0.9").join(BINARY),
         ] {
             replace_link(&previous, &target).unwrap();
-            runner.prune();
-            assert_eq!(names(&runner), set(&versions), "{}", target.display());
+            releases.prune();
+            assert_eq!(names(&releases), set(&versions), "{}", target.display());
         }
-        replace_link(&previous, &runner.versions().join("0.4.0").join(BINARY)).unwrap();
-        let current = runner.current_link();
-        replace_link(&current, &runner.versions().join("0.0.9").join(BINARY)).unwrap();
-        runner.prune();
-        assert_eq!(names(&runner), set(&versions));
+        replace_link(&previous, &releases.versions().join("0.4.0").join(BINARY)).unwrap();
+        let current = releases.current_link();
+        replace_link(&current, &releases.versions().join("0.0.9").join(BINARY)).unwrap();
+        releases.prune();
+        assert_eq!(names(&releases), set(&versions));
         fs::remove_file(&current).unwrap();
-        runner.prune();
-        assert_eq!(names(&runner), set(&versions));
+        releases.prune();
+        assert_eq!(names(&releases), set(&versions));
     }
 
     #[test]
     fn pruning_without_a_previous_version_keeps_current_and_the_two_newest_of_the_rest() {
         let versions = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"];
         let dir = tempfile::tempdir().unwrap();
-        let runner = runner(dir.path(), &versions, "0.2.0", None);
-        runner.prune();
-        assert_eq!(names(&runner), set(&["0.2.0", "0.4.0", "0.5.0"]));
+        let releases = releases(dir.path(), &versions, "0.2.0", None);
+        releases.prune();
+        assert_eq!(names(&releases), set(&["0.2.0", "0.4.0", "0.5.0"]));
     }
 
     #[test]
@@ -867,9 +868,9 @@ mod tests {
         for (count, previous) in [(3, Some("0.1.0")), (3, None), (2, Some("0.1.0"))] {
             let dir = tempfile::tempdir().unwrap();
             let present = &versions[..count];
-            let runner = runner(dir.path(), present, present[count - 1], previous);
-            runner.prune();
-            assert_eq!(names(&runner), set(present));
+            let releases = releases(dir.path(), present, present[count - 1], previous);
+            releases.prune();
+            assert_eq!(names(&releases), set(present));
         }
     }
 

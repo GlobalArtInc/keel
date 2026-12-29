@@ -23,7 +23,7 @@ use crate::doctor::SupportCliError;
 use crate::error::{Error, describe};
 use crate::fetch::FetchArgs;
 use crate::privileged::{
-    self, HostPolicy, PrivilegedError, Report, Request, RequestError, Runner, Source,
+    self, HostPolicy, PrivilegedError, Releases, Report, Request, RequestError, Runner, Source,
 };
 use crate::products::{Switched, Wanted};
 use crate::runtime::{Runtime, Stopped};
@@ -394,7 +394,7 @@ pub(crate) struct PrivilegedArgs {
 #[derive(Debug, Subcommand)]
 pub(crate) enum PrivilegedAction {
     #[command(
-        about = "Install the signed version the update request names, or roll back to the previous version"
+        about = "Install the signed version the update request names, roll back to the previous version, or remove the old ones"
     )]
     Update(UpdateArgs),
 }
@@ -453,6 +453,10 @@ pub(crate) enum UpdateAction {
         )]
         restore: Option<PathBuf>,
     },
+    #[command(
+        about = "Remove the old versions: the current one, the previous one and the newest of the others stay"
+    )]
+    Prune,
 }
 
 #[derive(Debug, Args)]
@@ -1036,7 +1040,7 @@ async fn follow_update(socket: &Path, args: &UpdateCommand) -> Result<ExitCode, 
 
 async fn privileged_update(args: UpdateArgs) -> ExitCode {
     if args.from_request && args.action.is_some() {
-        eprintln!("error: update takes --from-request or rollback, not both");
+        eprintln!("error: update takes --from-request, rollback or prune, only one of them");
         return ExitCode::from(2);
     }
     match run_update(args).await {
@@ -1067,19 +1071,28 @@ async fn perform_update(
     report: &Report,
     asked: &mut Option<Request>,
 ) -> Result<(), PrivilegedError> {
+    let releases = Releases::new(args.opt);
+    let rollback = match args.action {
+        Some(UpdateAction::Prune) => {
+            releases.prune();
+            return Ok(());
+        }
+        Some(UpdateAction::Rollback { restore }) => Some(restore),
+        None => None,
+    };
     let keys = match &args.release_key {
         Some(path) => KeyRing::new(PublicKey::read(path)?, Vec::new()),
         None => KeyRing::compiled()?,
     };
     let runner = Runner {
-        opt: args.opt,
+        releases,
         unit_dir: args.unit_dir,
         systemctl: args.systemctl,
         keys,
         source: Source::parse(&args.channel_url, args.insecure_rehearsal_channel)?,
     };
-    match args.action {
-        Some(UpdateAction::Rollback { restore }) => {
+    match rollback {
+        Some(restore) => {
             let switched = runner.rollback(restore.as_deref()).await?;
             println!(
                 "rolled back to {}; previous is now {}{}",
@@ -1102,7 +1115,7 @@ async fn perform_update(
                 .start(&installed, |error| report.failed(Some(&*request), error))
                 .await?;
             if installed.version >= installed.previous {
-                runner.prune();
+                runner.releases.prune();
             }
             println!(
                 "installed {} from {} requested by {}; previous {}{}",
@@ -1513,12 +1526,68 @@ mod tests {
             Some(UpdateAction::Rollback { restore: None })
         ));
 
+        let cli = Cli::try_parse_from(["keel", "privileged", "update", "prune"]).unwrap();
+        let Command::Privileged(PrivilegedArgs {
+            action: Some(PrivilegedAction::Update(update)),
+            ..
+        }) = cli.command
+        else {
+            panic!("expected update");
+        };
+        assert!(!update.from_request);
+        assert_eq!(update.opt, PathBuf::from("/opt/keel"));
+        assert!(matches!(update.action, Some(UpdateAction::Prune)));
+
         assert!(Cli::try_parse_from(["keel", "privileged", "update"]).is_err());
         assert!(Cli::try_parse_from(["keel", "privileged", "host"]).is_err());
         assert!(
             Cli::try_parse_from(["keel", "privileged", "update", "--from-request", "extra"])
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn prune_needs_neither_a_key_nor_a_channel_and_a_broken_link_is_no_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let opt = dir.path().join("opt");
+        let versions = ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"];
+        for version in versions {
+            let version_dir = opt.join("versions").join(version);
+            std::fs::create_dir_all(&version_dir).unwrap();
+            std::fs::write(version_dir.join("keel"), version).unwrap();
+        }
+        let left = || std::fs::read_dir(opt.join("versions")).unwrap().count();
+        let absent = dir.path().join("absent");
+        let prune = || {
+            let cli = Cli::try_parse_from([
+                "keel".as_ref(),
+                "privileged".as_ref(),
+                "update".as_ref(),
+                "--opt".as_ref(),
+                opt.as_os_str(),
+                "--release-key".as_ref(),
+                absent.as_os_str(),
+                "--channel-url".as_ref(),
+                absent.as_os_str(),
+                "prune".as_ref(),
+            ])
+            .unwrap();
+            let Command::Privileged(PrivilegedArgs {
+                action: Some(PrivilegedAction::Update(update)),
+                ..
+            }) = cli.command
+            else {
+                panic!("expected update");
+            };
+            run_update(update)
+        };
+        prune().await.unwrap();
+        assert_eq!(left(), 5);
+        std::fs::create_dir(opt.join("bin")).unwrap();
+        std::os::unix::fs::symlink(opt.join("versions/0.5.0/keel"), opt.join("bin/current"))
+            .unwrap();
+        prune().await.unwrap();
+        assert_eq!(left(), 3);
     }
 
     #[test]
