@@ -6,6 +6,7 @@ mod doctor;
 mod error;
 mod fetch;
 mod notify;
+pub mod policy_text;
 mod privileged;
 mod products;
 mod runtime;
