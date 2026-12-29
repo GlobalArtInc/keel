@@ -39,7 +39,6 @@ OFFER=/srv/mail-stand
 REQUEST=/var/lib/keel/update.request
 DROP_IN_DIR=/etc/systemd/system/keel-update.service.d
 OWN_CLEANUP='own-cleanup unix n - y - 0 cleanup'
-OWN_FILTER='filter of its own already'
 AFTER=
 TASK=
 ANSWER=
@@ -76,7 +75,6 @@ EOF
   eventually 300 is_updated
 }
 
-is_unfinished() { row_is '.state == "unfinished" and .installs'; }
 turn_on() {
   ANSWER=$(ctl keel.component.on 'ids=["hosting.mail"]') || true
   log "keel.component.on: $ANSWER"
@@ -133,6 +131,16 @@ filters_of_others() {
   expect_unsigned R2 "a letter after that refusal"
   postconf -P -X pickup/unix/cleanup_service_name
   postconf -M -X own-cleanup/unix
+  run_fact systemctl reload postfix.service
+
+  postconf -e "header_checks = regexp:/etc/postfix/own_checks"
+  verdict R3 "the setup beside header_checks of root" "refused, nothing changes" \
+    "it is not, or something changes" refuses_over
+  postconf -X header_checks
+  postconf -e "receive_override_options = no_header_body_checks"
+  verdict R4 "the setup beside no_header_body_checks" "refused, nothing changes" \
+    "it is not, or something changes" refuses_over "$SKIPS_RULES"
+  postconf -X receive_override_options
   run_fact systemctl reload postfix.service
 }
 

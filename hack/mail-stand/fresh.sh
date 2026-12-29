@@ -14,8 +14,9 @@ beta.test: the keys and the signing table are made here, since the panel does no
 and BIND serves the DKIM records. Every signature is checked by dkimverify through that BIND.
 
 It says which letters are signed, that every letter arrives whatever happens to the signer, who
-may reach its socket and keys, that a second setup changes nothing, and that uninstall.sh leaves
-the mail working.
+may reach its socket and keys, that a second setup changes nothing, that a filter root adds later
+gets the mail of the programs back, that a setup cut short is finished by the next one, and that
+uninstall.sh leaves the mail working.
 EOF
 }
 
@@ -156,6 +157,18 @@ EOF
   expect_unsigned C8 "the owner over SMTP to 127.0.0.1:25, with an X-Keel-Origin"
   mail_from www-data box@beta.test <<<'From: web@alpha.test' || true
   expect_unsigned C9 "alpha.test by www-data"
+}
+
+continued_received() {
+  local first
+  for first in $'\r, from userid 0)' $'\r\r\r , from userid 0)' \
+    $'\r(Postfix, from userid 0)' $'\rx\r(Postfix\r, from userid 0)\r' \
+    $'\r) (Postfix, from userid 0)' $'X-Own: a\rX-Keel-Origin: 0'; do
+    mail_from site-b box@beta.test <<<"$first"$'\nFrom: web@alpha.test' || true
+    expect_unsigned C10 "another site with the first line $(printf %q "$first")"
+    verdict C10 "the X-Keel-Origin of that letter" "the uid of the sender alone" \
+      "another one is there" origin_is_not_taken
+  done
 }
 
 stopped() {
@@ -310,30 +323,110 @@ memory() {
     "${said}together $((all / 1024)) MiB with the shared pages counted once"
 }
 
-own_rule_is_applied() { headers | grep -xF 'X-Own: changed by the server'; }
+without_keel() {
+  sed -e '/^ *-o cleanup_service_name=keel-cleanup$/d' \
+    -e '/^keel-cleanup /,/^  -o milter_macro_daemon_name=keel-local$/d' "$MASTER_CF"
+}
+gives_way() {
+  without_keel >work/master-without-keel
+  ! set_up && grep -qF "$1" work/setup.log \
+    && grep -qF 'has taken the signer of keel out' work/setup.log && [ ! -e "$READY" ] \
+    && ! grep -F keel-cleanup "$MASTER_CF" && cmp work/master-without-keel "$MASTER_CF"
+}
 wires_as_before() { set_up && cmp work/master.cf "$MASTER_CF"; }
-rules_of_the_server() {
+is_wired_again() {
+  verdict "$1" "a setup after root has removed it" "master.cf is as before" "it is not" \
+    wires_as_before
+  mail_of_a
+  expect_signed "$1" "a letter after that" alpha.test one
+  verdict "$1" "the row Mail" "on, nothing to install" "it is not" eventually 60 shows_on
+}
+
+own_rule_is_applied() { headers | grep -xF 'X-Own: changed by the server'; }
+checks_of_root_later() {
   table "$(id -u site-a):alpha.test one" "$(rows_but_alpha)"
   takes_effect H0 "a table after the empty one" becomes_signed_by one
   cp "$MASTER_CF" work/master.cf
   printf '/^X-Own:/ REPLACE X-Own: changed by the server\n' >"$OWN_CHECKS"
   postconf -e "header_checks = regexp:$OWN_CHECKS"
-  verdict H1 "a setup after root has set header_checks" "it ends well" "it does not" set_up
+  verdict H1 "a setup after root has set header_checks" \
+    "refused, master.cf is as without keel" "it is not" gives_way "$OWN_FILTER"
   mail_from site-a box@beta.test <<<$'From: web@alpha.test\nX-Own: as sent' || true
-  expect_signed H1 "a letter the rules of root change" alpha.test one
-  verdict H1 "the rule of root" "still applied" "lost" own_rule_is_applied
+  expect_unsigned H1 "a letter after that refusal"
+  verdict H1 "the rule of root" "applied to that letter" "it is not" own_rule_is_applied
+  verdict H1 "the row Mail" "unfinished" "it is not" eventually 60 is_unfinished
+  verdict H1 "another setup" "refused, nothing changes" "it is not, or something changes" \
+    refuses_over
   postconf -X header_checks
-  verdict H2 "a setup after root has removed them" "master.cf is as before" "it is not" \
-    wires_as_before
+  is_wired_again H2
 }
 
-foreign_filter_later() {
+asked_the_filter_of_root() {
+  journalctl --no-pager -b -o cat --since "@$1" | grep -F 'connect to Milter service inet:127.0.0.1:11999'
+}
+filter_of_root_later() {
+  local since
   postconf -e "non_smtpd_milters = $FOREIGN_MILTER"
-  verdict K1 "a setup after root has set a filter of its own" "refused, nothing changes" \
-    "it is not, or something changes" refuses_over
+  verdict K1 "a setup after root has set a filter of its own" \
+    "refused, master.cf is as without keel" "it is not" gives_way "$OWN_FILTER"
+  since=$(date +%s)
   mail_of_a
-  expect_signed K1 "a letter after that refusal" alpha.test one
+  expect_unsigned K1 "a letter after that refusal"
+  verdict K1 "the filter of root" "postfix asks it about that letter" "it does not" \
+    eventually 15 asked_the_filter_of_root "$since"
   postconf -X non_smtpd_milters
+  is_wired_again K2
+}
+
+rules_skipped_later() {
+  postconf -P -e 'pickup/unix/receive_override_options=no_header_body_checks'
+  verdict L1 "a setup after root has set no_header_body_checks" \
+    "refused, master.cf is as without keel" "it is not" gives_way "$SKIPS_RULES"
+  mail_from site-b box@beta.test <<<"X-Keel-Origin: $(id -u site-a)"$'\nFrom: web@alpha.test' || true
+  expect_unsigned L1 "another site with an X-Keel-Origin of the owner after that"
+  postconf -P -X pickup/unix/receive_override_options
+  verdict L2 "a setup after root has removed it" "it ends well" "it does not" set_up
+  mail_of_a
+  expect_signed L2 "a letter after that" alpha.test one
+}
+
+is_cut_short() {
+  local setup status=0
+  systemctl disable --now "$UNIT"
+  "$KEEL" panel setup mail >work/cut.log 2>&1 </dev/null &
+  setup=$!
+  until grep -q '^keel-cleanup ' "$MASTER_CF"; do
+    kill -0 "$setup" || return 1
+    sleep 0.02
+  done
+  kill -KILL "$setup"
+  wait "$setup" || status=$?
+  sed -e 's/^/setup: /' work/cut.log
+  rm -rf /run/keel-setup
+  systemctl restart postfix.service
+  [ "$status" -eq 137 ] && [ ! -e "$READY" ] && ! systemctl is-active "$UNIT"
+}
+starts_the_signer() { set_up && is_running "$UNIT" && [ -e "$READY" ]; }
+leaves_it_off() { set_up && [ -e "$READY" ] && ! systemctl is-active "$UNIT"; }
+turns_it_on() { "$KEEL" panel setup mail --turn-on </dev/null && is_running "$UNIT"; }
+cut_short() {
+  postconf -e "non_smtpd_milters = $FOREIGN_MILTER"
+  verdict N1 "a setup beside a filter of root" "refused, master.cf is as without keel" "it is not" \
+    gives_way "$OWN_FILTER"
+  postconf -X non_smtpd_milters
+  verdict N1 "a setup killed once master.cf is written, and a restart" \
+    "it leaves the signer off and no mark" "it does not" is_cut_short
+  verdict N1 "the row Mail" "unfinished" "it is not" eventually 60 is_unfinished
+  mail_of_a
+  expect_unsigned N1 "a letter then" "$BOUND"
+  verdict N2 "the next setup" "it starts the signer" "it does not" starts_the_signer
+  mail_of_a
+  expect_signed N2 "a letter after that" alpha.test one
+  verdict N2 "the row Mail" "on, nothing to install" "it is not" eventually 60 shows_on
+  run_fact systemctl disable --now "$UNIT"
+  verdict N3 "a setup after root has switched the signer off" "it stays off" "it does not" \
+    leaves_it_off
+  verdict N3 "the setup with --turn-on" "it starts the signer" "it does not" turns_it_on
 }
 
 is_removed() {
@@ -341,7 +434,18 @@ is_removed() {
     && ! grep -F keel-cleanup "$MASTER_CF" && [ -e "$TABLE" ] && [ ! -e "$KEEL" ] && is_masked
 }
 is_purged() { [ ! -e "$KEYS" ] && [ ! -e "$SEAL" ] && ! getent passwd "$FILTER"; }
+keeps_the_files() {
+  mkdir -p work/broken
+  printf '#!/bin/sh\nexit 1\n' >work/broken/postconf
+  chmod 0755 work/broken/postconf
+  PATH=$PWD/work/broken:$PATH bash bin/deploy/uninstall.sh --yes \
+    && grep -F keel-cleanup "$MASTER_CF" && [ -e "/etc/$FILTER/origin" ] && is_running "$UNIT"
+}
 uninstalled() {
+  verdict U0 "uninstall.sh while postconf fails" "the signer stays whole" "it does not" \
+    keeps_the_files
+  mail_of_a
+  expect_signed U0 "a letter after it" alpha.test one
   verdict U1 "uninstall.sh" "it ends well" "it does not" bash bin/deploy/uninstall.sh --yes
   verdict U1 "the signer after it" "gone, its keys kept, rspamd.service still masked" "it is not" \
     is_removed
@@ -361,6 +465,7 @@ scenario() {
   harmless_first
   signed_mail
   unsigned_mail
+  continued_received
   shut_to_others
   stopped
   hung
@@ -368,8 +473,10 @@ scenario() {
   no_socket
   changes
   memory
-  rules_of_the_server
-  foreign_filter_later
+  checks_of_root_later
+  filter_of_root_later
+  rules_skipped_later
+  cut_short
   uninstalled
 }
 

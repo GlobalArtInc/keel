@@ -16,10 +16,13 @@ UNIT=$FILTER.service
 SOCKET=/run/$FILTER/milter.sock
 KEYS=/var/lib/keel-panel-dkim
 TABLE=$KEYS/signers
+READY=/etc/$FILTER/ready
 MAIL=/var/lib/keel-panel-mail
 PROMPT=15
 BOUND=45
 FOREIGN_MILTER='{ inet:127.0.0.1:11999, connect_timeout=2s, default_action=accept }'
+OWN_FILTER='goes through a filter of its own already'
+SKIPS_RULES='postfix skips the rules that tell the signer who has sent a letter'
 CONNECT='import socket, sys
 socket.socket(socket.AF_UNIX).connect(sys.argv[1])'
 SUBMIT='import smtplib, sys
@@ -285,7 +288,7 @@ changes_nothing() {
 }
 refuses_over() {
   snapshot >out/before
-  ! set_up && grep -qF 'goes through a filter of its own already' work/setup.log && is_as_it_was
+  ! set_up && grep -qF "${1:-$OWN_FILTER}" work/setup.log && is_as_it_was
 }
 
 row_is() {
@@ -294,6 +297,7 @@ row_is() {
   log "keel.component.list: $row"
   jq -e "$1" <<<"$row"
 }
+is_unfinished() { row_is '.state == "unfinished" and .installs'; }
 shows_on() { row_is '.state == "on" and .installs != true and .stateText == null'; }
 
 keep_journal() {
