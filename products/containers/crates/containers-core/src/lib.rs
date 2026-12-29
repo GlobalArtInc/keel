@@ -58,6 +58,15 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &[
+            "containers.container.list",
+            "containers.image.list",
+            "containers.network.list",
+            "containers.volume.list",
+        ],
+    );
     let poller = Arc::new(Poller::default());
     let started = Arc::clone(&poller);
     let watching = Arc::clone(&poller);

@@ -188,6 +188,7 @@ pub mod token {
                 Scope::Functions(masks) => Self::Functions(masks.clone()),
                 Scope::ReadOnly => Self::ReadOnly,
                 Scope::Peer(peer) => Self::Functions(peer.functions.clone()),
+                Scope::Assistant(_) => Self::Functions(Vec::new()),
             }
         }
     }
@@ -215,6 +216,16 @@ pub mod token {
     #[serde(crate = "keel_sdk::serde", transparent)]
     #[schemars(crate = "keel_sdk::schemars")]
     pub struct StoredNets(pub Vec<String>);
+
+    #[derive(
+        Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromJsonQueryResult,
+    )]
+    #[serde(crate = "keel_sdk::serde")]
+    #[schemars(crate = "keel_sdk::schemars")]
+    pub struct StoredAssistant {
+        pub change: bool,
+        pub remove: bool,
+    }
 
     #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, JsonSchema)]
     #[sea_orm(table_name = "auth_token")]
@@ -247,6 +258,9 @@ pub mod token {
         pub method: Option<String>,
         #[serde(skip)]
         pub signed_in_id: Option<String>,
+        #[sea_orm(column_type = "JsonBinary")]
+        #[serde(skip)]
+        pub assistant: Option<StoredAssistant>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -52,6 +52,10 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &["hosting.user.list", "hosting.user.get"],
+    );
     let policy = Arc::new(Policy::default());
     let started = Arc::clone(&policy);
     let checking = Arc::clone(&policy);

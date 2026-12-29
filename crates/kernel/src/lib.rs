@@ -22,6 +22,7 @@ pub mod storage;
 pub mod support;
 pub mod tls;
 
+mod assistant;
 mod boot;
 mod grants;
 mod home;

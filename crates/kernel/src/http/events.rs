@@ -131,6 +131,7 @@ pub(super) fn session_key(credential: &Credential) -> SessionKey {
     let (kind, secret): (&[u8], _) = match credential {
         Credential::Bearer(secret) => (b"bearer", secret),
         Credential::Session(secret) => (b"session", secret),
+        Credential::Assistant(secret) => (b"assistant", secret),
     };
     Sha256::new()
         .chain_update(kind)

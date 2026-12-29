@@ -1,0 +1,109 @@
+{
+  "keel": 1,
+  "name": "auth.assistant.create",
+  "module": "auth",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "auth.assistant.manage"
+  },
+  "params": {
+    "title": "AssistantCreate",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "principalId": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "ipAllow": {
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "x-keel": {
+          "check": "cidr"
+        }
+      },
+      "expiresAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time",
+        "x-ui": {
+          "help": "auth.assistant.help.expiresAt"
+        }
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "TokenCreated",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "token": {
+        "type": "string",
+        "x-keel": {
+          "once": true
+        }
+      }
+    },
+    "required": [
+      "id",
+      "token"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "ui": {
+    "title": "auth.assistant.create.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "name",
+          "principalId",
+          "ipAllow",
+          "expiresAt"
+        ]
+      }
+    ]
+  }
+}

@@ -38,6 +38,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(AssistantRight::Read, &["containers.publication.get"]);
     let keeper = Arc::new(Keeper::default());
     let opening = Arc::clone(&keeper);
     let (following, behind) = (Arc::clone(&keeper), Arc::clone(&keeper));

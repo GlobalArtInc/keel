@@ -137,7 +137,10 @@ impl Authenticator for Revocable {
         _: &Client,
         _: &Db,
     ) -> Result<Option<Authenticated>> {
-        let (Credential::Bearer(secret) | Credential::Session(secret)) = credential;
+        let secret = match credential {
+            Credential::Bearer(secret) | Credential::Session(secret) => secret,
+            Credential::Assistant(_) => return Ok(None),
+        };
         if refused(secret.expose()) {
             return Err(KeelError::forbidden("credential.error.refused"));
         }

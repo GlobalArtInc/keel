@@ -4,14 +4,16 @@ use keel_sdk::runtime::{Db, Ownership, PermissionDef};
 use keel_sdk::system::{PermissionCatalogue, Texts};
 use keel_sdk::{AccountScope, ComponentDef, FunctionDef, KeelError};
 use keel_types::descriptor::KeelAttrs;
-use keel_types::{Access, Id, Level, Mode, Principal, Scope, Via};
+use keel_types::{Access, AssistantRight, Id, Level, Mode, Principal, Scope, Via};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, Value as DbValue};
 use serde_json::Value;
 
+use crate::assistant;
 use crate::registry::Registry;
 
 pub(crate) const COMPONENT_OFF: &str = "keel.error.component_off";
 pub const NOT_INTERNAL: &str = "keel.error.invoke_not_internal";
+pub const TOKEN_SCOPE: &str = "keel.error.token_scope";
 pub const TOKEN_LEVEL: &str = "keel.error.token_level";
 pub const TOKEN_ON_BEHALF: &str = "keel.error.token_on_behalf";
 
@@ -99,9 +101,25 @@ pub fn only_internal(def: &FunctionDef) -> Result<(), KeelError> {
     Err(KeelError::internal(NOT_INTERNAL).param("function", def.name()))
 }
 
-pub fn scope(function: &str, mode: Mode, principal: &Principal) -> Result<(), KeelError> {
+pub fn scope(def: &FunctionDef, principal: &Principal) -> Result<(), KeelError> {
+    scope_of(def.name(), def.mode(), def.assistant(), principal)
+}
+
+pub(crate) fn scope_of(
+    function: &str,
+    mode: Mode,
+    right: Option<AssistantRight>,
+    principal: &Principal,
+) -> Result<(), KeelError> {
+    if let Scope::Assistant(token) = &principal.scope {
+        return if assistant::admits(function, mode, right, token) {
+            Ok(())
+        } else {
+            Err(outside_scope(function))
+        };
+    }
     if !principal.scope.admits(function) {
-        return Err(KeelError::forbidden("keel.error.token_scope").param("function", function));
+        return Err(outside_scope(function));
     }
     if mode == Mode::Write && !principal.scope.admits_write() {
         return Err(KeelError::forbidden("keel.error.token_read_only").param("function", function));
@@ -119,6 +137,17 @@ pub fn scope(function: &str, mode: Mode, principal: &Principal) -> Result<(), Ke
         return Err(KeelError::forbidden(TOKEN_ON_BEHALF).param("function", function));
     }
     Ok(())
+}
+
+pub fn group(def: &FunctionDef, principal: &Principal) -> Result<(), KeelError> {
+    if matches!(principal.scope, Scope::Assistant(_)) {
+        return Err(outside_scope(def.name()));
+    }
+    Ok(())
+}
+
+fn outside_scope(function: &str) -> KeelError {
+    KeelError::forbidden(TOKEN_SCOPE).param("function", function)
 }
 
 fn on_behalf(principal: &Principal) -> bool {
@@ -265,6 +294,17 @@ mod tests {
         }
     }
 
+    fn scope(function: &str, mode: Mode, principal: &Principal) -> Result<(), KeelError> {
+        super::scope(&acting(function, mode), principal)
+    }
+
+    fn acting(name: &str, mode: Mode) -> FunctionDef {
+        keel_sdk::function::<Value, Value>(name)
+            .kind(keel_types::Kind::Action)
+            .mode(mode)
+            .handler(|call: keel_sdk::Call<Value>| async move { Ok(call.params().clone()) })
+    }
+
     fn access(level: Level) -> Access {
         Access {
             level,
@@ -344,6 +384,64 @@ mod tests {
         delegated.actor = Some(Box::new(su));
         delegated.scope = peer_scope(Level::Admin, false);
         scope("svc.dns.zones.open", Mode::Write, &delegated).unwrap();
+    }
+
+    fn given(module: &str, right: AssistantRight, def: FunctionDef) -> FunctionDef {
+        let name = def.name().to_owned();
+        let mut registrar = keel_sdk::Registrar::new(module);
+        registrar
+            .function(def)
+            .for_assistants(right, &[name.as_str()]);
+        registrar
+            .into_registrations()
+            .expect("the module registers")
+            .functions
+            .remove(0)
+    }
+
+    #[test]
+    fn an_assistant_token_needs_a_right_of_its_own_that_the_function_declares_and_its_mode_bears() {
+        let token = |change: bool, remove: bool| {
+            let mut principal = principal(Level::Owner);
+            principal.scope = Scope::Assistant(keel_types::AssistantScope {
+                token: Id::generate(),
+                change,
+                remove,
+            });
+            principal
+        };
+        let reading = token(false, false);
+        let open = given("m", AssistantRight::Read, acting("m.e.look", Mode::Read));
+        super::scope(&open, &reading).unwrap();
+        super::scope(&open, &principal(Level::User)).unwrap();
+        let change = given("m", AssistantRight::Change, acting("m.e.edit", Mode::Write));
+        let remove = given("m", AssistantRight::Remove, acting("m.e.drop", Mode::Write));
+        super::scope(&change, &token(true, false)).unwrap();
+        super::scope(&remove, &token(false, true)).unwrap();
+        let undeclared = acting("m.e.look", Mode::Read);
+        let never = given(
+            "cron",
+            AssistantRight::Read,
+            acting("cron.job.look", Mode::Read),
+        );
+        let writing = given("m", AssistantRight::Read, acting("m.e.edit", Mode::Write));
+        let misread = given("m", AssistantRight::Change, acting("m.e.edit", Mode::Read));
+        for (def, caller) in [
+            (&undeclared, token(true, true)),
+            (&never, token(true, true)),
+            (&writing, token(true, true)),
+            (&misread, token(true, true)),
+            (&change, token(false, true)),
+            (&remove, token(true, false)),
+        ] {
+            let refused = super::scope(def, &caller).unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::Forbidden);
+            assert_eq!(refused.key(), "keel.error.token_scope");
+            assert_eq!(refused.params()["function"], def.name());
+        }
+        let refused = group(&change, &token(true, true)).unwrap_err();
+        assert_eq!(refused.key(), "keel.error.token_scope");
+        group(&change, &principal(Level::User)).unwrap();
     }
 
     #[test]

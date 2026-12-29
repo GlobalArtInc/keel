@@ -12,7 +12,7 @@ use keel_sdk::system::{
 };
 use keel_sdk::{Registrar, TaskHandle, TaskStop, migrator};
 use keel_testkit::{Harness, Reply, TestDatabase, Who};
-use keel_types::{ErrorCode, TaskState};
+use keel_types::{AssistantScope, ErrorCode, Scope, TaskState};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 
 mod card {
@@ -630,6 +630,38 @@ async fn a_group_edit_merges_the_masked_fields_over_ui_read_into_every_row_insid
     );
     assert_eq!(cards(&harness, Who::A1).await.len(), 1);
     assert_eq!(cards(&harness, Who::A2).await.len(), 1);
+    harness.finish().await;
+}
+
+#[keel_testkit::tokio::test]
+async fn a_group_edit_is_refused_to_an_assistant_and_the_refusal_is_audited() {
+    let harness = boot().await;
+    let alpha = create(&harness, Who::A1, "alpha").await;
+    let mut assistant = harness.principal(Who::A1).clone();
+    assistant.scope = Scope::Assistant(AssistantScope {
+        token: Id::generate(),
+        change: true,
+        remove: true,
+    });
+    let request_id = "req-group-assistant";
+    let reply = harness
+        .call_with(
+            &assistant,
+            "desk.card.edit",
+            group(&[alpha], json!({ "color": "red" }), &["color"]),
+            keel_testkit::CallOptions {
+                request_id: Some(request_id.to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+    let error = reply.error().expect("the group is refused");
+    assert_eq!(error.code, ErrorCode::Forbidden);
+    assert_eq!(error.key, "keel.error.token_scope");
+    assert!(TRACE.handled(request_id).is_empty());
+    let audited = TRACE.audit_of(request_id);
+    assert_eq!(audited.len(), 1);
+    assert!(!audited[0].outcome.is_committed());
     harness.finish().await;
 }
 

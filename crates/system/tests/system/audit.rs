@@ -4,6 +4,7 @@ use std::time::Duration;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, Client};
+use keel_sdk::types::{AssistantScope, Scope};
 use keel_system::audit::api::Flush;
 use keel_system::audit::{
     BATCH_ROWS, FUNCTIONS, MENU_PATH, MODULE, STATUS_COMMITTED, STATUS_FAILED,
@@ -1041,6 +1042,7 @@ async fn audit_list_filters_by_function_principal_status_request_and_time_within
 }
 
 const VISIT: &str = "fleet.node.visit";
+const SEEN: &str = "fleet.node.seen";
 
 static FLEET: ModuleDef = ModuleDef {
     id: "fleet",
@@ -1081,7 +1083,15 @@ fn fleet_init(r: &mut Registrar) -> Result<()> {
                 }
                 Ok(json!({}))
             }),
-    );
+    )
+    .function(
+        function::<Entered, Entered>(SEEN)
+            .kind(Kind::Get)
+            .level(Level::User)
+            .unowned()
+            .handler(|_: Call<Entered>| async { Ok(Entered {}) }),
+    )
+    .for_assistants(AssistantRight::Read, &[SEEN]);
     Ok(())
 }
 
@@ -1127,6 +1137,51 @@ async fn a_call_names_each_node_it_worked_on_once_in_the_order_it_met_them_even_
             format!("req-refused {STATUS_FAILED} {c}"),
         ]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_read_of_an_assistant_is_recorded_and_found_by_its_token_while_one_of_a_person_is_not() {
+    let harness = Harness::new().module(&MODULE).module(&FLEET).boot().await;
+    let token = Id::generate();
+    let person = harness.principal(Who::A1).clone();
+    let mut assistant = person.clone();
+    assistant.scope = Scope::Assistant(AssistantScope {
+        token,
+        change: false,
+        remove: false,
+    });
+    for (caller, func, admitted) in [
+        (&person, SEEN, true),
+        (&assistant, SEEN, true),
+        (&assistant, VISIT, false),
+    ] {
+        let reply = harness.call_as_principal(caller, func, json!({})).await;
+        assert_eq!(reply.data().is_some(), admitted, "{:?}", reply.error());
+    }
+    flush(&harness).await;
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT function || ' ' || via || ' ' || status FROM audit_call WHERE module = 'fleet' ORDER BY function"
+        )
+        .await,
+        [
+            format!("{SEEN} assistant:{token} {STATUS_COMMITTED}"),
+            format!("{VISIT} assistant:{token} {STATUS_FAILED}"),
+        ]
+    );
+    let found = harness
+        .call(
+            Who::A1,
+            "audit.list",
+            json!({ "search": format!("assistant:{token}") }),
+        )
+        .await;
+    let page = found
+        .data()
+        .unwrap_or_else(|| panic!("audit.list: {:?}", found.error()));
+    assert_eq!(page["total"], json!(2));
     harness.finish().await;
 }
 

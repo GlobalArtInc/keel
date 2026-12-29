@@ -197,6 +197,25 @@
         "function"
       ]
     },
+    "AssistantScope": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/Id"
+        },
+        "change": {
+          "type": "boolean",
+          "default": false
+        },
+        "remove": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "token"
+      ]
+    },
     "Badge": {
       "type": "object",
       "properties": {
@@ -3322,6 +3341,18 @@
           },
           "required": [
             "peer"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "assistant": {
+              "$ref": "#/$defs/AssistantScope"
+            }
+          },
+          "required": [
+            "assistant"
           ],
           "additionalProperties": false
         }

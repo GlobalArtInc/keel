@@ -10,6 +10,8 @@ mod account_delete;
 mod audit;
 #[cfg(feature = "audit")]
 mod audit_alone;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod auth_assistants;
 #[cfg(feature = "auth")]
 mod auth_grants;
 #[cfg(all(feature = "auth", feature = "settings"))]
@@ -99,6 +101,10 @@ mod home;
 #[cfg(feature = "auth")]
 #[allow(dead_code)]
 mod idp;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod mcp;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod mcp_official;
 #[cfg(any(
     all(feature = "auth", feature = "audit"),
     feature = "cron",

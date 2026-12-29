@@ -17,7 +17,7 @@ use super::entity::{account, principal};
 use super::lifecycle::{self, STATE_CHANGED, rows_remain};
 use super::{Pick, Saved, acl, principals};
 use crate::clock::Clock;
-use crate::dispatcher::guards;
+use crate::dispatcher::{CallerHandle, guards};
 
 pub const SYSTEM_KIND: &str = "system";
 pub const RESELLER_KIND: &str = "reseller";
@@ -182,8 +182,12 @@ fn short_id(id: &str) -> String {
 fn may_read_logins<P>(call: &Call<P>) -> Result<bool> {
     let principal = call.principal();
     let catalogue = call.require::<dyn PermissionCatalogue>()?;
+    let right = call
+        .require::<CallerHandle>()?
+        .registry()
+        .and_then(|registry| registry.function(principals::LIST)?.def().assistant());
     Ok(catalogue.holds(principal, principals::READ)
-        && guards::scope(principals::LIST, Mode::Read, principal).is_ok())
+        && guards::scope_of(principals::LIST, Mode::Read, right, principal).is_ok())
 }
 
 async fn labels<P>(call: &Call<P>, accounts: &[String]) -> Result<BTreeMap<String, String>> {

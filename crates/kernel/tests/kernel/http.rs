@@ -94,6 +94,7 @@ impl Authenticator for TestAuthenticator {
             Credential::Session(secret) => {
                 (secret.expose(), Some(format!("row-of-{}", secret.expose())))
             }
+            Credential::Assistant(_) => return Ok(None),
         };
         let principal = match token.split_once(':') {
             Some(("login", login)) => stored(db, login).await?,
@@ -1769,6 +1770,7 @@ impl Authenticator for Chain {
     ) -> Result<Option<Authenticated>> {
         let token = match credential {
             Credential::Bearer(secret) | Credential::Session(secret) => secret.expose(),
+            Credential::Assistant(_) => return Ok(None),
         };
         let mut answered = principal(self.level, Id::ROOT_ACCOUNT);
         answered.login = self.name.to_owned();

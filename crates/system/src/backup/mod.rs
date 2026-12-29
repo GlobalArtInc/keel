@@ -43,6 +43,10 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &["backup.list", "backup.schedule.get"],
+    );
     r.require::<dyn Backups>()
         .require::<dyn TaskRunner>()
         .require::<Platform>()

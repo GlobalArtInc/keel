@@ -143,7 +143,7 @@ fn not_below(level: Level, caller: &Principal) -> KeelError {
         .param("caller", caller.level.as_str())
 }
 
-fn strictly_below(level: Level, caller: &Principal) -> Result<()> {
+pub(super) fn strictly_below(level: Level, caller: &Principal) -> Result<()> {
     if level >= caller.level {
         return Err(not_below(level, caller));
     }

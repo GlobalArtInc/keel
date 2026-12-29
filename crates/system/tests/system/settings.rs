@@ -12,6 +12,7 @@ use keel_system::{auth, settings};
 use keel_testkit::{Answer, ErrorCode, Harness, Reply, TestHttp, Who, tokio};
 
 const GREETING: &str = "probe.greeting";
+const ASSISTANT_ENABLED: &str = "keel.assistant.enabled";
 const IDEMPOTENCY_HOURS: &str = "keel.idempotency.hours";
 
 static PROBE: ModuleDef = ModuleDef {
@@ -148,10 +149,11 @@ async fn the_admin_lists_the_six_auth_definitions_and_a_raised_minimum_makes_the
             SETTING_SESSION_REMEMBER_DAYS,
             SETTING_SESSION_REMEMBER_MAX_DAYS,
             SETTING_SHELL_URL,
+            ASSISTANT_ENABLED,
             IDEMPOTENCY_HOURS,
         ]
     );
-    assert_eq!(page["total"], json!(11));
+    assert_eq!(page["total"], json!(12));
     let min_length = &page["data"][2];
     assert_eq!(
         min_length,
@@ -372,7 +374,7 @@ async fn a_value_inherits_from_the_root_down_the_account_path_and_a_composition_
             json!({ "filters": [{ "key": "level", "value": ["admin"] }], "pageSize": 2, "page": 2 }),
         )
         .await;
-    assert_eq!(data(&filtered)["total"], json!(11));
+    assert_eq!(data(&filtered)["total"], json!(12));
     assert_eq!(
         keys(data(&filtered)),
         [SETTING_PASSWORD_MIN_LENGTH, SETTING_RESET_MINUTES]

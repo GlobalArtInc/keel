@@ -1,6 +1,6 @@
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Select};
 use keel_sdk::types::{Scope, is_mask};
 
 use super::super::entity::token::{self, TokenScope};
@@ -46,6 +46,14 @@ pub struct TokenRevoked {
     pub revoked: bool,
 }
 
+pub fn visible(call: &Call<ListQuery>) -> Select<token::Entity> {
+    let select = call.account_scope().apply(token::Entity::find());
+    if call.principal().level < Level::Reseller {
+        return select.filter(token::Column::PrincipalId.eq(call.principal().id.to_string()));
+    }
+    select
+}
+
 struct TokenSource;
 
 #[async_trait]
@@ -53,10 +61,7 @@ impl ListSource for TokenSource {
     type Row = token::Model;
 
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<token::Model>> {
-        let mut select = call.account_scope().apply(token::Entity::find());
-        if call.principal().level < Level::Reseller {
-            select = select.filter(token::Column::PrincipalId.eq(call.principal().id.to_string()));
-        }
+        let select = visible(call).filter(token::Column::Assistant.is_null());
         fetch_page(select, call, spec).await
     }
 }
@@ -153,6 +158,7 @@ pub fn create() -> FunctionDef {
                     link,
                     method,
                     signed_in,
+                    assistant: None,
                 },
                 now,
             )

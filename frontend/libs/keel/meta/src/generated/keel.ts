@@ -201,6 +201,9 @@ export type Scope =
     }
   | {
       peer: PeerScope;
+    }
+  | {
+      assistant: AssistantScope;
     };
 export type Via =
   | ('http' | 'socket' | 'internal' | 'su')
@@ -249,6 +252,11 @@ export interface ConfirmDetails {
 }
 export interface AfterAction {
   function: string;
+}
+export interface AssistantScope {
+  token: Id;
+  change?: boolean;
+  remove?: boolean;
 }
 export interface Badge {
   problem: string;

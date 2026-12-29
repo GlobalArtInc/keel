@@ -4,19 +4,20 @@ use std::net::IpAddr;
 
 use ipnet::IpNet;
 use keel_sdk::chrono::{DateTime, Utc};
-use keel_sdk::sea_orm::sea_query::Expr;
+use keel_sdk::sea_orm::sea_query::{Expr, SimpleExpr};
 use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Select, Set,
 };
 use keel_sdk::types::Level;
 use keel_sdk::{Db, Id, KeelError, Principal, Result, Secret};
 
-use super::entity::token::{self, StoredNets, StoredScope, TokenScope};
+use super::entity::token::{self, StoredAssistant, StoredNets, StoredScope, TokenScope};
 use super::password::{hex, random_bytes};
 use super::{session, standing};
 
 pub const API_TOKEN_PREFIX: &str = "kat_";
 pub const PEER_TOKEN_PREFIX: &str = "kpt_";
+pub const ASSISTANT_TOKEN_PREFIX: &str = "kmt_";
 pub const TOKEN_LEN: usize = 32;
 
 pub struct Issue<'a> {
@@ -29,6 +30,22 @@ pub struct Issue<'a> {
     pub link: Option<Id>,
     pub method: Option<String>,
     pub signed_in: Option<String>,
+    pub assistant: Option<StoredAssistant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holder {
+    Program,
+    Assistant,
+}
+
+impl Holder {
+    fn holds(self) -> SimpleExpr {
+        match self {
+            Holder::Program => token::Column::Assistant.is_null(),
+            Holder::Assistant => token::Column::Assistant.is_not_null(),
+        }
+    }
 }
 
 pub fn generate() -> Result<Secret> {
@@ -45,8 +62,19 @@ pub fn generate_peer() -> Result<Secret> {
     )))
 }
 
+pub fn generate_assistant() -> Result<Secret> {
+    Ok(Secret::new(format!(
+        "{ASSISTANT_TOKEN_PREFIX}{}",
+        hex(&random_bytes(TOKEN_LEN)?)
+    )))
+}
+
 pub fn is_token(value: &str) -> bool {
     value.starts_with(API_TOKEN_PREFIX)
+}
+
+pub fn is_assistant_token(value: &str) -> bool {
+    value.starts_with(ASSISTANT_TOKEN_PREFIX)
 }
 
 pub fn is_peer_token(value: &str) -> bool {
@@ -61,7 +89,10 @@ pub fn hash(token: &str) -> String {
 
 pub async fn issue(db: &Db, issue: Issue<'_>, now: DateTime<Utc>) -> Result<(Id, Secret)> {
     let id = Id::generate();
-    let token = generate()?;
+    let token = match issue.assistant {
+        Some(_) => generate_assistant()?,
+        None => generate()?,
+    };
     token::ActiveModel {
         id: Set(id.to_string()),
         token_hash: Set(hash(token.expose())),
@@ -78,6 +109,7 @@ pub async fn issue(db: &Db, issue: Issue<'_>, now: DateTime<Utc>) -> Result<(Id,
         link_principal_id: Set(issue.link.map(|link| link.to_string())),
         method: Set(issue.method),
         signed_in_id: Set(issue.signed_in),
+        assistant: Set(issue.assistant),
     }
     .insert(db)
     .await?;
@@ -106,9 +138,11 @@ pub async fn resolve(
 pub async fn resolve_standing(
     db: &Db,
     token_hash: &str,
+    holder: Holder,
     now: DateTime<Utc>,
 ) -> Result<Option<token::Model>> {
     Ok(live(token_hash, now)
+        .filter(holder.holds())
         .filter(standing::token_stands())
         .one(db)
         .await?)
@@ -198,6 +232,7 @@ mod tests {
         assert_eq!(text.len(), PEER_TOKEN_PREFIX.len() + TOKEN_LEN * 2);
         assert!(is_peer_token(text));
         assert!(!is_token(text));
+        assert!(!is_assistant_token(text));
         assert!(!session::is_token(text));
         assert!(!text.starts_with(super::super::LOGIN_KEY_PREFIX));
         assert_ne!(generate_peer().expect("entropy").expose(), text);
@@ -215,6 +250,7 @@ mod tests {
             session::TOKEN_PREFIX,
             API_TOKEN_PREFIX,
             PEER_TOKEN_PREFIX,
+            ASSISTANT_TOKEN_PREFIX,
             super::super::LOGIN_KEY_PREFIX,
         ];
         for (index, prefix) in prefixes.iter().enumerate() {
@@ -228,7 +264,7 @@ mod tests {
     fn an_api_token_scope_travels_as_the_scope_of_the_principal_and_a_peer_scope_narrows_to_its_masks()
      {
         use keel_sdk::serde_json::{self, json};
-        use keel_sdk::types::{PeerScope, Scope};
+        use keel_sdk::types::{AssistantScope, PeerScope, Scope};
 
         for (token, scope) in [
             (TokenScope::Full, Scope::Full),
@@ -253,6 +289,15 @@ mod tests {
         assert_eq!(
             TokenScope::of(&peer),
             TokenScope::Functions(vec!["svc.*".into()])
+        );
+        let assistant = Scope::Assistant(AssistantScope {
+            token: Id::generate(),
+            change: true,
+            remove: true,
+        });
+        assert_eq!(
+            TokenScope::of(&assistant),
+            TokenScope::Functions(Vec::new())
         );
         assert!(
             serde_json::from_value::<TokenScope>(

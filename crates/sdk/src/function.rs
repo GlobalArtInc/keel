@@ -12,7 +12,9 @@ use keel_types::descriptor::{
     is_post_only,
 };
 use keel_types::ui::Paging;
-use keel_types::{DownloadFile, Level, ListQuery, LogLine, Page, PipeTicket, Sort, SortDir};
+use keel_types::{
+    AssistantRight, DownloadFile, Level, ListQuery, LogLine, Page, PipeTicket, Sort, SortDir,
+};
 use schemars::{JsonSchema, Schema, json_schema, schema_for};
 use sea_orm::{IdenStatic, Iterable, PrimaryKeyToColumn};
 use serde::Serialize;
@@ -346,6 +348,8 @@ where
             idempotency: def.idempotency,
             list,
             handler,
+            described: false,
+            assistant: None,
         }
     }
 }
@@ -514,6 +518,8 @@ pub struct FunctionDef {
     idempotency: Idempotency,
     list: Option<Arc<ListSpec>>,
     handler: ErasedHandler,
+    described: bool,
+    assistant: Option<AssistantRight>,
 }
 
 impl FunctionDef {
@@ -541,6 +547,8 @@ impl FunctionDef {
             idempotency: descriptor.idempotency,
             list: None,
             handler,
+            described: true,
+            assistant: None,
         }
     }
 
@@ -642,6 +650,18 @@ impl FunctionDef {
 
     pub fn idempotency(&self) -> Idempotency {
         self.idempotency
+    }
+
+    pub(crate) fn is_described(&self) -> bool {
+        self.described
+    }
+
+    pub fn assistant(&self) -> Option<AssistantRight> {
+        self.assistant
+    }
+
+    pub(crate) fn set_assistant(&mut self, right: AssistantRight) {
+        self.assistant = Some(right);
     }
 
     pub fn handler(&self) -> &ErasedHandler {
@@ -760,6 +780,7 @@ impl fmt::Debug for FunctionDef {
             .field("post_only", &self.post_only)
             .field("pipe", &self.pipe)
             .field("idempotency", &self.idempotency)
+            .field("assistant", &self.assistant)
             .finish()
     }
 }

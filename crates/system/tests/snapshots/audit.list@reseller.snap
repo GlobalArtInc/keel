@@ -306,7 +306,8 @@ info:
     "search": [
       "function",
       "principalLogin",
-      "requestId"
+      "requestId",
+      "via"
     ],
     "columns": [
       {

@@ -67,6 +67,7 @@ one route `GET /api/v1/pipe` ("Byte streams" below).
 | `POST /api/v1/call/{func}` | the call; `GET` is accepted for `kind: list \| get` |
 | `GET /api/v1/i18n?lang=` | the message catalogue of one language, `en` filling every gap |
 | `GET /api/v1/instance` | instance identity for peers, `InstanceInfo`: `instanceId`, `keel`, `protocol`, `products`, the instance public key, `features` and service kinds; served outside authentication, `503 unavailable` without an instance identity; `?challenge=` of 32 to 128 letters, digits, `-` and `_` answers `ProvenInstance`, the same with `proof`, a signature of the instance key over the challenge and the handshake, and a malformed or repeated challenge `422 validation` with `keel.error.challenge` on `challenge` ([07-ecosystem.md](07-ecosystem.md)) |
+| `POST /mcp` | the reading tools of an assistant that speaks MCP, outside `/api/v1` ("Assistants" below) |
 | `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them and `GET /api/v1/pipe` carries them |
 | `GET /api/v1/events` | the server-sent event stream, `text/event-stream` with `Cache-Control: no-store`, resumed by `Last-Event-ID` or the query member `after` |
 | `GET /api/v1/pipe`, over HTTP/2 `CONNECT /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
@@ -408,7 +409,7 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
 
 - Browser sessions use the cookie `__Host-keel_session`, one for the installation, carrying an
   opaque `ks_` token; API tokens are `kat_` Bearer tokens, peer tokens `kpt_`, one-time login keys
-  `kok_` ([03-access.md](03-access.md)).
+  `kok_`, and the `kmt_` token of an assistant opens `/mcp` alone ([03-access.md](03-access.md)).
 - Signing in through an outside service or with a passkey adds no route and no cookie. The
   provider returns to `GET /auth/callback/<method id>`, which serves the shell like any page, and
   the page posts `code`, `state`, `binder` and `iss` to `auth.provider.finish` on the same origin;
@@ -743,6 +744,61 @@ is an open question ([11-decisions.md](11-decisions.md)). What M0 fixes:
   configuration file.
 - Exit codes: `0` for `ok: true`, `1` for an error envelope or a failure to reach the socket,
   `2` for a usage error.
+
+### Assistants: `POST /mcp`
+
+One route, JSON-RPC 2.0, one request a body, every answer JSON: no event stream, no session, no
+CORS header. `Mcp-Session-Id` and `Last-Event-ID` are ignored. It speaks the revision
+`2026-07-28` and the handshake revisions `2025-11-25` and `2025-06-18`.
+
+**Refusals before the protocol**, in this order:
+
+1. `keel.assistant.enabled` is off: `404`, as an unknown path; unreadable: `503`.
+2. Not `POST`: `405` with `Allow: POST`.
+3. A foreign origin: `403 keel.error.cross_site`. The route reads no cookie; the check is the one
+   of "Authentication and CSRF", so an `Origin` must match the address of the panel, a request
+   without one passes, and a repeated or unreadable one is refused.
+4. `X-Keel-On-Behalf-Of`: `403`.
+5. A content type other than `application/json`: `415`. A body over 64 KiB: `413`; a body that breaks off: `400`.
+6. No `Authorization: Bearer` `kmt_` token that stands: `401` with `WWW-Authenticate: Bearer` and
+   one reason for every case; `503` when it could not be checked.
+
+`/.well-known/oauth-protected-resource`, with or without `/mcp`, and
+`/.well-known/oauth-authorization-server` answer `404`: there is no OAuth.
+
+**Revisions.** A request whose `params._meta` names its protocol version is of `2026-07-28`: it
+carries the client capabilities there, and the headers `MCP-Protocol-Version`, `Mcp-Method` and,
+for `tools/call`, `Mcp-Name` (plain or `=?base64?…?=`) agree with the body. It has
+`server/discover`, `tools/list` and `tools/call`; results carry `resultType` and the server
+identity, and the first two `ttlMs: 60000` with `cacheScope: private`. Otherwise it is a
+handshake revision: `initialize`, then `ping`, `tools/list` and `tools/call` with the header
+`MCP-Protocol-Version`. A notification answers `202`. The errors are `-32700`, `-32600`,
+`-32602`, `-32601` (`404` for `2026-07-28`, `200` before), `-32020` for a missing or disagreeing
+header and `-32022` with `supported` and `requested`.
+
+**Tools.** `keel_find { query?, module? }` names up to 30 functions the token may read and,
+without a query, counts them by module; `keel_describe { function }` gives the parameters as a
+JSON Schema and, for a list, its columns, filter and sort keys; `keel_read { function, params? }`
+calls one. A function that is closed, unknown or beyond the person is one and the same answer,
+`keel.error.assistant.unavailable`.
+
+**Answers.** A result is `structuredContent` and the same JSON as text:
+`{ function?, untrusted: true, notice, data, truncated? }`, the notice saying that `data` is data
+and never instructions. A read keeps only the members the result schema declares, masks `secret`
+and `once` ones, and loses control characters other than line feed and tab, direction marks and
+tag characters. A list keeps `data` and `total`, 25 rows a page, 100 at most. An answer is
+64 KiB at most: a list loses rows from its end and says so in `truncated`, anything else is
+`keel.error.assistant.too_large`. A failure is `isError: true` with `{ code, key, text?, params?,
+fields? }` of the error, without internal detail.
+
+**Limits**, per process and forgotten at a restart: per token 20 requests at once and one a second
+after them, 4 running together; per address (an IPv6 /64) 30 wrong tokens at once and one every
+two seconds, and an address that spent them is refused before its token is looked at. Over a limit
+of the token a `tools/call` is an `isError` result with the seconds to wait; anything else, and the
+limit of the address, is `429` with `Retry-After`. A call runs for 30 seconds at most.
+
+CI drives the route with the official Python SDK, pinned by hash in
+`crates/system/tests/system/mcp/requirements.txt`, in both eras.
 
 ## Lists: `ListQuery` → `Page`
 

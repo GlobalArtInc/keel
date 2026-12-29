@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::descriptor::Mode;
 use crate::envelope::{MetaActor, MetaPrincipal};
 use crate::id::Id;
 use crate::level::Level;
@@ -32,6 +33,7 @@ pub enum Scope {
     Functions(Vec<String>),
     ReadOnly,
     Peer(PeerScope),
+    Assistant(AssistantScope),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -41,6 +43,43 @@ pub struct PeerScope {
     pub level: Level,
     #[serde(default)]
     pub on_behalf: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantScope {
+    pub token: Id,
+    #[serde(default)]
+    pub change: bool,
+    #[serde(default)]
+    pub remove: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AssistantRight {
+    Read,
+    Change,
+    Remove,
+}
+
+impl AssistantRight {
+    pub fn mode(self) -> Mode {
+        match self {
+            AssistantRight::Read => Mode::Read,
+            AssistantRight::Change | AssistantRight::Remove => Mode::Write,
+        }
+    }
+}
+
+impl AssistantScope {
+    pub fn holds(&self, right: AssistantRight) -> bool {
+        match right {
+            AssistantRight::Read => true,
+            AssistantRight::Change => self.change,
+            AssistantRight::Remove => self.remove,
+        }
+    }
 }
 
 pub const EXTERNAL_PATTERN: &str = r"^[!#-+\--:<-\[\]-~]+$";
@@ -54,16 +93,22 @@ impl Scope {
             Scope::Full | Scope::ReadOnly => true,
             Scope::Functions(masks) => admitted(masks, function),
             Scope::Peer(peer) => admitted(&peer.functions, function),
+            Scope::Assistant(_) => false,
         }
     }
 
     pub fn admits_write(&self) -> bool {
-        !matches!(self, Scope::ReadOnly)
+        match self {
+            Scope::Full | Scope::Functions(_) | Scope::Peer(_) => true,
+            Scope::ReadOnly => false,
+            Scope::Assistant(token) => token.change || token.remove,
+        }
     }
 
     pub fn contains(&self, other: &Scope) -> bool {
         match (self, other) {
             (Scope::Full, _) => true,
+            (Scope::Assistant(_), _) | (_, Scope::Assistant(_)) => false,
             (Scope::Functions(_) | Scope::ReadOnly | Scope::Peer(_), Scope::Full) => false,
             (Scope::Functions(outer), Scope::Functions(inner)) => covered(outer, inner),
             (Scope::Functions(outer), Scope::Peer(inner)) => covered(outer, &inner.functions),
@@ -282,6 +327,8 @@ mod tests {
             on_behalf: false,
         });
         assert!(principal.is_narrowed());
+        principal.scope = assistant(false, false);
+        assert!(principal.is_narrowed());
         principal.scope = Scope::Full;
         principal.via = Via::Peer("01J9A0000000000000000000A1".parse().unwrap());
         assert!(principal.is_narrowed());
@@ -363,6 +410,41 @@ mod tests {
             "", "*", ".*", "svc.", "svc..x", "Svc.x", "svc.*.x", "svc x", "svc.**",
         ] {
             assert!(!is_mask(mask), "{mask}");
+        }
+    }
+
+    fn assistant(change: bool, remove: bool) -> Scope {
+        Scope::Assistant(AssistantScope {
+            token: "01J9A0000000000000000000A1".parse().unwrap(),
+            change,
+            remove,
+        })
+    }
+
+    #[test]
+    fn an_assistant_scope_admits_no_name_contains_no_scope_and_writes_only_with_a_right() {
+        let reading = assistant(false, false);
+        assert!(!reading.admits("keel.account.list"));
+        assert!(!reading.admits_write());
+        assert!(assistant(true, false).admits_write());
+        assert!(assistant(false, true).admits_write());
+        for other in [
+            Scope::Full,
+            Scope::ReadOnly,
+            Scope::Functions(Vec::new()),
+            reading.clone(),
+        ] {
+            assert!(!assistant(true, true).contains(&other), "{other:?}");
+        }
+        assert!(!Scope::Functions(vec!["keel.*".into()]).contains(&reading));
+        assert!(!Scope::ReadOnly.contains(&reading));
+        for (change, remove) in [(false, false), (true, false), (false, true)] {
+            let Scope::Assistant(token) = assistant(change, remove) else {
+                panic!("an assistant scope");
+            };
+            assert!(token.holds(AssistantRight::Read));
+            assert_eq!(token.holds(AssistantRight::Change), change);
+            assert_eq!(token.holds(AssistantRight::Remove), remove);
         }
     }
 

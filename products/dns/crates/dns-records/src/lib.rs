@@ -31,6 +31,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(AssistantRight::Read, &["dns.record.list", "dns.record.get"]);
     r.require::<dyn Zones>()
         .require::<dyn ZoneHeads>()
         .require::<dyn Texts>()

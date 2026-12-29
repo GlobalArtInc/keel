@@ -207,7 +207,7 @@ impl Authenticator for PeerAuthenticator {
             Credential::Bearer(secret) if secret.expose().starts_with(PEER_TOKEN_PREFIX) => {
                 self.peer(secret.expose(), db).await.map(Some)
             }
-            Credential::Bearer(_) | Credential::Session(_) => Ok(None),
+            Credential::Bearer(_) | Credential::Session(_) | Credential::Assistant(_) => Ok(None),
         }
     }
 }

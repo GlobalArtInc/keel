@@ -69,6 +69,7 @@ impl Authenticator for TestAuthenticator {
     ) -> Result<Option<Authenticated>> {
         let token = match credential {
             Credential::Bearer(secret) | Credential::Session(secret) => secret.expose(),
+            Credential::Assistant(_) => return Ok(None),
         };
         let principal = match token.split_once(':') {
             Some(("login", login)) => stored(db, login).await?,

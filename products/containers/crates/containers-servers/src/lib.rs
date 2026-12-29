@@ -27,6 +27,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(AssistantRight::Read, &["containers.server.list"]);
     let cluster = Arc::new(Cluster::default());
     let opening = Arc::clone(&cluster);
     r.require::<dyn Texts>()

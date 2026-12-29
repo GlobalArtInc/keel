@@ -68,6 +68,7 @@ pub const FUNCTIONS: [&str; 10] = [
     LIST, GET, PAIR_CODE, PAIR, CREATE, LINK, ROTATE, RENEW, REKEY, DELETE,
 ];
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
+const TOKEN_SCOPE: &str = "keel.error.token_scope";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations/peers").table("keel_migration_peer");
@@ -82,6 +83,9 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn continuation(principal: &Principal, function: &str) -> Result<Principal> {
+    if matches!(principal.scope, Scope::Assistant(_)) {
+        return Err(KeelError::forbidden(TOKEN_SCOPE).param("function", function));
+    }
     if !principal.scope.admits_write() {
         return Err(KeelError::forbidden(TOKEN_READ_ONLY).param("function", function));
     }
@@ -168,7 +172,7 @@ fn init(r: &mut Registrar) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use keel_sdk::types::{ErrorCode, PeerScope, Via};
+    use keel_sdk::types::{AssistantScope, ErrorCode, PeerScope, Via};
 
     use super::*;
     use crate::cron::api::CronJob;
@@ -316,5 +320,12 @@ mod tests {
         assert_eq!(read_only.code(), ErrorCode::Forbidden);
         assert_eq!(read_only.key(), TOKEN_READ_ONLY);
         assert_eq!(read_only.params()["function"], CREATE);
+        let assistant = admin(Scope::Assistant(AssistantScope {
+            token: Id::generate(),
+            change: true,
+            remove: true,
+        }));
+        let refused = continuation(&assistant, CREATE).unwrap_err();
+        assert_eq!(refused.key(), TOKEN_SCOPE);
     }
 }

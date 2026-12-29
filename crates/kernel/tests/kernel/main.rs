@@ -1,5 +1,6 @@
 mod accounts;
 mod assets;
+mod assistant;
 mod boot;
 mod brand;
 mod cipher;
@@ -23,6 +24,7 @@ mod idempotency;
 mod instance;
 mod lifecycle;
 mod limits;
+mod mcp;
 mod modules;
 mod outbox;
 mod pipes;

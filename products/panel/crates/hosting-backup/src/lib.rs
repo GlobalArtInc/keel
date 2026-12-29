@@ -95,6 +95,14 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &[
+            "hosting.backup.list",
+            "hosting.backup.schedule.list",
+            "hosting.backup.database.list",
+        ],
+    );
     r.require::<dyn HostExecutor>()
         .require::<dyn Sites>()
         .require::<dyn Databases>()
