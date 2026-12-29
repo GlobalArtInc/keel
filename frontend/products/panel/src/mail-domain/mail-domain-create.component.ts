@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
 import { KeelI18n } from '@globalart/keel/client';
 import type { Saved } from '@globalart/keel/forms';
 import {
@@ -31,6 +31,7 @@ function described(descriptor: Descriptor | undefined): Descriptor {
     <keel-form-screen
       [descriptor]="descriptor"
       [params]="params"
+      [closable]="closable()"
       [canClose]="confirmDismiss"
       (saved)="finish($event)"
       (closed)="leave()"
@@ -55,6 +56,7 @@ export class MailDomainCreateComponent {
 
   protected readonly descriptor = described(this.context.descriptor);
   protected readonly params = this.context.params;
+  protected readonly closable = computed(() => this.workspace?.canLeave() ?? true);
 
   protected readonly confirmDismiss = (): boolean | Promise<boolean> =>
     !this.unsaved() || (this.workspace?.confirmDiscard?.() ?? true);

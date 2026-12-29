@@ -2,10 +2,11 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { KeelI18n } from '@globalart/keel/client';
 import { PhxClipboardComponent } from '@globalart/phoenix-ui';
 import { KEYS, isLong, splitName, type MailRecord } from './mail-domain';
+import { MailValueComponent } from './mail-value.component';
 
 @Component({
   selector: 'panel-mail-record',
-  imports: [PhxClipboardComponent],
+  imports: [MailValueComponent, PhxClipboardComponent],
   template: `
     <div class="record" [class.record--priority]="hasPriority()">
       <div class="record__type">
@@ -30,7 +31,9 @@ import { KEYS, isLong, splitName, type MailRecord } from './mail-domain';
       <div class="record__value">
         <span class="record__label">{{ t(keys.value) }}</span>
         <span class="record__row">
-          <span class="record__text" [class.record__text--long]="long()">{{ record().value }}</span>
+          <span class="record__text" [class.record__text--long]="long()">
+            <panel-mail-value [value]="record().value" />
+          </span>
           <phx-clipboard [text]="record().value" />
         </span>
       </div>

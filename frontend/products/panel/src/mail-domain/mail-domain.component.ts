@@ -34,8 +34,10 @@ import {
   PhxToastService,
 } from '@globalart/phoenix-ui';
 import { MailRecordComponent } from './mail-record.component';
+import { MailValueComponent } from './mail-value.component';
 import {
   ADDRESS_LIST,
+  CHECK_BUSY,
   KEYS,
   MAIL_CHECK,
   MAIL_LIST,
@@ -45,15 +47,20 @@ import {
   SKELETON_WIDTHS,
   ZONE_RECORDS,
   addressUnknown,
+  administers,
+  allPlaced,
   recordLines,
   shownRow,
   summaryOf,
   type MailCheck,
   type MailRecords,
+  type Published,
   type Summary,
 } from './mail-domain';
 
 const COPY_LINK_ITEM = 'copy-link';
+const BUSY_WAIT = 2000;
+const BUSY_TRIES = 10;
 
 interface Publisher {
   descriptor: Descriptor;
@@ -64,6 +71,7 @@ interface Publisher {
   selector: 'panel-mail-domain',
   imports: [
     MailRecordComponent,
+    MailValueComponent,
     PhxBannerComponent,
     PhxButtonComponent,
     PhxClipboardComponent,
@@ -94,16 +102,16 @@ interface Publisher {
           </span>
         }
         <div phxToolbar class="tools">
-          <p class="lead">
-            @if (zoneTarget(); as target) {
+          @if (zoneTarget(); as target) {
+            <p class="lead">
               {{ t(keys.zoneHere) }}.
               <a class="zone" [href]="url(target)" (click)="open($event, target)">{{
                 t(keys.zoneOpen)
               }}</a>
-            } @else {
-              {{ t(keys.zoneElsewhere) }}
-            }
-          </p>
+            </p>
+          } @else if (!zoneHidden()) {
+            <p class="lead">{{ t(keys.zoneElsewhere) }}</p>
+          }
           <button
             phxButton
             rounded
@@ -118,7 +126,11 @@ interface Publisher {
         </div>
       </phx-page-header>
 
-      @if (missing() > 0) {
+      @if (published() && (running() || missing() > 0)) {
+        <phx-banner class="published" status="info" [title]="t(keys.publishedTitle)">
+          {{ t(keys.publishedText) }}
+        </phx-banner>
+      } @else if (missing() > 0) {
         @if (zoneTarget()) {
           @if (publisher(); as publisher) {
             <phx-banner
@@ -142,8 +154,14 @@ interface Publisher {
             </phx-banner>
           }
         } @else {
-          <phx-banner class="elsewhere" status="info" [title]="t(keys.elsewhereTitle)">
-            {{ t(keys.elsewhereText, { name }) }}
+          <phx-banner
+            class="elsewhere"
+            status="info"
+            [title]="t(zoneHidden() ? keys.hiddenTitle : keys.elsewhereTitle)"
+          >
+            @if (!zoneHidden()) {
+              {{ t(keys.elsewhereText, { name }) }}
+            }
             <button
               phxBannerActions
               phxButton
@@ -225,17 +243,22 @@ interface Publisher {
                   }}</span>
                 </div>
                 <div class="check__content">
-                  <p class="check__say">{{ t(row.say.key, row.say.params) }}</p>
+                  @if (!(published() && row.missing)) {
+                    <p class="check__say">{{ t(row.say.key, row.say.params) }}</p>
+                  }
                   @if (row.found !== null) {
                     <p class="check__found">
-                      {{ t(keys.now) }}: <span class="mono">{{ row.found }}</span>
+                      {{ t(keys.now) }}:
+                      <span class="mono"><panel-mail-value [value]="row.found" /></span>
                     </p>
                   }
                   @if (row.add !== null) {
                     <div class="add">
                       <span class="add__label">{{ t(keys.add) }}</span>
                       <span class="add__row">
-                        <span class="add__value">{{ row.add }}</span>
+                        <span class="add__value">
+                          <panel-mail-value [value]="row.add" />
+                        </span>
                         <phx-clipboard [text]="row.add" />
                       </span>
                     </div>
@@ -490,6 +513,7 @@ export class MailDomainComponent {
 
   private turn = 0;
   private gone = false;
+  private again: ReturnType<typeof setTimeout> | undefined;
 
   private readonly records = signal<MailRecords | null>(null);
   private readonly check = signal<MailCheck | null>(null);
@@ -497,8 +521,9 @@ export class MailDomainComponent {
   protected readonly checkFailure = signal<CallError | null>(null);
   protected readonly publisher = signal<Publisher | null>(null);
   protected readonly publishing = signal(false);
+  protected readonly published = signal(false);
 
-  protected readonly admin = this.context.principal?.level === 'admin';
+  protected readonly admin = administers(this.context.principal?.level);
   protected readonly keys = KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly kinds = RECORD_KINDS;
@@ -510,6 +535,7 @@ export class MailDomainComponent {
   protected readonly running = computed(
     () => this.check() === null && this.checkFailure() === null,
   );
+  protected readonly zoneHidden = computed(() => this.records()?.zoneHidden === true);
   protected readonly zoneTarget = computed<ScreenTarget | null>(() => {
     const zone = this.records()?.zone ?? null;
     return zone === null
@@ -542,12 +568,16 @@ export class MailDomainComponent {
 
   constructor() {
     this.load();
-    this.workspace?.refreshes.pipe(takeUntilDestroyed()).subscribe(() => this.load());
-    inject(DestroyRef).onDestroy(() => (this.gone = true));
+    this.workspace?.refreshes.pipe(takeUntilDestroyed()).subscribe(() => this.reload());
+    inject(DestroyRef).onDestroy(() => {
+      this.gone = true;
+      clearTimeout(this.again);
+    });
   }
 
   load(): void {
     const turn = ++this.turn;
+    clearTimeout(this.again);
     this.failure.set(null);
     this.check.set(null);
     this.checkFailure.set(null);
@@ -556,10 +586,7 @@ export class MailDomainComponent {
       next: (envelope) => this.listed(turn, envelope),
       error: (error: unknown) => this.listed(turn, { ok: false, error: unreachable(error) }),
     });
-    this.client.call<MailCheck>(MAIL_CHECK, { id: this.id }).subscribe({
-      next: (envelope) => this.checked(turn, envelope),
-      error: (error: unknown) => this.checked(turn, { ok: false, error: unreachable(error) }),
-    });
+    this.ask(turn, BUSY_TRIES);
   }
 
   async publish(): Promise<void> {
@@ -570,9 +597,13 @@ export class MailDomainComponent {
     }
     this.publishing.set(true);
     try {
-      const outcome = await this.runner.run({ ...publisher, rows: [{ id: this.id, name }] });
+      const outcome = await this.runner.run<Published>({
+        ...publisher,
+        rows: [{ id: this.id, name }],
+      });
       if (outcome?.ok) {
-        this.load();
+        this.published.set(allPlaced(outcome.data as Published));
+        this.reload();
       }
     } finally {
       this.publishing.set(false);
@@ -604,7 +635,8 @@ export class MailDomainComponent {
   }
 
   protected copyAll(): void {
-    this.write(recordLines(this.records()?.records ?? []), KEYS.copied, KEYS.copyFailed);
+    const missing = this.rows().flatMap((row) => (row.needed === null ? [] : [row.needed]));
+    this.write(recordLines(missing), KEYS.copied, KEYS.copyFailed);
   }
 
   protected copyLink(): void {
@@ -618,6 +650,20 @@ export class MailDomainComponent {
 
   protected describe(error: CallError): string {
     return describeError(this.i18n, error);
+  }
+
+  private reload(): void {
+    if (!this.running()) {
+      this.load();
+    }
+  }
+
+  private ask(turn: number, tries: number): void {
+    this.client.call<MailCheck>(MAIL_CHECK, { id: this.id }).subscribe({
+      next: (envelope) => this.checked(turn, tries, envelope),
+      error: (error: unknown) =>
+        this.checked(turn, tries, { ok: false, error: unreachable(error) }),
+    });
   }
 
   private write(text: string, done: string, failed: string): void {
@@ -653,12 +699,14 @@ export class MailDomainComponent {
     this.nameTab();
   }
 
-  private checked(turn: number, envelope: Envelope<MailCheck>): void {
+  private checked(turn: number, tries: number, envelope: Envelope<MailCheck>): void {
     if (turn !== this.turn || this.gone) {
       return;
     }
     if (envelope.ok) {
       this.check.set(envelope.data);
+    } else if (envelope.error.key === CHECK_BUSY && tries > 0) {
+      this.again = setTimeout(() => this.ask(turn, tries - 1), BUSY_WAIT);
     } else {
       this.checkFailure.set(envelope.error);
     }

@@ -6,12 +6,16 @@ import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import { provideKeelPanel } from '@globalart/keel-panel';
 import type { Envelope } from '@globalart/keel/meta';
 import {
+  KEEL_WORKSPACE,
+  KeelActionRunner,
   KeelFormScreenComponent,
   KeelNavigation,
   KeelScreenComponent,
+  type KeelWorkspaceHost,
 } from '@globalart/keel/renderer';
 import { KeelMockClient, fixturesOf, readDump, type DumpLevel } from '@globalart/keel/testing';
 import { PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { Subject } from 'rxjs';
 import {
   shownRow,
   summaryOf,
@@ -41,6 +45,40 @@ function row(record: string, status: CheckStatus, key: string): CheckRow {
   return { record, status, key: `hosting.mail.check.${key}`, params: {}, found: null };
 }
 
+interface Setup {
+  level?: 'owner';
+  workspace?: KeelWorkspaceHost;
+  client?: (client: KeelMockClient) => void;
+}
+
+function workspaceOf(part: Partial<KeelWorkspaceHost>): KeelWorkspaceHost {
+  return {
+    activeId: () => null,
+    expectChild: () => undefined,
+    retitle: () => undefined,
+    leaveChild: () => false,
+    canLeave: () => true,
+    refreshes: new Subject<void>(),
+    listState: () => null,
+    saveListState: () => undefined,
+    ...part,
+  };
+}
+
+function clipboard(): jest.Mock {
+  const writeText = jest.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  return writeText;
+}
+
+function click(fixture: ComponentFixture<unknown>, selector: string): void {
+  const element = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(selector);
+  if (element === null) {
+    throw new Error(`${selector} is not on the page`);
+  }
+  element.click();
+}
+
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   for (let round = 0; round < 4; round++) {
     await fixture.whenStable();
@@ -52,9 +90,16 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
 async function render(
   level: DumpLevel,
   func: string,
-  answers: Record<string, Envelope>,
+  answers: Record<string, Envelope | Envelope[]>,
+  setup: Setup = {},
 ): Promise<ComponentFixture<KeelScreenComponent>> {
-  const client = new KeelMockClient({ ...fixturesOf(readDump(DUMP, level)), answers });
+  const fixtures = fixturesOf(readDump(DUMP, level));
+  const boot = fixtures.boot;
+  if (setup.level !== undefined && boot?.principal) {
+    fixtures.boot = { ...boot, principal: { ...boot.principal, level: setup.level } };
+  }
+  const client = new KeelMockClient({ ...fixtures, answers });
+  setup.client?.(client);
   TestBed.configureTestingModule({
     imports: [KeelScreenComponent],
     providers: [
@@ -62,6 +107,7 @@ async function render(
       provideKeelPanel(),
       provideRouter([{ path: 'f/:func', children: [] }]),
       { provide: KeelClient, useValue: client },
+      ...(setup.workspace ? [{ provide: KEEL_WORKSPACE, useValue: setup.workspace }] : []),
     ],
   });
   await TestBed.inject(KeelBoot).load();
@@ -74,11 +120,13 @@ async function render(
   return fixture;
 }
 
-function page(level: DumpLevel, zone: string | null, rows: CheckRow[]) {
-  return render(level, CHECK, {
-    [RECORDS]: ok({ records: NEEDED, zone }),
-    [CHECK]: ok({ rows }),
-  });
+function page(level: DumpLevel, zone: string | null, rows: CheckRow[], setup: Setup = {}) {
+  return render(
+    level,
+    CHECK,
+    { [RECORDS]: ok({ records: NEEDED, zone }), [CHECK]: ok({ rows }) },
+    setup,
+  );
 }
 
 function textOf(fixture: ComponentFixture<unknown>, selector: string): string | null {
@@ -157,6 +205,116 @@ describe('the page of a mail domain', () => {
     const client = await page('user', null, unknown);
     expect(textOf(client, '.enter-address')).toBeNull();
     expect(textOf(client, 'phx-banner.address')).toContain(t('hosting.mail.check.by_admin'));
+  });
+
+  it('copies the records that are missing and no other', async () => {
+    const writeText = clipboard();
+    const fixture = await page('admin', null, [
+      row('mx', 'ok', 'mx.ok'),
+      row('spf', 'error', 'spf.refused'),
+      row('dmarc', 'error', 'dmarc.missing'),
+    ]);
+    click(fixture, '.copy-all');
+    expect(writeText).toHaveBeenCalledWith(`_dmarc.${DOMAIN}\tTXT\tv=DMARC1; p=none`);
+  });
+
+  it('takes the owner for an administrator', async () => {
+    const unknown = [row('mx', 'unknown', 'address_unknown')];
+    const owner = await page('admin', null, unknown, { level: 'owner' });
+    expect(textOf(owner, '.enter-address')).toBe(t('host.address.notice.open'));
+  });
+
+  it('keeps a short word of a record on one line', async () => {
+    const refused = {
+      ...row('spf', 'error', 'spf.refused'),
+      params: { add: `ip6:2001:db8:1111:2222:3333:4444:5555:6666 -all` },
+    };
+    const fixture = await page('admin', null, [refused]);
+    const host = fixture.nativeElement as HTMLElement;
+    const whole = Array.from(host.querySelectorAll('.add__value .whole'), (one) => one.textContent);
+    expect(whole).toEqual(['-all']);
+    expect(textOf(fixture, '.add__value')).toBe(refused.params.add);
+  });
+
+  it('does not offer to publish again after the records went into the zone', async () => {
+    const run = jest.spyOn(KeelActionRunner.prototype, 'run').mockResolvedValue({
+      ok: true,
+      data: { added: 0, same: 3, taken: 0, full: 0, elsewhere: 0 },
+      meta: { requestId: 'r' },
+    });
+    const fixture = await page('admin', 'zone-1', [row('dmarc', 'error', 'dmarc.missing')]);
+    click(fixture, '.publish-records');
+    await settle(fixture);
+    expect(textOf(fixture, '.publish-records')).toBeNull();
+    expect(textOf(fixture, 'phx-banner.published')).toContain(
+      t('hosting.mail.record.published_text'),
+    );
+    expect(textOf(fixture, '[data-record="dmarc"] .check__say')).toBeNull();
+    run.mockRestore();
+  });
+
+  it('says nothing about a zone it may not see', async () => {
+    const fixture = await render('admin', CHECK, {
+      [RECORDS]: ok({ records: NEEDED, zone: null, zoneHidden: true }),
+      [CHECK]: ok({ rows: [row('dmarc', 'error', 'dmarc.missing')] }),
+    });
+    expect(textOf(fixture, '.lead')).toBeNull();
+    expect(textOf(fixture, 'phx-banner.elsewhere')).toContain(
+      t('hosting.mail.record.hidden_title'),
+    );
+    expect(textOf(fixture, 'phx-banner.elsewhere')).not.toContain(
+      t('hosting.mail.record.elsewhere_title'),
+    );
+  });
+
+  it('waits for a check that already runs and takes no refresh until it ends', async () => {
+    const checks: Subject<Envelope>[] = [];
+    const held = (client: KeelMockClient): void => {
+      const call = client.call.bind(client);
+      jest.spyOn(client, 'call').mockImplementation(((func: string, params?: unknown) => {
+        if (func !== CHECK) {
+          return call(func, params);
+        }
+        const asked = new Subject<Envelope>();
+        checks.push(asked);
+        return asked;
+      }) as KeelMockClient['call']);
+    };
+    const refreshes = new Subject<void>();
+    const fixture = await render(
+      'admin',
+      CHECK,
+      { [RECORDS]: ok({ records: NEEDED, zone: null }) },
+      { workspace: workspaceOf({ refreshes }), client: held },
+    );
+    const client = TestBed.inject(KeelClient) as KeelMockClient;
+    refreshes.next();
+    checks[0].next({
+      ok: false,
+      error: { code: 'conflict', key: 'hosting.mail.domain.error.checking', requestId: 'r' },
+    });
+    refreshes.next();
+    expect(client.callsOf(RECORDS)).toHaveLength(1);
+    expect(checks).toHaveLength(1);
+    await new Promise((done) => setTimeout(done, 2100));
+    expect(checks).toHaveLength(2);
+    checks[1].next(ok({ rows: [row('dmarc', 'ok', 'dmarc.none')] }));
+    fixture.detectChanges();
+    expect(textOf(fixture, 'phx-error')).toBeNull();
+    expect(textOf(fixture, '[data-record="dmarc"] .check__say')).toBe(
+      t('hosting.mail.check.dmarc.none'),
+    );
+    refreshes.next();
+    expect(client.callsOf(RECORDS)).toHaveLength(2);
+  }, 15_000);
+
+  it('offers no cancel on a tab that cannot be left', async () => {
+    const pinned = workspaceOf({ canLeave: () => false });
+    const fixture = await render('admin', CREATE, {}, { workspace: pinned });
+    expect(textOf(fixture, '.cancel')).toBeNull();
+    TestBed.resetTestingModule();
+    const open = await render('admin', CREATE, {}, { workspace: workspaceOf({}) });
+    expect(textOf(open, '.cancel')).not.toBeNull();
   });
 
   it('opens the page of a new domain only when records are left to add', async () => {

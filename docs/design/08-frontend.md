@@ -1779,8 +1779,11 @@ written in `frontend/products/panel` with phoenix-ui components alone:
   list of mail domains links a name to. It reads `hosting.mail.record.list` for the records and for
   the zone of this server, and the check for what DNS answers. A missing record of a zone here
   points to the button that runs `hosting.mail.record.publish`; of a zone elsewhere it is shown to
-  be copied. Below `Level::Admin` the advice on the reverse record and the outside address of the
-  server are left to the administrator and are not counted as something to fix.
+  be copied, and the button that copies all takes the missing records only. Once a publish has put
+  every record into the zone the page offers it no more and says that DNS may lag behind. A caller
+  who may not see the zones is told nothing about where the zone is. Below `Level::Admin` the
+  advice on the reverse record and the outside address of the server are left to the administrator
+  and are not counted as something to fix.
 - the form of `hosting.mail.domain.create` is replaced by a view that draws the same form and then
   opens the page of the new domain only when the answer says `needsRecords`, since a form has no
   way to choose where it leads from its result.

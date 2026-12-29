@@ -1,3 +1,4 @@
+import type { Level } from '@globalart/keel/meta';
 import type { PhxIconName } from '@globalart/phoenix-ui';
 
 export const MAIL_CHECK = 'hosting.mail.domain.check';
@@ -7,6 +8,7 @@ export const MAIL_RECORDS = 'hosting.mail.record.list';
 export const MAIL_PUBLISH = 'publish';
 export const ZONE_RECORDS = 'dns.record.list';
 export const ADDRESS_LIST = 'host.address.list';
+export const CHECK_BUSY = 'hosting.mail.domain.error.checking';
 
 export const KEYS = {
   title: 'hosting.mail.check.title',
@@ -27,6 +29,9 @@ export const KEYS = {
   elsewhereTitle: 'hosting.mail.record.elsewhere_title',
   elsewhereText: 'hosting.mail.record.elsewhere_text',
   copyAll: 'hosting.mail.record.copy_all',
+  publishedTitle: 'hosting.mail.record.published_title',
+  publishedText: 'hosting.mail.record.published_text',
+  hiddenTitle: 'hosting.mail.record.hidden_title',
   type: 'hosting.mail.record.type',
   name: 'hosting.mail.record.name',
   priority: 'hosting.mail.record.priority',
@@ -58,6 +63,20 @@ export interface MailRecord {
 export interface MailRecords {
   records: MailRecord[];
   zone?: string | null;
+  zoneHidden?: boolean;
+}
+
+export interface Published {
+  added: number;
+  same: number;
+  taken: number;
+  full: number;
+  elsewhere: number;
+}
+
+export interface ValuePart {
+  text: string;
+  whole: boolean;
 }
 
 export type CheckStatus = 'ok' | 'warning' | 'error' | 'unknown';
@@ -127,6 +146,22 @@ const CLIENT: Readonly<Record<string, string>> = {
   [`${PREFIX}ptr.other`]: `${PREFIX}ptr.other_client`,
 };
 const LONG_VALUE = 100;
+const WHOLE_WORD = 24;
+
+export function administers(level: Level | undefined): boolean {
+  return level === 'admin' || level === 'owner';
+}
+
+export function allPlaced({ taken, full, elsewhere }: Published): boolean {
+  return taken + full + elsewhere === 0;
+}
+
+export function valueParts(value: string): ValuePart[] {
+  return value
+    .split(/( +)/)
+    .filter((text) => text !== '')
+    .map((text) => ({ text, whole: !text.startsWith(' ') && text.length <= WHOLE_WORD }));
+}
 
 export function addressUnknown(rows: readonly CheckRow[]): boolean {
   return rows.some((row) => row.key === ADDRESS_UNKNOWN);
