@@ -372,6 +372,41 @@ projected snapshots per level that CI keeps under `contracts/dump/` through `hac
 and `keel-dev openapi` writes `contracts/openapi.json` from the same dump
 ([10-contracts.md](10-contracts.md)).
 
+## Functions open to assistants
+
+An assistant that speaks MCP ([10-contracts.md](10-contracts.md), "Assistants") reaches only the
+functions a module declares for it in its `init`; everything else is closed.
+
+```rust
+r.for_assistants(AssistantRight::Read, &["dns.zone.list", "dns.zone.get"]);
+```
+
+The right belongs to the `FunctionDef`, not to the descriptor, so no projection and no contract
+carries it. Registration refuses a name the module does not register, a function that comes from
+an extension and a name declared with two rights.
+
+The freeze, and with it the start of the server, fails when a declared function:
+
+- has a name that starts with `auth.`, `peer.`, `plugin.`, `update.`, `cluster.`, `settings.`,
+  `webhook.`, `cron.`, `import.`, `keel.setup.` or `keel.restart`: these are closed for good;
+- is given a right other than `Read`: `Change` and `Remove` exist in the type and are refused;
+- is not `mode: read`, or its kind is none of `list`, `get`, `report` and `options`;
+- is internal or opens a byte stream;
+- may hold a `once` value in its result or a `secret` one in its parameters, looked for in every
+  branch of the schema; what cannot be followed counts as marked.
+
+For a principal of `Scope::Assistant` the token-scope guard reads no mask: the name must not be
+on the closed list, the function must declare a right, the token must hold it and `mode` must
+agree with it. The check stands on the entered call, on `call.invoke_internal` and on
+`keel.export`, and a group call is refused whole. Level, permission, component, module guards and
+ownership apply as they do to the person.
+
+Every call of an assistant that reaches the dispatcher raises an audit event, reads and refusals
+included, and its `via` column reads `assistant:<token id>`, whatever the transport of the nested
+call; `audit.list` searches it. `keel_find` and `keel_describe` call no function, and a name that
+does not exist, a page over the limit and a call over the rate end before the dispatcher, so none
+of those leaves a row.
+
 ## The home page in one request
 
 `GET /api/v1/home?q=<json>` answers every card of the home page at once. It is served beside
@@ -815,7 +850,8 @@ validation, a hook — is audited with that failure as its outcome; an idempoten
 nothing and raises no event. The event reaches the `audit` module through the `AuditSink`
 service it provides; without a sink the event is dropped. The `audit` module subscribes and
 writes in batches from a background worker so that the call's response does not wait for the
-audit write. For read functions the event is off by default. The event also carries the
+audit write. For read functions the event is off by default, except for a call of an assistant
+("Functions open to assistants" below). The event also carries the
 `Client` of the request, the `subject` — the key parameter of a keyed function as text — and the
 `result` of a committed form function that has a key, masked like the parameters with `once`
 fields as well, so an object edit records what it left behind while the results of key-less

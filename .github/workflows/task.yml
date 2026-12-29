@@ -254,6 +254,14 @@ jobs:
           cargo test -p keel-kernel --test kernel -- --ignored pipes::envoy | tee "$RUNNER_TEMP/envoy.log"
           grep -q '^test result: ok\. [1-9]' "$RUNNER_TEMP/envoy.log"
 
+      - name: The official client of an assistant against the panel
+        if: ${{ (success() || failure()) && (contains(needs.scope.outputs.crates, 'keel-kernel') || contains(needs.scope.outputs.crates, 'keel-system')) }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mcp"
+          "$RUNNER_TEMP/mcp/bin/pip" install --require-hashes --only-binary=:all: -r crates/system/tests/system/mcp/requirements.txt
+          KEEL_MCP_PYTHON="$RUNNER_TEMP/mcp/bin/python" cargo test -p keel-system --test system -- --ignored mcp_official | tee "$RUNNER_TEMP/mcp.log"
+          grep -q '^test result: ok\. [1-9]' "$RUNNER_TEMP/mcp.log"
+
   contracts:
     name: contracts
     needs: scope

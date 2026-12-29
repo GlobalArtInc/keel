@@ -273,6 +273,15 @@ jobs:
         if: matrix.part == 'system-rest'
         run: cargo test -p keel-system -- --skip "$SYSTEM_SPLIT"
 
+      - name: The official client of an assistant against the panel
+        if: matrix.part == 'system-rest'
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mcp"
+          "$RUNNER_TEMP/mcp/bin/pip" install --require-hashes --only-binary=:all: -r crates/system/tests/system/mcp/requirements.txt
+          KEEL_MCP_PYTHON="$RUNNER_TEMP/mcp/bin/python" cargo test -p keel-system --test system -- --ignored mcp_official | tee "$RUNNER_TEMP/mcp.log"
+          grep -q '^test result: ok\. [1-9]' "$RUNNER_TEMP/mcp.log"
+
       - name: Test the dns bundle
         if: matrix.part == 'dns'
         run: cargo test -p keel-dns

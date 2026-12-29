@@ -434,7 +434,7 @@ pub struct Principal {
     pub id: Id, pub login: String, pub level: Level,
     pub account_id: Id, pub role: String,           /* role inside the account (owner|member|...): product vocabulary */
     pub actor: Option<Box<Principal>>,               /* su, --as, on-behalf (via = su|socket|peer) */
-    pub scope: Scope,                               /* Full | Functions(masks) | ReadOnly */
+    pub scope: Scope,                               /* Full | Functions(masks) | ReadOnly | Assistant */
     pub via: Via,                                   /* Http | Socket | Plugin(id) | Peer(id) | Internal | Su */
     pub external_id: Option<String>, pub origin: Option<String>, pub lang: String,
     pub grants: BTreeMap<String, bool>,             /* PermissionSource; in-process, skipped by serde */
@@ -494,6 +494,29 @@ new sign-ins only; open sessions run to their end and API tokens stay until the 
 off, the link removed or the login deleted. A login deleted while its person stays in the group is
 created again at their next sign-in. Whoever manages a group that creates logins of level `admin`
 manages the installation.
+
+## Assistant tokens
+
+An assistant that speaks MCP signs in with a token of its own, `kmt_`, and with nothing else. It
+is a row of `auth_token` whose column `assistant` is set; the stored scope of the row is
+`read_only`. The two kinds never stand in for each other: `kmt_` answers `401` on `/api/v1`, and
+an API token, a peer token, a login key or a session cookie answers `401` on `/mcp`, the only
+route that builds `Credential::Assistant`.
+
+The principal behind it is the person, with their account, ownership, components and limits and
+with their level, never above the one they had at issue, under
+`Scope::Assistant { token, change, remove }`. That scope admits no function by name: a
+function is open only by its declaration ([02-functions.md](02-functions.md), "Functions open to
+assistants"). It contains no other scope, counts as narrowed and, with `change` and `remove` both
+false as every token is issued, writes nothing.
+
+`auth.assistant.create` issues one, under the permission `auth.assistant.manage`, which no level
+holds by default below `admin`, for a caller of `Scope::Full` alone, and only while the setting
+`keel.assistant.enabled` is on. Its person is the caller or, for a `reseller` or
+above, a principal below them; never the owner. It lives 90 days unless `expiresAt` says
+otherwise, 365 at most, may be held to `ipAllow`, and is shown once. `auth.assistant.list` lists
+these tokens and `auth.token.list` leaves them out. It ends as any token does: by
+`auth.token.revoke`, with its person, and with the way they signed in.
 
 ## What the SDK gives to modules
 
