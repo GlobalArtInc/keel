@@ -10,9 +10,10 @@ use keel::setup::{Fault, Found, Refresh, Rights, Service, Setup};
 use rand::TryRng;
 use rand::rngs::SysRng;
 
+use self::master_cf::Entry;
 use super::{
-    Change, FOR_A_CHANGE, FOR_A_QUESTION, Line, MAIN_CF, Owner, PLAIN, POSTCONF, POSTFIX_UNIT,
-    accepts, lines_of,
+    Change, FOR_A_CHANGE, FOR_A_QUESTION, MAIN_CF, Owner, PLAIN, POSTCONF, POSTFIX_UNIT, accepts,
+    lines_of,
 };
 
 pub(super) const RSPAMD: &str = "rspamd";
@@ -119,13 +120,12 @@ pub(super) fn keep_the_stock_one_off(setup: &mut Setup<'_>) -> Result<(), Fault>
 }
 
 pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
-    let (main, master) = (setup.file(MAIN_CF)?, setup.file(master_cf::FILE)?);
-    let before = master.content().unwrap_or_default();
-    let main = lines_of(main.content().unwrap_or_default());
-    let Some(other) = master_cf::other_filter(&main, before) else {
+    let Some(other) = other_filter(setup)? else {
         return Ok(());
     };
-    let after = master_cf::unwired(before)?;
+    let (main, master) = (setup.file(MAIN_CF)?, setup.file(master_cf::FILE)?);
+    let before = master.content().unwrap_or_default();
+    let after = master_cf::unwired(before, main.content().unwrap_or_default())?;
     if after == before && !setup.is_stale(&POSTFIX_UNIT)? {
         return Ok(());
     }
@@ -147,16 +147,43 @@ pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
     Err(own_milter(&other, &done))
 }
 
+fn other_filter(setup: &Setup<'_>) -> Result<Option<String>, Fault> {
+    let (main, master) = (setup.file(MAIN_CF)?, setup.file(master_cf::FILE)?);
+    let written = master_cf::other_filter(
+        &lines_of(main.content().unwrap_or_default()),
+        &master_cf::entries_of(master.content().unwrap_or_default()),
+    );
+    let is_there = main.content().is_some() && master.content().is_some() && setup.has(POSTCONF);
+    if written.is_some() || !is_there {
+        return Ok(written);
+    }
+    accepts(setup, POSTCONF, &["-n"], "postfix_check")?;
+    let (main, services) = read_by_postfix(setup)?;
+    Ok(master_cf::other_filter(
+        &lines_of(main.as_bytes()),
+        &services,
+    ))
+}
+
+fn read_by_postfix(setup: &Setup<'_>) -> Result<(String, Vec<Entry>), Fault> {
+    let args = [&["-x"][..], &master_cf::FILTERS[..]].concat();
+    let main = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
+    let args = [
+        "-xP",
+        master_cf::PICKUP,
+        master_cf::CLEANUP,
+        master_cf::OURS,
+    ];
+    let services = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
+    Ok((main, master_cf::entries_read(&services)))
+}
+
 impl Signer {
-    pub(super) fn of(
-        setup: &mut Setup<'_>,
-        main: &[Line<'_>],
-        has_postfix: bool,
-    ) -> Result<Self, Fault> {
-        let master = setup.file(master_cf::FILE)?;
-        if let Some(other) = master_cf::other_filter(main, master.content().unwrap_or_default()) {
+    pub(super) fn of(setup: &mut Setup<'_>, has_postfix: bool) -> Result<Self, Fault> {
+        if let Some(other) = other_filter(setup)? {
             return Err(own_milter(&other, LEFT_ALONE));
         }
+        let master = setup.file(master_cf::FILE)?;
         let (wired, is_wired) = match master.content() {
             Some(before) => master_cf::wired(before)?,
             None if has_postfix => {
@@ -238,32 +265,14 @@ fn say_ready(setup: &mut Setup<'_>) -> Result<(), Fault> {
 
 pub(super) fn accepted(setup: &Setup<'_>) -> Result<(), Fault> {
     accepts(setup, RUNUSER, &CONFIGTEST, "mail_filter_check")?;
-    let args = [&["-x"][..], &master_cf::FILTERS[..]].concat();
-    let main = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
-    let args = ["-xP", master_cf::PICKUP, master_cf::OURS];
-    let services = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
-    let value = |service: &str, name: &str| {
-        services.lines().find_map(|line| {
-            let (path, value) = line.split_once('=')?;
-            let mut parts = path.trim().split('/');
-            let is_it = parts.next() == Some(service) && parts.next_back() == Some(name);
-            is_it.then(|| value.trim())
-        })
-    };
-    let master = setup.file(master_cf::FILE)?;
-    let other = master_cf::other_filter(
-        &lines_of(main.as_bytes()),
-        master.content().unwrap_or_default(),
-    );
-    let skips = value(master_cf::PICKUP, master_cf::OVERRIDES)
-        .filter(|value| !master_cf::is_free(master_cf::OVERRIDES, value))
-        .map(|value| {
-            let found = format!("postfix reads {} = {value}", master_cf::OVERRIDES);
-            master_cf::reason(&found, master_cf::OVERRIDES)
-        });
-    if let Some(other) = other.or(skips) {
+    let (main, services) = read_by_postfix(setup)?;
+    if let Some(other) = master_cf::other_filter(&lines_of(main.as_bytes()), &services) {
         return Err(own_milter(&other, LEFT_ALONE));
     }
+    let value = |service: &str, name: &str| {
+        let entry = services.iter().find(|entry| entry.name == service)?;
+        entry.option(name)
+    };
     let is_ours = value(master_cf::PICKUP, master_cf::CLEANUP_NAME) == Some(master_cf::OURS)
         && value(master_cf::OURS, master_cf::HEADER_CHECKS) == Some(master_cf::ORIGIN)
         && value(master_cf::OURS, master_cf::LOCAL_MILTERS)

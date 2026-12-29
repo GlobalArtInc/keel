@@ -18,7 +18,7 @@ pub(super) const HEADER_CHECKS: &str = "header_checks";
 pub(super) const ORIGIN: &str = "regexp:/etc/keel-mail-filter/origin";
 const MIME_CHECKS: &str = "mime_header_checks";
 const NESTED_CHECKS: &str = "nested_header_checks";
-pub(super) const OVERRIDES: &str = "receive_override_options";
+const OVERRIDES: &str = "receive_override_options";
 pub(super) const FILTERS: [&str; 6] = [
     LOCAL_MILTERS,
     CLEANUP_NAME,
@@ -29,22 +29,22 @@ pub(super) const FILTERS: [&str; 6] = [
 ];
 const FIELDS: usize = 8;
 
-struct Entry {
-    name: String,
+pub(super) struct Entry {
+    pub(super) name: String,
     kind: String,
     options: Vec<(String, String)>,
     place: Range<usize>,
 }
 
 impl Entry {
-    fn option(&self, name: &str) -> Option<&str> {
+    pub(super) fn option(&self, name: &str) -> Option<&str> {
         let mut options = self.options.iter().rev();
         let found = options.find(|(known, _)| known == name)?;
         Some(&found.1)
     }
 }
 
-pub(super) fn is_free(name: &str, value: &str) -> bool {
+fn is_free(name: &str, value: &str) -> bool {
     match name {
         LOCAL_MILTERS => matches!(value, "" | MILTER),
         CLEANUP_NAME => matches!(value, "" | CLEANUP),
@@ -64,7 +64,7 @@ pub(super) fn is_free(name: &str, value: &str) -> bool {
     }
 }
 
-pub(super) fn reason(found: &str, name: &str) -> String {
+fn reason(found: &str, name: &str) -> String {
     let why = match name {
         OVERRIDES => "postfix skips the rules that tell the signer who has sent a letter",
         _ => "the mail of the programs of this server goes through a filter of its own already",
@@ -72,8 +72,7 @@ pub(super) fn reason(found: &str, name: &str) -> String {
     format!("{found}, so {why}")
 }
 
-pub(super) fn other_filter(main: &[Line<'_>], master: &[u8]) -> Option<String> {
-    let entries = entries_of(master);
+pub(super) fn other_filter(main: &[Line<'_>], entries: &[Entry]) -> Option<String> {
     let named =
         |name: &str| -> Vec<&Entry> { entries.iter().filter(|entry| entry.name == name).collect() };
     let pickups = named(PICKUP);
@@ -152,7 +151,7 @@ pub(super) fn wired(before: &[u8]) -> Result<(Vec<u8>, bool), Fault> {
     Ok((after, is_wired))
 }
 
-pub(super) fn unwired(before: &[u8]) -> Result<Vec<u8>, Fault> {
+pub(super) fn unwired(before: &[u8], main: &[u8]) -> Result<Vec<u8>, Fault> {
     let entries = entries_of(before);
     let (mut after, mut at) = (Vec::with_capacity(before.len()), 0);
     for entry in &entries {
@@ -178,15 +177,37 @@ pub(super) fn unwired(before: &[u8]) -> Result<Vec<u8>, Fault> {
     let found = found
         .into_iter()
         .map(|entry| (entry.name, entry.kind, entry.options));
-    match wanted.eq(found) {
-        true => Ok(after),
-        false => Err(Fault::refused(
+    if !wanted.eq(found) {
+        return Err(Fault::refused(
             "own_master_cf",
             format!(
                 "the setup cannot take the signer of keel out of {FILE} by itself; take {CLEANUP_NAME}={OURS} of the service {PICKUP} and the service {OURS} out of the file, run postfix reload and the setup again"
             ),
+        ));
+    }
+    let entries = entries_of(&after);
+    let namer = entries
+        .iter()
+        .find(|entry| names_ours(&after[entry.place.clone()]))
+        .map(|entry| format!("the service {}/{} of {FILE}", entry.name, entry.kind))
+        .or_else(|| names_ours(main).then(|| MAIN_CF.to_owned()));
+    match namer {
+        None => Ok(after),
+        Some(namer) => Err(Fault::refused(
+            "own_master_cf",
+            format!(
+                "{namer} names {OURS} as well, and its mail would be stuck without that service, so the setup does not take the signer of keel out of {FILE} and changes nothing; take {OURS} out of {namer}, run postfix reload and the setup again"
+            ),
         )),
     }
+}
+
+fn names_ours(text: &[u8]) -> bool {
+    let is_between = |c: char| !c.is_ascii_alphanumeric() && !"-_./".contains(c);
+    String::from_utf8_lossy(text)
+        .lines()
+        .filter(|line| !line.trim_ascii_start().starts_with('#'))
+        .any(|line| line.split(is_between).any(|word| word == OURS))
 }
 
 fn without_ours(entry: &[u8]) -> Vec<u8> {
@@ -206,7 +227,28 @@ fn without_ours(entry: &[u8]) -> Vec<u8> {
     left
 }
 
-fn entries_of(text: &[u8]) -> Vec<Entry> {
+pub(super) fn entries_read(services: &str) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
+    for line in services.lines() {
+        let (path, value) = line.split_once('=').unwrap_or((line, ""));
+        let mut parts = path.trim().splitn(3, '/').map(str::to_owned);
+        let mut part = || parts.next().unwrap_or_default();
+        let (name, kind) = (part(), part());
+        let option = (part(), value.trim().to_owned());
+        match entries.last_mut() {
+            Some(last) if last.name == name && last.kind == kind => last.options.push(option),
+            _ => entries.push(Entry {
+                name,
+                kind,
+                options: vec![option],
+                place: 0..0,
+            }),
+        }
+    }
+    entries
+}
+
+pub(super) fn entries_of(text: &[u8]) -> Vec<Entry> {
     let mut whole: Vec<(Range<usize>, String)> = Vec::new();
     let mut end = 0;
     for line in text.split_inclusive(|byte| *byte == b'\n') {
@@ -311,7 +353,7 @@ maildrop  unix  -       n       n       -       -       pipe
     }
 
     fn back(master: &str) -> Result<String, Fault> {
-        unwired(master.as_bytes()).map(|after| String::from_utf8(after).unwrap())
+        unwired(master.as_bytes(), b"").map(|after| String::from_utf8(after).unwrap())
     }
 
     #[test]
@@ -366,8 +408,9 @@ maildrop  unix  -       n       n       -       -       pipe
     fn a_way_of_its_own_for_local_mail_is_seen() {
         let pickup = "pickup unix n - y 60 1 pickup\n";
         let ours = [pickup, PICKED_UP].concat();
-        let seen =
-            |main: &str, master: &str| other_filter(&lines_of(main.as_bytes()), master.as_bytes());
+        let seen = |main: &str, master: &str| {
+            other_filter(&lines_of(main.as_bytes()), &entries_of(master.as_bytes()))
+        };
         let skips = "receive_override_options = no_address_mappings,\n no_header_body_checks\n";
         for (named, main, master) in [
             (

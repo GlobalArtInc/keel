@@ -394,12 +394,12 @@ filter_of_root_later() {
 }
 
 rules_skipped_later() {
-  postconf -P -e 'pickup/unix/receive_override_options=no_header_body_checks'
+  sed -i '/^pickup /a\  -vo receive_override_options=no_header_body_checks' "$MASTER_CF"
   verdict L1 "a setup after root has set no_header_body_checks" \
     "refused, master.cf is as without keel" "it is not" gives_way "$SKIPS_RULES"
   mail_from site-b box@beta.test <<<"X-Keel-Origin: $(id -u site-a)"$'\nFrom: web@alpha.test' || true
   expect_unsigned L1 "another site with an X-Keel-Origin of the owner after that"
-  postconf -P -X pickup/unix/receive_override_options
+  sed -i '/^  -vo receive_override_options=/d' "$MASTER_CF"
   verdict L2 "a setup after root has removed it" "it ends well" "it does not" set_up
   mail_of_a
   expect_signed L2 "a letter after that" alpha.test one

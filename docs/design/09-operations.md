@@ -583,7 +583,7 @@ instead of `postfix check`, since that one also writes to the spool of postfix.
 | `postfix_check`, `dovecot_check` | postfix or dovecot refuses its configuration |
 | `vmail_taken`, `mail_filter_taken` | there is a user `vmail` or `keel-mail-filter` with the number 0 or without a group of that name |
 | `own_milter` | the mail of the programs of the server goes through somebody else's filter already: `main.cf` sets `non_smtpd_milters`, `cleanup_service_name`, `header_checks`, or `mime_header_checks` or `nested_header_checks` to something else than `$header_checks`, or in `master.cf` the service `pickup` names another cleanup service or such checks or the service `cleanup` has options of its own; or `receive_override_options`, of `pickup` or of `main.cf`, holds `no_header_body_checks`, and then postfix would skip the rules that tell the signer who has sent a letter |
-| `own_master_cf` | `/etc/postfix/master.cf` is missing or does not have exactly one service `pickup` |
+| `own_master_cf` | `/etc/postfix/master.cf` is missing or does not have exactly one service `pickup`; or the signer has to make way and something besides `pickup`, another service or `main.cf`, still names `keel-cleanup`, so its mail would be stuck without that service; the refusal names it |
 | `mail_filter_check` | rspamd refuses the configuration of the signer |
 | `policy`, `policy_layout` | `/etc/keel/agent.yaml` does not parse, or is laid out so that the class `mail_signing` cannot be added to it without a change of anything else |
 

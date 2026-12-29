@@ -238,7 +238,7 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let settings = lines_of(main.content().unwrap_or_default());
     let pointed = pointed(&settings)?;
     let has_postfix = !to_come.contains(&POSTFIX);
-    let mut signer = Signer::of(setup, &settings, has_postfix)?;
+    let mut signer = Signer::of(setup, has_postfix)?;
     let drop_in = setup.file(DROP_IN)?;
     reads_drop_ins(setup, to_come)?;
     if setup.is_check() {
@@ -880,8 +880,8 @@ done
             r#"[ ! -e "$here/bad-postfix" ] || { echo "main.cf: bad" >&2; exit 1; }
 if [ "$1" = -xP ]; then
   [ ! -e "$here/deaf-master" ] || exit 0
-  [ ! -e "$here/late-override" ] || echo 'pickup/unix/receive_override_options = no_header_body_checks'
   sed -n -e 's|^  -o cleanup_service_name=|pickup/unix/cleanup_service_name = |p' \
+    -e 's|^  -vo \([a-z_]*\)=|pickup/unix/\1 = |p' \
     -e 's|^  -o header_checks=|keel-cleanup/unix/header_checks = |p' \
     -e 's|^  -o { non_smtpd_milters = |keel-cleanup/unix/non_smtpd_milters = |p' "$here/etc/postfix/master.cf"
   exit
@@ -1429,7 +1429,6 @@ start keel-mail-filter.service
             "late-postfix",
             "deaf-postfix",
             "deaf-master",
-            "late-override",
             "late-filter",
         ] {
             let room = Room::with_mail();
@@ -1463,6 +1462,7 @@ start keel-mail-filter.service
             let own = "  -o receive_override_options=no_header_body_checks\ncleanup unix n - y";
             master.replace("cleanup unix n - y", own)
         };
+        let glued = |master: &str| skips(master).replace("  -o receive", "  -vo receive");
         for (file, own, ours, left) in [
             (
                 MAIN_CF,
@@ -1477,6 +1477,7 @@ start keel-mail-filter.service
                 STOCK_MASTER.to_owned(),
             ),
             (MASTER_CF, skips(&signed), &signed, skips(STOCK_MASTER)),
+            (MASTER_CF, glued(&signed), &signed, glued(STOCK_MASTER)),
         ] {
             room.put(file, &own);
             room.put("log", "");
@@ -1508,6 +1509,23 @@ start keel-mail-filter.service
             assert!(room.path(READY).exists());
         }
 
+        let smtps = "smtps inet n - y - - smtpd\n  -vo cleanup_service_name=keel-cleanup\n";
+        for (own, master, named) in [
+            ("cleanup_service_name = keel-cleanup\n", "", MAIN_CF),
+            ("header_checks = pcre:/a\n", smtps, "smtps/inet"),
+        ] {
+            room.put(MAIN_CF, &(main.clone() + own));
+            room.put(MASTER_CF, &(signed.clone() + master));
+            let before = room.files();
+            let refused = room.run(APPLY);
+            assert!(
+                matches!(&refused, Err(Fault::Refused { key: "own_master_cf", detail }) if detail.contains(named)),
+                "{refused:?}"
+            );
+            assert_eq!(room.files(), before);
+        }
+
+        room.put(MASTER_CF, &signed);
         room.put(MAIN_CF, &(main + "header_checks = pcre:/a\n"));
         room.put("reload-fails", "");
         let failed = room.run(APPLY);
