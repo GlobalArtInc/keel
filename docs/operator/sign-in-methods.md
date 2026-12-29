@@ -165,7 +165,9 @@ its own end:
 To end them at once without deleting the login, revoke them under Access, Users, Sessions, or
 suspend the account, which ends the sessions of everyone in it. With `auth.session.remember_days`
 set to 0 the sign-in page no longer offers to keep a session, and one already kept goes over to the
-ordinary 30 minutes with its next request; revoke those that must end now.
+ordinary 30 minutes with its next request. The latest end of an open session is fixed at the
+sign-in and no setting moves it: a kept one in constant use stands until its 90th day all the same.
+After a theft or a leak do not wait for the settings, revoke the sessions.
 
 ## A taken-over login
 

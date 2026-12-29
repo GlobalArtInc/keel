@@ -600,6 +600,7 @@ async fn the_days_of_a_kept_session_are_settings_the_nearer_end_wins_and_zero_tu
         harness.database().rows(sql).await
     };
     for (key, value) in [
+        (SETTING_SESSION_IDLE_MINUTES, 780),
         (SETTING_SESSION_REMEMBER_DAYS, 40),
         (SETTING_SESSION_REMEMBER_MAX_DAYS, 10),
     ] {
@@ -637,8 +638,8 @@ async fn the_days_of_a_kept_session_are_settings_the_nearer_end_wins_and_zero_tu
     assert_eq!(
         ends().await,
         [
-            "true 2026-09-14 10:30:00+00 2026-09-23 10:00:00+00",
-            "false 2026-09-14 10:30:00+00 2026-09-14 22:00:00+00"
+            "true 2026-09-14 23:00:00+00 2026-09-23 10:00:00+00",
+            "false 2026-09-14 22:00:00+00 2026-09-14 22:00:00+00"
         ]
     );
 

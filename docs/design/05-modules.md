@@ -1193,8 +1193,10 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   anew; the idle end is the server's to judge. The choice waits on the server, with the begun
   sign-in or in the row of `auth_login_challenge`, and no later step takes it. With 0 days nothing
   is kept: the choice is not offered, asking for it all the same opens an ordinary session, and one
-  already kept is renewed by the ordinary idle time. Every request renews the idle end by the time
-  of the kind of the session, never past the absolute end, and notes its moment in `active_at`. A
+  already kept is renewed by the ordinary idle time. The absolute end is fixed at the sign-in: a
+  change of the settings, 0 days included, does not move it for a session already open. Every
+  request renews the idle end by the time of the kind of the session, never past the absolute end,
+  and notes its moment in `active_at`. A
   sign-in by a one-time key, one of a peer link included, is never kept, and a `su` child is of the
   kind of its parent. All that ends an ordinary session ends a kept one. There is no session
   without an end: the panel has the rights of root, and whoever copied such a cookie would have them
