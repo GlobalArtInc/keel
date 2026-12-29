@@ -583,6 +583,31 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
     :host ::ng-deep .field.field_disabled {
       background-color: var(--phx-tonal);
     }
+    :host ::ng-deep phx-list-field phx-list-table-placeholder .empty {
+      gap: 12px;
+      padding: 24px 20px;
+    }
+    :host ::ng-deep phx-list-field phx-list-table-placeholder .title {
+      order: -1;
+    }
+    :host ::ng-deep phx-list-field phx-list-table-placeholder .big {
+      flex-direction: row;
+      align-self: center;
+      height: var(--phx-control-height);
+      padding: 0 16px;
+      background-color: var(--phx-tonal);
+      border-radius: var(--phx-radius-medium);
+    }
+    :host ::ng-deep phx-list-field phx-list-table-placeholder .big:hover,
+    :host ::ng-deep phx-list-field phx-list-table-placeholder .big:focus-visible {
+      background-color: var(--phx-tonal-hover);
+    }
+    :host ::ng-deep phx-list-field phx-list-table-placeholder .medallion {
+      width: 16px;
+      height: 16px;
+      color: inherit;
+      background: none;
+    }
     .help {
       margin: 0;
       font: var(--phx-text-14);

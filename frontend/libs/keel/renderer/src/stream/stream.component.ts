@@ -70,6 +70,19 @@ const LOG_HEIGHT = 480;
     phx-badge {
       font: 700 0.75rem / 1 var(--phx-font-sans);
     }
+    @media (max-width: 640px) {
+      :host ::ng-deep phx-log-view .query {
+        flex-basis: 100%;
+        --phx-searchbar-width: 100%;
+      }
+      :host ::ng-deep phx-log-view .level,
+      :host ::ng-deep phx-log-view .level .box {
+        width: 100%;
+      }
+      :host ::ng-deep phx-log-view .toggle {
+        margin-left: 0;
+      }
+    }
   `,
   host: {
     '[attr.data-stream]': 'descriptor().name',

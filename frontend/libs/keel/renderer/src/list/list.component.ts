@@ -606,7 +606,11 @@ function selectingClick(event: Event): MouseEvent | null {
           (failed)="onFailed()"
           (loaded)="remember($event)"
         >
-          @if (bareEmptyShown()) {
+          @if (loadFailed()) {
+            <ng-template phxTableEmpty>
+              <ng-container *ngTemplateOutlet="failedLoad" />
+            </ng-template>
+          } @else if (bareEmptyShown()) {
             <ng-template phxTableEmpty>
               <ng-container *ngTemplateOutlet="bareEmpty; context: { $implicit: emptyButton() }" />
             </ng-template>
@@ -843,6 +847,15 @@ function selectingClick(event: Event): MouseEvent | null {
         </span>
       }
     </ng-template>
+    <ng-template #failedLoad>
+      <div class="bare">
+        <div class="bare-title" role="heading" aria-level="3">{{ labels.loadFailed }}</div>
+        <p class="bare-text">{{ labels.loadFailedText }}</p>
+        <button phxButton type="button" icon="refresh-cw" data-retry (click)="refresh()">
+          {{ labels.retry }}
+        </button>
+      </div>
+    </ng-template>
     <ng-template #bareEmpty let-action>
       <div class="bare">
         <div class="bare-title" role="heading" aria-level="3">
@@ -1027,13 +1040,13 @@ function selectingClick(event: Event): MouseEvent | null {
     .pinned__label {
       font-weight: 400;
     }
+    .header-tools phx-searchbar.layout_block {
+      flex: 1 1 calc(100% - var(--phx-control-height) - 8px);
+      width: auto;
+      min-width: 0;
+    }
     .table_gone {
       display: none;
-    }
-    @media ${MOBILE_QUERY} {
-      .pins {
-        flex-basis: 100%;
-      }
     }
     .count {
       display: inline-block;
@@ -1438,7 +1451,7 @@ export class KeelListComponent {
   readonly tableSearch = linkedSignal(() => this.search());
   readonly tableSort = signal<PhxSort | null>(null);
   readonly tableFilters = signal<PhxColumnFilter[]>([]);
-  private readonly loadFailed = signal(false);
+  protected readonly loadFailed = signal(false);
   private failing = false;
   readonly order = signal<string[] | null>(null);
   readonly hiddenColumns = signal<string[] | null>(null);
@@ -2019,7 +2032,7 @@ export class KeelListComponent {
       : null;
   });
   readonly bareEmptyShown = computed(
-    () => this.tableSearch() === '' && this.tableFilters().length === 0 && !this.loadFailed(),
+    () => this.tableSearch() === '' && this.tableFilters().length === 0,
   );
 
   private readonly rowScope = computed<RowScope>(() => {

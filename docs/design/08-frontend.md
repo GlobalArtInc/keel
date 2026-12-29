@@ -261,7 +261,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `date` | `phx-date-field` | the value stays the wire's `YYYY-MM-DD` |
 | `time` | `phx-time-field` | |
 | `file` | `phx-file-field` | |
-| `list` | `phx-list-field` | the columns from the properties of `items`, headed by `<module>.<entity>.column.<property>`; an `enum` is a select whose labels are `<module>.<entity>.<property>.<value>`, the value itself without one; an `integer` or `number` is a number cell with `minimum` and `maximum` that stays a number and can be emptied; a new row takes each `default`, the first value of a required `enum` and an empty required string, leaving the rest out; `maxItems` stops the Add button |
+| `list` | `phx-list-field`, an empty one naming it first and offering a plain Add button under the words | the columns from the properties of `items`, headed by `<module>.<entity>.column.<property>`; an `enum` is a select whose labels are `<module>.<entity>.<property>.<value>`, the value itself without one; an `integer` or `number` is a number cell with `minimum` and `maximum` that stays a number and can be emptied; a new row takes each `default`, the first value of a required `enum` and an empty required string, leaving the rest out; `maxItems` stops the Add button |
 | `code` | `phx-code-editor` of `@globalart/phoenix-ui/code`, inside a `@defer (on immediate)` block so CodeMirror stays in its own lazy chunk | the language stays plain: the vocabulary has no attribute for it, and the configuration editor of `panel` is a custom view that sets its own |
 | `key_value` | `phx-key-value-field` | an object; the key pattern from `propertyNames.pattern`, the field keeping the control invalid while a key is empty, refused or repeated; an untouched map is submitted as `{}` |
 | `transfer` | `phx-transfer-list` | an array of ids, its items from the choices a recompute served, else from the options function of `x-keel.options` (the first page of 20, loaded once and searched locally), else from the `enum` of the items |
@@ -468,9 +468,9 @@ A column with `pinned` keeps its filter in sight: after the search and sort butt
 chosen value, else the first label and the number of the others ("memo +2"). A press opens the same
 choice of values as the header of the column, `phx-column-filter` over the same filters of the table,
 so both show one state, which is kept with the tab as every filter is; its reset button clears it
-and Escape closes it with the focus back on the pill. At 640 px and below the pills take a line of
-their own under the search button. The pill stands for the chip of its filter, so there is none
-beside it. A column cut from the descriptor has no pill.
+and Escape closes it with the focus back on the pill. At 640 px and below the pills wrap after the
+search and sort buttons and share a line with the actions when they fit. The pill stands for the
+chip of its filter, so there is none beside it. A column cut from the descriptor has no pill.
 
 A filter with `unless` gives way to a choice made elsewhere: while the `scope` the list was opened
 with has a value for the parameter it names, the header of the column offers no filter and the pill
@@ -492,7 +492,8 @@ are shown of how many there are and asks to narrow the search. The cap of the fu
 rows are read. A refresh asks for as many rows as are shown and keeps the scroll, the selection and
 the current row, and the rows stay when it fails. "Select all" takes the loaded rows, and while not
 every row is loaded the foot tells how many of the total are selected. The search field stands open
-among the actions of the header, on a line of its own on a narrow screen; `/` puts the cursor into
+among the actions of the header; on a narrow screen it fills its line and leaves room for the sort
+button beside it; `/` puts the cursor into
 it unless the focus is in a field or a window is open, Escape clears it and a second Escape leaves
 it. No page number is saved with the tab or restored from it. Beside a panel, walking down loads
 further rows up to the limit, and there are none above the first. The compact list and the picking
@@ -507,7 +508,7 @@ button in the header would, window included; an action marked `notice_only` has 
 When the answer has rows as well, they are drawn and the notice stands above them. The compact list
 of the home screen draws the notice in the place of its rows. The panel is a status for a screen
 reader. A failed load drops the notice, so the
-table shows its failure.
+table shows its failure: a title, a line of explanation and a plain Retry button, at every width.
 
 The table renders each row as a card of its own (the default `appearance` of phoenix-ui) with the
 column menu: a column the user hides is written to the preference of the function, the primary column
@@ -758,6 +759,9 @@ key has no entry, by `<module>.<entity>.<path>`, which is the label of a form fi
 longer sentence or the text of a problem. A text value of several lines is shown whole under its
 label across the full width, with its line breaks kept.
 
+On a phone the title of a page header gives way to what stands beside it: a long one is cut short,
+and the menu button stays on its line.
+
 A page of an object that a product writes with tabs of its own, such as a container, a stack or an
 object of Kubernetes, has one page header in front of the tabs, and the library gives the look:
 `appearance="header"` on the tab group and `tabbed` on the header draw the tabs as its last strip,
@@ -815,7 +819,8 @@ the list, the others staying in the column menu, the selection kept in the query
 screen is routed. The stream renderer opens the raw route through `KeelClient.stream`
 (`EventSource`), shows the lines in `phx-log-view` with pause and a level filter, and closes on
 the `end` event or an error instead of letting the browser reconnect and replay the backlog,
-offering a reconnect button. The wire shapes are in [10-contracts.md](10-contracts.md).
+offering a reconnect button. On a phone the filter and the level list take a line each and Pause
+stands under them on the left. The wire shapes are in [10-contracts.md](10-contracts.md).
 
 Function results are handled uniformly: a `TaskRef` answered by an action, a form or a wizard is
 followed in the background by the root service `KeelTasks`, through
@@ -1382,7 +1387,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `save`) beside the hosting "Backups", the group `monitor` is Server (icon `server`) and `activity`
   belongs to Services while Health has `gauge`, and the DNS section `dns/zones` is the area "DNS"
   (icon `network`), where Zones, the zone report and Templates (`dns/zones/templates`) are entries.
-- The rail carries notifications, tasks, help and the user menu: the login and level, the language
+- The rail carries notifications, tasks, help and the user menu, which fills the width of its sheet
+  on a phone: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
   and reloading the catalogue in place; the theme switch on `phx-theme-settings`, writing
   `settings.pref.set { key: "theme" }`; "Act as", a dialog searching `keel.principal.list` by login
