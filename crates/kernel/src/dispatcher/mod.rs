@@ -578,7 +578,7 @@ impl Dispatcher {
         let patience = options
             .patience
             .filter(|_| target.function.def().mode() == Mode::Read);
-        let executed = self.inner.execute(
+        let executed = Box::pin(self.inner.execute(
             &target,
             &principal,
             &request_id,
@@ -593,7 +593,7 @@ impl Dispatcher {
                 nodes,
                 pipe: options.pipe,
             },
-        );
+        ));
         let outcome = timed(patience, executed).await;
         if let (Some(sink), Some(recorded)) = (&self.inner.audit, recorded)
             && !outcome.as_ref().is_ok_and(|executed| executed.replay)
