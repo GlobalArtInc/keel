@@ -138,6 +138,10 @@ the new `--version`. The key is not asked for, and `--panel` and `--ca` have to 
    versions, refreshes the units that are on the node and restarts `keel-privileged.service` and
    `keel-link.service`.
 4. Waits up to 30 seconds until both are active and the agent answers `keel agent status`.
+5. Removes the record and runs `keel privileged update prune` of the new version, which leaves three
+   versions in `/opt/keel/versions/` by the same rule as on a panel: the current one, the previous one
+   and the newest of the others. When it fails, the installer warns and the update still counts as done.
+   A return to the version before and a command that changes nothing remove nothing.
 
 When the new version does not start, the node returns to the version before and the command fails with
 the reason. It returns only when the binary of that version is there and both manifests are signed by the

@@ -187,6 +187,9 @@ is fetched, says that what follows is an attempt of a node and may be gone on wi
 `/opt/keel` is somebody else's installation. One attempt runs at a time, under a lock on
 `/run/keel-install.lock`.
 
+The same command with a newer `--version` updates the node ([09-operations.md](09-operations.md)). Three
+versions stay on it, as on a panel: the current one, the previous one and the newest of the others.
+
 `keel-privileged.service` gets the drop-in `keel-node.conf` with `OOMScoreAdjust=-900` there. It has no
 `Type=notify` and no `WatchdogSec`: `keel privileged` does not notify systemd, and a unit that waits for
 it would never start.

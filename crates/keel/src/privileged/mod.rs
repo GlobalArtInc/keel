@@ -18,7 +18,7 @@ pub(crate) use catalogue::Catalogue;
 pub(crate) use channel::{Source, SourceError};
 pub(crate) use outcome::Report;
 pub(crate) use request::{Request, RequestError};
-pub(crate) use update::{Runner, UpdateError};
+pub(crate) use update::{Releases, Runner, UpdateError};
 
 pub(crate) const DEFAULT_SOCKET: &str = "/run/keel/agent.sock";
 pub(crate) const DEFAULT_POLICY: &str = "/etc/keel/agent.yaml";

@@ -1061,6 +1061,8 @@ fetch_release() {
 printf "%s\n" "#!/usr/bin/env bash" \
   "[ \"\$1\" != --version ] || { echo keel 1.4.0; exit; }" \
   "echo \"keel \$*\" >>\"\$calls\"" \
+  "[ \"\$*\" != \"privileged update prune\" ] || printf \"%s\\\\n\" \"the fake prunes\" \"in two lines\"" \
+  "[ \"\$*\" != \"privileged update prune\" ] || [ ! -e \"\$dir/opt/node-update\" ] || echo \"prune before the end\" >>\"\$calls\"" \
   "[ \"\$*\" != \"agent status\" ] || echo \"agent: answers on the socket\"" \
   "[ ! -e \"\$dir/fails\" ] || [[ \"\$*\" != \$(cat \"\$dir/fails\")* ]]" >"$dir/fake"
 chmod 0755 "$dir/fake"
@@ -1081,6 +1083,10 @@ node_order() {
     fi
     last=$line
   done
+}
+
+prunes() {
+  [ "$(grep -c '^keel privileged update prune$' "$node_dir/calls")" = "$1" ]
 }
 
 for script_help in --node --panel --ca --key-file; do
@@ -1118,6 +1124,7 @@ check "the installer goes through the steps of a node in their order" node_order
 rm "$node_dir/fails"
 check "the same command goes on after a break" test -n "$("${node_run[@]}" >"$node_dir/out" && echo passed)"
 check "it takes no step of a panel" test "$(grep -c '^forbidden' "$node_dir/calls")" = "0"
+check "it removes no old versions" prunes 0
 check "it neither fetches the release nor makes the user again" test "$(grep -cE '^(fetch_release|useradd|groupadd)' "$node_dir/calls")" = "0"
 check "it prepares the products and enrols the server last" test "$(tail -n 1 "$node_dir/calls")" = "$node_enroll"
 check "another version does not go on with the attempt of this one" grep -qF 'the command asks for 1.5.0' <<<"$(run_node_install "$node_dir" "${node_flags[@]}" --version 1.5.0 --yes)"
@@ -1151,6 +1158,7 @@ update_says() {
 
 node_files=$(node_kept_files)
 check "the version a node has is not installed again" update_says 0 'is a node with keel 1.4.0 already; nothing was changed' 1.4.0
+check "and no old versions are removed" prunes 0
 check "a version older than that of the node is refused" update_says 1 'keel 1.3.0 is older than keel 1.4.0' 1.3.0
 check "a release candidate is older than its release" update_says 1 'is older than keel 1.4.0' 1.4.0-rc.10
 check "neither fetches a release nor restarts a service" test "$(grep -cE '^fetch_release|restart' "$node_dir/calls")" = "0"
@@ -1172,11 +1180,15 @@ check "a newer version is installed and no key is asked for" update_says 0 'keel
 rm "$node_dir/no-terminal"
 check "an update checks the node before it restarts the agent and then the link" node_order fetch_release 'keel agent check --stage start' \
   'systemctl daemon-reload' 'systemctl restart keel-privileged.service' 'systemctl restart keel-link.service' 'keel agent status'
+check "an update removes the old versions once" prunes 1
+check "after the new one has started and the record is gone" test "$(tail -n 2 "$node_dir/calls")" = "$(printf 'keel agent status\nkeel privileged update prune')"
+check "and before it reports" test "$(grep -oE '^in two lines|^keel 1\.5\.0 is installed' "$node_dir/out" | tr '\n' ' ')" = "in two lines keel 1.5.0 is installed "
 check "an update neither enrols the node nor prepares its products" test "$(grep -cE 'agent enroll|containers setup|^forbidden' "$node_dir/calls")" = "0"
 check "an update keeps the version before" test "$(node_links)" = "1.5.0 1.4.0 "
 check "an update brings no unit of a panel" test ! -e "$node_dir/units/keel.service" -a ! -e "$node_dir/units/keel-update.path"
 echo 1.6.0 >"$node_dir/broken"
 check "a version that does not start gives way to the one before" update_says 1 'keel 1.6.0 did not start; the node is back on keel 1.5.0' 1.6.0
+check "a return to the version before removes no old versions" prunes 0
 check "both links are as they were" test "$(node_links)" = "1.5.0 1.4.0 " -a ! -e "$node_dir/opt/node-update"
 touch "$node_dir/hang-up"
 run_node_install "$node_dir" "${node_flags[@]}" --version 1.6.0 --yes >/dev/null 2>&1 || true
@@ -1194,6 +1206,10 @@ echo 2 >"$node_dir/contract"
 check "a version of another contract stays although it does not start" update_says 1 'it stays the current version: the return would cross a contract boundary, from the contract 2 to 1' 1.6.0
 check "and is the current one" test "$(node_links)" = "1.6.0 1.5.0 "
 rm "$node_dir/contract" "$node_dir/broken"
+echo "privileged update prune" >"$node_dir/fails"
+check "an update is done although the old versions are not removed" update_says 0 'keel 1.7.0 is installed' 1.7.0
+check "and one line says so" test "$(grep -E 'the fake prunes|in two lines' "$node_dir/out")" = "install.sh: warning: keel 1.7.0 did not remove the old versions under $node_dir/opt/versions: the fake prunes"
+rm "$node_dir/fails"
 check "no update touches what makes the server a node" test "$(node_kept_files)" = "$node_files"
 rm "$node_dir/opt/node"
 check "an installation of a panel is not taken for a node" grep -qF 'this host carries an installation' <<<"$("${node_run[@]}")"

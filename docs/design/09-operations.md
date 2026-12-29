@@ -396,13 +396,20 @@ database, `config.yaml`, `/var/lib/keel`, `keel.service` and `keel-update.*` bel
 
 On an enrolled node the same command with a newer `--version` updates it
 ([deploy/README.md](../../deploy/README.md#updating-a-node)). The script follows the rule of
-`keel privileged update` in bash and does not call it: that command takes the request of a panel, puts
-every unit of the release on the host, `keel.service` and `keel-update.*` among them, and counts a version
-as started once `keel.service` has restarted, which a node does not have. A node counts as started
+`keel privileged update --from-request` in bash and does not call it: that command takes the request of
+a panel, puts every unit of the release on the host, `keel.service` and `keel-update.*` among them, and
+counts a version as started once `keel.service` has restarted, which a node does not have. A node counts as started
 when `keel-privileged.service` and `keel-link.service` are active and the agent answers. The return keeps
 the rule of an update: the binary is there, and both manifests verify and carry the same `contract`.
 `/opt/keel/node-update` holds the new version, the one before and what `bin/previous` named, from before
 the links are switched until the update has ended, so that a cut off update finds its way forward and back.
+
+Once that record is gone, the script calls `keel privileged update prune`: the removal of old versions
+that an update of a panel ends with ("Updates" below), as a command of its own. It works from the
+installation alone and needs no request, channel, release key, database or panel. It exits with 0 also
+when it warns and leaves everything in place, and the script takes any failure of it, a version without
+the command included, for a warning. So a node keeps three versions too, and only an update that ended
+with the new version running removes any.
 
 A product that drives daemons of its own is prepared by the installer between the policy and the
 units: for `panel` the step `prepare_products` answers the mailer question of postfix, installs

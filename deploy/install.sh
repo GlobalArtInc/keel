@@ -2139,7 +2139,17 @@ update_node() {
   start_node "$version" || return_node
   rm -f "$NODE_UPDATE"
   node_done=1
+  prune_versions
   report_update
+}
+
+prune_versions() {
+  local told
+  if told=$("$OPT/bin/current" privileged update prune </dev/null 2>&1); then
+    [ -z "$told" ] || say "$told" || true
+  else
+    say "install.sh: warning: keel $version did not remove the old versions under $OPT/versions: ${told%%$'\n'*}" >&2 || true
+  fi
 }
 
 report_update() {
