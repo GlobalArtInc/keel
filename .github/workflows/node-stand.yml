@@ -17,6 +17,8 @@ on:
       - 'crates/link/**'
       - 'crates/system/src/cluster/**'
       - 'products/containers/crates/containers-servers/**'
+      - 'products/containers/crates/containers-agent/src/held.rs'
+      - 'products/containers/crates/containers-core/src/kept.rs'
   workflow_dispatch:
 
 permissions:
