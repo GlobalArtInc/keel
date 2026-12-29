@@ -198,6 +198,7 @@ pub struct Setup<'a> {
     stale: BTreeSet<&'static str>,
     marked: BTreeSet<&'static str>,
     written: RefCell<Vec<(&'static str, &'static str)>>,
+    gives_way: bool,
 }
 
 pub fn perform(asked: Asked, steps: Steps) -> ExitCode {
@@ -260,6 +261,7 @@ impl<'a> Setup<'a> {
             stale: BTreeSet::new(),
             marked: BTreeSet::new(),
             written: RefCell::default(),
+            gives_way: false,
         }
     }
 
@@ -303,6 +305,10 @@ impl<'a> Setup<'a> {
 
     pub fn is_check(&self) -> bool {
         self.asked.check
+    }
+
+    pub fn give_way(&mut self) {
+        self.gives_way = true;
     }
 
     pub fn say(&mut self, line: &str) {
@@ -510,15 +516,27 @@ impl<'a> Setup<'a> {
         Ok(true)
     }
 
+    pub fn remove(&mut self, found: &Found) -> Result<(), Fault> {
+        if found.content().is_none() || !self.plan(&format!("remove {}", found.file)) {
+            return Ok(());
+        }
+        self.still(found, found.content())?;
+        self.take_away(found.file)
+    }
+
+    fn take_away(&self, file: &str) -> Result<(), Fault> {
+        let path = self.path(file);
+        fs::remove_file(&path).map_err(at(&path))?;
+        settled(&path)
+    }
+
     pub fn restore(&self, found: &Found, written: &[u8]) -> Result<(), Fault> {
         if let (Some(before), Some(owned)) = (found.content(), found.owned) {
             self.place(found, Some(written), before, owned)?;
             return self.put_back(found.file);
         }
         self.still(found, Some(written))?;
-        let path = self.path(found.file);
-        fs::remove_file(&path).map_err(at(&path))?;
-        settled(&path)?;
+        self.take_away(found.file)?;
         self.put_back(found.file)
     }
 
@@ -562,9 +580,13 @@ impl<'a> Setup<'a> {
         self.done(SYSTEMCTL, &["daemon-reload"], FOR_A_SERVICE)
     }
 
+    pub fn is_stale(&self, service: &Service) -> Result<bool, Fault> {
+        Ok(self.stale.contains(service.unit) || self.is_marked(service.unit, STALE)?)
+    }
+
     pub fn refresh(&mut self, service: &Service) -> Result<(), Fault> {
         let unit = service.unit;
-        let is_stale = self.stale.contains(unit) || self.is_marked(unit, STALE)?;
+        let is_stale = self.is_stale(service)?;
         if is_stale && is_up(&self.state("is-active", unit)?) {
             self.turn(service.refresh.verb(), unit)?;
         }
@@ -591,7 +613,7 @@ impl<'a> Setup<'a> {
         let state = self.state("is-active", unit)?;
         let is_running = is_up(&state);
         let is_down = matches!(state.as_str(), "" | "inactive" | "failed" | "unknown");
-        let is_stale = self.stale.contains(unit) || self.is_marked(unit, STALE)?;
+        let is_stale = self.is_stale(service)?;
         if is_started && !is_enabled {
             self.turn("enable", unit)?;
         }
@@ -677,8 +699,12 @@ impl<'a> Setup<'a> {
             check: true,
             ..self.asked
         };
-        steps(&mut Setup::new(&self.base, check, &mut |_: &str| {}))?;
-        Ok(alone)
+        let mut quiet = |_: &str| {};
+        let mut rehearsal = Setup::new(&self.base, check, &mut quiet);
+        match steps(&mut rehearsal) {
+            Err(fault) if !rehearsal.gives_way => Err(fault),
+            _ => Ok(alone),
+        }
     }
 
     fn locked(&self) -> Result<File, Fault> {
@@ -1019,6 +1045,34 @@ mod tests {
         let answer: Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(answer["changes"], json!([]));
         assert_eq!(answer["refusal"]["key"], "foreign");
+    }
+
+    #[test]
+    fn a_refusal_that_gives_way_changes_the_server_first_and_a_check_does_not() {
+        fn step_aside(setup: &mut Setup<'_>) -> Result<(), Fault> {
+            let found = setup.file(FILE)?;
+            setup.give_way();
+            setup.remove(&found)?;
+            Err(Fault::refused("foreign", ""))
+        }
+        let room = room();
+        let path = room.path().join("etc/thing.conf");
+        fs::write(&path, "ours").unwrap();
+        let mut said = Vec::new();
+        let mut say = |line: &str| said.push(line.to_owned());
+        let mut setup = Setup::new(room.path(), Asked::default(), &mut say);
+        let answer: Value = serde_json::from_str(&setup.answer(step_aside).unwrap()).unwrap();
+        assert_eq!(answer["changes"], json!([]));
+        assert!(path.exists());
+
+        let mut setup = Setup::new(room.path(), Asked::default(), &mut say);
+        let refused = setup.run(step_aside);
+        assert!(matches!(
+            refused,
+            Err(Fault::Refused { key: "foreign", .. })
+        ));
+        assert!(!path.exists());
+        assert_eq!(said, ["==> remove /etc/thing.conf"]);
     }
 
     #[test]
