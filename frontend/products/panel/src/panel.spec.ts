@@ -20,9 +20,9 @@ const LOGO = `/brand/${PANEL_ID}/logo.svg`;
 describe('@globalart/keel-panel', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('carries the panel id and registers the file manager and the configuration editor, the views the server registers, and no replacement of a screen', () => {
+  it('carries the panel id, registers the views the server registers and replaces the two screens of a mail domain', () => {
     const listed = JSON.parse(readFileSync(VIEWS, 'utf8')) as string[];
-    expect(listed).toEqual([]);
+    expect(listed).toEqual(['hosting.mail.domain.check', 'hosting.mail.domain.create']);
     const registered = readDump(DUMP, 'admin').boot.views;
     expect(registered).toEqual(['hosting.file-manager', 'hosting.site.config-editor']);
     expect(readDump(DUMP, 'user').boot.views).toEqual(['hosting.file-manager']);
@@ -32,6 +32,8 @@ describe('@globalart/keel-panel', () => {
     expect(views.map((view) => view.func)).toEqual([
       'hosting.file-manager',
       'hosting.site.config-editor',
+      'hosting.mail.domain.check',
+      'hosting.mail.domain.create',
     ]);
     expect(PANEL_ID).toBe('panel');
   });

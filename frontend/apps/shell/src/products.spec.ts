@@ -8,7 +8,7 @@ import { SHELL_PRODUCTS } from './products';
 const DEMO_VIEWS = resolve(__dirname, '../../../products/demo/views.json');
 
 describe('the products of the shell application', () => {
-  it('lists demo, dns, kube, panel and containers, the dns chunk resolving no custom view, the kube and containers chunks their own screens and the panel chunk the file manager and the configuration editor', async () => {
+  it('lists demo, dns, kube, panel and containers, the dns chunk resolving no custom view, the kube and containers chunks their own screens and the panel chunk the file manager, the configuration editor and the screens of a mail domain', async () => {
     expect(SHELL_PRODUCTS.map((product) => product.id)).toEqual([
       'demo',
       'dns',
@@ -44,7 +44,12 @@ describe('the products of the shell application', () => {
         'kube.chart.repository.edit',
         'kube.object.create',
       ],
-      ['hosting.file-manager', 'hosting.site.config-editor'],
+      [
+        'hosting.file-manager',
+        'hosting.site.config-editor',
+        'hosting.mail.domain.check',
+        'hosting.mail.domain.create',
+      ],
       [
         'containers.container.create',
         'containers.container.get',
