@@ -645,6 +645,19 @@ describe('the open pages workspace', () => {
     expect(asked).toEqual([]);
   });
 
+  it('a tab saved under the key of its menu item takes its words once the catalogue has them', async () => {
+    store(ADMIN, [titledTab('dns.zone.list', 'dns.zone.list.title', undefined)]);
+    lang.set(null);
+    workspace();
+    await settle();
+    expect(tab('/f/dns.zone.list').label).toBe('dns.zone.list.title');
+
+    lang.set('en');
+    await settle();
+    expect(tab('/f/dns.zone.list').label).toBe('Zones');
+    expect(asked).toEqual([]);
+  });
+
   it('a restore makes the tab of the current url active', async () => {
     const stored = (id: string, func: string) => ({
       id,
