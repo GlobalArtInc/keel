@@ -143,6 +143,7 @@ pub struct CallOptions {
     pub tz: Option<Tz>,
     pub task: Option<TaskHandle>,
     pub pipe: bool,
+    pub patience: Option<Duration>,
 }
 
 #[derive(Debug)]
@@ -574,25 +575,26 @@ impl Dispatcher {
                 signed_in: signed_in.clone(),
                 nodes: nodes.clone(),
             });
-        let outcome = self
-            .inner
-            .execute(
-                &target,
-                &principal,
-                &request_id,
-                params,
-                options.idempotency_key.as_deref(),
-                Origin {
-                    client: options.client,
-                    tz: options.tz.unwrap_or(Tz::UTC),
-                    task: options.task,
-                    handled,
-                    signed_in,
-                    nodes,
-                    pipe: options.pipe,
-                },
-            )
-            .await;
+        let patience = options
+            .patience
+            .filter(|_| target.function.def().mode() == Mode::Read);
+        let executed = self.inner.execute(
+            &target,
+            &principal,
+            &request_id,
+            params,
+            options.idempotency_key.as_deref(),
+            Origin {
+                client: options.client,
+                tz: options.tz.unwrap_or(Tz::UTC),
+                task: options.task,
+                handled,
+                signed_in,
+                nodes,
+                pipe: options.pipe,
+            },
+        );
+        let outcome = timed(patience, executed).await;
         if let (Some(sink), Some(recorded)) = (&self.inner.audit, recorded)
             && !outcome.as_ref().is_ok_and(|executed| executed.replay)
         {

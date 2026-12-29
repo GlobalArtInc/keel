@@ -101,6 +101,8 @@ mod home;
 #[cfg(feature = "auth")]
 #[allow(dead_code)]
 mod idp;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod mcp;
 #[cfg(any(
     all(feature = "auth", feature = "audit"),
     feature = "cron",

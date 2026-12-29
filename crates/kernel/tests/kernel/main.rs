@@ -24,6 +24,7 @@ mod idempotency;
 mod instance;
 mod lifecycle;
 mod limits;
+mod mcp;
 mod modules;
 mod outbox;
 mod pipes;

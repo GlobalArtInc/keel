@@ -13,6 +13,7 @@ use crate::registry::Registry;
 
 pub(crate) const COMPONENT_OFF: &str = "keel.error.component_off";
 pub const NOT_INTERNAL: &str = "keel.error.invoke_not_internal";
+pub const TOKEN_SCOPE: &str = "keel.error.token_scope";
 pub const TOKEN_LEVEL: &str = "keel.error.token_level";
 pub const TOKEN_ON_BEHALF: &str = "keel.error.token_on_behalf";
 
@@ -146,7 +147,7 @@ pub fn group(def: &FunctionDef, principal: &Principal) -> Result<(), KeelError> 
 }
 
 fn outside_scope(function: &str) -> KeelError {
-    KeelError::forbidden("keel.error.token_scope").param("function", function)
+    KeelError::forbidden(TOKEN_SCOPE).param("function", function)
 }
 
 fn on_behalf(principal: &Principal) -> bool {

@@ -108,34 +108,18 @@ pub(super) async fn authenticate(
     {
         return reply::error(KeelError::forbidden("keel.error.cross_site"), &request_id);
     }
-    let mut client = client(headers, request.extensions(), trusted);
-    let mut zone = Zone::default();
-    let principal = match credential {
+    let client = client(headers, request.extensions(), trusted);
+    let Identified {
+        principal,
+        client,
+        zone,
+    } = match credential {
         Some(credential) => {
             let db = Db::from_connection(state.db.clone());
-            match resolve(
-                &live.resolvers,
-                &credential,
-                on_behalf.as_deref(),
-                &client,
-                &db,
-            )
-            .await
-            {
-                Ok(authenticated) => {
-                    client.session = authenticated.session;
-                    client.token = authenticated.token;
-                    let mut principal = authenticated.principal;
-                    match preferences(&live.registry, &principal, &db).await {
-                        Ok(preferred) => zone = overlay(&live.registry, &mut principal, preferred),
-                        Err(error) => return reply::error(error, &request_id),
-                    }
-                    if let Err(error) = grants::overlay(&live.registry, &mut principal, &db).await {
-                        return reply::error(error, &request_id);
-                    }
-                    principal
-                }
-                Err(error) => {
+            match identify(&live, &credential, on_behalf.as_deref(), client, &db).await {
+                Ok(identified) => identified,
+                Err(Unidentified::Unread(error)) => return reply::error(error, &request_id),
+                Err(Unidentified::Refused(error)) => {
                     let stale = matches!(credential, Credential::Session(_))
                         && error.code() == ErrorCode::Unauthenticated;
                     let mut response = reply::error(error, &request_id);
@@ -149,12 +133,59 @@ pub(super) async fn authenticate(
         None if on_behalf.is_some() => {
             return reply::error(KeelError::forbidden(ON_BEHALF_REFUSED), &request_id);
         }
-        None => guest(&accept_language(headers, &live.registry)),
+        None => Identified {
+            principal: guest(&accept_language(headers, &live.registry)),
+            client,
+            zone: Zone::default(),
+        },
     };
     request.extensions_mut().insert(principal);
     request.extensions_mut().insert(client);
     request.extensions_mut().insert(zone);
     next.run(request).await
+}
+
+#[derive(Debug)]
+pub(super) struct Identified {
+    pub(super) principal: Principal,
+    pub(super) client: Client,
+    pub(super) zone: Zone,
+}
+
+#[derive(Debug)]
+pub(super) enum Unidentified {
+    Refused(KeelError),
+    Unread(KeelError),
+}
+
+pub(super) async fn identify(
+    live: &Live,
+    credential: &Credential,
+    on_behalf: Option<&str>,
+    mut client: Client,
+    db: &Db,
+) -> Result<Identified, Unidentified> {
+    let Authenticated {
+        mut principal,
+        session,
+        token,
+    } = resolve(&live.resolvers, credential, on_behalf, &client, db)
+        .await
+        .map_err(Unidentified::Refused)?;
+    client.session = session;
+    client.token = token;
+    let preferred = preferences(&live.registry, &principal, db)
+        .await
+        .map_err(Unidentified::Unread)?;
+    let zone = overlay(&live.registry, &mut principal, preferred);
+    grants::overlay(&live.registry, &mut principal, db)
+        .await
+        .map_err(Unidentified::Unread)?;
+    Ok(Identified {
+        principal,
+        client,
+        zone,
+    })
 }
 
 async fn preferences(
@@ -264,7 +295,7 @@ fn entered(principal: &Principal) -> bool {
         .is_some_and(|actor| actor.via == Via::Su)
 }
 
-fn refuses(error: &KeelError) -> bool {
+pub(super) fn refuses(error: &KeelError) -> bool {
     matches!(
         error.code(),
         ErrorCode::Unauthenticated | ErrorCode::Forbidden | ErrorCode::NotFound
@@ -305,6 +336,10 @@ pub(super) fn credential(headers: &HeaderMap) -> Option<Credential> {
         return Some(Credential::Bearer(Secret::new(token)));
     }
     session_cookie(headers).map(|value| Credential::Session(Secret::new(value)))
+}
+
+pub(super) fn assistant_credential(headers: &HeaderMap) -> Option<Credential> {
+    bearer(headers).map(|token| Credential::Assistant(Secret::new(token)))
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {

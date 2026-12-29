@@ -12,6 +12,7 @@ mod i18n;
 mod instance;
 mod lines;
 mod live;
+mod mcp;
 mod opening;
 mod pipe;
 mod plain;
@@ -30,7 +31,7 @@ use std::time::Duration;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use axum::serve::ListenerExt;
 use axum::{Router, middleware};
 use axum_server::Server;
@@ -54,6 +55,7 @@ use crate::tls::TlsMaterial;
 use events::{SSE_KEEP_ALIVE, Streams};
 use gate::Gate;
 use live::Live;
+use mcp::Pace;
 use opening::Prefaced;
 use pipe::Pipes;
 use plain::Greeted;
@@ -75,9 +77,11 @@ pub(crate) use i18n::catalogue;
 pub(crate) use reply::acceptable_request_id;
 
 pub(crate) const API_PREFIX: &str = "/api/v1";
+const MCP_PATH: &str = "/mcp";
 pub const BODY_LIMIT: usize = 1024 * 1024;
 pub const GUEST_BODY_LIMIT: usize = 32 * 1024;
 pub const GUEST_BODY_PATIENCE: Duration = Duration::from_secs(10);
+pub const ASSISTANT_PATIENCE: Duration = Duration::from_secs(30);
 pub const TLS_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 pub const PIPE_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 const GUEST_CALLS: usize = 1024;
@@ -101,6 +105,7 @@ pub struct HttpOptions {
     pub trusted_proxies: Vec<IpNet>,
     pub home_patience: Duration,
     pub pipes: PipeOptions,
+    pub assistant_patience: Duration,
 }
 
 impl Default for HttpOptions {
@@ -114,6 +119,7 @@ impl Default for HttpOptions {
             trusted_proxies: Vec::new(),
             home_patience: PATIENCE,
             pipes: PipeOptions::default(),
+            assistant_patience: ASSISTANT_PATIENCE,
         }
     }
 }
@@ -207,6 +213,7 @@ pub(crate) struct Shared {
     pipes: Arc<Pipes>,
     guest_calls: Seats,
     guest_deliveries: Seats,
+    assistants: Arc<Pace>,
 }
 
 pub struct Served {
@@ -238,6 +245,7 @@ impl Http {
                 pipes,
                 guest_calls: Seats::shrinking(GUEST_CALLS, GUEST_CALLS_PER_ADDRESS),
                 guest_deliveries: Seats::new(GUEST_DELIVERIES, GUEST_DELIVERIES_PER_ADDRESS),
+                assistants: Arc::new(Pace::new()),
             }),
         }
     }
@@ -281,6 +289,7 @@ impl Http {
             .route("/brand/mark.svg", get(brand::effective_mark))
             .route("/brand/{id}/logo.svg", get(brand::product_logo))
             .route("/brand/{id}/mark.svg", get(brand::product_mark))
+            .route(MCP_PATH, any(mcp::serve))
             .nest(API_PREFIX, api)
             .fallback(fallback)
             .layer(middleware::from_fn(reply::request_id))
@@ -478,10 +487,11 @@ async fn fallback(State(state): State<Arc<Shared>>, request: Request) -> Respons
         return response;
     }
     let request_id = reply::request_id_in(request.extensions());
-    reply::error(
-        KeelError::not_found("keel.error.route_not_found").param("path", request.uri().path()),
-        &request_id,
-    )
+    reply::error(unrouted(request.uri().path()), &request_id)
+}
+
+fn unrouted(path: &str) -> KeelError {
+    KeelError::not_found("keel.error.route_not_found").param("path", path)
 }
 
 #[cfg(test)]

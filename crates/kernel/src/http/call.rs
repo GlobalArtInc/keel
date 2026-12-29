@@ -129,6 +129,7 @@ pub(super) fn options(
         tz: zone.0,
         task: None,
         pipe: false,
+        patience: None,
     }
 }
 

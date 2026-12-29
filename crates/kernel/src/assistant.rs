@@ -17,10 +17,10 @@ const NEVER: [&str; 11] = [
     "keel.setup.",
     "keel.restart",
 ];
-const MAX_DEPTH: usize = 32;
-const ONCE: &str = "once";
-const SECRET: &str = "secret";
-const UNFOLLOWED: [&str; 2] = ["$dynamicRef", "$recursiveRef"];
+pub(crate) const MAX_DEPTH: usize = 32;
+pub(crate) const ONCE: &str = "once";
+pub(crate) const SECRET: &str = "secret";
+pub(crate) const UNFOLLOWED: [&str; 2] = ["$dynamicRef", "$recursiveRef"];
 const NAMED: [&str; 5] = [
     "$defs",
     "definitions",
@@ -146,7 +146,7 @@ fn behind(reference: &Value, root: &Value, attr: &str, depth: usize) -> bool {
         .is_none_or(|target| found(target, root, attr, depth))
 }
 
-fn marked(schema: &Map<String, Value>, attr: &str) -> bool {
+pub(crate) fn marked(schema: &Map<String, Value>, attr: &str) -> bool {
     match schema.get(X_KEEL) {
         None => false,
         Some(Value::Object(attrs)) => attrs

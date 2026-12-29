@@ -22,7 +22,15 @@ const CONTENT_SECURITY_POLICY_VALUE: &str = "default-src 'self'; script-src 'sel
 const CACHE_IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const CACHE_NO_STORE: &str = "no-store";
 
-const RESERVED_PREFIXES: &[&str] = &["/api/", "/healthz", "/readyz", "/brand/"];
+const RESERVED_PREFIXES: &[&str] = &[
+    "/api/",
+    "/healthz",
+    "/readyz",
+    "/brand/",
+    "/mcp/",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-authorization-server",
+];
 const BROTLI: &str = "br";
 const BROTLI_SUFFIX: &str = ".br";
 const HASH_MIN_LEN: usize = 6;
@@ -255,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reserved_prefixes_are_the_api_the_probes_and_the_brand_routes() {
+    fn the_reserved_prefixes_are_the_api_the_probes_the_brand_and_the_assistant_routes() {
         for path in [
             "/api/",
             "/api/v1/nothing",
@@ -264,10 +272,15 @@ mod tests {
             "/readyz",
             "/brand/",
             "/brand/logo.svg",
+            "/mcp",
+            "/mcp/",
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/mcp",
+            "/.well-known/oauth-authorization-server",
         ] {
             assert!(reserved(path), "{path} is reserved");
         }
-        for path in ["/", "/apix", "/f/api.list", "/branding", "/health"] {
+        for path in ["/", "/apix", "/f/api.list", "/branding", "/health", "/mcpx"] {
             assert!(!reserved(path), "{path} is the frontend's");
         }
     }
