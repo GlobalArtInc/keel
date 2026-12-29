@@ -18,6 +18,7 @@ NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
 NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
 CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)
 CONTAINER_SLICE=keel-containers.slice
+CONTAINER_PARENT_SLICE=keel.slice
 CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
 CONTAINER_TABLE=keel_containers
 CONTAINER_LIB=/var/lib/keel-containers
@@ -355,6 +356,9 @@ remove_containers_setup() {
   stop_unit keel-podman.service
   stop_unit "$CONTAINER_SLICE"
   remove_container_units
+  if ! containers_still_run; then
+    stop_unit "$CONTAINER_PARENT_SLICE"
+  fi
   if ! has_table; then
     return
   fi
