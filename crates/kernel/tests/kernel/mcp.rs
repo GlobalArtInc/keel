@@ -1,9 +1,11 @@
 use std::collections::HashMap;
+use std::io;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
 use axum::http::Request;
+use futures::stream;
 use keel_kernel::http::HttpOptions;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{
@@ -551,6 +553,35 @@ async fn a_wrong_message_gets_the_code_of_its_fault_and_a_notification_gets_no_b
     let notice = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string();
     let answer = post(&http, &token, &[legacy], &notice).await;
     assert_eq!((answer.status, answer.body.as_str()), (202, ""));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_body_over_the_limit_is_told_apart_from_one_that_breaks_off() {
+    let harness = boot().await;
+    let bearer = format!("Bearer {}", token(&harness, Who::A1));
+    let over: Vec<io::Result<Vec<u8>>> = vec![Ok(vec![b' '; 64 * 1024]), Ok(vec![b' '])];
+    let broken = vec![
+        Ok(b"{".to_vec()),
+        Err(io::Error::from(io::ErrorKind::ConnectionReset)),
+    ];
+    for (chunks, status, key) in [
+        (over, 413, "keel.error.body_too_large"),
+        (broken, 400, "keel.error.body_not_json"),
+    ] {
+        let request = Request::post("/mcp")
+            .header("authorization", &bearer)
+            .header("content-type", "application/json")
+            .body(Body::from_stream(stream::iter(chunks)))
+            .expect("a request");
+        let answer = harness.router().oneshot(request).await.expect("an answer");
+        assert_eq!(answer.status(), status);
+        let bytes = to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .expect("a body");
+        let told: Value = serde_json::from_slice(&bytes).expect("the answer is JSON");
+        assert_eq!(told["error"]["key"], json!(key));
+    }
     harness.finish().await;
 }
 

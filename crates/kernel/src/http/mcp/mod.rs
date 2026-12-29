@@ -7,7 +7,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::header::{
     ALLOW, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, ORIGIN, RETRY_AFTER, WWW_AUTHENTICATE,
@@ -15,6 +15,7 @@ use axum::http::header::{
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures::StreamExt;
 use keel_sdk::runtime::Db;
 use keel_sdk::system::{Client, assistant_enabled};
 use keel_sdk::{KeelError, SettingsSource};
@@ -24,7 +25,6 @@ use tokio::time::timeout;
 
 use super::Shared;
 use super::auth::{self, Identified, ON_BEHALF_OF, ON_BEHALF_REFUSED, Unidentified, Zone};
-use super::call;
 use super::live::Live;
 use super::proxy;
 use super::reply;
@@ -97,6 +97,13 @@ impl Refusal {
         Self::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             KeelError::validation("keel.error.body_too_large").param("limit", BODY_LIMIT),
+        )
+    }
+
+    fn broken(error: axum::Error) -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            KeelError::validation("keel.error.body_not_json").source(error),
         )
     }
 
@@ -315,13 +322,26 @@ fn own_scope(principal: &Principal) -> Option<AssistantScope> {
     }
 }
 
-async fn read(state: &Shared, body: Body) -> Result<Bytes, Refusal> {
-    match timeout(state.options.guest_patience, call::read(body, BODY_LIMIT)).await {
-        Ok(Ok(bytes)) => Ok(bytes),
-        Ok(Err(_)) => Err(Refusal::too_large()),
-        Err(_) => Err(Refusal::new(
-            StatusCode::REQUEST_TIMEOUT,
-            KeelError::unavailable("keel.error.timeout"),
-        )),
+async fn read(state: &Shared, body: Body) -> Result<Vec<u8>, Refusal> {
+    timeout(state.options.guest_patience, collected(body))
+        .await
+        .unwrap_or_else(|_| {
+            Err(Refusal::new(
+                StatusCode::REQUEST_TIMEOUT,
+                KeelError::unavailable("keel.error.timeout"),
+            ))
+        })
+}
+
+async fn collected(body: Body) -> Result<Vec<u8>, Refusal> {
+    let mut stream = body.into_data_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(Refusal::broken)?;
+        if bytes.len().saturating_add(chunk.len()) > BODY_LIMIT {
+            return Err(Refusal::too_large());
+        }
+        bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
 }

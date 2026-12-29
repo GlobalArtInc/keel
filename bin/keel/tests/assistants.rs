@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use keel::types::X_KEEL;
-use keel_testkit::{Builder, Harness, tokio};
+use keel::types::{AssistantScope, ErrorCode, Id, Kind, Scope, Via, X_KEEL};
+use keel_testkit::{Builder, Harness, Who, tokio};
 use serde_json::{Value, json};
 
 const GIVEN: [&str; 54] = [
@@ -73,6 +73,7 @@ const GIVEN: [&str; 54] = [
 const NOT_SECRET: &[&str] = &[];
 const SECRET_WORDS: [&str; 5] = ["password", "secret", "token", "privatekey", "passphrase"];
 const MAX_DEPTH: usize = 32;
+const TOKEN_SCOPE: &str = "keel.error.token_scope";
 
 fn composed(transfer: &Path) -> Builder {
     Harness::new()
@@ -215,5 +216,35 @@ async fn assistants_are_given_these_functions_alone_and_none_of_them_tells_a_sec
     telling.retain(|one| !NOT_SECRET.contains(&one.as_str()));
     assert_eq!(given, GIVEN);
     assert_eq!(telling, Vec::<String>::new());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn every_function_given_to_assistants_answers_one_that_may_only_read() {
+    let transfer = tempfile::tempdir().expect("a transfer directory");
+    let harness = composed(transfer.path()).boot().await;
+    let mut assistant = harness.principal(Who::Owner).clone();
+    assistant.via = Via::Http;
+    assistant.scope = Scope::Assistant(AssistantScope {
+        token: Id::generate(),
+        change: false,
+        remove: false,
+    });
+    let mut failed = Vec::new();
+    for given in GIVEN {
+        let (name, _) = given.split_once(' ').expect("a name and a right");
+        let function = harness.registry().function(name).expect(name);
+        let params = match function.def().kind() {
+            Kind::List => json!({ "pageSize": 1 }),
+            _ => json!({}),
+        };
+        let reply = harness.call_as_principal(&assistant, name, params).await;
+        if let Some(error) = reply.error()
+            && (error.key == TOKEN_SCOPE || error.code == ErrorCode::Internal)
+        {
+            failed.push(format!("{name}: {error:?}"));
+        }
+    }
+    assert_eq!(failed, Vec::<String>::new());
     harness.finish().await;
 }
