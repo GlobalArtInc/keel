@@ -32,6 +32,7 @@ export interface LoginParams {
   login: string;
   password: string;
   method?: string;
+  remember?: boolean;
 }
 
 export interface VerifyTotpParams {
@@ -89,10 +90,12 @@ export interface OfferedMethods {
   address?: string | null;
   methods: SignInMethod[];
   passkey: boolean;
+  rememberDays?: number;
 }
 
 export interface StartProviderParams {
   method: string;
+  remember?: boolean;
 }
 
 export interface ProviderStarted {
@@ -108,6 +111,10 @@ export interface FinishProviderParams {
   binder: string;
   code: string;
   iss?: string;
+}
+
+export interface PasskeyChallengeParams {
+  remember?: boolean;
 }
 
 export interface PasskeyChallenge {
@@ -294,8 +301,8 @@ export class KeelAuth {
     return this.run<LoggedIn>(AUTH_PROVIDER_FINISH, params);
   }
 
-  passkeyChallenge(): Promise<Envelope<PasskeyChallenge>> {
-    return firstValueFrom(this.client.call<PasskeyChallenge>(AUTH_PASSKEY_CHALLENGE, {}));
+  passkeyChallenge(params: PasskeyChallengeParams = {}): Promise<Envelope<PasskeyChallenge>> {
+    return firstValueFrom(this.client.call<PasskeyChallenge>(AUTH_PASSKEY_CHALLENGE, params));
   }
 
   verifyPasskey(params: VerifyPasskeyParams): Promise<Envelope<LoggedIn>> {

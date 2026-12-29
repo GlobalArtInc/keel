@@ -675,6 +675,7 @@ export const Login: Story = {
       level: 'guest',
       boot: demoOnly(keelDump('guest').boot),
       calls: {
+        'auth.method.offered': okEnvelope({ methods: [], passkey: false, rememberDays: 30 }),
         'auth.login': errorEnvelope({ code: 'unauthenticated', key: 'auth.error.credentials' }),
       },
     }),
@@ -710,6 +711,7 @@ export const SignInWays: Story = {
             { id: '01J8A0000000000000000000S6', kind: 'github', name: 'GitHub' },
           ],
           passkey: true,
+          rememberDays: 30,
         }),
         'auth.provider.start': errorEnvelope({ code: 'forbidden', key: 'auth.error.locked' }),
       },

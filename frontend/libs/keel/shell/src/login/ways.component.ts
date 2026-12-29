@@ -16,6 +16,7 @@ import {
   KeelI18n,
   type LoggedIn,
   type OfferedMethods,
+  type PasskeyChallengeParams,
   type SignInMethod,
 } from '@globalart/keel/client';
 import type { CallError, Envelope } from '@globalart/keel/meta';
@@ -229,6 +230,7 @@ export class KeelSignInWaysComponent {
   private readonly leave = inject(KEEL_OPEN_EXTERNAL);
   private readonly offer = signal<SignInOffer | null>(null);
   private readonly held = signal<string | null>(null);
+  private readonly days = signal(0);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
   private readonly closing = new AbortController();
@@ -236,6 +238,7 @@ export class KeelSignInWaysComponent {
 
   readonly returnTo = input(HOME_URL);
   readonly disabled = input(false);
+  readonly remember = input(false);
   readonly started = output();
   readonly failed = output<SignInFailure>();
   readonly answered = output<Envelope<LoggedIn>>();
@@ -243,6 +246,7 @@ export class KeelSignInWaysComponent {
   readonly shown = computed(() => this.offer() !== null);
   readonly working = this.held.asReadonly();
   readonly busy = computed(() => this.held() !== null);
+  readonly rememberDays = this.days.asReadonly();
 
   protected readonly elsewhere = computed(() => {
     const origin = this.offer()?.elsewhere ?? null;
@@ -339,14 +343,16 @@ export class KeelSignInWaysComponent {
   private async load(): Promise<void> {
     try {
       const envelope = await this.auth.offered();
+      this.days.set(envelope.ok ? (envelope.data.rememberDays ?? 0) : 0);
       this.offer.set(envelope.ok ? offerOf(envelope.data, this.page) : null);
     } catch {
+      this.days.set(0);
       this.offer.set(null);
     }
   }
 
   private async depart(method: string): Promise<boolean> {
-    const envelope = await this.auth.startProvider({ method });
+    const envelope = await this.auth.startProvider({ method, ...this.kept() });
     if (this.gone) {
       return false;
     }
@@ -374,7 +380,7 @@ export class KeelSignInWaysComponent {
   }
 
   private async prove(): Promise<boolean> {
-    const envelope = await this.auth.passkeyChallenge();
+    const envelope = await this.auth.passkeyChallenge(this.kept());
     if (!envelope.ok) {
       this.fail(envelope.error);
       return false;
@@ -391,6 +397,10 @@ export class KeelSignInWaysComponent {
       this.answered.emit(answer);
     }
     return false;
+  }
+
+  private kept(): PasskeyChallengeParams {
+    return this.remember() ? { remember: true } : {};
   }
 
   private fail(failure: SignInFailure): void {

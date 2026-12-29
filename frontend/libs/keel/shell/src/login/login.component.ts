@@ -6,6 +6,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { KeelAuth, KeelBoot, KeelI18n, type LoggedIn } from '@globalart/keel/client';
@@ -14,6 +15,7 @@ import { BACK_KEY } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
   PhxButtonComponent,
+  PhxCheckboxComponent,
   PhxFullscreenLayoutComponent,
   PhxInputComponent,
   PhxLogonComponent,
@@ -33,6 +35,8 @@ export const BRAND_KEY = 'keel.brand';
 export const LOGIN_TITLE_KEY = 'keel.shell.login.title';
 export const LOGIN_LOGIN_KEY = 'keel.shell.login.login';
 export const LOGIN_PASSWORD_KEY = 'keel.shell.login.password';
+export const LOGIN_REMEMBER_KEY = 'keel.shell.login.remember';
+export const LOGIN_REMEMBER_HINT_KEY = 'keel.shell.login.remember_hint';
 export const LOGIN_SUBMIT_KEY = 'keel.shell.login.submit';
 export const LOGIN_CODE_KEY = 'keel.shell.login.code';
 export const LOGIN_CODE_HINT_KEY = 'keel.shell.login.code_hint';
@@ -68,6 +72,7 @@ function required(): FormControl<string> {
     PhxLogonComponent,
     PhxInputComponent,
     PhxPasswordComponent,
+    PhxCheckboxComponent,
     PhxButtonComponent,
     PhxTextButtonComponent,
     PhxBannerComponent,
@@ -137,6 +142,13 @@ function required(): FormControl<string> {
                 autocomplete="current-password"
                 [label]="passwordLabel()"
               />
+              @if (rememberDays() > 0) {
+                <phx-checkbox
+                  formControlName="remember"
+                  [label]="rememberLabel()"
+                  [description]="rememberHint()"
+                />
+              }
               <button
                 phxButton="primary"
                 type="submit"
@@ -155,6 +167,7 @@ function required(): FormControl<string> {
             <keel-sign-in-ways
               [returnTo]="returnTo()"
               [disabled]="busy()"
+              [remember]="remember()"
               (started)="clear()"
               (failed)="fail($event)"
               (answered)="accept($event)"
@@ -234,7 +247,14 @@ export class KeelLoginComponent {
   private readonly redeem = signal(false);
   private readonly shown = signal<LoginNotice | null>(null);
 
-  readonly passwordForm = new FormGroup({ login: required(), password: required() });
+  readonly passwordForm = new FormGroup({
+    login: required(),
+    password: required(),
+    remember: new FormControl(false, { nonNullable: true }),
+  });
+  private readonly ticked = toSignal(this.passwordForm.controls.remember.valueChanges, {
+    initialValue: false,
+  });
   readonly codeForm = new FormGroup({ code: required() });
   readonly resetPath = `/${RESET_PATH}`;
 
@@ -244,11 +264,17 @@ export class KeelLoginComponent {
   readonly notice = this.shown.asReadonly();
   readonly offering = computed(() => this.ways()?.shown() ?? false);
   readonly waiting = computed(() => this.ways()?.busy() ?? false);
+  readonly rememberDays = computed(() => this.ways()?.rememberDays() ?? 0);
+  readonly remember = computed(() => this.ticked() && this.rememberDays() > 0);
 
   protected readonly brand = computed(() => logonBrand(this.boot, this.i18n));
   protected readonly title = computed(() => this.i18n.t(LOGIN_TITLE_KEY));
   protected readonly loginLabel = computed(() => this.i18n.t(LOGIN_LOGIN_KEY));
   protected readonly passwordLabel = computed(() => this.i18n.t(LOGIN_PASSWORD_KEY));
+  protected readonly rememberLabel = computed(() => this.i18n.t(LOGIN_REMEMBER_KEY));
+  protected readonly rememberHint = computed(() =>
+    this.i18n.t(LOGIN_REMEMBER_HINT_KEY, { days: this.rememberDays() }),
+  );
   protected readonly submitLabel = computed(() => this.i18n.t(LOGIN_SUBMIT_KEY));
   protected readonly codeLabel = computed(() => this.i18n.t(LOGIN_CODE_KEY));
   protected readonly codeHint = computed(() => this.i18n.t(LOGIN_CODE_HINT_KEY));
@@ -274,7 +300,9 @@ export class KeelLoginComponent {
     if (this.busy() || this.waiting() || this.passwordForm.invalid) {
       return;
     }
-    await this.perform(this.auth.login(this.passwordForm.getRawValue()));
+    const { login, password } = this.passwordForm.getRawValue();
+    const kept = this.remember() ? { remember: true } : {};
+    await this.perform(this.auth.login({ login, password, ...kept }));
   }
 
   async verify(): Promise<void> {

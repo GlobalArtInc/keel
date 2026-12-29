@@ -65,6 +65,8 @@ const MESSAGES = {
         or: 'or',
         continue: 'Continue with {name}',
         passkey: 'Use a passkey',
+        remember: 'Keep me signed in on this device',
+        remember_hint: 'For {days} days after the last visit',
       },
     },
   },
@@ -394,6 +396,10 @@ function offered(methods: SignInMethod[], address = PANEL.origin, passkey = fals
   return ok({ address, methods, passkey });
 }
 
+function keeping(methods: SignInMethod[], passkey = false, rememberDays = 30): Envelope {
+  return ok({ address: PANEL.origin, methods, passkey, rememberDays });
+}
+
 function started(url = SERVICE_URL): Envelope {
   const expiresAt = new Date(Date.now() + 600_000).toISOString();
   return ok({ url, state: 'st_1', binder: 'bi_1', expiresAt });
@@ -438,6 +444,24 @@ describe('the ways to sign in', () => {
     return [
       ...element.querySelectorAll<HTMLButtonElement>('button[data-way], button[type="submit"]'),
     ].map((button) => !button.disabled);
+  }
+
+  function box(harness: RouterTestingHarness): HTMLInputElement | null {
+    const element: HTMLElement = harness.fixture.nativeElement;
+    return element.querySelector<HTMLInputElement>('phx-checkbox input');
+  }
+
+  async function tick(harness: RouterTestingHarness): Promise<void> {
+    box(harness)?.click();
+    await settle(harness.fixture);
+  }
+
+  async function signIn(harness: RouterTestingHarness): Promise<void> {
+    const element: HTMLElement = harness.fixture.nativeElement;
+    type(element, 'phx-input input', 'alice');
+    type(element, 'phx-password input', 'pa55');
+    submit(element, 'password');
+    await settle(harness.fixture);
   }
 
   beforeEach(() => {
@@ -757,5 +781,87 @@ describe('the ways to sign in', () => {
     expect(signal?.aborted).toBe(false);
     await harness.navigateByUrl('/reset');
     expect(signal?.aborted).toBe(true);
+  });
+
+  it.each([
+    ['zero days', keeping([GOOGLE], false, 0)],
+    ['an answer without the days', offered([GOOGLE])],
+    ['a failed list', refused('keel.error.not_found', 'not_found')],
+  ])('%s offers no box to stay signed in', async (_case, answer) => {
+    const harness = await open({ [AUTH_METHOD_OFFERED]: answer });
+    await settle(harness.fixture);
+    expect(box(harness)).toBeNull();
+  });
+
+  it('a ticked box goes into auth.login and an unticked one sends nothing', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: keeping([]),
+      'auth.login': refused('auth.error.credentials'),
+    });
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(element.querySelector('phx-checkbox')?.textContent).toContain(
+      'For 30 days after the last visit',
+    );
+    expect(box(harness)?.checked).toBe(false);
+    await signIn(harness);
+    await tick(harness);
+    await signIn(harness);
+    await tick(harness);
+    await signIn(harness);
+    expect(
+      client()
+        .callsOf('auth.login')
+        .map((call) => call.params),
+    ).toStrictEqual([
+      { login: 'alice', password: 'pa55' },
+      { login: 'alice', password: 'pa55', remember: true },
+      { login: 'alice', password: 'pa55' },
+    ]);
+  });
+
+  it('a ticked box goes into the start of a service and of a passkey', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: keeping([GOOGLE], true),
+      [AUTH_PROVIDER_START]: refused('auth.error.locked', 'forbidden'),
+      'auth.passkey.challenge': refused('auth.error.locked', 'forbidden'),
+    });
+    await settle(harness.fixture);
+    await tick(harness);
+    await press(harness, 'google');
+    await press(harness, 'passkey');
+    expect(client().callsOf(AUTH_PROVIDER_START)[0].params).toStrictEqual({
+      method: 'm-google',
+      remember: true,
+    });
+    expect(client().callsOf('auth.passkey.challenge')[0].params).toStrictEqual({ remember: true });
+  });
+
+  it('the tick survives the way back from the code step, which is sent nothing about it', async () => {
+    const harness = await open({
+      [AUTH_METHOD_OFFERED]: keeping([]),
+      'auth.login': ok({ state: 'totp', challenge: 'ch_01J9' }),
+      'auth.totp.verify': refused('auth.error.code'),
+    });
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    await tick(harness);
+    await signIn(harness);
+    type(element, 'form[data-step="code"] phx-input input', '000000');
+    submit(element, 'code');
+    await settle(harness.fixture);
+    expect(client().callsOf('auth.totp.verify')[0].params).toStrictEqual({
+      challenge: 'ch_01J9',
+      code: '000000',
+    });
+    element.querySelector<HTMLButtonElement>('.back')?.click();
+    await settle(harness.fixture);
+    expect(box(harness)?.checked).toBe(true);
+    await signIn(harness);
+    expect(client().callsOf('auth.login')[1].params).toStrictEqual({
+      login: 'alice',
+      password: 'pa55',
+      remember: true,
+    });
   });
 });
