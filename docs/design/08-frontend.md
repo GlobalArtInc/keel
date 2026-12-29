@@ -325,7 +325,9 @@ components, with the schema deciding what the descriptor leaves open:
   (`keel.form.choices` names the button). Opening asks the options with no search and shows all of
   them whatever is typed; choosing one writes its value. The field shows the value itself, so
   nothing is asked before the list is opened: no lookup by `values`, and no new request after a
-  refused submit.
+  refused submit. While the suggestions are asked again the list stays and the loader is in the
+  field; a loader stands under the list only for the next page asked with "Load more", and that
+  button is disabled during any load.
 - Upload beside the options. A `select` whose field also carries `x-keel.upload` shows a secondary
   button "Upload a file" beside the select, below it on a narrow screen. The button opens the file
   picker with the types of the upload function's file field, refuses a file above its `maxBytes`
@@ -1336,7 +1338,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   with `scope.<switcher.param>` set to the present choice; `total` of the answer is the number the
   chosen are counted against and `tag` of a choice the key of the word beside its label. The value
   goes into the query parameter `narrow.param`, and only to the entries marked `narrowed` and the
-  screens named in `narrow.also`; on any other screen the choice has no effect. A screen of
+  screens named in `narrow.also`; on any other screen the choice has no effect. While the choices are
+  asked, those already shown stay and the loader is in the search field; the word "Loading" stands
+  under the list only when there is none to show. A screen of
   `narrow.also` opened without the parameter takes, before the rest of the order below, what an
   earlier tab of its block showed, so a link followed from a screen without the choice keeps it. It
   only narrows what is shown and is not a right: nothing is hidden from a caller by it, and what the

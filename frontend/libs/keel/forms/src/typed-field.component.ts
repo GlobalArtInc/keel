@@ -3,8 +3,10 @@ import {
   Component,
   ElementRef,
   afterNextRender,
+  computed,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
   viewChild,
@@ -41,6 +43,7 @@ import {
       [required]="required()"
       [error]="error()"
       (keydown)="onInputKeydown($event)"
+      (input)="forgetNextPage()"
       width="full"
     >
       @if (loading()) {
@@ -101,16 +104,17 @@ import {
           <div class="empty" role="status">
             {{ loading() ? labels.loading : labels.nothingFound }}
           </div>
-        } @else if (more() || loading()) {
+        } @else if (more() || appending()) {
           <div class="more">
-            @if (loading()) {
+            @if (appending()) {
               <phx-loader [size]="16" [label]="labels.loading" />
             } @else {
               <button
                 phxTextButton="link"
                 type="button"
                 icon="chevron-down"
-                (click)="loadMore.emit()"
+                [disabled]="loading()"
+                (click)="requestNextPage()"
               >
                 {{ labels.loadMore }}
               </button>
@@ -244,6 +248,12 @@ export class KeelTypedFieldComponent {
   protected readonly labels = inject(PHX_LABELS);
   protected readonly box = signal<Element | null>(null);
 
+  private readonly nextPageAsked = linkedSignal<boolean, boolean>({
+    source: () => this.loading(),
+    computation: (loading, previous) => loading && (previous?.value ?? false),
+  });
+  protected readonly appending = computed(() => this.loading() && this.nextPageAsked());
+
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly field = viewChild.required(PhxInputComponent);
   private readonly dropdown = viewChild.required(PhxDropdownComponent);
@@ -259,7 +269,17 @@ export class KeelTypedFieldComponent {
     this.field().focus();
   }
 
+  protected requestNextPage(): void {
+    this.nextPageAsked.set(true);
+    this.loadMore.emit();
+  }
+
+  protected forgetNextPage(): void {
+    this.nextPageAsked.set(false);
+  }
+
   protected onClosed(reason: PhxDropdownCloseReason): void {
+    this.forgetNextPage();
     if (reason === 'escape') {
       this.field().focus();
     }
