@@ -11,6 +11,7 @@ import {
 import type { Choices, Descriptor, Envelope } from '@globalart/keel/meta';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
+import { Subject, type Observable } from 'rxjs';
 
 const MESSAGES = {
   demo: { record: { type: 'Type', ip: 'Address', value: 'Value', zone: 'Zone' } },
@@ -167,6 +168,55 @@ describe('a field that offers values and takes a typed one', () => {
     press(inputOf(host), 'Escape');
     await settle(fixture);
     expect(rows()).toHaveLength(0);
+  });
+
+  it('draws the loader under the list for the next page only, not for a reload', async () => {
+    const { client, fixture, host } = await render('ip', {});
+    const asked: Subject<Envelope<Choices>>[] = [];
+    jest.spyOn(client, 'call').mockImplementation(<T>() => {
+      const answer = new Subject<Envelope<Choices>>();
+      asked.push(answer);
+      return answer as unknown as Observable<Envelope<T>>;
+    });
+    const answer = async (): Promise<void> => {
+      asked.at(-1)?.next({
+        ok: true,
+        data: { data: [{ value: `192.0.2.${asked.length}`, label: 'eth' }], more: true },
+        meta: { requestId: 'req-page' },
+      });
+      asked.at(-1)?.complete();
+      await settle(fixture);
+    };
+    const inField = (): Element | null => host.querySelector('phx-input .field__suffix phx-loader');
+    const underList = (): Element | null =>
+      document.querySelector('.cdk-overlay-container .more phx-loader');
+    const nextPage = (): HTMLButtonElement | null =>
+      document.querySelector<HTMLButtonElement>('.cdk-overlay-container .more button');
+
+    listButton(host)?.click();
+    await settle(fixture);
+    expect(document.querySelector('.cdk-overlay-container .empty')?.textContent?.trim()).toBe(
+      'Loading',
+    );
+    expect(inField()).not.toBeNull();
+    await answer();
+
+    press(inputOf(host), 'Escape');
+    await settle(fixture);
+    listButton(host)?.click();
+    await settle(fixture);
+    expect(rows()).toHaveLength(1);
+    expect(inField()).not.toBeNull();
+    expect(underList()).toBeNull();
+    expect(nextPage()?.disabled).toBe(true);
+    await answer();
+
+    nextPage()?.click();
+    await settle(fixture);
+    expect(underList()).not.toBeNull();
+    await answer();
+    expect(underList()).toBeNull();
+    expect(nextPage()?.disabled).toBe(false);
   });
 
   it('options without a check stay a select', async () => {

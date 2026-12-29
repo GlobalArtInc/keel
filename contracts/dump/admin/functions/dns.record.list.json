@@ -339,11 +339,13 @@
           "SOA": 5,
           "SRV": 7,
           "TXT": 6
-        }
+        },
+        "beside": true
       },
       {
         "key": "value",
-        "type": "text"
+        "type": "text",
+        "under": true
       },
       {
         "key": "details",

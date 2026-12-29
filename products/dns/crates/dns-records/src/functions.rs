@@ -314,9 +314,10 @@ pub(crate) fn list() -> FunctionDef {
                 Column::new("type", ColumnType::Tag)
                     .hues(TYPE_HUES)
                     .sortable()
+                    .beside()
                     .filter_options(RecordType::ALL.map(RecordType::as_str)),
             )
-            .column(Column::new("value", ColumnType::Text))
+            .column(Column::new("value", ColumnType::Text).under())
             .column(Column::new("details", ColumnType::Text))
             .action(
                 Action::new("create", ActionRole::New)

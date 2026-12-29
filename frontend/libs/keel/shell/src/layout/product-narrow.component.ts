@@ -19,6 +19,7 @@ import {
   PhxDropdownComponent,
   PhxDropdownTriggerDirective,
   PhxIconComponent,
+  PhxLoaderComponent,
 } from '@globalart/phoenix-ui';
 import { readChoices, type ReadList } from './product-choices';
 import {
@@ -57,6 +58,7 @@ interface KnownList {
     PhxDropdownComponent,
     PhxDropdownTriggerDirective,
     PhxIconComponent,
+    PhxLoaderComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -98,6 +100,9 @@ interface KnownList {
             (input)="type(field.value)"
             (keydown)="leaveSearch($event)"
           />
+          @if (refreshing()) {
+            <phx-loader [size]="16" [label]="words().loading" />
+          }
         </div>
         @if (found().length > 0) {
           <button type="button" class="found" [disabled]="tooMany()" (click)="selectFound()">
@@ -145,7 +150,7 @@ interface KnownList {
         </div>
         @if (failure(); as failure) {
           <div class="note" role="alert">{{ failure }}</div>
-        } @else if (loading()) {
+        } @else if (loading() && !refreshing()) {
           <div class="note" role="status">{{ words().loading }}</div>
         } @else if (nothing()) {
           <div class="note" role="status">{{ words().nothing }}</div>
@@ -412,6 +417,7 @@ export class KeelProductNarrowComponent {
   protected readonly tooMany = computed(() => this.union().length > NARROW_LIMIT);
   protected readonly full = computed(() => this.names().length >= NARROW_LIMIT || this.tooMany());
   protected readonly loading = computed(() => this.reading() || this.searching());
+  protected readonly refreshing = computed(() => this.loading() && this.items().length > 0);
   protected readonly nothing = computed(
     () => this.items().length === 0 && (this.query() !== '' || this.base() !== null),
   );

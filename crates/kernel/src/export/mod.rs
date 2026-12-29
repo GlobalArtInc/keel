@@ -221,6 +221,7 @@ mod tests {
                         empty_text: None,
                         component: None,
                         beside: false,
+                        under: false,
                         text_from: None,
                         nested_from: None,
                         pinned: None,

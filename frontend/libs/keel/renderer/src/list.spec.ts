@@ -1896,11 +1896,19 @@ describe('the empty state of a list', () => {
     expect(element.querySelector('phx-list-table-placeholder')).not.toBeNull();
   });
 
-  it('a failed load keeps the retry of the table instead of the empty title', async () => {
-    const fixture = await render(emptyClient(LIST, FAILED));
+  it('a failed load says so first and offers a plain retry under the words', async () => {
+    const mock = emptyClient(LIST, FAILED);
+    const fixture = await render(mock);
     const element: HTMLElement = fixture.nativeElement;
-    expect(element.querySelector('.bare')).toBeNull();
-    expect(element.querySelector('phx-list-table-placeholder button')).not.toBeNull();
+    const failed = must(element.querySelector('phx-data-table .bare'), 'failed state');
+    expect(failed.querySelector('[role="heading"]')?.textContent?.trim()).toBe(
+      'Could not load the data',
+    );
+    expect(element.querySelector('phx-list-table-placeholder')).toBeNull();
+    const asked = mock.callsOf(LIST.name).length;
+    must(failed.querySelector<HTMLButtonElement>('button[data-retry]'), 'retry').click();
+    await settle(fixture);
+    expect(mock.callsOf(LIST.name).length).toBe(asked + 1);
   });
 });
 

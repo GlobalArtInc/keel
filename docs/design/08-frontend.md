@@ -262,7 +262,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `date` | `phx-date-field` | the value stays the wire's `YYYY-MM-DD` |
 | `time` | `phx-time-field` | |
 | `file` | `phx-file-field` | |
-| `list` | `phx-list-field` | the columns from the properties of `items`, headed by `<module>.<entity>.column.<property>`; an `enum` is a select whose labels are `<module>.<entity>.<property>.<value>`, the value itself without one; an `integer` or `number` is a number cell with `minimum` and `maximum` that stays a number and can be emptied; a new row takes each `default`, the first value of a required `enum` and an empty required string, leaving the rest out; `maxItems` stops the Add button |
+| `list` | `phx-list-field`, an empty one on a phone naming it first and offering a plain Add button under the words | the columns from the properties of `items`, headed by `<module>.<entity>.column.<property>`; an `enum` is a select whose labels are `<module>.<entity>.<property>.<value>`, the value itself without one; an `integer` or `number` is a number cell with `minimum` and `maximum` that stays a number and can be emptied; a new row takes each `default`, the first value of a required `enum` and an empty required string, leaving the rest out; `maxItems` stops the Add button |
 | `code` | `phx-code-editor` of `@globalart/phoenix-ui/code`, inside a `@defer (on immediate)` block so CodeMirror stays in its own lazy chunk | the language stays plain: the vocabulary has no attribute for it, and the configuration editor of `panel` is a custom view that sets its own |
 | `key_value` | `phx-key-value-field` | an object; the key pattern from `propertyNames.pattern`, the field keeping the control invalid while a key is empty, refused or repeated; an untouched map is submitted as `{}` |
 | `transfer` | `phx-transfer-list` | an array of ids, its items from the choices a recompute served, else from the options function of `x-keel.options` (the first page of 20, loaded once and searched locally), else from the `enum` of the items |
@@ -343,7 +343,9 @@ components, with the schema deciding what the descriptor leaves open:
   (`keel.form.choices` names the button). Opening asks the options with no search and shows all of
   them whatever is typed; choosing one writes its value. The field shows the value itself, so
   nothing is asked before the list is opened: no lookup by `values`, and no new request after a
-  refused submit.
+  refused submit. While the suggestions are asked again the list stays and the loader is in the
+  field; a loader stands under the list only for the next page asked with "Load more", and that
+  button is disabled during any load.
 - Upload beside the options. A `select` whose field also carries `x-keel.upload` shows a secondary
   button "Upload a file" beside the select, below it on a narrow screen. The button opens the file
   picker with the types of the upload function's file field, refuses a file above its `maxBytes`
@@ -487,8 +489,8 @@ chosen value, else the first label and the number of the others ("memo +2"). A p
 choice of values as the header of the column, `phx-column-filter` over the same filters of the table,
 so both show one state, which is kept with the tab as every filter is; its reset button clears it
 and Escape closes it with the focus back on the pill. At 640 px and below the pills take a line of
-their own under the search button. The pill stands for the chip of its filter, so there is none
-beside it. A column cut from the descriptor has no pill.
+their own under the search and sort buttons. The pill stands for the chip of its filter, so there is
+none beside it. A column cut from the descriptor has no pill.
 
 A filter with `unless` gives way to a choice made elsewhere: while the `scope` the list was opened
 with has a value for the parameter it names, the header of the column offers no filter and the pill
@@ -510,7 +512,8 @@ are shown of how many there are and asks to narrow the search. The cap of the fu
 rows are read. A refresh asks for as many rows as are shown and keeps the scroll, the selection and
 the current row, and the rows stay when it fails. "Select all" takes the loaded rows, and while not
 every row is loaded the foot tells how many of the total are selected. The search field stands open
-among the actions of the header, on a line of its own on a narrow screen; `/` puts the cursor into
+among the actions of the header; on a narrow screen it fills its line and leaves room for the sort
+button beside it; `/` puts the cursor into
 it unless the focus is in a field or a window is open, Escape clears it and a second Escape leaves
 it. No page number is saved with the tab or restored from it. Beside a panel, walking down loads
 further rows up to the limit, and there are none above the first. The compact list and the picking
@@ -525,7 +528,7 @@ button in the header would, window included; an action marked `notice_only` has 
 When the answer has rows as well, they are drawn and the notice stands above them. The compact list
 of the home screen draws the notice in the place of its rows. The panel is a status for a screen
 reader. A failed load drops the notice, so the
-table shows its failure.
+table shows its failure: a title, a line of explanation and a plain Retry button, at every width.
 
 The table renders each row as a card of its own (the default `appearance` of phoenix-ui) with the
 column menu: a column the user hides is written to the preference of the function, the primary column
@@ -635,7 +638,11 @@ the card of the home screen and on a narrow screen, with no sorting, editing, to
 described below. A `status` value is mapped through `map` onto the tone and labelled through
 `<module>.<entity>.<column>.<value>`; on a narrow screen a `status` column with `beside` whose tone
 is not `success` also draws its value as a small tag beside the value of the primary `text` or
-`link` column, and stays among the unfolded details; a `status` column with `text_from` takes the
+`link` column, and stays among the unfolded details; a `tag` column with `beside` draws its value
+there too, in the pill and hue of its cell, whenever the value is not empty; the values of the `text`
+columns with `under` are written on a muted line below the primary value, joined by ` · ` and cut
+after two lines, an open card dropping the line and keeping every value whole among its details; a wide screen and the card of the
+home screen show neither; a `status` column with `text_from` takes the
 word of a cell from that member of the row when it is a non-empty string, the tone still coming from
 `map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
 `PhxTabsService`, the anchor of the cell carrying the address of that screen so that a click with
@@ -671,7 +678,9 @@ standing in for it has the line only in a row whose tone is not neutral, since a
 value in the open card, as any other column. The word is the one of the table cell, `text_from`
 included. A list with a `beside` status
 column has no such line: what is not a success is said there by the small tag beside the primary
-value, and a list without a primary `text` or `link` column has neither the line nor the tag.
+value, and a list without a primary `text` or `link` column has neither the line nor the tag. A
+`beside` `tag` column and an `under` column leave the line where it is, and a list without a primary
+`text` or `link` column draws neither of them.
 
 A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
 the names of the task functions do. A key is a dotted word without spaces, resolved as every label
@@ -770,6 +779,9 @@ key has no entry, by `<module>.<entity>.<path>`, which is the label of a form fi
 longer sentence or the text of a problem. A text value of several lines is shown whole under its
 label across the full width, with its line breaks kept.
 
+On a phone the title of a page header gives way to what stands beside it: a long one is cut short,
+and the menu button stays on its line.
+
 A page of an object that a product writes with tabs of its own, such as a container, a stack or an
 object of Kubernetes, has one page header in front of the tabs, and the library gives the look:
 `appearance="header"` on the tab group and `tabbed` on the header draw the tabs as its last strip,
@@ -827,7 +839,8 @@ the list, the others staying in the column menu, the selection kept in the query
 screen is routed. The stream renderer opens the raw route through `KeelClient.stream`
 (`EventSource`), shows the lines in `phx-log-view` with pause and a level filter, and closes on
 the `end` event or an error instead of letting the browser reconnect and replay the backlog,
-offering a reconnect button. The wire shapes are in [10-contracts.md](10-contracts.md).
+offering a reconnect button. On a phone the filter and the level list take a line each and Pause
+stands under them on the left. The wire shapes are in [10-contracts.md](10-contracts.md).
 
 Function results are handled uniformly: a `TaskRef` answered by an action, a form or a wizard is
 followed in the background by the root service `KeelTasks`, through
@@ -1343,7 +1356,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   with `scope.<switcher.param>` set to the present choice; `total` of the answer is the number the
   chosen are counted against and `tag` of a choice the key of the word beside its label. The value
   goes into the query parameter `narrow.param`, and only to the entries marked `narrowed` and the
-  screens named in `narrow.also`; on any other screen the choice has no effect. A screen of
+  screens named in `narrow.also`; on any other screen the choice has no effect. While the choices are
+  asked, those already shown stay and the loader is in the search field; the word "Loading" stands
+  under the list only when there is none to show. A screen of
   `narrow.also` opened without the parameter takes, before the rest of the order below, what an
   earlier tab of its block showed, so a link followed from a screen without the choice keeps it. It
   only narrows what is shown and is not a right: nothing is hidden from a caller by it, and what the
@@ -1394,7 +1409,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `save`) beside the hosting "Backups", the group `monitor` is Server (icon `server`) and `activity`
   belongs to Services while Health has `gauge`, and the DNS section `dns/zones` is the area "DNS"
   (icon `network`), where Zones, the zone report and Templates (`dns/zones/templates`) are entries.
-- The rail carries notifications, tasks, help and the user menu: the login and level, the language
+- The rail carries notifications, tasks, help and the user menu, which fills the width of its sheet
+  on a phone: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
   and reloading the catalogue in place; the theme switch on `phx-theme-settings`, writing
   `settings.pref.set { key: "theme" }`; "Act as", a dialog searching `keel.principal.list` by login

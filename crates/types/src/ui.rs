@@ -96,6 +96,8 @@ pub struct Column {
     pub component: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub beside: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub under: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -552,6 +554,7 @@ mod tests {
             empty_text: None,
             component: None,
             beside: false,
+            under: false,
             text_from: None,
             nested_from: None,
             pinned: None,
@@ -630,6 +633,7 @@ mod tests {
             empty_text: None,
             component: None,
             beside: false,
+            under: false,
             text_from: None,
             nested_from: None,
             pinned: None,
@@ -831,6 +835,7 @@ mod tests {
                     empty_text: None,
                     component: None,
                     beside: false,
+                    under: false,
                     text_from: None,
                     nested_from: None,
                     pinned: None,

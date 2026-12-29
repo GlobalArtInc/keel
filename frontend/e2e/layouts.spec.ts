@@ -12,6 +12,8 @@ const SIZES = [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
 ];
+const PHONE = SIZES[1];
+const PINNED_LIST = 'hosting.backup.overview';
 const CLI_ZONE_VARIABLE = 'KEEL_E2E_DNS_ZONE';
 const RECORD = { type: 'A', name: 'beside', value: '192.0.2.20' };
 
@@ -94,4 +96,26 @@ keelTest.describe('layouts', () => {
       },
     );
   }
+
+  keelTest(
+    'a phone keeps the main action under the pinned filter and with its words',
+    { tag: '@panel' },
+    async ({ page, keel }) => {
+      await page.setViewportSize(PHONE);
+      await keel.asUser();
+      await page.goto(`/f/${PINNED_LIST}`);
+      const header = page.locator(`keel-list[data-list="${PINNED_LIST}"] phx-page-header`);
+      const pinned = header.locator('button[data-pinned="state"]');
+      const action = header.locator('phx-toolbar button[data-action="create"]');
+      await expect(pinned).toBeVisible();
+      await expect(action).toBeVisible();
+      await expect(action).toHaveText(/\S/, { useInnerText: true });
+      const above = await pinned.boundingBox();
+      const below = await action.boundingBox();
+      if (above === null || below === null) {
+        throw new Error('the pinned filter or the main action has no box');
+      }
+      expect(below.y).toBeGreaterThanOrEqual(above.y + above.height);
+    },
+  );
 });

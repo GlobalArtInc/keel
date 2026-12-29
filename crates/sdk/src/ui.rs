@@ -1217,6 +1217,7 @@ impl Column {
                 empty_text: None,
                 component: None,
                 beside: false,
+                under: false,
                 text_from: None,
                 nested_from: None,
                 pinned: None,
@@ -1351,13 +1352,24 @@ impl Column {
     }
 
     pub fn beside(mut self) -> Self {
-        if self.inner.kind != ColumnType::Status {
+        if !matches!(self.inner.kind, ColumnType::Status | ColumnType::Tag) {
             self.mistakes.push(format!(
-                "column {} stands beside the name but is not a status column",
+                "column {} stands beside the name but is not a status or tag column",
                 self.inner.key
             ));
         }
         self.inner.beside = true;
+        self
+    }
+
+    pub fn under(mut self) -> Self {
+        if self.inner.kind != ColumnType::Text {
+            self.mistakes.push(format!(
+                "column {} stands under the name but is not a text column",
+                self.inner.key
+            ));
+        }
+        self.inner.under = true;
         self
     }
 
@@ -2099,19 +2111,27 @@ mod tests {
     }
 
     #[test]
-    fn a_column_names_its_component_and_only_a_status_stands_beside_the_name_or_takes_its_word() {
+    fn a_column_stands_beside_or_under_the_name_and_takes_its_word_only_with_a_fitting_type() {
         let state = |kind| Column::new("state", kind).component("m.e");
         let def: UiDef = List::new("t")
             .column(state(ColumnType::Status).beside().text_from("stateText"))
+            .column(Column::new("kind", ColumnType::Tag).beside())
+            .column(Column::new("value", ColumnType::Text).under())
             .into();
         let screen = def.compile(&def.column_keys()).unwrap();
         assert_eq!(screen.columns[0].component.as_deref(), Some("m.e"));
         assert!(screen.columns[0].beside);
         assert_eq!(screen.columns[0].text_from.as_deref(), Some("stateText"));
+        assert!(screen.columns[1].beside);
+        assert!(screen.columns[2].under);
         for (column, mistake) in [
             (
                 state(ColumnType::Text).beside(),
-                "column state stands beside the name but is not a status column",
+                "column state stands beside the name but is not a status or tag column",
+            ),
+            (
+                state(ColumnType::Tag).under(),
+                "column state stands under the name but is not a text column",
             ),
             (
                 state(ColumnType::Text).text_from("stateText"),

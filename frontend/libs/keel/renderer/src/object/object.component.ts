@@ -82,7 +82,9 @@ const NO_ROW: Row = {};
       padding: 24px 0;
     }
     :host {
-      display: block;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
     }
   `,
   host: {

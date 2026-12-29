@@ -426,6 +426,69 @@ describe('the cells and actions of a list with icons, empty words and row only a
     ]);
   });
 
+  const recorded = (...columns: Column[]): Descriptor => ({
+    ...METHODS,
+    ui: {
+      title: 'auth.method.list.title',
+      columns: [{ key: 'name', type: 'text', primary: true }, ...columns],
+    },
+  });
+
+  const RECORD: Column[] = [
+    { key: 'icon', type: 'tag', hues: { lock: 3 }, beside: true },
+    { key: 'state', type: 'text', under: true },
+    { key: 'stateText', type: 'text', under: true },
+  ];
+
+  async function cards(descriptor: Descriptor): Promise<Element[]> {
+    const element: HTMLElement = (await render(descriptor, null, true)).nativeElement;
+    const found = [...element.querySelectorAll('.card__primary')];
+    expect(found).toHaveLength(2);
+    return found;
+  }
+
+  it('a narrow list draws a tag column beside the main value in its hue', async () => {
+    const tags = (await cards(recorded(...RECORD))).map((card) =>
+      card.querySelector('[data-beside="icon"]'),
+    );
+    expect(tags.map((tag) => tag?.textContent)).toEqual(['lock', 'facebook']);
+    expect(tags.map((tag) => tag?.getAttribute('data-hue'))).toEqual(['3', '10']);
+  });
+
+  it('a narrow list writes the values of the columns under the main value in one line', async () => {
+    const lines = (await cards(recorded(...RECORD))).map(
+      (card) => card.querySelector('.under')?.textContent,
+    );
+    expect(lines).toEqual(['on', 'off · off with Password and every method that needs it']);
+  });
+
+  it('a column under the main value needs no tag beside it', async () => {
+    const under: Column = { key: 'state', type: 'text', under: true };
+    const lines = (await cards(recorded(under))).map(
+      (card) => card.querySelector('.under')?.textContent,
+    );
+    expect(lines).toEqual(['on', 'off']);
+  });
+
+  it('an empty value of a tag column draws no tag beside the main value', async () => {
+    const tag: Column = { key: 'lastSignIn', type: 'tag', beside: true };
+    const tags = (await cards(recorded(tag))).map(
+      (card) => card.querySelector('[data-beside="lastSignIn"]')?.textContent ?? null,
+    );
+    expect(tags).toEqual(['2026-12-25T09:49:00Z', null]);
+  });
+
+  it('a wide list writes nothing beside or under the main value', async () => {
+    const element: HTMLElement = (await render(recorded(...RECORD))).nativeElement;
+    expect(cell(element, 0, 'name').textContent?.trim()).toBe('Password');
+    expect(element.querySelector('.tag_beside, .under')).toBeNull();
+  });
+
+  it('a tag column beside the main value keeps the state line of a collapsed card', async () => {
+    const tag: Column = { key: 'icon', type: 'tag', beside: true };
+    expect(await cardStates(stated({}, tag))).toEqual(['on', 'off']);
+  });
+
   it('a cell with a word for an empty value never carries a dash beside it', async () => {
     const element: HTMLElement = (await render(WORDED)).nativeElement;
     for (const key of ['lastSignIn', 'kind']) {
