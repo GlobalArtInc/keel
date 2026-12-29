@@ -1,0 +1,16 @@
+[package]
+name = "keel-vm-addresses"
+description = "The vm-addresses module of KeelVM: the pools of addresses, who holds each address and how long a freed one rests"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+ipnet = { workspace = true }
+keel = { workspace = true }
+keel-system = { workspace = true, features = ["cron"] }
+keel-vm-networks = { workspace = true }

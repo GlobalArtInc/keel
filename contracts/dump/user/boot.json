@@ -58,6 +58,17 @@
         "hue": 264,
         "chroma": 0.18
       }
+    },
+    {
+      "id": "vm",
+      "name": "product.vm.brand",
+      "brand": {
+        "name": "product.vm.brand",
+        "logo": "/brand/vm/logo.svg",
+        "mark": "/brand/vm/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
     }
   ],
   "brand": {
@@ -253,6 +264,69 @@
               "kind": "report",
               "icon": "chart-line",
               "order": 40
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vm",
+      "product": "vm",
+      "label": "menu.vm",
+      "icon": "monitor",
+      "items": [
+        {
+          "path": "vm/machines",
+          "label": "vm.node.menu.machines",
+          "func": "vm.machine.list",
+          "kind": "list",
+          "icon": "monitor",
+          "order": 10,
+          "own_menu": true,
+          "children": [
+            {
+              "path": "vm/machines/machines",
+              "label": "vm.machine.list.title",
+              "func": "vm.machine.list",
+              "kind": "list",
+              "icon": "monitor",
+              "order": 10
+            },
+            {
+              "path": "vm/machines/images",
+              "label": "vm.image.menu.images",
+              "func": "vm.image.list",
+              "kind": "list",
+              "icon": "layers",
+              "order": 30,
+              "children": [
+                {
+                  "path": "vm/machines/images/list",
+                  "label": "vm.image.list.title",
+                  "func": "vm.image.list",
+                  "kind": "list",
+                  "icon": "layers",
+                  "order": 10
+                }
+              ]
+            },
+            {
+              "path": "vm/machines/networks",
+              "label": "vm.network.menu.networks",
+              "func": "vm.address.list",
+              "kind": "list",
+              "icon": "network",
+              "order": 40,
+              "children": [
+                {
+                  "path": "vm/machines/networks/addresses",
+                  "label": "vm.address.list.title",
+                  "func": "vm.address.list",
+                  "kind": "list",
+                  "icon": "list",
+                  "order": 30
+                }
+              ]
             }
           ]
         }

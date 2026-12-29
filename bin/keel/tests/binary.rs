@@ -271,7 +271,8 @@ mod privileged {
         let operations = 1
             + if cfg!(feature = "panel") { 3 } else { 0 }
             + if cfg!(feature = "containers") { 38 } else { 0 }
-            + if cfg!(feature = "guard") { 5 } else { 0 };
+            + if cfg!(feature = "guard") { 5 } else { 0 }
+            + if cfg!(feature = "vm") { 27 } else { 0 };
         assert!(
             text.contains(&format!("operations={operations} templates={templates}")),
             "{text}"
@@ -440,7 +441,8 @@ mod privileged {
     feature = "dns",
     feature = "guard",
     feature = "kube",
-    feature = "panel"
+    feature = "panel",
+    feature = "vm"
 )))]
 #[test]
 fn the_binary_without_the_demo_feature_carries_no_product_bundle() {
@@ -733,6 +735,7 @@ mod demo {
             cfg!(feature = "kube").then_some("kube"),
             cfg!(feature = "panel").then_some("panel"),
             cfg!(feature = "containers").then_some("containers"),
+            cfg!(feature = "vm").then_some("vm"),
         ]
         .into_iter()
         .flatten()
@@ -763,6 +766,9 @@ mod demo {
                 "\ncontainers\tdisabled\t{}",
                 env!("CARGO_PKG_VERSION")
             ));
+        }
+        if cfg!(feature = "vm") {
+            listed.push_str(&format!("\nvm\tdisabled\t{}", env!("CARGO_PKG_VERSION")));
         }
         assert_eq!(site.ok(&["product", "list"]).trim(), listed);
         let migrated = site.ok(&["migrate"]);

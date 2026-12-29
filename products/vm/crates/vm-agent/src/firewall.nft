@@ -1,0 +1,123 @@
+table bridge keel_vm {
+	map guards { type ifname : verdict; }
+	map senders { type ifname : verdict; }
+	map receivers { type ifname : verdict; }
+	chain guarding { type filter hook prerouting priority -350; policy accept; }
+	chain unforwarded { type filter hook input priority -350; policy accept; }
+	chain sending { type filter hook prerouting priority 0; policy accept; }
+	chain receiving { type filter hook postrouting priority 350; policy accept; }
+	chain reporting { }
+	chain speaking { }
+	chain rerouting { }
+	chain keelffq69g5fa10-guard { }
+	chain keelffq69g5fa10-own { }
+	chain keelffq69g5fa10-self { }
+	chain keelffq69g5fa10-out { }
+	chain keelffq69g5fa10-in { }
+}
+flush chain bridge keel_vm guarding
+flush chain bridge keel_vm unforwarded
+flush chain bridge keel_vm sending
+flush chain bridge keel_vm receiving
+flush chain bridge keel_vm reporting
+flush chain bridge keel_vm speaking
+flush chain bridge keel_vm rerouting
+flush chain bridge keel_vm keelffq69g5fa10-guard
+flush chain bridge keel_vm keelffq69g5fa10-own
+flush chain bridge keel_vm keelffq69g5fa10-self
+flush chain bridge keel_vm keelffq69g5fa10-out
+flush chain bridge keel_vm keelffq69g5fa10-in
+table bridge keel_vm {
+	chain guarding {
+		iifname "keel*" frag frag-off 0 frag nexthdr != { 6, 17, 47, 50, 58, 132 } drop
+		iifname vmap @guards
+		iifname "keel*" drop comment "keel 5b09416df57cad84"
+	}
+	chain unforwarded {
+		iifname "keel*" ether daddr 01:80:c2:00:00:00-01:80:c2:00:00:0f drop comment "keel d0b1b536b35ed22f"
+	}
+	chain sending {
+		iifname vmap @senders
+		iifname "keel*" drop comment "keel 193f698f76520601"
+	}
+	chain receiving {
+		oifname vmap @receivers
+		oifname "keel*" drop comment "keel 70f1529632a7376d"
+	}
+	chain reporting {
+		ip6 saddr { ::, fe80::/10 } icmpv6 type { mld-listener-report, mld-listener-done, mld2-listener-report } accept comment "keel 61293990ed17e98a"
+	}
+	chain speaking {
+		icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, echo-request, echo-reply } accept
+		meta l4proto != 51 frag frag-off != 0 accept
+		tcp dport != 25 accept
+		udp dport != 546 accept
+		meta l4proto != { 6, 17, 51, 58 } accept comment "keel cca9e3ffc42234fa"
+	}
+	chain rerouting {
+		ip frag-off & 0x1fff != 0 return
+		icmp type redirect drop
+		icmp type router-advertisement drop
+		ether type != ip6 return
+		frag frag-off 0 frag nexthdr != { 6, 17, 47, 50, 58, 132 } drop
+		frag frag-off != 0 return
+		icmpv6 type != { nd-router-advert, nd-redirect } return
+		meta l4proto != 58 return
+		drop comment "keel 8648d6f48a7f51ea"
+	}
+	chain keelffq69g5fa10-guard {
+		meta ibrname != "br0" drop
+		ether saddr != 52:54:00:aa:00:01 drop
+		ether type != { arp, ip, ip6 } drop
+		ip frag-off & 0x1fff != 0 meta ibrpvid 120 jump keelffq69g5fa10-own
+		frag frag-off != 0 meta ibrpvid 120 jump keelffq69g5fa10-own
+		udp sport 67 drop
+		udp sport 547 drop
+		udp dport 68 drop
+		udp dport 546 drop
+		icmp type redirect drop
+		icmp type router-advertisement drop
+		tcp dport 25 drop
+		meta ibrpvid 120 jump keelffq69g5fa10-own
+		drop comment "01ARZ3NDEKTSV4RRFFQ69G5FA1 1798000000000 ad3c32bdf7b5eba4"
+	}
+	chain keelffq69g5fa10-own {
+		ip saddr 192.0.2.10 meta l4proto != 2 accept
+		arp htype 1 arp ptype ip arp hlen 6 arp plen 4 arp operation request arp saddr ether 52:54:00:aa:00:01 arp saddr ip 192.0.2.10 accept
+		arp htype 1 arp ptype ip arp hlen 6 arp plen 4 arp operation reply arp saddr ether 52:54:00:aa:00:01 arp saddr ip 192.0.2.10 accept
+		arp htype 1 arp ptype ip arp hlen 6 arp plen 4 arp operation request arp saddr ether 52:54:00:aa:00:01 arp saddr ip 0.0.0.0 arp daddr ip 192.0.2.10 accept
+		ip6 saddr 2001:db8::10 jump keelffq69g5fa10-self
+		ip6 saddr :: ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-neighbor-solicit icmpv6 taddr 2001:db8::10 accept
+		ip6 saddr fe80::5054:ff:feaa:1 jump keelffq69g5fa10-self
+		ip6 saddr :: ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-neighbor-solicit icmpv6 taddr fe80::5054:ff:feaa:1 accept
+		ip6 saddr :: ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-router-solicit ip6 length 8 accept
+		jump reporting
+		drop comment "01ARZ3NDEKTSV4RRFFQ69G5FA1 1798000000000 c0ce7113114079f5"
+	}
+	chain keelffq69g5fa10-self {
+		jump speaking
+		jump reporting
+		ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-neighbor-solicit ip6 length 24 accept
+		ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-neighbor-solicit ip6 length 32 @th,192,64 0x0101525400aa0001 accept
+		ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-router-solicit ip6 length 8 accept
+		ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-router-solicit ip6 length 16 @th,64,64 0x0101525400aa0001 accept
+		ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-neighbor-advert icmpv6 taddr 2001:db8::10 ip6 length 24 accept
+		ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-neighbor-advert icmpv6 taddr 2001:db8::10 ip6 length 32 @th,192,64 0x0201525400aa0001 accept
+		ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-neighbor-advert icmpv6 taddr fe80::5054:ff:feaa:1 ip6 length 24 accept
+		ip6 nexthdr 58 ip6 hoplimit 255 icmpv6 type nd-neighbor-advert icmpv6 taddr fe80::5054:ff:feaa:1 ip6 length 32 @th,192,64 0x0201525400aa0001 accept
+		drop comment "01ARZ3NDEKTSV4RRFFQ69G5FA1 1798000000000 3641d852d450011e"
+	}
+	chain keelffq69g5fa10-out {
+		accept comment "01ARZ3NDEKTSV4RRFFQ69G5FA1 1798000000000 e351030df1e81e54"
+	}
+	chain keelffq69g5fa10-in {
+		meta obrname != "br0" drop
+		ether daddr != { 33:33:00:00:00:01, 33:33:ff:00:00:10, 33:33:ff:aa:00:01, 52:54:00:aa:00:01, ff:ff:ff:ff:ff:ff } drop
+		ether type != { arp, ip, ip6 } drop
+		jump rerouting
+		accept comment "01ARZ3NDEKTSV4RRFFQ69G5FA1 1798000000000 b08cd5b6c386392d"
+	}
+}
+add element bridge keel_vm guards { "keelffq69g5fa10" : jump keelffq69g5fa10-guard }
+add element bridge keel_vm senders { "keelffq69g5fa10" : jump keelffq69g5fa10-out }
+add element bridge keel_vm receivers { "keelffq69g5fa10" : jump keelffq69g5fa10-in }

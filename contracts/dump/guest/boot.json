@@ -58,6 +58,17 @@
         "hue": 264,
         "chroma": 0.18
       }
+    },
+    {
+      "id": "vm",
+      "name": "product.vm.brand",
+      "brand": {
+        "name": "product.vm.brand",
+        "logo": "/brand/vm/logo.svg",
+        "mark": "/brand/vm/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
     }
   ],
   "brand": {

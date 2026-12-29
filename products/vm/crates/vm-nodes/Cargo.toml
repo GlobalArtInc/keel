@@ -1,0 +1,17 @@
+[package]
+name = "keel-vm-nodes"
+description = "The vm-nodes module of KeelVM: clusters, nodes and the storages machines live on, and the poll that asks the nodes about themselves"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-host = { workspace = true }
+keel-system = { workspace = true, features = ["cron", "notify"] }
+keel-vm-agent = { workspace = true }
+tracing = { workspace = true }

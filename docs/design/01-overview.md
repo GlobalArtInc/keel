@@ -7,8 +7,8 @@ frame they all fit into.
 
 ## What Keel is
 
-Keel is the framework on which every product of the line is built: KeelDNS, KeelPanel, and
-later KeelBill, KeelVM and KeelIP. The kernel knows nothing about servers, zones or tariffs. It
+Keel is the framework on which every product of the line is built: KeelDNS, KeelPanel, KeelVM,
+and later KeelBill and KeelIP. The kernel knows nothing about servers, zones or tariffs. It
 knows how to execute a function, who is calling it, how to describe the function's screen, and
 how several products live together.
 
@@ -27,10 +27,12 @@ one update. Installing a product means enabling its bundle on that installation
 | KeelContainers | `containers` | `containers-servers`, `containers-core`, `containers-stacks`, `containers-publish*`  | `keel-containers-*`                 |
 | KeelKube       | `kube`       | `kube-clusters`, `kube-releases`, `kube-chart-store`                                 | none: no host access                |
 | KeelGuard      | `guard`      | `guard-firewall`                                                                     | `keel-guard-*`                      |
+| KeelVM         | `vm`         | `vm-nodes`, `vm-networks`, `vm-addresses`, `vm-images`, `vm-machines`                | `keel-vm-*`                         |
 | KeelBill       | `bill`       | later                                                                                | none: no host access                |
 
 KeelContainers is specified in [15-containers.md](15-containers.md), KeelKube in
-[16-kubernetes.md](16-kubernetes.md) and KeelGuard in [17-guard.md](17-guard.md).
+[16-kubernetes.md](16-kubernetes.md) and KeelGuard in [17-guard.md](17-guard.md); KeelVM is a section
+of [05-modules.md](05-modules.md).
 
 What belongs to the installation is the same on every host, whatever products are enabled:
 
@@ -127,9 +129,10 @@ Any bundle the binary carries may be enabled; there are no editions and no licen
 installation has every function.
 
 The first bundles are `demo` (dogfood, no host access, compiled in only in development and CI),
-KeelDNS (`dns`) and KeelPanel (`panel`); KeelBill (`bill`), KeelVM (`vm`) and KeelIP (`ip`) come
-later on the same binary. Delivery, directories and units of the installation are in
-[09-operations.md](09-operations.md); the milestone order is in [../plan.md](../plan.md).
+KeelDNS (`dns`), KeelPanel (`panel`) and KeelVM (`vm`, not yet part of the release builds);
+KeelBill (`bill`) and KeelIP (`ip`) come later on the same binary. Delivery, directories and units
+of the installation are in [09-operations.md](09-operations.md); the milestone order is in
+[../plan.md](../plan.md).
 
 ### What a shared library is
 
@@ -190,7 +193,7 @@ depend on it, and every other crate with dictionaries reaches it through one of 
 | L2 SDK | `keel-sdk` (plus the hidden `keel_sdk::system` for system modules), `keel-testkit`, which a module's tests see as part of the SDK although it links `keel-kernel` to boot the module in process | implementations: the SDK knows nothing about axum, the Postgres pool or cookies |
 | L3 System modules | `keel-system`: one crate, one cargo feature per module; depends only on `keel-sdk`, on `keel-words` for its dictionaries and on libraries: `keel-storage` and `keel-age` for the module `backup`, `keel-link` for `cluster` | OS operations (`update` talks to the root unit, not to `keel-host`) |
 | L4 Libraries | `keel-host`, `keel-host-agent`, `keel-storage`, `keel-age`, `keel-client`, `keel-dbclient`, `keel-link` | knowledge of nginx or bind as such; templates are brought by the product |
-| L5 Products | `products/demo`, `products/dns`, `products/panel` (bundles and their module crates); `bin/keel` (the composition) | own transports, own auth, own error format, own updates; users outside `keel_principal`; a process, a database, a session or an account tree of their own |
+| L5 Products | `products/demo`, `products/dns`, `products/panel`, `products/vm` (bundles and their module crates); `bin/keel` (the composition) | own transports, own auth, own error format, own updates; users outside `keel_principal`; a process, a database, a session or an account tree of their own |
 | L6 Frontend | `@globalart/keel` (entry points), `frontend/apps/shell` (the one shell application) | the design system (external phoenix-ui); runtime loading of UI plugins |
 | L7 Tools | `keel-dev` (`types`, `descriptors dump \| diff \| check`, `views share`, `openapi`, `i18n extract \| missing`), `keel-conformance`, `keel-release` (`keygen`, `sign`, `verify`), `hack/` | not part of the `keel` binary |
 
@@ -265,6 +268,7 @@ lists them with the product they belong to, not as a fixed path.
 | `products/demo` | dogfood bundle without host access, a lib crate: `MANIFEST` and the `note` module; compiled in only with the `demo` feature |
 | `products/dns` | bundle crate (lib): `MANIFEST`, `brand/`, `i18n/`, the product's section of `agent.yaml`; owns the module crates `dns-zones`, `dns-records`, `dns-templates` |
 | `products/panel` | bundle crate (lib): `MANIFEST` with the bridge to `dns`, `brand/`, `i18n/`; custom views in `frontend/products/panel`; owns the module crates `hosting-users`, `hosting-web`, `hosting-mail`, `hosting-db`, `hosting-ftp`, `hosting-ssl`, `hosting-backup`, `hosting-services`, `dns-local`, `dns-peer` |
+| `products/vm` | bundle crate (lib): `MANIFEST`, `brand/`, `i18n/`; owns the module crates `vm-nodes`, `vm-networks`, `vm-addresses`, `vm-images`, `vm-machines` and the libraries `vm-agent`, what the agent does on a node, and `vm-libvirt`, the client of the libvirt daemon, which depends on no crate of Keel; in the default features of `bin/keel`, not yet in the release builds |
 | `frontend/` | pnpm workspace, Angular 21: `libs/keel` (entry points `meta`, `client`, `forms`, `renderer`, `shell`, `testing` and the nested `testing/playwright`), `apps/shell` (the one shell application), `products/<id>` (an Angular library per product with custom views; `demo` at M2), `.storybook/`, `e2e/` (the Playwright suite) and `tools/` (the generators, the theme boot script, the brotli twins, the version stamp) |
 | `contracts/` | `fixtures/*.json`, `fixtures/descriptors/keel.*.json` (the kernel's descriptor snapshots); from M2 `schema/` (the JSON Schema of `keel-types`), `dump/` (the projected contract of the binary per level), `icons.json` (the phoenix icon set the kernel embeds) and the generated `openapi.json`, all committed for diffs; from M3 `i18n.json`, the translation projects with their dictionary directories and key prefixes, whose dictionaries `hack/words.py` downloads and git does not hold; later `protocol.md`, the prose of the contract |
 | `plugins/` | Python plugin SDK and example plugins |

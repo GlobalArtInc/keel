@@ -2452,6 +2452,7 @@ dependencies = [
  "keel-panel",
  "keel-system",
  "keel-testkit",
+ "keel-vm",
  "reqwest",
  "rustls",
  "serde_json",
@@ -3392,6 +3393,108 @@ dependencies = [
  "serde_json",
  "thiserror",
  "ulid",
+]
+
+[[package]]
+name = "keel-vm"
+version = "0.8.0-rc.77"
+dependencies = [
+ "keel",
+ "keel-host",
+ "keel-system",
+ "keel-testkit",
+ "keel-vm-addresses",
+ "keel-vm-agent",
+ "keel-vm-images",
+ "keel-vm-machines",
+ "keel-vm-networks",
+ "keel-vm-nodes",
+ "tempfile",
+]
+
+[[package]]
+name = "keel-vm-addresses"
+version = "0.8.0-rc.77"
+dependencies = [
+ "ipnet",
+ "keel",
+ "keel-system",
+ "keel-vm-networks",
+]
+
+[[package]]
+name = "keel-vm-agent"
+version = "0.8.0-rc.77"
+dependencies = [
+ "base64 0.22.1",
+ "hmac 0.13.0",
+ "ipnet",
+ "keel",
+ "keel-host",
+ "keel-host-agent",
+ "keel-vm-libvirt",
+ "nix",
+ "rand 0.10.2",
+ "rcgen",
+ "roxmltree",
+ "rustix",
+ "rustls",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "ulid",
+]
+
+[[package]]
+name = "keel-vm-images"
+version = "0.8.0-rc.77"
+dependencies = [
+ "keel",
+ "keel-vm-agent",
+ "keel-vm-nodes",
+]
+
+[[package]]
+name = "keel-vm-libvirt"
+version = "0.8.0-rc.77"
+dependencies = [
+ "proptest",
+ "rustix",
+ "thiserror",
+]
+
+[[package]]
+name = "keel-vm-machines"
+version = "0.8.0-rc.77"
+dependencies = [
+ "keel",
+ "keel-host",
+ "keel-system",
+ "keel-vm-agent",
+ "keel-vm-networks",
+ "keel-vm-nodes",
+]
+
+[[package]]
+name = "keel-vm-networks"
+version = "0.8.0-rc.77"
+dependencies = [
+ "keel",
+ "keel-system",
+ "keel-vm-nodes",
+]
+
+[[package]]
+name = "keel-vm-nodes"
+version = "0.8.0-rc.77"
+dependencies = [
+ "keel",
+ "keel-host",
+ "keel-system",
+ "keel-vm-agent",
+ "tracing",
 ]
 
 [[package]]

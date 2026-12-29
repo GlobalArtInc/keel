@@ -161,9 +161,9 @@ cargo test -p keel-system -- "$SYSTEM_SPLIT"
 cargo test -p keel-system -- --skip "$SYSTEM_SPLIT"
 cargo test -p keel-dns
 cargo test -p keel-import
-cargo test -p 'keel-kube*' -p 'keel-containers*'
+cargo test -p 'keel-kube*' -p 'keel-containers*' -p 'keel-vm*'
 cargo test -p keel-kernel -p keel-types -p keel-sdk -p keel-client -p keel-host -p keel-host-agent
-cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude 'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features keel-dns-records/fuzz,keel-dns-zones/fuzz
+cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude 'keel-containers*' --exclude 'keel-vm*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features keel-dns-records/fuzz,keel-dns-zones/fuzz
 env -u KEEL_TEST_DATABASE_URL cargo test -p keel-testkit
 hack/check-test-databases.sh
 ```
@@ -178,6 +178,7 @@ cargo build -p keel-bin --no-default-features --features dns
 cargo build -p keel-bin --no-default-features --features kube
 cargo build -p keel-bin --no-default-features --features panel
 cargo build -p keel-bin --no-default-features --features containers
+cargo build -p keel-bin --no-default-features --features vm
 cargo check -p keel-bin --features plugins
 ```
 
@@ -275,8 +276,8 @@ workspace, and the sample config parsing. `hack/check-release.sh` runs the relea
 verify`, checks the archive, its digest and the unpacked binary's version, feeds the beta channel
 of the dry run to `keel privileged update --from-request` in a temporary tree with a stub
 `systemctl`, and exercises the refusals. The builds with `--no-default-features` hold the
-binary with each of the `demo`, `dns`, `kube`, `panel` and `containers` bundles alone to compiling,
-and `cargo check` with the feature `plugins` the plugin host. The frame parser
+binary with each of the `demo`, `dns`, `kube`, `panel`, `containers` and `vm` bundles alone to
+compiling, and `cargo check` with the feature `plugins` the plugin host. The frame parser
 of the host agent and the manifest verifier are fuzzed by bounded property tests inside `cargo
 test`, and so are the template inputs of `panel` and the MariaDB statement
 builder. `hack/check-docs.sh` holds the documents to the code: the names M1 to M6 introduced are

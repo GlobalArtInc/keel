@@ -1,0 +1,65 @@
+use keel::prelude::KeelError;
+use keel::sdk::Owned;
+use keel::sdk::sea_orm;
+use keel::sdk::sea_orm::entity::prelude::*;
+
+use crate::state::State;
+
+const ROW: &str = "vm.machine.error.row";
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+#[sea_orm(table_name = "vm_machine")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: String,
+    pub instance: String,
+    pub account_id: String,
+    pub name: String,
+    pub cluster_id: String,
+    pub node_id: String,
+    pub image_id: Option<String>,
+    pub image_name: Option<String>,
+    pub epoch: i64,
+    pub spec_rev: i64,
+    pub vcpu: i32,
+    pub memory_mib: i64,
+    pub cpu_level: String,
+    pub firmware: String,
+    pub machine_type: Option<String>,
+    pub snapshot_max: Option<i32>,
+    pub want: String,
+    pub state: String,
+    pub seen_rev: Option<i64>,
+    pub seen_epoch: Option<i64>,
+    pub restart_needed: bool,
+    pub protected: bool,
+    pub hold: bool,
+    pub created_at: DateTimeUtc,
+    pub deleted_at: Option<DateTimeUtc>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+
+impl Owned for Entity {
+    fn account_column() -> Self::Column {
+        Column::AccountId
+    }
+}
+
+impl Model {
+    pub(crate) fn shown(&self) -> keel::sdk::Result<State> {
+        if self.hold {
+            return Ok(State::Suspended);
+        }
+        State::from_name(&self.state).ok_or_else(|| self.unreadable("state"))
+    }
+
+    pub(crate) fn unreadable(&self, member: &str) -> KeelError {
+        KeelError::internal(ROW)
+            .param("id", self.id.as_str())
+            .param("member", member)
+    }
+}

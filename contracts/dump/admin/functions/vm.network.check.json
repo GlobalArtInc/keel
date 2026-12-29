@@ -1,0 +1,135 @@
+{
+  "keel": 1,
+  "name": "vm.network.check",
+  "module": "vm_network",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Report",
+    "type": "object",
+    "properties": {
+      "state": {
+        "$ref": "#/$defs/NetworkStanding",
+        "x-ui": {
+          "badge": "stateTone"
+        }
+      },
+      "stateTone": {
+        "type": "string"
+      },
+      "advice": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "type": "string"
+      },
+      "bridge": {
+        "type": "string"
+      },
+      "vlan": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint16",
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "ready": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "silent": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "missing": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "unfiltered": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "defaultVlan": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "refused": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "state",
+      "stateTone",
+      "name",
+      "bridge",
+      "ready",
+      "silent",
+      "missing",
+      "unfiltered",
+      "defaultVlan",
+      "refused"
+    ],
+    "$defs": {
+      "NetworkStanding": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "partial",
+          "absent",
+          "silent",
+          "nodeless"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "vm.network.check.title",
+    "actions": [
+      {
+        "id": "refresh",
+        "role": "refresh"
+      }
+    ]
+  }
+}

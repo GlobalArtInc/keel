@@ -1137,18 +1137,20 @@ exactly one descriptor beside it.
 | `validate`, `reload` | the check to run on the rendered file and the service to reload; a check that needs the file in place, `nginx -t` over the whole configuration, runs after the swap, so a failed check restores the previous content, mode and owner, or removes a file that did not exist, and returns `host.error.validate_failed` with the check's output as `detail`; a failed reload restores the file, reloads again and returns `host.error.reload_failed` ([06-host.md](06-host.md)) |
 | `ok`, `data` / `error` | `error.key` is an i18n key that surfaces unchanged in the call envelope; `error.detail` is the raw output of the failed step |
 
-The policy the agent enforces is `agent.yaml`:
+The policy the agent enforces is `agent.yaml`. These are parts of the shipped one, which
+[06-host.md](06-host.md) shows whole:
 
 ```yaml
-// agent.yaml
 policy:
   file_roots: { zones: /etc/bind/zones, vhosts: /etc/nginx/conf.d, www: /var/www }
-  services: [nginx, php8.3-fpm, named]
-  checks: { nginx.test: ["nginx", "-t"] }
+  services: [named, nginx, php*-fpm, postfix, dovecot, mariadb, vsftpd]
+  checks: { nginx.test: ["nginx", "-t"], named.check: ["named-checkconf", "-z"] }
   exec_allow: [certbot, quotatool]
   products:
-    panel: { user_prefix: hp_, drop_in_prefix: keel-panel- }
-    dns:   { drop_in_prefix: keel-dns- }
+    bill: { drop_in_prefix: keel-bill- }
+    dns: { drop_in_prefix: keel-dns- }
+    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
+    vm: { classes: { vm: { storages: {}, bridges: {} } }, drop_in_prefix: keel-vm- }
 ```
 
 | Key | Meaning |
@@ -1157,7 +1159,7 @@ policy:
 | `services` | the units `host.service.*` may act on |
 | `checks` | named validation commands referenced by `validate` |
 | `exec_allow` | the only binaries `host.exec` may run, with fixed arguments |
-| `products` | one section per product, keyed by product id and selected by `product` in the request: `user_prefix` is the prefix of the operating-system users that product's modules may create and manage, `drop_in_prefix` the prefix of its own files in include directories, and a product never edits other files; the release ships a section for every first-party product, so enabling a product does not edit the policy |
+| `products` | one section per product, keyed by product id and selected by `product` in the request: `user_prefix` is the prefix of the operating-system users that product's modules may create and manage, `drop_in_prefix` the prefix of its own files in include directories, and a product never edits other files; `classes` grants the product's own operations, each class with the settings they read; the release ships a section for every first-party product, so enabling a product does not edit the policy |
 
 A product module extends the catalogue with an `AgentOp` — argument and result schemas, a handler
 and a policy class — compiled into the same binary and executed by the agent; the module side

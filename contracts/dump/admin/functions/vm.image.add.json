@@ -1,0 +1,428 @@
+{
+  "keel": 1,
+  "name": "vm.image.add",
+  "module": "vm_image",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "ImageAdd",
+    "type": "object",
+    "properties": {
+      "from": {
+        "$ref": "#/$defs/ImageSource",
+        "default": "catalog"
+      },
+      "catalog": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
+        "x-keel": {
+          "options": "vm.image.catalog.options"
+        }
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[^\\x00-\\x20\\x7f]([^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f])?$",
+        "default": null,
+        "x-ui": {
+          "help": "vm.image.hint.name"
+        }
+      },
+      "url": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 2048,
+        "default": null,
+        "x-ui": {
+          "help": "vm.image.hint.url"
+        }
+      },
+      "digest": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^([0-9a-fA-F]{64}|[0-9a-fA-F]{128})$",
+        "default": null,
+        "x-ui": {
+          "help": "vm.image.hint.digest"
+        }
+      },
+      "arch": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Arch"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "login": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+        "default": null,
+        "x-ui": {
+          "help": "vm.image.hint.login"
+        }
+      },
+      "minDiskMib": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 1,
+        "maximum": 8388608,
+        "default": null,
+        "x-ui": {
+          "unlimited": false,
+          "help": "vm.image.hint.minDisk"
+        }
+      },
+      "firmware": {
+        "$ref": "#/$defs/Firmware",
+        "default": "uefi"
+      },
+      "family": {
+        "$ref": "#/$defs/Family",
+        "default": "other"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[^\\x00-\\x20\\x7f]([^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f])?$",
+        "default": null
+      },
+      "audience": {
+        "$ref": "#/$defs/Audience"
+      },
+      "accounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        },
+        "maxItems": 200,
+        "default": [],
+        "x-keel": {
+          "options": "keel.account.options"
+        },
+        "x-ui": {
+          "control": "transfer"
+        }
+      }
+    },
+    "required": [
+      "audience"
+    ],
+    "$defs": {
+      "ImageSource": {
+        "type": "string",
+        "enum": [
+          "catalog",
+          "link"
+        ]
+      },
+      "Arch": {
+        "type": "string",
+        "enum": [
+          "x86_64",
+          "aarch64"
+        ]
+      },
+      "Firmware": {
+        "type": "string",
+        "enum": [
+          "bios",
+          "uefi"
+        ]
+      },
+      "Family": {
+        "type": "string",
+        "enum": [
+          "debian",
+          "ubuntu",
+          "almalinux",
+          "rocky",
+          "fedora",
+          "alpine",
+          "arch",
+          "opensuse",
+          "freebsd",
+          "windows",
+          "other"
+        ]
+      },
+      "Audience": {
+        "type": "string",
+        "enum": [
+          "everyone",
+          "accounts",
+          "admins"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "VmImage",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "family": {
+        "type": "string"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "arch": {
+        "type": "string"
+      },
+      "catalog": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "url": {
+        "type": "string"
+      },
+      "digest": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "format": {
+        "type": "string"
+      },
+      "minDiskMib": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "login": {
+        "type": "string"
+      },
+      "firmware": {
+        "type": "string"
+      },
+      "audience": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "family",
+      "arch",
+      "url",
+      "format",
+      "minDiskMib",
+      "login",
+      "firmware",
+      "audience",
+      "state",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "vm.image.add.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "from",
+          "catalog",
+          "name",
+          "url",
+          "digest",
+          "arch",
+          "login",
+          "minDiskMib",
+          "firmware",
+          "family",
+          "version",
+          "audience",
+          "accounts"
+        ]
+      }
+    ],
+    "fields": {
+      "accounts": {
+        "show_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        }
+      },
+      "arch": {
+        "show_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      },
+      "catalog": {
+        "show_if": {
+          "eq": [
+            "from",
+            "catalog"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "from",
+            "catalog"
+          ]
+        }
+      },
+      "digest": {
+        "show_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      },
+      "family": {
+        "show_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      },
+      "firmware": {
+        "show_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      },
+      "login": {
+        "show_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      },
+      "minDiskMib": {
+        "show_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      },
+      "name": {
+        "required_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      },
+      "url": {
+        "show_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      },
+      "version": {
+        "show_if": {
+          "eq": [
+            "from",
+            "link"
+          ]
+        }
+      }
+    }
+  }
+}

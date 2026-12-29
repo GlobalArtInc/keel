@@ -1,0 +1,132 @@
+<domain type="kvm">
+  <name>keel-01ARZ3NDEKTSV4RRFFQ69G5FA1</name>
+  <uuid>01563e3a-b5d3-d676-4c61-efb99302bd41</uuid>
+  <title>web</title>
+  <metadata>
+    <keel:machine xmlns:keel="https://github.com/GlobalArtInc/keel" version="10.3.e25b03dc61ae7409"/>
+  </metadata>
+  <memory unit="MiB">2048</memory>
+  <vcpu placement="static">2</vcpu>
+  <os firmware="efi">
+    <type arch="x86_64" machine="pc-q35-11.1">hvm</type>
+    <firmware>
+      <feature enabled="no" name="secure-boot"/>
+    </firmware>
+    <loader format="raw"/>
+    <nvram format="raw">/srv/vm/machines/01ARZ3NDEKTSV4RRFFQ69G5FA1/nvram.fd</nvram>
+  </os>
+  <features>
+    <acpi/>
+    <apic/>
+    <vmport state="off"/>
+  </features>
+  <cpu mode="custom" match="exact" check="partial">
+    <model fallback="forbid">kvm64</model>
+    <topology sockets="1" cores="2" threads="1"/>
+    <feature policy="require" name="aes"/>
+    <feature policy="require" name="cx16"/>
+    <feature policy="require" name="lahf_lm"/>
+    <feature policy="require" name="pclmuldq"/>
+    <feature policy="require" name="pni"/>
+    <feature policy="require" name="popcnt"/>
+    <feature policy="require" name="sse4.1"/>
+    <feature policy="require" name="sse4.2"/>
+    <feature policy="require" name="ssse3"/>
+    <feature policy="require" name="abm"/>
+    <feature policy="require" name="avx"/>
+    <feature policy="require" name="avx2"/>
+    <feature policy="require" name="bmi1"/>
+    <feature policy="require" name="bmi2"/>
+    <feature policy="require" name="f16c"/>
+    <feature policy="require" name="fma"/>
+    <feature policy="require" name="movbe"/>
+    <feature policy="require" name="xsave"/>
+    <feature policy="optional" name="amd-ssbd"/>
+    <feature policy="optional" name="amd-stibp"/>
+    <feature policy="optional" name="fsgsbase"/>
+    <feature policy="optional" name="ibpb"/>
+    <feature policy="optional" name="invpcid"/>
+    <feature policy="optional" name="md-clear"/>
+    <feature policy="optional" name="pcid"/>
+    <feature policy="optional" name="rdrand"/>
+    <feature policy="optional" name="rdseed"/>
+    <feature policy="optional" name="smap"/>
+    <feature policy="optional" name="smep"/>
+    <feature policy="optional" name="spec-ctrl"/>
+    <feature policy="optional" name="ssbd"/>
+    <feature policy="optional" name="stibp"/>
+    <feature policy="optional" name="umip"/>
+    <feature policy="optional" name="virt-ssbd"/>
+  </cpu>
+  <clock offset="utc">
+    <timer name="rtc" tickpolicy="catchup"/>
+    <timer name="pit" tickpolicy="delay"/>
+    <timer name="hpet" present="no"/>
+  </clock>
+  <on_poweroff>destroy</on_poweroff>
+  <on_reboot>restart</on_reboot>
+  <on_crash>destroy</on_crash>
+  <pm>
+    <suspend-to-mem enabled="no"/>
+    <suspend-to-disk enabled="no"/>
+  </pm>
+  <devices>
+    <disk type="file" device="disk">
+      <driver name="qemu" type="qcow2" cache="none" discard="unmap" error_policy="enospace"/>
+      <source file="/srv/vm/machines/01ARZ3NDEKTSV4RRFFQ69G5FA1/01ARZ3NDEKTSV4RRFFQ69G5FD1.qcow2"/>
+      <backingStore/>
+      <target dev="vda" bus="virtio"/>
+      <boot order="1"/>
+    </disk>
+    <disk type="file" device="disk">
+      <driver name="qemu" type="qcow2" cache="none" discard="unmap" error_policy="enospace"/>
+      <source file="/srv/vm/machines/01ARZ3NDEKTSV4RRFFQ69G5FA1/01ARZ3NDEKTSV4RRFFQ69G5FD2.qcow2"/>
+      <backingStore/>
+      <target dev="vdb" bus="virtio"/>
+    </disk>
+    <disk type="file" device="disk">
+      <driver name="qemu" type="raw"/>
+      <source file="/srv/vm/machines/01ARZ3NDEKTSV4RRFFQ69G5FA1/seed.iso"/>
+      <backingStore/>
+      <target dev="vdc" bus="virtio"/>
+      <readonly/>
+    </disk>
+    <interface type="bridge">
+      <mac address="52:54:00:aa:00:01"/>
+      <source bridge="br0"/>
+      <vlan>
+        <tag id="120"/>
+      </vlan>
+      <target dev="keelffq69g5fa10"/>
+      <model type="virtio"/>
+    </interface>
+    <interface type="bridge">
+      <mac address="52:54:00:aa:00:02"/>
+      <source bridge="br0"/>
+      <target dev="keelffq69g5fa11"/>
+      <model type="virtio"/>
+    </interface>
+    <controller type="usb" model="qemu-xhci"/>
+    <input type="tablet" bus="usb"/>
+    <input type="keyboard" bus="usb"/>
+    <graphics type="vnc">
+      <listen type="none"/>
+    </graphics>
+    <video>
+      <model type="virtio"/>
+    </video>
+    <serial type="pty"/>
+    <console type="pty">
+      <target type="serial"/>
+    </console>
+    <channel type="unix">
+      <target type="virtio" name="org.qemu.guest_agent.0"/>
+    </channel>
+    <rng model="virtio">
+      <backend model="random">/dev/urandom</backend>
+    </rng>
+    <memballoon model="virtio"/>
+    <watchdog model="itco" action="reset"/>
+  </devices>
+  <seclabel type="dynamic" model="apparmor" relabel="yes"/>
+</domain>

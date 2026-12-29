@@ -1,0 +1,198 @@
+{
+  "keel": 1,
+  "name": "vm.network.edit",
+  "module": "vm_network",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "NetworkEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "cluster": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "options": "vm.node.cluster.options"
+        }
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+      },
+      "bridge": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
+      "vlan": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint16",
+        "minimum": 0,
+        "maximum": 65535,
+        "x-ui": {
+          "unlimited": false
+        }
+      },
+      "audience": {
+        "$ref": "#/$defs/Audience"
+      },
+      "accounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        },
+        "maxItems": 200,
+        "x-keel": {
+          "options": "keel.account.options"
+        },
+        "x-ui": {
+          "control": "transfer"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "audience"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "Audience": {
+        "type": "string",
+        "enum": [
+          "everyone",
+          "accounts",
+          "admins"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "VmNetwork",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "clusterId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "bridge": {
+        "type": "string"
+      },
+      "vlan": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "audience": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "clusterId",
+      "name",
+      "bridge",
+      "audience",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "vm.network.edit.title",
+    "read": "vm.network.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "cluster",
+          "name",
+          "bridge",
+          "vlan",
+          "audience",
+          "accounts"
+        ]
+      }
+    ],
+    "fields": {
+      "accounts": {
+        "show_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        }
+      },
+      "bridge": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      },
+      "cluster": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      },
+      "vlan": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      }
+    }
+  }
+}

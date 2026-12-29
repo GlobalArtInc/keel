@@ -8091,23 +8091,24 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   `KEEL_TEST_DATABASE_URL` names: `cargo test -p keel-panel`; `cargo test -p keel-system --
   "$SYSTEM_SPLIT"` and `cargo test -p keel-system -- --skip "$SYSTEM_SPLIT"`, which share one word
   and so complement each other; `cargo test -p keel-dns`; `cargo test -p keel-import`; `cargo test
-  -p 'keel-kube*' -p 'keel-containers*'`; `cargo test -p keel-kernel -p keel-types -p keel-sdk -p
-  keel-client -p keel-host -p keel-host-agent`; and `cargo test --workspace --exclude keel-panel
-  --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude
-  'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude
-  keel-client --exclude keel-host --exclude keel-host-agent --features
-  keel-dns-records/fuzz,keel-dns-zones/fuzz`. The last part also runs `env -u
-  KEEL_TEST_DATABASE_URL cargo test -p keel-testkit` against the container the testkit starts, and
-  each part ends with `hack/check-test-databases.sh`. The job `bundles`, three groups side by side:
-  `cargo test -p keel-bin --no-default-features`, `cargo build -p keel-bin --no-default-features
-  --features demo` and `cargo build -p keel-bin --no-default-features --features dns`; `cargo build
-  -p keel-bin --no-default-features --features kube` and `cargo build -p keel-bin
-  --no-default-features --features panel`; `cargo build -p keel-bin --no-default-features --features
-  containers` and `cargo check -p keel-bin --features plugins`. The job `build` runs `cargo build -p
-  keel-bin` and hands the binary to the jobs `binary`, `conformance` and `browser`. The job
-  `binary`: `hack/prove-binary.sh target/debug/keel`, `hack/check-install.sh target/debug/keel`,
-  `hack/check-release.sh target/debug/keel`, `hack/descriptors.sh target/debug/keel`, `cargo run -p
-  keel-dev -- i18n missing --dump contracts/dump` and `hack/check-docs.sh target/debug/keel`. The
+  -p 'keel-kube*' -p 'keel-containers*' -p 'keel-vm*'`; `cargo test -p keel-kernel -p keel-types -p
+  keel-sdk -p keel-client -p keel-host -p keel-host-agent`; and `cargo test --workspace --exclude
+  keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*'
+  --exclude 'keel-containers*' --exclude 'keel-vm*' --exclude keel-kernel --exclude keel-types
+  --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features
+  keel-dns-records/fuzz,keel-dns-zones/fuzz`. The last part also runs `env -u KEEL_TEST_DATABASE_URL
+  cargo test -p keel-testkit` against the container the testkit starts, and each part ends with
+  `hack/check-test-databases.sh`. The job `bundles`, three groups side by side: `cargo test -p
+  keel-bin --no-default-features`, `cargo build -p keel-bin --no-default-features --features demo`
+  and `cargo build -p keel-bin --no-default-features --features dns`; `cargo build -p keel-bin
+  --no-default-features --features kube` and `cargo build -p keel-bin --no-default-features
+  --features panel`; `cargo build -p keel-bin --no-default-features --features containers`, `cargo
+  build -p keel-bin --no-default-features --features vm` and `cargo check -p keel-bin --features
+  plugins`. The job `build` runs `cargo build -p keel-bin` and hands the binary to the jobs
+  `binary`, `conformance` and `browser`. The job `binary`: `hack/prove-binary.sh target/debug/keel`,
+  `hack/check-install.sh target/debug/keel`, `hack/check-release.sh target/debug/keel`,
+  `hack/descriptors.sh target/debug/keel`, `cargo run -p keel-dev -- i18n missing --dump
+  contracts/dump` and `hack/check-docs.sh target/debug/keel`. The
   job `conformance`: `hack/conformance.sh target/debug/keel`. The job `browser`:
   `pnpm exec playwright install chromium` once, `hack/e2e.sh target/debug/keel` and
   `hack/peers-e2e.sh target/debug/keel`; the scripts that start the binary speak https to it with

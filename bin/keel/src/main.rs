@@ -39,5 +39,7 @@ fn main() -> keel::ExitCode {
     let runtime = runtime
         .product(&keel_guard::MANIFEST)
         .command(&keel_guard::COMMAND);
+    #[cfg(feature = "vm")]
+    let runtime = runtime.product(&keel_vm::MANIFEST);
     runtime.run()
 }
