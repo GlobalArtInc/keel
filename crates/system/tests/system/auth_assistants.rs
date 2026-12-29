@@ -4,10 +4,10 @@ use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::ConnectionTrait;
 use keel_sdk::system::{ASSISTANT_ENABLED, Authenticated, Authenticator, Client, Credential};
-use keel_sdk::types::Scope;
+use keel_sdk::types::{PeerScope, Scope};
 use keel_system::auth::{
-    ASSISTANT_CREATE, ASSISTANT_DEFAULT_DAYS, ASSISTANT_LIST, ASSISTANT_MANAGE, ASSISTANT_MAX_DAYS,
-    ASSISTANT_TOKEN_PREFIX, MODULE,
+    ASSISTANT_CREATE, ASSISTANT_DEFAULT_DAYS, ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS, ASSISTANT_LIST,
+    ASSISTANT_MANAGE, ASSISTANT_MAX_DAYS, ASSISTANT_TOKEN_PREFIX, MODULE,
 };
 use keel_testkit::{ErrorCode, Harness, Reply, Who, tokio};
 
@@ -97,7 +97,7 @@ async fn execute(harness: &Harness, sql: &str) {
 }
 
 #[tokio::test]
-async fn an_assistant_token_acts_as_its_person_with_the_assistant_scope_and_no_rights_to_change() {
+async fn an_assistant_token_acts_as_its_person_with_the_rights_of_its_row_and_none_by_default() {
     let harness = boot().await;
     let a1 = harness.principal(Who::A1).id;
     let (id, token) = issue(
@@ -106,12 +106,6 @@ async fn an_assistant_token_acts_as_its_person_with_the_assistant_scope_and_no_r
     )
     .await;
     assert!(token.starts_with(ASSISTANT_TOKEN_PREFIX), "{token}");
-    execute(
-        &harness,
-        r#"UPDATE auth_token SET assistant = '{"change": true, "remove": true}'"#,
-    )
-    .await;
-
     let found = enter(&harness, &token)
         .await
         .expect("an answer")
@@ -126,6 +120,33 @@ async fn an_assistant_token_acts_as_its_person_with_the_assistant_scope_and_no_r
     assert_eq!(found.principal.assistant, Some(scope));
     assert_eq!(scope.token.to_string(), id);
     assert!(!scope.change && !scope.remove);
+    for (change, remove) in [(true, false), (false, true), (true, true)] {
+        let (id, token) = issue(
+            &harness,
+            json!({ "name": "desk", "principalId": a1, "change": change, "remove": remove }),
+        )
+        .await;
+        let rows = harness
+            .database()
+            .rows(&format!(
+                "SELECT concat_ws(' ', scope, assistant -> 'change', assistant -> 'remove') \
+                 FROM auth_token WHERE id = '{id}'"
+            ))
+            .await;
+        assert_eq!(rows, [format!("\"read_only\" {change} {remove}")]);
+        let found = enter(&harness, &token)
+            .await
+            .expect("an answer")
+            .expect("a person");
+        let mark = found.principal.assistant.expect("a mark");
+        assert_eq!((mark.change, mark.remove), (change, remove));
+        assert_eq!(found.principal.scope, Scope::Assistant(mark));
+    }
+    let kept = enter(&harness, &token)
+        .await
+        .expect("an answer")
+        .expect("a person");
+    assert_eq!(kept.principal.assistant, Some(scope));
 
     let secret = || Secret::new(token.as_str());
     let outside = authenticate(&harness, Credential::Assistant(secret()), "10.0.0.1").await;
@@ -143,20 +164,54 @@ async fn an_assistant_token_acts_as_its_person_with_the_assistant_scope_and_no_r
 }
 
 #[tokio::test]
-async fn a_token_lives_ninety_days_by_default_and_a_year_at_most() {
+async fn a_token_lives_ninety_days_by_default_thirty_with_a_right_and_a_year_at_most() {
     let harness = boot().await;
     let now = harness.clock().now();
-    let (_, token) = issue(&harness, json!({ "name": "desk" })).await;
+    let (_, token) = issue(&harness, json!({ "name": "0" })).await;
+    for params in [
+        json!({ "name": "1", "change": true }),
+        json!({ "name": "2", "remove": true }),
+        json!({ "name": "3", "change": true, "remove": true }),
+    ] {
+        issue(&harness, params).await;
+    }
     let listed = data(harness.call(Who::Admin, ASSISTANT_LIST, json!({})).await);
-    let expires: DateTime<Utc> = listed["data"][0]["expiresAt"]
-        .as_str()
-        .expect("a moment")
-        .parse()
-        .expect("a moment");
-    assert_eq!(expires, now + Duration::days(ASSISTANT_DEFAULT_DAYS));
+    let rows = listed["data"].as_array().expect("rows");
+    let told: Vec<(bool, bool, i64)> = rows
+        .iter()
+        .map(|row| {
+            let expires: DateTime<Utc> = row["expiresAt"]
+                .as_str()
+                .expect("a moment")
+                .parse()
+                .expect("a moment");
+            (
+                row["change"].as_bool().expect("a flag"),
+                row["remove"].as_bool().expect("a flag"),
+                (expires - now).num_days(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (false, false, ASSISTANT_DEFAULT_DAYS),
+            (true, false, ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS),
+            (false, true, ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS),
+            (true, true, ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS),
+        ]
+    );
+    assert_eq!(
+        (ASSISTANT_DEFAULT_DAYS, ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS),
+        (90, 30)
+    );
 
     let last = now + Duration::days(ASSISTANT_MAX_DAYS);
-    issue(&harness, json!({ "name": "year", "expiresAt": last })).await;
+    issue(
+        &harness,
+        json!({ "name": "year", "change": true, "expiresAt": last }),
+    )
+    .await;
     for (at, key) in [
         (last + Duration::seconds(1), "auth.error.assistant_expires"),
         (now, "auth.error.token_expires_past"),
@@ -183,6 +238,13 @@ async fn a_token_is_refused_to_the_owner_a_narrowed_caller_and_for_anyone_not_be
     let of = |who: Who| json!({ "name": "desk", "principalId": harness.principal(who).id });
     let mut narrowed = admin.clone();
     narrowed.scope = Scope::Functions(vec!["auth.*".to_owned()]);
+    let wide = json!({ "name": "desk", "change": true, "remove": true });
+    let mut peer = admin.clone();
+    peer.scope = Scope::Peer(PeerScope {
+        functions: vec!["auth.*".to_owned()],
+        level: Level::Admin,
+        on_behalf: false,
+    });
     let mut granted = harness.principal(Who::Reseller).clone();
     granted.grants.insert(ASSISTANT_MANAGE.to_owned(), true);
     let mut at_the_root = granted.clone();
@@ -198,6 +260,18 @@ async fn a_token_is_refused_to_the_owner_a_narrowed_caller_and_for_anyone_not_be
         (
             &narrowed,
             own.clone(),
+            ErrorCode::Forbidden,
+            "auth.error.assistant_scope",
+        ),
+        (
+            &narrowed,
+            wide.clone(),
+            ErrorCode::Forbidden,
+            "auth.error.assistant_scope",
+        ),
+        (
+            &peer,
+            wide,
             ErrorCode::Forbidden,
             "auth.error.assistant_scope",
         ),

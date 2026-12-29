@@ -33,6 +33,7 @@ pub const NOT_INTERNAL: &str = "keel.error.invoke_not_internal";
 pub const TOKEN_SCOPE: &str = "keel.error.token_scope";
 pub const TOKEN_LEVEL: &str = "keel.error.token_level";
 pub const TOKEN_ON_BEHALF: &str = "keel.error.token_on_behalf";
+pub const ONE: &str = "keel.error.assistant.one";
 
 pub fn level(access: &Access, principal: &Principal) -> Result<(), KeelError> {
     if principal.level >= access.level {
@@ -172,6 +173,18 @@ fn within_mark(function: &str, terms: Terms, principal: &Principal) -> bool {
 pub fn group(def: &FunctionDef, principal: &Principal) -> Result<(), KeelError> {
     if principal.is_assistant() {
         return Err(outside_scope(def.name()));
+    }
+    Ok(())
+}
+
+pub fn one(def: &FunctionDef, principal: &Principal, params: &Value) -> Result<(), KeelError> {
+    let several = def
+        .key()
+        .and_then(|key| params.get(key))
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.len() > 1);
+    if several && principal.is_assistant() {
+        return Err(KeelError::validation(ONE).param("function", def.name()));
     }
     Ok(())
 }
@@ -491,6 +504,33 @@ mod tests {
         let refused = group(&change, &token(true, true)).unwrap_err();
         assert_eq!(refused.key(), "keel.error.token_scope");
         group(&change, &principal(Level::User)).unwrap();
+    }
+
+    #[test]
+    fn a_caller_with_a_mark_names_one_object_by_the_key_whatever_its_scope() {
+        let keyed = keel_sdk::function::<Value, Value>("m.e.drop")
+            .kind(keel_types::Kind::Action)
+            .key("ids")
+            .handler(|call: keel_sdk::Call<Value>| async move { Ok(call.params().clone()) });
+        let several = serde_json::json!({ "ids": ["a", "b"] });
+        let token = assistant(false, true);
+        let mut inside = token.clone();
+        inside.scope = Scope::Functions(vec!["m.e.drop".to_owned()]);
+        for caller in [&token, &inside] {
+            let refused = one(&keyed, caller, &several).unwrap_err();
+            assert_eq!(refused.code(), ErrorCode::Validation);
+            assert_eq!(refused.key(), ONE);
+            assert_eq!(refused.params()["function"], "m.e.drop");
+        }
+        for single in [
+            serde_json::json!({ "ids": ["a"] }),
+            serde_json::json!({ "ids": "a" }),
+            serde_json::json!({}),
+        ] {
+            one(&keyed, &token, &single).unwrap();
+        }
+        one(&keyed, &principal(Level::User), &several).unwrap();
+        one(&acting("m.e.drop", Mode::Write), &token, &several).unwrap();
     }
 
     #[test]

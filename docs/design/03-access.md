@@ -508,15 +508,16 @@ with their level, never above the one they had at issue, under
 `Scope::Assistant { token, change, remove }`. That scope admits no function by name: a
 function is open only by its declaration ([02-functions.md](02-functions.md), "Functions open to
 assistants"). It contains no other scope, counts as narrowed and, with `change` and `remove` both
-false as every token is issued, writes nothing.
+false, writes nothing. The two are read from the row, are independent, are off unless the issue
+asks for them, and never change on a token that exists.
 
 `auth.assistant.create` issues one, under the permission `auth.assistant.manage`, which no level
 holds by default below `admin`, for a caller of `Scope::Full` alone, and only while the setting
 `keel.assistant.enabled` is on. Its person is the caller or, for a `reseller` or
-above, a principal below them; never the owner. It lives 90 days unless `expiresAt` says
-otherwise, 365 at most, may be held to `ipAllow`, and is shown once. `auth.assistant.list` lists
-these tokens and `auth.token.list` leaves them out. It ends as any token does: by
-`auth.token.revoke`, with its person, and with the way they signed in.
+above, a principal below them; never the owner. It lives 90 days, or 30 when it may change or
+remove, unless `expiresAt` says otherwise, 365 at most, may be held to `ipAllow`, and is shown
+once. `auth.assistant.list` lists these tokens and `auth.token.list` leaves them out. It ends as
+any token does: by `auth.token.revoke`, with its person, and with the way they signed in.
 
 ## What the SDK gives to modules
 

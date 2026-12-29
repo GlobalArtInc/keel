@@ -667,6 +667,11 @@ impl FunctionDef {
         self.assistant = Some(right);
     }
 
+    #[doc(hidden)]
+    pub fn close_to_assistants(&mut self) {
+        self.assistant = None;
+    }
+
     pub fn is_assistant_step(&self) -> bool {
         self.assistant_step
     }

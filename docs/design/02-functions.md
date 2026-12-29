@@ -389,16 +389,29 @@ The freeze, and with it the start of the server, fails when a declared function:
 
 - has a name that starts with `auth.`, `peer.`, `plugin.`, `update.`, `cluster.`, `settings.`,
   `webhook.`, `cron.`, `import.`, `keel.setup.` or `keel.restart`: these are closed for good;
-- is given a right other than `Read`: `Change` and `Remove` exist in the type and are refused;
-- is not `mode: read`, or its kind is none of `list`, `get`, `report` and `options`;
+- is given `Read` and is not `mode: read`, or its kind is none of `list`, `get`, `report` and
+  `options`;
+- is given `Change` or `Remove` and is not `mode: write`, or its kind is neither `action` nor
+  `form`;
 - is internal or opens a byte stream;
 - may hold a `once` value in its result or a `secret` one in its parameters, looked for in every
-  branch of the schema; what cannot be followed counts as marked.
+  branch of the schema; what cannot be followed counts as marked;
+- is given `Change` or `Remove` and may take a list at the top level of its parameters beside its
+  `key`; a parameter whose type the schema does not tell counts as a list;
+- is given `Change` while an action of the interface with the role `delete` or a destructive
+  confirmation calls it or opens it, or while the last part of its name is one of `delete`,
+  `remove`, `revoke`, `purge`, `clear`, `restore`, `rebuild`, `forget`, `disable`, `close`,
+  `reset`, `drop`, `destroy`, `uninstall` and `prune`. Such a function takes `Remove`.
+
+These rules judge what the module of the function declares, its own patches and actions included.
+When the patch or the action of another module, an extension among them, makes the function break
+a rule, the server starts, the function loses its right and the log carries a warning.
 
 For a principal of `Scope::Assistant` the token-scope guard reads no mask: the name must not be
 on the closed list, the function must declare a right, the token must hold it and `mode` must
 agree with it. The check stands on the entered call, on `call.invoke_internal` and on
-`keel.export`, and a group call is refused whole. Level, permission, component, module guards and
+`keel.export`, and a group call is refused whole. An array of more than one id in the `key` of
+the function answers `keel.error.assistant.one`. Level, permission, component, module guards and
 ownership apply as they do to the person.
 
 Every call of an assistant that reaches the dispatcher raises an audit event, reads and refusals

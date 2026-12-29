@@ -1068,6 +1068,7 @@ impl Inner {
         let outside = entered && handle.task().is_none();
         if entered {
             guards::scope(function.def(), handle.principal())?;
+            guards::one(function.def(), handle.principal(), params)?;
             if outside {
                 guards::component(&self.registry, function.name(), handle.principal())?;
             }
@@ -1479,6 +1480,7 @@ impl Inner {
             Entry::Internal => {
                 guards::only_internal(target.function.def())?;
                 guards::scope(target.function.def(), outer.principal())?;
+                guards::one(target.function.def(), outer.principal(), &params)?;
                 self.admit_inside(&target, &outer, &params, false).await?;
             }
         }

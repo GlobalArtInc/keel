@@ -794,6 +794,7 @@ export interface Principal {
   role: string;
   actor?: Principal | null;
   scope: Scope;
+  assistant?: AssistantScope | null;
   via: Via;
   externalId?: string | null;
   origin?: string | null;

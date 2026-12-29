@@ -9,10 +9,12 @@ use keel_types::ErrorCode;
 const LOOK: &str = "den.item.look";
 const PEEK: &str = "den.item.peek";
 const WRITE: &str = "den.item.write";
+const DROP: &str = "den.item.drop";
 const DOOR: &str = "den.door.look";
 const VAULT: &str = "den.vault.look";
 const STEP: &str = "den.vault.step";
 const INTERNAL_ONLY: &str = "keel.error.internal_only";
+const ONE: &str = "keel.error.assistant.one";
 const SETUP: &str = "keel.setup.admin";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 
@@ -22,6 +24,11 @@ struct Nothing {}
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Way {
     to: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Several {
+    ids: Vec<String>,
 }
 
 #[derive(Default)]
@@ -94,13 +101,24 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .level(Level::User)
                 .unowned()
                 .handler(|call: Call<Way>| async move {
-                    match call.params().to.as_str() {
+                    let to = call.params().to.clone();
+                    match to.as_str() {
                         PEEK => call.invoke(PEEK, json!({})).await,
-                        inner => call.invoke_internal(inner, json!({})).await,
+                        STEP => call.invoke_internal(STEP, json!({})).await,
+                        _ => call.invoke_internal(VAULT, json!({})).await,
                     }
                 }),
         )
+        .function(
+            function::<Several, Nothing>(DROP)
+                .kind(Kind::Action)
+                .key("ids")
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<Several>| async { Ok(Nothing {}) }),
+        )
         .for_assistants(AssistantRight::Read, &[LOOK, DOOR])
+        .for_assistants(AssistantRight::Remove, &[DROP])
         .steps_for_assistants(&[STEP])
         .provide::<dyn AuditSink>(TRAIL.clone());
     Ok(())
@@ -171,5 +189,25 @@ async fn an_assistant_reads_what_was_given_to_it_alone_and_every_call_of_it_is_a
         assert!(reply.data().is_some(), "{func}: {:?}", reply.error());
     }
     assert!(TRAIL.of("req-den-person").is_empty());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_call_of_an_assistant_names_one_object_and_a_call_of_a_person_any_number() {
+    let harness = Harness::new().module(&DEN).boot().await;
+    let person = harness.principal(Who::A1).clone();
+    let assistant = harness.assistant(Who::A1, &[AssistantRight::Remove]);
+    for (caller, ids, refused) in [
+        (&assistant, json!(["a"]), None),
+        (&assistant, json!(["a", "b"]), Some(ONE)),
+        (&assistant, json!(["a", "a"]), Some(ONE)),
+        (&person, json!(["a", "b"]), None),
+    ] {
+        let reply = harness
+            .call_as_principal(caller, DROP, json!({ "ids": ids }))
+            .await;
+        let key = reply.error().map(|error| error.key.as_str());
+        assert_eq!(key, refused, "{ids}");
+    }
     harness.finish().await;
 }
