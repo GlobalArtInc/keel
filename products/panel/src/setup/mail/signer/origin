@@ -1,2 +1,2 @@
 /^X-Keel-Origin[[:space:]]*:/ IGNORE
-/^Received:[[:space:]]+by [^[:space:]]+ \(.*, from userid ([0-9]+)\)/ PREPEND X-Keel-Origin: $1
+/^Received:[[:space:]]+by [^[:space:]]+ \([^)]*, from userid ([0-9]+)\)/ PREPEND X-Keel-Origin: $1
