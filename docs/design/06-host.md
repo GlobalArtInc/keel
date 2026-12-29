@@ -560,10 +560,10 @@ whole: whether the configuration is in place is known to the check alone, and Ke
 every read of a list. `bind` also needs the index `keel-dns-zones.conf` in `/etc/bind/keel` or in the
 root `named` of the policy, and is `partial` without it, so a BIND that root installed by hand is
 offered for finishing. The installer, `keel dns setup` and the manual way that came before them all
-make the index, and no package does. `mail` also needs `/etc/keel-mail-filter/rspamd.conf`, the
-configuration of the signer of the mail that the programs of the server send, and is `partial` without
-it. So a server whose mail an earlier release set up is offered for finishing, also when root has
-installed rspamd there. The agent only looks whether the file is there and reads nothing of the
+make the index, and no package does. `mail` also needs `/etc/keel-mail-filter/ready`, the mark that the
+signer of the mail that the programs of the server send is set up, and is `partial` without it. The
+setup writes the mark last. So a server whose mail an earlier release set up is offered for finishing,
+also when root has installed rspamd there, and so is one whose setup was cut short. The agent only looks whether the file is there and reads nothing of the
 configuration; when it cannot tell, it logs that and takes the program as prepared. `web` is
 `installed` with nginx and any PHP-FPM, whatever modules PHP has, since a module may have been removed
 on purpose. None of the four is removed from here.

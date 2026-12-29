@@ -582,7 +582,7 @@ instead of `postfix check`, since that one also writes to the spool of postfix.
 | `system_mail` | dovecot was installed before keel and serves mail of the users of the server; the refusal names it |
 | `postfix_check`, `dovecot_check` | postfix or dovecot refuses its configuration |
 | `vmail_taken`, `mail_filter_taken` | there is a user `vmail` or `keel-mail-filter` with the number 0 or without a group of that name |
-| `own_milter` | the mail of the programs of the server goes through somebody else's filter already: `main.cf` sets `non_smtpd_milters` or `cleanup_service_name`, or in `master.cf` the service `pickup` names another cleanup service or the service `cleanup` has options of its own |
+| `own_milter` | the mail of the programs of the server goes through somebody else's filter already: `main.cf` sets `non_smtpd_milters`, `cleanup_service_name`, `header_checks`, or `mime_header_checks` or `nested_header_checks` to something else than `$header_checks`, or in `master.cf` the service `pickup` names another cleanup service or such checks or the service `cleanup` has options of its own; or `receive_override_options`, of `pickup` or of `main.cf`, holds `no_header_body_checks`, and then postfix would skip the rules that tell the signer who has sent a letter |
 | `own_master_cf` | `/etc/postfix/master.cf` is missing or does not have exactly one service `pickup` |
 | `mail_filter_check` | rspamd refuses the configuration of the signer |
 | `policy`, `policy_layout` | `/etc/keel/agent.yaml` does not parse, or is laid out so that the class `mail_signing` cannot be added to it without a change of anything else |
@@ -614,15 +614,20 @@ stopped, and its configuration is not touched.
 - In `master.cf` the service `pickup` gets `-o cleanup_service_name=keel-cleanup`, and at the end of the
   file comes the service `keel-cleanup`, a second `cleanup` that asks the signer. Mail that comes over
   SMTP goes through the service `cleanup` as before. The rest of the file stays as it is.
-- `keel-cleanup` reads `/etc/keel-mail-filter/origin` as its first `header_checks`. The rules drop
+- `keel-cleanup` reads `/etc/keel-mail-filter/origin` as its `header_checks`. The rules drop
   every header `X-Keel-Origin` a program has written and add one with the number of the user postfix
-  names in the `Received` line of its own. `sign.lua` reads it and lets the domain of `From` be signed
+  names in the first parentheses of the `Received` line of its own; what a letter manages to append to
+  that line stands behind them and is not read. `sign.lua` reads it and lets the domain of `From` be signed
   only when `/var/lib/keel-panel-dkim/signers` names that user for that domain.
   The file is root's and lies outside the `file_roots` of the policy, so the panel cannot rewrite it.
-  A `header_checks` of `main.cf` follows after ours, and of a line both have a rule for, postfix
-  applies the first. `mime_header_checks` and `nested_header_checks` are written out as `main.cf` has
-  them, or empty: by default postfix takes `header_checks` for them, and an attached letter would be
-  changed.
+  `mime_header_checks` and `nested_header_checks` are written out empty: by default postfix takes
+  `header_checks` for them, and an attached letter would be changed.
+- The signer does not work beside a filter or checks of root for that mail, since `keel-cleanup` would
+  pass them by. On a server that has them the setup refuses with `own_milter` and changes nothing. When
+  root adds them after the signer, the next `keel panel setup mail` of root takes the option of `pickup`
+  and the service `keel-cleanup` out of `master.cf`, leaves the rest of the file as it is, reloads postfix
+  and then refuses with the same key, so the mail goes the way root has set. The check of the panel
+  changes nothing and names that command. Until the setup runs again, that mail still goes past them.
 - When the signer does not answer, postfix sends the letter as it is; a signer that hangs costs a letter
   about ten seconds. A process of the signer that hangs is killed and replaced by its main process in
   about half a minute.
@@ -634,8 +639,10 @@ stopped, and its configuration is not touched.
   ([06-host.md](06-host.md)); then `keel-privileged.service` is restarted.
 
 Dovecot and postfix are started and reloaded before the signer, so a signer that does not start leaves
-the mail working. Once the signer is set up, a later run without `--turn-on` does not start it when root
-has stopped it.
+the mail working. The last thing the setup writes is the mark `/etc/keel-mail-filter/ready`, and before it
+changes a file of the signer or takes the signer out of `master.cf` it removes the mark. While there is no
+mark, the panel shows the mail as unfinished, and the next run starts the signer as one that is new. With
+the mark, a later run without `--turn-on` does not start it when root has stopped it.
 
 `keel panel setup ftp` installs `vsftpd` and `libpam-pwdfile` and makes `/etc/vsftpd`, in it `keel` and
 `keel-users` with mode `0700`, and an empty `keel/keel-panel-passwd` with mode `0600` when there is none.

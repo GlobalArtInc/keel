@@ -214,8 +214,12 @@ protocol lmtp {
 ";
 
 pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    if !setup.is_check() {
+        signer::give_way(setup)?;
+    }
     let missing = setup.install_after(&PACKAGES, prepare)?;
     if setup.is_check() {
+        signer::give_way(setup)?;
         fits(setup, &missing)?;
     }
     let to_come: &[&str] = match setup.is_check() {
@@ -279,12 +283,12 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
             setup.say(&format!("==> put {} back as it was", change.file));
             setup.restore(&change.found, &change.after)?;
         }
+        signer.put_back(setup)?;
         return Err(refused);
     }
     setup.service(&DOVECOT_UNIT)?;
     setup.service(&POSTFIX_UNIT)?;
-    signer.turn_on(setup)?;
-    setup.refresh(&signer::AGENT)
+    signer.turn_on(setup)
 }
 
 pub(super) fn before_packages(setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -874,9 +878,11 @@ done
         (
             POSTCONF,
             r#"[ ! -e "$here/bad-postfix" ] || { echo "main.cf: bad" >&2; exit 1; }
-if [ "$1" = -P ]; then
+if [ "$1" = -xP ]; then
   [ ! -e "$here/deaf-master" ] || exit 0
+  [ ! -e "$here/late-override" ] || echo 'pickup/unix/receive_override_options = no_header_body_checks'
   sed -n -e 's|^  -o cleanup_service_name=|pickup/unix/cleanup_service_name = |p' \
+    -e 's|^  -o header_checks=|keel-cleanup/unix/header_checks = |p' \
     -e 's|^  -o { non_smtpd_milters = |keel-cleanup/unix/non_smtpd_milters = |p' "$here/etc/postfix/master.cf"
   exit
 fi
@@ -896,6 +902,7 @@ fi
     const MASTER_CF: &str = "/etc/postfix/master.cf";
     const STOCK_MASTER: &str = "pickup unix n - y 60 1 pickup\ncleanup unix n - y - 0 cleanup\n";
     const FILTER_CONF: &str = "/etc/keel-mail-filter/rspamd.conf";
+    const READY: &str = "/etc/keel-mail-filter/ready";
     const SEAL: &str = "/etc/keel/mail-keys.key";
     const KEEL_POLICY: &str = "/etc/keel/agent.yaml";
     const KEEL_POLICY_TEXT: &str = include_str!("../../../../deploy/agent.yaml");
@@ -1062,6 +1069,7 @@ fi
                     "write /etc/keel/mail-keys.key",
                     "enable keel-mail-filter.service",
                     "start keel-mail-filter.service",
+                    "write /etc/keel-mail-filter/ready",
                 ],
                 "refusal": null,
             })
@@ -1094,6 +1102,7 @@ start keel-mail-filter.service
             (PASSWORD_FILE, 0o640),
             (DROP_IN, 0o644),
             (FILTER_CONF, 0o644),
+            (READY, 0o644),
             ("/var/lib/keel-panel-dkim", 0o750),
             ("/var/lib/keel-mail-filter", 0o700),
             (SEAL, 0o600),
@@ -1227,7 +1236,7 @@ start keel-mail-filter.service
     #[test]
     fn what_cannot_be_prepared_is_refused_before_anything_changes() {
         type Case = (&'static str, &'static str, fn(&Room));
-        let cases: [Case; 27] = [
+        let cases: [Case; 29] = [
             ("not_debian", "apt-get", |room| {
                 room.remove("usr/bin/apt-get")
             }),
@@ -1265,6 +1274,16 @@ start keel-mail-filter.service
             ),
             ("own_milter", "cleanup_service_name = pre", |room| {
                 room.put(MAIN_CF, "cleanup_service_name = pre\n");
+            }),
+            ("own_milter", "header_checks = regexp:/etc/a", |room| {
+                room.put(MAIN_CF, "header_checks = regexp:/etc/a\n");
+            }),
+            ("own_milter", "no_header_body_checks", |room| {
+                let own = "  -o receive_override_options=no_header_body_checks\n";
+                room.put(
+                    MASTER_CF,
+                    &STOCK_MASTER.replacen('\n', &format!("\n{own}"), 1),
+                );
             }),
             ("own_master_cf", MASTER_CF, |room| room.remove(MASTER_CF)),
             ("policy", KEEL_POLICY, |room| {
@@ -1410,6 +1429,7 @@ start keel-mail-filter.service
             "late-postfix",
             "deaf-postfix",
             "deaf-master",
+            "late-override",
             "late-filter",
         ] {
             let room = Room::with_mail();
@@ -1423,6 +1443,103 @@ start keel-mail-filter.service
             }
             assert!(!room.read("log").contains(".service"), "{late}");
         }
+
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        room.put(FILTER_CONF, "older");
+        room.put("late-filter", "");
+        let before = room.files();
+        assert!(room.run(APPLY).is_err());
+        assert_eq!(room.files(), before);
+        assert!(room.path(READY).exists());
+    }
+
+    #[test]
+    fn a_filter_root_adds_later_gets_the_mail_and_the_signer_comes_back_after_it() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        let (main, signed) = (room.read(MAIN_CF), room.read(MASTER_CF));
+        let skips = |master: &str| {
+            let own = "  -o receive_override_options=no_header_body_checks\ncleanup unix n - y";
+            master.replace("cleanup unix n - y", own)
+        };
+        for (file, own, ours, left) in [
+            (
+                MAIN_CF,
+                main.clone() + "non_smtpd_milters = inet:a\n",
+                &main,
+                STOCK_MASTER.to_owned(),
+            ),
+            (
+                MAIN_CF,
+                main.clone() + "header_checks = pcre:/a\n",
+                &main,
+                STOCK_MASTER.to_owned(),
+            ),
+            (MASTER_CF, skips(&signed), &signed, skips(STOCK_MASTER)),
+        ] {
+            room.put(file, &own);
+            room.put("log", "");
+            let answer = room.json();
+            assert_eq!(answer["refusal"]["key"], "own_milter");
+            let said = answer["refusal"]["detail"].as_str().unwrap();
+            assert!(
+                said.contains("run by root, takes the signer of keel out"),
+                "{said}"
+            );
+
+            let refused = room.run(APPLY).unwrap_err().to_string();
+            assert!(
+                refused.contains("has taken the signer of keel out"),
+                "{refused}"
+            );
+            assert_eq!(room.read(MASTER_CF), left);
+            assert_eq!(room.read("log"), "reload postfix.service\n");
+            assert!(!room.path(READY).exists());
+
+            let before = room.files();
+            let refused = room.run(APPLY).unwrap_err().to_string();
+            assert!(refused.contains("The setup changes nothing"), "{refused}");
+            assert_eq!(room.files(), before);
+
+            room.put(file, ours);
+            room.run(APPLY).unwrap();
+            assert_eq!(room.read(MASTER_CF), signed);
+            assert!(room.path(READY).exists());
+        }
+
+        room.put(MAIN_CF, &(main + "header_checks = pcre:/a\n"));
+        room.put("reload-fails", "");
+        let failed = room.run(APPLY);
+        assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
+        assert_eq!(room.read(MASTER_CF), STOCK_MASTER);
+        room.remove("reload-fails");
+        room.put("postfix.service.active", "");
+        room.put("log", "");
+        assert!(room.run(APPLY).is_err());
+        assert_eq!(room.read("log"), "reload postfix.service\n");
+    }
+
+    #[test]
+    fn a_setup_cut_short_before_the_signer_runs_is_finished_by_the_next_one() {
+        let room = Room::with_mail();
+        room.put("start-fails", "");
+        let failed = room.run(APPLY);
+        assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
+        assert!(room.read(MASTER_CF).contains("keel-cleanup"));
+        assert!(!room.path(READY).exists());
+
+        room.remove("start-fails");
+        room.remove(&format!("{FILTER}.enabled"));
+        fs::remove_dir_all(room.path("run/keel-setup")).unwrap();
+        room.run(APPLY).unwrap();
+        for state in ["enabled", "active"] {
+            assert!(room.path(&format!("{FILTER}.{state}")).exists(), "{state}");
+            room.remove(&format!("{FILTER}.{state}"));
+        }
+        assert!(room.path(READY).exists());
+        room.run(APPLY).unwrap();
+        assert!(!room.path(&format!("{FILTER}.active")).exists());
     }
 
     #[test]

@@ -2,19 +2,31 @@ use std::ops::Range;
 
 use keel::setup::Fault;
 
-use super::super::{Line, value_of};
-use super::own_milter;
+use super::super::{Line, MAIN_CF, value_of};
 
 pub(super) const FILE: &str = "/etc/postfix/master.cf";
 pub(super) const CLEANUP: &str = "cleanup";
 pub(super) const CLEANUP_NAME: &str = "cleanup_service_name";
-const PICKUP: &str = "pickup";
-const OURS: &str = "keel-cleanup";
+pub(super) const PICKUP: &str = "pickup";
+pub(super) const OURS: &str = "keel-cleanup";
 const PICKED_UP: &str = "  -o cleanup_service_name=keel-cleanup\n";
-const SERVICE: &str = include_str!("master.cf");
-const ORIGIN: &str = "regexp:/etc/keel-mail-filter/origin";
-const HEADER_CHECKS: &str = "header_checks";
-const OF_THE_PARTS: [&str; 2] = ["mime_header_checks", "nested_header_checks"];
+const LEADS_TO_OURS: &str = "cleanup_service_name=keel-cleanup";
+pub(super) const SERVICE: &str = include_str!("master.cf");
+pub(super) const LOCAL_MILTERS: &str = "non_smtpd_milters";
+pub(super) const MILTER: &str = "unix:/run/keel-mail-filter/milter.sock";
+pub(super) const HEADER_CHECKS: &str = "header_checks";
+pub(super) const ORIGIN: &str = "regexp:/etc/keel-mail-filter/origin";
+const MIME_CHECKS: &str = "mime_header_checks";
+const NESTED_CHECKS: &str = "nested_header_checks";
+pub(super) const OVERRIDES: &str = "receive_override_options";
+pub(super) const FILTERS: [&str; 6] = [
+    LOCAL_MILTERS,
+    CLEANUP_NAME,
+    HEADER_CHECKS,
+    MIME_CHECKS,
+    NESTED_CHECKS,
+    OVERRIDES,
+];
 const FIELDS: usize = 8;
 
 struct Entry {
@@ -32,46 +44,73 @@ impl Entry {
     }
 }
 
-pub(super) fn service_of(main: &[Line<'_>]) -> String {
-    let foreign = value_of(main, HEADER_CHECKS);
-    let whole = match foreign.as_str() {
-        "" => ORIGIN.to_owned(),
-        foreign => format!("{ORIGIN}, {foreign}"),
+pub(super) fn is_free(name: &str, value: &str) -> bool {
+    match name {
+        LOCAL_MILTERS => matches!(value, "" | MILTER),
+        CLEANUP_NAME => matches!(value, "" | CLEANUP),
+        MIME_CHECKS | NESTED_CHECKS => matches!(
+            value,
+            "" | "$header_checks" | "${header_checks}" | "$(header_checks)"
+        ),
+        OVERRIDES => value
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .all(|option| {
+                matches!(
+                    option,
+                    "" | "no_unknown_recipient_checks" | "no_address_mappings" | "no_milters"
+                )
+            }),
+        _ => value.is_empty(),
+    }
+}
+
+pub(super) fn reason(found: &str, name: &str) -> String {
+    let why = match name {
+        OVERRIDES => "postfix skips the rules that tell the signer who has sent a letter",
+        _ => "the mail of the programs of this server goes through a filter of its own already",
     };
-    let mut service = SERVICE.replace(&place_of(HEADER_CHECKS), &whole);
-    for name in OF_THE_PARTS {
-        let is_set = main.iter().any(|(known, _)| *known == name.as_bytes());
-        let value = match is_set {
-            true => with_foreign(&value_of(main, name), &foreign),
-            false => foreign.clone(),
-        };
-        service = service.replace(&place_of(name), &value);
+    format!("{found}, so {why}")
+}
+
+pub(super) fn other_filter(main: &[Line<'_>], master: &[u8]) -> Option<String> {
+    let entries = entries_of(master);
+    let named =
+        |name: &str| -> Vec<&Entry> { entries.iter().filter(|entry| entry.name == name).collect() };
+    let pickups = named(PICKUP);
+    let sets_its_own = |pickup: &&Entry| pickup.option(OVERRIDES).is_some();
+    let is_overridden = !pickups.is_empty() && pickups.iter().all(sets_its_own);
+    for name in FILTERS {
+        let value = value_of(main, name);
+        if !is_free(name, &value) && !(name == OVERRIDES && is_overridden) {
+            return Some(reason(&format!("{MAIN_CF} sets {name} = {value}"), name));
+        }
     }
-    service
-}
-
-fn place_of(name: &str) -> String {
-    format!("@{name}@")
-}
-
-fn with_foreign(value: &str, foreign: &str) -> String {
-    let value = value
-        .replace("${header_checks}", foreign)
-        .replace("$(header_checks)", foreign);
-    let mut parts = value.split("$header_checks");
-    let mut whole = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let is_longer = part.starts_with(|c: char| c == '_' || c.is_ascii_alphanumeric());
-        whole.push_str(match is_longer {
-            true => "$header_checks",
-            false => foreign,
-        });
-        whole.push_str(part);
+    let cleanups = named(CLEANUP);
+    if let Some((name, _)) = cleanups.iter().find_map(|entry| entry.options.first()) {
+        let found = format!("{FILE} gives the service {CLEANUP} its own {name}");
+        return Some(reason(&found, name));
     }
-    whole
+    for pickup in pickups {
+        for name in FILTERS.into_iter().filter(|name| *name != LOCAL_MILTERS) {
+            let is_fine = |value: &str| match name {
+                CLEANUP_NAME => value == OURS,
+                _ => is_free(name, value),
+            };
+            if let Some(value) = pickup.option(name)
+                && !is_fine(value)
+            {
+                let found = format!(
+                    "{FILE} gives the service {PICKUP}/{} {name}={value}",
+                    pickup.kind
+                );
+                return Some(reason(&found, name));
+            }
+        }
+    }
+    None
 }
 
-pub(super) fn wired(before: &[u8], service: &str) -> Result<(Vec<u8>, bool), Fault> {
+pub(super) fn wired(before: &[u8]) -> Result<(Vec<u8>, bool), Fault> {
     let entries = entries_of(before);
     let named =
         |name: &str| -> Vec<&Entry> { entries.iter().filter(|entry| entry.name == name).collect() };
@@ -85,28 +124,13 @@ pub(super) fn wired(before: &[u8], service: &str) -> Result<(Vec<u8>, bool), Fau
             ),
         ));
     };
-    let mut cleanups = named(CLEANUP).into_iter();
-    if let Some((name, _)) = cleanups.find_map(|entry| entry.options.first()) {
-        return Err(own_milter(&format!(
-            "{FILE} gives the service {CLEANUP} its own {name}"
-        )));
-    }
-    let is_wired = match pickup.option(CLEANUP_NAME) {
-        None => false,
-        Some(OURS) => true,
-        Some(other) => {
-            return Err(own_milter(&format!(
-                "{FILE} gives the service {PICKUP}/{} {CLEANUP_NAME}={other}",
-                pickup.kind
-            )));
-        }
-    };
+    let is_wired = pickup.option(CLEANUP_NAME) == Some(OURS);
     let mut edits = Vec::new();
     if !is_wired {
         let end = pickup.place.end;
         edits.push((end..end, PICKED_UP));
     }
-    let mut text = service;
+    let mut text = SERVICE;
     for entry in named(OURS) {
         edits.push((entry.place.clone(), text));
         text = "";
@@ -126,6 +150,60 @@ pub(super) fn wired(before: &[u8], service: &str) -> Result<(Vec<u8>, bool), Fau
     }
     after.extend_from_slice(&before[at..]);
     Ok((after, is_wired))
+}
+
+pub(super) fn unwired(before: &[u8]) -> Result<Vec<u8>, Fault> {
+    let entries = entries_of(before);
+    let (mut after, mut at) = (Vec::with_capacity(before.len()), 0);
+    for entry in &entries {
+        let place = entry.place.clone();
+        after.extend_from_slice(&before[at..place.start]);
+        at = place.end;
+        match entry.name.as_str() {
+            OURS => {}
+            PICKUP => after.extend(without_ours(&before[place])),
+            _ => after.extend_from_slice(&before[place]),
+        }
+    }
+    after.extend_from_slice(&before[at..]);
+    let left = |entry: &Entry| {
+        let mut options = entry.options.clone();
+        if entry.name == PICKUP {
+            options.retain(|(name, value)| name != CLEANUP_NAME || value != OURS);
+        }
+        (entry.name.clone(), entry.kind.clone(), options)
+    };
+    let wanted = entries.iter().filter(|entry| entry.name != OURS).map(left);
+    let found = entries_of(&after);
+    let found = found
+        .into_iter()
+        .map(|entry| (entry.name, entry.kind, entry.options));
+    match wanted.eq(found) {
+        true => Ok(after),
+        false => Err(Fault::refused(
+            "own_master_cf",
+            format!(
+                "the setup cannot take the signer of keel out of {FILE} by itself; take {CLEANUP_NAME}={OURS} of the service {PICKUP} and the service {OURS} out of the file, run postfix reload and the setup again"
+            ),
+        )),
+    }
+}
+
+fn without_ours(entry: &[u8]) -> Vec<u8> {
+    let mut left = Vec::with_capacity(entry.len());
+    for line in entry.split_inclusive(|byte| *byte == b'\n') {
+        let is_comment = line.trim_ascii_start().starts_with(b"#");
+        match std::str::from_utf8(line) {
+            Ok(text) if !is_comment && words_of(text).contains(&LEADS_TO_OURS) => {
+                let text = text.replace(PICKED_UP.trim(), "");
+                if !text.trim().is_empty() {
+                    left.extend_from_slice(text.as_bytes());
+                }
+            }
+            _ => left.extend_from_slice(line),
+        }
+    }
+    left
 }
 
 fn entries_of(text: &[u8]) -> Vec<Entry> {
@@ -227,107 +305,166 @@ maildrop  unix  -       n       n       -       -       pipe
   flags=DRXhu user=vmail argv=/usr/bin/maildrop -d ${recipient}
 ";
 
-    fn service(main: &str) -> String {
-        service_of(&lines_of(main.as_bytes()))
+    fn through(master: &str) -> (String, bool) {
+        let (after, is_wired) = wired(master.as_bytes()).unwrap();
+        (String::from_utf8(after).unwrap(), is_wired)
     }
 
-    fn through(master: &str) -> Result<(String, bool), Fault> {
-        let (after, is_wired) = wired(master.as_bytes(), &service(""))?;
-        Ok((String::from_utf8(after).unwrap(), is_wired))
-    }
-
-    fn checks(main: &str) -> Vec<String> {
-        let service = service(main);
-        let lines = service
-            .lines()
-            .filter(|line| line.contains("header_checks"));
-        lines
-            .map(|line| {
-                let (_, value) = line.split_once(" = ").unwrap();
-                value.trim_end_matches('}').trim().to_owned()
-            })
-            .collect()
+    fn back(master: &str) -> Result<String, Fault> {
+        unwired(master.as_bytes()).map(|after| String::from_utf8(after).unwrap())
     }
 
     #[test]
     fn local_mail_is_led_to_our_service_and_every_other_byte_stays() {
         let line = "pickup    unix  n       -       y       60      1       pickup\n";
         let pickup = [line, PICKED_UP].concat();
-        let (after, is_wired) = through(STOCK).unwrap();
+        let (after, is_wired) = through(STOCK);
         assert!(!is_wired);
-        assert_eq!(after, STOCK.replace(line, &pickup) + &service(""));
-        assert_eq!(through(&after).unwrap(), (after.clone(), true));
+        assert_eq!(after, STOCK.replace(line, &pickup) + SERVICE);
+        assert_eq!(through(&after), (after.clone(), true));
 
         let older = after.replace("  -o milter_macro_daemon_name=keel-local\n", "");
         assert_ne!(older, after);
         let doubled = older + "# kept\nkeel-cleanup unix n - n - 0 cleanup\n  -v\n";
-        assert_eq!(through(&doubled).unwrap(), (after + "# kept\n", true));
+        assert_eq!(through(&doubled), (after + "# kept\n", true));
 
         let last = "cleanup unix n - y - 0 cleanup\npickup fifo n - - 60 1 pickup\n  # a\n  -v";
-        let (after, _) = through(last).unwrap();
-        assert_eq!(after, format!("{last}\n{PICKED_UP}{}", service("")));
+        let (after, _) = through(last);
+        assert_eq!(after, format!("{last}\n{PICKED_UP}{SERVICE}"));
     }
 
     #[test]
-    fn a_way_of_its_own_for_local_mail_is_refused() {
+    fn ours_is_taken_out_and_every_other_byte_stays() {
+        let (whole, _) = through(STOCK);
+        assert_eq!(back(&whole).unwrap(), STOCK);
+        assert_eq!(back(STOCK).unwrap(), STOCK);
+
+        let rest = "# of root\nsmtps inet n - y - - smtpd\n  -o a=b\n";
+        let own = "pickup unix n - y 60 1 pickup\n    # of root\n    -o a=caf\u{e9}\n";
+        let ours = "    -o cleanup_service_name=keel-cleanup\n";
+        let text = [own, ours, "    -v\n", SERVICE, rest].concat();
+        assert_eq!(back(&text).unwrap(), [own, "    -v\n", rest].concat());
+        let joined = "pickup unix n - y 60 1 pickup -o cleanup_service_name=keel-cleanup -v\n";
+        assert_eq!(back(joined).unwrap(), "pickup unix n - y 60 1 pickup  -v\n");
+
+        let other = own.to_owned() + "  -o cleanup_service_name=keel-cleanup2\n";
+        assert_eq!(back(&other).unwrap(), other);
+        let refused = back(&(own.to_owned() + "  -o { cleanup_service_name = keel-cleanup }\n"));
+        assert!(
+            matches!(
+                refused,
+                Err(Fault::Refused {
+                    key: "own_master_cf",
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_way_of_its_own_for_local_mail_is_seen() {
         let pickup = "pickup unix n - y 60 1 pickup\n";
-        for (key, master) in [
+        let ours = [pickup, PICKED_UP].concat();
+        let seen =
+            |main: &str, master: &str| other_filter(&lines_of(main.as_bytes()), master.as_bytes());
+        let skips = "receive_override_options = no_address_mappings,\n no_header_body_checks\n";
+        for (named, main, master) in [
             (
-                "own_milter",
+                "cleanup_service_name=pre",
+                "",
                 format!("{pickup}  -o cleanup_service_name=pre\n"),
             ),
             (
-                "own_milter",
+                "cleanup_service_name=pre",
+                "",
                 format!("{pickup}  -v\n# a\n  -ocleanup_service_name=pre\n"),
             ),
             (
-                "own_milter",
-                format!("{pickup}  -o {{ cleanup_service_name = pre }}\n"),
+                "cleanup_service_name=pre",
+                "",
+                format!("{ours}  -o {{ cleanup_service_name = pre }}\n"),
             ),
             (
-                "own_milter",
-                format!(
-                    "{pickup}  -o cleanup_service_name=keel-cleanup -o cleanup_service_name=pre\n"
-                ),
-            ),
-            (
-                "own_milter",
+                "its own body_checks",
+                "",
                 format!("{pickup}cleanup unix n - y - 0 cleanup\n  -o body_checks=regexp:/a\n"),
             ),
-            ("own_master_cf", STOCK.replace("pickup  ", "#pickup ")),
-            ("own_master_cf", [pickup, pickup].concat()),
+            (
+                "header_checks=pcre:/a",
+                "",
+                format!("{ours}  -o header_checks=pcre:/a\n"),
+            ),
+            (
+                "non_smtpd_milters = inet:a",
+                "non_smtpd_milters = inet:a\n",
+                ours.clone(),
+            ),
+            (
+                "main.cf sets header_checks",
+                "header_checks = pcre:/a\n",
+                ours.clone(),
+            ),
+            (
+                "mime_header_checks",
+                "mime_header_checks = pcre:/a\n",
+                ours.clone(),
+            ),
+            (
+                "nested_header_checks",
+                "nested_header_checks = $header_checks pcre:/a\n",
+                ours.clone(),
+            ),
+            (
+                "no_header_body_checks, so postfix skips",
+                skips,
+                ours.clone(),
+            ),
+            (
+                "receive_override_options = $own",
+                "receive_override_options = $own\n",
+                ours.clone(),
+            ),
+            (
+                "receive_override_options=no_header_body_checks, so postfix skips",
+                "",
+                format!("{ours}  -o receive_override_options=no_header_body_checks\n"),
+            ),
         ] {
-            let refused = through(&master);
+            let found = seen(main, &master);
             assert!(
-                matches!(refused, Err(Fault::Refused { key: found, .. }) if found == key),
-                "{master} {refused:?}"
+                found.as_ref().is_some_and(|found| found.contains(named)),
+                "{named}: {found:?}"
             );
+        }
+        let defaults = "header_checks =\nmime_header_checks = $header_checks\nnested_header_checks = ${header_checks}\nreceive_override_options = no_address_mappings\nnon_smtpd_milters =\n";
+        for (main, master) in [
+            ("", STOCK.to_owned()),
+            (defaults, ours.clone()),
+            (skips, format!("{ours}  -o receive_override_options=\n")),
+        ] {
+            assert_eq!(seen(main, &master), None);
         }
     }
 
     #[test]
-    fn checks_of_headers_of_the_server_go_on_after_ours_and_ours_never_reach_the_parts() {
-        let ours = "regexp:/etc/keel-mail-filter/origin";
-        assert_eq!(checks(""), [ours, "", ""]);
-        assert_eq!(checks("header_checks =\n"), [ours, "", ""]);
-        let after = format!("{ours}, regexp:/etc/a, pcre:/etc/b");
-        assert_eq!(
-            checks("header_checks = regexp:/etc/a,\n  pcre:/etc/b\n"),
-            [
-                after.as_str(),
-                "regexp:/etc/a, pcre:/etc/b",
-                "regexp:/etc/a, pcre:/etc/b"
-            ]
-        );
-        assert_eq!(
-            checks(
-                "header_checks = regexp:/etc/a\nmime_header_checks = ${header_checks} $header_checks $header_checks_x\nnested_header_checks =\n"
-            ),
-            [
-                format!("{ours}, regexp:/etc/a").as_str(),
-                "regexp:/etc/a regexp:/etc/a $header_checks_x",
-                ""
-            ]
-        );
+    fn a_server_without_one_way_for_local_mail_is_refused() {
+        let pickup = "pickup unix n - y 60 1 pickup\n";
+        for master in [
+            STOCK.replace("pickup  ", "#pickup "),
+            [pickup, pickup].concat(),
+        ] {
+            let refused = wired(master.as_bytes());
+            assert!(
+                matches!(
+                    refused,
+                    Err(Fault::Refused {
+                        key: "own_master_cf",
+                        ..
+                    })
+                ),
+                "{refused:?}"
+            );
+        }
     }
 }

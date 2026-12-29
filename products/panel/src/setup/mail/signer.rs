@@ -12,7 +12,7 @@ use rand::rngs::SysRng;
 
 use super::{
     Change, FOR_A_CHANGE, FOR_A_QUESTION, Line, MAIN_CF, Owner, PLAIN, POSTCONF, POSTFIX_UNIT,
-    accepts, value_of,
+    accepts, lines_of,
 };
 
 pub(super) const RSPAMD: &str = "rspamd";
@@ -20,13 +20,14 @@ pub(super) const UNIT: Service = Service {
     unit: "keel-mail-filter.service",
     refresh: Refresh::Restart,
 };
-pub(super) const AGENT: Service = Service {
+const AGENT: Service = Service {
     unit: "keel-privileged.service",
     refresh: Refresh::Restart,
 };
 const STOCK_UNIT: &str = "rspamd.service";
 const USER: &str = "keel-mail-filter";
 const CONF: &str = "/etc/keel-mail-filter/rspamd.conf";
+const READY: &str = "/etc/keel-mail-filter/ready";
 const STATE: &str = "/var/lib/keel-mail-filter";
 const SEAL: &str = "/etc/keel/mail-keys.key";
 const SEAL_LENGTH: usize = 32;
@@ -100,12 +101,12 @@ const FILES: [(&str, &str, &Service); 4] = [
 const SYSTEMCTL: &str = "systemctl";
 const RUNUSER: &str = "runuser";
 const CONFIGTEST: [&str; 8] = ["-u", USER, "--", "rspamadm", "configtest", "-s", "-c", CONF];
-const LOCAL_MILTERS: &str = "non_smtpd_milters";
-const MILTER: &str = "unix:/run/keel-mail-filter/milter.sock";
+const LEFT_ALONE: &str = "The setup changes nothing, and that mail goes on as before";
 
 pub(super) struct Signer {
     files: Vec<Change>,
     policy: Option<(Found, String)>,
+    ready: Found,
     is_wired: bool,
 }
 
@@ -117,17 +118,47 @@ pub(super) fn keep_the_stock_one_off(setup: &mut Setup<'_>) -> Result<(), Fault>
     setup.done(SYSTEMCTL, &["mask", STOCK_UNIT], FOR_A_CHANGE)
 }
 
+pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    let (main, master) = (setup.file(MAIN_CF)?, setup.file(master_cf::FILE)?);
+    let before = master.content().unwrap_or_default();
+    let main = lines_of(main.content().unwrap_or_default());
+    let Some(other) = master_cf::other_filter(&main, before) else {
+        return Ok(());
+    };
+    let after = master_cf::unwired(before)?;
+    if after == before && !setup.is_stale(&POSTFIX_UNIT)? {
+        return Ok(());
+    }
+    setup.give_way();
+    let ready = setup.file(READY)?;
+    setup.remove(&ready)?;
+    setup.write(&master, &after, PLAIN, Some(&POSTFIX_UNIT))?;
+    setup.refresh(&POSTFIX_UNIT)?;
+    let done = match setup.is_check() {
+        true => format!(
+            "keel panel setup mail, run by root, takes the signer of keel out of {}, and then that mail goes on as root has set it",
+            master_cf::FILE
+        ),
+        false => format!(
+            "The setup has taken the signer of keel out of {}, so that mail goes on as root has set it",
+            master_cf::FILE
+        ),
+    };
+    Err(own_milter(&other, &done))
+}
+
 impl Signer {
     pub(super) fn of(
         setup: &mut Setup<'_>,
         main: &[Line<'_>],
         has_postfix: bool,
     ) -> Result<Self, Fault> {
-        has_no_other_milter(main)?;
-        let service = master_cf::service_of(main);
         let master = setup.file(master_cf::FILE)?;
+        if let Some(other) = master_cf::other_filter(main, master.content().unwrap_or_default()) {
+            return Err(own_milter(&other, LEFT_ALONE));
+        }
         let (wired, is_wired) = match master.content() {
-            Some(before) => master_cf::wired(before, &service)?,
+            Some(before) => master_cf::wired(before)?,
             None if has_postfix => {
                 return Err(Fault::refused(
                     "own_master_cf",
@@ -137,7 +168,7 @@ impl Signer {
                     ),
                 ));
             }
-            None => (service.into_bytes(), false),
+            None => (master_cf::SERVICE.as_bytes().to_vec(), false),
         };
         let mut files = Vec::new();
         for (file, text, service) in FILES {
@@ -157,16 +188,28 @@ impl Signer {
         Ok(Self {
             files,
             policy: allowed(setup)?,
+            ready: setup.file(READY)?,
             is_wired,
         })
     }
 
     pub(super) fn prepare(&mut self, setup: &mut Setup<'_>) -> Result<Vec<Change>, Fault> {
+        let changes = |change: &Change| change.found.content() != Some(change.after.as_slice());
+        if self.policy.is_some() || self.files.iter().any(changes) {
+            setup.remove(&self.ready)?;
+        }
         for (folder, rights) in FOLDERS {
             setup.own_folder(folder, rights)?;
         }
-        setup.bring(&UNIT, !self.is_wired)?;
+        setup.bring(&UNIT, !self.is_wired || self.ready.content().is_none())?;
         Ok(std::mem::take(&mut self.files))
+    }
+
+    pub(super) fn put_back(&self, setup: &mut Setup<'_>) -> Result<(), Fault> {
+        match self.ready.content() {
+            Some(_) => say_ready(setup),
+            None => Ok(()),
+        }
     }
 
     pub(super) fn turn_on(self, setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -182,23 +225,50 @@ impl Signer {
             setup.write(found, after.as_bytes(), PLAIN, Some(&AGENT))?;
         }
         setup.read_units(UNIT.unit)?;
-        setup.service(&UNIT)
+        setup.service(&UNIT)?;
+        setup.refresh(&AGENT)?;
+        say_ready(setup)
     }
+}
+
+fn say_ready(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    let found = setup.file(READY)?;
+    setup.write(&found, b"", PLAIN, None).map(drop)
 }
 
 pub(super) fn accepted(setup: &Setup<'_>) -> Result<(), Fault> {
     accepts(setup, RUNUSER, &CONFIGTEST, "mail_filter_check")?;
-    let args = [
-        "-P",
-        "pickup/*/cleanup_service_name",
-        "keel-cleanup/unix/non_smtpd_milters",
-    ];
-    let read = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
-    let says = |service: &str, value: &str| {
-        read.lines()
-            .any(|line| line.starts_with(service) && line.contains(value))
+    let args = [&["-x"][..], &master_cf::FILTERS[..]].concat();
+    let main = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
+    let args = ["-xP", master_cf::PICKUP, master_cf::OURS];
+    let services = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
+    let value = |service: &str, name: &str| {
+        services.lines().find_map(|line| {
+            let (path, value) = line.split_once('=')?;
+            let mut parts = path.trim().split('/');
+            let is_it = parts.next() == Some(service) && parts.next_back() == Some(name);
+            is_it.then(|| value.trim())
+        })
     };
-    match says("pickup/", "= keel-cleanup") && says("keel-cleanup/", MILTER) {
+    let master = setup.file(master_cf::FILE)?;
+    let other = master_cf::other_filter(
+        &lines_of(main.as_bytes()),
+        master.content().unwrap_or_default(),
+    );
+    let skips = value(master_cf::PICKUP, master_cf::OVERRIDES)
+        .filter(|value| !master_cf::is_free(master_cf::OVERRIDES, value))
+        .map(|value| {
+            let found = format!("postfix reads {} = {value}", master_cf::OVERRIDES);
+            master_cf::reason(&found, master_cf::OVERRIDES)
+        });
+    if let Some(other) = other.or(skips) {
+        return Err(own_milter(&other, LEFT_ALONE));
+    }
+    let is_ours = value(master_cf::PICKUP, master_cf::CLEANUP_NAME) == Some(master_cf::OURS)
+        && value(master_cf::OURS, master_cf::HEADER_CHECKS) == Some(master_cf::ORIGIN)
+        && value(master_cf::OURS, master_cf::LOCAL_MILTERS)
+            .is_some_and(|milters| milters.contains(master_cf::MILTER));
+    match is_ours {
         true => Ok(()),
         false => Err(Fault::refused(
             "postfix_check",
@@ -210,22 +280,11 @@ pub(super) fn accepted(setup: &Setup<'_>) -> Result<(), Fault> {
     }
 }
 
-fn has_no_other_milter(main: &[Line<'_>]) -> Result<(), Fault> {
-    let milters = value_of(main, LOCAL_MILTERS);
-    let cleanup = value_of(main, master_cf::CLEANUP_NAME);
-    let set = match (milters.as_str(), cleanup.as_str()) {
-        ("" | MILTER, "" | master_cf::CLEANUP) => return Ok(()),
-        ("" | MILTER, _) => format!("{} = {cleanup}", master_cf::CLEANUP_NAME),
-        _ => format!("{LOCAL_MILTERS} = {milters}"),
-    };
-    Err(own_milter(&format!("{MAIN_CF} sets {set}")))
-}
-
-fn own_milter(found: &str) -> Fault {
+fn own_milter(other: &str, done: &str) -> Fault {
     Fault::refused(
         "own_milter",
         format!(
-            "{found}, so the mail of the programs of this server goes through a filter of its own already. The setup changes nothing, and that mail goes on as before, without the signature of keel. If nothing needs that filter, remove the setting and run the setup again"
+            "{other}. {done}, without the signature of keel. If nothing needs that setting, remove it and run the setup again"
         ),
     )
 }

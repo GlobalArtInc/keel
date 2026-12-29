@@ -542,6 +542,8 @@ fn a_whole_mail_is_partial_until_its_signer_is_set_up() {
         assert_eq!(seen(), ["partial", "partial"], "{signer}");
     }
     server.set("etc/keel-mail-filter/rspamd.conf", "");
+    assert_eq!(seen(), ["partial", "partial"], "the setup was cut short");
+    server.set("etc/keel-mail-filter/ready", "");
     assert_eq!(seen(), ["installed", "installed"]);
 }
 

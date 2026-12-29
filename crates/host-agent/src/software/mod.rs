@@ -66,7 +66,7 @@ const NAMED_DIR: &str = "etc/bind/keel";
 const GUARD_UNIT: &str = "etc/systemd/system/keel-guard.service";
 const GUARD_ENABLED: &str = "etc/systemd/system/sysinit.target.wants/keel-guard.service";
 const ZONES_INDEX: &str = "keel-dns-zones.conf";
-const MAIL_FILTER: &str = "etc/keel-mail-filter/rspamd.conf";
+const MAIL_SIGNER: &str = "etc/keel-mail-filter/ready";
 
 #[derive(Default)]
 pub(crate) struct Desk {
@@ -244,7 +244,7 @@ fn dns_unprepared(policy: &Policy) -> bool {
 }
 
 fn mail_unsigned(policy: &Policy) -> bool {
-    let signer = policy.tools().system_root.join(MAIL_FILTER);
+    let signer = policy.tools().system_root.join(MAIL_SIGNER);
     match signer.try_exists() {
         Ok(is_there) => !is_there,
         Err(error) => {
