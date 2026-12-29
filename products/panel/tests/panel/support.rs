@@ -179,7 +179,7 @@ impl Site {
                 _ => CHECK,
             };
             let body = check
-                .replace("FLAG", &site.flag(&tool).display().to_string())
+                .replace("FLAG", &format!("ROOT/{tool}.broken"))
                 .replace("NAME", &tool);
             site.stub(&tool, &body);
         }
@@ -192,8 +192,8 @@ impl Site {
 
     fn stub(&self, name: &str, body: &str) {
         let body = body
-            .replace("ROOT", &self.dir.path().display().to_string())
-            .replace("LOG", &self.path("calls.log").display().to_string());
+            .replace("LOG", "ROOT/calls.log")
+            .replace("ROOT", &self.dir.path().display().to_string());
         write_tool(&self.path("bin").join(name), &format!("#!/bin/sh\n{body}"));
     }
 
