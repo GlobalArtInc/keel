@@ -110,9 +110,9 @@ keelTest.describe('delivery channels', () => {
           await expect(enabled).toBeChecked();
           await field(created, 'Enabled').locator('phx-toggle label').click();
           await expect(enabled).not.toBeChecked();
-          for (const [property, label] of Object.entries(LABELS)) {
-            await expect.soft(part(created, property).locator('.label__text')).toHaveText(label);
-          }
+          const parts = created.locator('keel-field[data-field^="email."] .label__text');
+          await expect(parts).toHaveCount(Object.keys(LABELS).length);
+          expect.soft(await parts.allInnerTexts()).toEqual(Object.values(LABELS));
           await part(created, 'host').locator('input').fill(SETTINGS.host);
           await part(created, 'port').locator('input').fill(String(SETTINGS.port));
           await part(created, 'security').getByRole('combobox').click();
