@@ -79,6 +79,7 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     assert!(!machine("").is_engine_on(Kind::Docker).unwrap());
     assert!(machine("whole").is_engine_on(Kind::Docker).unwrap());
     assert!(machine("nowhere").is_engine_on(Kind::Docker).is_err());
+    assert!(machine("no-bus").is_engine_on(Kind::Docker).is_err());
     machine("later").refresh_engine(Kind::Podman).unwrap();
     for (place, .., expected) in restarts {
         assert_eq!(machine(place).restarts_at_boot().ok(), expected, "{place}");

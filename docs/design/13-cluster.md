@@ -769,8 +769,18 @@ nothing. The agent gathers them where a node is about to be enrolled, emptied or
 fails or panics counts as a reason, and so do a policy that cannot be read, a section in `agent.yaml`
 without the class of the hold and a product without a section: nobody knows then that the node is
 empty. The binary carries every product, so a node whose `agent.yaml` leaves out one that keeps
-something on hosts is held by it until somebody adds the section. A hold has no `jobs()` either, and
-`caller()` is `Agent`.
+something on hosts is held by it until somebody adds the section, unless the product can answer
+without one. A hold has no `jobs()` either, and `caller()` is `Agent`.
+
+A product that finds what it keeps without its section says so with `without_section`:
+
+```rust
+r.contribute(AgentHold::new("containers", with_policy).without_section(without_policy));
+```
+
+`without_policy` gets no scope and is asked only when `agent.yaml` is read and has no section for the
+product. Its failure and its panic are reasons too. A node installed without the product is then not
+held by it, and one where the product left something still is.
 
 Whoever asks says how long it waits. The products are asked at once, each on a thread of its own, and
 one that has not answered by then counts as a reason too; its thread ends when the product returns. An

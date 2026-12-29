@@ -24,6 +24,7 @@ Before the containers are made the file with that port is taken away: while a re
 server runs on another port neither the setup nor the service writes it, and once it is
 gone the service writes it and restarts Podman, as after an update of keel. In between,
 beside BIND, the test binary gets the refusal the file is there to prevent.
+checks/90-node-hold.sh asks before the containers and after them whether the server may go as a node.
 after: the rules stood before the engine started, the wanted container came up,
 the stopped one did not, the falling one became a problem, the port is closed to
 the server itself, a process of another user that takes the port of the stopped or of the
@@ -292,9 +293,11 @@ before() {
     '{engine: $engine, shared_ids: $shared, site_address: $site, panel_addresses: [$panel],
       site_users: {from: 100000, to: 165535}}')
   pull "$IMG_ALPINE" "$engine"
+  bash checks/90-node-hold.sh "$variant" empty
   names_move "$policy"
   run_fact env "KEEL_TEST_ENGINE=$engine" "KEEL_TEST_POLICY=$policy" \
     bin/reboot --ignored --nocapture --exact the_containers_the_reboot_finds
+  bash checks/90-node-hold.sh "$variant" held
   verdict S1 "the storage of the engine with containers" "closed" "open" storage_is_closed
   verdict C5 "before the reboot" "the wanted container runs" "it does not run" \
     eventually 30 runs wanted

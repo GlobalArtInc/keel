@@ -29,6 +29,10 @@ impl Ours {
             .is_some_and(|created| *created == volume.created_at)
     }
 
+    pub(crate) fn volume_names(&self) -> impl Iterator<Item = &String> {
+        self.volumes.keys()
+    }
+
     pub(crate) fn has_network(&self, id: &str) -> bool {
         self.networks.contains(id)
     }
@@ -50,6 +54,12 @@ impl<'a> OursList<'a> {
         self.change(guard, |ours| {
             ours.volumes
                 .insert(volume.name.clone(), volume.created_at.clone());
+        })
+    }
+
+    pub(crate) fn forget_volume(self, guard: &Guard<'_>, name: &str) -> Result<(), Error> {
+        self.change(guard, |ours| {
+            ours.volumes.remove(name);
         })
     }
 

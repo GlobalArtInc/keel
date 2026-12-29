@@ -138,9 +138,7 @@ impl System for Machine {
     }
 
     fn is_engine_on(&self, engine: Kind) -> Result<bool, String> {
-        let args = ["is-active", unit_of(engine)];
-        let answer = self.programs.run(Program::Systemctl, &args, None)?;
-        Ok(matches!(answer.out.trim(), "active" | "reloading"))
+        is_active(&self.programs, engine)
     }
 
     fn restarts_at_boot(&self) -> Result<bool, String> {
@@ -164,6 +162,19 @@ impl System for Machine {
         }
         let engine = state(&["is-active", unit_of(engine)])?;
         Ok(engine.out.trim() == "deactivating")
+    }
+}
+
+pub fn is_active(programs: &Programs, engine: Kind) -> Result<bool, String> {
+    let unit = unit_of(engine);
+    let answer = programs.run(Program::Systemctl, &["is-active", unit], None)?;
+    match answer.out.trim() {
+        "active" | "reloading" => Ok(true),
+        "" => Err(format!(
+            "systemctl says nothing about {unit}: {}",
+            answer.err.trim()
+        )),
+        _ => Ok(false),
     }
 }
 

@@ -231,9 +231,13 @@ fn duty(duty: AgentDuty) -> Duty {
 
 fn hold(hold: AgentHold) -> Hold {
     let asked = hold.clone();
-    Hold::new(hold.product(), hold.class(), move |call| {
+    let called = Hold::new(hold.product(), hold.class(), move |call| {
         asked.held(&Scope(call)).map_err(refused)
-    })
+    });
+    match hold.held_without_section() {
+        Some(bare) => called.without_section(move || bare().map_err(refused)),
+        None => called,
+    }
 }
 
 fn template(template: &ConfigTemplate) -> Template {
@@ -464,6 +468,8 @@ mod tests {
             Err(AgentOpError::new("vm.error.records", root.to_string()))
         })
         .policy("probe");
+        let bare = AgentHold::new("absent", |_| Ok(vec!["the section".to_owned()]))
+            .without_section(|| Err(AgentOpError::new("vm.error.records", "no section")));
         let look = AgentOp::read::<Value, String>("probe.look", |scope, args| {
             Ok(format!("{:?} {args}", scope.caller()))
         });
@@ -478,11 +484,12 @@ mod tests {
         };
         assert_eq!(
             agent()
-                .held_by([kept, broken].map(hold).into())
+                .held_by([kept, broken, bare].map(hold).into())
                 .holds(Duration::from_secs(60)),
             [
                 r#""notes""#,
-                r#"the product demo could not tell what it keeps on this host: vm.error.records: "probes""#
+                r#"the product demo could not tell what it keeps on this host: vm.error.records: "probes""#,
+                "the product absent could not tell what it keeps on this host: vm.error.records: no section",
             ]
         );
         let bound = agent()

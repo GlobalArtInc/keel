@@ -488,6 +488,7 @@ impl Server {
                     None => return Err(absent(name)),
                 }
                 self.store.touched().forget_volume(&held.guard, name)?;
+                self.store.ours().forget_volume(&held.guard, name)?;
                 Ok(Done::default())
             },
         )

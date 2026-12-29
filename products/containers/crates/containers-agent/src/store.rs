@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
-use std::fs::File;
+use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -65,14 +66,8 @@ impl Store {
     pub(crate) const LOCK: &str = "lock";
 
     pub fn open(root: &Path, owner: u32) -> Result<Self, Error> {
-        let name = root.file_name().and_then(OsStr::to_str);
-        let (Some(parent), Some(name)) = (root.parent(), name) else {
-            return Err(Error::NotPlain);
-        };
-        let mut walk = descend(Path::new("/"), parent, owner)?;
-        walk.above.push(walk.dir.rights()?);
-        guarded(&walk.above, owner)?;
-        let root = walk.dir.ensure_private(name)?.top();
+        let (parent, name) = place_of(root, owner)?;
+        let root = parent.ensure_private(name)?.top();
         let lock = root.open_lock(Self::LOCK)?;
         let store = Self {
             root,
@@ -81,6 +76,19 @@ impl Store {
         };
         store.prepare()?;
         Ok(store)
+    }
+
+    pub(crate) fn look(root: &Path, owner: u32) -> Result<Option<Dir>, Error> {
+        if let Err(error) = fs::symlink_metadata(root)
+            && error.kind() == ErrorKind::NotFound
+        {
+            return Ok(None);
+        }
+        let (parent, name) = place_of(root, owner)?;
+        match parent.child(name)? {
+            Some(dir) => Ok(Some(dir.private()?.top())),
+            None => Ok(None),
+        }
     }
 
     pub fn containers(&self) -> Containers<'_> {
@@ -161,4 +169,15 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn place_of(root: &Path, owner: u32) -> Result<(Dir, &str), Error> {
+    let name = root.file_name().and_then(OsStr::to_str);
+    let (Some(parent), Some(name)) = (root.parent(), name) else {
+        return Err(Error::NotPlain);
+    };
+    let mut walk = descend(Path::new("/"), parent, owner)?;
+    walk.above.push(walk.dir.rights()?);
+    guarded(&walk.above, owner)?;
+    Ok((walk.dir, name))
 }
