@@ -1,0 +1,24 @@
+[package]
+name = "keel-guard-agent"
+description = "What the agent of a server does as root with its firewall: trials, their proof, the versions on the disk and the watch over them"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+ipnet = { workspace = true, features = ["serde"] }
+keel-guard-rules = { workspace = true }
+nix = { workspace = true }
+rustix = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml_ng = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

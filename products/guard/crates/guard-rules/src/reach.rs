@@ -16,6 +16,12 @@ pub fn verdict(version: &Version, protocol: Protocol, port: u16, address: IpAddr
     })
 }
 
+pub fn is_shut(version: &Version, protocol: Protocol, port: u16) -> bool {
+    !version.openings().iter().any(|opening| {
+        opening.protocol == protocol && opening.ports.iter().any(|ports| ports.contains(port))
+    })
+}
+
 pub fn narrows(old: Option<&Version>, new: &Version) -> bool {
     let Some(old) = old else {
         return true;

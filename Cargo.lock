@@ -2781,6 +2781,22 @@ name = "keel-guard"
 version = "0.8.0-rc.76"
 
 [[package]]
+name = "keel-guard-agent"
+version = "0.8.0-rc.76"
+dependencies = [
+ "ipnet",
+ "keel-guard-rules",
+ "nix",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "keel-guard-rules"
 version = "0.8.0-rc.76"
 dependencies = [

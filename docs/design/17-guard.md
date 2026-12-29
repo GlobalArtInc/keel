@@ -1,14 +1,17 @@
 # KeelGuard: the firewall of a server
 
 Status: the specification of the first release. The rules crate `keel-guard-rules` is in the
-repository, with a test that loads its tables into the kernel of a Debian 13 machine; the agent
-operations, the module and the screens are not.
+repository, and so is `keel-guard-agent`, everything the agent does with them, both with tests that
+load their tables into the kernel of a Debian 13 machine; the module and the screens are not.
 
 KeelGuard, product id `guard`, filters what reaches the server itself over TCP and UDP. It is off
 until a person turns it on, and turning the product on does not turn the firewall on.
 
 The one requirement above all others: **an administrator cannot lock themselves out.** Everything
 below follows from it.
+
+The firewall is proved on Debian 13 alone. On any other system, and where the system cannot be told,
+nothing is changed and the screen says why; turning off and going back work everywhere.
 
 ## 1. What is filtered
 
@@ -23,7 +26,8 @@ below follows from it.
   card.
 - A published container port goes through the translation of its engine into `forward`, past these
   rules. Over IPv6 the proxy of the engine may serve it instead, through `input`, so the ports that
-  proxy listens on stay open to everyone. The list shows such a port as opened by a container. The
+  proxy listens on, outside loopback, are open to everyone while it listens there; the duty of the
+  agent follows them. The list shows such a port as opened by a container. The
   table of [15-containers.md](15-containers.md) is another table and stays as it is.
 - A firewall of the hosting company or of a router is not visible from the server.
 
@@ -82,6 +86,12 @@ A version is saved whole: the rules together with the facts about the server the
 the facts of today. A field added to a version later needs a default, or a saved one cannot be read;
 and the ports of a named service are read from the program, so they may only grow.
 
+Beside a version lies the boot it was tried in, so a reboot is told from a time that ran out, and
+what is left of a trial that went back is its link, renamed to `expired` or `rebooted`: it takes no
+room on the disk. A saved version with a field the program does not know, as after going back to an
+older release, is neither dropped nor read as empty: nothing is changed, the loaded and the confirmed
+rules stay, and the panel says so.
+
 A change that only opens, and turning the firewall off, take effect without a trial. One trial runs
 at a time. Whether a change closes anything is judged on two whole versions, so a port or a
 network of `always_from` that is gone and a bridge that now leads outside count too, and a comparison too large to finish counts as
@@ -123,7 +133,9 @@ the administrator of the panel, the peers of SSH and the joined servers. A chang
 of them is refused until the person accepts that loss by name, and the trial runs all the same.
 
 A port that moves later is added to the rules by the agent, never removed, so moving the port of
-`sshd` does not lock anyone out.
+`sshd` does not lock anyone out. So is a bridge that starts to lead outside: it is then filtered by the
+rules the card behind it was filtered by. The panel of the joined servers is the listener of
+`cluster.listen`.
 
 ## 6. A firewall that is already there
 
@@ -133,11 +145,14 @@ do, read from the whole rule set of the kernel, not by a list of programs:
 | Found | Verdict |
 |---|---|
 | `ufw` enabled, `firewalld` active or enabled | conflict, by name |
+| a base chain of `prerouting` that drops by policy | conflict |
 | a base chain of `input`, `ingress` or `netdev` that drops by policy, or reaches a `drop` or a `reject` | conflict, with the table and the chain |
-| `notrack`, the chains of a cluster network, the old `iptables` | conflict |
+| `notrack` or an `iptables` `CT` target, the chains of a cluster network, the old `iptables` | conflict |
 | a rule that cannot be understood | conflict |
 | chains that only accept, as Debian, a container engine or a virtual network leave them | no conflict |
-| the chains of a ban list or of an overlay network | no conflict |
+| the chains of a ban list, when each of their rules names its sources, or of an overlay network | no conflict |
+
+A single `drop` in a foreign `prerouting` is not looked at: a container engine puts its own there.
 
 Keel changes no foreign rule and turns nothing off.
 
