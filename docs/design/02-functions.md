@@ -451,16 +451,33 @@ The steps are `containers.container.operation.run`, `containers.container.operat
 refused, before the task is queued, when:
 
 - the newest archive of the panel is an hour old or younger: `backup.error.recent`;
+- a task of an assistant, whatever its token, tried a backup an hour ago or less, or is queued or
+  running: `backup.error.recent`;
 - three or more archives were made by hand, not by the schedule, in the last 24 hours:
   `backup.error.daily`;
-- the free space of the backup directory is less than twice the size of the newest archive:
-  `backup.error.space`;
-- there is no archive yet, or an archive or the free space cannot be read:
+- assistants tried three or more backups in the last 24 hours: `backup.error.daily`;
+- the free space of the backup directory is less than ten times the size of the newest archive:
+  `backup.error.space`. A backup first writes the dump of the database and copies of its sources
+  there uncompressed, and nothing records how much they take;
+- there is no archive yet, or an archive, the free space or the tasks of assistants cannot be read:
   `backup.error.unmeasured`.
 
-The same is checked again when the task starts, so of two tasks queued close together the second
-one fails. A repeat with the key of a queued backup is answered from the stored result before the
-check. A person is not held to any of this.
+A try counts from the start of its task, or from the moment it was queued when it never started, and
+in any state: a backup that failed or was cancelled, or was refused when it started, is a try too. A
+call refused before it was queued is not.
+
+The same is checked again when the task starts. The task passes over itself and over those that have
+not started, and backups run one at a time, so of two tasks queued close together the first is tried
+and the second one fails. A repeat with the key of a queued backup is answered from the stored result
+before the check. A person is not held to any of this.
+
+A container that its engine deletes once it stops (`HostConfig.AutoRemove`, the option `--rm`) would
+take its anonymous volumes along, so `containers.container.stop`, `.restart` and `.start` of a marked
+caller never reach it, whatever rights the token has: `containers.failed.gone_when_stopped`. Starting
+is refused as well because the engine deletes such a container when its start fails. The panel puts
+`keep: true` into the arguments of the operation, and the agent checks it against the container under
+its lock, right before it acts; a container whose `AutoRemove` cannot be read is refused too. An agent
+that does not know the member refuses the request.
 
 Every call of an assistant that reaches the dispatcher raises an audit event, reads and refusals
 included, and its `via` column reads `assistant:<token id>`, whatever the transport of the nested

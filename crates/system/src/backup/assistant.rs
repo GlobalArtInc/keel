@@ -7,8 +7,10 @@ use keel_sdk::prelude::*;
 use keel_sdk::system::Backups;
 use rustix::fs::statvfs;
 
+use super::CREATE;
 use super::list::is_archive_name;
 use super::schedule::archive;
+use crate::tasks::api::{Attempt, attempts_of_assistants};
 
 pub const ERROR_RECENT: &str = "backup.error.recent";
 pub const ERROR_DAILY: &str = "backup.error.daily";
@@ -17,8 +19,8 @@ pub const ERROR_UNMEASURED: &str = "backup.error.unmeasured";
 
 const GAP: TimeDelta = TimeDelta::hours(1);
 const DAY: TimeDelta = TimeDelta::hours(24);
-const BY_HAND_A_DAY: usize = 3;
-const ROOM: u64 = 2;
+const MOST_A_DAY: usize = 3;
+const ROOM: u64 = 10;
 
 #[derive(Clone, Copy)]
 struct Seen {
@@ -36,25 +38,53 @@ pub(super) async fn spare_the_disk(call: Call<Value>) -> Result<Before> {
     let room = statvfs(backups.directory().as_path()).map_err(unmeasured)?;
     let free = room.f_bavail.saturating_mul(room.f_frsize);
     let now = call.require::<dyn Clock>()?.now();
-    match refusal(&seen, now, free) {
+    let own = call.task().map(|task| task.id().to_string());
+    let tried = tried(call.db(), own.as_deref(), now).await?;
+    match refusal(&seen, &tried, now, free) {
         None => Ok(Before::Proceed),
         Some(ERROR_UNMEASURED) => Err(KeelError::unavailable(ERROR_UNMEASURED)),
         Some(key) => Err(KeelError::conflict(key)),
     }
 }
 
-fn refusal(seen: &[Seen], now: DateTime<Utc>, free: u64) -> Option<&'static str> {
+async fn tried(db: &Db, own: Option<&str>, now: DateTime<Utc>) -> Result<Vec<DateTime<Utc>>> {
+    let attempts = attempts_of_assistants(db, CREATE, now - DAY)
+        .await
+        .map_err(unmeasured)?;
+    Ok(moments(&attempts, own, now))
+}
+
+fn moments(attempts: &[Attempt], own: Option<&str>, now: DateTime<Utc>) -> Vec<DateTime<Utc>> {
+    attempts
+        .iter()
+        .filter(|one| own.is_none_or(|own| one.task != own && one.started_at.is_some()))
+        .map(|one| match one.started_at {
+            _ if one.is_open => now,
+            Some(started_at) => started_at,
+            None => one.queued_at,
+        })
+        .collect()
+}
+
+fn refusal(
+    seen: &[Seen],
+    tried: &[DateTime<Utc>],
+    now: DateTime<Utc>,
+    free: u64,
+) -> Option<&'static str> {
     let Some(newest) = seen.iter().max_by_key(|one| one.at) else {
         return Some(ERROR_UNMEASURED);
     };
-    if now - newest.at <= GAP {
+    let is_within = |at: DateTime<Utc>, span: TimeDelta| now - at <= span;
+    if is_within(newest.at, GAP) || tried.iter().any(|at| is_within(*at, GAP)) {
         return Some(ERROR_RECENT);
     }
     let by_hand = seen
         .iter()
-        .filter(|one| one.by_hand && now - one.at <= DAY)
+        .filter(|one| one.by_hand && is_within(one.at, DAY))
         .count();
-    if by_hand >= BY_HAND_A_DAY {
+    let tried = tried.iter().filter(|at| is_within(**at, DAY)).count();
+    if by_hand >= MOST_A_DAY || tried >= MOST_A_DAY {
         return Some(ERROR_DAILY);
     }
     (free < newest.bytes.saturating_mul(ROOM)).then_some(ERROR_SPACE)
@@ -138,13 +168,49 @@ mod tests {
             (Vec::new(), u64::MAX, Some(ERROR_UNMEASURED)),
             (vec![seen(60, false)], u64::MAX, Some(ERROR_RECENT)),
             (vec![seen(-5, false)], u64::MAX, Some(ERROR_RECENT)),
-            (vec![seen(61, false)], 200, None),
-            (vec![seen(61, false)], 199, Some(ERROR_SPACE)),
-            (with(seen(day, true)), 200, Some(ERROR_DAILY)),
-            (with(seen(day + 1, true)), 200, None),
-            (with(seen(180, false)), 200, None),
+            (vec![seen(61, false)], 1000, None),
+            (vec![seen(61, false)], 999, Some(ERROR_SPACE)),
+            (with(seen(day, true)), 1000, Some(ERROR_DAILY)),
+            (with(seen(day + 1, true)), 1000, None),
+            (with(seen(180, false)), 1000, None),
         ] {
-            assert_eq!(refusal(&archives, now, free), expected);
+            assert_eq!(refusal(&archives, &[], now, free), expected);
         }
+        let old = [seen(2 * day, true)];
+        for (minutes, expected) in [
+            (vec![60], Some(ERROR_RECENT)),
+            (vec![61, 120], None),
+            (vec![61, 120, day], Some(ERROR_DAILY)),
+            (vec![61, 120, day + 1], None),
+        ] {
+            let tried: Vec<_> = minutes
+                .into_iter()
+                .map(|minutes| now - TimeDelta::minutes(minutes))
+                .collect();
+            assert_eq!(refusal(&old, &tried, now, 1000), expected);
+        }
+    }
+
+    #[test]
+    fn an_attempt_counts_in_any_state_and_at_its_start_a_task_passes_over_itself_and_the_queue() {
+        let now: DateTime<Utc> = "2026-09-21T12:00:00Z".parse().expect("an instant");
+        let before = |hours: i64| now - TimeDelta::hours(hours);
+        let attempt = |task: &str, started_at: Option<i64>, is_open: bool| Attempt {
+            task: task.to_owned(),
+            queued_at: before(5),
+            started_at: started_at.map(before),
+            is_open,
+        };
+        let attempts = [
+            attempt("queued", None, true),
+            attempt("running", Some(4), true),
+            attempt("ended", Some(3), false),
+            attempt("cancelled", None, false),
+        ];
+        assert_eq!(
+            moments(&attempts, None, now),
+            [now, now, before(3), before(5)]
+        );
+        assert_eq!(moments(&attempts, Some("running"), now), [before(3)]);
     }
 }

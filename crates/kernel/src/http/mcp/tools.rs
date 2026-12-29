@@ -483,9 +483,7 @@ impl Desk<'_> {
             paged(function, &mut params)?;
         }
         let reply = self.ended(self.started(name, params, None, turn).await)?;
-        if !is_open {
-            return Err(unavailable());
-        }
+        let reply = only_open(is_open, reply)?;
         let data = self.cleaned(function, data_only(function.name(), reply)?);
         Ok(Told {
             function: Some(function.name().to_owned()),
@@ -516,12 +514,10 @@ impl Desk<'_> {
         let work = self.started(name, params.unwrap_or_default(), Some(key), turn);
         let reply = match timeout(self.patience, work).await {
             Ok(ended) => self.ended(ended)?,
-            Err(_) => return Err(KeelError::unavailable(UNFINISHED_KEY)),
+            Err(_) if is_open => return Err(KeelError::unavailable(UNFINISHED_KEY)),
+            Err(_) => return Err(unavailable()),
         };
-        if !is_open && reply.error().is_some() {
-            return Err(unavailable());
-        }
-        let data = data_only(function.name(), reply)?;
+        let data = data_only(function.name(), only_open(is_open, reply)?)?;
         let by_task = answers_task(function);
         Ok(Told {
             function: Some(function.name().to_owned()),
@@ -592,6 +588,14 @@ fn taken<T: DeserializeOwned + JsonSchema>(
         .validate(&arguments)?;
     serde_json::from_value(arguments)
         .map_err(|error| KeelError::validation(VALIDATION_KEY).source(error))
+}
+
+fn only_open(is_open: bool, reply: Reply) -> Result<Reply, KeelError> {
+    if is_open {
+        Ok(reply)
+    } else {
+        Err(unavailable())
+    }
 }
 
 fn data_only(function: &str, reply: Reply) -> Result<Value, KeelError> {
@@ -759,6 +763,8 @@ fn told_attrs(
 
 #[cfg(test)]
 mod tests {
+    use keel_types::Meta;
+
     use super::*;
 
     #[test]
@@ -780,6 +786,29 @@ mod tests {
             } })
         );
         assert!(sources.iter().eq(["t.open", "t.other"]));
+    }
+
+    #[test]
+    fn a_function_that_is_not_open_is_unavailable_whatever_the_dispatcher_answered() {
+        for (is_open, expected) in [(false, Err(UNAVAILABLE_KEY.to_owned())), (true, Ok(()))] {
+            let meta = Meta {
+                request_id: "req-1".to_owned(),
+                principal: None,
+            };
+            let reply = Reply {
+                envelope: Envelope::ok(json!({ "done": true }), meta),
+                replay: false,
+                session: None,
+                download: None,
+                lines: None,
+                pipe: None,
+            };
+            let given = only_open(is_open, reply);
+            assert_eq!(
+                given.map(drop).map_err(|error| error.key().to_owned()),
+                expected
+            );
+        }
     }
 
     #[test]

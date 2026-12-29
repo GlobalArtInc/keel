@@ -42,6 +42,8 @@ const MADE_BY: &str = "keel.operation";
 pub struct Start {
     pub op: OperationId,
     pub id: ContainerId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -50,6 +52,8 @@ pub struct Stop {
     pub op: OperationId,
     pub id: ContainerId,
     pub grace: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -133,6 +137,9 @@ pub struct EngineRestart {
 impl Server {
     pub fn start(&self, request: &Start) -> Result<Done, Refused> {
         self.once("start", &request.op, request, |held, _| {
+            if request.keep {
+                stays_when_stopped(held.look.expect(request.id.as_str())?)?;
+            }
             self.start_one(held, &request.id, &request.op)
         })
     }
@@ -157,7 +164,7 @@ impl Server {
             let held = self.hold()?;
             let operations = self.store.operations();
             operations.begin(&held.guard, op, &kind, &args, SystemTime::now())?;
-            let container = match self.may_restart(&held, id, op) {
+            let container = match self.may_restart(&held, request) {
                 Ok(container) => container,
                 Err(refused) => return self.finish_restart(&held.guard, op, Err(refused)),
             };
@@ -176,14 +183,12 @@ impl Server {
         })
     }
 
-    fn may_restart<'a>(
-        &self,
-        held: &'a Held<'_>,
-        id: &ContainerId,
-        op: &OperationId,
-    ) -> Result<&'a Watched, Refused> {
-        let look = &held.look;
+    fn may_restart<'a>(&self, held: &'a Held<'_>, request: &Stop) -> Result<&'a Watched, Refused> {
+        let (op, id, look) = (&request.op, &request.id, &held.look);
         let container = look.expect(id.as_str())?;
+        if request.keep {
+            stays_when_stopped(container)?;
+        }
         self.is_free_for(op, look, container)?;
         self.is_current(look, container)?;
         self.before_start(held, container, Operation::Restart)?;
@@ -323,6 +328,9 @@ impl Server {
             let guard = self.lock()?;
             let look = self.look()?;
             let container = look.expect(request.id.as_str())?;
+            if request.keep {
+                stays_when_stopped(container)?;
+            }
             gate::allowed(
                 Operation::Stop,
                 &container.seen,
@@ -873,8 +881,19 @@ fn is_made_by(op: &OperationId, labels: &BTreeMap<String, String>) -> bool {
 }
 
 pub(crate) fn is_gone_when_stopped(container: &Watched) -> bool {
+    auto_remove(container) == Some(true)
+}
+
+fn stays_when_stopped(container: &Watched) -> Result<(), Refused> {
+    if auto_remove(container) == Some(false) {
+        return Ok(());
+    }
+    Err(Refused::new("containers.failed.gone_when_stopped").with("container", &container.seen.name))
+}
+
+fn auto_remove(container: &Watched) -> Option<bool> {
     let inspect = &container.inspect.raw;
-    inspect.pointer("/HostConfig/AutoRemove") == Some(&Value::Bool(true))
+    inspect.pointer("/HostConfig/AutoRemove")?.as_bool()
 }
 
 fn restart_whole(look: &Look, container: &Watched, grace: Duration) -> Result<Done, Refused> {

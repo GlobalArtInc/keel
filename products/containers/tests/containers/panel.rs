@@ -255,7 +255,9 @@ async fn an_assistant_with_the_right_to_change_starts_stops_and_restarts_and_lea
             .await;
         assert!(reply.data().is_some(), "{:?}", reply.error());
         settled(&harness, &format!("{function}|web|done")).await;
-        assert_eq!(agent.asked(&op).len(), 1);
+        let asked = agent.asked(&op);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["keep"], json!(true));
         harness
             .registry()
             .services()

@@ -14,6 +14,7 @@ use keel_testkit::{CallOptions, Harness, Reply, Who, tokio};
 
 use crate::backup::{detail_of, foreign_manifest, run, task_of, wait_final, write_archive};
 
+const EXISTS: &str = "keel.error.backup_exists";
 const CREATED: &str = "SELECT state FROM task_job WHERE function = 'backup.create'";
 
 async fn boot() -> Harness {
@@ -68,6 +69,31 @@ fn taken_before(harness: &Harness, directory: &Path, name: &str, hours: i64) {
     let mut manifest = foreign_manifest(keel_system::VERSION, "demo");
     manifest.at = harness.clock().now() - TimeDelta::hours(hours);
     write_archive(directory, name, &manifest);
+}
+
+fn taken(harness: &Harness, directory: &Path) {
+    let at = harness.clock().now().format("%Y%m%dT%H%M%SZ");
+    let name = format!("keel-{}-{at}.tar.zst", keel_system::VERSION);
+    std::fs::create_dir_all(directory.join(name)).expect("the name is taken");
+}
+
+async fn queued(harness: &Harness) -> Id {
+    harness
+        .registry()
+        .services()
+        .get::<dyn TaskRunner>()
+        .expect("the tasks module provides it")
+        .spawn(TaskSpec {
+            function: CREATE.to_owned(),
+            params: json!({}),
+            principal: harness.assistant(Who::Admin, &[AssistantRight::Change]),
+            class: CLASS.to_owned(),
+            sequence: Vec::new(),
+            resumable: false,
+            request_id: Some("req-queued".to_owned()),
+        })
+        .await
+        .expect("the gate admits the right to change")
 }
 
 #[tokio::test]
@@ -131,7 +157,7 @@ async fn three_archives_by_hand_in_a_day_end_the_backups_of_an_assistant_and_sch
 }
 
 #[tokio::test]
-async fn an_assistant_needs_room_for_twice_the_newest_archive_and_archives_it_can_read() {
+async fn an_assistant_needs_room_for_ten_of_the_newest_archive_and_archives_it_can_read() {
     let harness = boot().await;
     let assistant = harness.assistant(Who::Admin, &[AssistantRight::Change]);
     let directory = backups(&harness);
@@ -156,27 +182,60 @@ async fn an_assistant_needs_room_for_twice_the_newest_archive_and_archives_it_ca
 }
 
 #[tokio::test]
+async fn attempts_that_failed_hold_every_assistant_back_and_no_person() {
+    let harness = boot().await;
+    let directory = backups(&harness);
+    taken_before(&harness, &directory, "old.tar.zst", 48);
+    for turn in 1..=3 {
+        taken(&harness, &directory);
+        let assistant = harness.assistant(Who::Admin, &[AssistantRight::Change]);
+        let key = format!("turn-{turn}");
+        let started = asked(&harness, &assistant, &key, "req-turn").await;
+        let task = task_of(&started);
+        assert_eq!(wait_final(&harness, task).await, TaskState::Failed);
+        let repeated = asked(&harness, &assistant, &key, "req-repeat").await;
+        assert_eq!(task_of(&repeated), task);
+        let other = harness.assistant(Who::Admin, &[AssistantRight::Change]);
+        let soon = asked(&harness, &other, "soon", "req-soon").await;
+        assert_eq!(refusal(&soon), ERROR_RECENT);
+        harness
+            .clock()
+            .advance(TimeDelta::hours(1) + TimeDelta::seconds(1));
+    }
+    let assistant = harness.assistant(Who::Admin, &[AssistantRight::Change]);
+    let fourth = asked(&harness, &assistant, "fourth", "req-fourth").await;
+    assert_eq!(refusal(&fourth), ERROR_DAILY);
+    assert_eq!(created(&harness).await, ["failed"; 3]);
+
+    run(&harness, CREATE, json!({})).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn of_two_queued_backups_of_assistants_only_the_first_is_tried() {
+    let harness = boot().await;
+    let directory = backups(&harness);
+    taken_before(&harness, &directory, "old.tar.zst", 48);
+    taken(&harness, &directory);
+    harness.clock().advance(TimeDelta::seconds(1));
+    taken(&harness, &directory);
+    harness.clock().advance(TimeDelta::seconds(-1));
+    let first = queued(&harness).await;
+    harness.clock().advance(TimeDelta::seconds(1));
+    let second = queued(&harness).await;
+    for (task, key) in [(first, EXISTS), (second, ERROR_RECENT)] {
+        assert_eq!(wait_final(&harness, task).await, TaskState::Failed);
+        let detail = detail_of(&harness, task).await;
+        assert_eq!(detail["error"]["key"], json!(key), "{detail}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_queued_backup_of_an_assistant_is_measured_again_when_it_starts() {
     let harness = boot().await;
-    let assistant = harness.assistant(Who::Admin, &[AssistantRight::Change]);
     run(&harness, CREATE, json!({})).await;
-    let runner = harness
-        .registry()
-        .services()
-        .get::<dyn TaskRunner>()
-        .expect("the tasks module provides it");
-    let queued = runner
-        .spawn(TaskSpec {
-            function: CREATE.to_owned(),
-            params: json!({}),
-            principal: assistant,
-            class: CLASS.to_owned(),
-            sequence: Vec::new(),
-            resumable: false,
-            request_id: Some("req-queued".to_owned()),
-        })
-        .await
-        .expect("the gate admits the right to change");
+    let queued = queued(&harness).await;
     assert_eq!(wait_final(&harness, queued).await, TaskState::Failed);
     let detail = detail_of(&harness, queued).await;
     assert_eq!(detail["error"]["key"], json!(ERROR_RECENT), "{detail}");
