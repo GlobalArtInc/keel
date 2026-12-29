@@ -95,7 +95,7 @@ jobs:
           shell=false
           if [[ " $crates " == *" keel-bin "* ]]; then shell=true; fi
           frontend=false
-          if grep -q '^frontend/' <<<"$changed"; then frontend=true; fi
+          if grep -qE '^(frontend|contracts/(fixtures|schema))/|^contracts/icons\.json$' <<<"$changed"; then frontend=true; fi
           docs=false
           if grep -q '^docs/' <<<"$changed"; then docs=true; fi
           contracts=false
