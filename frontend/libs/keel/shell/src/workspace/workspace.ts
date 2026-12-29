@@ -953,6 +953,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     );
   }
 
+  private namesItself(tab: PhxTab): boolean {
+    const func = dataOf(tab)?.func ?? null;
+    return func !== null && this.itemOf(func)?.label === tab.label;
+  }
+
   private labelOf(func: string): string {
     const item = this.itemOf(func);
     return item === null ? func : this.i18n.t(item.label);
@@ -1018,7 +1023,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       const key =
         tab.id === HOME_TAB_ID
           ? HOME_TITLE_KEY
-          : dataOf(tab)?.provisional === 'title'
+          : dataOf(tab)?.provisional === 'title' || this.namesItself(tab)
             ? tab.label
             : null;
       if (key !== null && this.i18n.has(key)) {
