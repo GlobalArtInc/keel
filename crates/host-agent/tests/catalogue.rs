@@ -553,8 +553,8 @@ impl Drop for Site {
 fn stub(root: &Path, name: &str, body: &str) {
     let path = root.join("bin").join(name);
     let body = body
-        .replace("ROOT", &root.display().to_string())
-        .replace("LOG", &root.join("calls.log").display().to_string());
+        .replace("LOG", "ROOT/calls.log")
+        .replace("ROOT", &root.display().to_string());
     fs::write(&path, format!("#!/bin/sh\n{body}")).expect("the stub is written");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("the stub is executable");
 }
