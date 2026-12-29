@@ -177,10 +177,14 @@ async fn answered(
         return Ok(reply::uncached(StatusCode::ACCEPTED.into_response()));
     };
     let result = match (era, asked.method.as_str()) {
-        (Era::Legacy, rpc::INITIALIZE) => rpc::handshake(&asked.params, tools::INSTRUCTIONS),
+        (Era::Legacy, rpc::INITIALIZE) => {
+            rpc::handshake(&asked.params, &tools::instructions(&caller.scope))
+        }
         (Era::Legacy, rpc::PING) => Map::new(),
-        (Era::Modern, rpc::DISCOVER) => rpc::cacheable(era, rpc::discovery(tools::INSTRUCTIONS)),
-        (_, rpc::TOOLS_LIST) => rpc::cacheable(era, tools::list()),
+        (Era::Modern, rpc::DISCOVER) => {
+            rpc::cacheable(era, rpc::discovery(&tools::instructions(&caller.scope)))
+        }
+        (_, rpc::TOOLS_LIST) => rpc::cacheable(era, tools::list(&caller.scope)),
         (_, rpc::TOOLS_CALL) => {
             let desk = Desk {
                 live,

@@ -284,7 +284,7 @@ fn beside(schema: &Value, root: &Value, key: Option<&str>, shaped: bool, depth: 
         })
 }
 
-fn may_list(schema: &Value, root: &Value, depth: usize) -> bool {
+pub(crate) fn may_list(schema: &Value, root: &Value, depth: usize) -> bool {
     if depth > MAX_DEPTH {
         return true;
     }

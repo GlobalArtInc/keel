@@ -505,11 +505,12 @@ route that builds `Credential::Assistant`.
 
 The principal behind it is the person, with their account, ownership, components and limits and
 with their level, never above the one they had at issue, under
-`Scope::Assistant { token, change, remove }`. That scope admits no function by name: a
-function is open only by its declaration ([02-functions.md](02-functions.md), "Functions open to
-assistants"). It contains no other scope, counts as narrowed and, with `change` and `remove` both
-false, writes nothing. The two are read from the row, are independent, are off unless the issue
-asks for them, and never change on a token that exists.
+`Scope::Assistant { token, change, remove }`. That scope admits no function by name: a function is
+open only by its declaration ([02-functions.md](02-functions.md), "Functions open to assistants"),
+and through the tool of its right alone: a token with `change` does not delete and one with
+`remove` does not change. It contains no other scope, counts as narrowed and, with `change` and
+`remove` both false, writes nothing. The two are read from the row, are independent, are off unless
+the issue asks for them, and never change on a token that exists.
 
 `auth.assistant.create` issues one, under the permission `auth.assistant.manage`, which no level
 holds by default below `admin`, for a caller of `Scope::Full` alone, and only while the setting

@@ -65,6 +65,7 @@ pub use raw::{
 };
 pub use strip::MASK;
 pub use task::BATCH_LOG_PREFIX;
+pub(crate) use task::answers_task;
 pub(crate) use unit::Unit;
 pub use validate::{FILE_ENCODING_KEY, FILE_TOO_LARGE_KEY, FILE_TYPE_KEY, NUL_KEY, SchemaError};
 

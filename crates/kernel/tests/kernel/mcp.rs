@@ -1,3 +1,5 @@
+mod write;
+
 use std::collections::HashMap;
 use std::io;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};

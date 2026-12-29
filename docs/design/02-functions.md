@@ -417,8 +417,9 @@ ownership apply as they do to the person.
 Every call of an assistant that reaches the dispatcher raises an audit event, reads and refusals
 included, and its `via` column reads `assistant:<token id>`, whatever the transport of the nested
 call; `audit.list` searches it. `keel_find` and `keel_describe` call no function, and a name that
-does not exist, a page over the limit and a call over the rate end before the dispatcher, so none
-of those leaves a row.
+does not exist, a function asked for with the tool of another right, a change without a proper key,
+a page over the limit and a call over the rate end before the dispatcher, so none of those leaves
+a row. A replay of a change leaves none either, as for everyone.
 
 ## The home page in one request
 
