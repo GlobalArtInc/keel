@@ -410,10 +410,10 @@ under `products`, one section per product id carries `user_prefix`, `drop_in_pre
 release lists exactly those `install.sh` installs: `curl`, `ca-certificates`, `openssl`, `zstd`,
 `postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the packages of `panel` named above.
 `software: { allow: [...], deny: [...] }` lists the programs `host.software.*` may change. `allow`
-allows what it names, and the shipped file, which has an empty `deny`, names every program: taking
-`containers` or `guard` out of it forbids that program. A file of an earlier release has no `deny`, and there the
-untouched `allow` of eight programs still allows the whole catalogue, as the untouched `allow` of nine
-that came before `guard` does. A file without `allow` allows all
+allows what it names, and the shipped list, untouched and beside an empty `deny`, allows the whole
+catalogue, `guard` with it, which it does not name: taking `containers` out of it forbids that program and
+`guard` too, unless `guard` is added. A file of an earlier release has no `deny`, and there the
+untouched `allow` of eight programs still allows the whole catalogue. A file without `allow` allows all
 of them while its `packages` are a list a release shipped, and otherwise only those whose packages it
 names. `deny` is stronger than both, in every file: with `software: { deny: [containers] }`, or `deny:
 [containers]` beside `allow`, nobody installs Podman from the panel. An agent of an earlier release does
@@ -1022,10 +1022,11 @@ other through it. The Postgres server itself is never removed. The daemons the p
 `--product panel`, their packages and their configuration are left in place as well.
 
 The firewall of keel is turned off by both: the agent is stopped first, as it puts the rules back every
-fifteen seconds, then `keel-guard.service` and the nftables table `keel_guard` go, and every port the
-server listens on is open again. Without `--purge` the rules stay in `/var/lib/keel-guard`, and keel
-installed again with the same `agent.yaml` loads them again; `--purge` removes them. The package
-`nftables` stays.
+fifteen seconds, then `keel-guard.service`, the links in `/var/lib/keel-guard` that say which rules are in
+force and the nftables table `keel_guard` go, and the ports it closed are open again. Without `--purge`
+the versions of the rules stay in `/var/lib/keel-guard`, but nothing loads them: keel installed again
+starts with the firewall off, and it is turned on in the panel, with its trial. `--purge` removes them.
+The script warns when `nft` fails or does not answer. The package `nftables` stays.
 
 ## The firewall
 
@@ -1054,11 +1055,12 @@ keel guard keep      # keeps the change that waits, from an SSH connection opene
 keel guard off       # turns the firewall off without the panel, the agent and the database
 ```
 
-When `keel` itself does not run, this turns the firewall off until the agent starts again:
+When `keel` itself does not run, this turns the firewall off, and it stays off when the agent or the server
+starts again:
 
 ```
 systemctl stop keel-privileged.service
-systemctl disable keel-guard.service
+rm /var/lib/keel-guard/current
 nft delete table inet keel_guard
 ```
 

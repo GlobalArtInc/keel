@@ -14,11 +14,11 @@ clap = { workspace = true }
 keel = { workspace = true }
 keel-guard-agent = { workspace = true }
 keel-guard-firewall = { workspace = true }
+keel-guard-rules = { workspace = true }
 keel-host = { workspace = true }
 rustix = { workspace = true }
 saphyr-parser = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-keel-guard-rules = { workspace = true }
 tempfile = { workspace = true }

@@ -1272,32 +1272,53 @@ systemctl() {
 }
 nft() {
   echo "nft $*" >>"$dir/calls"
-  [ ! -e "$dir/no-$1" ]
+  [ ! -e "$dir/no-$1" ] || return 1
+  if [ "$1" = list ] && [ -e "$dir/table" ]; then
+    printf "table inet %s\n" filter keel_guard
+  fi
 }
 remove_service
 remove_guard_setup
 report_guard
 [ "$2" = keep ] || remove_data
-' bash "$1" "$2" >"$1/out"
+' bash "$1" "$2" >"$1/out" 2>&1
+}
+guard_warns() {
+  uninstall_under "$node_dir" keep &&
+    grep -qF 'warning: the firewall of keel may still close ports' "$node_dir/out" &&
+    grep -qF -- "$1" "$node_dir/out" &&
+    ! grep -qF 'starts with the firewall off' "$node_dir/out"
 }
 
 node_dir=$(mktemp -d)
 mkdir -p "$node_dir/units/keel-privileged.service.d" "$node_dir/state"
-mkdir -p "$node_dir/guard/current"
+mkdir -p "$node_dir/guard/versions/a" "$node_dir/guard/versions/b"
+ln -s versions/a "$node_dir/guard/current"
+ln -s versions/b "$node_dir/guard/next"
+ln -s versions/b "$node_dir/guard/asked"
+touch "$node_dir/table"
 touch "$node_dir/units/keel-privileged.service.d/keel-node.conf" "$node_dir/state/identity.json" "$node_dir/units/keel-guard.service"
 check "uninstall.sh runs on a node" uninstall_under "$node_dir" keep
 check "uninstall.sh removes the drop-in of a node and keeps its key" test ! -e "$node_dir/units/keel-privileged.service.d" -a -f "$node_dir/state/identity.json"
-check "uninstall.sh removes the unit of the firewall and keeps its rules" test ! -e "$node_dir/units/keel-guard.service" -a -d "$node_dir/guard/current"
-check "uninstall.sh says that the rules are kept" grep -qF "The rules of the firewall are kept in $node_dir/guard" "$node_dir/out"
+check "uninstall.sh removes the unit of the firewall" test ! -e "$node_dir/units/keel-guard.service"
+check "uninstall.sh keeps the versions of the rules and nothing that puts one of them in force" test "$(cd "$node_dir/guard" && echo * versions/*)" = "versions versions/a versions/b"
+check "uninstall.sh says that the firewall goes off and what is kept" test "$(grep -cE '^==> turning the firewall of keel off$|^The versions of the rules of the firewall are kept in |^None of them is in force: ' "$node_dir/out")" = "3"
+check "uninstall.sh warns of nothing when the firewall went off" test "$(grep -c '^warning: ' "$node_dir/out")" = "0"
 check "uninstall.sh stops the agent, which puts the rules back, before it removes the table" test "$(grep -xE 'systemctl stop keel-(privileged|guard)\.service|nft delete table inet keel_guard' "$node_dir/calls" | tr '\n' '|')" = "systemctl stop keel-privileged.service|systemctl stop keel-guard.service|nft delete table inet keel_guard|"
 touch "$node_dir/no-delete"
-check "uninstall.sh goes on when nft refuses" uninstall_under "$node_dir" keep
-check "uninstall.sh names what turns the firewall off when nft refuses" grep -qF 'nft did not remove the table keel_guard' "$node_dir/out"
+check "uninstall.sh goes on and warns when nft does not remove the table" guard_warns 'nft did not remove the table keel_guard'
 rm "$node_dir/no-delete"
 touch "$node_dir/agent-stays"
-check "uninstall.sh goes on when the agent does not stop" uninstall_under "$node_dir" keep
-check "uninstall.sh says that an agent left running puts the rules back" grep -qF 'keel-privileged.service still runs and puts the rules back' "$node_dir/out"
-rm "$node_dir/agent-stays"
+check "uninstall.sh goes on and warns when the agent does not stop" guard_warns 'keel-privileged.service still runs and may load rules again'
+rm "$node_dir/agent-stays" "$node_dir/table"
+mkdir "$node_dir/guard/current"
+check "uninstall.sh goes on and warns when the rules in force stay" guard_warns "$node_dir/guard/current is not removed"
+rmdir "$node_dir/guard/current"
+touch "$node_dir/no-list"
+check "uninstall.sh does not take a failing nft for a missing table" guard_warns 'nft does not say whether the table keel_guard is in the kernel'
+rm "$node_dir/no-list"
+check "uninstall.sh runs where the firewall is off" uninstall_under "$node_dir" keep
+check "uninstall.sh does not speak of turning off a firewall that is off" test "$(grep -cE '^==> turning the firewall|^warning: ' "$node_dir/out")" = "0"
 check "uninstall.sh --purge runs on a node" uninstall_under "$node_dir" purge
 check "uninstall.sh --purge removes the rules of the firewall" test ! -e "$node_dir/guard"
 check "uninstall.sh --purge removes the key of a node" test ! -e "$node_dir/state"

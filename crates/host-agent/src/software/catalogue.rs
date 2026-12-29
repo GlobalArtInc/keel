@@ -616,8 +616,8 @@ impl Inventory {
         self
     }
 
-    pub(crate) fn with_guard(mut self, section: bool) -> Self {
-        self.guard = section;
+    pub(crate) fn with_guard(mut self, is_set_up: bool) -> Self {
+        self.guard = is_set_up;
         self
     }
 
@@ -786,18 +786,22 @@ mod tests {
     }
 
     #[test]
-    fn the_firewall_is_there_with_its_package_and_the_section_of_the_policy() {
+    fn the_firewall_is_there_with_its_package_and_its_setup() {
         let guard = program(GUARD).unwrap();
         let nftables = "nftables\tii \t1.1.3-1\n";
-        for (packages, section, presence) in [
+        for (packages, is_set_up, presence) in [
             ("", false, Presence::Absent),
             ("", true, Presence::Partial),
             (nftables, false, Presence::Partial),
             (nftables, true, Presence::Installed),
             ("nftables\tiF \t1.1.3-1\n", true, Presence::Partial),
         ] {
-            let inventory = Inventory::parse(packages).with_guard(section);
-            assert_eq!(guard.presence(&inventory), presence, "{packages}{section}");
+            let inventory = Inventory::parse(packages).with_guard(is_set_up);
+            assert_eq!(
+                guard.presence(&inventory),
+                presence,
+                "{packages}{is_set_up}"
+            );
         }
         assert!(!guard.removable);
     }

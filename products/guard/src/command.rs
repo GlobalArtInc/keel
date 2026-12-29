@@ -6,11 +6,14 @@ use std::io::{self, BufRead, BufReader, Write};
 use clap::{Parser, Subcommand};
 use keel::setup::{self, Asked};
 use keel::{Command, ExitCode};
-use keel_guard_agent::{Guard, Kept, Look, Machine, Refused};
+use keel_guard_agent::{Guard, Kept, Look, Machine, Refused, System};
 use keel_guard_firewall::State;
+use keel_guard_rules::foreign::{Conflict, Place};
+use keel_guard_rules::loaded::Table;
 
 const NAME: &str = "keel guard";
 const TERMINAL: &str = "/dev/tty";
+const OPEN: &str = "every port this server listens on is open";
 
 pub static COMMAND: Command = Command {
     name: "guard",
@@ -44,7 +47,7 @@ enum Action {
     )]
     Keep,
     #[command(
-        about = "Turn the firewall off without the panel, the agent and the database; every port is open again"
+        about = "Turn the firewall off without the panel, the agent and the database; the ports it closed are open again"
     )]
     Off,
 }
@@ -59,6 +62,12 @@ enum Fault {
         "no new SSH connection has come through the new rules: open another one to this server, not over a shared connection, and run keel guard keep in it"
     )]
     NotEntered,
+    #[error("another firewall is in the way: {0}")]
+    Conflict(String),
+    #[error("{0}; {1}")]
+    NotOff(Refused, String),
+    #[error("the firewall was turned off, but {0}")]
+    StillThere(String),
 }
 
 fn run(args: &[OsString]) -> ExitCode {
@@ -72,16 +81,13 @@ fn run(args: &[OsString]) -> ExitCode {
     };
     let done = match cli.action {
         Action::Setup(asked) => return setup::perform(asked, crate::setup::steps),
-        Action::Status => with_guard(|guard| Ok(told(&guard.look(None)?))),
-        Action::Keep => {
-            with_guard(|guard| Ok(kept(guard.keep_from_seat(std::process::id(), agrees)?)))
+        Action::Status => {
+            with_guard(|guard, machine| Ok(told(&guard.look(None)?, &machine.table())))
         }
-        Action::Off => with_guard(|guard| {
-            guard.off()?;
-            Ok(vec![
-                "the firewall is off: every port this server listens on is open".to_owned(),
-            ])
-        }),
+        Action::Keep => {
+            with_guard(|guard, _| Ok(kept(guard.keep_from_seat(std::process::id(), agrees)?)))
+        }
+        Action::Off => with_guard(|guard, machine| turned_off(guard.off(), &machine.table())),
     };
     match done {
         Ok(lines) => {
@@ -98,15 +104,66 @@ fn run(args: &[OsString]) -> ExitCode {
 }
 
 fn with_guard(
-    job: impl FnOnce(&Guard<Machine>) -> Result<Vec<String>, Refused>,
+    job: impl FnOnce(&Guard<Machine>, &Machine) -> Result<Vec<String>, Fault>,
 ) -> Result<Vec<String>, Fault> {
     if !rustix::process::geteuid().is_root() {
         return Err(Fault::NotRoot);
     }
-    match job(&Guard::new(Machine::default(), BTreeSet::new())) {
-        Ok(lines) => Ok(lines),
-        Err(Refused::NotEntered) => Err(Fault::NotEntered),
-        Err(refused) => Err(Fault::Refused(refused)),
+    let guard = Guard::new(Machine::default(), BTreeSet::new());
+    job(&guard, &Machine::default()).map_err(|fault| match fault {
+        Fault::Refused(Refused::NotEntered) => Fault::NotEntered,
+        Fault::Refused(Refused::Conflict(conflicts)) => {
+            let named: Vec<String> = conflicts.iter().map(name_of).collect();
+            Fault::Conflict(named.join(", "))
+        }
+        fault => fault,
+    })
+}
+
+fn turned_off(
+    off: Result<(), Refused>,
+    table: &Result<Table, String>,
+) -> Result<Vec<String>, Fault> {
+    match (off, table) {
+        (Ok(()), Ok(Table::Absent)) => Ok(vec![format!("the firewall is off: {OPEN}")]),
+        (Ok(()), table) => Err(Fault::StillThere(ports(table))),
+        (Err(refused), Ok(Table::Absent)) => Err(Fault::NotOff(
+            refused,
+            format!("{OPEN} now, but the saved rules may be loaded again"),
+        )),
+        (Err(refused), table) => Err(Fault::NotOff(refused, ports(table))),
+    }
+}
+
+fn ports(table: &Result<Table, String>) -> String {
+    match table {
+        Ok(Table::Absent) => OPEN.to_owned(),
+        Ok(Table::Torn | Table::Loaded { .. }) => {
+            "a table of the firewall is in the kernel and may close ports".to_owned()
+        }
+        Err(error) => {
+            format!("it is not known whether a table of the firewall is in the kernel: {error}")
+        }
+    }
+}
+
+fn name_of(conflict: &Conflict) -> String {
+    let at = |place: &Place| {
+        format!(
+            "the chain {} of the table {} {}",
+            place.chain, place.family, place.table
+        )
+    };
+    match conflict {
+        Conflict::Ufw => "ufw".to_owned(),
+        Conflict::Firewalld => "firewalld".to_owned(),
+        Conflict::OldTables => "rules of the older iptables".to_owned(),
+        Conflict::Cluster(place) => format!("rules of a container cluster in {}", at(place)),
+        Conflict::Drops(place) => format!("{} drops packets", at(place)),
+        Conflict::Untracked(place) => {
+            format!("{} takes packets out of connection tracking", at(place))
+        }
+        Conflict::Unknown(place) => format!("{} has a rule keel does not know", at(place)),
     }
 }
 
@@ -140,13 +197,18 @@ fn kept(kept: Kept) -> Vec<String> {
     lines
 }
 
-fn told(look: &Look) -> Vec<String> {
+fn told(look: &Look, table: &Result<Table, String>) -> Vec<String> {
     let mut lines = vec![match (State::of(look), &look.trial) {
-        (State::Off, _) => {
-            "the firewall is off: every port this server listens on is open".to_owned()
-        }
+        (State::Off, _) => format!("the firewall is off: {}", ports(table)),
+        (State::NotLoaded, _) if look.is_on => format!(
+            "the firewall is on, but the rules in force are not in the kernel: {}",
+            ports(table)
+        ),
         (State::NotLoaded, _) => {
-            "the firewall is on, but its rules are not in the kernel: every port is open".to_owned()
+            format!(
+                "no rules of the firewall are in force, but {}",
+                ports(table)
+            )
         }
         (State::Trial, Some(trial)) => format!(
             "a change of the firewall waits {} more seconds; without {NAME} keep or a confirmation in the panel the former rules come back",
@@ -158,7 +220,10 @@ fn told(look: &Look) -> Vec<String> {
         lines.push(format!("rules: {}", rules.as_slice().len()));
     }
     for conflict in &look.conflicts {
-        lines.push(format!("another firewall is on this server: {conflict:?}"));
+        lines.push(format!(
+            "another firewall is on this server: {}",
+            name_of(conflict)
+        ));
     }
     lines.extend(
         look.problems
@@ -171,7 +236,6 @@ fn told(look: &Look) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use keel_guard_agent::{TrialLook, WayIn};
-    use keel_guard_rules::foreign::Conflict;
     use keel_guard_rules::table::VersionId;
 
     use super::*;
@@ -222,22 +286,39 @@ mod tests {
 
     #[test]
     fn the_status_says_the_state_what_waits_and_what_is_wrong() {
-        let first = |look: &Look| told(look)[0].clone();
-        assert!(first(&look()).starts_with("the firewall is off"));
+        let absent = Ok(Table::Absent);
+        let first = |look: &Look| told(look, &absent)[0].clone();
+        assert_eq!(first(&look()), format!("the firewall is off: {OPEN}"));
         let mut on = look();
         on.is_on = true;
         assert_eq!(first(&on), "the firewall is on");
-        on.conflicts = BTreeSet::from([Conflict::Ufw]);
+        on.conflicts = BTreeSet::from([
+            Conflict::Ufw,
+            Conflict::Drops(Place {
+                family: "ip".to_owned(),
+                table: "filter".to_owned(),
+                chain: "INPUT".to_owned(),
+            }),
+        ]);
         on.problems = vec![Refused::Broken("torn".to_owned())];
         assert_eq!(
-            told(&on)[1..],
+            told(&on, &absent)[1..],
             [
-                "another firewall is on this server: Ufw",
+                "another firewall is on this server: ufw",
+                "another firewall is on this server: the chain INPUT of the table ip filter drops packets",
                 "problem: the saved rules cannot be read: torn"
             ]
         );
         on.is_loaded = false;
-        assert!(first(&on).contains("not in the kernel"));
+        assert!(first(&on).ends_with(OPEN));
+        for table in [Ok(Table::Torn), Err("nft is gone".to_owned())] {
+            for is_on in [true, false] {
+                on.is_on = is_on;
+                let line = told(&on, &table)[0].clone();
+                assert!(line.ends_with(&ports(&table)), "{line}");
+                assert!(!line.contains(OPEN), "{line}");
+            }
+        }
         on.trial = Some(TrialLook {
             id: VersionId::new("a").unwrap(),
             left: 90,
@@ -246,5 +327,25 @@ mod tests {
             ssh_seen: BTreeSet::new(),
         });
         assert!(first(&on).contains("90 more seconds"));
+    }
+
+    #[test]
+    fn the_ports_are_said_to_be_open_only_when_the_table_is_gone() {
+        let disk = || Err(Refused::Disk("read-only".to_owned()));
+        let unknown = || Err("nft is gone".to_owned());
+        assert_eq!(
+            turned_off(Ok(()), &Ok(Table::Absent)).unwrap(),
+            [format!("the firewall is off: {OPEN}")]
+        );
+        for (off, table, is_open) in [
+            (disk(), Ok(Table::Absent), true),
+            (disk(), Ok(Table::Torn), false),
+            (Ok(()), Ok(Table::Torn), false),
+            (Ok(()), unknown(), false),
+            (disk(), unknown(), false),
+        ] {
+            let said = turned_off(off, &table).unwrap_err().to_string();
+            assert_eq!(said.contains(OPEN), is_open, "{said}");
+        }
     }
 }
