@@ -26,10 +26,11 @@ one update. Installing a product means enabling its bundle on that installation
 | KeelPanel      | `panel`      | `hosting-*`, `dns-local`, `dns-peer`                                                 | `keel-panel-*`                      |
 | KeelContainers | `containers` | `containers-servers`, `containers-core`, `containers-stacks`, `containers-publish*`  | `keel-containers-*`                 |
 | KeelKube       | `kube`       | `kube-clusters`, `kube-releases`, `kube-chart-store`                                 | none: no host access                |
+| KeelGuard      | `guard`      | `guard-firewall`                                                                     | `keel-guard-*`                      |
 | KeelBill       | `bill`       | later                                                                                | none: no host access                |
 
-KeelContainers is specified in [15-containers.md](15-containers.md) and KeelKube in
-[16-kubernetes.md](16-kubernetes.md).
+KeelContainers is specified in [15-containers.md](15-containers.md), KeelKube in
+[16-kubernetes.md](16-kubernetes.md) and KeelGuard in [17-guard.md](17-guard.md).
 
 What belongs to the installation is the same on every host, whatever products are enabled:
 

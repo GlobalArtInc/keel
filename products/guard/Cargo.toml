@@ -1,0 +1,10 @@
+[package]
+name = "keel-guard"
+description = "The KeelGuard product bundle: the firewall of a server"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]

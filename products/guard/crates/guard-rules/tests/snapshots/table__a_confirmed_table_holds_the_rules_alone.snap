@@ -1,0 +1,50 @@
+---
+source: products/guard/crates/guard-rules/tests/table.rs
+expression: "confirmed(&id(), &full())"
+---
+add table inet keel_guard
+delete table inet keel_guard
+table inet keel_guard {
+    ct helper ftp {
+        type "ftp" protocol tcp;
+    }
+    set uplinks {
+        type ifname;
+        elements = { "bond0.7", "br0" }
+    }
+    chain version_01k9 {
+    }
+    chain input {
+        type filter hook input priority filter; policy accept;
+        iif "lo" accept
+        meta l4proto != { tcp, udp } accept
+        goto now
+    }
+    chain now {
+        meta iifkind "bridge" iifname != @uplinks accept
+        ct state established accept
+        udp sport 67 udp dport 68 accept
+        ip6 saddr fe80::/10 udp dport 546 accept
+        ct state related ct helper "ftp" tcp dport 1024-65535 accept
+        ip saddr { 192.0.2.0/24 } tcp dport 21 ct helper set "ftp"
+        tcp dport { 8090 } accept
+        udp dport { 8443 } accept
+        ip saddr { 192.0.2.0/28 } tcp dport { 22 } accept
+        ip6 saddr { 2001:db8::/123 } tcp dport { 22 } accept
+        ip saddr { 192.0.2.0/28 } tcp dport { 1500 } accept
+        ip6 saddr { 2001:db8::/123 } tcp dport { 1500 } accept
+        ip saddr { 198.51.100.0/24 } tcp dport { 22 } accept
+        ip6 saddr { 2001:db8:1::/64 } tcp dport { 22 } accept
+        tcp dport { 1500 } accept
+        tcp dport { 80, 443 } accept
+        udp dport { 443 } accept
+        ip saddr { 192.0.2.0/24 } tcp dport { 21 } accept
+        meta nfproto ipv4 udp dport { 8000-8090, 8100-8200, 9000 } accept
+        ip6 saddr { fd00::/8 } udp dport { 8000-8090, 8100-8200, 9000 } accept
+        ip saddr { 0.0.0.0/1, 128.0.0.0/1 } tcp dport { 8082, 8084-8086 } accept
+        ip6 saddr { ::/1, 8000::/1 } tcp dport { 8082, 8084-8086 } accept
+        ip saddr { 192.0.2.20/32 } tcp dport { 8083 } accept
+        ip6 saddr { 2001:db8::20/128 } tcp dport { 8083 } accept
+        drop
+    }
+}
