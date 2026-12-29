@@ -7,6 +7,7 @@ use keel_containers_rules::ports::Published;
 use keel_containers_rules::spec::RecordedSpec;
 use serde::{Deserialize, Serialize};
 
+use crate::dir::Dir;
 use crate::error::Error;
 use crate::files::{HeldFile, Owner};
 use crate::lock::Guard;
@@ -177,30 +178,7 @@ impl<'a> Containers<'a> {
     }
 
     pub fn list(&self) -> Result<Vec<Entry<Numbered>>, Error> {
-        let dir = self.store.dir(CONTAINERS)?;
-        let mut names: Vec<(Option<Number>, String)> = dir
-            .names()?
-            .into_iter()
-            .map(|name| (name.strip_suffix(SUFFIX).and_then(Number::parse), name))
-            .collect();
-        names.sort();
-        let mut entries = Vec::new();
-        for (number, file) in names {
-            let Some(number) = number else {
-                let path = dir.path().join(&file);
-                entries.push(Entry::Broken(Broken {
-                    file,
-                    reason: Error::Stray { path },
-                }));
-                continue;
-            };
-            match stored::load(&dir, &file) {
-                Ok(Some(container)) => entries.push(Entry::Whole(Numbered { number, container })),
-                Ok(None) => {}
-                Err(reason) => entries.push(Entry::Broken(Broken { file, reason })),
-            }
-        }
-        Ok(entries)
+        records_in(&self.store.dir(CONTAINERS)?)
     }
 
     pub fn get(&self, number: Number) -> Result<Option<ContainerRecord>, Error> {
@@ -364,6 +342,32 @@ impl<'a> Containers<'a> {
     fn keep_next(&self, next: &Next) -> Result<(), Error> {
         stored::save(&self.store.root, NEXT, next)
     }
+}
+
+pub(crate) fn records_in(dir: &Dir) -> Result<Vec<Entry<Numbered>>, Error> {
+    let mut names: Vec<(Option<Number>, String)> = dir
+        .names()?
+        .into_iter()
+        .map(|name| (name.strip_suffix(SUFFIX).and_then(Number::parse), name))
+        .collect();
+    names.sort();
+    let mut entries = Vec::new();
+    for (number, file) in names {
+        let Some(number) = number else {
+            let path = dir.path().join(&file);
+            entries.push(Entry::Broken(Broken {
+                file,
+                reason: Error::Stray { path },
+            }));
+            continue;
+        };
+        match stored::load(dir, &file) {
+            Ok(Some(container)) => entries.push(Entry::Whole(Numbered { number, container })),
+            Ok(None) => {}
+            Err(reason) => entries.push(Entry::Broken(Broken { file, reason })),
+        }
+    }
+    Ok(entries)
 }
 
 #[cfg(test)]

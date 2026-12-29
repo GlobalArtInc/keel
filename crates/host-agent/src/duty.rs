@@ -27,6 +27,7 @@ pub(crate) const ENDS_WITHIN: Duration = Duration::from_secs(5);
 
 type Work = dyn Fn(&DutyCall<'_>) + Send + Sync;
 type Keeper = dyn Fn(&OperationCall<'_>) -> Result<Vec<String>, Failure> + Send + Sync;
+type Bare = dyn Fn() -> Result<Vec<String>, Failure> + Send + Sync;
 type Errand = Box<dyn FnOnce() + Send>;
 type Spawn = fn(String, Errand) -> io::Result<Thread>;
 
@@ -354,6 +355,7 @@ pub struct Hold {
     product: String,
     class: String,
     held: Box<Keeper>,
+    bare: Option<Box<Bare>>,
 }
 
 impl Hold {
@@ -366,19 +368,31 @@ impl Hold {
             product: product.to_owned(),
             class: class.to_owned(),
             held: Box::new(held),
+            bare: None,
         }
     }
 
+    pub fn without_section(
+        mut self,
+        held: impl Fn() -> Result<Vec<String>, Failure> + Send + Sync + 'static,
+    ) -> Self {
+        self.bare = Some(Box::new(held));
+        self
+    }
+
     fn reasons(&self, context: &Context) -> Vec<String> {
-        if !context.knows(&self.product) {
+        let asked = if context.knows(&self.product) {
+            ops::of_the_agent(context, &self.product, &self.class, "its holds", |scope| {
+                catch_unwind(AssertUnwindSafe(|| (self.held)(scope)))
+            })
+        } else if let Some(bare) = &self.bare {
+            Ok(catch_unwind(AssertUnwindSafe(bare)))
+        } else {
             return vec![format!(
                 "agent.yaml has no section for the product {}, so what it keeps on this host is not known",
                 self.product
             )];
-        }
-        let asked = ops::of_the_agent(context, &self.product, &self.class, "its holds", |scope| {
-            catch_unwind(AssertUnwindSafe(|| (self.held)(scope)))
-        });
+        };
         match asked {
             Ok(Ok(Ok(reasons))) => reasons,
             Ok(Ok(Err(failure))) | Err(failure) => {
@@ -743,6 +757,13 @@ mod tests {
                     held("demo", "probe", || panic!("the records broke")),
                     held("demo", "denied", two),
                     held("absent", "demo", two),
+                    held("absent", "demo", two).without_section(|| Ok(Vec::new())),
+                    held("absent", "demo", two)
+                        .without_section(|| Ok(vec!["the machine c".to_owned()])),
+                    held("absent", "demo", two).without_section(broken),
+                    held("absent", "demo", two).without_section(|| panic!("nothing is read")),
+                    held("demo", "demo", two).without_section(broken),
+                    held("demo", "denied", two).without_section(two),
                 ]
             ),
             [
@@ -752,6 +773,12 @@ mod tests {
                 "the product demo could not tell what it keeps on this host: it panicked: the records broke",
                 "the product demo could not tell what it keeps on this host: host.error.policy: the product demo is not granted the policy class denied of its holds",
                 "agent.yaml has no section for the product absent, so what it keeps on this host is not known",
+                "the machine c",
+                "the product absent could not tell what it keeps on this host: host.error.io: records: no access",
+                "the product absent could not tell what it keeps on this host: it panicked: nothing is read",
+                "the machine a",
+                "the machine b",
+                "the product demo could not tell what it keeps on this host: host.error.policy: the product demo is not granted the policy class denied of its holds",
             ]
         );
         let unread = || context().without_policy("no such file");
@@ -759,7 +786,10 @@ mod tests {
         assert_eq!(
             of(
                 unread(),
-                vec![held("demo", "demo", two), held("absent", "demo", two)]
+                vec![
+                    held("demo", "demo", two),
+                    held("absent", "demo", two).without_section(|| Ok(Vec::new())),
+                ]
             ),
             [
                 "the policy was not read, so what the products keep on this host is not known: no such file"

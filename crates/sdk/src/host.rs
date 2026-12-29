@@ -619,12 +619,14 @@ impl fmt::Debug for AgentDuty {
 }
 
 type Keeper = dyn Fn(&dyn AgentScope) -> Result<Vec<String>, AgentOpError> + Send + Sync;
+type Bare = dyn Fn() -> Result<Vec<String>, AgentOpError> + Send + Sync;
 
 #[derive(Clone)]
 pub struct AgentHold {
     product: String,
     class: Option<String>,
     held: Arc<Keeper>,
+    bare: Option<Arc<Bare>>,
 }
 
 impl AgentHold {
@@ -636,6 +638,7 @@ impl AgentHold {
             product: product.to_owned(),
             class: None,
             held: Arc::new(held),
+            bare: None,
         }
     }
 
@@ -652,8 +655,20 @@ impl AgentHold {
         self.class.as_deref().unwrap_or(&self.product)
     }
 
+    pub fn without_section(
+        mut self,
+        held: impl Fn() -> Result<Vec<String>, AgentOpError> + Send + Sync + 'static,
+    ) -> Self {
+        self.bare = Some(Arc::new(held));
+        self
+    }
+
     pub fn held(&self, scope: &dyn AgentScope) -> Result<Vec<String>, AgentOpError> {
         (self.held)(scope)
+    }
+
+    pub fn held_without_section(&self) -> Option<Arc<Bare>> {
+        self.bare.clone()
     }
 }
 
