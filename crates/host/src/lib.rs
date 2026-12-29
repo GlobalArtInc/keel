@@ -30,6 +30,15 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &[
+            "host.address.list",
+            "host.address.get",
+            "host.system.get",
+            "host.system.summary",
+        ],
+    );
     let local = Arc::new(Local::default());
     let routed = Arc::new(Routed::new(Arc::clone(&local)));
     let attached = Arc::clone(&routed);

@@ -20,6 +20,10 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &["hosting.service.list", "hosting.service.software"],
+    );
     let watch = Arc::new(Watch::new());
     let started = Arc::clone(&watch);
     let software = Arc::new(Cache::default());

@@ -34,6 +34,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(AssistantRight::Read, &["hosting.certificate.list"]);
     let store = Arc::new(Store::new());
     let started = Arc::clone(&store);
     let comparing = Arc::clone(&store);

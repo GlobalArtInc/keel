@@ -23,6 +23,10 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &["dns.template.list", "dns.template.get"],
+    );
     r.provide::<dyn ZoneTemplates>(Arc::new(Expander))
         .function(functions::list())
         .function(functions::get())

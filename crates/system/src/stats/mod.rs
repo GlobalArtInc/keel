@@ -28,6 +28,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(AssistantRight::Read, &["stats.keys", "stats.series"]);
     let stats = Arc::new(Stats::default());
     let started = stats.clone();
     r.require::<dyn SettingsSource>()

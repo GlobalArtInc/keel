@@ -39,6 +39,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(AssistantRight::Read, &["hosting.ftp.list"]);
     let ftp = Arc::new(Ftp::default());
     let started = Arc::clone(&ftp);
     let following = Arc::clone(&ftp);

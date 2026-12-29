@@ -37,6 +37,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(AssistantRight::Read, &["containers.stack.list"]);
     let ledger = Arc::new(Ledger::default());
     let opening = Arc::clone(&ledger);
     r.require::<dyn Projects>()

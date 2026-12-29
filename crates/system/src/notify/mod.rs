@@ -79,6 +79,10 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &["notify.problem.list", "notify.problem.get"],
+    );
     let sources: poll::Sources = Arc::new(OnceLock::new());
     let started = sources.clone();
     let mailer: direct::Mailer = Arc::new(OnceLock::new());

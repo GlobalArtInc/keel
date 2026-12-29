@@ -46,6 +46,14 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &[
+            "hosting.mail.domain.list",
+            "hosting.mail.mailbox.list",
+            "hosting.mail.mailbox.get",
+        ],
+    );
     let mail = Arc::new(Mail::default());
     let attached = Arc::clone(&mail);
     let archived = Arc::clone(&mail);

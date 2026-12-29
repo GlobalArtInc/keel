@@ -45,6 +45,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(AssistantRight::Read, &["task.list"]);
     let runner = Arc::new(runner::Runner::new());
     let provided: Arc<dyn TaskRunner> = runner.clone();
     let started = runner.clone();

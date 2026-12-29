@@ -67,6 +67,18 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &[
+            "dns.zone.list",
+            "dns.zone.get",
+            "dns.zone.dnssec.get",
+            "dns.primary.list",
+            "dns.secondary.list",
+            "dns.replica.list",
+            "dns.report.zones",
+        ],
+    );
     let bind = Arc::new(BindProvider::default());
     let started = Arc::clone(&bind);
     let reapplied = Arc::clone(&bind);

@@ -49,6 +49,10 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &["hosting.site.list", "hosting.site.get"],
+    );
     let turn = Arc::new(Blocks::default());
     let renderer = Arc::new(Renderer::new(Arc::clone(&turn)));
     let started = Arc::clone(&renderer);

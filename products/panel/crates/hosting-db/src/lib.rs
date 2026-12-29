@@ -66,6 +66,14 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &[
+            "hosting.database.list",
+            "hosting.database.server.list",
+            "hosting.database.user.list",
+        ],
+    );
     let dumps = Arc::new(Dumps::default());
     let attached = Arc::clone(&dumps);
     let sizes = Arc::new(Sizes::default());

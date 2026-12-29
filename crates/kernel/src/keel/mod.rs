@@ -102,6 +102,19 @@ fn assistant_switch() -> SettingDef {
 }
 
 fn init(r: &mut Registrar) -> Result<()> {
+    r.for_assistants(
+        AssistantRight::Read,
+        &[
+            "keel.account.list",
+            "keel.account.get",
+            "keel.principal.list",
+            "keel.principal.get",
+            "keel.product.list",
+            "keel.component.list",
+            "keel.limit.get",
+            "keel.doctor.run",
+        ],
+    );
     r.function(accounts::list())
         .function(accounts::get())
         .function(accounts::create())
