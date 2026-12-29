@@ -5,6 +5,7 @@ on:
     paths:
       - 'hack/containers-stand/pair.sh'
       - 'hack/containers-stand/lib.sh'
+      - 'hack/containers-stand/two.sh'
       - '.github/workflows/containers-pair.yml'
   workflow_dispatch:
 

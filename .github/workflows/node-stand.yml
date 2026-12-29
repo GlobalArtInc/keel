@@ -1,0 +1,112 @@
+name: node stand
+
+on:
+  pull_request:
+    paths:
+      - 'hack/node-stand/**'
+      - 'hack/containers-stand/lib.sh'
+      - 'hack/containers-stand/two.sh'
+      - 'hack/release.py'
+      - '.github/workflows/node-stand.yml'
+      - 'deploy/install.sh'
+      - 'deploy/uninstall.sh'
+      - 'deploy/systemd/keel-link.service'
+      - 'deploy/systemd/keel-privileged.service'
+      - 'crates/keel/src/agent/**'
+      - 'crates/keel/src/privileged/**'
+      - 'crates/link/**'
+      - 'crates/system/src/cluster/**'
+      - 'products/containers/crates/containers-servers/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-stand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
+  node:
+    name: second server on two machines
+    needs: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_RELEASE: ${{ github.workspace }}/stand-release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Build keel with cluster, containers and demo, without its frontend
+        run: |
+          mkdir -p frontend/dist/shell
+          echo '<!doctype html>' >frontend/dist/shell/index.html
+          cargo build -p keel-bin --no-default-features --features cluster,containers,demo
+          cargo build -p keel-release
+
+      - name: Make the rehearsal releases
+        run: |
+          target="${CARGO_TARGET_DIR:-target}"
+          strip --strip-debug -o "$RUNNER_TEMP/keel" "$target/debug/keel"
+          hack/node-stand/release.sh "$RUNNER_TEMP/keel" "$target/debug/keel-release" "$STAND_RELEASE"
+
+      - name: Cache the Debian 13 cloud image
+        uses: actions/cache@v4
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Connect a second server to a panel
+        timeout-minutes: 45
+        run: hack/node-stand/run.sh
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-node-stand
+          path: |
+            ${{ env.STAND_OUT }}/logs
+            ${{ env.STAND_OUT }}/results.md
+            ${{ env.STAND_OUT }}/results.txt
+          if-no-files-found: ignore
