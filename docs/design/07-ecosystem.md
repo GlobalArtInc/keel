@@ -895,6 +895,8 @@ pub trait DnsProvider: Send + Sync {
     async fn add_zone(&self, invoke: &Invoke<'_>, after: &AfterCommit<'_>, site: &Id, zone: &SiteZone, ip: Option<Ipv4Addr>) -> Result<()>;
     async fn foreign(&self, invoke: &Invoke<'_>, zone: &SiteZone) -> Result<bool>;
     async fn add_records(&self, invoke: &Invoke<'_>, zone: &SiteZone, records: &[ZoneRecord]) -> Result<bool>;
+    async fn place(&self, invoke: &Invoke<'_>, zone: &SiteZone, records: &[ZoneRecord]) -> Result<Vec<Placement>>;
+    async fn withdraw(&self, invoke: &Invoke<'_>, zone: &SiteZone, records: &[ZoneRecord]) -> Result<u64>;
     async fn holding(&self, invoke: &Invoke<'_>, site: &SiteZone) -> Result<Option<HeldZone>>;
     async fn holder(&self, invoke: &Invoke<'_>, scope: &Scope, site: &SiteZone) -> Result<Option<ZoneHolder>>;
     async fn add_addresses(&self, invoke: &Invoke<'_>, site: &SiteZone, zone: &HeldZone, addresses: &[IpAddr]) -> Result<Placed>;
@@ -911,9 +913,25 @@ zone of a site the create wizard asks for, with the address of the wizard or the
 belongs to another account of this installation, and a site, an alias or a mail domain inside such
 a zone is refused (`hosting.site.error.foreign_zone`, `hosting.mail.domain.error.foreign_zone`),
 since the name would otherwise pass the site's ACME challenge and receive the mail this host sends
-there; `add_records` places the MX and SPF records of a mail domain into the zone of that exact
-name within the account and answers `false`, without an error, when there is none; `open` answers
-the address the zone of a site opens at. `holding` and `add_addresses` serve a site whose zone is
+there; `add_records` puts records into the zone of that exact name within the account and answers
+`false`, without an error, when there is none; `open` answers
+the address the zone of a site opens at. `place` adds each record of its list only where nothing
+claims it and answers per record `Added`, `Same`, `Taken` or `NotOurs`: a record of the same type
+at the name claims it, a `CNAME` there does, an `NS` does below the apex, and an SPF or DMARC
+policy is claimed only by a policy of its own kind, so other TXT records stand beside it. It never
+changes a record. An SPF that holds nothing but what the wanted one holds, short of some of its
+addresses, is `Same`: it was written when the server had fewer. `withdraw` removes the records of exactly the given type, name and value and
+answers how many. A mail domain places its MX, its SPF and `_dmarc` = `v=DMARC1; p=none` when it
+is created and again by the action "publish records" (`hosting.mail.record.publish`);
+`hosting.mail.record.list` shows the same records to copy into a zone that is not here. The SPF is
+`v=spf1 mx`, an `ip4:` or `ip6:` for every public address of the server and `-all`; an address
+behind NAT that nobody has named adds nothing. A zone at `dns.record.max` goes without its DMARC
+record and the mail domain is created all the same; the action goes on with the other records and
+zones and counts the refused ones as `full`. `hosting.mail.domain.check` compares what DNS answers
+with the public addresses of the server. When the system resolver is the server itself, on loopback
+or on one of its addresses, its good answers prove nothing outside: the reverse record is then
+`unknown`, and so are the others when the zone is held here. A truncated answer is `unknown` as
+well. `holding` and `add_addresses` serve a site whose zone is
 there already, "The record of a published site" below.
 
 `holder` names the longest zone around the name that is not of the site's account, and the account
@@ -1028,9 +1046,9 @@ which the apply of nginx owns; and `dns-peer` contributes the critical problem s
 the site or its account. The column and the problem show that key as text, as the column `error`
 shows the detail or the key of a failed apply, since neither a `Text` column nor a param is
 translated. No function retries a zone; recreating the site or creating the zone on the neighbour
-are the remedies. Through a peer `foreign` and `add_records` keep their answers of M5, `false`, so
-the zones of the neighbour stand behind neither the foreign-zone rule of sites and mail domains nor
-the MX and SPF records of a mail domain. For the same reason a customer adds no mail domain on an
+are the remedies. Through a peer `foreign` and `add_records` keep their answers of M5, `false`, and
+`place` answers `NotOurs`, so the zones of the neighbour stand behind neither the foreign-zone rule
+of sites and mail domains nor the MX, SPF and DMARC records of a mail domain. For the same reason a customer adds no mail domain on an
 installation paired to a neighbour, since none of its zones stands on this installation.
 
 **Opening the zone.** `hosting-web` owns `hosting.site.open_zone { id }`, a read action with the

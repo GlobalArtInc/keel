@@ -1,0 +1,298 @@
+use std::net::IpAddr;
+
+use keel::prelude::*;
+use keel::sdk::sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
+};
+use keel::sdk::{ServerAddress, ServerAddresses};
+use keel::types::{ErrorCode, net};
+use keel_hosting_web::api::{DnsProvider, Invoke, Placement, SiteZone, ZoneRecord};
+
+use crate::domains::{self, Batch};
+use crate::{MANAGE, READ, domain};
+
+const LIST: &str = "hosting.mail.record.list";
+pub(crate) const PUBLISH: &str = "hosting.mail.record.publish";
+const NO_KEY: &str = "hosting.mail.record.no_key";
+const INTERNAL: &str = "keel.error.internal";
+const SERIALISE: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('hosting_mail:records:' || $1, 0))";
+const SAVEPOINT: &str = "SAVEPOINT hosting_mail_record";
+const RELEASE: &str = "RELEASE SAVEPOINT hosting_mail_record";
+const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT hosting_mail_record";
+const APEX: &str = "@";
+const DMARC_NAME: &str = "_dmarc";
+const DKIM_SUFFIX: &str = "_domainkey";
+const TXT: &str = "TXT";
+pub(crate) const MX_PRIORITY: u16 = 10;
+const SPF_MAX: usize = 3900;
+pub(crate) const DMARC: &str = "v=DMARC1; p=none";
+
+pub(crate) type SigningKey<'a> = (&'a str, &'a str);
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingMailPick")]
+pub(crate) struct Pick {
+    pub(crate) id: Id,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingMailRecord")]
+struct Needed {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    value: String,
+    priority: Option<u16>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingMailRecords")]
+struct Listed {
+    records: Vec<Needed>,
+    note: Option<String>,
+}
+
+#[derive(Default, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingMailPublished")]
+struct Published {
+    added: u64,
+    same: u64,
+    taken: u64,
+    full: u64,
+    elsewhere: u64,
+}
+
+impl Published {
+    fn count(&mut self, placement: Option<Placement>) {
+        let counted = match placement {
+            Some(Placement::Added) => &mut self.added,
+            Some(Placement::Same) => &mut self.same,
+            Some(Placement::Taken) => &mut self.taken,
+            None => &mut self.full,
+            Some(Placement::NotOurs) => &mut self.elsewhere,
+        };
+        *counted += 1;
+    }
+}
+
+pub(crate) fn public(standing: &[ServerAddress]) -> Vec<IpAddr> {
+    let mut public: Vec<IpAddr> = Vec::new();
+    for address in standing.iter().map(ServerAddress::for_visitors) {
+        if !net::is_inside(address) && !net::is_closed(address) && !public.contains(&address) {
+            public.push(address);
+        }
+    }
+    public
+}
+
+pub(crate) fn sender(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(address) => format!("ip4:{address}"),
+        IpAddr::V6(address) => format!("ip6:{address}"),
+    }
+}
+
+pub(crate) fn spf(public: &[IpAddr]) -> String {
+    const END: &str = " -all";
+    let mut record = "v=spf1 mx".to_owned();
+    for sender in public.iter().copied().map(sender) {
+        if record.len() + 1 + sender.len() + END.len() <= SPF_MAX {
+            record.push(' ');
+            record.push_str(&sender);
+        }
+    }
+    record.push_str(END);
+    record
+}
+
+pub(crate) fn is_dmarc(record: &ZoneRecord) -> bool {
+    record.name == DMARC_NAME
+}
+
+pub(crate) fn needed(
+    domain: &str,
+    public: &[IpAddr],
+    key: Option<SigningKey<'_>>,
+) -> Vec<ZoneRecord> {
+    let mut records = vec![
+        ZoneRecord {
+            kind: "MX",
+            name: APEX.to_owned(),
+            value: domain.to_owned(),
+            priority: Some(MX_PRIORITY),
+        },
+        text(APEX.to_owned(), spf(public)),
+    ];
+    records.extend(key.map(signature));
+    records.push(text(DMARC_NAME.to_owned(), DMARC.to_owned()));
+    records
+}
+
+pub(crate) fn signature((selector, public): SigningKey<'_>) -> ZoneRecord {
+    text(
+        format!("{selector}.{DKIM_SUFFIX}"),
+        format!("v=DKIM1; k=rsa; p={public}"),
+    )
+}
+
+pub(crate) fn dmarc_host(domain: &str) -> String {
+    full_name(domain, DMARC_NAME)
+}
+
+fn text(name: String, value: String) -> ZoneRecord {
+    ZoneRecord {
+        kind: TXT,
+        name,
+        value,
+        priority: None,
+    }
+}
+
+fn full_name(domain: &str, name: &str) -> String {
+    if name == APEX {
+        domain.to_owned()
+    } else {
+        format!("{name}.{domain}")
+    }
+}
+
+pub(crate) async fn place_within_limit(
+    tx: &Db,
+    dns: &dyn DnsProvider,
+    invoke: &Invoke<'_>,
+    zone: &SiteZone,
+    record: &ZoneRecord,
+) -> Result<Option<Placement>> {
+    tx.execute_unprepared(SAVEPOINT).await?;
+    match dns.place(invoke, zone, std::slice::from_ref(record)).await {
+        Ok(placed) => {
+            tx.execute_unprepared(RELEASE).await?;
+            let placement = placed.first().copied();
+            placement
+                .map(Some)
+                .ok_or_else(|| KeelError::internal(INTERNAL))
+        }
+        Err(error) if error.code() == ErrorCode::LimitExceeded => {
+            tx.execute_unprepared(ROLLBACK).await?;
+            tracing::info!(
+                domain = %zone.name,
+                kind = record.kind,
+                record = %record.name,
+                "the zone is at its limit of records, the record was not placed"
+            );
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn listed(domain: &str, public: &[IpAddr], key: Option<SigningKey<'_>>) -> Listed {
+    let note = key.is_none().then(|| NO_KEY.to_owned());
+    let records = needed(domain, public, key)
+        .into_iter()
+        .map(|record| Needed {
+            name: full_name(domain, &record.name),
+            kind: record.kind.to_owned(),
+            value: record.value,
+            priority: record.priority,
+        })
+        .collect();
+    Listed { records, note }
+}
+
+pub(crate) fn list() -> FunctionDef {
+    function::<Pick, Listed>(LIST)
+        .kind(Kind::Get)
+        .access(Level::User, READ)
+        .owned::<domain::Entity>()
+        .handler(|call: Call<Pick>| async move {
+            let row = domains::held(&call, &call.params().id).await?;
+            let addresses = call.require::<dyn ServerAddresses>()?;
+            let public = public(&addresses.list(call.db()).await?);
+            Ok(listed(&row.name, &public, None))
+        })
+}
+
+pub(crate) fn publish() -> FunctionDef {
+    function::<Batch, Published>(PUBLISH)
+        .kind(Kind::Action)
+        .access(Level::User, MANAGE)
+        .key("ids")
+        .owned::<domain::Entity>()
+        .handler(|call: Call<Batch>| async move {
+            let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
+            let tx = call.tx()?;
+            let rows = call
+                .account_scope()
+                .apply(domain::Entity::find())
+                .filter(domain::Column::Id.is_in(ids))
+                .order_by_asc(domain::Column::Id)
+                .all(tx)
+                .await?;
+            let addresses = call.require::<dyn ServerAddresses>()?;
+            let public = public(&addresses.list(tx).await?);
+            let dns = call.require::<dyn DnsProvider>()?;
+            let invoke = |func: &str, params: Value| call.invoke(func, params);
+            let mut published = Published::default();
+            for row in rows {
+                let account: Id = row
+                    .account_id
+                    .parse()
+                    .map_err(|_| KeelError::internal(INTERNAL))?;
+                let zone = SiteZone {
+                    name: row.name.clone(),
+                    account,
+                    own_account: account == call.principal().account_id,
+                };
+                tx.execute(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    SERIALISE,
+                    [row.id.into()],
+                ))
+                .await?;
+                for record in needed(&row.name, &public, None) {
+                    let placement =
+                        place_within_limit(tx, dns.as_ref(), &invoke, &zone, &record).await?;
+                    published.count(placement);
+                }
+            }
+            Ok(published)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_domain_needs_mx_spf_and_dmarc_and_its_key_once_it_has_one() {
+        let public: Vec<IpAddr> = ["192.0.2.10", "2001:db8::10"]
+            .map(|address| address.parse().expect("an address"))
+            .into();
+        let plain = listed("example.org", &public, None);
+        assert_eq!(plain.note.as_deref(), Some(NO_KEY));
+        let shown: Vec<String> = plain
+            .records
+            .iter()
+            .map(|record| format!("{} {} {}", record.name, record.kind, record.value))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "example.org MX example.org",
+                "example.org TXT v=spf1 mx ip4:192.0.2.10 ip6:2001:db8::10 -all",
+                "_dmarc.example.org TXT v=DMARC1; p=none",
+            ]
+        );
+        let signed = listed("example.org", &[], Some(("s1", "QUJD")));
+        assert_eq!(signed.note, None);
+        assert_eq!(signed.records[1].value, "v=spf1 mx -all");
+        assert_eq!(signed.records[2].name, "s1._domainkey.example.org");
+        assert_eq!(signed.records[2].value, "v=DKIM1; k=rsa; p=QUJD");
+    }
+}

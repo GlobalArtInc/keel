@@ -1,0 +1,96 @@
+{
+  "keel": 1,
+  "name": "hosting.mail.domain.check",
+  "module": "hosting_mail",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.mail.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "HostingMailPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "HostingMailCheck",
+    "type": "object",
+    "properties": {
+      "rows": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingMailCheckRow"
+        }
+      }
+    },
+    "required": [
+      "rows"
+    ],
+    "$defs": {
+      "HostingMailCheckRow": {
+        "type": "object",
+        "properties": {
+          "record": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/HostingMailCheckStatus"
+          },
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "expected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "found": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "record",
+          "status",
+          "key",
+          "params"
+        ]
+      },
+      "HostingMailCheckStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "warning",
+          "error",
+          "unknown"
+        ]
+      }
+    }
+  }
+}

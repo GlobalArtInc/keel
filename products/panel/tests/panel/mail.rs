@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel::types::ErrorCode;
 use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
@@ -15,6 +16,10 @@ const MAILBOX_EDIT: &str = "hosting.mail.mailbox.edit";
 const MAILBOX_DELETE: &str = "hosting.mail.mailbox.delete";
 const PASSWORD: &str = "correct horse battery";
 const SPF: &str = "\"v=spf1 mx -all\"";
+const DMARC: &str = "\"v=DMARC1; p=none\"";
+const RECORD_LIST: &str = "hosting.mail.record.list";
+const RECORD_PUBLISH: &str = "hosting.mail.record.publish";
+const DOMAIN_CHECK: &str = "hosting.mail.domain.check";
 const BROKEN: &str = "postfix: [emerg] the configuration of the test is broken";
 
 pub(crate) fn mail(site: &Site, builder: Builder) -> Builder {
@@ -254,11 +259,15 @@ async fn a_domain_with_a_zone_gets_mx_and_spf_through_the_bridge() {
     )
     .await;
     let records = format!(
-        "SELECT type || ' ' || name || ' ' || value || ' ' || coalesce(priority::text, '-') FROM dns_record WHERE zone_id = '{zone}' ORDER BY type"
+        "SELECT type || ' ' || name || ' ' || value || ' ' || coalesce(priority::text, '-') FROM dns_record WHERE zone_id = '{zone}' ORDER BY type, name COLLATE \"C\""
     );
     assert_eq!(
         rows(&harness, &records).await,
-        ["MX @ zoned.example 10".to_owned(), format!("TXT @ {SPF} -")]
+        [
+            "MX @ zoned.example 10".to_owned(),
+            format!("TXT @ {SPF} -"),
+            format!("TXT _dmarc {DMARC} -"),
+        ]
     );
     state_is(&harness, "hosting_mail_domain", &domain, "active").await;
 
@@ -266,7 +275,7 @@ async fn a_domain_with_a_zone_gets_mx_and_spf_through_the_bridge() {
     state_is(&harness, "hosting_mail_domain", &bare, "active").await;
     assert_eq!(
         rows(&harness, "SELECT count(*)::text FROM dns_record").await,
-        ["2"]
+        ["3"]
     );
     assert_eq!(map(&site, "domains"), "bare.example OK\nzoned.example OK\n");
 
@@ -365,6 +374,148 @@ async fn a_failing_postfix_check_rolls_back() {
         .await;
     assert_eq!(data(&reply)["aliases"], json!([]));
     assert_eq!(data(&reply)["forwards"], json!([]));
+}
+
+#[tokio::test]
+async fn a_policy_of_the_zone_is_left_alone_and_a_lost_record_is_published_again() {
+    let site = Site::new();
+    let harness = mail(&site, with_dns(&site)).boot().await;
+    let zone = created(
+        &harness,
+        Who::A1,
+        "dns.zone.create",
+        json!({ "name": "kept.example" }),
+    )
+    .await;
+    for (name, value) in [("@", "v=spf1 -all"), ("_dmarc", "v=DMARC1; p=reject")] {
+        let record = json!({ "zone": zone, "type": "TXT", "name": name, "value": value });
+        created(&harness, Who::A1, "dns.record.create", record).await;
+    }
+    let domain = created(
+        &harness,
+        Who::A1,
+        DOMAIN_CREATE,
+        json!({ "name": "kept.example" }),
+    )
+    .await;
+    let records = format!(
+        "SELECT type || ' ' || name || ' ' || value FROM dns_record WHERE zone_id = '{zone}' ORDER BY type, name COLLATE \"C\""
+    );
+    let kept = [
+        "MX @ kept.example",
+        "TXT @ \"v=spf1 -all\"",
+        "TXT _dmarc \"v=DMARC1; p=reject\"",
+    ];
+    assert_eq!(rows(&harness, &records).await, kept);
+
+    let lost = format!("SELECT id FROM dns_record WHERE zone_id = '{zone}' AND type = 'MX'");
+    let lost = rows(&harness, &lost).await;
+    data(
+        &harness
+            .call(Who::A1, "dns.record.delete", json!({ "ids": lost }))
+            .await,
+    );
+    for (added, same) in [(1, 0), (0, 1)] {
+        let reply = harness
+            .call(Who::A1, RECORD_PUBLISH, json!({ "ids": [domain] }))
+            .await;
+        assert_eq!(
+            data(&reply),
+            &json!({ "added": added, "same": same, "taken": 2, "full": 0, "elsewhere": 0 })
+        );
+        assert_eq!(rows(&harness, &records).await, kept);
+    }
+}
+
+#[tokio::test]
+async fn a_zone_at_its_limit_stops_neither_a_mail_domain_nor_the_other_zones() {
+    let site = Site::new();
+    let harness = mail(&site, with_dns(&site)).boot().await;
+    let a1 = harness.fixtures().accounts.a1;
+    harness
+        .db()
+        .execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO keel_limit (account_id, key, value) VALUES ($1, 'dns.record.max', '2'::jsonb)",
+            [a1.to_string().into()],
+        ))
+        .await
+        .expect("the limit of two records");
+    let mut domains = Vec::new();
+    for name in ["full.example", "lost.example"] {
+        let params = json!({ "name": name });
+        created(&harness, Who::A1, "dns.zone.create", params.clone()).await;
+        domains.push(created(&harness, Who::A1, DOMAIN_CREATE, params).await);
+    }
+    let records = "SELECT z.name || ' ' || r.type FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id ORDER BY 1";
+    let placed = [
+        "full.example MX",
+        "full.example TXT",
+        "lost.example MX",
+        "lost.example TXT",
+    ];
+    assert_eq!(rows(&harness, records).await, placed);
+
+    let lost = "SELECT r.id FROM dns_record r JOIN dns_zone z ON z.id = r.zone_id WHERE z.name = 'lost.example' AND r.type = 'MX'";
+    let lost = rows(&harness, lost).await;
+    data(
+        &harness
+            .call(Who::A1, "dns.record.delete", json!({ "ids": lost }))
+            .await,
+    );
+    let serial = "SELECT serial::text FROM dns_zone WHERE name = 'full.example'";
+    let before = rows(&harness, serial).await;
+    let reply = harness
+        .call(Who::A1, RECORD_PUBLISH, json!({ "ids": domains }))
+        .await;
+    assert_eq!(
+        data(&reply),
+        &json!({ "added": 1, "same": 3, "taken": 0, "full": 2, "elsewhere": 0 })
+    );
+    assert_eq!(rows(&harness, records).await, placed);
+    assert_eq!(rows(&harness, serial).await, before);
+}
+
+#[tokio::test]
+async fn the_records_of_a_mail_domain_are_for_its_account_alone() {
+    let site = Site::new();
+    let harness = mail(&site, composed(&site)).boot().await;
+    let domain = domain_of_a1(&harness, "example.org").await;
+
+    let listed = harness
+        .call(Who::A1, RECORD_LIST, json!({ "id": domain }))
+        .await;
+    let listed = data(&listed);
+    assert_eq!(listed["note"], "hosting.mail.record.no_key");
+    assert_eq!(listed["records"].as_array().map(Vec::len), Some(3));
+    assert_eq!(listed["records"][2]["name"], "_dmarc.example.org");
+    assert_eq!(listed["records"][2]["value"], "v=DMARC1; p=none");
+
+    let published = harness
+        .call(Who::A1, RECORD_PUBLISH, json!({ "ids": [domain] }))
+        .await;
+    assert_eq!(data(&published)["elsewhere"], 3);
+
+    let checked = harness
+        .call(Who::A1, DOMAIN_CHECK, json!({ "id": domain }))
+        .await;
+    let checked = data(&checked)["rows"].as_array().expect("rows");
+    let records: Vec<&str> = checked
+        .iter()
+        .filter_map(|row| row["record"].as_str())
+        .collect();
+    assert_eq!(records, ["mx", "spf", "dkim", "dmarc", "ptr"]);
+    assert_eq!(checked[2]["key"], "hosting.mail.check.dkim.no_key");
+
+    for (function, params) in [
+        (RECORD_LIST, json!({ "id": domain })),
+        (DOMAIN_CHECK, json!({ "id": domain })),
+        (RECORD_PUBLISH, json!({ "ids": [domain] })),
+    ] {
+        let reply = harness.call(Who::A2, function, params).await;
+        let error = reply.error().expect("a domain of another account");
+        assert_eq!(error.code, ErrorCode::NotFound, "{function}: {error:?}");
+    }
 }
 
 fn unproven(reply: &Reply) -> bool {
