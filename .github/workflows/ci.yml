@@ -656,6 +656,10 @@ jobs:
         if: matrix.sets == 'containers-plugins'
         run: cargo build -p keel-bin --no-default-features --features containers
 
+      - name: The binary with the firewall bundle alone
+        if: matrix.sets == 'containers-plugins'
+        run: cargo test -p keel-bin --no-default-features --features guard
+
       - name: The binary with the plugin host
         if: matrix.sets == 'containers-plugins'
         run: cargo check -p keel-bin --features plugins

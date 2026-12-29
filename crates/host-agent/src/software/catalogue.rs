@@ -11,7 +11,9 @@ const APACHE_PHP: &str = "libapache2-mod-php";
 const EMBED_HEAD: &str = "libphp";
 const EMBED_TAIL: &str = "-embed";
 pub(crate) const CONTAINERS: &str = "containers";
+pub(crate) const GUARD: &str = "guard";
 pub(crate) const PODMAN: &str = "podman";
+const NFTABLES: &str = "nftables";
 const NGINX: &str = "nginx";
 const NGINX_FAMILY: [&str; 2] = ["nginx-", "libnginx-"];
 const BIND_FAMILY: [&str; 1] = ["bind9-"];
@@ -43,6 +45,7 @@ pub(crate) enum Recipe {
     Containers,
     Dns,
     Ftp,
+    Guard,
     Mail,
     Web,
 }
@@ -97,7 +100,7 @@ static PHP_MODULES: [Module; 13] = [
     module("zip"),
 ];
 
-pub(crate) static PROGRAMS: [Program; 11] = [
+pub(crate) static PROGRAMS: [Program; 12] = [
     Program {
         id: "nginx",
         title: "nginx",
@@ -249,11 +252,24 @@ pub(crate) static PROGRAMS: [Program; 11] = [
             "netavark",
             "aardvark-dns",
             "uidmap",
-            "nftables",
+            NFTABLES,
         ],
         versioned_by: PODMAN,
         services: &["keel-containers"],
         kind: Kind::Setup(Recipe::Containers),
+        installable: true,
+        removable: false,
+        modules: &[],
+        parts: &[],
+    },
+    Program {
+        id: GUARD,
+        title: "Firewall",
+        release: "1.1",
+        packages: &[NFTABLES],
+        versioned_by: NFTABLES,
+        services: &["keel-guard"],
+        kind: Kind::Setup(Recipe::Guard),
         installable: true,
         removable: false,
         modules: &[],
@@ -306,6 +322,13 @@ impl Program {
                 match (engines.contains(&Held::Whole), inventory.containers) {
                     (true, true) => Presence::Installed,
                     (false, false) if engines.is_empty() => Presence::Absent,
+                    _ => Presence::Partial,
+                }
+            }
+            Kind::Setup(Recipe::Guard) => {
+                match (self.presence_of_packages(inventory), inventory.guard) {
+                    (Presence::Absent, false) => Presence::Absent,
+                    (Presence::Installed, true) => Presence::Installed,
                     _ => Presence::Partial,
                 }
             }
@@ -418,7 +441,9 @@ impl Program {
                 of_family(&NGINX_FAMILY, package)
                     || program(PHP).is_some_and(|php| php.covers(package))
             }
-            Kind::Packages | Kind::Cluster | Kind::Setup(Recipe::Containers | Recipe::Ftp) => false,
+            Kind::Packages
+            | Kind::Cluster
+            | Kind::Setup(Recipe::Containers | Recipe::Ftp | Recipe::Guard) => false,
         }
     }
 
@@ -526,6 +551,7 @@ pub(crate) struct Inventory {
     mariadb_unfinished: bool,
     containers: bool,
     dns_unprepared: bool,
+    guard: bool,
 }
 
 impl Inventory {
@@ -571,6 +597,7 @@ impl Inventory {
             mariadb_unfinished: false,
             containers: false,
             dns_unprepared: false,
+            guard: false,
         }
     }
 
@@ -586,6 +613,11 @@ impl Inventory {
 
     pub(crate) fn with_containers(mut self, section: bool) -> Self {
         self.containers = section;
+        self
+    }
+
+    pub(crate) fn with_guard(mut self, is_set_up: bool) -> Self {
+        self.guard = is_set_up;
         self
     }
 
@@ -685,6 +717,7 @@ mod tests {
             ("mail", Presence::Absent, None),
             ("web", Presence::Installed, Some("1.26.3-3+deb13u1")),
             ("containers", Presence::Absent, None),
+            ("guard", Presence::Absent, None),
         ];
         assert_eq!(expected.len(), PROGRAMS.len());
         for (id, presence, version) in expected {
@@ -750,6 +783,27 @@ mod tests {
         }
         assert!(containers.covers("netavark"));
         assert!(!containers.covers("docker-ce"));
+    }
+
+    #[test]
+    fn the_firewall_is_there_with_its_package_and_its_setup() {
+        let guard = program(GUARD).unwrap();
+        let nftables = "nftables\tii \t1.1.3-1\n";
+        for (packages, is_set_up, presence) in [
+            ("", false, Presence::Absent),
+            ("", true, Presence::Partial),
+            (nftables, false, Presence::Partial),
+            (nftables, true, Presence::Installed),
+            ("nftables\tiF \t1.1.3-1\n", true, Presence::Partial),
+        ] {
+            let inventory = Inventory::parse(packages).with_guard(is_set_up);
+            assert_eq!(
+                guard.presence(&inventory),
+                presence,
+                "{packages}{is_set_up}"
+            );
+        }
+        assert!(!guard.removable);
     }
 
     #[test]

@@ -307,7 +307,7 @@ print(" ".join(siblings))
 }
 shared_modules="keel-import"
 shared_bundles="keel-bin keel-dns keel-panel"
-keel_free="keel-containers-agent keel-containers-compose keel-containers-engine keel-containers-rules keel-guard keel-guard-agent keel-guard-rules keel-kube-charts keel-kube-client"
+keel_free="keel-containers-agent keel-containers-compose keel-containers-engine keel-containers-rules keel-guard-agent keel-guard-rules keel-kube-charts keel-kube-client"
 for product in $products; do
   if grep -qx "$product" <<<"${shared_modules// /$'\n'}"; then
     direct=$(cargo tree -p "$product" --all-features -e normal --prefix none --depth 1 | awk 'NR > 1 {print $1}' | { grep -E '^keel(-|$)' || true; } | sort -u | tr '\n' ' ')
@@ -361,7 +361,7 @@ for product in $products; do
     echo "$product depends on more than the facade keel, the libraries keel-host, keel-dbclient and keel-registry, the api modules of keel-system, its own module crates and the other module crates of its bundle: $direct" >&2
     fail=1
   fi
-  dependants=$(cargo tree -i "$product" -e normal --prefix none | awk 'NR > 1 {print $1}' | sort -u | tr '\n' ' ')
+  dependants=$(cargo tree -i "$product" --features keel-bin/guard -e normal --prefix none | awk 'NR > 1 {print $1}' | sort -u | tr '\n' ' ')
   for sibling in $siblings; do
     dependants=$(tr ' ' '\n' <<<"$dependants" | { grep -vx "$sibling" || true; } | { grep -v '^$' || true; } | tr '\n' ' ')
   done

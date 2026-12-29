@@ -8,6 +8,8 @@ mod rehearsal;
 mod store;
 mod worker;
 
+use std::fs::Metadata;
+use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -28,7 +30,7 @@ use crate::protocol::{
     ERROR_UNSUPPORTED, Failure, Request,
 };
 use apt::Action;
-use catalogue::{CONTAINERS, Inventory, Kind, Module, PROGRAMS, Presence, Program};
+use catalogue::{CONTAINERS, GUARD, Inventory, Kind, Module, PROGRAMS, Presence, Program};
 use grant::{Grant, Missing};
 use store::{Job, Phase, State, now};
 
@@ -61,6 +63,8 @@ const LEAVE_PAUSE: Duration = Duration::from_millis(200);
 const PAGE_LIMIT: u64 = 64 * 1024;
 const NAMED_ROOT: &str = "named";
 const NAMED_DIR: &str = "etc/bind/keel";
+const GUARD_UNIT: &str = "etc/systemd/system/keel-guard.service";
+const GUARD_ENABLED: &str = "etc/systemd/system/sysinit.target.wants/keel-guard.service";
 const ZONES_INDEX: &str = "keel-dns-zones.conf";
 
 #[derive(Default)]
@@ -161,6 +165,7 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
         .with_cluster(cluster)
         .with_mariadb_unfinished(mariadb_unfinished(policy)?)
         .with_containers(names_containers(policy))
+        .with_guard(has_guard(policy))
         .with_dns_unprepared(dns_unprepared(policy));
     let grant = Grant::of(policy);
     let programs: Vec<Value> = PROGRAMS
@@ -191,6 +196,29 @@ fn mariadb_unfinished(policy: &Policy) -> Result<bool, Failure> {
 
 fn names_containers(policy: &Policy) -> bool {
     policy.class(CONTAINERS, CONTAINERS).is_some()
+}
+
+fn has_guard(policy: &Policy) -> bool {
+    policy.class(GUARD, GUARD).is_some() && starts_guard(&policy.tools().system_root)
+}
+
+fn starts_guard(system_root: &Path) -> bool {
+    let is = |name: &str, expected: fn(&Metadata) -> bool| {
+        let path = system_root.join(name);
+        match path.symlink_metadata() {
+            Ok(found) => expected(&found),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "it is not known whether the firewall loads when the server starts, so its setup is taken as unfinished"
+                );
+                false
+            }
+        }
+    };
+    is(GUARD_UNIT, Metadata::is_file) && is(GUARD_ENABLED, Metadata::is_symlink)
 }
 
 fn dns_unprepared(policy: &Policy) -> bool {
@@ -769,5 +797,34 @@ impl Desk {
         self.turn
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn the_firewall_is_set_up_with_its_section_and_a_unit_that_starts_with_the_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = format!("  tools: {{ system_root: {} }}\n", dir.path().display());
+        let section = "  products:\n    guard: { drop_in_prefix: keel-guard-, classes: { guard: { firewall: manage, always_from: [] } } }\n";
+        let without = Policy::parse(&format!("policy:\n{tools}")).unwrap();
+        let named = Policy::parse(&format!("policy:\n{section}{tools}")).unwrap();
+        assert!(!has_guard(&named));
+        let enabled = dir.path().join(GUARD_ENABLED);
+        fs::create_dir_all(enabled.parent().unwrap()).unwrap();
+        fs::write(dir.path().join(GUARD_UNIT), "[Unit]\n").unwrap();
+        assert!(!has_guard(&named), "the unit is there and not enabled");
+        symlink("/etc/systemd/system/keel-guard.service", &enabled).unwrap();
+        assert!(has_guard(&named));
+        assert!(!has_guard(&without));
+        fs::remove_file(dir.path().join(GUARD_UNIT)).unwrap();
+        assert!(!has_guard(&named), "a link without its unit starts nothing");
+        symlink("/dev/null", dir.path().join(GUARD_UNIT)).unwrap();
+        assert!(!has_guard(&named), "a masked unit starts nothing");
     }
 }

@@ -102,7 +102,7 @@ async fn a_module_is_installed_by_one_job_at_a_time_and_a_repeat_changes_nothing
     let host = executor.on(origin());
     let software = host.software();
     let list = software.list().await.unwrap();
-    assert_eq!((list.job, list.programs.len()), (None, 11));
+    assert_eq!((list.job, list.programs.len()), (None, 12));
     assert_eq!(list.programs[1].state, SoftwarePresence::Installed);
     assert!(!module(&server, "gd").await.installed);
 

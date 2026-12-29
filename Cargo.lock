@@ -2447,6 +2447,7 @@ dependencies = [
  "keel-containers",
  "keel-demo",
  "keel-dns",
+ "keel-guard",
  "keel-kube",
  "keel-panel",
  "keel-system",
@@ -2779,10 +2780,22 @@ dependencies = [
 [[package]]
 name = "keel-guard"
 version = "0.8.0-rc.77"
+dependencies = [
+ "clap",
+ "keel",
+ "keel-guard-agent",
+ "keel-guard-firewall",
+ "keel-guard-rules",
+ "keel-host",
+ "rustix",
+ "saphyr-parser",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "keel-guard-agent"
-version = "0.8.0-rc.76"
+version = "0.8.0-rc.77"
 dependencies = [
  "ipnet",
  "keel-guard-rules",
@@ -2791,6 +2804,21 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "tempfile",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "keel-guard-firewall"
+version = "0.8.0-rc.77"
+dependencies = [
+ "ipnet",
+ "keel",
+ "keel-guard-agent",
+ "keel-guard-rules",
+ "keel-host",
+ "keel-system",
  "tempfile",
  "thiserror",
  "tracing",
