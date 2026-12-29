@@ -27,13 +27,27 @@ use crate::error::Result;
 use crate::product::ProductManifest;
 use crate::registrar::{Before, BeforeHook, Registrar};
 use crate::secret::Secret;
+use crate::settings::SettingsSource;
 use crate::stream::ByteStream;
 use crate::task::{TaskHandle, TaskStop};
+
+pub const ASSISTANT_ENABLED: &str = "keel.assistant.enabled";
+
+pub async fn assistant_enabled(settings: Option<&dyn SettingsSource>, db: &Db) -> Result<bool> {
+    let Some(settings) = settings else {
+        return Ok(false);
+    };
+    let value = settings
+        .resolve(ASSISTANT_ENABLED, Id::ROOT_ACCOUNT, db)
+        .await?;
+    Ok(value == Some(Value::Bool(true)))
+}
 
 #[derive(Clone, Debug)]
 pub enum Credential {
     Bearer(Secret),
     Session(Secret),
+    Assistant(Secret),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

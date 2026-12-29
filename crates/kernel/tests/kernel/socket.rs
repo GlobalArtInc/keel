@@ -53,6 +53,7 @@ impl Authenticator for OwnerOverHttp {
     ) -> Result<Option<Authenticated>> {
         let token = match credential {
             Credential::Bearer(secret) | Credential::Session(secret) => secret.expose(),
+            Credential::Assistant(_) => return Ok(None),
         };
         if token != OWNER_LOGIN {
             return Ok(None);

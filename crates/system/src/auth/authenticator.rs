@@ -5,12 +5,13 @@ use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::system::{
     Authenticated, Authenticator, Client, Credential, PermissionCatalogue, PrincipalSource,
 };
-use keel_sdk::types::{ErrorCode, Via};
+use keel_sdk::types::{ErrorCode, Scope, Via};
 use keel_sdk::{AccountScope, Clock, Db, KeelError, Principal, Result, SettingsSource};
 
 use super::entity::session::Model as SessionRow;
 use super::policy::idle_of;
-use super::{reach, session, su, token};
+use super::token::Holder;
+use super::{assistant, reach, session, su, token};
 
 #[derive(Default)]
 pub struct CredentialAuthenticator {
@@ -134,11 +135,17 @@ impl CredentialAuthenticator {
         Ok(Some(principal))
     }
 
-    async fn token(&self, secret: &str, client: &Client, db: &Db) -> Result<Authenticated> {
+    async fn token(
+        &self,
+        secret: &str,
+        holder: Holder,
+        client: &Client,
+        db: &Db,
+    ) -> Result<Authenticated> {
         let started = self.started()?;
         let now = started.clock.now();
         let hash = token::hash(secret);
-        let Some(row) = token::resolve_standing(db, &hash, now).await? else {
+        let Some(row) = token::resolve_standing(db, &hash, holder, now).await? else {
             return Err(unauthenticated());
         };
         if !token::allows(&row.ip_allow.0, client.ip)? {
@@ -146,12 +153,16 @@ impl CredentialAuthenticator {
         }
         let principal_id = token::principal_id(&row)?;
         let ceiling = token::ceiling(&row)?;
+        let scope = match holder {
+            Holder::Program => None,
+            Holder::Assistant => Some(Scope::Assistant(assistant::scope(&row)?)),
+        };
         let Some(mut principal) = started.principals.by_id(principal_id, db).await? else {
             return Err(unauthenticated());
         };
         token::touch(db, &row.id, now).await?;
         principal.level = principal.level.min(ceiling);
-        principal.scope = row.scope.0.into();
+        principal.scope = scope.unwrap_or_else(|| row.scope.0.into());
         principal.via = Via::Http;
         Ok(Authenticated {
             principal,
@@ -182,12 +193,21 @@ impl Authenticator for CredentialAuthenticator {
     ) -> Result<Option<Authenticated>> {
         match credential {
             Credential::Bearer(secret) if token::is_token(secret.expose()) => {
-                self.token(secret.expose(), client, db).await.map(Some)
+                let secret = secret.expose();
+                self.token(secret, Holder::Program, client, db)
+                    .await
+                    .map(Some)
+            }
+            Credential::Assistant(secret) if token::is_assistant_token(secret.expose()) => {
+                let secret = secret.expose();
+                self.token(secret, Holder::Assistant, client, db)
+                    .await
+                    .map(Some)
             }
             Credential::Session(secret) if session::is_token(secret.expose()) => {
                 self.session(secret.expose(), db).await.map(Some)
             }
-            Credential::Bearer(_) | Credential::Session(_) => Ok(None),
+            Credential::Bearer(_) | Credential::Session(_) | Credential::Assistant(_) => Ok(None),
         }
     }
 }

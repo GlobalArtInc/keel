@@ -38,7 +38,7 @@ impl Authenticator for FixtureAuthenticator {
     ) -> Result<Option<Authenticated>> {
         let login = match credential {
             Credential::Bearer(secret) => secret.expose(),
-            Credential::Session(_) => return Ok(None),
+            Credential::Session(_) | Credential::Assistant(_) => return Ok(None),
         };
         let principal = if login == Who::Owner.login() {
             let mut owner = owner_principal();

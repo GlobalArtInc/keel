@@ -2,6 +2,7 @@ pub mod api;
 
 mod address;
 mod admission;
+mod assistant;
 mod authenticator;
 mod entity;
 mod external;
@@ -45,6 +46,10 @@ use reset::ResetLimit;
 use totp::challenge::Attempts;
 
 pub use address::functions::SET as ADDRESS_SET;
+pub use assistant::{
+    CREATE as ASSISTANT_CREATE, DEFAULT_DAYS as ASSISTANT_DEFAULT_DAYS, LIST as ASSISTANT_LIST,
+    MAX_DAYS as ASSISTANT_MAX_DAYS, PERMISSION_MANAGE as ASSISTANT_MANAGE,
+};
 pub use key::functions::{
     ERROR_HANDOVER as KEY_HANDOVER_REFUSED, HANDOVER as KEY_HANDOVER, PERMISSION_ISSUE as KEY_ISSUE,
 };
@@ -66,7 +71,7 @@ pub use session::{
 };
 pub use standing::INACTIVE as ACCOUNT_INACTIVE;
 pub use su::{ENDED as SU_ENDED, PERMISSION as SU};
-pub use token::{API_TOKEN_PREFIX, PEER_TOKEN_PREFIX};
+pub use token::{API_TOKEN_PREFIX, ASSISTANT_TOKEN_PREFIX, PEER_TOKEN_PREFIX};
 pub use totp::challenge::{
     LIFETIME_MINUTES as CHALLENGE_MINUTES, MAX_ATTEMPTS as CHALLENGE_ATTEMPTS,
 };
@@ -185,6 +190,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(token::functions::list())
         .function(token::functions::create())
         .function(token::functions::revoke_function())
+        .function(assistant::list())
+        .function(assistant::create())
         .function(totp::functions::enroll())
         .function(totp::functions::confirm())
         .function(totp::functions::disable(lockout.clone()))
@@ -256,6 +263,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .permission(reach::PASSWORD_MANAGE, &[Level::User, Level::Reseller])
         .permission(TOKEN_READ, &[Level::User, Level::Reseller])
         .permission(TOKEN_MANAGE, &[Level::User, Level::Reseller])
+        .permission(ASSISTANT_MANAGE, &[])
         .permission(TOTP_MANAGE, &[Level::User, Level::Reseller])
         .permission(SU, &[Level::Reseller])
         .permission(KEY_ISSUE, &[Level::Reseller])
@@ -327,7 +335,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 52] = [
+    const FUNCTIONS: [&str; 54] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -335,6 +343,8 @@ mod tests {
         "auth.token.list",
         "auth.token.create",
         "auth.token.revoke",
+        ASSISTANT_LIST,
+        ASSISTANT_CREATE,
         "auth.totp.enroll",
         "auth.totp.confirm",
         "auth.totp.disable",
@@ -404,6 +414,8 @@ mod tests {
                 ("auth.token.list", Kind::List, Mode::Read, Level::User),
                 ("auth.token.create", Kind::Form, Mode::Write, Level::User),
                 ("auth.token.revoke", Kind::Action, Mode::Write, Level::User),
+                (ASSISTANT_LIST, Kind::List, Mode::Read, Level::User),
+                (ASSISTANT_CREATE, Kind::Form, Mode::Write, Level::User),
                 ("auth.totp.enroll", Kind::Action, Mode::Write, Level::User),
                 ("auth.totp.confirm", Kind::Form, Mode::Write, Level::User),
                 ("auth.totp.disable", Kind::Form, Mode::Write, Level::User),
@@ -537,6 +549,7 @@ mod tests {
                 ("auth.password.manage", &[Level::User, Level::Reseller][..]),
                 (TOKEN_READ, &[Level::User, Level::Reseller][..]),
                 (TOKEN_MANAGE, &[Level::User, Level::Reseller][..]),
+                (ASSISTANT_MANAGE, &[][..]),
                 (TOTP_MANAGE, &[Level::User, Level::Reseller][..]),
                 (SU, &[Level::Reseller][..]),
                 (KEY_ISSUE, &[Level::Reseller][..]),

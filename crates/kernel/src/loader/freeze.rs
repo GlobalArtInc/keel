@@ -8295,9 +8295,9 @@ mod tests {
                 .contributions()
                 .of::<keel_sdk::SettingDef>()
                 .count(),
-            1
+            2
         );
-        assert_eq!(frozen.registry().contributions().len(), 7);
+        assert_eq!(frozen.registry().contributions().len(), 8);
     }
 
     fn twice_init(r: &mut Registrar) -> Result<()> {

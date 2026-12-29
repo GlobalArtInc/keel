@@ -10,6 +10,8 @@ mod account_delete;
 mod audit;
 #[cfg(feature = "audit")]
 mod audit_alone;
+#[cfg(all(feature = "auth", feature = "settings"))]
+mod auth_assistants;
 #[cfg(feature = "auth")]
 mod auth_grants;
 #[cfg(all(feature = "auth", feature = "settings"))]

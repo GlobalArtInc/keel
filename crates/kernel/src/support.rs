@@ -46,7 +46,7 @@ const ARCHIVE_MODE: u32 = 0o600;
 const ENTRY_MODE: u32 = 0o600;
 const LEVEL: i32 = 3;
 const TEMPORARY_SUFFIX: &str = ".partial";
-const CREDENTIAL_PREFIXES: [&str; 4] = ["ks_", "kat_", "kok_", "kpt_"];
+const CREDENTIAL_PREFIXES: [&str; 5] = ["ks_", "kat_", "kok_", "kpt_", "kmt_"];
 const CREDENTIAL_HEX_LEN: usize = 64;
 const CREDENTIAL_MASK: &str = "<redacted>";
 
@@ -555,13 +555,14 @@ mod tests {
     }
 
     #[test]
-    fn a_bundle_hides_a_login_key_a_session_a_token_and_a_peer_token_in_every_member() {
+    fn a_bundle_hides_a_login_key_a_session_and_the_tokens_of_a_program_a_peer_and_an_assistant() {
         let hex = |digit: char| digit.to_string().repeat(64);
-        let (key, session, token, peer) = (
+        let (key, session, token, peer, assistant) = (
             format!("kok_{}", hex('a')),
             format!("ks_{}", hex('b')),
             format!("kat_{}", hex('c')),
             format!("kpt_{}", hex('d')),
+            format!("kmt_{}", hex('f')),
         );
         let short = format!("kok_{}", "e".repeat(63));
         let lookalike = "tasks_done ks_ kat_zz";
@@ -574,6 +575,7 @@ mod tests {
                 json!({ "message": format!("setup link https://127.0.0.1:1500/setup?key={key}&next=1") }),
                 json!({ "message": format!("{session} then {lookalike} and {short}") }),
                 json!({ "message": format!("tail {peer}") }),
+                json!({ "message": format!("Bearer {assistant}") }),
             ],
         );
         bundle.add_lines(
@@ -600,7 +602,7 @@ mod tests {
         };
         for (name, bytes) in &entries {
             let text = String::from_utf8_lossy(bytes);
-            for original in [&key, &session, &token, &peer] {
+            for original in [&key, &session, &token, &peer, &assistant] {
                 assert!(!text.contains(original.as_str()), "{name}: {text}");
             }
         }
@@ -611,6 +613,7 @@ mod tests {
         assert!(logs.contains("/setup?key=kok_<redacted>&next=1"), "{logs}");
         assert!(logs.contains("ks_<redacted> then"), "{logs}");
         assert!(logs.contains("tail kpt_<redacted>\"}"), "{logs}");
+        assert!(logs.contains("Bearer kmt_<redacted>\"}"), "{logs}");
         assert!(logs.contains(lookalike), "{logs}");
         assert!(logs.contains(&short), "{logs}");
         let audit = member(AUDIT_FILE);

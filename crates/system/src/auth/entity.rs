@@ -217,6 +217,16 @@ pub mod token {
     #[schemars(crate = "keel_sdk::schemars")]
     pub struct StoredNets(pub Vec<String>);
 
+    #[derive(
+        Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, FromJsonQueryResult,
+    )]
+    #[serde(crate = "keel_sdk::serde")]
+    #[schemars(crate = "keel_sdk::schemars")]
+    pub struct StoredAssistant {
+        pub change: bool,
+        pub remove: bool,
+    }
+
     #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, JsonSchema)]
     #[sea_orm(table_name = "auth_token")]
     #[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
@@ -248,6 +258,9 @@ pub mod token {
         pub method: Option<String>,
         #[serde(skip)]
         pub signed_in_id: Option<String>,
+        #[sea_orm(column_type = "JsonBinary")]
+        #[serde(skip)]
+        pub assistant: Option<StoredAssistant>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

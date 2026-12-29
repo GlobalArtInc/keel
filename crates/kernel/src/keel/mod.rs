@@ -16,6 +16,8 @@ mod stats;
 mod widgets;
 
 use keel_sdk::prelude::*;
+use keel_sdk::schemars::json_schema;
+use keel_sdk::system::ASSISTANT_ENABLED;
 use keel_sdk::{MenuSection, ModuleDef, Registrar};
 
 pub use accounts::{RESELLER_KIND, SYSTEM_KIND};
@@ -95,6 +97,10 @@ struct Saved {
     pub id: Id,
 }
 
+fn assistant_switch() -> SettingDef {
+    SettingDef::new(ASSISTANT_ENABLED, json_schema!({ "type": "boolean" })).default(false)
+}
+
 fn init(r: &mut Registrar) -> Result<()> {
     r.function(accounts::list())
         .function(accounts::get())
@@ -142,6 +148,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(stats::principals())
         .contribute(widgets::widget())
         .contribute(idempotency::hours())
+        .contribute(assistant_switch())
         .permission("keel.account.read", &[Level::User, Level::Reseller])
         .permission("keel.account.manage", &[Level::Reseller])
         .permission("keel.principal.read", &[Level::User, Level::Reseller])
@@ -211,7 +218,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_kernel_module_registers_its_thirty_nine_functions_the_accounts_widget_and_the_idempotency_setting_under_the_keel_prefix()
+    fn the_kernel_module_registers_its_thirty_nine_functions_the_accounts_widget_and_its_two_settings_under_the_keel_prefix()
      {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
@@ -275,7 +282,10 @@ mod tests {
             .collect();
         assert_eq!(
             settings,
-            [("keel.idempotency.hours", Some(&json!(24)), Level::Admin)]
+            [
+                ("keel.idempotency.hours", Some(&json!(24)), Level::Admin),
+                ("keel.assistant.enabled", Some(&json!(false)), Level::Admin)
+            ]
         );
         let schema = registrations
             .contributions
@@ -284,7 +294,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             schema,
-            [json!({ "type": "integer", "minimum": 1, "maximum": 720 })]
+            [
+                json!({ "type": "integer", "minimum": 1, "maximum": 720 }),
+                json!({ "type": "boolean" })
+            ]
         );
         let internal: Vec<&str> = registrations
             .functions
