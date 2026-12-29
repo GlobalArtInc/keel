@@ -178,7 +178,7 @@ mod tests {
         }
     }
 
-    const PACKAGE_ACCOUNTS: [(&str, &[&str]); 25] = [
+    const PACKAGE_ACCOUNTS: [(&str, &[&str]); 26] = [
         ("curl", &[]),
         ("ca-certificates", &[]),
         ("openssl", &[]),
@@ -207,6 +207,7 @@ mod tests {
         ("bind9", &["bind"]),
         ("bind9-utils", &[]),
         ("bind9-dnsutils", &[]),
+        ("rspamd", &["_rspamd"]),
     ];
 
     fn policy() -> Policy {
