@@ -1,12 +1,14 @@
-use std::fs::File;
-use std::io::{self, BufRead, BufReader};
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read};
 use std::net::{IpAddr, ToSocketAddrs};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use keel_containers_engine::Kind;
 use keel_containers_rules::policy::Policy;
 use keel_containers_rules::ports::{Protocol, Published, TABLE, Taken, closing, table};
 use nix::ifaddrs::getifaddrs;
+use nix::libc::O_NONBLOCK;
 
 use crate::programs::{Program, Programs};
 use crate::system::{BusyPorts, Interface, System};
@@ -17,6 +19,7 @@ const LISTENERS: [(&str, Protocol, &str, bool); 4] = [
     ("udp", Protocol::Udp, "07", true),
     ("udp6", Protocol::Udp, "07", false),
 ];
+const REVISION: &str = "sys/kernel/security/apparmor/revision";
 const NO_TABLE: &str = "No such file or directory";
 const RESTARTS_OF_PODMAN: &str = "podman-restart.service";
 const NO_UNIT: &str =
@@ -162,6 +165,41 @@ impl System for Machine {
         }
         let engine = state(&["is-active", unit_of(engine)])?;
         Ok(engine.out.trim() == "deactivating")
+    }
+
+    fn policy_revision(&self) -> Result<Option<u64>, String> {
+        if !self.programs.has(Program::ApparmorParser) {
+            return Ok(None);
+        }
+        let path = self.base.join(REVISION);
+        let broken = |error: io::Error| format!("{}: {error}", path.display());
+        let opened = OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(&path);
+        let mut file = match opened {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(broken(error)),
+        };
+        let mut text = [0; 32];
+        let length = match file.read(&mut text) {
+            Ok(length) => length,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(Some(0)),
+            Err(error) => return Err(broken(error)),
+        };
+        let text = String::from_utf8_lossy(&text[..length]);
+        match text.trim().parse() {
+            Ok(revision) => Ok(Some(revision)),
+            Err(_) => Err(format!("{}: {text:?} is no revision", path.display())),
+        }
+    }
+
+    fn load_profile(&self, text: &str) -> Result<(), String> {
+        self.programs
+            .run(Program::ApparmorParser, &["-Kr"], Some(text))?
+            .whole()?;
+        Ok(())
     }
 }
 

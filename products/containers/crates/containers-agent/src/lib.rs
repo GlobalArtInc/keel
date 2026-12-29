@@ -35,6 +35,7 @@ mod refused;
 mod rights;
 mod secrets;
 mod server;
+mod signals;
 mod steps;
 mod store;
 mod stored;

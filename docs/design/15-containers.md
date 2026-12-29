@@ -269,6 +269,38 @@ work. Of the dropped ones `SETFCAP`, `NET_RAW` and `AUDIT_WRITE` can be returned
 example `allow: [cap:SETFCAP]`; `MKNOD` cannot. The seccomp and AppArmor profiles of the engine are
 not turned off.
 
+**The AppArmor profile of Podman.** Debian 13 runs `crun` under a profile of its own, `crun`, which
+forbids nothing. `crun` therefore counts itself as confined, and a confined process may not leave its
+profile under `no-new-privileges`, which every own container has. So `crun` stacks the profile of the
+container on its own, and the processes of a container are labelled
+`containers-default-0.62.2//&crun`. The profile that Podman 5.4.2 brings lets them signal and look at
+the label `containers-default-0.62.2` alone. The stacked one is another label, and they can neither
+signal each other nor read `/proc/<pid>/exe` of a neighbour: `gosu` waits forever for its own
+threads, so images such as MariaDB never start, and an init does not pass the stop on.
+
+The service loads the profile under the same name: the text of Podman with the two rules Podman has
+added since.
+
+```
+signal (send,receive) peer=containers-default-0.62.2//&*,
+ptrace (trace,read) peer=containers-default-0.62.2//&*,
+```
+
+Podman finds a profile with that name in the kernel and does not load its own. The rules open nothing
+between a container and the server: only a process of a container carries a label that begins with the
+profile of containers. Between two containers of Podman AppArmor stood in no way before either, their
+profile is one; the numbers of processes and of users part them. Every container of Podman on the
+server gets the two rules, a foreign one too. Nothing is written into `/etc`. The profile of Docker
+is not touched: `runc` does not stack.
+
+A running container gets the two rules without a restart, but only once. The kernel, 6.12 of Debian
+13 as measured, takes a process under a stacked label to the text that comes first after its own and
+to no later one. That mends the containers from before an update of Keel. When somebody loads the
+text of Podman over the one of Keel, the service puts the rules back, and they hold for new
+containers and for what `exec` starts; a process that ran through both changes stays under the text
+of Podman until its container starts again. The same goes for a later change of the text by Keel. A
+profile taken out of the kernel leaves the running containers without any until they start again.
+
 **Directories.** `<stacks>` and `<stacks>/<stack>` are `root:root 0700`, made by the agent. A data
 folder `<stacks>/<stack>/<folder>` has the owner chosen on the screen (the number inside the
 container, 0–65535) and mode 0750. Only a folder of the first level is mounted, never the directory
@@ -690,6 +722,12 @@ It, and not the restart policy of the engine, decides what starts after a reboot
   (`restarts_at_boot`, null when systemd did not say or when the label `PODMAN_SYSTEMD_UNIT` tells
   that a unit of systemd brings the container up). The page of a container without a record says
   that it will not start by itself only when the answer is certainly no.
+- With Podman it loads the AppArmor profile of section 8 before it reports ready, so before the
+  engine and the first container. On every pass it reads the revision of the policy in the kernel and
+  loads the profile again when somebody else has changed the policy: an update of `apparmor`, a
+  reload of it, `aa-remove-unknown`. A profile that is not loaded holds no container: the journal says
+  once what follows from it, and the next pass tries again. The profile is never taken out of the
+  kernel, not on removal either: the running containers, foreign ones too, would go on without any.
 - After a reboot of the server the containers with `want: running` are started, except those with
   `restart: no`: they stay down, their record becomes `want: stopped`, and that is no problem. A
   restart of the engine does not bring them back either. A reboot is recognised by the `boot_id` of
@@ -907,8 +945,9 @@ needs an engine that does not answer.
 
 ## 14. Neighbours on the server
 
-Keel writes only its own nftables table. It does not change foreign rules or the settings of Docker;
-it shows the cause and a ready line.
+Keel writes its own nftables table, the port of the name server of Podman (section 10) and, into the
+kernel alone, the AppArmor profile of Podman (section 8). It does not change foreign rules or the
+settings of Docker; it shows the cause and a ready line.
 
 | What | What happens | What Keel does |
 |------|--------------|----------------|
@@ -916,6 +955,7 @@ it shows the cause and a ready line.
 | Docker 29 with nftables | the mode is experimental and leaves forwarding alone | works with both |
 | a port past the firewall | a published port goes around ufw | 127.0.0.1 by default; ports open to the world are listed |
 | 127.0.0.1 | before Docker 28 neighbours on the network see it | closes it with its own rule (section 9) |
+| the profile `crun` of Debian | the processes of a container of Podman cannot signal each other | leaves it as it is and loads the profile of Podman with two more rules (section 8) |
 | ports 80 and 443 | held by nginx | does not give out busy and service ports |
 | disk | images and logs grow without limit | a log limit, a reserve of free space, cleaning only by a button |
 | memory | containers can push out machines and the database | one limit for all own containers |
@@ -1977,3 +2017,4 @@ the setup command with its service, and files with folders are merged.
 | C11 | an `inspect` with an unknown non-empty field, from a stub engine | a violator |
 | C12 | `create` twice with one `op`, with a lost answer and with the agent killed in the middle | one container |
 | C13 | Podman next to a KeelVM machine on a bridge; then Docker | the network of the machine is intact with Podman; with Docker the outcome is recorded and the problem is visible |
+| C14 | an own container whose processes signal each other, MariaDB, PostgreSQL and Redis, before and after a reboot; from a container a signal to a process of the server and to another container: by the number, by the user numbers alone, by AppArmor alone; on Podman the text of Podman loaded with the service stopped and then under it. The bare engines too: what they do without Keel, and the profile Keel loads without its two rules against the one Podman loads | the signals inside arrive, a stop ends with 143 and not with 137, the databases answer; no such process, not permitted, refused by AppArmor with a line in the journal, and the target lives each time; under the text of Podman the same running container cannot signal, after the start of the service it can; loaded under the running service, it holds for 35 seconds at most for what `exec` starts, and for the whole container after its next start; Docker needs nothing, and the two profiles are the same |
