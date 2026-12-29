@@ -10,6 +10,7 @@ mod entity;
 mod files;
 mod image;
 mod jobs;
+mod kept;
 mod known;
 mod logs;
 mod network;
@@ -162,6 +163,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(component::registries())
         .contribute(poller.job())
         .contribute(busy::hold())
+        .contribute(kept::hold())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
         .start(move |ctx| async move { started.attach(&ctx) })

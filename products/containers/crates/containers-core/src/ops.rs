@@ -68,8 +68,8 @@ const IN_THE_BACKGROUND: [&str; 12] = [
     UPDATE_START,
 ];
 
-const CLASS: &str = "containers";
-const BAD_POLICY: &str = "containers.failed.policy";
+pub(crate) const CLASS: &str = "containers";
+pub(crate) const BAD_POLICY: &str = "containers.failed.policy";
 pub(crate) const BAD_ANSWER: &str = "containers.failed.state";
 const NOT_FOUND: &str = "containers.failed.not_found";
 const RAW: &str = "message";

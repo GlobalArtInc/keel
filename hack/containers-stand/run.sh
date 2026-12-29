@@ -31,7 +31,7 @@ copies this directory in, installs the named engine, runs every file under
 checks/ as root, and collects their logs and inspect snapshots.
 
 setup-podman, setup-podman-bind (the same beside BIND of Debian) and setup-docker
-run only the check of checks/ that opens terminals, 80. They need \$STAND_KEEL, a
+run only the checks of checks/ that need keel itself, 80 and 90. They need \$STAND_KEEL, a
 directory with the binaries keel and reboot, agent.yaml, uninstall.sh and
 keel-privileged.service, prepare the machine with keel containers setup, make
 containers, open terminals in them, reboot the machine and look at what came up: see

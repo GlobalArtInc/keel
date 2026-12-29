@@ -40,6 +40,26 @@ pub struct Paths {
     pub owner: u32,
 }
 
+impl Paths {
+    pub(crate) fn socket(&self, engine: Kind) -> &Path {
+        match engine {
+            Kind::Docker => &self.docker,
+            Kind::Podman => &self.podman,
+        }
+    }
+
+    pub(crate) fn has_engine(&self, engine: Kind) -> bool {
+        let programs: &[&str] = match engine {
+            Kind::Docker => &DOCKER_PROGRAMS,
+            Kind::Podman => &PODMAN_PROGRAMS,
+        };
+        fs::symlink_metadata(self.socket(engine)).is_ok_and(|meta| meta.file_type().is_socket())
+            || programs
+                .iter()
+                .any(|program| self.base.join(program).exists())
+    }
+}
+
 impl Default for Paths {
     fn default() -> Self {
         Self {
@@ -165,11 +185,7 @@ impl Server {
 
     fn reach_within(&self, within: Timeouts) -> Result<Reached, Refused> {
         let wanted = self.wanted()?;
-        let socket = match wanted {
-            Kind::Docker => &self.paths.docker,
-            Kind::Podman => &self.paths.podman,
-        };
-        let greeted = Engine::greet(socket, within)?;
+        let greeted = Engine::greet(self.paths.socket(wanted), within)?;
         let reached = Reached::through(greeted, &self.host, within)?;
         let found = reached.client.kind();
         if found != wanted {
@@ -214,25 +230,17 @@ impl Server {
     }
 
     pub(crate) fn wanted(&self) -> Result<Kind, Refused> {
-        let docker = || self.is_installed(&self.paths.docker, &DOCKER_PROGRAMS);
-        let podman = || self.is_installed(&self.paths.podman, &PODMAN_PROGRAMS);
+        let has = |engine| self.paths.has_engine(engine);
         match self.policy.engine() {
             EngineChoice::Docker => Ok(Kind::Docker),
             EngineChoice::Podman => Ok(Kind::Podman),
-            EngineChoice::Auto => match (docker(), podman()) {
+            EngineChoice::Auto => match (has(Kind::Docker), has(Kind::Podman)) {
                 (true, false) => Ok(Kind::Docker),
                 (false, true) => Ok(Kind::Podman),
                 (true, true) => Err(Refused::new("containers.failed.two_engines")),
                 (false, false) => Err(Refused::new("containers.failed.no_engine")),
             },
         }
-    }
-
-    fn is_installed(&self, socket: &Path, programs: &[&str]) -> bool {
-        fs::symlink_metadata(socket).is_ok_and(|meta| meta.file_type().is_socket())
-            || programs
-                .iter()
-                .any(|program| self.paths.base.join(program).exists())
     }
 }
 

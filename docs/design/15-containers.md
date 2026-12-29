@@ -728,8 +728,17 @@ It, and not the restart policy of the engine, decides what starts after a reboot
 - The agent and the service share an `flock` on the state directory. A Keel update stops no
   container.
 - It is a `.service` and not a timer: a Keel update carries over only `.service` and `.path` units.
-- On a remote server the product contributes an `AgentHold`: a node is not released while it has own
-  containers.
+- The product contributes an `AgentHold`: a server is not enrolled as a node or let go while Keel
+  keeps something there. What holds is every record of a container, a stopped one and one the engine
+  has lost included, every container in `keel-containers.slice` without a record, every volume Keel made
+  until all engines of the server answer and none of them has it, and a record or a state that cannot
+  be read. Networks, images, the folders of stacks and foreign containers do not hold.
+- The hold asks Docker and Podman alike, for 7 seconds, and changes nothing: it makes no directory and
+  takes no lock. An engine that is active and does not answer holds. One whose unit is not active is
+  not asked, because its socket would wake it, and holds only when it is the engine of Keel or when a
+  volume Keel made may be in it. Podman that is not the engine of Keel counts only when the server has
+  `keel-podman.service` or its socket. Without a section of `containers` in `agent.yaml` a server
+  without `/var/lib/keel-containers` is not held, and no engine is asked.
 
 ### Updating an image and taking a container under management
 
