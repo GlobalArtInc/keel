@@ -524,7 +524,9 @@ any token does: by `auth.token.revoke`, with its person, and with the way they s
 names, the words of errors. An instruction can be hidden in that text, and the assistant may
 follow it as if its person had given it. A token with `change` can then, without asking anybody,
 add or rewrite DNS records and zones, which can lead a site or its mail to another server, start,
-stop and restart containers, restart a service of the server and make a backup of the panel. A
+stop and restart containers, restart a service of the server and make a backup of the panel. The
+services are those the policy of the agent names: an administrator who adds a container engine to
+that list lets the assistant restart it, with whatever the restart does to its containers. A
 token with `remove` can delete DNS records, one a call, and a deleted record does not come back.
 One object a call, the rate limit and the trail make the damage slower and visible; they do not
 prevent it. A revoked token makes no new call, but a task it has queued still runs. Whatever the
