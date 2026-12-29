@@ -442,7 +442,14 @@ names_mail_filter() {
 }
 
 mail_settings() {
-  postconf -P 'pickup/*/cleanup_service_name' | sed -nE 's/^([^ ]+) = keel-cleanup$/\1/p'
+  local main named
+  main=$(postconf -h cleanup_service_name) || return 1
+  named=$(postconf -P '*/*/cleanup_service_name') || return 1
+  named=$(sed -nE 's/^([^ ]+) = keel-cleanup$/\1/p' <<<"$named")
+  if [ "$main" = keel-cleanup ] || [ -n "$(sed '/^pickup\//d' <<<"$named")" ]; then
+    return 1
+  fi
+  printf '%s\n' "$named"
   postconf -M keel-cleanup/unix | sed -nE 's/^keel-cleanup .*/keel-cleanup/p'
 }
 
@@ -476,7 +483,7 @@ remove_mail_filter() {
   fi
   begin "removing the signer of the mail"
   if ! unwire_mail; then
-    say "postfix may still use the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. See that $MASTER_CF names keel-cleanup no more, neither as cleanup_service_name nor as a service, and that postfix reload ends well, and run this script again" >&2
+    say "postfix may still use the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. See that main.cf and $MASTER_CF name keel-cleanup no more, neither as cleanup_service_name nor as a service, and that postfix reload ends well, and run this script again" >&2
     return
   fi
   stop_unit "${MAIL_UNITS[0]}"

@@ -1430,8 +1430,9 @@ systemctl() {
 }
 postfix() { :; }
 postconf() {
-  [ ! -e "$dir/postconf-fails" ] || return 1
+  [ ! -e "$dir/postconf-fails" ] || [ "$1" != -P ] || return 1
   case "$1 $2" in
+    "-h "*) [ ! -e "$dir/main-names" ] || echo keel-cleanup ;;
     "-P -X") sed -i.old "/^  -o cleanup_service_name=keel-cleanup$/d" "$MASTER_CF" ;;
     "-M -X") sed -i.old "/^keel-cleanup /,\$d" "$MASTER_CF" ;;
     "-P "*) sed -n "s|^  -o cleanup_service_name=|pickup/unix/cleanup_service_name = |p" "$MASTER_CF" ;;
@@ -1453,6 +1454,10 @@ remove_signer_under "$mail_dir"
 check "uninstall.sh keeps the files of the signer while postconf fails and master.cf names them" test "$(signer_left "$mail_dir")" = "files 2 0"
 check "and says that they stay" grep -qF 'stay' "$mail_dir/said"
 rm "$mail_dir/postconf-fails"
+touch "$mail_dir/main-names"
+remove_signer_under "$mail_dir"
+check "uninstall.sh takes nothing out while main.cf names the service of the signer" test "$(signer_left "$mail_dir")" = "files 2 0"
+rm "$mail_dir/main-names"
 touch "$mail_dir/reload-fails"
 remove_signer_under "$mail_dir"
 check "uninstall.sh keeps the files of the signer when postfix is not reloaded" test "$(signer_left "$mail_dir")" = "files 0 1"
