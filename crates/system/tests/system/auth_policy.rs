@@ -4,7 +4,8 @@ use keel_sdk::prelude::*;
 use keel_system::auth::{
     MODULE, PASSWORD_MIN_LENGTH, SETTING_LOCKOUT_MINUTES, SETTING_LOCKOUT_THRESHOLD,
     SETTING_PASSWORD_MIN_LENGTH, SETTING_RATE_GUEST_PER_MINUTE, SETTING_RESET_MINUTES,
-    SETTING_SESSION_ABSOLUTE_HOURS, SETTING_SESSION_IDLE_MINUTES, SETTING_SHELL_URL,
+    SETTING_SESSION_ABSOLUTE_HOURS, SETTING_SESSION_IDLE_MINUTES, SETTING_SESSION_REMEMBER_DAYS,
+    SETTING_SESSION_REMEMBER_MAX_DAYS, SETTING_SHELL_URL,
 };
 use keel_testkit::{Harness, Reply, Who, tokio};
 
@@ -123,7 +124,7 @@ async fn the_policy_refuses_a_short_password_and_one_equal_to_the_login_wherever
 }
 
 #[tokio::test]
-async fn a_module_reads_the_eight_setting_definitions_of_auth_with_their_defaults() {
+async fn a_module_reads_the_setting_definitions_of_auth_with_their_defaults() {
     let harness = Harness::new().module(&MODULE).module(&PROBE).boot().await;
     let seen: Vec<(String, Option<Value>, Level)> = SEEN
         .lock()
@@ -136,6 +137,8 @@ async fn a_module_reads_the_eight_setting_definitions_of_auth_with_their_default
         (SETTING_PASSWORD_MIN_LENGTH, 12),
         (SETTING_SESSION_IDLE_MINUTES, 30),
         (SETTING_SESSION_ABSOLUTE_HOURS, 12),
+        (SETTING_SESSION_REMEMBER_DAYS, 30),
+        (SETTING_SESSION_REMEMBER_MAX_DAYS, 90),
         (SETTING_LOCKOUT_THRESHOLD, 5),
         (SETTING_LOCKOUT_MINUTES, 15),
         (SETTING_RATE_GUEST_PER_MINUTE, 30),

@@ -359,6 +359,43 @@ async fn inside_su_the_actor_stays_filled_while_the_parent_slides_and_idle_expir
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn a_session_entered_from_a_kept_one_slides_by_its_days_and_never_outlives_it() {
+    let (harness, http) = boot().await;
+    let params = json!({ "login": Who::Admin.login(), "password": PASSWORD, "remember": true });
+    let kept = http
+        .request(
+            "POST",
+            "/api/v1/call/auth.login",
+            &[JSON],
+            Some(&params.to_string()),
+        )
+        .await;
+    let cookie = kept.session_cookie().expect("a session cookie");
+    let a1 = harness.principal(Who::A1).id;
+    let entered = call(&http, &cookie, "auth.su", json!({ "principal": a1 })).await;
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let left = "SELECT remembered::text || ' ' || (absolute_until - idle_until)::text \
+         FROM auth_session";
+    assert_eq!(harness.database().rows(left).await, ["true 60 days"; 2]);
+    for (passed, between) in [(20, "40 days"), (29, "11 days"), (29, "00:00:00")] {
+        harness.clock().advance(Duration::days(passed));
+        let answer = call(&http, &cookie, "keel.account.list", json!({})).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        assert_eq!(answer.json()["meta"]["principal"]["login"], json!("a1"));
+        let expected = format!("true {between}");
+        assert_eq!(
+            harness.database().rows(left).await,
+            [expected.as_str(), expected.as_str()]
+        );
+    }
+    harness.clock().advance(Duration::days(12));
+    let aged = call(&http, &cookie, "keel.account.list", json!({})).await;
+    error_of(&aged, 401, "unauthenticated", "keel.error.unauthenticated");
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
 async fn sql(harness: &Harness, text: String) -> Vec<String> {
     harness.database().rows(&text).await
 }

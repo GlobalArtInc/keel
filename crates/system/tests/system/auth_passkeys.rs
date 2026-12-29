@@ -289,6 +289,26 @@ async fn a_passkey_added_with_the_password_and_the_code_opens_a_session_without_
 }
 
 #[tokio::test]
+async fn the_choice_to_be_kept_waits_on_the_server_for_the_answer_of_the_passkey() {
+    let stand = stand().await;
+    let device = Device::new();
+    stand.added(&stand.login(Who::A1).await, &device).await;
+    for (count, remember) in [(1, true), (2, false)] {
+        let params = json!({ "remember": remember });
+        let asked = data(&stand.post(CHALLENGE, None, &params).await);
+        let answer = device.answer(&asked["challenge"], &stand.id(Who::A1), count);
+        let entered = stand.post(VERIFY, None, &answer).await;
+        assert_eq!(data(&entered)["state"], json!("authenticated"));
+        let set_cookie = entered.set_cookie().expect("a Set-Cookie header");
+        assert_eq!(set_cookie.contains("; Max-Age="), remember, "{set_cookie}");
+    }
+    let kept = "SELECT remembered::text FROM auth_session WHERE method = 'passkey' \
+         ORDER BY remembered";
+    assert_eq!(stand.rows(kept).await, ["false", "true"]);
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
 async fn passkeys_change_only_in_a_session_the_person_opened_and_wrong_passwords_lock_them() {
     let stand = stand().await;
     let a1 = stand.id(Who::A1);

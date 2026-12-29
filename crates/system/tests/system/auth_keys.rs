@@ -151,6 +151,32 @@ async fn a_key_issued_for_a1_is_redeemed_once_and_refused_when_spent_expired_or_
 }
 
 #[tokio::test]
+async fn a_session_opened_by_a_key_is_never_kept() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let params = json!({ "principal": a1, "ttl": 60, "redirect": REDIRECT });
+    let (key, _) = issue(&harness, Who::Reseller, params).await;
+    let redeemed = http
+        .request(
+            "POST",
+            "/api/v1/call/auth.key.redeem",
+            &[JSON],
+            Some(&json!({ "key": key, "remember": true }).to_string()),
+        )
+        .await;
+    assert_eq!(redeemed.status, 200, "{}", redeemed.body);
+    let set_cookie = redeemed.set_cookie().expect("a Set-Cookie header");
+    assert!(!set_cookie.contains("Max-Age"), "{set_cookie}");
+    let kept = harness
+        .database()
+        .rows("SELECT remembered::text FROM auth_session")
+        .await;
+    assert_eq!(kept, ["false"]);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_key_opens_no_session_once_its_issuer_is_gone_and_one_of_the_socket_owner_does() {
     let (harness, http) = boot().await;
     let a1 = harness.principal(Who::A1).id;

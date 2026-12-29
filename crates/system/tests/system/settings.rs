@@ -5,7 +5,8 @@ use keel_sdk::schemars::schema_for;
 use keel_system::auth::{
     PASSWORD_MIN_LENGTH, SETTING_LOCKOUT_MINUTES, SETTING_LOCKOUT_THRESHOLD,
     SETTING_PASSWORD_MIN_LENGTH, SETTING_RATE_GUEST_PER_MINUTE, SETTING_RESET_MINUTES,
-    SETTING_SESSION_ABSOLUTE_HOURS, SETTING_SESSION_IDLE_MINUTES, SETTING_SHELL_URL,
+    SETTING_SESSION_ABSOLUTE_HOURS, SETTING_SESSION_IDLE_MINUTES, SETTING_SESSION_REMEMBER_DAYS,
+    SETTING_SESSION_REMEMBER_MAX_DAYS, SETTING_SHELL_URL,
 };
 use keel_system::{auth, settings};
 use keel_testkit::{Answer, ErrorCode, Harness, Reply, TestHttp, Who, tokio};
@@ -107,11 +108,15 @@ async fn set(harness: &Harness, who: Who, key: &str, value: Value) -> Reply {
 }
 
 async fn login(http: &TestHttp, password: &str) -> Answer {
+    login_with(http, json!({ "login": "a1", "password": password })).await
+}
+
+async fn login_with(http: &TestHttp, params: Value) -> Answer {
     http.request(
         "POST",
         "/api/v1/call/auth.login",
         &[("content-type", "application/json")],
-        Some(&json!({ "login": "a1", "password": password }).to_string()),
+        Some(&params.to_string()),
     )
     .await
 }
@@ -140,11 +145,13 @@ async fn the_admin_lists_the_six_auth_definitions_and_a_raised_minimum_makes_the
             SETTING_RATE_GUEST_PER_MINUTE,
             SETTING_SESSION_ABSOLUTE_HOURS,
             SETTING_SESSION_IDLE_MINUTES,
+            SETTING_SESSION_REMEMBER_DAYS,
+            SETTING_SESSION_REMEMBER_MAX_DAYS,
             SETTING_SHELL_URL,
             IDEMPOTENCY_HOURS,
         ]
     );
-    assert_eq!(page["total"], json!(9));
+    assert_eq!(page["total"], json!(11));
     let min_length = &page["data"][2];
     assert_eq!(
         min_length,
@@ -567,6 +574,81 @@ async fn auth_reads_its_session_lifetime_lockout_threshold_and_guest_rate_from_t
         limited.json()["error"]["key"],
         json!("auth.error.rate_limited")
     );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_days_of_a_kept_session_are_settings_the_nearer_end_wins_and_zero_turns_the_choice_off()
+{
+    let harness = Harness::new()
+        .module(&auth::MODULE)
+        .module(&settings::MODULE)
+        .clock("2026-09-13T10:00:00Z".parse().expect("an instant"))
+        .boot()
+        .await;
+    let a1 = harness.principal(Who::A1).id;
+    let params = json!({ "principal": a1, "password": "correct-horse" });
+    data(&harness.call(Who::Admin, "auth.password.set", params).await);
+    let offered = async || {
+        let told = harness.call(Who::Guest, "auth.method.offered", json!({}));
+        data(&told.await)["rememberDays"].clone()
+    };
+    let ends = async || {
+        let sql = "SELECT remembered::text || ' ' || idle_until::text || ' ' || absolute_until::text \
+             FROM auth_session ORDER BY created_at";
+        harness.database().rows(sql).await
+    };
+    for (key, value) in [
+        (SETTING_SESSION_REMEMBER_DAYS, 40),
+        (SETTING_SESSION_REMEMBER_MAX_DAYS, 10),
+    ] {
+        data(&set(&harness, Who::Admin, key, json!(value)).await);
+    }
+    let http = harness.http().await;
+    let asked = json!({ "login": "a1", "password": "correct-horse", "remember": true });
+    let kept = login_with(&http, asked.clone()).await;
+    let cookie = kept.session_cookie().expect("a session cookie");
+    assert_eq!(offered().await, json!(10));
+    assert_eq!(
+        ends().await,
+        ["true 2026-09-23 10:00:00+00 2026-09-23 10:00:00+00"]
+    );
+
+    data(
+        &set(
+            &harness,
+            Who::Admin,
+            SETTING_SESSION_REMEMBER_DAYS,
+            json!(0),
+        )
+        .await,
+    );
+    assert_eq!(offered().await, json!(0));
+    harness.clock().advance(keel_sdk::chrono::Duration::days(1));
+    let alive = http
+        .request("GET", "/api/v1/boot", &[("cookie", &cookie)], None)
+        .await;
+    assert_eq!(alive.status, 200, "{}", alive.body);
+    let ordinary = login_with(&http, asked).await;
+    assert_eq!(ordinary.status, 200, "{}", ordinary.body);
+    let set_cookie = ordinary.set_cookie().expect("a Set-Cookie header");
+    assert!(!set_cookie.contains("Max-Age"), "{set_cookie}");
+    assert_eq!(
+        ends().await,
+        [
+            "true 2026-09-14 10:30:00+00 2026-09-23 10:00:00+00",
+            "false 2026-09-14 10:30:00+00 2026-09-14 22:00:00+00"
+        ]
+    );
+
+    for (key, value, refusal) in [
+        (SETTING_SESSION_REMEMBER_DAYS, 366, "keel.schema.maximum"),
+        (SETTING_SESSION_REMEMBER_MAX_DAYS, 0, "keel.schema.minimum"),
+    ] {
+        let reply = set(&harness, Who::Admin, key, json!(value)).await;
+        field_error(&reply, "value", refusal);
+    }
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

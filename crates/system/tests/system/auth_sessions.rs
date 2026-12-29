@@ -5,7 +5,8 @@ use keel_sdk::prelude::*;
 use keel_sdk::serde_json;
 use keel_sdk::system::{AuditEvent, AuditSink};
 use keel_system::auth::{
-    ABSOLUTE_HOURS, IDLE_MINUTES, MODULE, REASON_LOGOUT, REASON_REPLACED, TOKEN_PREFIX,
+    ABSOLUTE_HOURS, IDLE_MINUTES, MODULE, REASON_LOGOUT, REASON_PASSWORD, REASON_REPLACED,
+    REMEMBER_DAYS, REMEMBER_MAX_DAYS, TOKEN_PREFIX,
 };
 use keel_testkit::{Answer, Harness, TestHttp, Who, tokio};
 
@@ -33,15 +34,33 @@ async fn boot() -> (Harness, TestHttp) {
 }
 
 async fn login(http: &TestHttp, login: &str, password: &str, extra: &[(&str, &str)]) -> Answer {
+    let params = json!({ "login": login, "password": password });
+    login_with(http, &params, extra).await
+}
+
+async fn login_with(http: &TestHttp, params: &Value, extra: &[(&str, &str)]) -> Answer {
     let mut headers = vec![JSON, ("user-agent", AGENT)];
     headers.extend_from_slice(extra);
     http.request(
         "POST",
         "/api/v1/call/auth.login",
         &headers,
-        Some(&json!({ "login": login, "password": password }).to_string()),
+        Some(&params.to_string()),
     )
     .await
+}
+
+async fn keep(http: &TestHttp) -> Answer {
+    let params = json!({ "login": "a1", "password": PASSWORD, "remember": true });
+    let answer = login_with(http, &params, &[]).await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    answer
+}
+
+async fn spans(harness: &Harness) -> Vec<String> {
+    let sql = "SELECT remembered::text || ' ' || (idle_until - created_at)::text || ' ' \
+         || (absolute_until - created_at)::text FROM auth_session ORDER BY remembered";
+    harness.database().rows(sql).await
 }
 
 async fn with_cookie(http: &TestHttp, method: &str, path: &str, cookie: &str) -> Answer {
@@ -277,6 +296,80 @@ async fn a_wrong_password_and_an_unknown_login_are_one_answer_and_the_audit_mask
     let recorded = serde_json::to_string(&events).expect("events serialise");
     assert!(!recorded.contains(PASSWORD));
     assert!(!recorded.contains("not-it"));
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_kept_session_has_days_and_an_age_in_its_cookie_and_an_ordinary_one_neither() {
+    let (harness, http) = boot().await;
+    let ordinary = login(&http, "a1", PASSWORD, &[]).await;
+    let set_cookie = ordinary.set_cookie().expect("a Set-Cookie header");
+    assert!(
+        set_cookie.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax"),
+        "{set_cookie}"
+    );
+    let kept = keep(&http).await;
+    let set_cookie = kept.set_cookie().expect("a Set-Cookie header");
+    let age = REMEMBER_MAX_DAYS * 24 * 60 * 60;
+    assert!(
+        set_cookie.ends_with(&format!(
+            "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={age}"
+        )),
+        "{set_cookie}"
+    );
+    assert_eq!(
+        spans(&harness).await,
+        [
+            "false 00:30:00 12:00:00".to_owned(),
+            format!("true {REMEMBER_DAYS} days {REMEMBER_MAX_DAYS} days")
+        ]
+    );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_kept_session_slides_by_its_days_and_never_past_its_absolute_end() {
+    let (harness, http) = boot().await;
+    let days = |n: i64| keel_sdk::chrono::Duration::days(n);
+    let cookie = cookie_of(&keep(&http).await);
+    for (passed, idle_end) in [(20, 50), (29, 79), (29, 90), (11, 90)] {
+        harness.clock().advance(days(passed));
+        let alive = with_cookie(&http, "GET", "/api/v1/boot", &cookie).await;
+        assert_eq!(alive.status, 200, "{}", alive.body);
+        assert_eq!(alive.set_cookie(), None);
+        assert_eq!(
+            spans(&harness).await,
+            [format!("true {idle_end} days {REMEMBER_MAX_DAYS} days")]
+        );
+    }
+    harness.clock().advance(days(1));
+    let aged = with_cookie(&http, "GET", "/api/v1/boot", &cookie).await;
+    assert_eq!(aged.status, 401, "{}", aged.body);
+    let cookie = cookie_of(&keep(&http).await);
+    harness.clock().advance(days(REMEMBER_DAYS));
+    let idle = with_cookie(&http, "GET", "/api/v1/boot", &cookie).await;
+    assert_eq!(idle.status, 401, "{}", idle.body);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_password_given_anew_ends_a_kept_session() {
+    let (harness, http) = boot().await;
+    let cookie = cookie_of(&keep(&http).await);
+    let a1 = harness.principal(Who::A1).id;
+    let params = json!({ "principal": a1, "password": "another-horse" });
+    let set = harness.call(Who::Admin, "auth.password.set", params).await;
+    assert!(set.data().is_some(), "{:?}", set.error());
+    let gone = with_cookie(&http, "GET", "/api/v1/boot", &cookie).await;
+    assert_eq!(gone.status, 401, "{}", gone.body);
+    let reasons = harness
+        .database()
+        .rows("SELECT reason FROM auth_session")
+        .await;
+    assert_eq!(reasons, [REASON_PASSWORD]);
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

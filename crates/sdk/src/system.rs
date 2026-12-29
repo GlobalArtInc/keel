@@ -54,6 +54,7 @@ pub struct Authenticated {
 #[derive(Clone, Debug)]
 pub enum SessionChange {
     Set(Secret),
+    Keep { token: Secret, seconds: i64 },
     Clear,
 }
 
@@ -1242,6 +1243,14 @@ mod tests {
         assert_eq!(
             format!("{:?}", SessionChange::Set(Secret::new("ks_1"))),
             "Set(Secret(***))"
+        );
+        let kept = SessionChange::Keep {
+            token: Secret::new("ks_1"),
+            seconds: 60,
+        };
+        assert_eq!(
+            format!("{kept:?}"),
+            "Keep { token: Secret(***), seconds: 60 }"
         );
     }
 

@@ -43,6 +43,7 @@ pub struct Login {
     #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "password" })))]
     pub password: Secret,
     pub method: Option<String>,
+    pub remember: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -261,6 +262,7 @@ pub fn login(state: Arc<State>, lockout: Arc<Lockout>) -> FunctionDef {
                     principal: id,
                     method,
                     factor: Factor::Ask,
+                    remember: params.remember.unwrap_or_default(),
                     refused: credentials,
                 };
                 let entered = admission::admit(&call, &lockout, entry).await?;
@@ -308,15 +310,23 @@ pub(super) async fn open_session<P>(
     now: DateTime<Utc>,
     link: Option<Id>,
     method: Option<&str>,
+    remember: bool,
 ) -> Result<MetaPrincipal> {
     let tx = call.tx()?;
     standing::admit(tx, principal.id).await?;
-    let lifetime = policy::lifetime(call).await?;
+    let lifetime = policy::lifetime(call, remember).await?;
     if let Some(previous) = &client.session {
         session::revoke(tx, previous, now, session::REASON_REPLACED).await?;
     }
     let token = session::open(tx, &principal, client, now, lifetime, link, method).await?;
-    call.session(SessionChange::Set(token));
+    call.session(if lifetime.remembered {
+        SessionChange::Keep {
+            token,
+            seconds: lifetime.absolute.num_seconds(),
+        }
+    } else {
+        SessionChange::Set(token)
+    });
     Ok(MetaPrincipal {
         id: principal.id,
         login: principal.login,

@@ -316,6 +316,42 @@ async fn a1_enrols_confirms_and_logs_in_through_a_challenge_with_the_step_moving
     harness.finish().await;
 }
 
+#[tokio::test]
+async fn the_choice_to_be_kept_waits_on_the_server_for_the_second_factor() {
+    let (harness, http) = boot().await;
+    let factor = enroll_and_confirm(&harness, Who::A1).await;
+    for remember in [true, false] {
+        harness
+            .clock()
+            .advance(Duration::seconds(TOTP_STEP_SECONDS));
+        let params =
+            json!({ "login": Who::A1.login(), "password": PASSWORD, "remember": remember });
+        let asked = http
+            .request(
+                "POST",
+                "/api/v1/call/auth.login",
+                &[JSON],
+                Some(&params.to_string()),
+            )
+            .await;
+        assert_eq!(asked.set_cookie(), None, "{}", asked.body);
+        let told = asked.json();
+        let challenge = told["data"]["challenge"].as_str().expect("a challenge");
+        let code = code_at(&harness, &factor.secret, 0);
+        let entered = verify(&http, challenge, &code, &[]).await;
+        assert_eq!(entered.status, 200, "{}", entered.body);
+        let set_cookie = entered.set_cookie().expect("a Set-Cookie header");
+        assert_eq!(set_cookie.contains("; Max-Age="), remember, "{set_cookie}");
+    }
+    let kept = harness
+        .database()
+        .rows("SELECT remembered::text FROM auth_session ORDER BY remembered")
+        .await;
+    assert_eq!(kept, ["false", "true"]);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
 fn base32_of(secret: &[u8]) -> String {
     let mut bits = String::new();
     for byte in secret {

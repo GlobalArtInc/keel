@@ -29,12 +29,15 @@ pub const REASON_SUSPENDED: &str = "account_suspended";
 pub const REASON_METHOD: &str = "method_off";
 pub const IDLE_MINUTES: i64 = 30;
 pub const ABSOLUTE_HOURS: i64 = 12;
+pub const REMEMBER_DAYS: i64 = 30;
+pub const REMEMBER_MAX_DAYS: i64 = 90;
 const TOKEN_LEN: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lifetime {
     pub idle: Duration,
     pub absolute: Duration,
+    pub remembered: bool,
 }
 
 impl Default for Lifetime {
@@ -42,6 +45,7 @@ impl Default for Lifetime {
         Self {
             idle: Duration::minutes(IDLE_MINUTES),
             absolute: Duration::hours(ABSOLUTE_HOURS),
+            remembered: false,
         }
     }
 }
@@ -71,6 +75,7 @@ pub async fn open(
     method: Option<&str>,
 ) -> Result<Secret> {
     let token = generate()?;
+    let absolute_until = now + lifetime.absolute;
     session::ActiveModel {
         id_hash: Set(hash(token.expose())),
         principal_id: Set(principal.id.to_string()),
@@ -80,14 +85,16 @@ pub async fn open(
         ip: Set(client.ip.map(|ip| ip.to_string())),
         user_agent: Set(client.user_agent.clone()),
         created_at: Set(now),
-        idle_until: Set(now + lifetime.idle),
-        absolute_until: Set(now + lifetime.absolute),
+        idle_until: Set((now + lifetime.idle).min(absolute_until)),
+        absolute_until: Set(absolute_until),
         revoked_at: Set(None),
         reason: Set(None),
         parent_id_hash: Set(None),
         su_id_hash: Set(None),
         link_principal_id: Set(link.map(|link| link.to_string())),
         method: Set(method.map(str::to_owned)),
+        remembered: Set(lifetime.remembered),
+        active_at: Set(Some(now)),
     }
     .insert(db)
     .await?;
@@ -120,6 +127,8 @@ pub async fn open_su(
         su_id_hash: Set(None),
         link_principal_id: Set(parent.link_principal_id.clone()),
         method: Set(parent.method.clone()),
+        remembered: Set(parent.remembered),
+        active_at: Set(Some(now)),
     }
     .insert(db)
     .await?;
@@ -190,10 +199,17 @@ pub async fn resolve_standing(
         .await?)
 }
 
-pub async fn touch(db: &Db, id_hash: &str, now: DateTime<Utc>, idle: Duration) -> Result<()> {
+pub async fn touch(
+    db: &Db,
+    row: &session::Model,
+    now: DateTime<Utc>,
+    idle: Duration,
+) -> Result<()> {
+    let idle_until = (now + idle).min(row.absolute_until);
     session::Entity::update_many()
-        .col_expr(session::Column::IdleUntil, Expr::value(now + idle))
-        .filter(session::Column::IdHash.eq(id_hash))
+        .col_expr(session::Column::IdleUntil, Expr::value(idle_until))
+        .col_expr(session::Column::ActiveAt, Expr::value(now))
+        .filter(session::Column::IdHash.eq(row.id_hash.as_str()))
         .exec(db)
         .await?;
     Ok(())

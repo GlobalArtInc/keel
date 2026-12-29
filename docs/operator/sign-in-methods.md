@@ -154,8 +154,18 @@ login stays: revoke it under Access, API tokens.
 
 For a login created from a group, first take the person out of the group at the provider, then
 delete the login. Deleting alone is not enough, because their next sign-in creates it again; the
-group alone is not enough either, because open sessions run to their end (30 minutes idle, 12 hours
-at most, by default) and API tokens stay.
+group alone is not enough either, because API tokens stay and a session already open stands until
+its own end:
+
+| Session | Ends without a request after | Ends at the latest after |
+|---------|------------------------------|--------------------------|
+| ordinary | 30 minutes, `auth.session.idle_minutes` | 12 hours, `auth.session.absolute_hours` |
+| kept on the device at the person's wish | 30 days, `auth.session.remember_days` | 90 days, `auth.session.remember_max_days` |
+
+To end them at once without deleting the login, revoke them under Access, Users, Sessions, or
+suspend the account, which ends the sessions of everyone in it. With `auth.session.remember_days`
+set to 0 the sign-in page no longer offers to keep a session, and one already kept goes over to the
+ordinary 30 minutes with its next request; revoke those that must end now.
 
 ## A taken-over login
 

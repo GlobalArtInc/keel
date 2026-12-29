@@ -404,7 +404,7 @@ pub fn confirm(external: Arc<External>) -> FunctionDef {
                     .ok_or_else(|| stale("nothing was proven"))?;
                 let owner = match &proof.purpose {
                     Purpose::Own(owner) => owner,
-                    Purpose::SignIn => return Err(stale("it was begun for something else")),
+                    Purpose::SignIn { .. } => return Err(stale("it was begun for something else")),
                 };
                 if owner.principal != me || owner.session != opened {
                     return Err(stale("another session began it"));

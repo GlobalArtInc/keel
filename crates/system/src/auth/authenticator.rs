@@ -46,8 +46,8 @@ impl CredentialAuthenticator {
             KeelError::internal("auth.error.session_account")
                 .param("account", row.account_id.as_str())
         })?;
-        let idle = idle_of(started.settings.as_ref(), account, db).await?;
-        session::touch(db, &row.id_hash, now, idle).await
+        let idle = idle_of(started.settings.as_ref(), account, row.remembered, db).await?;
+        session::touch(db, row, now, idle).await
     }
 
     fn started(&self) -> Result<&Started> {

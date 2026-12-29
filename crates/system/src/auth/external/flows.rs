@@ -28,7 +28,7 @@ pub struct Owner {
 }
 
 pub enum Purpose {
-    SignIn,
+    SignIn { remember: bool },
     Own(Owner),
 }
 
@@ -113,7 +113,7 @@ impl Flow {
             Flow::Passkey(flow) => &flow.purpose,
         };
         match purpose {
-            Purpose::SignIn => None,
+            Purpose::SignIn { .. } => None,
             Purpose::Own(owner) => Some(owner.principal),
         }
     }
@@ -294,6 +294,8 @@ fn evict_oldest<W>(
 mod tests {
     use super::*;
 
+    const SIGN_IN: Purpose = Purpose::SignIn { remember: false };
+
     fn start() -> DateTime<Utc> {
         "2026-12-25T09:00:00Z".parse().expect("an instant")
     }
@@ -323,7 +325,7 @@ mod tests {
 
     fn proof(method: &str) -> Proof {
         Proof {
-            purpose: Purpose::SignIn,
+            purpose: SIGN_IN,
             method: method.to_owned(),
             revision: 1,
             issuer: "https://id.example".to_owned(),
@@ -336,7 +338,7 @@ mod tests {
 
     fn guest(flows: &Flows, client: &str) -> String {
         flows
-            .begin(provider(Purpose::SignIn, "google"), ip(client), start())
+            .begin(provider(SIGN_IN, "google"), ip(client), start())
             .expect("entropy")
             .secret
     }
@@ -350,7 +352,7 @@ mod tests {
     fn a_flow_is_taken_once_and_an_expired_one_leaves_with_the_refusal() {
         let flows = Flows::default();
         let begun = flows
-            .begin(provider(Purpose::SignIn, "google"), None, start())
+            .begin(provider(SIGN_IN, "google"), None, start())
             .expect("entropy");
         assert_eq!(begun.secret.len(), SECRET_LEN * 2);
         assert_eq!(begun.expires_at, start() + Duration::minutes(10));
@@ -472,7 +474,7 @@ mod tests {
         assert!(flows.proven("new", later).is_some());
         flows.prove("old", proof("google"), start());
         flows
-            .begin(provider(Purpose::SignIn, "google"), None, later)
+            .begin(provider(SIGN_IN, "google"), None, later)
             .expect("entropy");
         assert_eq!(kept(&flows), (1, 0, 0));
     }
