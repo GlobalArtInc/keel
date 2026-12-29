@@ -230,7 +230,7 @@ export class KeelSignInWaysComponent {
   private readonly leave = inject(KEEL_OPEN_EXTERNAL);
   private readonly offer = signal<SignInOffer | null>(null);
   private readonly held = signal<string | null>(null);
-  private readonly days = signal(0);
+  private readonly days = signal<number | null>(null);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
   private readonly closing = new AbortController();

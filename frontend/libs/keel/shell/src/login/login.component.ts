@@ -3,6 +3,7 @@ import {
   Component,
   computed,
   inject,
+  linkedSignal,
   signal,
   viewChild,
 } from '@angular/core';
@@ -264,7 +265,11 @@ export class KeelLoginComponent {
   readonly notice = this.shown.asReadonly();
   readonly offering = computed(() => this.ways()?.shown() ?? false);
   readonly waiting = computed(() => this.ways()?.busy() ?? false);
-  readonly rememberDays = computed(() => this.ways()?.rememberDays() ?? 0);
+  private readonly days = linkedSignal<number | null, number>({
+    source: () => this.ways()?.rememberDays() ?? null,
+    computation: (answered, known) => answered ?? known?.value ?? 0,
+  });
+  readonly rememberDays = this.days.asReadonly();
   readonly remember = computed(() => this.ticked() && this.rememberDays() > 0);
 
   protected readonly brand = computed(() => logonBrand(this.boot, this.i18n));
