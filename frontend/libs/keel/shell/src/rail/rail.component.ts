@@ -151,10 +151,6 @@ export function languageOptions(label: Translate): PhxUserMenuLanguage[] {
       height: 100%;
       min-height: 0;
     }
-    ::ng-deep .phx-popup_sheet phx-user-menu {
-      width: 100%;
-      max-width: 100%;
-    }
   `,
   host: {
     '[attr.data-actable]': 'su.available()',

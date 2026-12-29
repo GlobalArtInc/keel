@@ -477,11 +477,6 @@ export function plainClick(event: MouseEvent): boolean {
       height: 26px;
       padding: 0 9px;
     }
-    @media (max-width: 640px) {
-      :host ::ng-deep phx-page-header .heading {
-        flex-basis: 12rem;
-      }
-    }
   `,
   host: {
     '(document:pointerdown)': 'dismissPeek($event)',
