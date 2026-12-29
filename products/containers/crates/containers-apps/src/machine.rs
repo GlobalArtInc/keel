@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel::sdk::tokio;
 use keel::sdk::tokio::time::timeout;
@@ -14,6 +15,7 @@ use crate::manifest::Memory;
 const PRODUCT: &str = "containers";
 const ENGINE_INFO: &str = "containers.engine.info";
 const VOLUME_LIST: &str = "containers.volume.list";
+const IMAGE_LIST: &str = "containers.image.list";
 const PATIENCE: Duration = Duration::from_secs(4);
 const MEBIBYTE: u64 = 1024 * 1024;
 const NO_ANSWER: &str = "containers.app.error.no_answer";
@@ -29,7 +31,29 @@ pub(crate) struct Machine {
     shares_ids: bool,
     memory_total: Option<u64>,
     memory_used: Option<u64>,
-    pub(crate) volumes: BTreeSet<String>,
+    pub(crate) volumes: Vec<Volume>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "ContainersAppVolumeSeen")]
+pub(crate) struct Volume {
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) created: String,
+    #[serde(default)]
+    pub(crate) is_ours: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Image {
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    digests: Vec<String>,
+    pub(crate) size: i64,
+    pub(crate) used_by: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -38,10 +62,27 @@ struct Engine {
     shares_ids: bool,
 }
 
-#[derive(Deserialize)]
-#[serde(crate = "keel::sdk::serde")]
-struct Volume {
-    name: String,
+impl Volume {
+    pub(crate) fn is_the_same(&self, name: &str, created: &str) -> bool {
+        self.is_ours && !created.is_empty() && self.name == name && self.created == created
+    }
+}
+
+impl Image {
+    pub(crate) fn is_of(&self, digest: &str) -> bool {
+        let mut digests = self.digests.iter().filter_map(|one| one.split_once('@'));
+        digests.any(|(_, own)| own == digest)
+    }
+
+    pub(crate) fn names(&self) -> Vec<String> {
+        let digests = self.digests.iter().filter_map(|one| one.split_once('@'));
+        let names = digests.map(|(repository, _)| repository);
+        let names: BTreeSet<&str> = names.chain(self.tags.iter().map(String::as_str)).collect();
+        names
+            .into_iter()
+            .map(|name| short(name).to_owned())
+            .collect()
+    }
 }
 
 impl Machine {
@@ -65,8 +106,13 @@ impl Machine {
             shares_ids: engine.shares_ids,
             memory_total: memory.as_ref().map(|memory| memory.total / MEBIBYTE),
             memory_used: memory.as_ref().map(|memory| memory.used / MEBIBYTE),
-            volumes: volumes.into_iter().map(|volume| volume.name).collect(),
+            volumes,
         })
+    }
+
+    pub(crate) fn names(&self) -> BTreeSet<String> {
+        let volumes = self.volumes.iter();
+        volumes.map(|volume| volume.name.clone()).collect()
     }
 
     pub(crate) fn fits(&self, needs: Memory) -> Result<()> {
@@ -90,6 +136,30 @@ impl Machine {
                 .param("free", gibibytes(free))
                 .param("needs", gibibytes(needs.advised))
         })
+    }
+}
+
+pub(crate) async fn volumes<P>(call: &Call<P>) -> Result<Vec<Volume>> {
+    listed(call, VOLUME_LIST).await
+}
+
+pub(crate) async fn images<P>(call: &Call<P>) -> Result<Vec<Image>> {
+    listed(call, IMAGE_LIST).await
+}
+
+async fn listed<P, T: DeserializeOwned>(call: &Call<P>, op: &str) -> Result<Vec<T>> {
+    let executor = call.require::<dyn HostExecutor>()?;
+    let host = executor.on(Origin::new(PRODUCT, call.principal(), call.request_id()));
+    let nothing = json!({});
+    timeout(PATIENCE, host.op::<Value, Vec<T>>(op, &nothing))
+        .await
+        .map_err(|_| KeelError::unavailable(NO_ANSWER))?
+}
+
+fn short(image: &str) -> &str {
+    match image.strip_prefix("docker.io/") {
+        Some(rest) => rest.strip_prefix("library/").unwrap_or(rest),
+        None => image,
     }
 }
 
@@ -128,7 +198,7 @@ mod tests {
             shares_ids: false,
             memory_total: total,
             memory_used: used,
-            volumes: BTreeSet::new(),
+            volumes: Vec::new(),
         }
     }
 
@@ -152,6 +222,34 @@ mod tests {
         assert!(!tight(2048, Some(512)));
         assert!(tight(2048, Some(513)));
         assert!(tight(8192, None));
+    }
+
+    #[test]
+    fn a_volume_is_the_same_only_with_its_name_its_moment_and_the_mark_of_the_panel() {
+        let volume = |created: &str, is_ours: bool| Volume {
+            name: "gitea_data".to_owned(),
+            created: created.to_owned(),
+            is_ours,
+        };
+        let is_it = |volume: &Volume| volume.is_the_same("gitea_data", "2026-01-02T03:04:10Z");
+        assert!(is_it(&volume("2026-01-02T03:04:10Z", true)));
+        assert!(!is_it(&volume("2026-01-02T03:04:11Z", true)));
+        assert!(!is_it(&volume("2026-01-02T03:04:10Z", false)));
+        assert!(!volume("", true).is_the_same("gitea_data", ""));
+        assert!(!volume("2026-01-02T03:04:10Z", true).is_the_same("gitea", "2026-01-02T03:04:10Z"));
+    }
+
+    #[test]
+    fn an_image_is_found_by_its_digest_and_named_as_the_panel_names_it() {
+        let image = Image {
+            tags: vec!["docker.io/library/nginx:1.29".to_owned()],
+            digests: vec!["docker.io/gitea/gitea@sha256:1".to_owned()],
+            size: 1,
+            used_by: Vec::new(),
+        };
+        assert!(image.is_of("sha256:1"));
+        assert!(!image.is_of("sha256:2"));
+        assert_eq!(image.names(), ["gitea/gitea", "nginx:1.29"]);
     }
 
     #[test]

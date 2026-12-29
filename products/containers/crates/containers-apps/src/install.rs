@@ -3,21 +3,21 @@ use std::collections::BTreeMap;
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ActiveModelTrait, Set};
 use keel::sdk::serde_json;
-use keel::sdk::system::{SecretCipher, TaskRunner, TaskSpec};
-use keel::types::{Check, TaskLink, TaskTitle};
+use keel::sdk::system::SecretCipher;
+use keel::types::{Check, TaskLink};
 use keel_containers_publish::api::{USER_GONE, Websites};
 use keel_containers_servers::api::Servers;
 
-use crate::access::{Asker, narrowed};
+use crate::access::{Asker, of_the_installation};
 use crate::entity::{INSTALLING, Options, PREPARE, app};
 use crate::machine::{Machine, ready};
 use crate::place::{Taken, taken_domain};
-use crate::run::{CLASS, RUN};
 use crate::shelf::Shelf;
+use crate::task::enqueue;
 use crate::{CHANGED, MANAGE, fields, secrets};
 
 pub(crate) const INSTALL: &str = "containers.app.install";
-const TASK: &str = "containers.app.task.install";
+pub(crate) const TASK: &str = "containers.app.task.install";
 pub(crate) const UNKNOWN_APP: &str = "containers.app.error.unknown_app";
 const NOT_SEEN: &str = "containers.app.error.no_answer";
 const DOMAIN_WRONG: &str = "containers.app.error.domain";
@@ -129,7 +129,7 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
     if !call.require::<dyn Servers>()?.lock(tx, &server.id).await? {
         return Err(KeelError::conflict(crate::machine::NOT_READY));
     }
-    let taken = Taken::on(call, &server.id, &seen.volumes).await?;
+    let taken = Taken::on(call, &server.id, &seen.names()).await?;
     taken.domain(&domain)?;
     if !websites.vacant(&asker, &domain).await? {
         return Err(taken_domain(&domain));
@@ -137,6 +137,9 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
     let name = taken.name(app, wanted.name.as_deref())?;
     let port = taken.port()?;
     let made = secrets::make(app, call.require::<dyn SecretCipher>()?.as_ref())?;
+    let images = app
+        .images()
+        .map_err(|error| KeelError::internal(UNKNOWN_APP).source(error))?;
     let options = Options {
         fields: filled.values,
         user: wanted.user,
@@ -145,10 +148,17 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
         ip: wanted.ip.clone(),
         ip6: wanted.ip6.clone(),
         attempts: 1,
+        images,
+        volumes: Vec::new(),
+        errand: None,
+        clearing: false,
+        removal: None,
+        cut: false,
     };
 
     let id = Id::generate().to_string();
-    let task = enqueue(call, &id, &name, &options).await?;
+    let rights = of_the_installation(&options);
+    let task = enqueue(call, &id, &name, TASK, &rights).await?;
     let now = call.require::<dyn Clock>()?.now();
     app::ActiveModel {
         id: Set(id.clone()),
@@ -193,7 +203,11 @@ pub(crate) fn address(domain: &str, is_secure: bool) -> String {
     format!("{scheme}://{domain}")
 }
 
-async fn user_name(websites: &dyn Websites, asker: &Asker<'_, Wanted>, user: Id) -> Result<String> {
+pub(crate) async fn user_name<P: Send + Sync>(
+    websites: &dyn Websites,
+    asker: &Asker<'_, P>,
+    user: Id,
+) -> Result<String> {
     let user = user.to_string();
     let query = OptionsQuery {
         limit: 1,
@@ -206,23 +220,4 @@ async fn user_name(websites: &dyn Websites, asker: &Asker<'_, Wanted>, user: Id)
         .find(|choice| choice.value == user)
         .map(|choice| choice.label)
         .ok_or_else(|| KeelError::not_found(USER_GONE).field("user"))
-}
-
-async fn enqueue(call: &Call<Wanted>, id: &str, name: &str, options: &Options) -> Result<Id> {
-    let runner = call.require::<dyn TaskRunner>()?;
-    let tx = call.tx()?;
-    let spec = TaskSpec {
-        function: RUN.to_owned(),
-        params: json!({ "id": id }),
-        principal: narrowed(call.principal(), options.lets_encrypt, options.dns_record),
-        class: CLASS.to_owned(),
-        sequence: Vec::new(),
-        resumable: true,
-        request_id: Some(call.request_id().to_owned()),
-    };
-    let task = runner.enqueue(tx, spec).await?;
-    let title = TaskTitle::new(TASK)?.with("name", name)?;
-    runner.title(tx, task, title).await?;
-    call.after_commit(move |_| async move { runner.wake(task).await });
-    Ok(task)
 }

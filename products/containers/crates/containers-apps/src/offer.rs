@@ -197,7 +197,7 @@ async fn propose(call: &Call<Chosen>, shelf: &Shelf) -> Result<Defaults> {
                     .extend(machine.is_tight(app.memory).as_ref().map(told)),
                 Err(error) => shown.blockers.push(told(&error)),
             }
-            machine.volumes
+            machine.names()
         }
         Err(error) => {
             shown.blockers.push(told(&error));

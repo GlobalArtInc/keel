@@ -106,6 +106,12 @@
               "boolean",
               "null"
             ]
+          },
+          "canRetry": {
+            "type": "boolean"
+          },
+          "canRemove": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -115,7 +121,9 @@
           "domain",
           "state",
           "step",
-          "version"
+          "version",
+          "canRetry",
+          "canRemove"
         ]
       },
       "Notice": {

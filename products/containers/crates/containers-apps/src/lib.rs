@@ -1,20 +1,26 @@
 mod access;
 mod advance;
 mod check;
+mod clearing;
 mod entity;
 mod fault;
 mod fields;
 mod install;
+mod kept;
 mod machine;
 mod manifest;
 mod offer;
 mod password;
 mod place;
+mod remove;
+mod retry;
 mod run;
 mod secrets;
 mod shelf;
 mod shipped;
 mod sweep;
+mod task;
+mod undo;
 mod view;
 mod words;
 
@@ -84,6 +90,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(view::get(&shelf))
         .function(install::install(&shelf))
         .before(install::INSTALL, machine::look)
+        .function(retry::retry(&shelf))
+        .function(remove::remove())
         .function(password::password())
         .function(run::run(&shelf))
         .function(advance::advance(&shelf))
@@ -99,5 +107,6 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(sweeper.job())
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
+    remove::hooks(r);
     Ok(())
 }

@@ -1,0 +1,104 @@
+{
+  "keel": 1,
+  "name": "containers.app.remove",
+  "module": "containers_app",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.app.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersAppRemove",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "data": {
+        "type": "boolean"
+      },
+      "confirm": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 253,
+        "default": null
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "data"
+    ]
+  },
+  "result": {
+    "title": "ContainersAppRemoval",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      },
+      "left": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersAppLeft"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "task",
+      "left"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "ContainersAppLeft": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/ContainersAppLeftKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ]
+      },
+      "ContainersAppLeftKind": {
+        "type": "string",
+        "enum": [
+          "volume",
+          "image",
+          "dns_record"
+        ]
+      }
+    }
+  }
+}

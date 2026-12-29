@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 
 use keel::prelude::*;
+use keel::sdk::serde_json;
+
+use crate::machine::Volume;
 
 pub(crate) const INSTALLING: &str = "installing";
 pub(crate) const RUNNING: &str = "running";
@@ -23,6 +26,57 @@ pub(crate) struct Options {
     pub(crate) ip: Option<String>,
     pub(crate) ip6: Option<String>,
     pub(crate) attempts: u32,
+    #[serde(default)]
+    pub(crate) images: Vec<String>,
+    #[serde(default)]
+    pub(crate) volumes: Vec<Own>,
+    #[serde(default)]
+    pub(crate) errand: Option<Id>,
+    #[serde(default)]
+    pub(crate) clearing: bool,
+    #[serde(default)]
+    pub(crate) removal: Option<Removal>,
+    #[serde(default)]
+    pub(crate) cut: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Own {
+    pub(crate) name: String,
+    pub(crate) task: Id,
+    pub(crate) created: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Removal {
+    pub(crate) data: bool,
+}
+
+impl Own {
+    pub(crate) fn is_among(&self, seen: &[Volume]) -> bool {
+        let created = self.created.as_deref();
+        created.is_some_and(|at| seen.iter().any(|one| one.is_the_same(&self.name, at)))
+    }
+}
+
+impl Options {
+    pub(crate) fn of(row: &app::Model) -> Result<Self> {
+        Ok(serde_json::from_value(row.options.clone())?)
+    }
+
+    pub(crate) fn may_be_retried(&self, state: &str, is_set_up: bool) -> bool {
+        match state {
+            FAILED => self.removal.is_none(),
+            KEPT => is_set_up && !self.cut,
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn may_be_removed(state: &str) -> bool {
+    [RUNNING, FAILED, KEPT].contains(&state)
 }
 
 pub(crate) mod app {
@@ -95,6 +149,9 @@ pub(crate) mod listing {
         pub version: String,
         pub stack_id: Option<String>,
         pub stack_revision: Option<i64>,
+        pub setup_done: bool,
+        #[sea_orm(column_type = "JsonBinary")]
+        pub options: Json,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -114,6 +171,7 @@ pub(crate) mod hold {
         pub id: String,
         pub server_id: String,
         pub name: String,
+        pub stack_id: Option<String>,
         pub domain: String,
         pub port: i32,
         pub state: String,

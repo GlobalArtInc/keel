@@ -9,7 +9,7 @@ use keel_containers_core::api::{Known, known};
 use keel_containers_rules::names::Name;
 
 use crate::access::STACK_LIST;
-use crate::entity::{KEPT, hold};
+use crate::entity::{KEPT, app, hold};
 use crate::manifest::App;
 
 const PORTS: RangeInclusive<u16> = 20_000..=29_999;
@@ -150,6 +150,17 @@ pub(crate) fn is_free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
 
+pub(crate) async fn may_listen<P>(call: &Call<P>, row: &app::Model, port: u16) -> Result<bool> {
+    if is_free(port) {
+        return Ok(true);
+    }
+    let known = known(call, &row.server_id).await?;
+    let mut own = known.containers.iter().filter(|one| {
+        one.is_own && one.is_running && one.project.as_deref() == Some(row.name.as_str())
+    });
+    Ok(own.any(|one| one.ports.iter().any(|held| held.server_port == port)))
+}
+
 async fn stacks<P>(call: &Call<P>, server: &str) -> Result<BTreeSet<String>> {
     let mut names = BTreeSet::new();
     for page in 1.. {
@@ -233,6 +244,7 @@ mod tests {
             id: name.to_owned(),
             server_id: "s".to_owned(),
             name: name.to_owned(),
+            stack_id: None,
             domain: "shop.example".to_owned(),
             port,
             state: state.to_owned(),

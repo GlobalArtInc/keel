@@ -10540,6 +10540,12 @@
                             "null"
                           ]
                         },
+                        "canRetry": {
+                          "type": "boolean"
+                        },
+                        "canRemove": {
+                          "type": "boolean"
+                        },
                         "error": {
                           "anyOf": [
                             {
@@ -10602,12 +10608,6 @@
                               "type": "null"
                             }
                           ]
-                        },
-                        "canRetry": {
-                          "type": "boolean"
-                        },
-                        "canRemove": {
-                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -10618,14 +10618,14 @@
                         "state",
                         "step",
                         "version",
+                        "canRetry",
+                        "canRemove",
                         "user",
                         "url",
                         "adminLogin",
                         "passwordWaiting",
                         "volumes",
-                        "backedUp",
-                        "canRetry",
-                        "canRemove"
+                        "backedUp"
                       ]
                     },
                     "meta": {
@@ -10982,6 +10982,193 @@
                       "required": [
                         "login",
                         "password"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.app.remove": {
+      "post": {
+        "operationId": "containers.app.remove",
+        "tags": [
+          "containers_app"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.app.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersAppRemove",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "data": {
+                    "type": "boolean"
+                  },
+                  "confirm": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 253,
+                    "default": null
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "data"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersAppRemoval",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        },
+                        "left": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainersAppLeft"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "task",
+                        "left"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/containers.app.retry": {
+      "post": {
+        "operationId": "containers.app.retry",
+        "tags": [
+          "containers_app"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "admin",
+            "permission": "containers.app.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ContainersAppPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ContainersAppRetried",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "step": {
+                          "type": "string"
+                        },
+                        "task": {
+                          "$ref": "#/components/schemas/TaskLink"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "step",
+                        "task"
                       ]
                     },
                     "meta": {
@@ -81051,6 +81238,29 @@
           "kind"
         ]
       },
+      "ContainersAppLeft": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ContainersAppLeftKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ]
+      },
+      "ContainersAppLeftKind": {
+        "type": "string",
+        "enum": [
+          "volume",
+          "image",
+          "dns_record"
+        ]
+      },
       "ContainersAppMemory": {
         "type": "object",
         "properties": {
@@ -81187,6 +81397,12 @@
               "boolean",
               "null"
             ]
+          },
+          "canRetry": {
+            "type": "boolean"
+          },
+          "canRemove": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -81196,7 +81412,9 @@
           "domain",
           "state",
           "step",
-          "version"
+          "version",
+          "canRetry",
+          "canRemove"
         ]
       },
       "ContainersContainerHealth": {

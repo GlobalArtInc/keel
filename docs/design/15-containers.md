@@ -2042,19 +2042,78 @@ first visitor:
 
 | Step | What happens | When it is over |
 |------|--------------|-----------------|
-| `prepare` | the server is asked for its memory, user numbers and volumes | the first phase is saved and applied in one transaction with the row |
+| `prepare` | the server is asked for its memory, user numbers and volumes; the volumes of the application are made one by one with `containers.volume.create` | every volume is proven to be made by this installation, and the first phase is saved and applied in one transaction with the row |
 | `setup` | the first phase runs: the database, the job that installs the application and makes its administrator, and `done`, which waits for that job. It has no service for the web and no port | the stack is applied with the text of this phase and without an error |
 | `start` | the second phase replaces the first without the job, its files and the password of the administrator; the service for the web listens at 127.0.0.1 | the container of that service is healthy |
 | `publish` | `containers.publication.create` makes the website | the website is made; a certificate that is not issued does not undo it |
 
 `containers.app.run` is a resumable task that only watches; every step is taken by the internal
 `containers.app.advance` in a transaction with the row, which does nothing when the row is not at
-the step it is asked to leave. A panel that restarts reads the row and goes on. A failure deletes
-nothing: the row becomes `failed` with a key and its parameters. The job
-`containers.app.sweep` gives the same end to a row whose task is gone.
+the step it is asked to leave or when a later task has the row. A panel that restarts reads the row
+and goes on. A failure deletes nothing: the row becomes `failed` with a key and its parameters. The
+job `containers.app.sweep` gives the same end to a row whose task is gone.
+
+### Whose volumes they are
+
+A stack takes a volume that is already there without a word, so the application makes its volumes
+itself. The row keeps for each of them the task that made it and, once that task is done, the moment
+of creation the server tells. A volume belongs to the installation only while the server shows it
+under the same name, with the same moment and with the mark of the panel; a volume of which any of
+the three is unknown or different belongs to somebody else. Such a volume is never deleted and never
+used: the installation, the retry and the return stop at it and name it.
+
+Docker before 23 tells as the moment of creation the last change of the folder of the volume, so
+there every volume looks replaced after its first use. An installation on such an engine stops with
+`containers.app.error.volume_gone` before its second phase, and nothing is deleted.
+
+A volume of the installation is deleted in two cases only, and both are checked in the transaction
+that orders the deletion, under the lock of the row, after the stack is gone:
+
+* the retry of an installation whose first phase has not ended: nobody could have opened the
+  application yet;
+* `containers.app.remove` with `data: true`.
+
+The end of the first phase is written in a transaction of its own. From then on no retry deletes
+anything. The second phase does not start while a volume is missing or replaced, because an
+application that finds an empty volume offers itself to the first visitor.
+
+### Retry, removal and return
+
+`containers.app.retry` goes on from where the row stands. All of it is the task
+`containers.app.run`.
+
+| The row | What the retry does |
+|---------|---------------------|
+| `failed`, the first phase has not ended | removes the stack and the volumes of the installation, then starts from `prepare` with the same passwords; a first phase that ended while nobody watched is kept |
+| `failed` at `setup` or `start` | applies the second phase again, or restarts the stack when there is nothing to apply |
+| `failed` at `publish` | makes the website |
+| `kept` | checks that the domain is free, then starts the second phase on the kept volumes with the kept text and passwords, and makes the website anew |
+| `failed` in a removal | nothing: only a removal can follow |
+
+`containers.app.remove` works in any state but `installing` and `removing`. The task removes the
+stack with its websites and waits for it, and then, one after another:
+
+* with `data: false` the row becomes `kept`: the sealed passwords and the text of the stack stay in
+  it. The text is the one that ran, with the changes made by hand; when a secret was added by hand,
+  nobody can read it back, and the text of the catalogue is kept instead. The name and the port stay
+  taken, and the domain is free;
+* with `data: true`, which needs `confirm` equal to the domain, it deletes the volumes of the
+  installation, then the images nothing else uses, and at the end the row. An image that cannot be
+  deleted does not stop the removal.
+
+The answer names in `left` what stays: `volume`, `image` and `dns_record`, the record the
+installation asked for. A removal that fails leaves the row `failed`, and the next one goes on from
+there.
+
+`containers.stack.remove` and `containers.stack.delete` refuse the stack of an application and name
+the application. The removal of the application passes, because it takes the stack from the row in
+the same transaction.
+
+### Rights and names
 
 The task acts as the principal that installs, with its scope narrowed to the functions the
-installation calls. `containers.app.install` checks the scope, the permission and the component of
+installation calls. A removal has a scope of its own, and only one with the data may delete volumes
+and images. `containers.app.install` checks the scope, the permission and the component of
 each of them first, and refuses what is not known: a server that does not answer, whose memory is
 not told, or whose containers share the user numbers of the server.
 
@@ -2072,5 +2131,7 @@ erases it.
 | `containers.app.catalog` | none | the applications with their fields, memory in MiB, `fits` and `whyNot` |
 | `containers.app.defaults` | `app` | the free name, the hosting users, the address, `warnings` and `blockers` |
 | `containers.app.install` | `app`, `domain`, `user`, `fields`, `name`, `letsEncrypt`, `dnsRecord`, `ip`, `ip6` | `id`, `name`, `url`, `task` |
-| `containers.app.list`, `.get` | a list query; `id` | the state, the step, the failure, the addresses, whether the password waits, whether the stack was changed by hand (null when the caller may not read stacks) |
+| `containers.app.retry` | `id` | `id`, `step` it goes on from, `task` |
+| `containers.app.remove` | `id`, `data`, `confirm` | `id`, `task`, `left` |
+| `containers.app.list`, `.get` | a list query; `id` | the state, the step, the failure, the addresses, whether the password waits, whether the stack was changed by hand (null when the caller may not read stacks), `canRetry` and `canRemove` |
 | `containers.app.password` | `id` | `login` and `password`, once |

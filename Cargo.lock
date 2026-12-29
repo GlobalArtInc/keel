@@ -2553,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "keel-containers-apps"
-version = "0.8.0-rc.76"
+version = "0.8.0-rc.77"
 dependencies = [
  "keel",
  "keel-containers-compose",

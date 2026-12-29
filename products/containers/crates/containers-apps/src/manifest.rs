@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::fault::Fault;
 
 const SECRET_LENGTHS: std::ops::RangeInclusive<usize> = 16..=128;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
     pub id: String,
     pub revision: u32,
@@ -27,7 +27,7 @@ pub struct App {
     pub compose: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Category {
     Site,
@@ -35,14 +35,14 @@ pub enum Category {
     Code,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Memory {
     pub least: u64,
     pub advised: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
     pub name: String,
@@ -51,7 +51,7 @@ pub struct Field {
     pub default: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FieldKind {
     Text,
@@ -59,18 +59,44 @@ pub enum FieldKind {
     Email,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Variable {
     pub origin: Origin,
     pub setup_only: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Origin {
     Domain,
     Port,
     Field { field: String },
     Generated { length: usize, shown_to_admin: bool },
+    Given { value: String },
+}
+
+#[derive(Deserialize)]
+struct Composed {
+    services: BTreeMap<String, Composing>,
+}
+
+#[derive(Deserialize)]
+struct Composing {
+    image: String,
+}
+
+impl App {
+    pub(crate) fn images(&self) -> Result<Vec<String>, serde_yaml_ng::Error> {
+        let mut images = Vec::new();
+        for text in [&self.setup, &self.compose] {
+            let composed: Composed = serde_yaml_ng::from_str(text)?;
+            for service in composed.services.into_values() {
+                if !images.contains(&service.image) {
+                    images.push(service.image);
+                }
+            }
+        }
+        Ok(images)
+    }
 }
 
 impl Variable {
@@ -80,14 +106,14 @@ impl Variable {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppFile {
     pub name: String,
     pub setup_only: bool,
     pub content: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Publish {
     pub service: String,
@@ -95,7 +121,7 @@ pub struct Publish {
     pub sign_in: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Backup {
     pub volumes: Vec<String>,
@@ -104,14 +130,14 @@ pub struct Backup {
     pub skip: Vec<Skipped>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Skipped {
     pub name: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Update {
     pub from: u32,

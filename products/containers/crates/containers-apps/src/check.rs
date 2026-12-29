@@ -151,6 +151,7 @@ fn example(app: &App, index: usize, variable: &Variable) -> String {
     match &variable.origin {
         Origin::Domain => "app.example.com".to_owned(),
         Origin::Port => EXAMPLE_PORT.to_string(),
+        Origin::Given { value } => value.clone(),
         Origin::Field { field } => {
             let kind = app.fields.iter().find(|one| one.name == *field);
             match kind.map(|one| one.kind) {

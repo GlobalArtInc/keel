@@ -7,7 +7,9 @@ use keel_containers_core::api::Reason;
 use keel_containers_publish::api::HOSTING_OFF;
 
 use crate::access::STACK_GET;
-use crate::entity::{FAILED, INSTALLING, KEPT, REMOVING, RUNNING, app, listing};
+use crate::entity::{
+    FAILED, INSTALLING, KEPT, Options, REMOVING, RUNNING, app, listing, may_be_removed,
+};
 use crate::password::is_waiting;
 use crate::place::volumes_of;
 use crate::shelf::Shelf;
@@ -17,7 +19,7 @@ use crate::{READ, install};
 const LIST: &str = "containers.app.list";
 const GET: &str = "containers.app.get";
 const PUBLICATIONS: &str = "containers.publication.list";
-const NOT_FOUND: &str = "keel.error.not_found";
+pub(crate) const NOT_FOUND: &str = "keel.error.not_found";
 const ANSWER: &str = "containers.app.error.answer";
 const ISSUED: &str = "issued";
 const ID_MAX: usize = 64;
@@ -46,6 +48,8 @@ struct Listed {
     step: String,
     version: String,
     changed_by_hand: Option<bool>,
+    can_retry: bool,
+    can_remove: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -69,8 +73,6 @@ struct Shown {
     backed_up: bool,
     certificate: Option<Certificate>,
     task: Option<TaskLink>,
-    can_retry: bool,
-    can_remove: bool,
 }
 
 #[derive(Clone, Serialize, JsonSchema)]
@@ -117,8 +119,11 @@ impl ListSource for Apps {
                 row.stack_id.as_deref(),
                 row.stack_revision,
             );
+            let options: Options = serde_json::from_value(row.options)?;
             data.push(Listed {
                 changed_by_hand: changed_by_hand.await?,
+                can_retry: options.may_be_retried(&row.state, row.setup_done),
+                can_remove: may_be_removed(&row.state),
                 id: row.id,
                 app: row.app,
                 name: row.name,
@@ -198,7 +203,13 @@ async fn show(call: &Call<Pick>, shelf: &Shelf) -> Result<Shown> {
     let is_secure = certificate.as_ref().is_some_and(|one| one.state == ISSUED);
     let url = install::address(&row.domain, is_secure);
     let described = shelf.find(&row.app);
-    let is_unfinished = [INSTALLING, FAILED].contains(&row.state.as_str());
+    let options = Options::of(&row)?;
+    let volumes = if options.volumes.is_empty() && row.state != KEPT {
+        described.map_or_else(Vec::new, |app| volumes_of(app, &row.name))
+    } else {
+        options.volumes.iter().map(|own| own.name.clone()).collect()
+    };
+    let is_unfinished = [INSTALLING, FAILED, REMOVING].contains(&row.state.as_str());
     let task = row.task.as_deref().filter(|_| is_unfinished);
     let task = task.map(str::parse::<Id>).transpose();
     let task = task.map_err(|error| KeelError::internal(ANSWER).source(error))?;
@@ -216,17 +227,17 @@ async fn show(call: &Call<Pick>, shelf: &Shelf) -> Result<Shown> {
             .filter(|_| row.state == RUNNING)
             .map(|app| format!("{url}{}", app.publish.sign_in)),
         password_waiting: is_waiting(&row, now),
-        volumes: described.map_or_else(Vec::new, |app| volumes_of(app, &row.name)),
+        volumes,
         backed_up: false,
         certificate,
         task: task.map(|id| TaskLink { id }),
-        can_retry: false,
-        can_remove: false,
         url,
         stack: row.stack_id,
         user: row.user_name,
         admin_login: row.admin_login,
         row: Listed {
+            can_retry: options.may_be_retried(&row.state, row.setup_done),
+            can_remove: may_be_removed(&row.state),
             id: row.id,
             app: row.app,
             name: row.name,

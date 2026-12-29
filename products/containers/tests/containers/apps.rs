@@ -1,6 +1,7 @@
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
@@ -20,43 +21,202 @@ use crate::{PANEL_SERVER, data, run};
 
 const CATALOG: &str = "containers.app.catalog";
 const DEFAULTS: &str = "containers.app.defaults";
-const INSTALL: &str = "containers.app.install";
-const GET: &str = "containers.app.get";
-const LIST: &str = "containers.app.list";
+pub(super) const INSTALL: &str = "containers.app.install";
+pub(super) const GET: &str = "containers.app.get";
+pub(super) const LIST: &str = "containers.app.list";
 const SHOW: &str = "containers.app.password";
-const SWEEP: &str = "containers.app.sweep";
-const PULL: &str = "containers.image.pull";
-const MAKE: &str = "containers.create";
-const DETAIL: &str = "containers.get";
-const WAIT: &str = "containers.op.wait";
-const VOLUMES: &str = "containers.volume.list";
+pub(super) const SWEEP: &str = "containers.app.sweep";
+pub(super) const PULL: &str = "containers.image.pull";
+pub(super) const MAKE: &str = "containers.create";
+pub(super) const DETAIL: &str = "containers.get";
+pub(super) const WAIT: &str = "containers.op.wait";
+pub(super) const VOLUMES: &str = "containers.volume.list";
+pub(super) const VOLUME_CREATE: &str = "containers.volume.create";
+pub(super) const VOLUME_REMOVE: &str = "containers.volume.remove";
+const IMAGES: &str = "containers.image.list";
+pub(super) const NETWORK_REMOVE: &str = "containers.network.remove";
+pub(super) const IMAGE_REMOVE: &str = "containers.image.remove";
 const ENGINE: &str = "containers.engine.info";
 const SYSTEM: &str = "host.system.info";
-const DOMAIN: &str = "git.example";
-const STANDING: &str = "SELECT state || ' ' || step FROM containers_app";
-const FAILURE: &str = "SELECT error ->> 'key' FROM containers_app";
+pub(super) const DOMAIN: &str = "git.example";
+pub(super) const STANDING: &str = "SELECT state || ' ' || step FROM containers_app";
+pub(super) const FAILURE: &str = "SELECT coalesce(error ->> 'key', '-') FROM containers_app";
 const PORT: &str = "SELECT port::text FROM containers_app";
 const SEALED: &str = "SELECT coalesce(admin_sealed, '-') FROM containers_app";
-const APPS: &str = "SELECT name FROM containers_app ORDER BY name";
-const SITES: &str = "SELECT domain || ' ' || target FROM hosting_site WHERE target IS NOT NULL";
-const TOKEN_SCOPE: &str = "keel.error.token_scope";
+pub(super) const APPS: &str = "SELECT name FROM containers_app ORDER BY name";
+pub(super) const SITES: &str =
+    "SELECT domain || ' ' || target FROM hosting_site WHERE target IS NOT NULL";
+pub(super) const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const COMPONENT_OFF: &str = "keel.error.component_off";
 const PASSWORD_VARIABLE: &str = "ADMIN_PASSWORD";
 
-struct Stand {
+pub(super) struct Stand {
     transfer: TempDir,
-    agent: Agent,
-    harness: Harness,
+    pub(super) agent: Agent,
+    pub(super) world: World,
+    pub(super) harness: Harness,
     user: String,
 }
 
-fn healthy() -> Value {
+#[derive(Clone, Default)]
+pub(super) struct World {
+    volumes: Arc<Mutex<Vec<Value>>>,
+    containers: Arc<Mutex<Vec<Value>>>,
+    images: Arc<Mutex<Vec<Value>>>,
+    moments: Arc<AtomicU32>,
+}
+
+fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl World {
+    pub(super) fn volumes(&self) -> Vec<String> {
+        let volumes = held(&self.volumes);
+        let names = volumes.iter().map(|one| one["name"].as_str());
+        names.map(|name| name.expect("a name").to_owned()).collect()
+    }
+
+    pub(super) fn lose(&self, name: &str) {
+        held(&self.volumes).retain(|one| one["name"] != json!(name));
+    }
+
+    pub(super) fn put(&self, name: &str, is_ours: bool) {
+        self.lose(name);
+        let moment = self.moments.fetch_add(1, Ordering::SeqCst);
+        held(&self.volumes).push(json!({
+            "name": name, "driver": "local", "created": format!("2026-01-02T03:{moment:02}:00Z"),
+            "has_options": false, "is_ours": is_ours, "used_by": [],
+        }));
+    }
+
+    pub(super) fn has_image(&self, digest: &str, used_by: &[&str]) {
+        held(&self.images).push(json!({
+            "id": "sha256:5", "tags": [], "digests": [format!("gitea/gitea@{digest}")],
+            "created": 0, "size": 500, "used_by": used_by,
+        }));
+    }
+
+    pub(super) fn shows_volumes(&self, agent: &Agent) {
+        let world = self.clone();
+        agent.answers(
+            VOLUMES,
+            Answer::Talks(Arc::new(move |caller| {
+                let users = world.names();
+                let mut volumes = held(&world.volumes).clone();
+                volumes
+                    .iter_mut()
+                    .for_each(|one| one["used_by"] = json!(users));
+                caller.told(&json!(volumes));
+            })),
+        );
+    }
+
+    fn names(&self) -> Vec<Value> {
+        let containers = held(&self.containers);
+        containers.iter().map(|one| one["name"].clone()).collect()
+    }
+
+    fn serves(&self, agent: &Agent) {
+        self.shows_volumes(agent);
+        let nothing = json!({ "container": null });
+        let (world, told) = (self.clone(), nothing.clone());
+        agent.answers(
+            VOLUME_CREATE,
+            Answer::Talks(Arc::new(move |caller| {
+                world.put(caller.args()["name"].as_str().expect("a name"), true);
+                caller.told(&told);
+            })),
+        );
+        let world = self.clone();
+        agent.answers(
+            VOLUME_REMOVE,
+            Answer::Talks(Arc::new(move |caller| {
+                world.lose(caller.args()["name"].as_str().expect("a name"));
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                caller.told(&nothing);
+            })),
+        );
+        let world = self.clone();
+        agent.answers(
+            "containers.list",
+            Answer::Talks(Arc::new(move |caller| {
+                let now = held(&world.containers).clone();
+                caller.told(&listing(now, vec![]));
+            })),
+        );
+        let world = self.clone();
+        agent.answers(
+            "containers.network.list",
+            Answer::Talks(Arc::new(move |caller| {
+                let network = json!({
+                    "id": hex('f'), "name": "gitea_default", "driver": "bridge", "is_ours": true,
+                    "used_by": [],
+                });
+                let is_there = !world.names().is_empty();
+                let networks: Vec<Value> = is_there.then_some(network).into_iter().collect();
+                caller.told(&json!(networks));
+            })),
+        );
+        let nothing = json!({ "container": null });
+        agent.answers(NETWORK_REMOVE, Answer::Gives(nothing));
+        let world = self.clone();
+        agent.answers(
+            IMAGES,
+            Answer::Talks(Arc::new(move |caller| {
+                let users = world.names();
+                let mut images = held(&world.images).clone();
+                for image in &mut images {
+                    let used_by = image["used_by"].as_array_mut().expect("the names");
+                    used_by.extend(users.clone());
+                }
+                caller.told(&json!(images));
+            })),
+        );
+        let world = self.clone();
+        agent.answers(
+            IMAGE_REMOVE,
+            Answer::Talks(Arc::new(move |caller| {
+                let id = caller.args()["id"].clone();
+                held(&world.images).retain(|one| one["id"] != id);
+                caller.told(&json!({ "container": null }));
+            })),
+        );
+        for op in ["containers.stop", "containers.restart"] {
+            agent.answers(op, done(json!({ "container": 4 })));
+        }
+        let world = self.clone();
+        agent.answers(
+            "containers.remove",
+            Answer::Talks(Arc::new(move |caller| {
+                let id = caller.args()["container"]["id"].clone();
+                held(&world.containers).retain(|one| one["id"] != id);
+                caller.told(&json!({ "state": "done", "answer": { "container": 4 } }));
+            })),
+        );
+        let world = self.clone();
+        agent.answers(
+            MAKE,
+            Answer::Talks(Arc::new(move |caller| {
+                let port = &caller.args()["spec"]["ports"][0]["server_port"];
+                let digit = if port.is_null() { '2' } else { '4' };
+                if digit == '4' {
+                    *held(&world.containers) = vec![placed(port)];
+                }
+                let made = json!({ "container": 4, "id": hex(digit), "image": new_digest() });
+                caller.told(&json!({ "state": "done", "answer": made }));
+            })),
+        );
+    }
+}
+
+pub(super) fn healthy() -> Value {
     let mut web = container("gitea-web", '4', "own", true);
     web["health"] = json!("healthy");
     detailed(web, "always")
 }
 
-fn ended_with(code: i64) -> Value {
+pub(super) fn ended_with(code: i64) -> Value {
     let mut job = container("gitea-setup", '2', "own", false);
     job["exit_code"] = json!(code);
     detailed(job, "no")
@@ -83,45 +243,22 @@ fn placed(port: &Value) -> Value {
     web
 }
 
-fn ready(agent: &Agent) {
+fn ready(agent: &Agent) -> World {
     let engine = json!({
         "kind": "docker", "version": "29.1.3", "root_dir": "/var/lib/docker",
         "shares_ids": false, "accepts_shared_ids": false, "problems": [],
     });
     agent.answers(ENGINE, Answer::Gives(engine));
-    agent.answers(VOLUMES, Answer::Gives(json!([])));
-    agent.answers("containers.network.list", Answer::Gives(json!([])));
     agent.answers(PULL, done(json!({ "image": new_digest() })));
-    for op in ["containers.volume.create", "containers.network.create"] {
-        agent.answers(op, Answer::Gives(json!({ "container": null })));
-    }
-    agent.answers("containers.remove", done(json!({ "container": 1 })));
-    let present: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let seen = Arc::clone(&present);
-    agent.answers(
-        "containers.list",
-        Answer::Talks(Arc::new(move |caller| {
-            let now = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            caller.told(&listing(now, vec![]));
-        })),
-    );
-    agent.answers(
-        MAKE,
-        Answer::Talks(Arc::new(move |caller| {
-            let port = &caller.args()["spec"]["ports"][0]["server_port"];
-            let digit = if port.is_null() { '2' } else { '4' };
-            if digit == '4' {
-                let mut present = present.lock().unwrap_or_else(PoisonError::into_inner);
-                *present = vec![placed(port)];
-            }
-            let made = json!({ "container": 4, "id": hex(digit), "image": new_digest() });
-            caller.told(&json!({ "state": "done", "answer": made }));
-        })),
-    );
+    let nothing = json!({ "container": null });
+    agent.answers("containers.network.create", Answer::Gives(nothing));
+    let world = World::default();
+    world.serves(agent);
     agent.answers(DETAIL, detail(ended_with(0), healthy()));
+    world
 }
 
-fn detail(job: Value, web: Value) -> Answer {
+pub(super) fn detail(job: Value, web: Value) -> Answer {
     Answer::Talks(Arc::new(move |caller| {
         let is_web = caller.args()["id"] == json!(hex('4'));
         caller.told(if is_web { &web } else { &job });
@@ -132,23 +269,24 @@ impl Stand {
     async fn of(builder: impl FnOnce(&Path) -> Builder) -> Self {
         let transfer = tempfile::tempdir().expect("a directory");
         let agent = Agent::start();
-        ready(&agent);
+        let world = ready(&agent);
         let harness = booted(&agent, builder(transfer.path())).await;
         polled(&harness).await;
         let user = hosted(&harness, "alice", 30001).await;
         Self {
             transfer,
             agent,
+            world,
             harness,
             user,
         }
     }
 
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         Self::of(with_panel).await
     }
 
-    fn wanted(&self) -> Value {
+    pub(super) fn wanted(&self) -> Value {
         json!({
             "app": "gitea", "domain": DOMAIN, "user": self.user, "letsEncrypt": false,
             "fields": { "adminLogin": "keeper", "adminEmail": "keeper@example.com" },
@@ -161,17 +299,18 @@ impl Stand {
         wanted
     }
 
-    async fn install(&self) -> Value {
+    pub(super) async fn install(&self) -> Value {
         data(&self.harness, INSTALL, self.wanted()).await
     }
 
-    async fn stands(&self, wanted: &str) {
+    pub(super) async fn stands(&self, wanted: &str) {
         let what = format!("the installation stands at {wanted}");
         eventually(&what, async || {
             let now = rows(&self.harness, STANDING).await;
             let is_over = |state: &str| ["failed", "running"].contains(&state);
             let state = now[0].split(' ').next().unwrap_or_default();
-            assert!(now[0] == wanted || !is_over(state), "{now:?}");
+            let why = rows(&self.harness, FAILURE).await;
+            assert!(now[0] == wanted || !is_over(state), "{now:?} {why:?}");
             now[0] == wanted
         })
         .await;
@@ -190,14 +329,23 @@ impl Stand {
         refused
     }
 
-    async fn waits_for(&self, op: &str) {
+    pub(super) fn pulls(&self) {
+        let pulled = || done(json!({ "image": new_digest() }));
+        self.agent.answers(WAIT, pulled());
+        self.agent.answers(PULL, pulled());
+    }
+
+    pub(super) async fn waits_for(&self, op: &str) {
         eventually(&format!("{op} is asked"), async || {
             !self.agent.asked(op).is_empty()
         })
         .await;
     }
 
-    async fn restarted(mut self, change: impl AsyncFnOnce(&TestDatabase, &Agent)) -> Self {
+    pub(super) async fn restarted(
+        mut self,
+        change: impl AsyncFnOnce(&TestDatabase, &Agent),
+    ) -> Self {
         let database = stopped_halfway(self.harness).await;
         change(&database, &self.agent).await;
         let builder = with_panel(self.transfer.path());
@@ -205,7 +353,7 @@ impl Stand {
         self
     }
 
-    fn made(&self) -> Vec<String> {
+    pub(super) fn made(&self) -> Vec<String> {
         let made = self.agent.asked(MAKE);
         let names = made.iter().map(|args| args["spec"]["name"].as_str());
         let names = names.map(|name| name.expect("a name").to_owned());
@@ -223,7 +371,7 @@ fn occupied(port: u16) -> Option<TcpListener> {
     })
 }
 
-fn environment(args: &Value) -> Vec<(String, String)> {
+pub(super) fn environment(args: &Value) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let variables = args["spec"]["variables"].as_array();
     for one in variables.into_iter().flatten() {
@@ -347,12 +495,7 @@ async fn a_password_is_not_shown_before_the_end_nor_after_a_day() {
     let early = error(&stand.harness, SHOW, pick.clone()).await;
     assert_eq!(early.key, "containers.app.error.password_not_yet");
 
-    stand
-        .agent
-        .answers(WAIT, done(json!({ "image": new_digest() })));
-    stand
-        .agent
-        .answers(PULL, done(json!({ "image": new_digest() })));
+    stand.pulls();
     stand.stands("running done").await;
     stand.harness.clock().advance(TimeDelta::hours(24));
     let late = error(&stand.harness, SHOW, pick).await;
@@ -373,7 +516,7 @@ async fn volumes_left_from_before_are_not_touched() {
     stand.install().await;
     stand.fails("prepare", "containers.app.error.volume").await;
     assert!(stand.made().is_empty());
-    assert!(stand.agent.asked("containers.volume.create").is_empty());
+    assert!(stand.agent.asked(VOLUME_CREATE).is_empty());
     stand.harness.finish().await;
 }
 
@@ -412,19 +555,14 @@ async fn a_domain_taken_meanwhile_stops_the_last_step_and_the_other_website_stay
     stand.install().await;
     stand.waits_for(WAIT).await;
     site(&stand, DOMAIN, "[]").await;
-    stand
-        .agent
-        .answers(WAIT, done(json!({ "image": new_digest() })));
-    stand
-        .agent
-        .answers(PULL, done(json!({ "image": new_digest() })));
+    stand.pulls();
     stand.fails("publish", "hosting.site.error.exists").await;
     let kept = rows(&stand.harness, "SELECT domain FROM hosting_site").await;
     assert_eq!(kept, [DOMAIN]);
     stand.harness.finish().await;
 }
 
-async fn site(stand: &Stand, domain: &str, aliases: &str) {
+pub(super) async fn site(stand: &Stand, domain: &str, aliases: &str) {
     let account = stand.harness.fixtures().accounts.a1;
     let user = &stand.user;
     run(
@@ -440,10 +578,11 @@ async fn an_installation_goes_on_after_a_restart_from_every_step() {
     stand.agent.answers_next(VOLUMES, Answer::Gives(json!([])));
     stand.agent.answers(VOLUMES, Answer::Silent);
     stand.install().await;
+    let world = stand.world.clone();
     let stand = stand
         .restarted(async |database, agent| {
             assert_eq!(database.rows(STANDING).await, ["installing prepare"]);
-            agent.answers(VOLUMES, Answer::Gives(json!([])));
+            world.shows_volumes(agent);
             agent.answers(PULL, running());
             agent.answers(WAIT, running());
         })
@@ -460,6 +599,11 @@ async fn an_installation_goes_on_after_a_restart_from_every_step() {
         })
         .await;
     stand.stands("installing start").await;
+    eventually("the website is watched", async || {
+        let watched = stand.agent.asked(DETAIL);
+        watched.iter().any(|args| args["id"] == json!(hex('4')))
+    })
+    .await;
     let stand = stand
         .restarted(async |database, agent| {
             assert_eq!(database.rows(STANDING).await, ["installing start"]);
@@ -519,12 +663,7 @@ async fn a_port_taken_meanwhile_gives_way_to_the_next_one() {
     stand.waits_for(WAIT).await;
     let former: u16 = rows(&stand.harness, PORT).await[0].parse().expect("a port");
     let listener = occupied(former);
-    stand
-        .agent
-        .answers(WAIT, done(json!({ "image": new_digest() })));
-    stand
-        .agent
-        .answers(PULL, done(json!({ "image": new_digest() })));
+    stand.pulls();
     stand.stands("running done").await;
     let port: u16 = rows(&stand.harness, PORT).await[0].parse().expect("a port");
     assert!(port > former);
@@ -574,10 +713,7 @@ async fn a_taken_name_gives_way_and_a_taken_domain_is_refused() {
         &format!("INSERT INTO containers_stack (id, server_id, name, file, state, created_at, updated_at) VALUES ('s1', '{server}', 'gitea', 'services: {{}}', 'draft', now(), now())"),
     )
     .await;
-    let left = json!([
-        { "name": "gitea-2_config", "driver": "local", "is_ours": false, "used_by": [] },
-    ]);
-    stand.agent.answers(VOLUMES, Answer::Gives(left));
+    stand.world.put("gitea-2_config", false);
     site(&stand, "www.example", r#"["old.example"]"#).await;
     let offered = data(&stand.harness, DEFAULTS, json!({ "app": "gitea" })).await;
     assert_eq!(offered["name"], json!("gitea-3"), "{offered}");

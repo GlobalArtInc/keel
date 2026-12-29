@@ -55,6 +55,12 @@
           "null"
         ]
       },
+      "canRetry": {
+        "type": "boolean"
+      },
+      "canRemove": {
+        "type": "boolean"
+      },
       "error": {
         "anyOf": [
           {
@@ -117,12 +123,6 @@
             "type": "null"
           }
         ]
-      },
-      "canRetry": {
-        "type": "boolean"
-      },
-      "canRemove": {
-        "type": "boolean"
       }
     },
     "required": [
@@ -133,14 +133,14 @@
       "state",
       "step",
       "version",
+      "canRetry",
+      "canRemove",
       "user",
       "url",
       "adminLogin",
       "passwordWaiting",
       "volumes",
-      "backedUp",
-      "canRetry",
-      "canRemove"
+      "backedUp"
     ],
     "$defs": {
       "ContainersAppMessage": {

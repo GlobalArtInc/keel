@@ -9,7 +9,7 @@ use keel::sdk::system::TaskRunner;
 use keel::types::{ErrorCode, TaskState};
 use keel_system::cron::api::{CronJob, JobRun, JobRunExt};
 
-use crate::entity::{FAILED, INSTALLING, app, hold};
+use crate::entity::{FAILED, INSTALLING, REMOVING, app, hold};
 use crate::password::SHOWN_FOR;
 use crate::words::reason_of;
 
@@ -18,6 +18,7 @@ const EVERY: &str = "*/5 * * * *";
 const AHEAD: TimeDelta = TimeDelta::minutes(5);
 const NOT_STARTED: &str = "containers.app.error.not_started";
 const BROKEN_OFF: &str = "containers.app.error.broken_off";
+const REMOVAL_BROKEN_OFF: &str = "containers.app.error.removal_broken_off";
 
 struct Attached {
     clock: Arc<dyn Clock>,
@@ -71,15 +72,20 @@ async fn forget_passwords(db: &Db, now: DateTime<Utc>) -> Result<()> {
 }
 
 async fn end_the_broken_off(db: &Db, runner: &dyn TaskRunner, now: DateTime<Utc>) -> Result<()> {
-    let installing = hold::Entity::find()
-        .filter(hold::Column::State.eq(INSTALLING))
+    let underway = hold::Entity::find()
+        .filter(hold::Column::State.is_in([INSTALLING, REMOVING]))
         .all(db)
         .await?;
-    for row in installing {
-        if is_alive(runner, row.task.as_deref()).await? {
+    for row in underway {
+        if is_worked_on(runner, row.task.as_deref()).await? {
             continue;
         }
-        let reason = reason_of(&KeelError::conflict(BROKEN_OFF));
+        let key = if row.state == REMOVING {
+            REMOVAL_BROKEN_OFF
+        } else {
+            BROKEN_OFF
+        };
+        let reason = reason_of(&KeelError::conflict(key));
         app::Entity::update_many()
             .col_expr(app::Column::State, Expr::value(FAILED))
             .col_expr(
@@ -88,7 +94,7 @@ async fn end_the_broken_off(db: &Db, runner: &dyn TaskRunner, now: DateTime<Utc>
             )
             .col_expr(app::Column::UpdatedAt, Expr::value(now))
             .filter(app::Column::Id.eq(row.id))
-            .filter(app::Column::State.eq(INSTALLING))
+            .filter(app::Column::State.eq(row.state))
             .filter(app::Column::Task.eq(row.task))
             .exec(db)
             .await?;
@@ -96,18 +102,26 @@ async fn end_the_broken_off(db: &Db, runner: &dyn TaskRunner, now: DateTime<Utc>
     Ok(())
 }
 
-async fn is_alive(runner: &dyn TaskRunner, task: Option<&str>) -> Result<bool> {
+async fn is_worked_on(runner: &dyn TaskRunner, task: Option<&str>) -> Result<bool> {
     let Some(task) = task else {
         return Ok(false);
     };
     let Ok(task) = task.parse::<Id>() else {
         return Ok(false);
     };
+    is_alive(runner, task).await
+}
+
+pub(crate) async fn is_alive(runner: &dyn TaskRunner, task: Id) -> Result<bool> {
+    let over = [TaskState::Done, TaskState::Failed, TaskState::Cancelled];
+    let state = state_of(runner, task).await?;
+    Ok(state.is_some_and(|state| !over.contains(&state)))
+}
+
+pub(crate) async fn state_of(runner: &dyn TaskRunner, task: Id) -> Result<Option<TaskState>> {
     match runner.state(task).await {
-        Ok(state) => {
-            Ok(![TaskState::Done, TaskState::Failed, TaskState::Cancelled].contains(&state))
-        }
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Ok(state) => Ok(Some(state)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }
