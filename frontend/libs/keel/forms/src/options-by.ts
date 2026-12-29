@@ -20,6 +20,7 @@ export class OptionsSwitch {
     private readonly by: OptionsBy,
     private readonly scope: OptionsScope,
     private readonly preset: Check | null,
+    private readonly typed = false,
   ) {}
 
   follow(values: Record<string, unknown>, value: unknown): void {
@@ -29,7 +30,7 @@ export class OptionsSwitch {
       this.active = func === null ? null : this.open(func);
       this.held.set(this.active);
     }
-    if (typeof value === 'string' && value !== '') {
+    if (!this.typed && typeof value === 'string' && value !== '') {
       this.active?.options.keep(value);
     }
   }

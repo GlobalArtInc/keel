@@ -87,6 +87,19 @@ export const CONTROLS: readonly Control[] = [
   'checkbox',
 ];
 
+export function isChecked(keel: KeelAttrs): boolean {
+  return (keel.check ?? keel.checkBy ?? null) !== null;
+}
+
+export function takesTyped(mapping: ControlMapping, keel: KeelAttrs): boolean {
+  return (
+    mapping.component === 'phx-select' &&
+    mapping.multiple !== true &&
+    mapping.remote !== null &&
+    isChecked(keel)
+  );
+}
+
 export function mapControl(field: FieldSchema): ControlMapping {
   const preset = field.keel.check ?? null;
   const asked = field.ui.control;

@@ -710,6 +710,7 @@ const RECORD_MESSAGES = {
       'value.hint.A': 'An IPv4 address',
     },
   },
+  keel: { form: { choices: 'Show the suggestions' } },
 };
 
 const ADDRESSES: Choices = {
@@ -720,24 +721,48 @@ const ADDRESSES: Choices = {
   more: false,
 };
 
-export const AddressOfARecord: Story = {
-  decorators: [withKeel({ boot: KEEL_BOOT.one, messages: RECORD_MESSAGES })],
-  render: () => ({
-    props: {
-      form: buildForm(RECORD_FORM, {
-        values: { type: 'A', value: '192.0.2.10' },
-        client: new KeelMockClient({
-          answers: { 'demo.address.options': okEnvelope(ADDRESSES) },
+function addressStory(value: string, play: Story['play']): Story {
+  return {
+    decorators: [withKeel({ boot: KEEL_BOOT.one, messages: RECORD_MESSAGES })],
+    render: () => ({
+      props: {
+        form: buildForm(RECORD_FORM, {
+          values: { type: 'A', value },
+          client: new KeelMockClient({
+            answers: { 'demo.address.options': okEnvelope(ADDRESSES) },
+          }),
         }),
-      }),
-    },
-    template: '<keel-form [form]="form" />',
-  }),
-  play: async ({ canvasElement }) => {
-    await waitFor(() =>
-      expect(canvasElement.querySelectorAll('phx-select .trigger')).toHaveLength(2),
-    );
-    await expect(canvasElement.textContent).toContain('192.0.2.10');
-    await expect(canvasElement.textContent).toContain('An IPv4 address');
-  },
-};
+      },
+      template: '<keel-form [form]="form" />',
+    }),
+    play,
+  };
+}
+
+async function openAddresses(canvasElement: HTMLElement): Promise<void> {
+  await waitFor(() =>
+    expect(canvasElement.querySelector('keel-typed-field button.toggle')).not.toBeNull(),
+  );
+  await userEvent.click(canvasElement.querySelector('keel-typed-field button.toggle') as Element);
+  await waitFor(() => expect(document.body.querySelectorAll('[role=option]')).toHaveLength(2));
+}
+
+export const AddressOfARecord: Story = addressStory('192.0.2.10', async ({ canvasElement }) => {
+  await waitFor(() =>
+    expect(canvasElement.querySelector<HTMLInputElement>('keel-typed-field input')?.value).toBe(
+      '192.0.2.10',
+    ),
+  );
+  await expect(canvasElement.querySelectorAll('phx-select .trigger')).toHaveLength(1);
+  await expect(canvasElement.textContent).toContain('An IPv4 address');
+});
+
+export const AddressListOpen: Story = addressStory('192.0.2.10', async ({ canvasElement }) => {
+  await openAddresses(canvasElement);
+  await expect(document.body.querySelector('[aria-selected=true]')?.textContent).toContain('eth0');
+});
+
+export const OwnAddress: Story = addressStory('203.0.113.7', async ({ canvasElement }) => {
+  await openAddresses(canvasElement);
+  await expect(document.body.querySelector('[aria-selected=true]')).toBeNull();
+});
