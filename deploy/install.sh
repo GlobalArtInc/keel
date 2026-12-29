@@ -108,6 +108,7 @@ node_key_file=""
 node_kept=0
 node_done=0
 node_update=0
+mail_unsigned=0
 node_resumed=0
 node_switched=0
 node_from=""
@@ -148,6 +149,9 @@ from the distribution, points postfix and dovecot at the virtual mailboxes and
 vsftpd at the virtual FTP accounts the panel writes, prepares the roots of
 $AGENT_POLICY it uses, and enables and starts
 ${PANEL_UNITS[*]} and $PANEL_PHP_UNITS.
+Then keel panel setup mail installs rspamd, sets up the signer of the mail that
+the programs of this server send and starts keel-mail-filter.service; the
+rspamd.service of the package is masked.
 
 A product that serves DNS brings bind: dns installs ${DNS_PACKAGES[*]}
 from the distribution, creates $DNS_ZONES and $DNS_INCLUDE_DIR, an empty
@@ -1170,6 +1174,7 @@ prepare_panel() {
   prepare_panel_mail
   prepare_panel_ftp
   start_panel_units
+  prepare_panel_signer
 }
 
 prepare_panel_unit() {
@@ -1272,6 +1277,18 @@ hide_ids=YES
 CONF
   chmod 0644 "$PANEL_PAM_DIR/$PANEL_FTP_PAM" "$PANEL_FTP_CONF"
   vsftpd "$PANEL_FTP_CONF" -v </dev/null >/dev/null || fail "vsftpd refuses $PANEL_FTP_CONF"
+}
+
+prepare_panel_signer() {
+  begin "setting up the signer of the mail of panel"
+  if ! "$OPT/bin/current" panel setup mail --help >/dev/null 2>&1; then
+    say "keel $version carries no signer of the mail"
+    return
+  fi
+  if ! "$OPT/bin/current" panel setup mail </dev/null; then
+    mail_unsigned=1
+    say "warning: the mail works, and what the programs of this server send goes unsigned; the reason is above" >&2
+  fi
 }
 
 start_panel_units() {
@@ -1465,6 +1482,9 @@ report() {
           say "  panel:        ${PANEL_UNITS[*]} and $PANEL_PHP_UNITS enabled and running;"
           say "                sites under $PANEL_WWW, certificates under $PANEL_CERTS, mailboxes under $PANEL_MAILDIRS,"
           say "                FTP accounts through the PAM service $PANEL_FTP_PAM ($PANEL_FTP_CONF.orig keeps the previous $PANEL_FTP_CONF)"
+          if [ "$mail_unsigned" -eq 1 ]; then
+            say "                the mail the programs of this server send goes unsigned: put right what keel panel setup mail names and run it again"
+          fi
           ;;
         dns)
           say "  bind:         $DNS_NAMED_UNIT enabled and running; zones under $DNS_ZONES, the index $DNS_INDEX included from $DNS_NAMED_LOCAL"

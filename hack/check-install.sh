@@ -112,7 +112,7 @@ check "deploy/agent.yaml lets the maildirs be archived to standard output" grep 
 check "deploy/agent.yaml carries the user file and the per-account files of vsftpd" grep -qF 'ftp: /etc/vsftpd/keel, ftp-users: /etc/vsftpd/keel-users' deploy/agent.yaml
 check "deploy/agent.yaml carries the transfer root the file manager stages uploads and downloads in" grep -qF 'transfer: /var/lib/keel-panel-transfer' deploy/agent.yaml
 check "deploy/agent.yaml names the check of vsftpd" grep -qF 'vsftpd.check: ["vsftpd", "/etc/vsftpd.conf", "-v"]' deploy/agent.yaml
-check "deploy/agent.yaml names the accounts of the panel bare, lets www-data search their homes and names the per-account files of vsftpd after them" grep -qF 'panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }' deploy/agent.yaml
+check "deploy/agent.yaml names the accounts of the panel bare, lets www-data search their homes and names the per-account files of vsftpd after them" grep -qF 'panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }' deploy/agent.yaml
 check "deploy/agent.yaml carries the archive root of the site backups" grep -qF 'backups: /var/lib/keel-panel-backups }' deploy/agent.yaml
 check "deploy/agent.yaml carries no plugins section while the release carries no plugin host" bash -c '! grep -q "^[[:space:]]*plugins:" deploy/agent.yaml'
 for version in 8.2 8.3 8.4; do
@@ -280,8 +280,10 @@ check "host-vm.sh --help prints the usage and exits 0" prints_usage hack/host-vm
 check "host-vm.sh proves the refusal outside file_roots in the journal" grep -qF 'check "the refusal is in the journal with its request id"' hack/host-vm.sh
 check "host-vm.sh proves the rollback of a broken template without downtime" grep -qF 'check "$NAMED_UNIT was not restarted"' hack/host-vm.sh
 check "host-vm.sh proves the user inside the uid range" grep -qF 'check "the uid $uid is inside the uid range of the policy"' hack/host-vm.sh
-check "keel.service and keel-link.service alone drop privileges with NoNewPrivileges" test "$(grep -l '^NoNewPrivileges=yes$' deploy/systemd/* | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel.service "
-check "the kernel unit and the link of a node are the only ones that are not root" test "$(grep -L '^User=root$' deploy/systemd/*.service | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel.service "
+check "keel.service, keel-link.service and keel-mail-filter.service alone drop privileges with NoNewPrivileges" test "$(grep -l '^NoNewPrivileges=yes$' deploy/systemd/* | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel-mail-filter.service deploy/systemd/keel.service "
+check "the kernel unit, the link of a node and the mail filter are the only ones that are not root" test "$(grep -L '^User=root$' deploy/systemd/*.service | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel-mail-filter.service deploy/systemd/keel.service "
+check "keel-mail-filter.service runs as a user of its own" test "$(unit_value keel-mail-filter.service User)" = "keel-mail-filter"
+check "keel-mail-filter.service reaches no network" test "$(unit_value keel-mail-filter.service PrivateNetwork)" = "yes"
 check "keel-link.service runs as keel" test "$(unit_value keel-link.service User)" = "keel"
 check "keel-link.service gets a copy of node.yaml from systemd" test "$(unit_value keel-link.service LoadCredential)" = "node.yaml:/etc/keel/node.yaml"
 check "keel-link.service keeps its keys in a directory of its own" test "$(unit_value keel-link.service StateDirectory) $(unit_value keel-link.service StateDirectoryMode)" = "keel-link 0700"
@@ -371,7 +373,7 @@ done
 
 for unit in deploy/systemd/*.service; do
   case ${unit##*/} in
-    keel-podman.service | keel-guard.service) continue ;;
+    keel-podman.service | keel-guard.service | keel-mail-filter.service) continue ;;
   esac
   line=$(sed -nE 's|^ExecStart=/opt/keel/bin/current (.*)$|\1|p' "$unit")
   check "$unit starts a subcommand of the binary" test -n "$line"
@@ -761,8 +763,10 @@ prepare_panel_under() {
 set -Eeuo pipefail
 source deploy/install.sh
 dir=$1
+OPT=$dir/opt
 calls=$dir/calls
 : >"$calls"
+export calls
 record() { printf "%s\n" "$*" >>"$calls"; }
 PANEL_WWW=$dir/www
 PANEL_CERTS=$dir/certs
@@ -834,6 +838,7 @@ install() {
 }
 product_ids=("$2")
 prepare_products >/dev/null
+echo "$mail_unsigned" >"$dir/mail-unsigned"
 ' bash "$dir" "$product"
 }
 
@@ -852,7 +857,26 @@ prepared=$(mktemp -d)
 trap 'rm -rf "$prepared"; [ -z "${rehearsal:-}" ] || rm -rf "$rehearsal"' EXIT
 check "install.sh names the packages of panel" test "$(packages_of panel)" = "${panel_packages[*]} "
 check "install.sh installs the packages of dns" test "$(packages_of dns)" = "bind9 bind9-utils bind9-dnsutils "
+stub_keel() {
+  mkdir -p "$1/opt/bin"
+  printf '%s\n' '#!/usr/bin/env bash' "case \"\$*\" in *--help) exit $2 ;; esac" 'echo "keel $*" >>"$calls"' "exit $3" >"$1/opt/bin/current"
+  chmod 0755 "$1/opt/bin/current"
+}
+signer_after() {
+  local dir missed
+  dir=$(mktemp -d)
+  stub_keel "$dir" "$1" "$2"
+  prepare_panel_under "$dir" 2>"$dir/said" || { rm -rf "$dir"; return 1; }
+  missed=$(cat "$dir/mail-unsigned")
+  printf '%s %s %s\n' "$(grep -c '^keel ' "$dir/calls")" "$missed" "$(grep -c 'goes unsigned' "$dir/said")"
+  rm -rf "$dir"
+}
+check "install.sh does not ask a release without the signer to set it up" test "$(signer_after 2 0)" = "0 0 0"
+check "a refused signer stops no installation and is said" test "$(signer_after 0 1)" = "1 1 1"
+stub_keel "$prepared" 0 0
 if prepare_panel_under "$prepared"; then
+  check "install.sh sets up the signer of the mail after the units of panel are started" recorded_before "$prepared" "systemctl restart ${panel_units[*]}" "keel panel setup mail"
+  check "a signer that is set up needs nothing more" test "$(cat "$prepared/mail-unsigned")" = 0
   check "install.sh --product panel installs the packages of panel in one apt_install" recorded "$prepared" "apt_install ${panel_packages[*]}"
   check "install.sh answers the mailer question of postfix before the packages" grep -qF 'postfix postfix/main_mailer_type select Internet Site' "$prepared/debconf"
   check "install.sh enables the units of panel with the php-fpm unit found" recorded "$prepared" "systemctl enable ${panel_units[*]}"
@@ -1385,7 +1409,7 @@ node_out=$(run_uninstall "$node_dir" --yes --purge)
 check "uninstall.sh takes a panel with a node.yaml left beside its config.yaml for a panel" test "$(grep -cE '^asked|panel still lists' <<<"$node_out") $(grep -c '^call drop_database' <<<"$node_out")" = "0 1"
 rm -rf "$node_dir"
 for file in deploy/systemd/*; do
-  check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_|GUARD_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh
+  check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_|GUARD_|MAIL_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh
 done
 
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)

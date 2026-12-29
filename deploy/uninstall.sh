@@ -17,6 +17,10 @@ UNIT_DROP_INS=(keel-panel.conf)
 NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
 NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
 CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)
+MAIL_UNITS=(keel-mail-filter.service)
+MAIL_FILTER_FILES=(/etc/keel-mail-filter /var/lib/keel-mail-filter)
+MAIL_FILTER_USER=keel-mail-filter
+MAIL_KEYS=/var/lib/keel-panel-dkim
 CONTAINER_SLICE=keel-containers.slice
 CONTAINER_PARENT_SLICE=keel.slice
 CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
@@ -73,8 +77,15 @@ and the nftables table $GUARD_TABLE go, and the ports it closed are open again.
 Without --purge the versions of its rules stay in $GUARD_LIB, and none
 of them is in force any more: keel installed again starts with the firewall off.
 
+On a server with the mail of the panel it takes the signer out of
+/etc/postfix/master.cf, reloads postfix and removes ${MAIL_UNITS[*]}
+and ${MAIL_FILTER_FILES[*]}. The mail goes on
+unsigned. The packages, rspamd among them, stay, rspamd.service stays masked when
+keel masked it, and the keys in $MAIL_KEYS go with --purge alone.
+
 With --purge: also removes $ETC, $LIB, $SOFTWARE, $GUARD_LIB,
-$AGENT, $NODE_STATE, $RUN, $AGENT_RUN, the unix user and group keel, and drops the
+$AGENT, $NODE_STATE, $RUN, $AGENT_RUN, $MAIL_KEYS,
+the unix users and groups keel and $MAIL_FILTER_USER, and drops the
 database keel and the role keel from the Postgres server on $PG_SOCKET_DIR.
 The Postgres server itself is left installed. The backup archives under
 $LIB/backups go with $LIB; take one with "keel backup --with-secret-key"
@@ -224,6 +235,9 @@ confirm() {
   fi
   if has_guard; then
     say "  The firewall of keel is turned off: the ports it closed are open again."
+  fi
+  if [ -n "$(mail_settings)" ]; then
+    say "  The mail the programs of this server send is not signed any more."
   fi
   if [ "$is_node" -eq 1 ] && [ "$purge" -eq 1 ]; then
     say "  This server is a node, and its key goes too: it comes back only by a new invitation of the panel. No database is dropped on a node."
@@ -406,6 +420,79 @@ remove_containers_setup() {
   else
     say "the nftables table $CONTAINER_TABLE is not removed"
     container_leftovers+=("nft delete table inet $CONTAINER_TABLE")
+  fi
+}
+
+has_mail_filter() {
+  local path
+  for path in "${MAIL_FILTER_FILES[@]}" "$UNIT_DIR/${MAIL_UNITS[0]}"; do
+    if [ -e "$path" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+mail_settings() {
+  if command -v postconf >/dev/null 2>&1; then
+    postconf -P 'pickup/*/cleanup_service_name' 2>/dev/null | sed -nE 's/^([^ ]+) = keel-cleanup$/\1/p'
+    postconf -M keel-cleanup/unix 2>/dev/null | sed -nE 's/^keel-cleanup .*/keel-cleanup/p'
+  fi
+}
+
+unwire_mail() {
+  local setting settings
+  settings=$(mail_settings) || true
+  if [ -z "$settings" ]; then
+    return 0
+  fi
+  for setting in $settings; do
+    if [ "$setting" = keel-cleanup ]; then
+      postconf -M -X keel-cleanup/unix || return 1
+    else
+      postconf -P -X "$setting" || return 1
+    fi
+  done
+  postfix check || return 1
+  if has_systemd && systemctl is-active --quiet postfix.service; then
+    systemctl reload postfix.service || return 1
+  fi
+}
+
+remove_mail_filter() {
+  local path
+  if ! has_mail_filter; then
+    return
+  fi
+  begin "removing the signer of the mail"
+  if ! unwire_mail; then
+    say "postfix still uses the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. Take cleanup_service_name=keel-cleanup and the service keel-cleanup out of /etc/postfix/master.cf, run postfix reload and then remove them" >&2
+    return
+  fi
+  stop_unit "${MAIL_UNITS[0]}"
+  for path in "$UNIT_DIR/${MAIL_UNITS[0]}" "${MAIL_FILTER_FILES[@]}"; do
+    if [ -e "$path" ]; then
+      rm -rf "$path"
+      say "removed $path"
+    fi
+  done
+  if has_systemd; then
+    systemctl daemon-reload || true
+    if [ "$(systemctl is-enabled rspamd.service 2>/dev/null)" = masked ]; then
+      say "rspamd.service stays masked; systemctl unmask rspamd.service gives it back"
+    fi
+  fi
+}
+
+remove_mail_keys() {
+  if [ -e "$MAIL_KEYS" ]; then
+    begin "removing the keys that signed the mail"
+    rm -rf "$MAIL_KEYS"
+    say "removed $MAIL_KEYS"
+  fi
+  if getent passwd "$MAIL_FILTER_USER" >/dev/null && ! has_mail_filter; then
+    userdel "$MAIL_FILTER_USER"
+    say "removed the user $MAIL_FILTER_USER"
   fi
 }
 
@@ -620,12 +707,14 @@ main() {
   else
     remove_container_units
   fi
+  remove_mail_filter
   remove_binary
   if [ "$purge" -eq 1 ]; then
     if [ "$is_node" -eq 0 ]; then
       drop_database
     fi
     remove_data
+    remove_mail_keys
     remove_user
   fi
   report
