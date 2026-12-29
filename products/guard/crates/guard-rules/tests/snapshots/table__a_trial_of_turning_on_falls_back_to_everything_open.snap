@@ -1,0 +1,82 @@
+---
+source: products/guard/crates/guard-rules/tests/table.rs
+expression: "trial(None, &full(), Some(entry), Times::default()).unwrap()"
+---
+add table inet keel_guard
+delete table inet keel_guard
+table inet keel_guard {
+    ct helper ftp {
+        type "ftp" protocol tcp;
+    }
+    set trial {
+        type nf_proto;
+        flags timeout;
+        elements = { ipv4 timeout 120s, ipv6 timeout 120s }
+    }
+    set grace {
+        type nf_proto;
+        flags timeout;
+        elements = { ipv4 timeout 3s, ipv6 timeout 3s }
+    }
+    set opened4 {
+        type ipv4_addr . inet_service . inet_service;
+        flags dynamic,timeout;
+        timeout 600s;
+        size 65535;
+    }
+    set opened6 {
+        type ipv6_addr . inet_service . inet_service;
+        flags dynamic,timeout;
+        timeout 600s;
+        size 65535;
+    }
+    set uplinks {
+        type ifname;
+        elements = { "bond0.7", "br0" }
+    }
+    chain version_01k9 {
+    }
+    chain input {
+        type filter hook input priority filter; policy accept;
+        iif "lo" accept
+        meta l4proto != { tcp, udp } accept
+        meta nfproto @trial goto next
+        goto now
+    }
+    chain next {
+        ip saddr 198.51.100.7 tcp dport 1500 tcp flags & (fin|syn|rst|ack) != syn ip saddr . tcp sport . tcp dport != @opened4 meta nfproto != @grace reject with tcp reset
+        meta iifkind "bridge" iifname != @uplinks goto taken
+        ct state established accept
+        udp sport 67 udp dport 68 accept
+        ip6 saddr fe80::/10 udp dport 546 accept
+        ct state related ct helper "ftp" tcp dport 1024-65535 accept
+        ip saddr { 192.0.2.0/24 } tcp dport 21 ct helper set "ftp"
+        tcp dport { 8090 } goto taken
+        udp dport { 8443 } goto taken
+        ip saddr { 192.0.2.0/28 } tcp dport { 22 } goto taken
+        ip6 saddr { 2001:db8::/123 } tcp dport { 22 } goto taken
+        ip saddr { 192.0.2.0/28 } tcp dport { 1500 } goto taken
+        ip6 saddr { 2001:db8::/123 } tcp dport { 1500 } goto taken
+        ip saddr { 198.51.100.0/24 } tcp dport { 22 } goto taken
+        ip6 saddr { 2001:db8:1::/64 } tcp dport { 22 } goto taken
+        tcp dport { 1500 } goto taken
+        tcp dport { 80, 443 } goto taken
+        udp dport { 443 } goto taken
+        ip saddr { 192.0.2.0/24 } tcp dport { 21 } goto taken
+        meta nfproto ipv4 udp dport { 8000-8090, 8100-8200, 9000 } goto taken
+        ip6 saddr { fd00::/8 } udp dport { 8000-8090, 8100-8200, 9000 } goto taken
+        ip saddr { 0.0.0.0/1, 128.0.0.0/1 } tcp dport { 8082, 8084-8086 } goto taken
+        ip6 saddr { ::/1, 8000::/1 } tcp dport { 8082, 8084-8086 } goto taken
+        ip saddr { 192.0.2.20/32 } tcp dport { 8083 } goto taken
+        ip6 saddr { 2001:db8::20/128 } tcp dport { 8083 } goto taken
+        drop
+    }
+    chain taken {
+        tcp flags & (fin|syn|rst|ack) == syn tcp dport { 22, 1500 } add @opened4 { ip saddr . tcp sport . tcp dport }
+        tcp flags & (fin|syn|rst|ack) == syn tcp dport { 22, 1500 } add @opened6 { ip6 saddr . tcp sport . tcp dport }
+        accept
+    }
+    chain now {
+        accept
+    }
+}

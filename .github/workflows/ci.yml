@@ -38,6 +38,7 @@ jobs:
       containers_engine: ${{ steps.scope.outputs.containers_engine }}
       storage: ${{ steps.scope.outputs.storage }}
       containers_agent: ${{ steps.scope.outputs.containers_agent }}
+      guard_rules: ${{ steps.scope.outputs.guard_rules }}
       frontend: ${{ steps.scope.outputs.frontend }}
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -873,6 +874,45 @@ jobs:
       - name: The operations on a live engine
         run: products/containers/crates/containers-agent/tests/live.sh ${{ matrix.engine }}
 
+  guard-rules:
+    name: firewall rules on the kernel of Debian 13
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.guard_rules == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Cache the Debian 13 cloud image
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: The rules, the trial and its rollback in the kernel
+        run: products/guard/crates/guard-rules/tests/live.sh
+
   kube-client:
     name: kubernetes client, ${{ matrix.version }}
     needs: scope
@@ -1160,7 +1200,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [scope, lint, test, build, binary, conformance, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, frontend-tests, frontend, storybook, rehearsal]
+    needs: [scope, lint, test, build, binary, conformance, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, guard-rules, frontend-tests, frontend, storybook, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
@@ -1185,6 +1225,7 @@ jobs:
                 "containers-engine": $scope.containers_engine,
                 "storage": $scope.storage,
                 "containers-agent": $scope.containers_agent,
+                "guard-rules": $scope.guard_rules,
                 "frontend-tests": $scope.frontend,
                 "frontend": $scope.frontend,
                 "storybook": $scope.frontend,

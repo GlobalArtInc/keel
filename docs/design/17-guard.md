@@ -1,0 +1,151 @@
+# KeelGuard: the firewall of a server
+
+Status: the specification of the first release. The rules crate `keel-guard-rules` is in the
+repository, with a test that loads its tables into the kernel of a Debian 13 machine; the agent
+operations, the module and the screens are not.
+
+KeelGuard, product id `guard`, filters what reaches the server itself over TCP and UDP. It is off
+until a person turns it on, and turning the product on does not turn the firewall on.
+
+The one requirement above all others: **an administrator cannot lock themselves out.** Everything
+below follows from it.
+
+## 1. What is filtered
+
+- Only incoming TCP and UDP to the server. `forward` and `output` are not touched, and neither are
+  ICMP, ICMPv6 and the other protocols.
+- Rules only allow. Everything else from outside is dropped, so their order does not matter.
+- `lo`, established connections and the DHCPv4 and DHCPv6 replies to this server are always allowed.
+  A related connection is allowed only as the data connection of FTP, to a port from 1024 up.
+- A bridge without a physical card, bond or default route behind it is not filtered: the containers
+  and virtual machines of the server reach its resolver and address service through it, and a new
+  network must work before the rules are drawn again. A bridge that leads outside is filtered like a
+  card.
+- A published container port goes through the translation of its engine into `forward`, past these
+  rules. Over IPv6 the proxy of the engine may serve it instead, through `input`, so the ports that
+  proxy listens on stay open to everyone. The list shows such a port as opened by a container. The
+  table of [15-containers.md](15-containers.md) is another table and stays as it is.
+- A firewall of the hosting company or of a router is not visible from the server.
+
+The table is `inet keel_guard`. The rules live on the server, held by the agent: the database of the
+panel has none, so a restored copy of the database brings no rules with it.
+
+## 2. A rule
+
+A rule has a service or a set of ports, who may reach it, and a note. Who may is everyone or a list of
+addresses and networks; an empty list is refused. A set holds at most 200 rules, a rule at most 200
+addresses and 200 ranges of ports, and a note at most 200 characters.
+
+| Service | Ports |
+|---|---|
+| `ssh`, `panel`, `nodes` | the ports found on the server, section 5 |
+| `web` | TCP 80 and 443, UDP 443 |
+| `mail` | TCP 25, 465, 587, 110, 143, 993, 995, 4190 |
+| `dns` | TCP and UDP 53 |
+| `ftp` | TCP 21, the passive range of the FTP server where it has one, and the connection tracking helper where the server says it needs it |
+
+`always_from` in the policy of the agent names networks to which SSH and the panel are open whatever
+the rules say. Only root changes it, in `agent.yaml`.
+
+Text that reaches nftables holds numbers, networks and interface names that match
+`[A-Za-z0-9_.@-]{1,15}`, and nothing else: a note never gets there.
+
+## 3. Going back is done by the kernel
+
+A change that closes anything is a trial. The new rules act while an element of a set with a timeout
+of 120 seconds lives:
+
+```
+chain input {
+  type filter hook input priority filter; policy accept;
+  iif "lo" accept
+  meta l4proto != { tcp, udp } accept
+  meta nfproto @trial goto next
+  goto now
+}
+```
+
+`next` holds the new rules and `now` the rules from before, or a single `accept` when the firewall was
+off. Each of the two has its own set of the bridges that lead outside, `uplinks` for the new rules and
+`former_uplinks` for the old ones, so a bridge that has just got a card is filtered by the new rules
+and, until they are confirmed, not by the old ones. A connection over a bridge that is not filtered
+is recorded in a trial all the same, and an old connection of the entry is reset there too. When the element
+expires, the next packet takes `now`. No process takes part, so a crashed or
+hung agent, an update of Keel or a full disk do not stand in the way. The timeout is measured on the
+monotonic clock of the kernel. The table is replaced in one transaction.
+
+On disk a version becomes the current one only after it is confirmed, by one rename of a symbolic
+link. A reboot in the middle of a trial therefore brings back the rules from before.
+
+A version is saved whole: the rules together with the facts about the server they were drawn from,
+`always_from` and the bridges. The rules from before are built from the saved version alone, never from
+the facts of today. A field added to a version later needs a default, or a saved one cannot be read;
+and the ports of a named service are read from the program, so they may only grow.
+
+A change that only opens, and turning the firewall off, take effect without a trial. One trial runs
+at a time. Whether a change closes anything is judged on two whole versions, so a port or a
+network of `always_from` that is gone and a bridge that now leads outside count too, and a comparison too large to finish counts as
+closing.
+
+## 4. Confirmation comes from a new connection
+
+A browser keeps its HTTP/2 connection and established connections pass the rules, so a button pressed
+over the old connection would prove nothing. The table proves it instead:
+
+- it records the address and port of every connection whose SYN the new rules let through to the
+  ports of the panel, of the entry of the administrator and of SSH;
+- three seconds after the change it answers the segments of the older connections of the
+  administrator to the port of their entry with a reset, so the browser opens a new one;
+- the agent confirms only when the connection of the confirming request is among the recorded ones.
+
+The entry is where the administrator's browser really connects:
+
+| The peer of the request is | Entry | What proves it |
+|---|---|---|
+| another host: the browser, a NAT, a proxy on another machine | the peer, on the port of the panel | its address and port are recorded |
+| this server, and the proxy names who it was connected from | that address, on the port of the site | that address and port are recorded |
+| this server, and nobody else is named, as with a tunnel of SSH | none | nothing: the screen gives the command for root before the change |
+
+The test is "not a SYN", not the state of connection tracking: where tracking was off before, a
+segment of an old connection counts as new.
+
+SSH connections are never reset. A person who cannot confirm in the browser runs `keel guard keep`
+as root over a new SSH connection or on the console of the server.
+
+The confirmation proves the way to the panel, not to SSH. SSH is checked by calculation against the
+sessions that are open, and the screen says whether a new SSH login has been seen.
+
+## 5. Ports of the panel and of SSH
+
+The agent takes them from the listening sockets, and for SSH also from `ssh.socket` and `sshd -T`.
+When it cannot tell, the change is refused. Before a change it checks everyone who is connected now:
+the administrator of the panel, the peers of SSH and the joined servers. A change that would lose one
+of them is refused until the person accepts that loss by name, and the trial runs all the same.
+
+A port that moves later is added to the rules by the agent, never removed, so moving the port of
+`sshd` does not lock anyone out.
+
+## 6. A firewall that is already there
+
+The firewall of Keel is not turned on beside another one. The conflict is decided by what the rules
+do, read from the whole rule set of the kernel, not by a list of programs:
+
+| Found | Verdict |
+|---|---|
+| `ufw` enabled, `firewalld` active or enabled | conflict, by name |
+| a base chain of `input`, `ingress` or `netdev` that drops by policy, or reaches a `drop` or a `reject` | conflict, with the table and the chain |
+| `notrack`, the chains of a cluster network, the old `iptables` | conflict |
+| a rule that cannot be understood | conflict |
+| chains that only accept, as Debian, a container engine or a virtual network leave them | no conflict |
+| the chains of a ban list or of an overlay network | no conflict |
+
+Keel changes no foreign rule and turns nothing off.
+
+## 7. Boot, removal and root
+
+A unit loads the confirmed file with `nft` itself before the network is up, so a broken update of Keel
+does not stop the rules. A file that does not load leaves the server open and raises a problem in the
+panel: a locked server with no console is worse than an open one.
+
+`uninstall.sh` removes the unit and the table. `keel guard off` as root opens the server without the
+agent, the panel and the database.

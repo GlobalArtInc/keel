@@ -29,6 +29,7 @@ OUTPUTS = (
     "containers_engine",
     "containers_agent",
     "kube_client",
+    "guard_rules",
     "frontend",
 )
 
@@ -45,6 +46,7 @@ CRATE_JOBS = {
     "containers_engine": ("keel-containers-engine",),
     "containers_agent": ("keel-containers-agent",),
     "kube_client": ("keel-kube-client", "keel-kube"),
+    "guard_rules": ("keel-guard-rules",),
 }
 
 NOT_IN_REST = ("panel", "system", "dns", "import", "products", "kernel")
@@ -289,6 +291,7 @@ def sample_crates():
         "keel-containers": ("products/containers/", ("keel", "keel-containers-agent")),
         "keel-kube-client": ("products/kube/crates/kube-client/", ("keel-sdk",)),
         "keel-kube": ("products/kube/", ("keel", "keel-kube-client")),
+        "keel-guard-rules": ("products/guard/crates/guard-rules/", ()),
         "keel-bin": (
             "bin/keel/",
             ("keel-panel", "keel-dns", "keel-import", "keel-containers", "keel-kube", "keel-storage", "keel-age"),
@@ -340,6 +343,10 @@ def self_test():
         "frontend": (on("frontend/libs/keel/x.ts"), {"frontend", "browser", "build"}),
         "a panel crate": (on("products/panel/src/lib.rs"), every_crate | {"panel"}),
         "the kernel": (on("crates/kernel/src/lib.rs"), over_kernel),
+        "the firewall rules": (
+            on("products/guard/crates/guard-rules/src/table.rs"),
+            {"rust", "lint", "rest", "guard_rules"},
+        ),
         "an unknown path": (on("something/new"), everything),
         "the CI workflow": (on(".github/workflows/ci.yml"), everything),
         "the CI actions": (on(".github/actions/rust-setup/action.yml"), everything),
