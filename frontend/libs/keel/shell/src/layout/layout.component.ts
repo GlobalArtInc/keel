@@ -430,8 +430,8 @@ export function plainClick(event: MouseEvent): boolean {
       width: 18px;
       height: 18px;
     }
-    phx-layout.mobile ::ng-deep .phx-layout__content > .page {
-      padding-top: 16px;
+    phx-layout.mobile {
+      --phx-layout-content-padding-mobile: 16px 0 0;
     }
     phx-layout.covered ::ng-deep .phx-layout__content {
       z-index: calc(var(--phx-z-sidebar) + 1);
