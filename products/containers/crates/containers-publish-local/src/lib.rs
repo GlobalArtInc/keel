@@ -132,6 +132,22 @@ struct Site {
 }
 
 #[derive(Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+struct Named {
+    domain: String,
+    aliases: Vec<String>,
+}
+
+impl Named {
+    fn is_called(&self, name: &str) -> bool {
+        [&self.domain]
+            .into_iter()
+            .chain(&self.aliases)
+            .any(|own| own.eq_ignore_ascii_case(name))
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 struct Issued {
     site_id: Option<String>,
@@ -202,6 +218,23 @@ impl Websites for Local {
             .invoke(USER_OPTIONS, serde_json::to_value(query)?)
             .await?;
         read(answer)
+    }
+
+    async fn vacant(&self, asking: &dyn Asking, domain: &str) -> Result<bool> {
+        turned_on(asking, COMPONENT, COMPONENT_TITLE)?;
+        admit(asking, SITE_LIST)?;
+        let mut page = 1;
+        loop {
+            let query = json!({ "page": page, "pageSize": PAGE });
+            let sites: Rows<Named> = read(asking.invoke(SITE_LIST, query).await?)?;
+            if sites.data.iter().any(|site| site.is_called(domain)) {
+                return Ok(false);
+            }
+            if sites.data.len() < PAGE as usize {
+                return Ok(true);
+            }
+            page += 1;
+        }
     }
 
     async fn publish(&self, asking: &dyn Asking, wanted: Wanted) -> Result<Website> {

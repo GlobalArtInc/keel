@@ -2511,6 +2511,7 @@ dependencies = [
  "clap",
  "keel",
  "keel-containers-agent",
+ "keel-containers-apps",
  "keel-containers-core",
  "keel-containers-engine",
  "keel-containers-publish",
@@ -2554,11 +2555,20 @@ dependencies = [
 name = "keel-containers-apps"
 version = "0.8.0-rc.76"
 dependencies = [
+ "keel",
  "keel-containers-compose",
+ "keel-containers-core",
+ "keel-containers-publish",
+ "keel-containers-rules",
+ "keel-containers-servers",
+ "keel-host",
+ "keel-system",
+ "rand 0.10.2",
  "serde",
  "serde_yaml_ng",
  "sha2 0.11.0",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

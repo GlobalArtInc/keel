@@ -186,6 +186,15 @@ impl Drop for Agent {
 }
 
 impl Caller {
+    pub(crate) fn args(&self) -> &Value {
+        &self.request["args"]
+    }
+
+    pub(crate) fn told(mut self, data: &Value) {
+        let answer = json!({ "id": self.request["id"], "ok": true, "data": data });
+        writeln!(self.socket, "{answer}").expect("the panel takes the answer");
+    }
+
     pub(crate) fn opened(self) -> UnixStream {
         let (handed, kept) = UnixStream::pair().expect("a pair of sockets");
         let answer = json!({ "id": self.request["id"], "ok": true, "data": {} });

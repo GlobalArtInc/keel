@@ -71,7 +71,8 @@
           "containers.compose",
           "containers.stack"
         ],
-        "products/containers/crates/containers-publish/i18n": ["containers.publication"]
+        "products/containers/crates/containers-publish/i18n": ["containers.publication"],
+        "products/containers/crates/containers-apps/i18n": ["containers.app"]
       },
       "retired": ["containers.publication.error.in_stack", "containers.publication.error.remote"]
     },

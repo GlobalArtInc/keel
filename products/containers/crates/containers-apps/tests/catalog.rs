@@ -36,17 +36,19 @@ impl Example {
         }
     }
 
-    fn faults(&self) -> Vec<Fault> {
-        read(&Texts {
+    fn texts(&self) -> Texts<'_> {
+        Texts {
             id: "wordpress",
             app: &self.app,
             setup: &self.setup,
             compose: &self.compose,
             files: FILES,
             revisions: REVISIONS,
-        })
-        .err()
-        .unwrap_or_default()
+        }
+    }
+
+    fn faults(&self) -> Vec<Fault> {
+        read(&self.texts()).err().unwrap_or_default()
     }
 }
 
@@ -312,6 +314,37 @@ fn rule_9_a_changed_text_needs_a_new_revision() {
 }
 
 #[test]
-fn the_sum_keeps_the_three_texts_apart() {
-    assert_ne!(sum("a", "bc", ""), sum("ab", "c", ""));
+fn rule_9_a_changed_file_needs_a_new_revision_too() {
+    let example = Example::new();
+    for changed in 0..FILES.len() {
+        let mut files = FILES.to_vec();
+        let content = format!("{}\n", files[changed].1);
+        files[changed].1 = &content;
+        let faults = read(&Texts {
+            files: &files,
+            ..example.texts()
+        })
+        .err()
+        .unwrap_or_default();
+        finds(&faults, |fault| {
+            matches!(fault, Fault::Changed { revision: 1, .. })
+        });
+    }
+}
+
+#[test]
+fn the_sum_keeps_the_texts_and_the_files_apart() {
+    let of = |app: &str, setup: &str, files: &[(&str, &str)]| {
+        sum(&Texts {
+            id: "a",
+            app,
+            setup,
+            compose: "",
+            files,
+            revisions: "",
+        })
+    };
+    assert_ne!(of("a", "bc", &[]), of("ab", "c", &[]));
+    assert_ne!(of("a", "b", &[("cd", "e")]), of("a", "b", &[("c", "de")]));
+    assert_ne!(of("a", "b", &[("c", "")]), of("a", "b", &[]));
 }

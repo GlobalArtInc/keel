@@ -28,11 +28,16 @@ pub struct Texts<'a> {
 }
 
 #[must_use]
-pub fn sum(app: &str, setup: &str, compose: &str) -> String {
+pub fn sum(texts: &Texts<'_>) -> String {
     let mut hash = Sha256::new();
-    for text in [app, setup, compose] {
+    let files = texts.files.iter();
+    let files = files.flat_map(|(name, content)| [*name, *content]);
+    for text in [texts.app, texts.setup, texts.compose]
+        .into_iter()
+        .chain(files)
+    {
+        hash.update((text.len() as u64).to_be_bytes());
         hash.update(text.as_bytes());
-        hash.update([0]);
     }
     hash.finalize()
         .iter()
@@ -82,7 +87,7 @@ fn recorded(app: &App, texts: &Texts<'_>, faults: &mut Vec<Fault>) {
         faults.push(Fault::RevisionZero);
         return;
     }
-    let found = sum(texts.app, texts.setup, texts.compose);
+    let found = sum(texts);
     let line = format!("{} {revision} {found}", texts.id);
     let number = revision.to_string();
     let mut sums = texts.revisions.lines().filter_map(|line| {

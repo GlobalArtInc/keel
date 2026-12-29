@@ -29,6 +29,7 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_containers_core::MODULE,
         &keel_containers_publish::MODULE,
         &keel_containers_stacks::MODULE,
+        &keel_containers_apps::MODULE,
     ],
     companion: true,
     bridges: &[Bridge {
@@ -90,7 +91,8 @@ mod tests {
                 "containers_server",
                 "containers",
                 "containers_publication",
-                "containers_stack"
+                "containers_stack",
+                "containers_app"
             ]
         );
         let setup = MANIFEST.setup.expect("the containers need an engine");

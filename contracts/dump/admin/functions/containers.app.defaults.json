@@ -1,0 +1,179 @@
+{
+  "keel": 1,
+  "name": "containers.app.defaults",
+  "module": "containers_app",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.app.read"
+  },
+  "params": {
+    "title": "ContainersAppChoice",
+    "type": "object",
+    "properties": {
+      "app": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63
+      }
+    },
+    "required": [
+      "app"
+    ]
+  },
+  "result": {
+    "title": "ContainersAppDefaults",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "users": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Choice"
+        }
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "letsEncrypt": {
+        "type": "boolean"
+      },
+      "dnsOffered": {
+        "type": "boolean"
+      },
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersAppMessage"
+        }
+      },
+      "blockers": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ContainersAppMessage"
+        }
+      }
+    },
+    "required": [
+      "users",
+      "letsEncrypt",
+      "dnsOffered",
+      "warnings",
+      "blockers"
+    ],
+    "$defs": {
+      "Choice": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Tone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "absent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ]
+      },
+      "Tone": {
+        "type": "string",
+        "enum": [
+          "success",
+          "warning",
+          "danger",
+          "info",
+          "neutral"
+        ]
+      },
+      "ContainersAppMessage": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "params",
+          "text"
+        ]
+      }
+    }
+  }
+}
