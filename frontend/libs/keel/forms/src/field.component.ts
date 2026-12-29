@@ -331,6 +331,7 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
                   [unlimited]="unlimited()"
                   [required]="required()"
                   [invalid]="invalid()"
+                  width="full"
                 />
               }
               @case ('phx-number-field') {
@@ -343,6 +344,7 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
                   [placeholder]="placeholder()"
                   [required]="required()"
                   [error]="error()"
+                  width="full"
                 />
               }
               @case ('phx-date-field') {
