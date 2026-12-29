@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::catalogue::{CONTAINERS, Kind, Module, Program};
+use super::catalogue::{CONTAINERS, GUARD, Kind, Module, Program};
 use crate::ops::mariadb::server;
 use crate::policy::Policy;
 
@@ -48,8 +48,11 @@ const FIRST_PROGRAMS: [&str; 8] = [
     "postfix",
     "dovecot",
 ];
-const PROGRAMS_BEFORE_DENY: &[&[&str]] = &[&FIRST_PROGRAMS];
-const PROGRAMS_WITH_DENY: &[&[&str]] = &[&FIRST_PROGRAMS, &[CONTAINERS]];
+const PROGRAMS_BEFORE_DENY: &[&[&[&str]]] = &[&[&FIRST_PROGRAMS]];
+const PROGRAMS_WITH_DENY: &[&[&[&str]]] = &[
+    &[&FIRST_PROGRAMS, &[CONTAINERS]],
+    &[&FIRST_PROGRAMS, &[CONTAINERS], &[GUARD]],
+];
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Missing {
@@ -101,7 +104,7 @@ impl<'p> Grant<'p> {
             Some(_) => PROGRAMS_WITH_DENY,
         };
         let allowed = match policy.allowed_software() {
-            Some(programs) if shipped(&[released], programs) => Allowed::Whole,
+            Some(programs) if shipped(released, programs) => Allowed::Whole,
             Some(programs) => Allowed::Named(programs),
             None if shipped(&SHIPPED, packages) => Allowed::Whole,
             None => Allowed::Packages(packages),
@@ -257,8 +260,9 @@ mod tests {
         let programs = |names: &[&str]| format!("allow: [{}]", names.join(", "));
         let software = |inside: &str| format!("  software: {{ {inside} }}\n");
         for (parts, deny) in [
-            (PROGRAMS_BEFORE_DENY, ""),
-            (PROGRAMS_WITH_DENY, ", deny: []"),
+            (PROGRAMS_BEFORE_DENY[0], ""),
+            (PROGRAMS_WITH_DENY[0], ", deny: []"),
+            (PROGRAMS_WITH_DENY[1], ", deny: []"),
         ] {
             let mut reordered = parts.concat();
             reordered.reverse();
@@ -452,12 +456,55 @@ mod tests {
         let of_its_own = PROGRAMS.iter().filter(|program| program.parts.is_empty());
         assert_eq!(named.len(), of_its_own.count());
         assert!(policy.denied_software().is_some_and(<[String]>::is_empty));
-        let shortened = text.replacen(", containers]", "]", 1);
+        let shortened = text.replacen(", containers, guard]", ", guard]", 1);
         assert_ne!(shortened, text);
         let policy = Policy::parse(&shortened).unwrap();
         let missing = Grant::of(&policy).program(program(CONTAINERS).unwrap());
         assert_eq!(
             missing.unwrap().to_string(),
+            "software.allow lacks containers"
+        );
+    }
+
+    #[test]
+    fn the_firewall_is_allowed_by_every_untouched_list_and_by_a_changed_one_that_names_it() {
+        let guard = program(GUARD).unwrap();
+        let eight = FIRST_PROGRAMS.join(", ");
+        for (inside, expected) in [
+            (format!("allow: [{eight}]"), None),
+            (format!("allow: [{eight}, containers], deny: []"), None),
+            (
+                format!("allow: [{eight}, containers, guard], deny: []"),
+                None,
+            ),
+            ("allow: [nginx, guard], deny: []".to_owned(), None),
+            (
+                format!("allow: [{eight}], deny: []"),
+                Some("software.allow lacks guard"),
+            ),
+            (format!("allow: [{eight}, guard]"), None),
+            (
+                "allow: [nginx, containers]".to_owned(),
+                Some("software.allow lacks guard"),
+            ),
+            (
+                format!("allow: [{eight}, containers], deny: [guard]"),
+                Some("software.deny names guard"),
+            ),
+        ] {
+            let policy = policy(&format!("  software: {{ {inside} }}\n"));
+            let missing = Grant::of(&policy).program(guard);
+            let said = missing.map(|missing| missing.to_string());
+            assert_eq!(said.as_deref(), expected, "{inside}");
+        }
+        let without = policy(&format!(
+            "  software: {{ allow: [{eight}, guard], deny: [] }}\n"
+        ));
+        assert_eq!(
+            Grant::of(&without)
+                .program(program(CONTAINERS).unwrap())
+                .unwrap()
+                .to_string(),
             "software.allow lacks containers"
         );
     }

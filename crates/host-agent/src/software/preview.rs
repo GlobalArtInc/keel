@@ -10,7 +10,7 @@ use super::grant::Grant;
 use super::recipe::check;
 use super::{
     Order, clients_server, dns_unprepared, inventory_within, known, mariadb_unfinished, missing,
-    names_containers, supported, worker,
+    names_containers, names_guard, supported, worker,
 };
 use crate::node;
 use crate::policy::Policy;
@@ -199,6 +199,7 @@ fn surveyed(
         Kind::Setup(_) => (
             inventory
                 .with_containers(names_containers(policy))
+                .with_guard(names_guard(policy))
                 .with_dns_unprepared(dns_unprepared(policy)),
             None,
         ),

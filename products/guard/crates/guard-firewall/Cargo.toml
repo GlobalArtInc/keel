@@ -1,0 +1,23 @@
+[package]
+name = "keel-guard-firewall"
+description = "The guard module of KeelGuard: what the panel may ask the agent about the firewall of the server, the watch over the rules and the problems it finds"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+ipnet = { workspace = true }
+keel = { workspace = true }
+keel-guard-agent = { workspace = true }
+keel-guard-rules = { workspace = true }
+keel-host = { workspace = true }
+keel-system = { workspace = true, features = ["notify"] }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

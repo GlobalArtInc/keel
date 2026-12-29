@@ -38,6 +38,7 @@ jobs:
       contracts: ${{ steps.scope.outputs.contracts }}
       kernel_snapshots: ${{ steps.scope.outputs.kernel_snapshots }}
       snapshots: ${{ steps.scope.outputs.snapshots }}
+      installer: ${{ steps.scope.outputs.installer }}
 
     steps:
       - name: Checkout
@@ -102,6 +103,8 @@ jobs:
           if grep -qE '^(products|contracts|crates/(dbclient|host|kernel|system|types))/|(^|/)i18n/[^/]+\.json$|^hack/words\.py$' <<<"$changed"; then
             contracts=true
           fi
+          installer=false
+          if grep -qE '^(deploy/([^/]+|systemd/.*)|hack/(check-(deps|install|release)\.sh|ci-scope\.py|release\.py)|products/guard/.*|bin/keel/.*)$' <<<"$changed"; then installer=true; fi
           kernel_snapshots=false
           if [[ " $crates " == *" keel-kernel "* || " $crates " == *" keel-types "* ]]; then kernel_snapshots=true; fi
           snapshots=$(jq -r --arg crates "$crates" '
@@ -127,6 +130,7 @@ jobs:
             echo "contracts=$contracts"
             echo "kernel_snapshots=$kernel_snapshots"
             echo "snapshots=$snapshots"
+            echo "installer=$installer"
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Vocabulary
@@ -261,6 +265,61 @@ jobs:
           "$RUNNER_TEMP/mcp/bin/pip" install --require-hashes --only-binary=:all: -r crates/system/tests/system/mcp/requirements.txt
           KEEL_MCP_PYTHON="$RUNNER_TEMP/mcp/bin/python" cargo test -p keel-system --test system -- --ignored mcp_official | tee "$RUNNER_TEMP/mcp.log"
           grep -q '^test result: ok\. [1-9]' "$RUNNER_TEMP/mcp.log"
+
+  installer:
+    name: installer, boundaries and the binary with the firewall
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && needs.scope.outputs.installer == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: The table of the jobs proves itself
+        run: hack/ci-scope.py --self-test
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: task
+          save-if: 'false'
+
+      - name: Dependency boundaries
+        if: ${{ !cancelled() }}
+        run: hack/check-deps.sh
+
+      - name: Build the shell the binary embeds
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/shell
+        with:
+          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
+          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
+
+      - name: The binary with the firewall bundle alone
+        if: ${{ !cancelled() }}
+        run: cargo test -p keel-bin --no-default-features --features guard
+
+      - name: Build the binary
+        id: build
+        if: ${{ !cancelled() }}
+        run: cargo build -p keel-bin
+
+      - name: The installer against the binary
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: hack/check-install.sh target/debug/keel
+
+      - name: The release workflow against a directory
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: hack/check-release.sh target/debug/keel
 
   contracts:
     name: contracts

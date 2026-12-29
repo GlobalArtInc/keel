@@ -28,7 +28,7 @@ use crate::protocol::{
     ERROR_UNSUPPORTED, Failure, Request,
 };
 use apt::Action;
-use catalogue::{CONTAINERS, Inventory, Kind, Module, PROGRAMS, Presence, Program};
+use catalogue::{CONTAINERS, GUARD, Inventory, Kind, Module, PROGRAMS, Presence, Program};
 use grant::{Grant, Missing};
 use store::{Job, Phase, State, now};
 
@@ -161,6 +161,7 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
         .with_cluster(cluster)
         .with_mariadb_unfinished(mariadb_unfinished(policy)?)
         .with_containers(names_containers(policy))
+        .with_guard(names_guard(policy))
         .with_dns_unprepared(dns_unprepared(policy));
     let grant = Grant::of(policy);
     let programs: Vec<Value> = PROGRAMS
@@ -191,6 +192,10 @@ fn mariadb_unfinished(policy: &Policy) -> Result<bool, Failure> {
 
 fn names_containers(policy: &Policy) -> bool {
     policy.class(CONTAINERS, CONTAINERS).is_some()
+}
+
+fn names_guard(policy: &Policy) -> bool {
+    policy.class(GUARD, GUARD).is_some()
 }
 
 fn dns_unprepared(policy: &Policy) -> bool {

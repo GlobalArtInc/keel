@@ -411,12 +411,13 @@ release lists exactly those `install.sh` installs: `curl`, `ca-certificates`, `o
 `postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the packages of `panel` named above.
 `software: { allow: [...], deny: [...] }` lists the programs `host.software.*` may change. `allow`
 allows what it names, and the shipped file, which has an empty `deny`, names every program: taking
-`containers` out of it forbids that program. A file of an earlier release has no `deny`, and there the
-untouched `allow` of eight programs still allows the whole catalogue. A file without `allow` allows all
+`containers` or `guard` out of it forbids that program. A file of an earlier release has no `deny`, and there the
+untouched `allow` of eight programs still allows the whole catalogue, as the untouched `allow` of nine
+that came before `guard` does. A file without `allow` allows all
 of them while its `packages` are a list a release shipped, and otherwise only those whose packages it
 names. `deny` is stronger than both, in every file: with `software: { deny: [containers] }`, or `deny:
 [containers]` beside `allow`, nobody installs Podman from the panel. An agent of an earlier release does
-not read a file with `deny` or with `containers` in `allow`, so take them out before going back to one;
+not read a file with `deny` or with `containers` or `guard` in `allow`, so take them out before going back to one;
 an agent before 0.8.0 does not read the key `software` at all. The file has no secret and travels
 verbatim in the support bundle.
 
@@ -997,7 +998,7 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /var/lib/keel-link, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 
@@ -1019,6 +1020,47 @@ stay, and the script prints what removes them. `/etc/containers/containers.conf.
 too: it names the port of the name server of Podman, and the containers left on the server find each
 other through it. The Postgres server itself is never removed. The daemons the panel installed with
 `--product panel`, their packages and their configuration are left in place as well.
+
+The firewall of keel is turned off by both: the agent is stopped first, as it puts the rules back every
+fifteen seconds, then `keel-guard.service` and the nftables table `keel_guard` go, and every port the
+server listens on is open again. Without `--purge` the rules stay in `/var/lib/keel-guard`, and keel
+installed again with the same `agent.yaml` loads them again; `--purge` removes them. The package
+`nftables` stays.
+
+## The firewall
+
+A build of keel with the feature `guard` carries KeelGuard; no release does yet. Turning the product on in
+the panel, or `keel guard setup` as root, installs `nftables`, installs and enables `keel-guard.service` and
+adds this section to `/etc/keel/agent.yaml`, with the file as it was kept beside it as
+`agent.yaml.before-guard`:
+
+```yaml
+guard:
+  drop_in_prefix: keel-guard-
+  classes: { guard: { firewall: manage, always_from: [] } }
+```
+
+`firewall: watch` leaves the panel to look, to put a change back and to turn the firewall off; any other value, a
+class without `firewall` and a network of `always_from` that is not one refuse every change. `always_from` lists the
+networks SSH and the panel are always open to, such as `192.0.2.0/24`; the panel cannot take them away.
+The setup opens and closes no port.
+
+`keel-guard.service` loads the confirmed rules with `nft` itself before the network comes up, so a broken keel does
+not leave the server without them. It has no `ExecStop`: stopping it opens nothing.
+
+```
+keel guard status    # whether the firewall is on, what waits for a confirmation and what is wrong
+keel guard keep      # keeps the change that waits, from an SSH connection opened after it or from the console
+keel guard off       # turns the firewall off without the panel, the agent and the database
+```
+
+When `keel` itself does not run, this turns the firewall off until the agent starts again:
+
+```
+systemctl stop keel-privileged.service
+systemctl disable keel-guard.service
+nft delete table inet keel_guard
+```
 
 ## Trying the installer in a container
 

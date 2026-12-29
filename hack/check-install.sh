@@ -162,7 +162,7 @@ check "a stored update.channel is kept and named" test "$(updates_from stable 0.
 check "an unreachable setting asks for nothing when the channel is stable" test "$(updates_from refused 0.6.2)" = "refused stable"
 check "an unreachable setting does not stop install.sh" test "$(updates_from refused 0.8.0-rc.1 --channel beta)" = "refused beta"
 check "uninstall.sh removes the agent and control sockets" grep -qF 'SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")' deploy/uninstall.sh
-check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN"; do' deploy/uninstall.sh
+check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB"; do' deploy/uninstall.sh
 uninstall_line() {
   grep -nFm1 "$1" deploy/uninstall.sh | cut -d: -f1
 }
@@ -257,6 +257,12 @@ check "keel-containers.service sets the port rules before an engine and the agen
 check "uninstall.sh removes the units of the containers" grep -qxF 'CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)' deploy/uninstall.sh
 check "uninstall.sh stops the containers before it removes their port rules" test "$(grep -n 'stop_containers_of "\$engine"' deploy/uninstall.sh | cut -d: -f1)" -lt "$(grep -n 'nft delete table inet "\$CONTAINER_TABLE"' deploy/uninstall.sh | cut -d: -f1)"
 check "uninstall.sh stops the parent slice only when no container may still run" test "$(grep -A1 -xF '  if ! containers_still_run; then' deploy/uninstall.sh | sed -n 2p)" = '    stop_unit "$CONTAINER_PARENT_SLICE"'
+check "keel-guard.service loads the ready rules with nft itself, whatever keel is installed" test "$(unit_value keel-guard.service ExecStart)" = "/usr/sbin/nft -f /var/lib/keel-guard/current/rules.nft"
+check "keel-guard.service loads them once and stays" test "$(unit_value keel-guard.service Type) $(unit_value keel-guard.service RemainAfterExit)" = "oneshot yes"
+check "keel-guard.service comes before the network and after what flushes the ruleset" test "$(unit_value keel-guard.service Before) $(unit_value keel-guard.service Wants) $(unit_value keel-guard.service After)" = "network-pre.target shutdown.target network-pre.target nftables.service"
+check "keel-guard.service waits for no other default dependency and is skipped without rules" test "$(unit_value keel-guard.service DefaultDependencies) $(unit_value keel-guard.service ConditionPathExists)" = "no /var/lib/keel-guard/current/rules.nft"
+check "keel-guard.service opens nothing when it stops" test -z "$(grep -E '^Exec(Stop|StopPost|Reload)=' deploy/systemd/keel-guard.service)"
+check "neither install.sh nor its lists enable the firewall" test "$(grep -c 'keel-guard' deploy/install.sh)" = "0"
 check "keel-podman.service leaves the containers running when it stops" test "$(unit_value keel-podman.service KillMode)" = "process"
 check "keel-podman.service reads no registry password of root" test "$(unit_value keel-podman.service Environment)" = "REGISTRY_AUTH_FILE=/run/keel-containers/empty-auth.json"
 check "keel.service restarts on the kernel's restart exit status" test "$(unit_value keel.service RestartForceExitStatus)" = "75"
@@ -364,9 +370,9 @@ for flag in --wait --out; do
 done
 
 for unit in deploy/systemd/*.service; do
-  if [ "$unit" = deploy/systemd/keel-podman.service ]; then
-    continue
-  fi
+  case ${unit##*/} in
+    keel-podman.service | keel-guard.service) continue ;;
+  esac
   line=$(sed -nE 's|^ExecStart=/opt/keel/bin/current (.*)$|\1|p' "$unit")
   check "$unit starts a subcommand of the binary" test -n "$line"
   read -r -a words <<<"$line"
@@ -1254,19 +1260,46 @@ NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
 NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
 NODE_STATE=$dir/state
 JOBS_DROP_IN_DIR=$dir/jobs.d
+GUARD_LIB=$dir/guard
 SOCKETS=("$dir/agent.sock")
-systemctl() { :; }
+has_systemd() { return 0; }
+systemctl() {
+  echo "systemctl $*" >>"$dir/calls"
+  case $1 in
+    list-unit-files) echo "$2 enabled" ;;
+    is-active) [ -e "$dir/agent-stays" ] ;;
+  esac
+}
+nft() {
+  echo "nft $*" >>"$dir/calls"
+  [ ! -e "$dir/no-$1" ]
+}
 remove_service
+remove_guard_setup
+report_guard
 [ "$2" = keep ] || remove_data
-' bash "$1" "$2" >/dev/null
+' bash "$1" "$2" >"$1/out"
 }
 
 node_dir=$(mktemp -d)
 mkdir -p "$node_dir/units/keel-privileged.service.d" "$node_dir/state"
-touch "$node_dir/units/keel-privileged.service.d/keel-node.conf" "$node_dir/state/identity.json"
+mkdir -p "$node_dir/guard/current"
+touch "$node_dir/units/keel-privileged.service.d/keel-node.conf" "$node_dir/state/identity.json" "$node_dir/units/keel-guard.service"
 check "uninstall.sh runs on a node" uninstall_under "$node_dir" keep
 check "uninstall.sh removes the drop-in of a node and keeps its key" test ! -e "$node_dir/units/keel-privileged.service.d" -a -f "$node_dir/state/identity.json"
+check "uninstall.sh removes the unit of the firewall and keeps its rules" test ! -e "$node_dir/units/keel-guard.service" -a -d "$node_dir/guard/current"
+check "uninstall.sh says that the rules are kept" grep -qF "The rules of the firewall are kept in $node_dir/guard" "$node_dir/out"
+check "uninstall.sh stops the agent, which puts the rules back, before it removes the table" test "$(grep -xE 'systemctl stop keel-(privileged|guard)\.service|nft delete table inet keel_guard' "$node_dir/calls" | tr '\n' '|')" = "systemctl stop keel-privileged.service|systemctl stop keel-guard.service|nft delete table inet keel_guard|"
+touch "$node_dir/no-delete"
+check "uninstall.sh goes on when nft refuses" uninstall_under "$node_dir" keep
+check "uninstall.sh names what turns the firewall off when nft refuses" grep -qF 'nft did not remove the table keel_guard' "$node_dir/out"
+rm "$node_dir/no-delete"
+touch "$node_dir/agent-stays"
+check "uninstall.sh goes on when the agent does not stop" uninstall_under "$node_dir" keep
+check "uninstall.sh says that an agent left running puts the rules back" grep -qF 'keel-privileged.service still runs and puts the rules back' "$node_dir/out"
+rm "$node_dir/agent-stays"
 check "uninstall.sh --purge runs on a node" uninstall_under "$node_dir" purge
+check "uninstall.sh --purge removes the rules of the firewall" test ! -e "$node_dir/guard"
 check "uninstall.sh --purge removes the key of a node" test ! -e "$node_dir/state"
 check "uninstall.sh names the paths install.sh --node makes" test "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/install.sh)" = "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/uninstall.sh)"
 rm -rf "$node_dir"
@@ -1284,9 +1317,11 @@ NODE_CONFIG=$ETC/node.yaml
 NODE_STATE=$dir/state
 UNIT_DIR=$dir/units
 LINK=$dir/keel
+GUARD_LIB=$dir/guard
 id() { echo 0; }
+nft() { return 1; }
 has_containers_setup() { return 1; }
-for call in remove_service remove_container_units drop_database remove_user; do
+for call in remove_service remove_guard_setup remove_container_units drop_database remove_user; do
   eval "$call() { echo call $call; }"
 done
 main "$@"
@@ -1329,7 +1364,7 @@ node_out=$(run_uninstall "$node_dir" --yes --purge)
 check "uninstall.sh takes a panel with a node.yaml left beside its config.yaml for a panel" test "$(grep -cE '^asked|panel still lists' <<<"$node_out") $(grep -c '^call drop_database' <<<"$node_out")" = "0 1"
 rm -rf "$node_dir"
 for file in deploy/systemd/*; do
-  check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh
+  check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_|GUARD_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh
 done
 
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
@@ -1340,6 +1375,7 @@ check "the step of enrolling is a command of the binary with the flags the insta
 check "the checks of a server know the stages and the products the installer names" test "$("$keel" agent check --help | grep -cE '^ +--(stage|product) ')" = "2"
 check "the binary refuses a product it does not carry" test "$("$keel" agent check --stage bare --product=nosuch >/dev/null 2>&1; echo $?)" = "2"
 check "the binary prepares a server for containers" bash -c '"$1" containers setup --help >/dev/null' bash "$keel"
+check "the binary of a release does not carry the firewall yet" bash -c '! "$1" guard status >/dev/null 2>&1 && ! "$1" --help | grep -qw guard' bash "$keel"
 
 if [ "$problems" -gt 0 ]; then
   echo "$problems problem(s)" >&2

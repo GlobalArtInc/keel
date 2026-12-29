@@ -270,7 +270,8 @@ mod privileged {
             + if cfg!(feature = "panel") { 6 } else { 0 };
         let operations = 1
             + if cfg!(feature = "panel") { 3 } else { 0 }
-            + if cfg!(feature = "containers") { 38 } else { 0 };
+            + if cfg!(feature = "containers") { 38 } else { 0 }
+            + if cfg!(feature = "guard") { 5 } else { 0 };
         assert!(
             text.contains(&format!("operations={operations} templates={templates}")),
             "{text}"
@@ -280,6 +281,54 @@ mod privileged {
             .find(|line| line.contains("request_id=demo-2"))
             .unwrap_or_else(|| panic!("no audit line for demo-2 in:\n{text}"));
         assert!(line.contains("class=note"), "{line}");
+    }
+
+    #[cfg(feature = "guard")]
+    #[test]
+    fn the_agent_carries_the_firewall_and_a_policy_that_only_watches_refuses_a_change() {
+        let tree = Tree::new();
+        let policy = fs::read_to_string(tree.path("agent.yaml")).expect("the policy");
+        let section = "  products:\n    guard: { drop_in_prefix: keel-guard-, classes: { guard: { firewall: watch, always_from: [] } } }\n";
+        fs::write(
+            tree.path("agent.yaml"),
+            policy.replacen("  products:\n", section, 1),
+        )
+        .expect("the policy");
+        let log = tree.path("privileged.log");
+        let mut child = Command::new(KEEL)
+            .args([
+                "privileged",
+                "--socket",
+                &tree.arg("run/agent.sock"),
+                "--policy",
+                &tree.arg("agent.yaml"),
+                "--user",
+                "tester",
+                "--templates",
+                &tree.arg("templates"),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&log).expect("the log file"))
+            .spawn()
+            .expect("keel privileged starts");
+        let socket = tree.path("run/agent.sock");
+        wait_for(&socket, &log);
+        let mut stream = UnixStream::connect(&socket).expect("a connection");
+        stream
+            .write_all(b"{\"id\":1,\"op\":\"guard.firewall.change\",\"actor\":{\"login\":\"alice\",\"level\":\"admin\"},\"request_id\":\"guard-1\",\"product\":\"guard\",\"args\":{\"id\":\"a\",\"rules\":[]}}\n")
+            .expect("the request is sent");
+        let mut answer = String::new();
+        BufReader::new(&stream)
+            .read_line(&mut answer)
+            .expect("the answer is read");
+        drop(stream);
+        child.kill().expect("the agent is stopped");
+        child.wait().expect("the agent is reaped");
+        assert!(
+            answer.contains(r#""key":"guard.refused.watch_only""#),
+            "{answer}"
+        );
     }
 
     #[test]
@@ -389,6 +438,7 @@ mod privileged {
     feature = "containers",
     feature = "demo",
     feature = "dns",
+    feature = "guard",
     feature = "kube",
     feature = "panel"
 )))]
@@ -412,6 +462,21 @@ fn the_binary_without_the_demo_feature_carries_no_product_bundle() {
         ),
         "{stderr}"
     );
+}
+
+#[test]
+fn the_command_of_the_firewall_comes_with_its_feature_alone() {
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(KEEL).args(args).output();
+        output.expect("the binary runs")
+    };
+    let carries = cfg!(feature = "guard");
+    let help = run(&["--help"]);
+    let help = String::from_utf8_lossy(&help.stdout);
+    let names = |line: &str| line.split_whitespace().next() == Some("guard");
+    assert_eq!(help.lines().any(names), carries, "{help}");
+    let status = run(&["guard", "keep", "--help"]).status;
+    assert_eq!(status.success(), carries, "{status}");
 }
 
 #[cfg(feature = "demo")]

@@ -23,6 +23,9 @@ CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
 CONTAINER_TABLE=keel_containers
 CONTAINER_LIB=/var/lib/keel-containers
 CONTAINER_NAMES=/etc/containers/containers.conf.d/10-keel.conf
+GUARD_UNITS=(keel-guard.service)
+GUARD_TABLE=keel_guard
+GUARD_LIB=/var/lib/keel-guard
 SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")
 JOBS='keel-job-*.service'
 JOBS_DROP_IN_DIR=/run/systemd/system/keel-job-.service.d
@@ -37,6 +40,7 @@ is_node=0
 yes=0
 step="parsing the arguments"
 container_leftovers=()
+guard_leftover=""
 
 usage() {
   cat <<EOF
@@ -63,7 +67,11 @@ without --purge; the commands that remove them are printed at the end.
 $CONTAINER_NAMES stays as well: it names the port of
 the name server of Podman, and the containers left depend on it.
 
-With --purge: also removes $ETC, $LIB, $SOFTWARE,
+The firewall of keel is turned off with and without --purge: ${GUARD_UNITS[*]}
+and the nftables table $GUARD_TABLE go, and every port this server listens on is
+open again. Without --purge its rules stay in $GUARD_LIB.
+
+With --purge: also removes $ETC, $LIB, $SOFTWARE, $GUARD_LIB,
 $AGENT, $NODE_STATE, $RUN, $AGENT_RUN, the unix user and group keel, and drops the
 database keel and the role keel from the Postgres server on $PG_SOCKET_DIR.
 The Postgres server itself is left installed. The backup archives under
@@ -130,7 +138,7 @@ has_systemd() {
 }
 
 has_table() {
-  command -v nft >/dev/null 2>&1 && nft list table inet "$CONTAINER_TABLE" >/dev/null 2>&1
+  command -v nft >/dev/null 2>&1 && nft list table inet "$1" >/dev/null 2>&1
 }
 
 has_containers_setup() {
@@ -140,7 +148,7 @@ has_containers_setup() {
       return 0
     fi
   done
-  [ -f "$UNIT_DIR/$CONTAINER_SLICE" ] || has_table
+  [ -f "$UNIT_DIR/$CONTAINER_SLICE" ] || has_table "$CONTAINER_TABLE"
 }
 
 find_node() {
@@ -174,7 +182,7 @@ confirm() {
   say ""
   if [ "$purge" -eq 1 ]; then
     say "This removes keel from $(hostname) together with its data:"
-    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $AGENT, $NODE_STATE, $RUN, $AGENT_RUN,"
+    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $GUARD_LIB, $AGENT, $NODE_STATE, $RUN, $AGENT_RUN,"
     say "  the unix user and group keel, the database keel and the role keel."
     if [ "$keep_backups" -eq 1 ]; then
       say "  $LIB/backups is kept."
@@ -188,6 +196,9 @@ confirm() {
   fi
   if has_containers_setup; then
     say "  The containers keel runs are stopped; they, their images and volumes stay."
+  fi
+  if has_table "$GUARD_TABLE"; then
+    say "  The firewall of keel is turned off: every port this server listens on is open again."
   fi
   if [ "$is_node" -eq 1 ] && [ "$purge" -eq 1 ]; then
     say "  This server is a node, and its key goes too: it comes back only by a new invitation of the panel. No database is dropped on a node."
@@ -359,7 +370,7 @@ remove_containers_setup() {
   if ! containers_still_run; then
     stop_unit "$CONTAINER_PARENT_SLICE"
   fi
-  if ! has_table; then
+  if ! has_table "$CONTAINER_TABLE"; then
     return
   fi
   if containers_still_run; then
@@ -388,6 +399,46 @@ report_containers() {
     say "  $line"
   done
   say "  rm -rf $CONTAINER_LIB"
+}
+
+remove_guard_setup() {
+  local unit
+  begin "turning the firewall of keel off"
+  for unit in "${GUARD_UNITS[@]}"; do
+    stop_unit "$unit"
+    if [ -f "$UNIT_DIR/$unit" ]; then
+      rm -f "$UNIT_DIR/$unit"
+      say "removed $UNIT_DIR/$unit"
+    fi
+  done
+  if has_systemd; then
+    systemctl daemon-reload || true
+    if systemctl is-active --quiet keel-privileged.service; then
+      guard_leftover="keel-privileged.service still runs and puts the rules back"
+    fi
+  fi
+  if ! command -v nft >/dev/null 2>&1; then
+    if [ -e "$GUARD_LIB/current" ]; then
+      guard_leftover="there is no nft on this server to take the rules out of the kernel"
+    fi
+  elif ! has_table "$GUARD_TABLE"; then
+    say "the nftables table $GUARD_TABLE is not there"
+  elif nft delete table inet "$GUARD_TABLE"; then
+    say "removed the nftables table $GUARD_TABLE"
+  else
+    guard_leftover="nft did not remove the table $GUARD_TABLE"
+  fi
+}
+
+report_guard() {
+  if [ -n "$guard_leftover" ]; then
+    say ""
+    say "The firewall may still close ports of this server: $guard_leftover. What turns it off:"
+    say "  systemctl stop keel-privileged.service; nft delete table inet $GUARD_TABLE"
+  fi
+  if [ "$purge" -eq 0 ] && [ -e "$GUARD_LIB" ]; then
+    say "The rules of the firewall are kept in $GUARD_LIB. keel installed again with this $ETC/agent.yaml loads them again."
+  fi
 }
 
 remove_binary() {
@@ -442,9 +493,9 @@ drop_database() {
 }
 
 remove_data() {
-  begin "removing $ETC, $LIB, $SOFTWARE, $AGENT, $RUN and $AGENT_RUN"
+  begin "removing $ETC, $LIB, $SOFTWARE, $GUARD_LIB, $AGENT, $RUN and $AGENT_RUN"
   local path entry
-  for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN"; do
+  for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB"; do
     if [ -e "$path" ]; then
       rm -rf "$path"
       say "removed $path"
@@ -516,6 +567,7 @@ main() {
     had_containers=1
   fi
   remove_service
+  remove_guard_setup
   if [ "$had_containers" -eq 1 ]; then
     remove_containers_setup
   else
@@ -530,6 +582,7 @@ main() {
     remove_user
   fi
   report
+  report_guard
   if [ "$had_containers" -eq 1 ]; then
     report_containers
   fi
