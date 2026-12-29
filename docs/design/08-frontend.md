@@ -320,6 +320,12 @@ components, with the schema deciding what the descriptor leaves open:
   failed); the typed values, the picked options and the errors stay as they are, and a form with
   no such field makes no extra request. A submit the browser refused for an empty required field
   never reached the server and asks for nothing.
+- Typed field. A single remote select whose `x-keel` also has `check` or `checkBy` takes a value of
+  one's own, so it is drawn as a text field with a button that lists the suggestions
+  (`keel.form.choices` names the button). Opening asks the options with no search and shows all of
+  them whatever is typed; choosing one writes its value. The field shows the value itself, so
+  nothing is asked before the list is opened: no lookup by `values`, and no new request after a
+  refused submit.
 - Upload beside the options. A `select` whose field also carries `x-keel.upload` shows a secondary
   button "Upload a file" beside the select, below it on a narrow screen. The button opens the file
   picker with the types of the upload function's file field, refuses a file above its `maxBytes`

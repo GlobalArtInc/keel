@@ -75,6 +75,7 @@ export type { MatrixColumnLabel, MatrixRowError } from './matrix.component';
 export { KeelPageComponent } from './page.component';
 export { KeelNoteBodyComponent } from './note-body.component';
 export {
+  CHOICES_KEY,
   CUT_KEY,
   KeelFieldComponent,
   UPLOADED_KEY,

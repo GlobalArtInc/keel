@@ -19,7 +19,13 @@ import {
 } from '@globalart/keel/meta';
 import { Subject, Subscription } from 'rxjs';
 import { applyConditions, contextOf, holds, type ConditionScope } from './conditions';
-import { mapControl, type ControlMapping, type FieldSchema } from './mapping';
+import {
+  isChecked,
+  mapControl,
+  takesTyped,
+  type ControlMapping,
+  type FieldSchema,
+} from './mapping';
 import { RemoteOptions } from './options';
 import { OptionsSwitch } from './options-by';
 import { RECOMPUTE_DEBOUNCE_MS, bindRecompute } from './recompute';
@@ -236,7 +242,7 @@ export function buildForm(descriptor: Descriptor, options: FormOptions = {}): Ke
         if (envelope?.ok) {
           idempotencyKey = null;
         } else if (envelope !== null) {
-          for (const field of fields) {
+          for (const field of fields.filter((held) => !isTyped(held))) {
             field.options?.refresh();
             field.switched?.current()?.options.refresh();
           }
@@ -314,7 +320,7 @@ function buildField(name: string, pageVisible: Signal<boolean>, site: Site): For
   const labelKey = `${site.prefix}.${name}`;
   const options = remoteOptionsOf(shape, site);
   const mapping = mapControl(shape);
-  if (options !== null) {
+  if (options !== null && !takesTyped(mapping, shape.keel)) {
     for (const value of pickedOf(mapping, control.value)) {
       options.resolve(value);
     }
@@ -400,7 +406,17 @@ function optionsSwitchOf(shape: FieldSchema, site: Site): OptionsSwitch | null {
   if (by === null || (shape.keel.options ?? null) !== null || site.client === null) {
     return null;
   }
-  return new OptionsSwitch(site.client, by, site.scope, shape.keel.check ?? null);
+  return new OptionsSwitch(
+    site.client,
+    by,
+    site.scope,
+    shape.keel.check ?? null,
+    isChecked(shape.keel),
+  );
+}
+
+function isTyped(field: FormField): boolean {
+  return takesTyped(field.switched?.current()?.mapping ?? field.mapping, field.keel);
 }
 
 function followSelectors(fields: readonly FormField[], values: Record<string, unknown>): void {

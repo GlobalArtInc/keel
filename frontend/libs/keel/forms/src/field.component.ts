@@ -57,7 +57,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
 import { listRowKey, type ListRow } from './list';
-import type { ControlMapping, ListColumn } from './mapping';
+import { takesTyped, type ControlMapping, type ListColumn } from './mapping';
 import {
   KeelMatrixComponent,
   type MatrixColumnLabel,
@@ -66,6 +66,7 @@ import {
 import { splitFindings, submittedRows, type MatrixFindings } from './matrix';
 import type { FormField } from './model';
 import { toSelectOption } from './options';
+import { KeelTypedFieldComponent } from './typed-field.component';
 import { findingsOf } from './validators';
 
 interface ControlState {
@@ -97,6 +98,7 @@ export const UPLOAD_KEY = 'keel.form.upload';
 export const UPLOADING_KEY = 'keel.form.uploading';
 export const UPLOADED_KEY = 'keel.form.uploaded';
 export const CUT_KEY = 'keel.form.cut';
+export const CHOICES_KEY = 'keel.form.choices';
 
 const DESCRIBED_HOSTS = 'phx-key-value-field, phx-transfer-list, keel-matrix';
 
@@ -148,6 +150,7 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
     PhxKeyValueFieldComponent,
     PhxTransferListComponent,
     KeelMatrixComponent,
+    KeelTypedFieldComponent,
   ],
   template: `
     @if (inline()) {
@@ -196,7 +199,7 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
                 }
               }
             }
-            @switch (row() ? null : component()) {
+            @switch (row() ? null : drawn()) {
               @case ('phx-input') {
                 <phx-input
                   [formControl]="control()"
@@ -227,6 +230,24 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
                   [required]="required()"
                   [error]="error()"
                   width="full"
+                />
+              }
+              @case ('keel-typed-field') {
+                <keel-typed-field
+                  [control]="control()"
+                  [value]="state().value"
+                  [placeholder]="placeholder()"
+                  [required]="required()"
+                  [error]="error()"
+                  [disabled]="disabled()"
+                  [choices]="listed()"
+                  [loading]="loading()"
+                  [more]="more()"
+                  [listName]="label()"
+                  [buttonLabel]="choicesLabel()"
+                  (opened)="search('')"
+                  (chosen)="setValue($event)"
+                  (loadMore)="loadMore()"
                 />
               }
               @case ('phx-select') {
@@ -652,6 +673,9 @@ export class KeelFieldComponent {
   private readonly remoteOptions = computed(() => this.switched()?.options ?? this.field().options);
   protected readonly mapping = computed(() => this.switched()?.mapping ?? this.field().mapping);
   protected readonly component = computed(() => this.mapping().component);
+  protected readonly drawn = computed(() =>
+    takesTyped(this.mapping(), this.field().keel) ? 'keel-typed-field' : this.component(),
+  );
   readonly narrow = computed(() => !WIDE_COMPONENTS.includes(this.component()));
   protected readonly required = computed(() => this.field().required());
   protected readonly row = computed(() => this.beside().length > 0);
@@ -750,7 +774,7 @@ export class KeelFieldComponent {
       ? withSelected(this.listed(), [value])
       : this.listed();
   });
-  private readonly listed = computed<PhxSelectOption<string>[]>(() => {
+  protected readonly listed = computed<PhxSelectOption<string>[]>(() => {
     const served = this.field().choices();
     if (served !== null) {
       return served.map((choice) => toSelectOption(this.worded(choice)));
@@ -764,6 +788,7 @@ export class KeelFieldComponent {
   protected readonly loading = computed(() => this.remoteOptions()?.loading() ?? false);
   protected readonly more = computed(() => this.remoteOptions()?.more() ?? false);
   protected readonly cut = computed(() => (this.field().cut() ? this.i18n.t(CUT_KEY) : null));
+  protected readonly choicesLabel = computed(() => this.i18n.t(CHOICES_KEY));
   protected readonly switcherOptions = computed<PhxSwitcherOption<string>[]>(() => {
     const served = this.field().choices();
     if (served !== null) {
