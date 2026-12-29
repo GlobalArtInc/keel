@@ -23,7 +23,7 @@ INSTALL_WAIT=900
 ORDER=(P1 P2 P3 A1 A2 A3 B1 B2 B3 B4 C1 C2 D1 D2 D3 D4 D5 D6 D7 D8 D9 D10
   E1 E2 E3 E4 E5 E6 F1 F2 F3 F4 F5 F6 F7 F8 G1 G2 G3 G4 G5 G6 G7 G8 H1 H2 H3 H4 H5
   J1 J2 J3 J4 J5 J6 J7
-  I1 I2 I3 I4 I5 I6 I7 I8 I9 I10 I11 I12 I13 K1)
+  I1 I14 I2 I3 I4 I5 I6 I7 I8 I9 I10 I11 I12 I13 K1)
 
 declare -A WHAT=(
   [P1]="SSH of panel ready"
@@ -83,6 +83,7 @@ declare -A WHAT=(
   [J6]="container through the update to V4"
   [J7]="the command of V4 once more"
   [I1]="keel agent check --stage empty while a container is there"
+  [I14]="uninstall.sh --purge while a container is there"
   [I2]="what the panel says the node keeps"
   [I3]="removal of the container from the panel"
   [I4]="keel agent check --stage empty without the container"
@@ -885,11 +886,33 @@ doctor_of_panel() {
 }
 
 # shellcheck disable=SC2016
+uninstall_as() {
+  run_on node "$1" bash -c \
+    'exec bash "$(dirname "$(readlink -f /opt/keel/bin/current)")/deploy/uninstall.sh" --purge --yes'
+}
+refuses_while_held() {
+  [[ $STATUS =~ ^[0-9]+$ ]] && [ "$STATUS" != 0 ] \
+    && said node uninstall-held "this node is not empty" \
+    && said node uninstall-held "Nothing was changed" \
+    && runs_untouched "$1" \
+    && [ -n "$2" ] && [ "$(kept_files)" = "$2" ] \
+    && eventually 60 is_linked
+}
+
 phase_removal() {
-  local held answer with_container
+  local held answer with_container before files
   check_empty
   with_container=$EMPTY_CODE
-  measured I1 "exit $EMPTY_CODE: $EMPTY_TOLD"
+  if [ "$EMPTY_CODE" = 1 ] && [[ $EMPTY_TOLD == *"containers of Keel: 1 ($CONTAINER)"* ]]; then
+    passed I1 "exit 1: $EMPTY_TOLD"
+  else
+    broke I1 "exit $EMPTY_CODE: $EMPTY_TOLD"
+  fi
+  before=$(started_at) || before=
+  files=$(kept_files) || files=
+  uninstall_as uninstall-held
+  check I14 "refused with $STATUS; the container, the files and the link of the node are as they were" \
+    "ended with $STATUS: $(last_words node uninstall-held)" refuses_while_held "$before" "$files" || true
   held=$(ctl cluster.node.get "id=$NODE_ID" | jq -c '.data.held') || held=
   if jq -e 'length > 0' <<<"$held" >/dev/null 2>&1; then
     passed I2 "held: $(flat <<<"$held")"
@@ -904,7 +927,7 @@ phase_removal() {
   elif [ "$with_container" = 1 ]; then
     passed I4 "exits 0, and exited 1 while the container was there"
   else
-    measured I4 "exits 0, but with the container it exited $with_container, not 1, so this proves nothing yet"
+    broke I4 "exits 0, but with the container it exited $with_container, not 1"
   fi
 
   answer=$(ctl containers.server.delete "id=$SERVER") || true
@@ -917,8 +940,7 @@ phase_removal() {
     broke I5 "answered $(jq -c '.error' <<<"$answer" 2>/dev/null | flat)"
   fi
 
-  run_on node uninstall bash -c \
-    'exec bash "$(dirname "$(readlink -f /opt/keel/bin/current)")/deploy/uninstall.sh" --purge --yes'
+  uninstall_as uninstall
   check I6 "ended with 0" "ended with $STATUS: $(last_words node uninstall)" [ "$STATUS" = 0 ] || true
   check I7 "no /opt/keel, /etc/keel, /var/lib/keel-link, /usr/local/bin/keel" "some are left, see run.log" \
     has_no_files || true
