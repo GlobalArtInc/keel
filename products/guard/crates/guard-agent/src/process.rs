@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::MetadataExt;
@@ -17,7 +18,7 @@ pub(crate) struct Process {
     exe: Option<PathBuf>,
     file: Option<(u64, u64)>,
     pub(crate) group: String,
-    pub(crate) sockets: Vec<u64>,
+    pub(crate) sockets: BTreeSet<u64>,
 }
 
 impl Process {
@@ -88,8 +89,7 @@ pub(crate) fn process(base: &Path, pid: u32) -> Result<Option<Process>, String> 
 
 pub(crate) fn environment(base: &Path, pid: u32, name: &str) -> Result<Option<String>, String> {
     let path = base.join(format!("proc/{pid}/environ"));
-    let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let text = String::from_utf8_lossy(&bytes);
+    let text = text_of(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(text
         .split('\0')
         .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
@@ -98,7 +98,7 @@ pub(crate) fn environment(base: &Path, pid: u32, name: &str) -> Result<Option<St
 
 pub(crate) fn terminal(base: &Path, pid: u32) -> Result<u32, String> {
     let path = base.join(format!("proc/{pid}/stat"));
-    let stat = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let stat = text_of(&path).map_err(|error| format!("{}: {error}", path.display()))?;
     stat.rsplit_once(')')
         .and_then(|(_, rest)| rest.split_ascii_whitespace().nth(TERMINAL_FIELD))
         .and_then(|number| number.parse::<i32>().ok())
@@ -107,8 +107,8 @@ pub(crate) fn terminal(base: &Path, pid: u32) -> Result<u32, String> {
 }
 
 fn read(folder: &Path) -> io::Result<Option<Process>> {
-    let status = fs::read_to_string(folder.join("status"))?;
-    let groups = fs::read_to_string(folder.join("cgroup"))?;
+    let status = text_of(&folder.join("status"))?;
+    let groups = text_of(&folder.join("cgroup"))?;
     let field = |name: &str| {
         status
             .lines()
@@ -129,22 +129,28 @@ fn read(folder: &Path) -> io::Result<Option<Process>> {
         return Ok(None);
     };
     let link = folder.join("exe");
+    let (exe, file) = if users == ROOT {
+        let file = there(fs::metadata(&link))?;
+        (there(fs::read_link(&link))?, file)
+    } else {
+        (fs::read_link(&link).ok(), None)
+    };
     Ok(Some(Process {
         name,
         parent,
         users,
-        exe: there(fs::read_link(&link))?,
-        file: there(fs::metadata(&link))?.map(|file| (file.dev(), file.ino())),
+        exe,
+        file: file.map(|file| (file.dev(), file.ino())),
         group: group.to_owned(),
         sockets: sockets(&folder.join("fd"))?,
     }))
 }
 
-fn sockets(folder: &Path) -> io::Result<Vec<u64>> {
+fn sockets(folder: &Path) -> io::Result<BTreeSet<u64>> {
     let Some(entries) = there(fs::read_dir(folder))? else {
-        return Ok(Vec::new());
+        return Ok(BTreeSet::new());
     };
-    let mut sockets = Vec::new();
+    let mut sockets = BTreeSet::new();
     for entry in entries {
         let Some(target) = there(entry.and_then(|entry| fs::read_link(entry.path())))? else {
             continue;
@@ -156,6 +162,10 @@ fn sockets(folder: &Path) -> io::Result<Vec<u64>> {
         sockets.extend::<Option<u64>>(inode);
     }
     Ok(sockets)
+}
+
+fn text_of(path: &Path) -> io::Result<String> {
+    Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
 }
 
 fn there<T>(found: io::Result<T>) -> io::Result<Option<T>> {

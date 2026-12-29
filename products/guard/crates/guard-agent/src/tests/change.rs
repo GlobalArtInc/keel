@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::{
     ADMIN, PERSON, Room, arrival, ask, connection, everyone, id, interface, listener, narrow, only,
-    port, release, socket, through_proxy, usual, wide,
+    port, release, route, socket, through_proxy, usual, wide,
 };
 use crate::faults::planned::fill_the_disk;
 use crate::{Arrival, Changed, Facts, Listener, Party, Refused, Release, WayIn};
@@ -86,7 +86,7 @@ fn a_full_disk_refuses_a_change_and_lets_a_confirmation_and_a_return_through() {
     fill_the_disk(false);
     assert!(is_loaded && tended.problems.is_empty());
     assert_eq!(kept.state(), "current=b | kept b");
-    assert_eq!(returned.state(), "current=a | kept a");
+    assert_eq!(returned.state(), "current=a reverted=b | kept a");
     assert_eq!(expired.state(), "current=a expired=b | kept a");
 }
 
@@ -119,6 +119,8 @@ fn what_cannot_be_known_refuses_a_change() {
     assert_eq!(no_connection, is("panel_unknown"));
     let no_ssh = refused_with(|facts| facts.ssh.ports.clear());
     assert_eq!(no_ssh, is("ssh_unknown"));
+    let unheard_ssh = refused_with(|facts| facts.ssh.is_unheard = true);
+    assert_eq!(unheard_ssh, is("ssh_unknown"));
 
     let room = Room::on();
     let mut silent = ask("b", narrow());
@@ -179,7 +181,7 @@ fn a_change_needs_debian_13_and_going_back_does_not() {
         on.guard.off().unwrap();
         assert_eq!(on.state(), "| nothing");
         trying.guard.revert(&id("b")).unwrap();
-        assert_eq!(trying.state(), "current=a | kept a");
+        assert_eq!(trying.state(), "current=a reverted=b | kept a");
     }
 }
 
@@ -211,6 +213,69 @@ fn whoever_is_inside_now_is_not_locked_out_without_a_word() {
     change.accept.insert(Party::Nodes);
     let trial = room.guard.change(&change).unwrap();
     assert_eq!(trial, Changed::Trial { left: 120 }, "consent is no proof");
+}
+
+#[test]
+fn a_port_ssh_is_only_set_to_does_not_count_as_a_way_in() {
+    let room = Room::on();
+    room.facts(|facts| {
+        facts.connections.retain(|one| one.port != 22);
+        facts.ssh.ports.insert(port(2222));
+    });
+    let only_set = || everyone(&["panel"], &[2222]);
+    assert_eq!(losses(&room, only_set()), [(Party::Ssh, None)]);
+    room.facts(|facts| {
+        facts
+            .listeners
+            .push(listener("0.0.0.0:2222", Protocol::Tcp))
+    });
+    assert!(room.change("b", only_set()).is_ok());
+}
+
+#[test]
+fn who_comes_by_a_tunnel_of_the_server_may_lose_it_with_any_port_of_udp() {
+    let both = [
+        (Party::Panel, Some("198.51.100.10".to_owned())),
+        (Party::Ssh, Some("198.51.100.20".to_owned())),
+    ];
+    let hidden: [Prepare; 3] = [
+        |facts| facts.routes.push(route("198.51.100.0/24", false)),
+        |facts| facts.routes.push(route("0.0.0.0/0", false)),
+        |facts| facts.routes.clear(),
+    ];
+    for prepare in hidden {
+        let room = Room::on();
+        room.facts(prepare);
+        room.facts(|facts| facts.connections.push(connection(22, "[::1]:41000")));
+        assert_eq!(losses(&room, narrow()), both);
+        let mut change = ask("b", narrow());
+        change.accept = BTreeSet::from([Party::Panel, Party::Ssh]);
+        assert!(room.guard.change(&change).is_ok());
+
+        let room = Room::on();
+        room.facts(prepare);
+        let closes_tcp_alone = everyone(&["panel", "ssh", "web"], &[]);
+        assert!(room.change("b", closes_tcp_alone).is_ok());
+
+        let room = Room::new();
+        room.facts(prepare);
+        room.facts(|facts| {
+            facts
+                .listeners
+                .push(listener("127.0.0.1:53", Protocol::Udp))
+        });
+        room.facts(|facts| facts.listeners.push(listener("0.0.0.0:443", Protocol::Udp)));
+        assert!(room.change("a", usual()).is_ok());
+
+        let room = Room::new();
+        room.facts(prepare);
+        room.facts(|facts| {
+            facts
+                .listeners
+                .push(listener("0.0.0.0:51820", Protocol::Udp))
+        });
+        assert_eq!(losses(&room, usual()), both);
+    }
 }
 
 #[test]
@@ -247,6 +312,7 @@ fn only_what_the_table_lets_through_is_not_a_loss() {
         from_list(vec![
             only("panel", "198.51.100.0/24"),
             only("ssh", "198.51.100.0/24"),
+            json!({ "id": "web", "what": { "service": "web" }, "from": "everyone" }),
         ])
     };
     let with_person = |peer: &str, prepare: Prepare| {

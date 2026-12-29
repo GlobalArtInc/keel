@@ -128,7 +128,8 @@ impl<S: System> Guard<S> {
                 .map(|one| one.address.to_canonical())
                 .collect(),
         });
-        look.rolled_back = stand.rolled_back.map(|(why, id)| RolledBack {
+        let told = stand.rolled_back.filter(|(why, _)| *why != Why::Reverted);
+        look.rolled_back = told.map(|(why, id)| RolledBack {
             rules: rules_of(&id),
             id,
             why,

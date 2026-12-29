@@ -83,6 +83,17 @@ fn another_id_and_a_dead_trial_are_not_confirmed() {
     assert_eq!(look.rules, Some(narrow()));
     room.guard.revert(&id("b")).unwrap();
     assert!(room.guard.look(None).unwrap().rolled_back.is_none());
+    let again = room.change("b", narrow()).unwrap_err();
+    assert_eq!(again.key(), "guard.refused.rolled_back");
+
+    let returned = Room::trying();
+    for _ in 0..2 {
+        returned.guard.revert(&id("b")).unwrap();
+        assert!(returned.guard.look(None).unwrap().rolled_back.is_none());
+        let again = returned.change("b", narrow()).unwrap_err();
+        assert!(matches!(again, Refused::RolledBack(Why::Reverted)));
+        assert_eq!(returned.state(), "current=a reverted=b | kept a");
+    }
 
     let rebooted = Room::trying();
     rebooted.reboot();

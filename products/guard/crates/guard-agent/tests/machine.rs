@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
+use std::io::ErrorKind;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -246,6 +247,31 @@ fn what_is_broken_in_proc_is_an_error_and_a_process_that_ended_is_not() {
     tree.put("proc/77/cgroup", "0::/\n");
     assert!(tree.machine().facts().is_err());
     fs::remove_dir_all(tree.at("proc/77")).unwrap();
+
+    tree.process(78, 1, 1000, "/user.slice", "/usr/bin/x", &[]);
+    fs::write(
+        tree.at("proc/78/status"),
+        b"Name:\t\xd0\nPPid:\t1\nUid:\t1000\t1000\n",
+    )
+    .unwrap();
+    fs::write(tree.at("proc/78/cgroup"), b"0::/\xd0\n").unwrap();
+    assert!(tree.machine().facts().is_ok(), "a name is any bytes");
+
+    let closed = tree.at("closed");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, Permissions::from_mode(0o000)).unwrap();
+    let exe = closed.join("program");
+    if fs::metadata(&exe).is_err_and(|error| error.kind() == ErrorKind::PermissionDenied) {
+        tree.process(79, 1, 1000, "/user.slice", exe.to_str().unwrap(), &[]);
+        assert!(
+            tree.machine().facts().is_ok(),
+            "a disk of a person hides it"
+        );
+        fs::remove_dir_all(tree.at("proc/79")).unwrap();
+        tree.process(79, 1, 0, "/system.slice", exe.to_str().unwrap(), &[]);
+        assert!(tree.machine().facts().is_err());
+        fs::remove_dir_all(tree.at("proc/79")).unwrap();
+    }
     for (table, text) in [
         ("udp6", "head\nnonsense\n"),
         ("tcp", "head\n 0: 00:1 00:1 0A\n"),
@@ -289,6 +315,89 @@ fn a_port_of_ssh_comes_from_the_process_the_socket_unit_and_the_settings() {
     assert_eq!(ssh(&tree), (true, false, vec![]));
     tree.program(SSHD, "echo port 2200");
     assert_eq!(ssh(&tree), (true, false, vec![2200]));
+}
+
+#[test]
+fn dropbear_is_ssh_too() {
+    let _turn = turn();
+    let tree = Tree::new();
+    let ssh = || tree.machine().facts().unwrap().ssh;
+    tree.put("usr/sbin/dropbear", "");
+    assert!(ssh().is_installed && !ssh().is_running && ssh().ports.is_empty());
+    let exe = tree.at("usr/sbin/dropbear");
+    let group = "/system.slice/dropbear.service";
+    tree.process(10, 1, 0, group, exe.to_str().unwrap(), &[100]);
+    assert!(ssh().is_running && ssh().is_unheard);
+    tree.sockets("tcp", &["00000000:08AE 00000000:0000 0A 100"]);
+    assert!(ssh().is_running && !ssh().is_unheard);
+    assert_eq!(numbers(&ssh().ports), [2222]);
+    tree.put(
+        "proc/10/status",
+        "Name:\tdropbear\nPPid:\t1\nUid:\t1000\t1000\n",
+    );
+    assert!(!ssh().is_running && ssh().ports.is_empty());
+}
+
+#[test]
+fn a_route_says_whether_a_card_or_a_tunnel_leads_there() {
+    let _turn = turn();
+    let tree = Tree::new();
+    let make = |path: &str| fs::create_dir_all(tree.at(&format!("sys/class/net/{path}"))).unwrap();
+    for path in [
+        "eth0/device",
+        "wg0",
+        "br0/lower_eth0",
+        "vxlan0/lower_eth0",
+        "br1/lower_vxlan0",
+    ] {
+        make(path);
+    }
+    tree.put(
+        "sys/class/net/vxlan0/uevent",
+        "DEVTYPE=vxlan\nINTERFACE=vxlan0\n",
+    );
+    let line = |name: &str, address: &str, flags: &str, mask: &str| {
+        format!("{name}\t{address}\t00000000\t{flags}\t0\t0\t0\t{mask}\t0\t0\t0\n")
+    };
+    let table = [
+        "Iface\tDestination\n".to_owned(),
+        line("eth0", "00000000", "0003", "00000000"),
+        line("wg0", "006433C6", "0001", "00FFFFFF"),
+        line("br0", "000200C0", "0001", "00FFFFFF"),
+        line("br1", "007100CB", "0001", "00FFFFFF"),
+        line("*", "007100CB", "0201", "00FFFFFF"),
+        line("gone0", "010200C0", "0005", "FFFFFFFF"),
+    ];
+    tree.put("proc/net/route", &table.concat());
+    let zeros = "0".repeat(32);
+    let counts = "00000400 00000001 00000000";
+    let net = "20010db8000100000000000000000000";
+    let table = [
+        format!("{net} 30 {zeros} 00 {zeros} {counts} 00000001      wg0\n"),
+        format!("{zeros} 00 {zeros} 00 {zeros} {counts} 00000003     eth0\n"),
+        format!("{zeros} 00 {zeros} 00 {zeros} ffffffff 00000001 00000000 00200200       lo\n"),
+    ];
+    tree.put("proc/net/ipv6_route", &table.concat());
+    let routes = tree.machine().facts().unwrap().routes;
+    let routes: Vec<_> = routes
+        .iter()
+        .map(|route| (route.network.to_string(), route.is_card))
+        .collect();
+    let expected = [
+        ("0.0.0.0/0", true),
+        ("198.51.100.0/24", false),
+        ("192.0.2.0/24", true),
+        ("203.0.113.0/24", false),
+        ("192.0.2.1/32", false),
+        ("2001:db8:1::/48", false),
+        ("::/0", true),
+    ];
+    assert_eq!(
+        routes,
+        expected.map(|(network, is_card)| (network.to_owned(), is_card))
+    );
+    tree.put("proc/net/route", "head\neth0 nonsense\n");
+    assert!(tree.machine().facts().is_err());
 }
 
 #[test]

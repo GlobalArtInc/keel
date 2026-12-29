@@ -107,6 +107,40 @@ fn signs_outside_of_the_rules_are_conflicts_by_name() {
     }
 }
 
+#[test]
+fn a_drop_ahead_of_input_is_a_conflict_when_nothing_limits_it() {
+    let early = |first: serde_json::Value, then: serde_json::Value| {
+        listing(json!([
+            { "chain": {
+                "family": "inet", "table": "x", "name": "first",
+                "hook": "prerouting", "policy": "accept",
+            } },
+            { "chain": { "family": "inet", "table": "x", "name": "then" } },
+            { "rule": { "family": "inet", "table": "x", "chain": "first", "expr": first } },
+            { "rule": { "family": "inet", "table": "x", "chain": "then", "expr": then } },
+        ]))
+    };
+    let some = json!({ "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "docker0" } });
+    let comment = json!({ "xt": { "type": "match", "name": "comment" } });
+    let (count, go) = (
+        json!({ "counter": null }),
+        json!({ "jump": { "target": "then" } }),
+    );
+    let drop = json!({ "drop": null });
+    let drops = |chain| BTreeSet::from([Conflict::Drops(place("inet", "x", chain))]);
+    for (first, then, expected) in [
+        (json!([count, drop]), json!([]), drops("first")),
+        (json!([comment, drop]), json!([]), drops("first")),
+        (json!([go]), json!([drop]), drops("then")),
+        (json!([some, drop]), json!([]), BTreeSet::new()),
+        (json!([go]), json!([some, drop]), BTreeSet::new()),
+        (json!([some, go]), json!([drop]), BTreeSet::new()),
+    ] {
+        let listing = early(first, then);
+        assert_eq!(found_in(&listing), expected, "{listing}");
+    }
+}
+
 fn listing(objects: serde_json::Value) -> String {
     let mut every = vec![json!({ "metainfo": { "json_schema_version": 1 } })];
     every.extend(objects.as_array().unwrap().iter().cloned());

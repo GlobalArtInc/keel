@@ -11,7 +11,8 @@ The one requirement above all others: **an administrator cannot lock themselves 
 below follows from it.
 
 The firewall is proved on Debian 13 alone. On any other system, and where the system cannot be told,
-nothing is changed and the screen says why; turning off and going back work everywhere.
+nothing is changed or drawn again and the screen says why; turning off and going back work everywhere,
+and turning off does not wait for anything else the agent is doing.
 
 ## 1. What is filtered
 
@@ -87,8 +88,8 @@ the facts of today. A field added to a version later needs a default, or a saved
 and the ports of a named service are read from the program, so they may only grow.
 
 Beside a version lies the boot it was tried in, so a reboot is told from a time that ran out, and
-what is left of a trial that went back is its link, renamed to `expired` or `rebooted`: it takes no
-room on the disk. A saved version with a field the program does not know, as after going back to an
+what is left of a trial that went back is its link, renamed to `expired`, `rebooted` or `reverted`: it
+takes no room on the disk, and the same change asked again is not tried again. A saved version with a field the program does not know, as after going back to an
 older release, is neither dropped nor read as empty: nothing is changed, the loaded and the confirmed
 rules stay, and the panel says so.
 
@@ -127,13 +128,21 @@ sessions that are open, and the screen says whether a new SSH login has been see
 
 ## 5. Ports of the panel and of SSH
 
-The agent takes them from the listening sockets, and for SSH also from `ssh.socket` and `sshd -T`.
-When it cannot tell, the change is refused. Before a change it checks everyone who is connected now:
+The agent takes them from the listening sockets, and for SSH also from `ssh.socket` and `sshd -T`;
+`dropbear` is SSH too. When SSH runs and no port is found, or the port of the panel cannot be told, the
+change is refused. SSH that is stopped is no way in: the firewall turns on, and the duty adds its
+ports when it starts, if the rules have the service `ssh`. Before a change it checks everyone who is connected now:
 the administrator of the panel, the peers of SSH and the joined servers. A change that would lose one
 of them is refused until the person accepts that loss by name, and the trial runs all the same.
 
+Someone who comes in through a tunnel of this server, or by a route that cannot be told, is also lost
+when an open UDP port is closed: the tunnel lives on as an established connection and cannot be set up
+again.
+
 A port that moves later is added to the rules by the agent, never removed, so moving the port of
-`sshd` does not lock anyone out. So is a bridge that starts to lead outside: it is then filtered by the
+`sshd` does not lock anyone out. So are a new network of `always_from` and a port the proxy of a
+container engine starts to listen on; a port it leaves is removed. So is a bridge that starts to lead
+outside: it is then filtered by the
 rules the card behind it was filtered by. The panel of the joined servers is the listener of
 `cluster.listen`.
 
@@ -152,7 +161,8 @@ do, read from the whole rule set of the kernel, not by a list of programs:
 | chains that only accept, as Debian, a container engine or a virtual network leave them | no conflict |
 | the chains of a ban list, when each of their rules names its sources, or of an overlay network | no conflict |
 
-A single `drop` in a foreign `prerouting` is not looked at: a container engine puts its own there.
+A `drop` under a condition in a foreign `prerouting` is not looked at: a container engine puts its own
+there. One without a condition is a conflict.
 
 Keel changes no foreign rule and turns nothing off.
 

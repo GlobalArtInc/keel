@@ -55,15 +55,17 @@ impl StoreError {
 pub enum Why {
     Expired,
     Rebooted,
+    Reverted,
 }
 
 impl Why {
-    const EVERY: [Self; 2] = [Self::Expired, Self::Rebooted];
+    const EVERY: [Self; 3] = [Self::Expired, Self::Rebooted, Self::Reverted];
 
     fn link(self) -> &'static str {
         match self {
             Self::Expired => "expired",
             Self::Rebooted => "rebooted",
+            Self::Reverted => "reverted",
         }
     }
 }
@@ -245,6 +247,13 @@ impl Store {
         self.root.rename(NEXT, why.link())
     }
 
+    pub(crate) fn dismiss(&self, why: Why) -> Result<(), StoreError> {
+        match why {
+            Why::Expired | Why::Rebooted => self.root.rename(why.link(), Why::Reverted.link()),
+            Why::Reverted => Ok(()),
+        }
+    }
+
     pub(crate) fn drop_next(&self) -> Result<(), StoreError> {
         self.root.unlink(NEXT)?;
         self.root.sync()
@@ -264,6 +273,15 @@ impl Store {
         self.root.unlink(NEXT)?;
         self.root.sync()?;
         self.forget_rolled_back()
+    }
+
+    pub(crate) fn drop_links_by_force(root: &Path) -> Result<(), StoreError> {
+        let Some(root) = Dir::open_as_it_is(root)? else {
+            return Ok(());
+        };
+        root.unlink(CURRENT)?;
+        root.unlink(NEXT)?;
+        root.sync()
     }
 
     pub(crate) fn sweep(&self) -> Result<(), StoreError> {

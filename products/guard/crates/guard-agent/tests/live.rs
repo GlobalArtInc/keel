@@ -9,7 +9,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-use keel_guard_agent::{Arrival, Change, Changed, Guard, Keep, Machine, Why};
+use keel_guard_agent::{Arrival, Change, Changed, Guard, Keep, Machine, Party, Why};
 use keel_guard_rules::rules::Rules;
 use keel_guard_rules::table::{Times, VersionId};
 use nix::sched::{CloneFlags, setns};
@@ -51,7 +51,7 @@ fn change(id: &str, services: &[&str], stream: &TcpStream) -> Change {
         id: VersionId::new(id).unwrap(),
         rules: rules(services),
         arrival: arrival(stream),
-        accept: BTreeSet::new(),
+        accept: BTreeSet::from([Party::Panel]),
     }
 }
 
@@ -97,6 +97,14 @@ fn the_agent_turns_the_firewall_on_keeps_it_and_turns_it_off_on_a_real_server() 
     let locked = guard.change(&change("a", &["panel"], &old)).unwrap_err();
     assert_eq!(locked.key(), "guard.refused.locks_out");
     let on = change("a", &["panel", "ssh"], &old);
+    let mut unaware = on.clone();
+    unaware.accept.clear();
+    let locked = guard.change(&unaware).unwrap_err();
+    assert_eq!(
+        locked.params()["who"],
+        "panel",
+        "no card leads to the client"
+    );
     assert_eq!(guard.change(&on).unwrap(), Changed::Trial { left: 8 });
     assert!(dial(CLOSED).is_err());
     let early = guard.keep(&keep("a", &old)).unwrap_err();

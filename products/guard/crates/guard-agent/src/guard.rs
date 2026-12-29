@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::entry::{Arrival, Way, is_ssh_proven};
 use crate::losses::{Loss, Party, losses};
 use crate::refused::Refused;
-use crate::store::{Links, ROOT, Store, StoreError, Why};
+use crate::store::{Links, ROOT, Store, Why};
 use crate::system::{Facts, Seat, System};
 
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -68,7 +68,7 @@ pub(crate) struct Stand {
 #[derive(Debug)]
 pub struct Guard<S> {
     pub(crate) system: S,
-    always_from: BTreeSet<IpNet>,
+    pub(crate) always_from: BTreeSet<IpNet>,
     root: PathBuf,
     owner: u32,
     times: Times,
@@ -217,6 +217,9 @@ impl<S: System> Guard<S> {
         let Err(reason) = loaded else {
             return Ok(());
         };
+        if let Err(error) = self.proven_system() {
+            return Err(Refused::NotLoaded(format!("{reason}; {error}")));
+        }
         tracing::warn!(%reason, "the ready rules of the firewall are drawn again");
         let version = store
             .version(id)
@@ -227,7 +230,7 @@ impl<S: System> Guard<S> {
         Ok(())
     }
 
-    fn proven_system(&self) -> Result<(), Refused> {
+    pub(crate) fn proven_system(&self) -> Result<(), Refused> {
         let release = self
             .system
             .release()
@@ -256,7 +259,8 @@ impl<S: System> Guard<S> {
             return Err(Refused::Conflict(found));
         }
         let facts = self.facts()?;
-        if facts.ssh.is_running && facts.ssh.ports.is_empty() {
+        let ssh = &facts.ssh;
+        if ssh.is_unheard || ssh.is_running && ssh.ports.is_empty() {
             return Err(Refused::SshUnknown);
         }
         let server = facts.server();
@@ -277,7 +281,7 @@ impl<S: System> Guard<S> {
             return Ok(Changed::Applied);
         }
         let entry = way.flatten().ok_or(Refused::PanelUnknown)?.entry();
-        let lost: Vec<Loss> = losses(&version, &facts, entry)
+        let lost: Vec<Loss> = losses(old.as_ref(), &version, &facts, entry)
             .into_iter()
             .filter(|loss| !change.accept.contains(&loss.who))
             .collect();
@@ -302,10 +306,16 @@ impl<S: System> Guard<S> {
         let text = confirmed(id, version);
         store.write(id, version, &boot)?;
         self.system.check(&text).map_err(Refused::NotLoaded)?;
+        if store.links()?.current.as_ref() != current {
+            return Err(Refused::Busy);
+        }
         store.adopt(id)?;
         let Err(reason) = self.system.load(&text) else {
             return Ok(());
         };
+        if store.links()?.current.as_ref() != Some(id) {
+            return Err(Refused::Busy);
+        }
         let back = match current {
             Some(current) => store.adopt(current),
             None => store.drop_every_link(),
@@ -437,7 +447,7 @@ impl<S: System> Guard<S> {
                 return Err(Refused::NoTrial);
             }
             self.align(&store, stand.current.as_ref())?;
-            store.drop_next()?;
+            store.set_aside(Why::Reverted)?;
             tidy(&store);
             return Ok(());
         }
@@ -445,26 +455,27 @@ impl<S: System> Guard<S> {
         if stand.current.as_ref() == Some(id) {
             return Err(Refused::NoTrial);
         }
-        if stand.rolled_back.is_some_and(|(_, gone)| gone == *id) {
-            store.forget_rolled_back()?;
-            tidy(&store);
+        if let Some((why, gone)) = stand.rolled_back
+            && gone == *id
+        {
+            store.dismiss(why)?;
         }
         Ok(())
     }
 
     pub fn off(&self) -> Result<(), Refused> {
-        let store = match Store::find(&self.root, self.owner, self.patience) {
-            Err(StoreError::Busy) => return Err(Refused::Busy),
-            found => found,
-        };
+        let store = Store::find(&self.root, self.owner, self.patience);
         let forgotten = match &store {
             Ok(Some(store)) => store.drop_every_link(),
-            _ => Ok(()),
+            Ok(None) => Ok(()),
+            Err(error) => {
+                tracing::warn!(%error, "the firewall is turned off past the lock and the checks");
+                Store::drop_links_by_force(&self.root)
+            }
         };
         self.system.load(&absent()).map_err(Refused::NotLoaded)?;
-        let store = store?;
         forgotten?;
-        if let Some(store) = store {
+        if let Ok(Some(store)) = store {
             tidy(&store);
         }
         Ok(())

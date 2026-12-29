@@ -1,3 +1,4 @@
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
@@ -14,12 +15,13 @@ use nix::ifaddrs::getifaddrs;
 use nix::sys::socket::SockaddrStorage;
 use serde::Deserialize;
 
-use crate::bridges::bridges;
+use crate::bridges::{bridges, is_card};
 use crate::process::{Process, processes};
 use crate::programs::{Program, Programs};
+use crate::routes::{Hop, hops};
 use crate::seat::seat;
 use crate::sockets::sockets;
-use crate::system::{Connection, Facts, Interface, Listener, Release, Seat, Ssh, System};
+use crate::system::{Connection, Facts, Interface, Listener, Release, Route, Seat, Ssh, System};
 
 const OS_RELEASE: [&str; 2] = ["etc/os-release", "usr/lib/os-release"];
 const BOOT: &str = "proc/sys/kernel/random/boot_id";
@@ -33,6 +35,8 @@ const NOTHING: &str = "Error: No such file or directory";
 const PANEL: &str = "keel.service";
 const SSH_SERVICE: &str = "ssh.service";
 const SSH_SOCKET: &str = "ssh.socket";
+const DROPBEAR: &str = "usr/sbin/dropbear";
+const DROPBEAR_SERVICE: &str = "dropbear.service";
 const FIREWALLD: &str = "firewalld.service";
 const ENGINE_PROXIES: [&str; 2] = ["docker-proxy", "conmon"];
 const NODES_PORT: u16 = 1501;
@@ -152,15 +156,19 @@ impl Machine {
         processes: &[Process],
         listening: impl Fn(&Process) -> Ports,
     ) -> Result<Ssh, String> {
+        let running = |program: &str, unit: &str| {
+            let running = processes
+                .iter()
+                .filter(|process| process.runs(&self.base, program, unit));
+            running.map(&listening).reduce(|one, other| &one | &other)
+        };
         let is_installed = self.base.join(Program::Sshd.path()).exists();
-        let running: Vec<_> = processes
-            .iter()
-            .filter(|process| process.runs(&self.base, Program::Sshd.path(), SSH_SERVICE))
-            .collect();
+        let sshd = running(Program::Sshd.path(), SSH_SERVICE);
         let mut ssh = Ssh {
             is_installed,
-            is_running: !running.is_empty(),
-            ports: running.into_iter().flat_map(listening).collect(),
+            is_running: sshd.is_some(),
+            is_unheard: false,
+            ports: sshd.unwrap_or_default(),
         };
         if let Some(ports) = self.ssh_socket()? {
             ssh.is_running = true;
@@ -171,6 +179,13 @@ impl Machine {
                 Ok(ports) => ssh.ports.extend(ports),
                 Err(reason) => tracing::warn!(%reason, "the settings of sshd are not read"),
             }
+        }
+        ssh.is_unheard = ssh.is_running && ssh.ports.is_empty();
+        ssh.is_installed |= self.base.join(DROPBEAR).exists();
+        if let Some(ports) = running(DROPBEAR, DROPBEAR_SERVICE) {
+            ssh.is_running = true;
+            ssh.is_unheard |= ports.is_empty();
+            ssh.ports.extend(ports);
         }
         Ok(ssh)
     }
@@ -208,6 +223,20 @@ impl Machine {
             .and_then(|(from, to)| PortRange::new(from, to).ok());
         let helper = is_on("pasv_enable", true) && passive.is_none();
         Ok((Ftp { passive, helper }, is_on("ssl_enable", false)))
+    }
+
+    fn routes(&self, hops: &[Hop]) -> Result<Vec<Route>, String> {
+        let mut cards = BTreeMap::new();
+        for hop in hops {
+            if let Entry::Vacant(place) = cards.entry(hop.interface.as_str()) {
+                place.insert(is_card(&self.base, &hop.interface)?);
+            }
+        }
+        let routes = hops.iter().map(|hop| Route {
+            network: hop.network,
+            is_card: cards.get(hop.interface.as_str()) == Some(&true),
+        });
+        Ok(routes.collect())
     }
 
     fn ephemeral(&self) -> Result<(u16, u16), String> {
@@ -294,15 +323,18 @@ impl System for Machine {
         let sockets = sockets(&self.base)?;
         let processes = processes(&self.base)?;
         let (from, to) = self.ephemeral()?;
+        let mut owners: BTreeMap<u64, Vec<&Process>> = BTreeMap::new();
+        for process in &processes {
+            for inode in &process.sockets {
+                owners.entry(*inode).or_default().push(process);
+            }
+        }
         let mut listeners = Vec::new();
         for socket in sockets.iter().filter(|socket| socket.is_listening()) {
             let Some(port) = NonZeroU16::new(socket.local.port()) else {
                 continue;
             };
-            let owners: Vec<_> = processes
-                .iter()
-                .filter(|process| process.sockets.contains(&socket.inode))
-                .collect();
+            let owners = owners.get(&socket.inode).map_or(&[][..], Vec::as_slice);
             let is_asking = socket.protocol == Protocol::Udp && (from..=to).contains(&port.get());
             listeners.push(Listener {
                 protocol: socket.protocol,
@@ -342,6 +374,7 @@ impl System for Machine {
         }
         let connections = sockets.iter().filter(|socket| socket.is_connected());
         let (ftp, is_ftp_encrypted) = self.ftp()?;
+        let hops = hops(&self.base)?;
         Ok(Facts {
             listeners,
             connections: connections
@@ -354,7 +387,8 @@ impl System for Machine {
             panel,
             nodes,
             interfaces: interfaces()?,
-            bridges: bridges(&self.base)?,
+            routes: self.routes(&hops)?,
+            bridges: bridges(&self.base, &hops)?,
             ftp,
             is_ftp_encrypted,
         })

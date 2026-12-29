@@ -107,12 +107,8 @@ fn a_return_that_is_cut_short_ends_with_the_former_rules() {
         Room::trying,
         |room| room.guard.revert(&id("b")).unwrap(),
         "load kept a: current=a next=b | trial b -> current=a next=b | trial b
-        unlink next: current=a next=b | kept a -> current=a expired=b | kept a
-        unlink boot: current=a | kept a -> current=a | kept a
-        unlink rules.json: current=a | kept a -> current=a | kept a
-        unlink rules.nft: current=a | kept a -> current=a | kept a
-        remove b: current=a | kept a -> current=a | kept a
-        done: current=a | kept a",
+        rename next reverted: current=a next=b | kept a -> current=a expired=b | kept a
+        done: current=a reverted=b | kept a",
     );
 }
 

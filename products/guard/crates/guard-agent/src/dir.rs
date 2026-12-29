@@ -23,13 +23,34 @@ fn directory() -> OFlags {
     OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
 }
 
+fn opened(path: &Path) -> Result<Option<File>, StoreError> {
+    match at::open(path, directory(), Mode::empty()) {
+        Ok(fd) => Ok(Some(File::from(fd))),
+        Err(Errno::NOENT) => Ok(None),
+        Err(error) => Err(StoreError::disk(path, error)),
+    }
+}
+
 impl Dir {
     pub(crate) fn open(path: &Path, owner: u32) -> Result<Option<Self>, StoreError> {
-        match at::open(path, directory(), Mode::empty()) {
-            Ok(fd) => Self::checked(File::from(fd), path.to_owned(), owner).map(Some),
-            Err(Errno::NOENT) => Ok(None),
-            Err(error) => Err(StoreError::disk(path, error)),
-        }
+        opened(path)?
+            .map(|file| Self::checked(file, path.to_owned(), owner))
+            .transpose()
+    }
+
+    pub(crate) fn open_as_it_is(path: &Path) -> Result<Option<Self>, StoreError> {
+        let Some(file) = opened(path)? else {
+            return Ok(None);
+        };
+        let owner = file
+            .metadata()
+            .map_err(|error| StoreError::disk(path, error))?
+            .uid();
+        Ok(Some(Self {
+            file,
+            path: path.to_owned(),
+            owner,
+        }))
     }
 
     pub(crate) fn ensure(path: &Path, owner: u32) -> Result<Self, StoreError> {

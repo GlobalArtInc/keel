@@ -234,6 +234,7 @@ impl RuleSet {
             }
         }
         if !is_incoming {
+            self.judge_early(base, found);
             return;
         }
         let mut seen = BTreeSet::from([base.clone()]);
@@ -264,6 +265,36 @@ impl RuleSet {
                                 ahead.push(next);
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    fn judge_early(&self, base: &Place, found: &mut BTreeSet<Conflict>) {
+        let mut seen = BTreeSet::from([base.clone()]);
+        let mut ahead = vec![base.clone()];
+        while let Some(place) = ahead.pop() {
+            let rules = self
+                .chains
+                .get(&place)
+                .map_or(&[][..], |chain| &chain.rules);
+            for rule in rules.iter().filter(|rule| !has_a_condition(rule)) {
+                for deed in self.deeds(&place, rule) {
+                    match deed {
+                        Deed::Drop => {
+                            found.insert(Conflict::Drops(place.clone()));
+                        }
+                        Deed::Go(chain) => {
+                            let next = Place {
+                                chain,
+                                ..place.clone()
+                            };
+                            if seen.insert(next.clone()) {
+                                ahead.push(next);
+                            }
+                        }
+                        Deed::Untrack | Deed::Track | Deed::Unknown => {}
                     }
                 }
             }
@@ -349,6 +380,12 @@ fn is_own(place: &Place) -> bool {
 fn is_list(chain: &str) -> bool {
     let chain = chain.to_ascii_lowercase();
     chain == TUNNEL || LISTS.iter().any(|list| chain.starts_with(list))
+}
+
+fn has_a_condition(rule: &[Value]) -> bool {
+    rule.iter().filter_map(named).any(|(kind, about)| {
+        kind == "match" || kind == "xt" && about["type"] == "match" && about["name"] != "comment"
+    })
 }
 
 fn names_a_source(rule: &[Value]) -> bool {

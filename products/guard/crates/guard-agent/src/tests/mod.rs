@@ -22,7 +22,7 @@ use tempfile::TempDir;
 use crate::faults::planned;
 use crate::{
     Arrival, Bridges, Change, Changed, Connection, Facts, Forwarded, Guard, Interface, Keep, Kept,
-    Listener, Refused, Release, Seat, Ssh, System,
+    Listener, Refused, Release, Route, Seat, Ssh, System,
 };
 
 const ADMIN: &str = "198.51.100.10:50000";
@@ -90,6 +90,13 @@ fn interface(name: &str, network: &str) -> Interface {
     }
 }
 
+fn route(network: &str, is_card: bool) -> Route {
+    Route {
+        network: network.parse().unwrap(),
+        is_card,
+    }
+}
+
 fn facts() -> Facts {
     Facts {
         listeners: ["0.0.0.0:22", "0.0.0.0:1500", "0.0.0.0:1501", "0.0.0.0:443"]
@@ -99,6 +106,7 @@ fn facts() -> Facts {
         ssh: Ssh {
             is_installed: true,
             is_running: true,
+            is_unheard: false,
             ports: BTreeSet::from([port(22)]),
         },
         panel: BTreeSet::from([port(1500)]),
@@ -107,6 +115,11 @@ fn facts() -> Facts {
             interface("lo", "127.0.0.1/8"),
             interface("eth0", "192.0.2.1/24"),
             interface("docker0", "172.17.0.1/16"),
+        ],
+        routes: vec![
+            route("0.0.0.0/0", true),
+            route("192.0.2.0/24", true),
+            route("172.17.0.0/16", false),
         ],
         bridges: Bridges {
             inner: BTreeSet::from(["docker0".to_owned()]),
@@ -370,7 +383,7 @@ impl Room {
     }
 
     fn state(&self) -> String {
-        let links = ["current", "next", "expired", "rebooted"].iter();
+        let links = ["current", "next", "expired", "rebooted", "reverted"].iter();
         let links: Vec<String> = links
             .filter_map(|name| {
                 let target = fs::read_link(self.root.join(name)).ok()?;

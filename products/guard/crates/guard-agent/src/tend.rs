@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU16;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ipnet::IpNet;
 use keel_guard_rules::foreign::Conflict;
-use keel_guard_rules::rules::Version;
+use keel_guard_rules::rules::{Published, Version};
 use keel_guard_rules::table::VersionId;
 use serde::Serialize;
 
@@ -18,6 +19,8 @@ pub struct Added {
     pub panel: BTreeSet<NonZeroU16>,
     pub nodes: BTreeSet<NonZeroU16>,
     pub uplinks: BTreeSet<String>,
+    pub published: BTreeSet<Published>,
+    pub always_from: BTreeSet<IpNet>,
 }
 
 #[derive(Debug, Default)]
@@ -27,6 +30,7 @@ pub struct Tended {
     pub was_restored: bool,
     pub rolled_back: Option<Why>,
     pub added: Added,
+    pub removed: BTreeSet<Published>,
     pub conflicts: BTreeSet<Conflict>,
     pub problems: Vec<Refused>,
 }
@@ -79,22 +83,30 @@ impl<S: System> Guard<S> {
         let Some(facts) = tended.note(self.facts()) else {
             return;
         };
-        let added = missing(&version, &facts);
-        if added == Added::default() {
+        let published = facts.published();
+        let added = missing(&version, &facts, &published, &self.always_from);
+        let removed = &version.server().published - &published;
+        if added == Added::default() && removed.is_empty() {
             return;
         }
-        let grown = grown(&version, &added).and_then(|grown| {
+        let grown = self.proven_system().and_then(|()| {
+            let grown = grown(&version, &added, published)?;
             let id = fresh_id(store)?;
             self.apply(store, Some(&current), &id, &grown)
         });
         if tended.note(grown).is_some() {
-            tended.added = added;
+            (tended.added, tended.removed) = (added, removed);
             tidy(store);
         }
     }
 }
 
-fn missing(version: &Version, facts: &Facts) -> Added {
+fn missing(
+    version: &Version,
+    facts: &Facts,
+    published: &BTreeSet<Published>,
+    always_from: &BTreeSet<IpNet>,
+) -> Added {
     let server = version.server();
     let new = |found: &BTreeSet<NonZeroU16>, known| found.difference(known).copied().collect();
     Added {
@@ -102,18 +114,25 @@ fn missing(version: &Version, facts: &Facts) -> Added {
         panel: new(&facts.panel, &server.panel),
         nodes: new(&facts.nodes, &server.nodes),
         uplinks: &facts.bridges.uplinks - version.uplinks(),
+        published: published - &server.published,
+        always_from: always_from - version.always_from(),
     }
 }
 
-fn grown(version: &Version, added: &Added) -> Result<Version, Refused> {
+fn grown(
+    version: &Version,
+    added: &Added,
+    published: BTreeSet<Published>,
+) -> Result<Version, Refused> {
     let mut server = version.server().clone();
     server.ssh.extend(&added.ssh);
     server.panel.extend(&added.panel);
     server.nodes.extend(&added.nodes);
+    server.published = published;
     Ok(Version::new(
         version.rules().clone(),
         server,
-        version.always_from().clone(),
+        version.always_from() | &added.always_from,
         version.uplinks() | &added.uplinks,
     )?)
 }

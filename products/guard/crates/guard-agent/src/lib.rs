@@ -9,6 +9,7 @@ mod machine;
 mod process;
 mod programs;
 mod refused;
+mod routes;
 mod seat;
 mod sockets;
 mod store;
@@ -24,5 +25,7 @@ pub use losses::{Loss, Party};
 pub use machine::Machine;
 pub use refused::Refused;
 pub use store::{ROOT, Why};
-pub use system::{Bridges, Connection, Facts, Interface, Listener, Release, Seat, Ssh, System};
+pub use system::{
+    Bridges, Connection, Facts, Interface, Listener, Release, Route, Seat, Ssh, System,
+};
 pub use tend::{Added, Tended};

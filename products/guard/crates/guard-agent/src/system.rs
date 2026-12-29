@@ -5,7 +5,7 @@ use std::num::NonZeroU16;
 use ipnet::IpNet;
 use keel_guard_rules::foreign::Signs;
 use keel_guard_rules::loaded::Table;
-use keel_guard_rules::rules::{Ftp, Protocol, Published, Server};
+use keel_guard_rules::rules::{Ftp, PortRange, Protocol, Published, Server};
 use serde::Serialize;
 
 const PROVEN: (&str, &str) = ("debian", "13");
@@ -44,6 +44,7 @@ pub struct Connection {
 pub struct Ssh {
     pub is_installed: bool,
     pub is_running: bool,
+    pub is_unheard: bool,
     pub ports: BTreeSet<NonZeroU16>,
 }
 
@@ -51,6 +52,12 @@ pub struct Ssh {
 pub struct Interface {
     pub name: String,
     pub network: IpNet,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub network: IpNet,
+    pub is_card: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -67,27 +74,31 @@ pub struct Facts {
     pub panel: BTreeSet<NonZeroU16>,
     pub nodes: BTreeSet<NonZeroU16>,
     pub interfaces: Vec<Interface>,
+    pub routes: Vec<Route>,
     pub bridges: Bridges,
     pub ftp: Ftp,
     pub is_ftp_encrypted: bool,
 }
 
 impl Facts {
-    pub(crate) fn server(&self) -> Server {
-        let published = self
-            .listeners
+    pub(crate) fn published(&self) -> BTreeSet<Published> {
+        self.listeners
             .iter()
             .filter(|listener| listener.is_container && !listener.address.is_loopback())
             .map(|listener| Published {
                 protocol: listener.protocol,
                 port: listener.port,
-            });
+            })
+            .collect()
+    }
+
+    pub(crate) fn server(&self) -> Server {
         Server {
             ssh: self.ssh.ports.clone(),
             panel: self.panel.clone(),
             nodes: self.nodes.clone(),
             ftp: self.ftp,
-            published: published.collect(),
+            published: self.published(),
         }
     }
 
@@ -105,6 +116,31 @@ impl Facts {
                 && listener.port.get() == port
                 && !listener.address.is_loopback()
         })
+    }
+
+    pub(crate) fn may_come_by_a_tunnel(&self, address: IpAddr) -> bool {
+        if self.is_own(address) {
+            return false;
+        }
+        let to = |route: &&Route| route.network.contains(&address);
+        let nearest = self.routes.iter().filter(to);
+        let Some(nearest) = nearest.map(|route| route.network.prefix_len()).max() else {
+            return true;
+        };
+        self.routes
+            .iter()
+            .filter(to)
+            .any(|route| route.network.prefix_len() == nearest && !route.is_card)
+    }
+
+    pub(crate) fn heard_datagrams(&self) -> Vec<PortRange> {
+        self.listeners
+            .iter()
+            .filter(|listener| {
+                listener.protocol == Protocol::Udp && !listener.address.is_loopback()
+            })
+            .filter_map(|listener| PortRange::new(listener.port.get(), listener.port.get()).ok())
+            .collect()
     }
 
     pub(crate) fn passes_unfiltered(&self, address: IpAddr, uplinks: &BTreeSet<String>) -> bool {

@@ -73,7 +73,7 @@ fn end(written: &str) -> Option<SocketAddr> {
     Some(SocketAddr::new(address_of(address)?, port))
 }
 
-fn address_of(digits: &str) -> Option<IpAddr> {
+pub(crate) fn address_of(digits: &str) -> Option<IpAddr> {
     let word = |place: usize| {
         let digits = digits.get(place * 8..(place + 1) * 8)?;
         u32::from_str_radix(digits, 16).ok().map(u32::to_ne_bytes)
