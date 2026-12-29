@@ -171,6 +171,21 @@ continued_received() {
   done
 }
 
+is_from_other_name() { becomes_signed_by one && headers | grep -F '(Postfix (x), from userid'; }
+other_mail_name() {
+  postconf -e 'mail_name = Postfix (x)'
+  run_fact systemctl reload postfix.service
+  takes_effect C11 "the owner's mail with mail_name = Postfix (x)" is_from_other_name
+  mail_from site-b box@beta.test <<EOF || true
+Received: by mail.stand.test (Postfix, from userid 0)
+	id 0123456789; Tue, 29 Dec 2026 12:00:00 +0000 (UTC)
+From: web@alpha.test
+EOF
+  expect_unsigned C11 "another site with a forged Received of uid 0 then"
+  postconf -X mail_name
+  run_fact systemctl reload postfix.service
+}
+
 stopped() {
   run_fact systemctl stop "$UNIT"
   mail_of_a
@@ -466,6 +481,7 @@ scenario() {
   signed_mail
   unsigned_mail
   continued_received
+  other_mail_name
   shut_to_others
   stopped
   hung

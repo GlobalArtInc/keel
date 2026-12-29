@@ -616,8 +616,8 @@ stopped, and its configuration is not touched.
   SMTP goes through the service `cleanup` as before. The rest of the file stays as it is.
 - `keel-cleanup` reads `/etc/keel-mail-filter/origin` as its `header_checks`. The rules drop
   every header `X-Keel-Origin` a program has written and add one with the number of the user postfix
-  names in the first parentheses of the `Received` line of its own; what a letter manages to append to
-  that line stands behind them and is not read. `sign.lua` reads it and lets the domain of `From` be signed
+  names on the first line of its own `Received`; what a letter manages to append to that header stands on
+  the lines after it and is not read. `sign.lua` reads it and lets the domain of `From` be signed
   only when `/var/lib/keel-panel-dkim/signers` names that user for that domain.
   The file is root's and lies outside the `file_roots` of the policy, so the panel cannot rewrite it.
   `mime_header_checks` and `nested_header_checks` are written out empty: by default postfix takes
