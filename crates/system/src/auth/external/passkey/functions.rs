@@ -13,7 +13,7 @@ use keel_sdk::types::ErrorCode;
 
 use super::super::super::admission::{self, Entry, Factor};
 use super::super::super::entity::{method, passkey};
-use super::super::super::functions::{LoggedIn, Nothing, http_client};
+use super::super::super::functions::{LoggedIn, http_client};
 use super::super::super::limits::Lockout;
 use super::super::super::mail::SETTING_SHELL_URL;
 use super::super::super::password::{self, Passwords};
@@ -36,6 +36,13 @@ const CLIENT_DATA_CHARS: u32 = chars_of(4096);
 const AUTHENTICATOR_DATA_CHARS: u32 = chars_of(2048);
 const SIGNATURE_CHARS: u32 = chars_of(1024);
 const USER_HANDLE_CHARS: u32 = chars_of(64);
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde")]
+#[schemars(crate = "keel_sdk::schemars")]
+pub struct PasskeyAsk {
+    pub remember: Option<bool>,
+}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
@@ -330,19 +337,21 @@ async fn check_password(tx: &Db, principal: Id) -> Result<()> {
 }
 
 pub fn challenge(external: Arc<External>) -> FunctionDef {
-    function::<Nothing, PasskeyChallenge>("auth.passkey.challenge")
+    function::<PasskeyAsk, PasskeyChallenge>("auth.passkey.challenge")
         .kind(Kind::Action)
         .mode(Mode::Read)
         .level(Level::Guest)
         .unowned()
-        .handler(move |call: Call<Nothing>| {
+        .handler(move |call: Call<PasskeyAsk>| {
             let external = external.clone();
             async move {
                 let client = http_client(&call)?;
                 let place = place(&call, switch()).await?.ok_or_else(method_unknown)?;
                 let now = call.require::<dyn Clock>()?.now();
                 let flow = Flow::Passkey(PasskeyFlow {
-                    purpose: Purpose::SignIn,
+                    purpose: Purpose::SignIn {
+                        remember: call.params().remember.unwrap_or_default(),
+                    },
                 });
                 let started = external.flows.begin(flow, client.ip, now)?;
                 Ok(PasskeyChallenge {
@@ -367,9 +376,9 @@ pub fn verify(external: Arc<External>, lockout: Arc<Lockout>) -> FunctionDef {
                 let answer = call.params();
                 let now = call.require::<dyn Clock>()?.now();
                 let taken = take(&external.flows, &answer.client_data, now)?;
-                if !matches!(taken.purpose, Purpose::SignIn) {
+                let Purpose::SignIn { remember } = taken.purpose else {
                     return Err(stale());
-                }
+                };
                 let place = place(&call, switch().lock_shared())
                     .await?
                     .ok_or_else(stale)?;
@@ -378,6 +387,7 @@ pub fn verify(external: Arc<External>, lockout: Arc<Lockout>) -> FunctionDef {
                     principal: row.principal_id.parse().map_err(|_| unreadable(&row))?,
                     method: PASSKEY,
                     factor: Factor::Trusted,
+                    remember,
                     refused: unaccepted,
                 };
                 admission::admit(&call, &lockout, entry).await

@@ -41,6 +41,7 @@ const LOGGED_GROUPS: usize = 100;
 pub struct ProviderStart {
     #[schemars(length(min = 1, max = 26))]
     pub method: String,
+    pub remember: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -111,7 +112,9 @@ pub fn start(external: Arc<External>) -> FunctionDef {
                 let settings = &service.settings;
                 let [nonce, verifier, binder] = [secret()?, secret()?, secret()?];
                 let begun = Flow::Provider(ProviderFlow {
-                    purpose: Purpose::SignIn,
+                    purpose: Purpose::SignIn {
+                        remember: call.params().remember.unwrap_or_default(),
+                    },
                     method: settings.id.clone(),
                     revision: settings.revision,
                     nonce: nonce.clone(),
@@ -239,7 +242,7 @@ pub fn finish(external: Arc<External>, lockout: Arc<Lockout>) -> FunctionDef {
                 let proof = external
                     .flows
                     .proven(params.state.expose(), now)
-                    .filter(|proof| matches!(proof.purpose, Purpose::SignIn))
+                    .filter(|proof| matches!(proof.purpose, Purpose::SignIn { .. }))
                     .filter(|proof| proof.method == params.method)
                     .ok_or_else(unproven)?;
                 let row = held(&call, &proof).await?;
@@ -252,6 +255,7 @@ pub fn finish(external: Arc<External>, lockout: Arc<Lockout>) -> FunctionDef {
                     } else {
                         Factor::Ask
                     },
+                    remember: matches!(proof.purpose, Purpose::SignIn { remember: true }),
                     refused: flow,
                 };
                 admission::admit(&call, &lockout, entry).await
@@ -392,7 +396,7 @@ fn mismatch(
     let bound = session::hash(binder.expose());
     let same_browser = bound.as_bytes().ct_eq(begun.binder.as_bytes());
     let same_purpose = match &begun.purpose {
-        Purpose::SignIn => !own,
+        Purpose::SignIn { .. } => !own,
         Purpose::Own(owner) => {
             let session = call.client().and_then(|client| client.session.as_deref());
             own && owner.principal == call.principal().id && session == Some(owner.session.as_str())

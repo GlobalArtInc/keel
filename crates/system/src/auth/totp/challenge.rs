@@ -29,6 +29,7 @@ pub async fn create(
     client: &Client,
     now: DateTime<Utc>,
     method: &str,
+    remember: bool,
 ) -> Result<Secret> {
     let challenge = hex(&random_bytes(CHALLENGE_LEN)?);
     login_challenge::ActiveModel {
@@ -39,6 +40,7 @@ pub async fn create(
         used_at: Set(None),
         created_at: Set(now),
         method: Set(Some(method.to_owned())),
+        remember: Set(remember),
     }
     .insert(db)
     .await?;

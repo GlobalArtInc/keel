@@ -36,6 +36,12 @@ info:
           "string",
           "null"
         ]
+      },
+      "remember": {
+        "type": [
+          "boolean",
+          "null"
+        ]
       }
     },
     "required": [

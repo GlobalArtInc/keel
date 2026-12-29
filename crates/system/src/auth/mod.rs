@@ -62,7 +62,7 @@ pub use reset::{
 pub use session::{
     ABSOLUTE_HOURS, IDLE_MINUTES, KIND_SESSION, KIND_SU, REASON_LOGOUT, REASON_PASSWORD,
     REASON_REPLACED, REASON_REVOKED, REASON_SU_EXIT, REASON_SU_REFUSED, REASON_SUSPENDED,
-    TOKEN_PREFIX,
+    REMEMBER_DAYS, REMEMBER_MAX_DAYS, TOKEN_PREFIX,
 };
 pub use standing::INACTIVE as ACCOUNT_INACTIVE;
 pub use su::{ENDED as SU_ENDED, PERMISSION as SU};
@@ -84,6 +84,7 @@ use totp::functions::PERMISSION_MANAGE as TOTP_MANAGE;
 pub use policy::{
     SETTING_LOCKOUT_MINUTES, SETTING_LOCKOUT_THRESHOLD, SETTING_PASSWORD_MIN_LENGTH,
     SETTING_RATE_GUEST_PER_MINUTE, SETTING_SESSION_ABSOLUTE_HOURS, SETTING_SESSION_IDLE_MINUTES,
+    SETTING_SESSION_REMEMBER_DAYS, SETTING_SESSION_REMEMBER_MAX_DAYS,
 };
 
 static MIGRATIONS: migrator::Migrations =
@@ -108,11 +109,21 @@ impl State {
     }
 }
 
-fn settings() -> [SettingDef; 8] {
+fn settings() -> [SettingDef; 10] {
     [
         SettingDef::new(SETTING_PASSWORD_MIN_LENGTH, schema_for!(u32)).default(PASSWORD_MIN_LENGTH),
         SettingDef::new(SETTING_SESSION_IDLE_MINUTES, schema_for!(u32)).default(IDLE_MINUTES),
         SettingDef::new(SETTING_SESSION_ABSOLUTE_HOURS, schema_for!(u32)).default(ABSOLUTE_HOURS),
+        SettingDef::new(
+            SETTING_SESSION_REMEMBER_DAYS,
+            json_schema!({ "type": "integer", "minimum": 0, "maximum": 365 }),
+        )
+        .default(REMEMBER_DAYS),
+        SettingDef::new(
+            SETTING_SESSION_REMEMBER_MAX_DAYS,
+            json_schema!({ "type": "integer", "minimum": 1, "maximum": 365 }),
+        )
+        .default(REMEMBER_MAX_DAYS),
         SettingDef::new(SETTING_LOCKOUT_THRESHOLD, schema_for!(u32)).default(LOCKOUT_THRESHOLD),
         SettingDef::new(SETTING_LOCKOUT_MINUTES, schema_for!(u32)).default(LOCKOUT_MINUTES),
         SettingDef::new(SETTING_RATE_GUEST_PER_MINUTE, schema_for!(u32)).default(GUEST_PER_MINUTE),
@@ -609,6 +620,16 @@ mod tests {
                 (
                     SETTING_SESSION_ABSOLUTE_HOURS,
                     Some(&json!(12)),
+                    Level::Admin
+                ),
+                (
+                    SETTING_SESSION_REMEMBER_DAYS,
+                    Some(&json!(30)),
+                    Level::Admin
+                ),
+                (
+                    SETTING_SESSION_REMEMBER_MAX_DAYS,
+                    Some(&json!(90)),
                     Level::Admin
                 ),
                 (SETTING_LOCKOUT_THRESHOLD, Some(&json!(5)), Level::Admin),

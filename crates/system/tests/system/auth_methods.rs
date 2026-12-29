@@ -407,7 +407,7 @@ async fn a_method_that_cannot_work_is_broken_and_a_guest_learns_only_what_to_dra
     outside_methods(&harness).await;
     assert_eq!(
         offered(&harness).await,
-        json!({ "methods": [], "passkey": false })
+        json!({ "methods": [], "passkey": false, "rememberDays": 30 })
     );
     execute(
         &harness,
@@ -416,7 +416,7 @@ async fn a_method_that_cannot_work_is_broken_and_a_guest_learns_only_what_to_dra
     .await;
     assert_eq!(
         offered(&harness).await,
-        json!({ "address": SHELL, "methods": [], "passkey": true })
+        json!({ "address": SHELL, "methods": [], "passkey": true, "rememberDays": 30 })
     );
     let broken = [
         format!("{STAFF} broken"),
@@ -433,7 +433,7 @@ async fn a_method_that_cannot_work_is_broken_and_a_guest_learns_only_what_to_dra
         assert_eq!(states[2..], broken, "{url}");
         assert_eq!(
             offered(&harness).await,
-            json!({ "methods": [], "passkey": false }),
+            json!({ "methods": [], "passkey": false, "rememberDays": 30 }),
             "{url}"
         );
     }

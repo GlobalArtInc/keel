@@ -952,9 +952,10 @@ credential is authenticated, the transport hands an `X-Keel-On-Behalf-Of` header
 `OnBehalf { act_for(caller, header, db) }` contributions, and the first that answers a principal
 supplies the principal of the call; a header none accepts answers `403 keel.error.on_behalf`
 ([07-ecosystem.md](07-ecosystem.md)). A handler records `SessionChange { Set(Secret) |
-Clear }` through `CallExt::session()`, and the dispatcher carries it to the transport only for a
-write that committed or a read that completed, so a call that fails after recording it answers
-without `Set-Cookie`. `PrincipalSource { by_id, by_login, by_external, of_external_id, create }`
+Keep { token, seconds } | Clear }` through `CallExt::session()`, and the dispatcher carries it to
+the transport only for a write that committed or a read that completed, so a call that fails after
+recording it answers without `Set-Cookie`; the cookie of `Keep` alone carries an age, its
+`seconds`. `PrincipalSource { by_id, by_login, by_external, of_external_id, create }`
 is the kernel's lookup over `keel_principal`, answering the stored principal with `via: internal`,
 no actor and the full scope, so that `auth` resolves logins and session rows to principals and
 `peers` creates the principal of a link and finds a customer by its external identity without SQL
@@ -1182,6 +1183,24 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - The session cookie is `__Host-keel_session`, one for the installation whatever products are
   enabled; the `__Host-` prefix is why the installation listens on TLS only from its first start
   ([09-operations.md](09-operations.md)).
+- A session ends after `auth.session.idle_minutes` (30) without a request and at the latest
+  `auth.session.absolute_hours` (12) after the sign-in; its cookie has no age and goes with the
+  browser. A person may ask to be kept signed in on the device with `remember` at the first step of
+  a sign-in: `auth.login`, `auth.provider.start` or `auth.passkey.challenge`. Such a session is
+  `remembered` in its row and ends after `auth.session.remember_days` (30, from 0 to 365) without a
+  request and at the latest `auth.session.remember_max_days` (90, from 1 to 365) after the sign-in,
+  the nearer end winning. Its cookie carries a `Max-Age` up to the absolute end and is not sent
+  anew; the idle end is the server's to judge. The choice waits on the server, with the begun
+  sign-in or in the row of `auth_login_challenge`, and no later step takes it. With 0 days nothing
+  is kept: the choice is not offered, asking for it all the same opens an ordinary session, and one
+  already kept is renewed by the ordinary idle time. The absolute end is fixed at the sign-in: a
+  change of the settings, 0 days included, does not move it for a session already open. Every
+  request renews the idle end by the time of the kind of the session, never past the absolute end,
+  and notes its moment in `active_at`. A
+  sign-in by a one-time key, one of a peer link included, is never kept, and a `su` child is of the
+  kind of its parent. All that ends an ordinary session ends a kept one. There is no session
+  without an end: the panel has the rights of root, and whoever copied such a cookie would have them
+  for good.
 - `auth.login` is a function of level `guest`, so rate limiting, audit and hooks apply to it
   like to any other function. A login goes on when its client closes the connection
   ([02-functions.md](02-functions.md)): it still ends the session the request came with, and the
@@ -1307,7 +1326,8 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   method that is on works while `auth.shell_url` is a usable `https` address and its secret opens,
   and reads `broken` otherwise. `auth.method.list`, `get`, `new`, `create`, `update`, `check`,
   `enable`, `disable` and `delete` are the administrator's; `auth.method.offered`, a guest
-  function, names the methods that work, the address of the panel and nothing else. `create`
+  function, names the methods that work, the address of the panel, `rememberDays`, the days a kept
+  session stands without a request (0 when keeping is not offered), and nothing else. `create`
   reads the discovery document of the provider in a `before` hook, outside the transaction;
   kind, issuer and tenant never change afterwards. `check` reads the document and the keys and
   exchanges a code known to be wrong, to tell whether the provider accepts the client; for a
@@ -1410,9 +1430,10 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   own sessions, a reseller its subtree, the administrator all) that returns only the sessions
   neither revoked nor past their idle or absolute end: the user, the address, `lastActivity` and
   `session`, the text of "this session" in the caller's language on the row of the current session
-  and `null` on the others; `lastActivity` is the idle end less the idle lifetime the session was
-  last touched with (the setting of its own account), never before its creation and never after now,
-  and the rows come most recently active first. "Sign out" is hidden on the current row. The full screen
+  and `null` on the others; `lastActivity` is the moment of the last request, `active_at` of the row,
+  or the idle end less the idle lifetime of its account for a row without one, from before the column
+  existed, never before its creation and never after now, and the rows come most recently active
+  first. "Sign out" is hidden on the current row. The full screen
   `auth.session.list` shows every session, its `login` first.
 
 ### settings

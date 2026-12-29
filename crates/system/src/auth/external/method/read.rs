@@ -11,6 +11,7 @@ use keel_sdk::system::{SecretCipher, Texts};
 use super::super::super::entity::{identity, method, passkey, password, session};
 use super::super::super::functions::Nothing;
 use super::super::super::mail::SETTING_SHELL_URL;
+use super::super::super::policy::remember_days;
 use super::super::super::session::KIND_SESSION;
 use super::super::settings::{Kind as ServiceKind, usable};
 use super::super::{Address, PASSKEY, address, redirect};
@@ -113,13 +114,14 @@ pub struct OfferedMethod {
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(crate = "keel_sdk::serde")]
-#[schemars(crate = "keel_sdk::schemars")]
+#[serde(crate = "keel_sdk::serde", rename_all = "camelCase")]
+#[schemars(crate = "keel_sdk::schemars", rename_all = "camelCase")]
 pub struct Offered {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     pub methods: Vec<OfferedMethod>,
     pub passkey: bool,
+    pub remember_days: u32,
 }
 
 #[derive(Default)]
@@ -327,6 +329,7 @@ fn offer(
     rows: Vec<method::Model>,
     address: Option<&Address>,
     cipher: &dyn SecretCipher,
+    remember_days: u32,
     name: impl Fn(&method::Model) -> String,
 ) -> Offered {
     let mut passkey = false;
@@ -352,6 +355,7 @@ fn offer(
             .map(|address| address.origin.clone()),
         methods,
         passkey,
+        remember_days,
     }
 }
 
@@ -467,10 +471,15 @@ pub fn offered() -> FunctionDef {
             let texts = call.require::<dyn Texts>()?;
             let cipher = call.require::<dyn SecretCipher>()?;
             let address = shell_address(&call).await?;
+            let days = remember_days(&call).await?;
             let lang = call.principal().lang.as_str();
-            Ok(offer(rows, address.as_ref(), cipher.as_ref(), |row| {
-                name_of(texts.as_ref(), lang, row)
-            }))
+            Ok(offer(
+                rows,
+                address.as_ref(),
+                cipher.as_ref(),
+                days,
+                |row| name_of(texts.as_ref(), lang, row),
+            ))
         })
 }
 
@@ -530,7 +539,7 @@ mod tests {
             foreign,
         ];
         let offered = |rows, address| {
-            let offered = offer(rows, address, &Plain, |row| row.id.to_uppercase());
+            let offered = offer(rows, address, &Plain, 30, |row| row.id.to_uppercase());
             keel_sdk::serde_json::to_value(offered).expect("json")
         };
         assert_eq!(
@@ -541,10 +550,11 @@ mod tests {
                     { "id": "staff", "kind": "oidc", "name": "STAFF" },
                     { "id": "github", "kind": "github", "name": "GITHUB" }
                 ],
-                "passkey": true
+                "passkey": true,
+                "rememberDays": 30
             })
         );
-        let nothing = json!({ "methods": [], "passkey": false });
+        let nothing = json!({ "methods": [], "passkey": false, "rememberDays": 30 });
         assert_eq!(offered(rows.clone(), None), nothing);
         assert_eq!(offered(rows[..1].to_vec(), Some(&shell)), nothing);
     }

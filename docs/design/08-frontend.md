@@ -1424,7 +1424,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   route `/auth/callback/:method`, which strips the query before it calls anything, refuses a return
   with no record of its own, and finishes a sign-in with `auth.provider.finish` or a link with
   `auth.identity.confirm`, repeating on `auth.error.busy`. A sign-in that asks for the second factor
-  goes on to the code screen with the challenge held in memory, never in the address.
+  goes on to the code screen with the challenge held in memory, never in the address. When the list
+  answers `rememberDays` above zero, a box "Keep me signed in on this device" with those days on a
+  second line stands between the password and the button, unticked at first. A ticked box is sent
+  with the first step only (`auth.login`, `auth.provider.start`, `auth.passkey.challenge`): the
+  server carries the choice through the second factor and the return from a service, and the page
+  never stores it.
 - The OwnLate to `PHX_LABELS` bridge feeds the labels phoenix-ui components need from the `phx.*`
   namespace of the translation bundles: the shell provides `PHX_LABELS` with a live object that
   reads `phx.*` of the loaded catalogue, so a language switch changes the labels in place without

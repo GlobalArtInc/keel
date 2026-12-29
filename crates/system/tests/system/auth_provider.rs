@@ -150,15 +150,22 @@ impl Bench {
             .await
     }
 
-    async fn begin_from(&self, client: &str, method: &str) -> Value {
+    async fn begin_with(&self, client: &str, params: Value) -> Value {
         let headers = [("x-forwarded-for", client)];
-        let answer = self
-            .post(START, &headers, &json!({ "method": method }))
-            .await;
+        let answer = self.post(START, &headers, &params).await;
         assert_eq!(answer.status, 200, "{}", answer.body);
         let left = answer.json()["data"].clone();
         let code = self.idp.approve(left["url"].as_str().expect("an address"));
-        json!({ "method": method, "state": left["state"], "binder": left["binder"], "code": code })
+        json!({
+            "method": params["method"],
+            "state": left["state"],
+            "binder": left["binder"],
+            "code": code,
+        })
+    }
+
+    async fn begin_from(&self, client: &str, method: &str) -> Value {
+        self.begin_with(client, json!({ "method": method })).await
     }
 
     async fn begin(&self, method: &str) -> Value {
@@ -259,6 +266,23 @@ async fn each_kind_of_service_opens_a_session_that_remembers_the_method_and_ends
         let error = start.json()["error"]["fields"][0].clone();
         assert_eq!(error["key"], json!("auth.error.method_unknown"), "{kind}");
     }
+    bench.stop().await;
+}
+
+#[tokio::test]
+async fn the_choice_to_be_kept_waits_on_the_server_for_the_answer_of_the_service() {
+    let bench = Bench::new().await;
+    let staff = bench.staff().await;
+    for remember in [true, false] {
+        let params = json!({ "method": staff, "remember": remember });
+        let answer = bench.begin_with("192.0.2.1", params).await;
+        let back = bench.finish(&answer).await;
+        entered(&back);
+        let set_cookie = back.set_cookie().expect("a Set-Cookie header");
+        assert_eq!(set_cookie.contains("; Max-Age="), remember, "{set_cookie}");
+    }
+    let kept = "SELECT remembered::text FROM auth_session ORDER BY remembered";
+    assert_eq!(bench.rows(kept).await, ["false", "true"]);
     bench.stop().await;
 }
 

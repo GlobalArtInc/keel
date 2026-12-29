@@ -210,7 +210,7 @@ pub fn verify(attempts: Arc<Attempts>, lockout: Arc<Lockout>) -> FunctionDef {
                     return Err(challenge_refused());
                 }
                 let method = pending.method.as_deref().unwrap_or(PASSWORD);
-                admission::complete(&call, &lockout, principal, method).await
+                admission::complete(&call, &lockout, principal, method, pending.remember).await
             }
         })
 }

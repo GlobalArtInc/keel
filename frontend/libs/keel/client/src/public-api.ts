@@ -68,6 +68,7 @@ export type {
   OwnPassword,
   PasskeyAdded,
   PasskeyChallenge,
+  PasskeyChallengeParams,
   PasskeyCreation,
   PasskeyUser,
   ProviderStarted,

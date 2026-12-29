@@ -1958,6 +1958,12 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "remember": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -3271,11 +3277,17 @@
                         },
                         "passkey": {
                           "type": "boolean"
+                        },
+                        "rememberDays": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
                         }
                       },
                       "required": [
                         "methods",
-                        "passkey"
+                        "passkey",
+                        "rememberDays"
                       ]
                     },
                     "meta": {
@@ -3797,8 +3809,16 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "Nothing",
-                "type": "object"
+                "title": "PasskeyAsk",
+                "type": "object",
+                "properties": {
+                  "remember": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                }
               }
             }
           }
@@ -4551,6 +4571,12 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 26
+                  },
+                  "remember": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   }
                 },
                 "required": [

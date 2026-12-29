@@ -324,54 +324,54 @@ async fn the_active_list_leaves_out_revoked_and_expired_sessions_keeps_the_reach
 }
 
 #[tokio::test]
-async fn the_last_activity_is_the_idle_end_less_the_idle_lifetime_and_never_a_moment_in_the_future()
-{
+async fn the_last_activity_is_the_last_request_orders_the_sessions_and_is_never_in_the_future() {
     use keel_sdk::chrono::{DateTime, Duration, Utc};
     let (harness, http) = boot().await;
     let first = login(&http, "a1", "a1/first").await;
-    login(&http, "a1", "a1/quiet").await;
-    login(&http, "a1", "a1/ahead").await;
-    for (agent, created, idle_until) in [
+    for (agent, changes) in [
         (
-            "a1/quiet",
-            "now() - interval '3 hours'",
-            "now() + interval '10 minutes'",
+            "a1/before",
+            "created_at = now() - interval '3 hours', active_at = NULL, \
+             idle_until = now() + interval '5 minutes'",
         ),
-        ("a1/ahead", "now()", "now() + interval '2 days'"),
+        (
+            "a1/kept",
+            "created_at = now() - interval '3 hours', remembered = TRUE, \
+             active_at = now() - interval '20 minutes', \
+             idle_until = now() + interval '9 days', absolute_until = now() + interval '9 days'",
+        ),
+        ("a1/ahead", "active_at = now() + interval '2 days'"),
     ] {
+        login(&http, "a1", agent).await;
         let changed = harness
             .database()
             .rows(&format!(
-                "UPDATE auth_session SET created_at = {created}, idle_until = {idle_until} \
-                 WHERE user_agent = '{agent}' RETURNING id_hash"
+                "UPDATE auth_session SET {changes} WHERE user_agent = '{agent}' RETURNING id_hash"
             ))
             .await;
         assert_eq!(changed.len(), 1);
     }
     let seen = active(&http, &first).await;
     let now = Utc::now();
-    let mut ages: Vec<Duration> = seen
+    let ages: Vec<i64> = seen
         .iter()
         .map(|row| {
-            let moment =
-                DateTime::parse_from_rfc3339(row["lastActivity"].as_str().expect("a moment"))
-                    .expect("an instant")
-                    .with_timezone(&Utc);
+            let moment: DateTime<Utc> = row["lastActivity"]
+                .as_str()
+                .expect("a moment")
+                .parse()
+                .expect("an instant");
             assert!(
                 moment <= now + Duration::seconds(2),
                 "{moment} is ahead of {now}"
             );
-            now - moment
+            (now - moment).num_minutes()
         })
         .collect();
-    ages.sort();
-    assert_eq!(ages.len(), 3, "{seen:?}");
-    assert!(ages[1] < Duration::minutes(1), "{ages:?}");
-    assert!(ages[0] < Duration::minutes(1), "{ages:?}");
-    assert!(
-        (Duration::minutes(19)..Duration::minutes(21)).contains(&ages[2]),
-        "{ages:?}"
-    );
+    assert_eq!(ages.len(), 4, "{seen:?}");
+    assert_eq!(ages[..2], [0, 0], "{ages:?}");
+    assert!((19..=21).contains(&ages[2]), "{ages:?}");
+    assert!((24..=26).contains(&ages[3]), "{ages:?}");
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

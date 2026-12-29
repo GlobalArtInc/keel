@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use keel_sdk::SettingsSource;
 use keel_sdk::chrono::{DateTime, Duration, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Select};
+use keel_sdk::sea_orm::sea_query::NullOrdering;
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, Order, QueryFilter, QueryOrder, Select};
 use keel_sdk::system::{CallExt, PrincipalSource, SessionChange, Texts};
 
 use super::super::entity::session;
@@ -136,6 +137,7 @@ impl ListSource for ActiveSource {
             .filter(session::Column::RevokedAt.is_null())
             .filter(session::Column::IdleUntil.gt(now))
             .filter(session::Column::AbsoluteUntil.gt(now))
+            .order_by_with_nulls(session::Column::ActiveAt, Order::Desc, NullOrdering::Last)
             .order_by_desc(session::Column::IdleUntil)
             .order_by_asc(session::Column::IdHash);
         let page = fetch_page(select, call, spec).await?;
@@ -175,8 +177,10 @@ fn last_activity(
     idle: Option<&Duration>,
     now: DateTime<Utc>,
 ) -> DateTime<Utc> {
-    let touched = idle.map_or(row.created_at, |idle| row.idle_until - *idle);
-    touched.max(row.created_at).min(now)
+    row.active_at
+        .or_else(|| idle.map(|idle| row.idle_until - *idle))
+        .map_or(row.created_at, |touched| touched.max(row.created_at))
+        .min(now)
 }
 
 async fn idles_of(
@@ -185,7 +189,7 @@ async fn idles_of(
 ) -> Result<BTreeMap<String, Duration>> {
     let settings = call.require::<dyn SettingsSource>()?;
     let mut idles = BTreeMap::new();
-    for row in rows {
+    for row in rows.iter().filter(|row| row.active_at.is_none()) {
         if idles.contains_key(&row.account_id) {
             continue;
         }
@@ -193,7 +197,7 @@ async fn idles_of(
             KeelError::internal("auth.error.session_account")
                 .param("account", row.account_id.as_str())
         })?;
-        let idle = idle_of(settings.as_ref(), account, call.db()).await?;
+        let idle = idle_of(settings.as_ref(), account, row.remembered, call.db()).await?;
         idles.insert(row.account_id.clone(), idle);
     }
     Ok(idles)

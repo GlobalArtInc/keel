@@ -126,6 +126,8 @@ pub mod session {
         pub su_id_hash: Option<String>,
         pub link_principal_id: Option<String>,
         pub method: Option<String>,
+        pub remembered: bool,
+        pub active_at: Option<DateTimeUtc>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -315,6 +317,7 @@ pub mod login_challenge {
         pub used_at: Option<DateTimeUtc>,
         pub created_at: DateTimeUtc,
         pub method: Option<String>,
+        pub remember: bool,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

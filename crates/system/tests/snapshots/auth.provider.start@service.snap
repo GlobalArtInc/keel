@@ -21,6 +21,12 @@ info:
         "type": "string",
         "minLength": 1,
         "maxLength": 26
+      },
+      "remember": {
+        "type": [
+          "boolean",
+          "null"
+        ]
       }
     },
     "required": [
