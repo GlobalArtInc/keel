@@ -1412,6 +1412,53 @@ for file in deploy/systemd/*; do
   check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_|GUARD_|MAIL_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh
 done
 
+remove_signer_under() {
+  bash -c '
+eval "$(sed "\$d" deploy/uninstall.sh)"
+set -Eeuo pipefail
+dir=$1
+UNIT_DIR=$dir/units
+MASTER_CF=$dir/master.cf
+MAIL_FILTER_FILES=("$dir/filter")
+has_systemd() { return 0; }
+systemctl() {
+  echo "$*" >>"$dir/calls"
+  [ "$1" != reload ] || [ ! -e "$dir/reload-fails" ]
+}
+postfix() { :; }
+postconf() {
+  [ ! -e "$dir/postconf-fails" ] || return 1
+  case "$1 $2" in
+    "-P -X") sed -i.old "/^  -o cleanup_service_name=keel-cleanup$/d" "$MASTER_CF" ;;
+    "-M -X") sed -i.old "/^keel-cleanup /,\$d" "$MASTER_CF" ;;
+    "-P "*) sed -n "s|^  -o cleanup_service_name=|pickup/unix/cleanup_service_name = |p" "$MASTER_CF" ;;
+    "-M "*) grep "^keel-cleanup " "$MASTER_CF" ;;
+  esac
+}
+remove_mail_filter
+' bash "$1" >/dev/null 2>"$1/said"
+}
+signer_left() {
+  printf '%s %s %s\n' "$([ -e "$1/filter/origin" ] && echo files || echo none)" \
+    "$(grep -c keel-cleanup "$1/master.cf")" "$(grep -c '^reload postfix.service$' "$1/calls")"
+}
+mail_dir=$(mktemp -d)
+mkdir -p "$mail_dir/filter" "$mail_dir/units"
+touch "$mail_dir/filter/origin" "$mail_dir/calls" "$mail_dir/postconf-fails"
+printf '%s\n' 'pickup unix n - y 60 1 pickup' '  -o cleanup_service_name=keel-cleanup' '# not keel' 'keel-cleanup unix n - n - 0 cleanup' '  -v' >"$mail_dir/master.cf"
+remove_signer_under "$mail_dir"
+check "uninstall.sh keeps the files of the signer while postconf fails and master.cf names them" test "$(signer_left "$mail_dir")" = "files 2 0"
+check "and says that they stay" grep -qF 'stay' "$mail_dir/said"
+rm "$mail_dir/postconf-fails"
+touch "$mail_dir/reload-fails"
+remove_signer_under "$mail_dir"
+check "uninstall.sh keeps the files of the signer when postfix is not reloaded" test "$(signer_left "$mail_dir")" = "files 0 1"
+rm "$mail_dir/reload-fails"
+printf '# keel-cleanup was here\n' >>"$mail_dir/master.cf"
+remove_signer_under "$mail_dir"
+check "a second uninstall.sh reloads postfix and then removes them" test "$(signer_left "$mail_dir")" = "none 1 2"
+rm -rf "$mail_dir"
+
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
 check "the installer of a node never names Postgres" test "$(grep -ciE 'postgres|psql|pg_|run_keel|keel-update|keel\.service' <<<"$node_part")" = "0"
 check "the installer of a node evaluates nothing it is given" test "$(grep -cE '\beval\b|bash -c|sh -c' <<<"$node_part")" = "0"

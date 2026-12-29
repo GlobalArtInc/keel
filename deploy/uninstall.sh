@@ -21,6 +21,7 @@ MAIL_UNITS=(keel-mail-filter.service)
 MAIL_FILTER_FILES=(/etc/keel-mail-filter /var/lib/keel-mail-filter)
 MAIL_FILTER_USER=keel-mail-filter
 MAIL_KEYS=/var/lib/keel-panel-dkim
+MASTER_CF=/etc/postfix/master.cf
 CONTAINER_SLICE=keel-containers.slice
 CONTAINER_PARENT_SLICE=keel.slice
 CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
@@ -236,7 +237,7 @@ confirm() {
   if has_guard; then
     say "  The firewall of keel is turned off: the ports it closed are open again."
   fi
-  if [ -n "$(mail_settings)" ]; then
+  if names_mail_filter; then
     say "  The mail the programs of this server send is not signed any more."
   fi
   if [ "$is_node" -eq 1 ] && [ "$purge" -eq 1 ]; then
@@ -433,29 +434,38 @@ has_mail_filter() {
   return 1
 }
 
+names_mail_filter() {
+  local text
+  [ -e "$MASTER_CF" ] || return 1
+  text=$(sed '/^[[:space:]]*#/d' "$MASTER_CF") || return 0
+  grep -qF keel-cleanup <<<"$text"
+}
+
 mail_settings() {
-  if command -v postconf >/dev/null 2>&1; then
-    postconf -P 'pickup/*/cleanup_service_name' 2>/dev/null | sed -nE 's/^([^ ]+) = keel-cleanup$/\1/p'
-    postconf -M keel-cleanup/unix 2>/dev/null | sed -nE 's/^keel-cleanup .*/keel-cleanup/p'
-  fi
+  postconf -P 'pickup/*/cleanup_service_name' | sed -nE 's/^([^ ]+) = keel-cleanup$/\1/p'
+  postconf -M keel-cleanup/unix | sed -nE 's/^keel-cleanup .*/keel-cleanup/p'
 }
 
 unwire_mail() {
   local setting settings
-  settings=$(mail_settings) || true
-  if [ -z "$settings" ]; then
-    return 0
-  fi
-  for setting in $settings; do
-    if [ "$setting" = keel-cleanup ]; then
-      postconf -M -X keel-cleanup/unix || return 1
-    else
-      postconf -P -X "$setting" || return 1
+  if names_mail_filter; then
+    settings=$(mail_settings) || return 1
+    for setting in $settings; do
+      if [ "$setting" = keel-cleanup ]; then
+        postconf -M -X keel-cleanup/unix || return 1
+      else
+        postconf -P -X "$setting" || return 1
+      fi
+    done
+    if names_mail_filter; then
+      return 1
     fi
-  done
-  postfix check || return 1
+    postfix check || return 1
+  fi
   if has_systemd && systemctl is-active --quiet postfix.service; then
     systemctl reload postfix.service || return 1
+  elif postfix status >/dev/null 2>&1; then
+    postfix reload || return 1
   fi
 }
 
@@ -466,7 +476,7 @@ remove_mail_filter() {
   fi
   begin "removing the signer of the mail"
   if ! unwire_mail; then
-    say "postfix still uses the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. Take cleanup_service_name=keel-cleanup and the service keel-cleanup out of /etc/postfix/master.cf, run postfix reload and then remove them" >&2
+    say "postfix may still use the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. See that $MASTER_CF names keel-cleanup no more, neither as cleanup_service_name nor as a service, and that postfix reload ends well, and run this script again" >&2
     return
   fi
   stop_unit "${MAIL_UNITS[0]}"

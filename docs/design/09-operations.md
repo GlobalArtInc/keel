@@ -444,8 +444,8 @@ transfer root only after one, and `mail` and `ftp`, or turns the components on i
 their configuration in place, but takes the signer of the mail out of postfix: `master.cf` reads files
 of keel for it. It removes `cleanup_service_name=keel-cleanup` and the service `keel-cleanup`, reloads
 postfix and then removes `keel-mail-filter.service`, `/etc/keel-mail-filter` and
-`/var/lib/keel-mail-filter`; when postfix does not take the change, all of them stay and the script
-says what is left. The keys in `/var/lib/keel-panel-dkim` go with `--purge` alone, and
+`/var/lib/keel-mail-filter`; while `master.cf` names `keel-cleanup`, or when postfix is not reloaded, all
+of them stay, the script says what is left, and a second run reloads postfix and removes them. The keys in `/var/lib/keel-panel-dkim` go with `--purge` alone, and
 `rspamd.service` stays masked.
 
 `uninstall.sh --purge` removes the installation together with its data. On a node the script starts with
