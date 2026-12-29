@@ -617,7 +617,11 @@ the card of the home screen and on a narrow screen, with no sorting, editing, to
 described below. A `status` value is mapped through `map` onto the tone and labelled through
 `<module>.<entity>.<column>.<value>`; on a narrow screen a `status` column with `beside` whose tone
 is not `success` also draws its value as a small tag beside the value of the primary `text` or
-`link` column, and stays among the unfolded details; a `status` column with `text_from` takes the
+`link` column, and stays among the unfolded details; a `tag` column with `beside` draws its value
+there too, in the pill and hue of its cell, whenever the value is not empty; the values of the `text`
+columns with `under` are written on a muted line below the primary value, joined by ` · ` and cut
+after two lines, an open card dropping the line and keeping every value whole among its details; a wide screen and the card of the
+home screen show neither; a `status` column with `text_from` takes the
 word of a cell from that member of the row when it is a non-empty string, the tone still coming from
 `map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
 `PhxTabsService`, the anchor of the cell carrying the address of that screen so that a click with
@@ -653,7 +657,9 @@ standing in for it has the line only in a row whose tone is not neutral, since a
 value in the open card, as any other column. The word is the one of the table cell, `text_from`
 included. A list with a `beside` status
 column has no such line: what is not a success is said there by the small tag beside the primary
-value, and a list without a primary `text` or `link` column has neither the line nor the tag.
+value, and a list without a primary `text` or `link` column has neither the line nor the tag. A
+`beside` `tag` column and an `under` column leave the line where it is, and a list without a primary
+`text` or `link` column draws neither of them.
 
 A `message` column (`text` or `link`) holds keys of the catalogue, as the rows of the errors and
 the names of the task functions do. A key is a dotted word without spaces, resolved as every label

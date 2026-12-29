@@ -1097,6 +1097,9 @@
         "beside": {
           "type": "boolean"
         },
+        "under": {
+          "type": "boolean"
+        },
         "text_from": {
           "type": [
             "string",

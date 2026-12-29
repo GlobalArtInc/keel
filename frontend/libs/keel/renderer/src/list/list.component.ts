@@ -282,7 +282,8 @@ export interface Moment {
 export interface BesideTag {
   key: string;
   label: string;
-  tone: string;
+  tone: string | null;
+  value: unknown;
 }
 
 function rowKeyOf(row: Row, field: string): RowKey {
@@ -705,39 +706,65 @@ function selectingClick(event: Event): MouseEvent | null {
                 @if (iconOfCell(column, row); as kind) {
                   <keel-method-icon [kind]="kind" [size]="iconSize" />
                 }
-                @let text = textOfCell(column, value);
-                @let href = linkHref(column.key, row);
-                @if (emptyOf(column.key, value); as word) {
-                  <span class="empty">{{ word }}</span>
-                } @else if (href !== null) {
-                  <a
-                    class="link"
-                    [attr.href]="href"
-                    [attr.title]="titleOfCell(column, row, text)"
-                    (click)="followLink($event, column.key, row, value)"
-                    >{{ text }}</a
-                  >
-                } @else if (wraps(column)) {
-                  <ng-container
-                    *ngTemplateOutlet="
-                      wrappedText;
-                      context: {
-                        $implicit: text,
-                        title: titleOfCell(column, row, text),
-                        lines: linesOf(column.key),
-                      }
-                    "
-                  />
+                <ng-template #dressedName>
+                  @let text = textOfCell(column, value);
+                  @let href = linkHref(column.key, row);
+                  @if (emptyOf(column.key, value); as word) {
+                    <span class="empty">{{ word }}</span>
+                  } @else if (href !== null) {
+                    <a
+                      class="link"
+                      [attr.href]="href"
+                      [attr.title]="titleOfCell(column, row, text)"
+                      (click)="followLink($event, column.key, row, value)"
+                      >{{ text }}</a
+                    >
+                  } @else if (wraps(column)) {
+                    <ng-container
+                      *ngTemplateOutlet="
+                        wrappedText;
+                        context: {
+                          $implicit: text,
+                          title: titleOfCell(column, row, text),
+                          lines: linesOf(column.key),
+                        }
+                      "
+                    />
+                  } @else {
+                    <span class="plain" [attr.title]="titleOfCell(column, row, text)">{{
+                      text
+                    }}</span>
+                  }
+                </ng-template>
+                @let under = column.key === besideKey() ? underOf(row) : '';
+                @if (under !== '') {
+                  <span class="dressed__stack">
+                    <ng-container *ngTemplateOutlet="dressedName" />
+                    <span class="under">{{ under }}</span>
+                  </span>
                 } @else {
-                  <span class="plain" [attr.title]="titleOfCell(column, row, text)">{{
-                    text
-                  }}</span>
+                  <ng-container *ngTemplateOutlet="dressedName" />
                 }
                 @if (column.key === besideKey()) {
                   @for (tag of besideTagsOf(row); track tag.key) {
-                    <span class="beside" [attr.data-beside]="tag.key" [attr.data-tone]="tag.tone">{{
-                      tag.label
-                    }}</span>
+                    @if (tag.tone !== null) {
+                      <span
+                        class="beside"
+                        [attr.data-beside]="tag.key"
+                        [attr.data-tone]="tag.tone"
+                        >{{ tag.label }}</span
+                      >
+                    } @else {
+                      <span
+                        class="tag tag_beside"
+                        [attr.data-beside]="tag.key"
+                        [attr.data-hue]="tagSlot(tag.key, tag.value)"
+                        [style.color]="tagInk(tag.key, tag.value)"
+                        [style.background-color]="tagGround(tag.key, tag.value)"
+                        [attr.title]="tag.label"
+                        >{{ tag.label }}</span
+                      >
+                    }
                   }
                 }
               </span>
@@ -1173,20 +1200,51 @@ function selectingClick(event: Event): MouseEvent | null {
     .dressed_beside {
       flex: 1;
     }
+    .dressed__stack {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      align-items: flex-start;
+      min-width: 0;
+      padding-block: 6px;
+    }
+    .dressed__stack > * {
+      max-width: 100%;
+    }
+    .dressed__stack > .wrapped {
+      margin: 0;
+    }
+    :host ::ng-deep .card__primary .dressed__stack > .link,
+    :host ::ng-deep .card__primary .dressed__stack > .plain {
+      padding-block: 0;
+    }
+    .under {
+      display: -webkit-box;
+      overflow: hidden;
+      font: var(--phx-text-13);
+      color: var(--phx-ink-muted);
+      overflow-wrap: anywhere;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+    :host ::ng-deep .card_open .under {
+      display: none;
+    }
     .dressed_nested {
       padding-inline-start: ${CELL_NEST_INDENT}px;
     }
     :host ::ng-deep .card__primary .dressed_nested {
       padding-inline-start: ${CARD_NEST_INDENT}px;
     }
-    .dressed_parent > .plain,
-    .dressed_parent > .wrapped,
-    .dressed_parent > .link {
+    .dressed_parent .plain,
+    .dressed_parent .wrapped,
+    .dressed_parent .link {
       font-weight: 600;
     }
-    .dressed_nested > .plain,
-    .dressed_nested > .wrapped,
-    .dressed_nested > .link {
+    .dressed_nested .plain,
+    .dressed_nested .wrapped,
+    .dressed_nested .link {
       font-weight: 400;
     }
     .beside {
@@ -1200,7 +1258,15 @@ function selectingClick(event: Event): MouseEvent | null {
       background-color: var(--phx-tonal-hover);
       border-radius: var(--phx-radius-small);
     }
-    .beside + .beside {
+    .tag_beside {
+      flex: none;
+      max-width: 50%;
+      margin-inline-start: auto;
+    }
+    .beside + .beside,
+    .beside + .tag_beside,
+    .tag_beside + .beside,
+    .tag_beside + .tag_beside {
       margin-inline-start: 0;
     }
     .beside[data-tone='warning'] {
@@ -1612,12 +1678,18 @@ export class KeelListComponent {
   protected readonly iconSize = CELL_ICON_SIZE;
   private readonly besideColumns = computed(() =>
     (this.descriptor().ui?.columns ?? []).filter(
-      (column) => column.type === 'status' && column.beside === true,
+      (column) => (column.type === 'status' || column.type === 'tag') && column.beside === true,
+    ),
+  );
+  private readonly underColumns = computed(() =>
+    (this.descriptor().ui?.columns ?? []).filter(
+      (column) => column.type === 'text' && column.under === true,
     ),
   );
   readonly besideKey = computed(() => {
     const primary = this.primaryColumn();
-    const tagged = this.narrow() && this.compact() === null && this.besideColumns().length > 0;
+    const extra = this.besideColumns().length > 0 || this.underColumns().length > 0;
+    const tagged = this.narrow() && this.compact() === null && extra;
     return tagged && primary !== null && (primary.type === 'text' || primary.type === 'link')
       ? primary.key
       : null;
@@ -2140,17 +2212,36 @@ export class KeelListComponent {
       return [];
     }
     const prefix = entityPrefix(this.descriptor().name);
-    return this.besideColumns().flatMap((column) => {
+    return this.besideColumns().flatMap((column): BesideTag[] => {
+      const value = row[column.key];
+      if (column.type === 'tag') {
+        return isBlankCell(value)
+          ? []
+          : [{ key: column.key, label: tagTextOf(value), tone: null, value }];
+      }
       const { status, label = '' } = statusOf(
-        row[column.key],
+        value,
         column.map ?? {},
         `${prefix}.${column.key}`,
         this.i18n.messages(),
       );
       return status === NO_STATUS || status === 'success'
         ? []
-        : [{ key: column.key, label, tone: status }];
+        : [{ key: column.key, label, tone: status, value }];
     });
+  }
+
+  protected underOf(row: unknown): string {
+    if (!isObject(row)) {
+      return '';
+    }
+    return this.underColumns()
+      .map((column) => {
+        const shown = this.columns().find((entry) => entry.key === column.key);
+        return this.textOfCell(column, shown?.value ? shown.value(row) : row[column.key]);
+      })
+      .filter((text) => text !== '')
+      .join(' · ');
   }
 
   protected depthOf(column: Column, row: unknown): Depth | null {

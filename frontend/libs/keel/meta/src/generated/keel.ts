@@ -282,6 +282,7 @@ export interface Column {
   empty_text?: string | null;
   component?: string | null;
   beside?: boolean;
+  under?: boolean;
   text_from?: string | null;
   nested_from?: string | null;
   pinned?: string | null;
