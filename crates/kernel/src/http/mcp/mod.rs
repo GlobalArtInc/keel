@@ -312,7 +312,8 @@ async fn admitted(
 fn own_scope(principal: &Principal) -> Option<AssistantScope> {
     match &principal.scope {
         Scope::Assistant(scope)
-            if principal.via == Via::Http
+            if principal.assistant.as_ref() == Some(scope)
+                && principal.via == Via::Http
                 && principal.actor.is_none()
                 && principal.level != Level::Guest =>
         {

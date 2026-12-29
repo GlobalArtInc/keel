@@ -31,6 +31,7 @@ pub fn owner() -> Principal {
         role: OWNER_ROLE.to_owned(),
         actor: None,
         scope: Scope::Full,
+        assistant: None,
         via: Via::Socket,
         external_id: None,
         origin: None,

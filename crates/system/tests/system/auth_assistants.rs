@@ -123,6 +123,7 @@ async fn an_assistant_token_acts_as_its_person_with_the_assistant_scope_and_no_r
     let Scope::Assistant(scope) = found.principal.scope else {
         panic!("{:?}", found.principal.scope);
     };
+    assert_eq!(found.principal.assistant, Some(scope));
     assert_eq!(scope.token.to_string(), id);
     assert!(!scope.change && !scope.remove);
 

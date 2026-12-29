@@ -83,7 +83,7 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn continuation(principal: &Principal, function: &str) -> Result<Principal> {
-    if matches!(principal.scope, Scope::Assistant(_)) {
+    if principal.is_assistant() {
         return Err(KeelError::forbidden(TOKEN_SCOPE).param("function", function));
     }
     if !principal.scope.admits_write() {
@@ -295,6 +295,7 @@ mod tests {
             role: "owner".into(),
             actor: None,
             scope,
+            assistant: None,
             via: Via::Http,
             external_id: None,
             origin: None,
@@ -320,12 +321,20 @@ mod tests {
         assert_eq!(read_only.code(), ErrorCode::Forbidden);
         assert_eq!(read_only.key(), TOKEN_READ_ONLY);
         assert_eq!(read_only.params()["function"], CREATE);
-        let assistant = admin(Scope::Assistant(AssistantScope {
+        let mark = AssistantScope {
             token: Id::generate(),
             change: true,
             remove: true,
-        }));
-        let refused = continuation(&assistant, CREATE).unwrap_err();
-        assert_eq!(refused.key(), TOKEN_SCOPE);
+        };
+        for scope in [
+            Scope::Assistant(mark),
+            Scope::Functions(vec![CREATE.into()]),
+            Scope::Full,
+        ] {
+            let mut assistant = admin(scope);
+            assistant.assistant = Some(mark);
+            let refused = continuation(&assistant, CREATE).unwrap_err();
+            assert_eq!(refused.key(), TOKEN_SCOPE);
+        }
     }
 }

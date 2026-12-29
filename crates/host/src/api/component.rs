@@ -591,6 +591,7 @@ mod tests {
             role: "owner".to_owned(),
             actor: None,
             scope: Scope::Full,
+            assistant: None,
             via: Via::Internal,
             external_id: None,
             origin: None,

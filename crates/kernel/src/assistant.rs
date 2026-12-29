@@ -60,6 +60,25 @@ pub(crate) fn admits(
     !never(name) && right.is_some_and(|right| token.holds(right) && right.mode() == mode)
 }
 
+pub(crate) fn admits_step(name: &str, mode: Mode, token: &AssistantScope) -> bool {
+    !never(name) && (mode == Mode::Read || token.change || token.remove)
+}
+
+pub(crate) fn step_faults(def: &FunctionDef) -> Vec<&'static str> {
+    if !def.is_assistant_step() {
+        return Vec::new();
+    }
+    [
+        (never(def.name()), "it is closed to assistants for good"),
+        (!def.is_internal(), "a step is an internal function"),
+        (def.is_pipe(), "a step opens no byte stream"),
+        (def.assistant().is_some(), "a step has no right of its own"),
+    ]
+    .into_iter()
+    .filter_map(|(broken, reason)| broken.then_some(reason))
+    .collect()
+}
+
 pub(crate) fn faults(def: &FunctionDef, descriptor: &Descriptor) -> Vec<&'static str> {
     let Some(right) = def.assistant() else {
         return Vec::new();

@@ -789,6 +789,7 @@ mod tests {
                 role: "owner".to_owned(),
                 actor: None,
                 scope,
+                assistant: None,
                 via: Via::Http,
                 external_id: None,
                 origin: None,

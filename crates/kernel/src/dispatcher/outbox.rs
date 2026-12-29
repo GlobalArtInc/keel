@@ -325,6 +325,7 @@ mod tests {
             role: "owner".into(),
             actor: None,
             scope: Scope::Full,
+            assistant: None,
             via,
             external_id: None,
             origin: None,

@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use keel::types::{AssistantScope, ErrorCode, Id, Kind, Scope, Via, X_KEEL};
+use keel::types::{ErrorCode, Kind, X_KEEL};
 use keel_testkit::{Builder, Harness, Who, tokio};
 use serde_json::{Value, json};
 
@@ -223,13 +223,7 @@ async fn assistants_are_given_these_functions_alone_and_none_of_them_tells_a_sec
 async fn every_function_given_to_assistants_answers_one_that_may_only_read() {
     let transfer = tempfile::tempdir().expect("a transfer directory");
     let harness = composed(transfer.path()).boot().await;
-    let mut assistant = harness.principal(Who::Owner).clone();
-    assistant.via = Via::Http;
-    assistant.scope = Scope::Assistant(AssistantScope {
-        token: Id::generate(),
-        change: false,
-        remove: false,
-    });
+    let assistant = harness.assistant(Who::Owner, &[]);
     let mut failed = Vec::new();
     for given in GIVEN {
         let (name, _) = given.split_once(' ').expect("a name and a right");

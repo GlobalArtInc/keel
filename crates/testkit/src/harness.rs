@@ -16,8 +16,8 @@ use keel_kernel::{
 };
 use keel_sdk::system::Frame;
 use keel_sdk::{ModuleDef, ProductManifest};
-use keel_types::{Id, Level, Principal};
-use sea_orm::DatabaseConnection;
+use keel_types::{AssistantRight, AssistantScope, Id, Level, Principal, Scope, Via};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::{Semaphore, broadcast};
@@ -32,6 +32,23 @@ use crate::nodes::{BOOTING, FakeNodes, LINKS, MODULE as NODES};
 use crate::snapshots;
 
 pub const BOOTS_AT_ONCE: usize = 4;
+
+const GROWN: &str = "WITH RECURSIVE grown (request_id) AS ( \
+    SELECT $1::text \
+    UNION \
+    SELECT 'task-' || lower(job.id) FROM task_job job JOIN grown ON job.request_id = grown.request_id \
+)";
+const AUDITED: &str =
+    "SELECT function FROM audit_call WHERE request_id IN (SELECT request_id FROM grown)";
+const UNFINISHED: &str = "SELECT function FROM task_job \
+    WHERE request_id IN (SELECT request_id FROM grown) AND state IN ('queued', 'running')";
+const UNMARKED: &str = "SELECT 'task ' || function AS line FROM task_job \
+    WHERE request_id IN (SELECT request_id FROM grown) \
+    AND principal_json -> 'assistant' -> 'token' IS NULL \
+    UNION ALL \
+    SELECT 'call ' || function FROM audit_call \
+    WHERE request_id IN (SELECT request_id FROM grown) AND via NOT LIKE 'assistant:%' \
+    ORDER BY line";
 
 static BOOTS: Semaphore = Semaphore::const_new(BOOTS_AT_ONCE);
 
@@ -367,6 +384,49 @@ impl Harness {
 
     pub fn principal(&self, who: Who) -> &Principal {
         self.fixtures.principal(who)
+    }
+
+    pub fn assistant(&self, who: Who, rights: &[AssistantRight]) -> Principal {
+        let mark = AssistantScope {
+            token: Id::generate(),
+            change: rights.contains(&AssistantRight::Change),
+            remove: rights.contains(&AssistantRight::Remove),
+        };
+        Principal {
+            scope: Scope::Assistant(mark),
+            assistant: Some(mark),
+            via: Via::Http,
+            ..self.principal(who).clone()
+        }
+    }
+
+    pub async fn unmarked(&self, request_id: &str) -> Vec<String> {
+        assert!(
+            !self.grown(AUDITED, request_id).await.is_empty(),
+            "the audit log holds no call of {request_id}; flush it first"
+        );
+        let unfinished = self.grown(UNFINISHED, request_id).await;
+        assert!(
+            unfinished.is_empty(),
+            "tasks of {request_id} have not ended yet: {unfinished:?}"
+        );
+        self.grown(UNMARKED, request_id).await
+    }
+
+    async fn grown(&self, select: &str, request_id: &str) -> Vec<String> {
+        let sql = format!("{GROWN} {select}");
+        let statement =
+            Statement::from_sql_and_values(DbBackend::Postgres, sql, [request_id.into()]);
+        let rows = match self.db().query_all(statement).await {
+            Ok(rows) => rows,
+            Err(error) => panic!("what grew from {request_id} cannot be read: {error}"),
+        };
+        rows.iter()
+            .map(|row| match row.try_get_by_index::<String>(0) {
+                Ok(line) => line,
+                Err(error) => panic!("what grew from {request_id} cannot be read: {error}"),
+            })
+            .collect()
     }
 
     pub fn clock(&self) -> &FixedClock {

@@ -567,6 +567,7 @@ async fn tokens_are_the_credential_of_their_principal_and_the_standard_invariant
         role: "owner".into(),
         actor: None,
         scope: Scope::Full,
+        assistant: None,
         via: Via::Http,
         external_id: None,
         origin: None,

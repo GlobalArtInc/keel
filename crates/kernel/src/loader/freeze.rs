@@ -9,7 +9,7 @@ use keel_sdk::runtime::{
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, Components, EventRelay, Extension, Extensions,
     ExternalHook, Installation, LanguageSource, LimitSource, LiveEvents, OutboxSubscriber,
-    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
+    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskGate, TaskRunner, Texts,
 };
 use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
@@ -39,7 +39,7 @@ use crate::components::{self, Switches};
 use crate::dispatcher::guards::RegisteredPermissions;
 use crate::dispatcher::idempotency::Fingerprints;
 use crate::dispatcher::strip::{Plan, describes_band_row, describes_row};
-use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
+use crate::dispatcher::{CallerHandle, GateHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
 use crate::instance;
 use crate::keel::{
@@ -1236,6 +1236,7 @@ struct Freezer {
     template_owners: BTreeMap<String, String>,
     locks: Arc<SessionLocks>,
     masks: Arc<MaskHandle>,
+    gate: Arc<GateHandle>,
     backups: Arc<backup::Handle>,
     components: Arc<Switches>,
     extensions: Vec<Extension>,
@@ -1280,6 +1281,7 @@ impl Initialised {
             template_owners: BTreeMap::new(),
             locks: Arc::new(SessionLocks::new()),
             masks: Arc::new(MaskHandle::new()),
+            gate: Arc::new(GateHandle::new()),
             backups: Arc::new(backup::Handle::new()),
             components: Arc::default(),
             extensions: self.extensions,
@@ -1430,6 +1432,7 @@ impl Freezer {
         services.provide::<OutboxFeed>(outbox);
         services.provide::<dyn AdvisoryLock>(self.locks.clone());
         services.provide::<dyn ParamMasker>(self.masks.clone());
+        services.provide::<dyn TaskGate>(self.gate.clone());
         services.provide::<dyn Backups>(self.backups.clone());
         services.provide::<backup::Handle>(self.backups.clone());
         self.components = Arc::new(
@@ -2188,7 +2191,10 @@ impl Freezer {
                     });
                 }
             }
-            for reason in assistant::faults(&function.def, &function.descriptor) {
+            for reason in assistant::faults(&function.def, &function.descriptor)
+                .into_iter()
+                .chain(assistant::step_faults(&function.def))
+            {
                 problems.push(FreezeProblem::Assistant {
                     module: function.module().to_owned(),
                     function: function.name().to_owned(),
@@ -2712,6 +2718,7 @@ impl Freezer {
             )
             .collect();
         self.masks.fill(self.functions.values());
+        self.gate.fill(self.functions.values());
         let i18n = Arc::new(self.catalogue.into_languages());
         self.texts.fill(i18n.clone());
         let registry = Registry {
@@ -6000,6 +6007,64 @@ mod tests {
         Ok(())
     }
 
+    fn stepping_init(r: &mut Registrar) -> Result<()> {
+        let action = |name: &str| function::<Nothing, Nothing>(name).kind(Kind::Action);
+        r.function(
+            action("stepping.item.run")
+                .internal()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .steps_for_assistants(&["stepping.item.run"]);
+        Ok(())
+    }
+
+    fn tripping_init(r: &mut Registrar) -> Result<()> {
+        let action = |name: &str| function::<Nothing, Nothing>(name).kind(Kind::Action);
+        r.function(
+            action("tripping.item.open").handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .function(get("tripping.item.read"))
+        .for_assistants(AssistantRight::Read, &["tripping.item.read"])
+        .steps_for_assistants(&["tripping.item.open", "tripping.item.read"]);
+        Ok(())
+    }
+
+    fn webhook_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Nothing, Nothing>("webhook.item.run")
+                .kind(Kind::Action)
+                .internal()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .steps_for_assistants(&["webhook.item.run"]);
+        Ok(())
+    }
+
+    module!(STEPPING, "stepping", [], stepping_init);
+    module!(TRIPPING, "tripping", [], tripping_init);
+    module!(WEBHOOK, "webhook", [], webhook_init);
+
+    #[test]
+    fn a_step_for_assistants_is_an_internal_function_without_a_right_and_outside_the_closed_ones() {
+        let frozen = freeze(&[&STEPPING], &[]).expect("an internal step freezes");
+        let steps: Vec<&str> = frozen
+            .registry()
+            .functions()
+            .filter(|function| function.def().is_assistant_step())
+            .map(Function::name)
+            .collect();
+        assert_eq!(steps, ["stepping.item.run"]);
+        assert_eq!(
+            problems(&[&TRIPPING, &WEBHOOK], &[]),
+            [
+                "module tripping: assistants cannot be given tripping.item.open: a step is an internal function",
+                "module tripping: assistants cannot be given tripping.item.read: a step is an internal function",
+                "module tripping: assistants cannot be given tripping.item.read: a step has no right of its own",
+                "module webhook: assistants cannot be given webhook.item.run: it is closed to assistants for good",
+            ]
+        );
+    }
+
     module!(OPEN, "open", [], open_init);
     module!(PEEKING, "peeking", [], peeking_init);
     module!(CRON, "cron", [], cron_init);
@@ -7067,6 +7132,7 @@ mod tests {
             role: "owner".into(),
             actor: None,
             scope: keel_types::Scope::Full,
+            assistant: None,
             via: keel_types::Via::Http,
             external_id: None,
             origin: None,

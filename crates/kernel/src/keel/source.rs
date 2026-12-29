@@ -236,6 +236,7 @@ fn from_row(row: principal::Model) -> Result<Principal> {
         role: row.role,
         actor: None,
         scope: Scope::Full,
+        assistant: None,
         via: Via::Internal,
         external_id: row.external_id,
         origin: row.origin,

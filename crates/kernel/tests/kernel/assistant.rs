@@ -4,13 +4,15 @@ use keel_sdk::Registrar;
 use keel_sdk::prelude::*;
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink};
 use keel_testkit::{CallOptions, Harness, Who};
-use keel_types::{AssistantScope, ErrorCode, Scope};
+use keel_types::ErrorCode;
 
 const LOOK: &str = "den.item.look";
 const PEEK: &str = "den.item.peek";
 const WRITE: &str = "den.item.write";
 const DOOR: &str = "den.door.look";
 const VAULT: &str = "den.vault.look";
+const STEP: &str = "den.vault.step";
+const INTERNAL_ONLY: &str = "keel.error.internal_only";
 const SETUP: &str = "keel.setup.admin";
 const TOKEN_SCOPE: &str = "keel.error.token_scope";
 
@@ -19,7 +21,7 @@ struct Nothing {}
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Way {
-    inside: bool,
+    to: String,
 }
 
 #[derive(Default)]
@@ -65,9 +67,20 @@ fn reading(name: &str) -> FunctionDef {
         .handler(|_: Call<Nothing>| async { Ok(Nothing {}) })
 }
 
+fn inner(name: &str) -> FunctionDef {
+    function::<Nothing, Nothing>(name)
+        .kind(Kind::Get)
+        .level(Level::User)
+        .unowned()
+        .internal()
+        .handler(|_: Call<Nothing>| async { Ok(Nothing {}) })
+}
+
 fn init(r: &mut Registrar) -> Result<()> {
     r.function(reading(LOOK))
         .function(reading(PEEK))
+        .function(inner(VAULT))
+        .function(inner(STEP))
         .function(
             function::<Nothing, Nothing>(WRITE)
                 .kind(Kind::Action)
@@ -76,27 +89,19 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
         )
         .function(
-            function::<Nothing, Nothing>(VAULT)
-                .kind(Kind::Get)
-                .level(Level::User)
-                .unowned()
-                .internal()
-                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
-        )
-        .function(
             function::<Way, Value>(DOOR)
                 .kind(Kind::Get)
                 .level(Level::User)
                 .unowned()
                 .handler(|call: Call<Way>| async move {
-                    if call.params().inside {
-                        call.invoke_internal(VAULT, json!({})).await
-                    } else {
-                        call.invoke(PEEK, json!({})).await
+                    match call.params().to.as_str() {
+                        PEEK => call.invoke(PEEK, json!({})).await,
+                        inner => call.invoke_internal(inner, json!({})).await,
                     }
                 }),
         )
         .for_assistants(AssistantRight::Read, &[LOOK, DOOR])
+        .steps_for_assistants(&[STEP])
         .provide::<dyn AuditSink>(TRAIL.clone());
     Ok(())
 }
@@ -105,19 +110,16 @@ fn init(r: &mut Registrar) -> Result<()> {
 async fn an_assistant_reads_what_was_given_to_it_alone_and_every_call_of_it_is_audited() {
     let harness = Harness::new().module(&DEN).boot().await;
     let person = harness.principal(Who::Owner).clone();
-    let mut assistant = person.clone();
-    assistant.scope = Scope::Assistant(AssistantScope {
-        token: Id::generate(),
-        change: false,
-        remove: false,
-    });
+    let assistant = harness.assistant(Who::Owner, &[]);
     for (n, (func, params, refused)) in [
         (LOOK, json!({}), None),
-        (DOOR, json!({ "inside": false }), None),
-        (DOOR, json!({ "inside": true }), Some(VAULT)),
-        (PEEK, json!({}), Some(PEEK)),
-        (WRITE, json!({}), Some(WRITE)),
-        (SETUP, json!({}), Some(SETUP)),
+        (DOOR, json!({ "to": PEEK }), None),
+        (DOOR, json!({ "to": STEP }), None),
+        (DOOR, json!({ "to": VAULT }), Some((VAULT, TOKEN_SCOPE))),
+        (STEP, json!({}), Some((STEP, INTERNAL_ONLY))),
+        (PEEK, json!({}), Some((PEEK, TOKEN_SCOPE))),
+        (WRITE, json!({}), Some((WRITE, TOKEN_SCOPE))),
+        (SETUP, json!({}), Some((SETUP, TOKEN_SCOPE))),
     ]
     .into_iter()
     .enumerate()
@@ -132,10 +134,10 @@ async fn an_assistant_reads_what_was_given_to_it_alone_and_every_call_of_it_is_a
             .await;
         match refused {
             None => assert!(reply.data().is_some(), "{func}: {:?}", reply.error()),
-            Some(name) => {
+            Some((name, key)) => {
                 let error = reply.error().expect("the call is refused");
                 assert_eq!(error.code, ErrorCode::Forbidden, "{func}");
-                assert_eq!(error.key, TOKEN_SCOPE, "{func}");
+                assert_eq!(error.key, key, "{func}");
                 assert_eq!(error.params["function"], json!(name), "{func}");
             }
         }
@@ -143,6 +145,7 @@ async fn an_assistant_reads_what_was_given_to_it_alone_and_every_call_of_it_is_a
         assert_eq!(trail.len(), 1, "{func}");
         assert_eq!(trail[0].function, func);
         assert_eq!(trail[0].principal.scope, assistant.scope);
+        assert_eq!(trail[0].principal.assistant, assistant.assistant);
         assert_eq!(
             matches!(trail[0].outcome, AuditOutcome::Failed { .. }),
             refused.is_some(),
@@ -152,7 +155,7 @@ async fn an_assistant_reads_what_was_given_to_it_alone_and_every_call_of_it_is_a
     for (func, params) in [
         (LOOK, json!({})),
         (PEEK, json!({})),
-        (DOOR, json!({ "inside": true })),
+        (DOOR, json!({ "to": VAULT })),
     ] {
         let reply = harness
             .call_with(

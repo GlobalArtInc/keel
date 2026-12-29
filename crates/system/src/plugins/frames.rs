@@ -144,6 +144,7 @@ impl Scope {
                 .levels
                 .get(func)
                 .is_some_and(|level| *level <= self.level)
+            && !principal.is_assistant()
             && principal.scope.admits(func);
         if within {
             return Ok(());
@@ -746,11 +747,21 @@ mod tests {
             assert_eq!(error.key(), ERROR_INVOKE);
             assert_eq!(error.params()["function"], json!(refused));
         }
-        caller.scope = keel_sdk::types::Scope::Functions(vec!["acme.*".to_owned()]);
-        assert_eq!(
-            scope.admit("dns.zone.get", &caller).unwrap_err().key(),
-            ERROR_INVOKE
-        );
+        let named = keel_sdk::types::Scope::Functions(vec!["dns.zone.get".to_owned()]);
+        let masked = keel_sdk::types::Scope::Functions(vec!["acme.*".to_owned()]);
+        let mark = keel_sdk::types::AssistantScope {
+            token: Id::generate(),
+            change: true,
+            remove: true,
+        };
+        for (narrowed, assistant) in [(masked, None), (named, Some(mark))] {
+            caller.scope = narrowed;
+            caller.assistant = assistant;
+            assert_eq!(
+                scope.admit("dns.zone.get", &caller).unwrap_err().key(),
+                ERROR_INVOKE
+            );
+        }
     }
 
     fn principal() -> Principal {
@@ -762,6 +773,7 @@ mod tests {
             role: "user".to_owned(),
             actor: None,
             scope: keel_sdk::types::Scope::Full,
+            assistant: None,
             via: keel_sdk::types::Via::Http,
             external_id: None,
             origin: None,

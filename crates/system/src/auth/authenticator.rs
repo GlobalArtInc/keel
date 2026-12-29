@@ -153,16 +153,17 @@ impl CredentialAuthenticator {
         }
         let principal_id = token::principal_id(&row)?;
         let ceiling = token::ceiling(&row)?;
-        let scope = match holder {
+        let mark = match holder {
             Holder::Program => None,
-            Holder::Assistant => Some(Scope::Assistant(assistant::scope(&row)?)),
+            Holder::Assistant => Some(assistant::scope(&row)?),
         };
         let Some(mut principal) = started.principals.by_id(principal_id, db).await? else {
             return Err(unauthenticated());
         };
         token::touch(db, &row.id, now).await?;
         principal.level = principal.level.min(ceiling);
-        principal.scope = scope.unwrap_or_else(|| row.scope.0.into());
+        principal.scope = mark.map_or_else(|| row.scope.0.into(), Scope::Assistant);
+        principal.assistant = mark;
         principal.via = Via::Http;
         Ok(Authenticated {
             principal,

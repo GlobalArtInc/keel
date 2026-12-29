@@ -218,6 +218,7 @@ fn sender() -> Principal {
         role: SENDER_LOGIN.to_owned(),
         actor: None,
         scope: Scope::Full,
+        assistant: None,
         via: Via::Internal,
         external_id: None,
         origin: None,

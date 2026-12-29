@@ -598,6 +598,7 @@ pub struct Registrar {
     module: String,
     functions: Vec<FunctionDef>,
     assistants: Vec<(String, AssistantRight)>,
+    assistant_steps: Vec<String>,
     views: Vec<ViewDef>,
     menu: Vec<MenuNode>,
     sections: Vec<MenuSection>,
@@ -672,6 +673,7 @@ impl Registrar {
             module: module.to_owned(),
             functions: Vec::new(),
             assistants: Vec::new(),
+            assistant_steps: Vec::new(),
             views: Vec::new(),
             menu: Vec::new(),
             sections: Vec::new(),
@@ -720,6 +722,12 @@ impl Registrar {
     pub fn for_assistants(&mut self, right: AssistantRight, names: &[&str]) -> &mut Self {
         self.assistants
             .extend(names.iter().map(|name| ((*name).to_owned(), right)));
+        self
+    }
+
+    pub fn steps_for_assistants(&mut self, names: &[&str]) -> &mut Self {
+        self.assistant_steps
+            .extend(names.iter().map(|name| (*name).to_owned()));
         self
     }
 
@@ -1091,6 +1099,7 @@ impl Registrar {
             });
         }
         self.settle_assistants();
+        self.settle_assistant_steps();
         if !self.errors.is_empty() {
             return Err(self.errors);
         }
@@ -1127,6 +1136,24 @@ impl Registrar {
                 }
                 Some(def) => {
                     def.set_assistant(right);
+                    continue;
+                }
+            };
+            self.errors.push(RegistrationError::Assistant {
+                module: self.module.clone(),
+                function,
+                problem,
+            });
+        }
+    }
+
+    fn settle_assistant_steps(&mut self) {
+        for function in std::mem::take(&mut self.assistant_steps) {
+            let problem = match self.functions.iter_mut().find(|def| def.name() == function) {
+                None => "the module does not register",
+                Some(def) if def.is_described() => "comes from an extension",
+                Some(def) => {
+                    def.set_assistant_step();
                     continue;
                 }
             };
@@ -1901,6 +1928,36 @@ mod tests {
                 "module acme: assistants cannot be given acme.item.gone, which the module does not register",
                 "module acme: assistants cannot be given dns.zone.get, which the module does not register",
                 "module acme: assistants cannot be given acme.item.get, which is declared with two rights",
+                "module acme: assistants cannot be given acme.sync.list, which comes from an extension",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_module_names_its_own_functions_as_steps_for_assistants_and_a_step_is_no_right() {
+        let mut r = Registrar::new("dns");
+        r.steps_for_assistants(&["dns.zone.settle"])
+            .function(noop("dns.zone.settle"))
+            .function(noop("dns.zone.list"));
+        let registrations = r.into_registrations().expect("valid");
+        let steps: Vec<(bool, Option<AssistantRight>)> = registrations
+            .functions
+            .iter()
+            .map(|def| (def.is_assistant_step(), def.assistant()))
+            .collect();
+        assert_eq!(steps, [(true, None), (false, None)]);
+
+        let answer: ErasedHandler = Arc::new(|_| Box::pin(async { Ok(json!({})) }));
+        let mut r = Registrar::new("acme");
+        r.described(described("acme.sync.list"), answer)
+            .steps_for_assistants(&["acme.item.gone", "dns.zone.settle", "acme.sync.list"]);
+        let errors = r.into_registrations().unwrap_err();
+        let listed: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            [
+                "module acme: assistants cannot be given acme.item.gone, which the module does not register",
+                "module acme: assistants cannot be given dns.zone.settle, which the module does not register",
                 "module acme: assistants cannot be given acme.sync.list, which comes from an extension",
             ]
         );

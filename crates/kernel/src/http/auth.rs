@@ -82,6 +82,7 @@ pub fn guest(lang: &str) -> Principal {
         role: String::new(),
         actor: None,
         scope: Scope::Full,
+        assistant: None,
         via: Via::Http,
         external_id: None,
         origin: None,
