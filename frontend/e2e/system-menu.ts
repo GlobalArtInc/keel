@@ -122,7 +122,7 @@ export const SYSTEM_SCREENS: readonly SystemScreen[] = [
   },
   {
     area: 'system',
-    title: 'Backups',
+    title: 'Panel backups',
     func: 'backup.list',
     view: 'list',
   },
