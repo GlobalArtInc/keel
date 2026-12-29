@@ -245,7 +245,7 @@ fn full_scope(scope: &Scope) -> Result<()> {
     let refusal = match scope {
         Scope::Full => return Ok(()),
         Scope::ReadOnly => TOKEN_READ_ONLY,
-        Scope::Functions(_) | Scope::Peer(_) => TOKEN_SCOPE,
+        Scope::Functions(_) | Scope::Peer(_) | Scope::Assistant(_) => TOKEN_SCOPE,
     };
     Err(KeelError::forbidden(refusal).param("function", OPEN_ZONE))
 }

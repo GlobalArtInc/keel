@@ -200,8 +200,7 @@ fn resolve(call: &Call<ExportParams>) -> Result<Target> {
         .function(func)
         .filter(|function| matches!(function.def().kind(), Kind::List | Kind::Report))
         .ok_or_else(not_found)?;
-    guards::scope(function.name(), function.def().mode(), call.principal())
-        .map_err(|_| not_found())?;
+    guards::scope(function.def(), call.principal()).map_err(|_| not_found())?;
     Projection::new(&registry, call.principal())
         .admit(function)
         .map_err(|error| {

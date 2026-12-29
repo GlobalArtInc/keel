@@ -53,6 +53,7 @@ const FULL: &str = "full";
 const ERROR_SEALED: &str = "backup.storage.error.sealed";
 const ERROR_CHANGED: &str = "backup.storage.error.changed";
 const TOKEN_READ_ONLY: &str = "keel.error.token_read_only";
+const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const ID_MAX: usize = 64;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -114,6 +115,9 @@ pub(super) fn writable(principal: &Principal, function: &str) -> Result<()> {
 }
 
 fn continuation(principal: &Principal, function: &str) -> Result<Principal> {
+    if matches!(principal.scope, Scope::Assistant(_)) {
+        return Err(KeelError::forbidden(TOKEN_SCOPE).param("function", function));
+    }
     writable(principal, function)?;
     let mut principal = principal.clone();
     principal.scope = Scope::Full;

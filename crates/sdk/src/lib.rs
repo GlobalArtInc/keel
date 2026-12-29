@@ -78,9 +78,9 @@ pub use host::{
 };
 pub use instance::InstanceInfoSource;
 pub use keel_types::{
-    Account, AgentJob, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency, JobCredential,
-    JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Level, ListQuery,
-    OptionsQuery, Page, Principal,
+    Account, AgentJob, AssistantRight, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency,
+    JobCredential, JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Level,
+    ListQuery, OptionsQuery, Page, Principal,
 };
 pub use list::{
     EntitySource, ListSource, ListSpec, count_rows, entity_source, escape_like, fetch_page,

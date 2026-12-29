@@ -61,8 +61,8 @@ pub use log::{LogLevel, LogLine};
 pub use options::{Choice, Choices, OptionsQuery};
 pub use pipe::PipeTicket;
 pub use principal::{
-    Account, AccountState, ActorVia, EXTERNAL_MAX_LEN, EXTERNAL_PATTERN, NotDelegated, PeerScope,
-    Principal, Scope, Via, is_mask,
+    Account, AccountState, ActorVia, AssistantRight, AssistantScope, EXTERNAL_MAX_LEN,
+    EXTERNAL_PATTERN, NotDelegated, PeerScope, Principal, Scope, Via, is_mask,
 };
 pub use task::{
     DOWNLOAD_FUNCTION, DownloadFile, DownloadLink, DownloadRef, GroupResult, InvalidTitle,

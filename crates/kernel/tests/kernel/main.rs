@@ -1,5 +1,6 @@
 mod accounts;
 mod assets;
+mod assistant;
 mod boot;
 mod brand;
 mod cipher;

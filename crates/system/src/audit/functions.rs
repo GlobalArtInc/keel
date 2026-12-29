@@ -24,7 +24,7 @@ pub fn list() -> FunctionDef {
         .access(Level::User, PERMISSION_READ)
         .owned::<call::Entity>()
         .ui(List::new("audit.list.title")
-            .search(["function", "principalLogin", "requestId"])
+            .search(["function", "principalLogin", "requestId", "via"])
             .column(Column::new("at", ColumnType::Datetime).sortable())
             .column(
                 Column::new("function", ColumnType::Link)

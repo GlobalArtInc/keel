@@ -5,7 +5,7 @@ use std::time::Duration;
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{DbErr, EntityTrait, RuntimeErr, Set, SqlxError};
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink};
-use keel_sdk::types::Via;
+use keel_sdk::types::{Scope, Via};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -353,7 +353,7 @@ impl Measured {
             account_id: Set(principal.account_id.to_string()),
             actor_principal_id: Set(actor.map(|actor| actor.id.to_string())),
             actor_login: Set(actor.map(|actor| nul::text(actor.login.as_str()))),
-            via: Set(nul::text(via_text(&principal.via))),
+            via: Set(nul::text(caller_text(&principal))),
             ip: Set(event
                 .client
                 .and_then(|client| client.ip)
@@ -410,6 +410,13 @@ fn claimed_login(function: &str, principal: &Principal, params: &Value) -> Optio
     (!claimed.is_empty()).then(|| claimed.chars().take(CLAIMED_LOGIN_CHARS).collect())
 }
 
+fn caller_text(principal: &Principal) -> String {
+    match &principal.scope {
+        Scope::Assistant(token) => format!("assistant:{}", token.token),
+        _ => via_text(&principal.via),
+    }
+}
+
 pub fn via_text(via: &Via) -> String {
     match via {
         Via::Http => "http".to_owned(),
@@ -429,7 +436,7 @@ mod tests {
 
     use keel_sdk::sea_orm::ActiveValue;
     use keel_sdk::system::Client;
-    use keel_sdk::types::{CallError, ErrorCode, Scope};
+    use keel_sdk::types::{AssistantScope, CallError, ErrorCode};
 
     use super::*;
 
@@ -758,6 +765,22 @@ mod tests {
             )),
             "peer:01J8A0000000000000000000A1"
         );
+    }
+
+    #[test]
+    fn a_call_of_an_assistant_names_its_token_however_it_arrived() {
+        let token: Id = "01J8A0000000000000000000A1".parse().expect("an id");
+        let mut caller = principal(Level::User, "a1");
+        caller.scope = Scope::Assistant(AssistantScope {
+            token,
+            change: false,
+            remove: false,
+        });
+        for via in [Via::Http, Via::Internal] {
+            caller.via = via;
+            let row = row_of(event(caller.clone(), AuditOutcome::Committed));
+            assert_eq!(set(&row.via), format!("assistant:{token}"));
+        }
     }
 
     #[test]

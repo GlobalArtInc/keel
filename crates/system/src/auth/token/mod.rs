@@ -228,7 +228,7 @@ mod tests {
     fn an_api_token_scope_travels_as_the_scope_of_the_principal_and_a_peer_scope_narrows_to_its_masks()
      {
         use keel_sdk::serde_json::{self, json};
-        use keel_sdk::types::{PeerScope, Scope};
+        use keel_sdk::types::{AssistantScope, PeerScope, Scope};
 
         for (token, scope) in [
             (TokenScope::Full, Scope::Full),
@@ -253,6 +253,15 @@ mod tests {
         assert_eq!(
             TokenScope::of(&peer),
             TokenScope::Functions(vec!["svc.*".into()])
+        );
+        let assistant = Scope::Assistant(AssistantScope {
+            token: Id::generate(),
+            change: true,
+            remove: true,
+        });
+        assert_eq!(
+            TokenScope::of(&assistant),
+            TokenScope::Functions(Vec::new())
         );
         assert!(
             serde_json::from_value::<TokenScope>(

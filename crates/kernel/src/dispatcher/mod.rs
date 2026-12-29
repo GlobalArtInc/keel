@@ -36,7 +36,7 @@ use keel_sdk::{
 use keel_types::descriptor::KeelAttrs;
 use keel_types::{
     CallError, Envelope, ErrorCode, EventSubject, GroupResult, Id, Idempotency, Kind, Level, Meta,
-    MetaPrincipal, Mode, Principal, Via,
+    MetaPrincipal, Mode, Principal, Scope, Via,
 };
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::{Map, Value};
@@ -197,8 +197,10 @@ enum Stage {
     Performed(CallHandle, Result<Performed, KeelError>),
 }
 
-fn audited(def: &FunctionDef) -> bool {
-    def.mode() == Mode::Write || matches!(def.kind(), Kind::Download | Kind::Upload | Kind::Stream)
+fn audited(def: &FunctionDef, principal: &Principal) -> bool {
+    matches!(principal.scope, Scope::Assistant(_))
+        || def.mode() == Mode::Write
+        || matches!(def.kind(), Kind::Download | Kind::Upload | Kind::Stream)
 }
 
 type Nodes = Arc<Mutex<Vec<Id>>>;
@@ -564,8 +566,8 @@ impl Dispatcher {
         let handled = Arc::new(AtomicBool::new(false));
         let signed_in = SignedIn::default();
         let nodes = Nodes::default();
-        let recorded =
-            (audited(target.function.def()) && self.inner.audit.is_some()).then(|| Recorded {
+        let recorded = (audited(target.function.def(), &principal) && self.inner.audit.is_some())
+            .then(|| Recorded {
                 params: params.clone(),
                 client: options.client.clone(),
                 handled: handled.clone(),
@@ -1061,7 +1063,7 @@ impl Inner {
         guards::permission(&self.registry, access, handle.principal())?;
         let outside = entered && handle.task().is_none();
         if entered {
-            guards::scope(function.name(), function.def().mode(), handle.principal())?;
+            guards::scope(function.def(), handle.principal())?;
             if outside {
                 guards::component(&self.registry, function.name(), handle.principal())?;
             }
@@ -1107,7 +1109,8 @@ impl Inner {
         guards::internal(def, handle.principal())?;
         guards::level(&descriptor.access, handle.principal())?;
         guards::permission(&self.registry, &descriptor.access, handle.principal())?;
-        guards::scope(function.name(), def.mode(), handle.principal())?;
+        guards::scope(def, handle.principal())?;
+        guards::group(def, handle.principal())?;
         let outside = handle.task().is_none();
         if outside {
             guards::component(&self.registry, function.name(), handle.principal())?;
@@ -1471,7 +1474,7 @@ impl Inner {
             Entry::Ordinary => self.admit(&target, &outer, &params, false).await?,
             Entry::Internal => {
                 guards::only_internal(target.function.def())?;
-                guards::scope(func, mode, outer.principal())?;
+                guards::scope(target.function.def(), outer.principal())?;
                 self.admit_inside(&target, &outer, &params, false).await?;
             }
         }

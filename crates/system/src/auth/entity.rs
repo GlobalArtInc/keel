@@ -188,6 +188,7 @@ pub mod token {
                 Scope::Functions(masks) => Self::Functions(masks.clone()),
                 Scope::ReadOnly => Self::ReadOnly,
                 Scope::Peer(peer) => Self::Functions(peer.functions.clone()),
+                Scope::Assistant(_) => Self::Functions(Vec::new()),
             }
         }
     }

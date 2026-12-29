@@ -32,6 +32,7 @@ use super::icons::{ICONS_FILE, IconSet};
 use super::init::Initialised;
 use super::settings::DefaultSettings;
 use super::{keys, patch, section};
+use crate::assistant;
 use crate::backup;
 use crate::clock::Clock;
 use crate::components::{self, Switches};
@@ -882,6 +883,12 @@ pub enum FreezeProblem {
         function: String,
         target: String,
         problem: &'static str,
+    },
+    #[error("module {module}: assistants cannot be given {function}: {reason}")]
+    Assistant {
+        module: String,
+        function: String,
+        reason: &'static str,
     },
 }
 
@@ -2180,6 +2187,13 @@ impl Freezer {
                         problem,
                     });
                 }
+            }
+            for reason in assistant::faults(&function.def, &function.descriptor) {
+                problems.push(FreezeProblem::Assistant {
+                    module: function.module().to_owned(),
+                    function: function.name().to_owned(),
+                    reason,
+                });
             }
         }
         let mut placed = BTreeSet::new();
@@ -5884,6 +5898,138 @@ mod tests {
                 "function piping.key.loose: a byte stream opens one object, so its key is a required string",
                 "function piping.key.nullable: a byte stream opens one object, so its key is a required string",
                 "function piping.key.undeclared: a byte stream opens one object, so its key is a required string",
+            ]
+        );
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Receipt {
+        #[schemars(extend("x-keel" = json!({ "once": true })))]
+        code: String,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Receipts {
+        found: Option<Vec<Receipt>>,
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Keyed {
+        #[schemars(extend("x-keel" = json!({ "secret": true })))]
+        key: Option<String>,
+    }
+
+    fn open_init(r: &mut Registrar) -> Result<()> {
+        r.for_assistants(
+            AssistantRight::Read,
+            &["open.item.get", "open.item.list", "open.item.options"],
+        )
+        .function(get("open.item.get"))
+        .function(options("open.item.options"))
+        .function(get("open.item.other"))
+        .function(
+            function::<ListQuery, Page<Item>>("open.item.list")
+                .kind(Kind::List)
+                .level(Level::User)
+                .unowned()
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+        );
+        Ok(())
+    }
+
+    fn peeking_init(r: &mut Registrar) -> Result<()> {
+        let action = |name: &str| function::<Nothing, Nothing>(name).kind(Kind::Action);
+        r.function(get("peeking.item.change"))
+            .function(get("peeking.item.remove"))
+            .function(
+                function::<Nothing, Nothing>("peeking.item.inner")
+                    .kind(Kind::Get)
+                    .internal()
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Keyed, Nothing>("peeking.item.keyed")
+                    .kind(Kind::Get)
+                    .handler(|_: Call<Keyed>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                function::<Nothing, Receipts>("peeking.item.once")
+                    .kind(Kind::Get)
+                    .handler(|_: Call<Nothing>| async { Ok(Receipts { found: None }) }),
+            )
+            .function(
+                function::<Item, Nothing>("peeking.item.patched")
+                    .kind(Kind::Get)
+                    .handler(|_: Call<Item>| async { Ok(Nothing {}) }),
+            )
+            .patch(
+                DescriptorPatch::new("peeking.item.patched")
+                    .field(
+                        "pin",
+                        json_schema!({ "type": "string", "x-keel": { "secret": true } }),
+                    )
+                    .store(|_, _| async { Ok(()) }),
+            )
+            .function(
+                action("peeking.item.run")
+                    .mode(Mode::Read)
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .function(
+                action("peeking.item.write").handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
+            .for_assistants(AssistantRight::Change, &["peeking.item.change"])
+            .for_assistants(AssistantRight::Remove, &["peeking.item.remove"])
+            .for_assistants(
+                AssistantRight::Read,
+                &[
+                    "peeking.item.inner",
+                    "peeking.item.keyed",
+                    "peeking.item.once",
+                    "peeking.item.patched",
+                    "peeking.item.run",
+                    "peeking.item.write",
+                ],
+            );
+        Ok(())
+    }
+
+    fn cron_init(r: &mut Registrar) -> Result<()> {
+        r.function(get("cron.job.get"))
+            .for_assistants(AssistantRight::Read, &["cron.job.get"]);
+        Ok(())
+    }
+
+    module!(OPEN, "open", [], open_init);
+    module!(PEEKING, "peeking", [], peeking_init);
+    module!(CRON, "cron", [], cron_init);
+
+    #[test]
+    fn only_a_plain_read_that_tells_no_secret_can_be_given_to_assistants() {
+        let frozen = freeze(&[&OPEN], &[]).expect("plain reads freeze");
+        let given: Vec<&str> = frozen
+            .registry()
+            .functions()
+            .filter(|function| function.module() == "open" && function.def().assistant().is_some())
+            .map(Function::name)
+            .collect();
+        assert_eq!(
+            given,
+            ["open.item.get", "open.item.list", "open.item.options"]
+        );
+        assert_eq!(
+            problems(&[&PEEKING, &CRON], &[]),
+            [
+                "module cron: assistants cannot be given cron.job.get: it is closed to assistants for good",
+                "module peeking: assistants cannot be given peeking.item.change: only the right to read can be given",
+                "module peeking: assistants cannot be given peeking.item.inner: it is internal",
+                "module peeking: assistants cannot be given peeking.item.keyed: its parameters may hold a secret",
+                "module peeking: assistants cannot be given peeking.item.once: its result may hold a value shown once",
+                "module peeking: assistants cannot be given peeking.item.patched: its parameters may hold a secret",
+                "module peeking: assistants cannot be given peeking.item.remove: only the right to read can be given",
+                "module peeking: assistants cannot be given peeking.item.run: it is not a list, a get, a report or an options function",
+                "module peeking: assistants cannot be given peeking.item.write: it is not a read function",
+                "module peeking: assistants cannot be given peeking.item.write: it is not a list, a get, a report or an options function",
             ]
         );
     }

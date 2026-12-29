@@ -5,7 +5,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use keel_types::{Access, Descriptor, Level, LogLine, PipeTicket};
+use keel_types::{Access, AssistantRight, Descriptor, Level, LogLine, PipeTicket};
 use schemars::{JsonSchema, Schema};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -586,11 +586,18 @@ pub enum RegistrationError {
         path: String,
         func: String,
     },
+    #[error("module {module}: assistants cannot be given {function}, which {problem}")]
+    Assistant {
+        module: String,
+        function: String,
+        problem: &'static str,
+    },
 }
 
 pub struct Registrar {
     module: String,
     functions: Vec<FunctionDef>,
+    assistants: Vec<(String, AssistantRight)>,
     views: Vec<ViewDef>,
     menu: Vec<MenuNode>,
     sections: Vec<MenuSection>,
@@ -664,6 +671,7 @@ impl Registrar {
         Self {
             module: module.to_owned(),
             functions: Vec::new(),
+            assistants: Vec::new(),
             views: Vec::new(),
             menu: Vec::new(),
             sections: Vec::new(),
@@ -706,6 +714,12 @@ impl Registrar {
             });
         }
         self.functions.push(def);
+        self
+    }
+
+    pub fn for_assistants(&mut self, right: AssistantRight, names: &[&str]) -> &mut Self {
+        self.assistants
+            .extend(names.iter().map(|name| ((*name).to_owned(), right)));
         self
     }
 
@@ -1076,6 +1090,7 @@ impl Registrar {
                 key,
             });
         }
+        self.settle_assistants();
         if !self.errors.is_empty() {
             return Err(self.errors);
         }
@@ -1100,6 +1115,27 @@ impl Registrar {
             stop: self.stop,
             invoker: self.invoker,
         })
+    }
+
+    fn settle_assistants(&mut self) {
+        for (function, right) in std::mem::take(&mut self.assistants) {
+            let problem = match self.functions.iter_mut().find(|def| def.name() == function) {
+                None => "the module does not register",
+                Some(def) if def.is_described() => "comes from an extension",
+                Some(def) if def.assistant().is_some_and(|known| known != right) => {
+                    "is declared with two rights"
+                }
+                Some(def) => {
+                    def.set_assistant(right);
+                    continue;
+                }
+            };
+            self.errors.push(RegistrationError::Assistant {
+                module: self.module.clone(),
+                function,
+                problem,
+            });
+        }
     }
 
     fn check_unique(&mut self, kind: &'static str, name: &str, taken: bool) {
@@ -1829,6 +1865,45 @@ mod tests {
         expected.module = "acme".to_owned();
         expected.params.remove("$schema");
         assert_eq!(def.descriptor().expect("the descriptor compiles"), expected);
+    }
+
+    #[test]
+    fn a_module_opens_its_own_functions_to_assistants_whatever_the_order_of_the_calls() {
+        let mut r = Registrar::new("dns");
+        r.for_assistants(AssistantRight::Read, &["dns.zone.get"])
+            .function(noop("dns.zone.get"))
+            .function(noop("dns.zone.list"));
+        let registrations = r.into_registrations().expect("valid");
+        let rights: Vec<Option<AssistantRight>> = registrations
+            .functions
+            .iter()
+            .map(FunctionDef::assistant)
+            .collect();
+        assert_eq!(rights, [Some(AssistantRight::Read), None]);
+        let descriptor = registrations.functions[0].descriptor().expect("compiles");
+        assert!(!format!("{descriptor:?}").contains("assistant"));
+
+        let answer: ErasedHandler = Arc::new(|_| Box::pin(async { Ok(json!({})) }));
+        let mut r = Registrar::new("acme");
+        r.function(noop("acme.item.get"))
+            .described(described("acme.sync.list"), answer)
+            .for_assistants(
+                AssistantRight::Read,
+                &["acme.item.get", "acme.item.gone", "dns.zone.get"],
+            )
+            .for_assistants(AssistantRight::Change, &["acme.item.get"])
+            .for_assistants(AssistantRight::Read, &["acme.sync.list"]);
+        let errors = r.into_registrations().unwrap_err();
+        let listed: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            [
+                "module acme: assistants cannot be given acme.item.gone, which the module does not register",
+                "module acme: assistants cannot be given dns.zone.get, which the module does not register",
+                "module acme: assistants cannot be given acme.item.get, which is declared with two rights",
+                "module acme: assistants cannot be given acme.sync.list, which comes from an extension",
+            ]
+        );
     }
 
     #[test]
