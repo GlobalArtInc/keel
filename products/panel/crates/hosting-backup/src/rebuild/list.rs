@@ -20,7 +20,7 @@ use super::{
 };
 use crate::databases::sized;
 use crate::functions::SITE_COPIES;
-use crate::listed::SCOPE_SITE;
+use crate::listed::{IN_VOLUMES, SCOPE_SITE};
 use crate::room::free_under;
 use crate::run::{SITE_ROW, origin};
 use crate::seat::Voice;
@@ -388,6 +388,7 @@ async fn reason<P>(
     item: &Item,
     bytes: Option<i64>,
     php: &BTreeMap<String, String>,
+    forwarding: &BTreeSet<String>,
 ) -> Result<Option<String>> {
     let row = item.row.as_ref();
     Ok(match item.standing {
@@ -395,7 +396,12 @@ async fn reason<P>(
             .planned
             .as_ref()
             .and_then(|one| said(voice, &one.reasons)),
-        Standing::Queued | Standing::Done => None,
+        Standing::Queued => None,
+        Standing::Done => item
+            .site
+            .as_ref()
+            .filter(|site| forwarding.contains(*site))
+            .map(|_| voice.say(IN_VOLUMES, Value::Null)),
         Standing::Running => row.and_then(|row| row.step.as_deref()).and_then(|step| {
             let size = bytes.and_then(|bytes| u64::try_from(bytes).ok());
             if step == FETCHING && size.is_none() {
@@ -612,11 +618,19 @@ fn sealed(voice: &Voice, items: &[Item]) -> Option<Notice> {
     )
 }
 
-async fn finished<P>(call: &Call<P>, voice: &Voice, tally: &Tally) -> Result<Notice> {
+async fn finished<P>(
+    call: &Call<P>,
+    voice: &Voice,
+    tally: &Tally,
+    has_forwarding: bool,
+) -> Result<Notice> {
     let mut text = vec![voice.say(DONE_TEXT, Value::Null)];
     let rule = rule::of_sites().one(call.db()).await?;
     if rule.is_some_and(|rule| rule.enabled) {
         text.push(voice.say(DONE_RULE, Value::Null));
+    }
+    if has_forwarding {
+        text.push(voice.say(IN_VOLUMES, Value::Null));
     }
     let numbers = json!({
         "done": tally.back - tally.partial,
@@ -640,6 +654,7 @@ async fn notice<P>(
     items: &[Item],
     away: &BTreeSet<String>,
     tally: &Tally,
+    has_forwarding: bool,
 ) -> Result<Option<Notice>> {
     Ok(if tally.queued + tally.running > 0 {
         Some(under_way(voice, items, tally))
@@ -650,7 +665,7 @@ async fn notice<P>(
     } else if let Some(sealed) = sealed(voice, items) {
         Some(sealed)
     } else if tally.back > 0 {
-        Some(finished(call, voice, tally).await?)
+        Some(finished(call, voice, tally, has_forwarding).await?)
     } else {
         None
     })
@@ -686,15 +701,18 @@ impl ListSource for Rebuild {
         let tally = Tally::of(&items, &away);
         let is_working = tally.queued + tally.running > 0;
         let copies = copies(db, &items).await?;
-        let partial: Vec<String> = items
-            .iter()
-            .filter(|item| item.standing == Standing::Partial)
-            .filter_map(|item| item.site.clone())
-            .collect();
-        let php = call
-            .require::<dyn Sites>()?
-            .php_lacking(db, origin(call), &partial)
-            .await?;
+        let sites_that_are = |standing: Standing| -> Vec<String> {
+            items
+                .iter()
+                .filter(|item| item.standing == standing)
+                .filter_map(|item| item.site.clone())
+                .collect()
+        };
+        let web = call.require::<dyn Sites>()?;
+        let partial = sites_that_are(Standing::Partial);
+        let php = web.php_lacking(db, origin(call), &partial).await?;
+        let done = sites_that_are(Standing::Done);
+        let forwarding = web.forwarding(db, &done).await?;
         let names = user_names(call, &items).await?;
         let mut rows = Vec::with_capacity(items.len());
         for item in &items {
@@ -706,7 +724,7 @@ impl ListSource for Rebuild {
                 site: item.site.clone(),
                 domain: item.name.clone(),
                 state: item.standing,
-                reason: reason(call, &voice, item, bytes, &php).await?,
+                reason: reason(call, &voice, item, bytes, &php, &forwarding).await?,
                 user: names.get(&item.user).cloned().unwrap_or_default(),
                 copy_at: copy.map(|(at, _)| at),
                 bytes,
@@ -718,7 +736,8 @@ impl ListSource for Rebuild {
                 },
             });
         }
-        let notice = notice(call, &voice, &items, &away, &tally).await?;
+        let has_forwarding = !forwarding.is_empty();
+        let notice = notice(call, &voice, &items, &away, &tally, has_forwarding).await?;
         let query = call.params();
         let looked_for = query.search.to_lowercase();
         rows.retain(|row| row.domain.to_lowercase().contains(&looked_for));

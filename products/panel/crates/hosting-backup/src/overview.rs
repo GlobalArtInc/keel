@@ -14,7 +14,7 @@ use keel_system::backup::api::Copies;
 use crate::away::SOURCE;
 use crate::databases::{self, Copied};
 use crate::functions::{CREATE, LIST, SITE_COPIES};
-use crate::listed::SCOPE_SITE;
+use crate::listed::{IN_VOLUMES, SCOPE_SITE};
 use crate::plan::Plan;
 use crate::rebuild::{self, Absence, Gone};
 use crate::rules::EDIT;
@@ -174,6 +174,17 @@ struct Row {
 }
 
 impl Row {
+    fn forwarding(mut self, voice: &Voice, is_forwarding: bool) -> Self {
+        if is_forwarding {
+            if self.state == Standing::Ok {
+                self.state = Standing::Incomplete;
+            }
+            self.reason
+                .get_or_insert_with(|| voice.say(IN_VOLUMES, Value::Null));
+        }
+        self
+    }
+
     fn away(mut self, absence: Option<&Absence>) -> Self {
         if let Some(absence) = absence {
             self.state = if absence.is_lost {
@@ -516,7 +527,10 @@ impl ListSource for Overview {
         let wanted = wanted(&query.filters)?;
         let db = call.db();
         let scope = call.account_scope();
-        let sites = call.require::<dyn Sites>()?.standing_in(db, scope).await?;
+        let web = call.require::<dyn Sites>()?;
+        let sites = web.standing_in(db, scope).await?;
+        let ids: Vec<String> = sites.iter().map(|site| site.id.clone()).collect();
+        let forwarding = web.forwarding(db, &ids).await?;
         let voice = Voice::of(call).await?;
         let rule = rule::of_sites().one(db).await?;
         let exceptions: BTreeMap<String, schedule::Model> = scope
@@ -541,7 +555,10 @@ impl ListSource for Overview {
                 let cover = Cover::of(rule.as_ref(), exceptions.get(&site.id));
                 let judged = judged(of_site.unwrap_or_default(), &kept, cover);
                 let absence = gone.sites.get(&site.id);
-                Row::of(&voice, site.id, site.domain, Subject::Site, &judged).away(absence)
+                let is_forwarding = forwarding.contains(&site.id);
+                Row::of(&voice, site.id, site.domain, Subject::Site, &judged)
+                    .forwarding(&voice, is_forwarding)
+                    .away(absence)
             })
             .collect();
         if voice.is_of_an_administrator() {

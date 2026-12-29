@@ -1842,7 +1842,9 @@ queue `hosting.backup`, so no backup and no restore by hand runs beside it.
 every user without sites that waits for its restore or came back with the last one: the rows of the table and
 those the plan finds without a row. `state` is `ready`, `short` or `barred` of the plan for a row in
 `waiting`, else the state of the row. `reason` holds the reasons of the plan, the step of a `running` row, the
-error of a `failed` one, or what is missing of a `partial` one. `copyAt` and `bytes` are those of the backup
+error of a `failed` one, or what is missing of a `partial` one. A `done` site that forwards has as its
+reason that the data in the volumes of its container is not backed up, so it did not come back with the
+site, and the notice that sites are back ends with the same sentence. `copyAt` and `bytes` are those of the backup
 of the row, of the copy of the plan, or else of the newest backup of the site. One notice stands above the
 list, the first of these that applies: a task goes on (its link opens the task), a site failed, a site can come
 back, the copies do not open (with `keel backup fetch`), sites are back. The buttons of the second and third
@@ -1933,10 +1935,16 @@ number of queries does not depend on the number of sites. `state` is the first o
 | `waiting` | the plan names a storage, and the copy of the newest ready backup is queued after an error, or its storage does not work |
 | `running` | the last attempt is being made |
 | `sending` | the copy of the newest ready backup is being sent, or is queued without an error for a storage that works |
-| `incomplete` | files of another user of the system or links among the letters did not get into the newest ready backup |
+| `incomplete` | files of another user of the system or links among the letters did not get into the newest ready backup, or the site forwards to an application and would otherwise be `ok` |
 | `off` | nothing backs the site up |
 | `first` | the rule or an exception backs the site up, and it has no ready backup yet |
 | `ok` | the rule or an exception backs the site up, and it has a ready backup |
+
+No backup takes the data in the volumes of a container, so a site that forwards to one is never `ok`,
+whatever its backups hold ([15-containers.md](15-containers.md)). Its `reason` says so in every state
+that has no other reason, except `lost` and `absent`, and `hosting.backup.site.list` warns of it above
+the backups of the site. The sites that forward are asked of `Sites::forwarding` in one query. A
+database row and the list by date say nothing of it.
 
 `lastAt`, `places` and `size` are those of the newest ready backup, one that is whole on the server or
 in the storage, and `copies` counts the ready ones, so a backup that lies nowhere is not counted. The
@@ -1996,7 +2004,9 @@ gives the reason of the newest `failed` one, or else of the newest `waiting` one
 administrator also reads how to send it by hand. A copy that failed because the archive is gone from the
 server is `unsent`, but the warning leaves it out, since there is nothing left to send, and everybody
 else reads a sentence of its own. `unsent` of the row keeps the key `backup.copy.error.missing` when the
-archive was gone before the copy was queued.
+archive was gone before the copy was queued. For a site that forwards, the warning about copies left on
+the server ends by saying that the data in the volumes of the container is not backed up, and without
+such a warning the list has one that says only that.
 
 **The screens of the copies.** The entry of the copies in the menu opens `hosting.backup.overview`.
 A row of it names the site, a link to `hosting.backup.site.list` with `scope.site`, then `state`,
