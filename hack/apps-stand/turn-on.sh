@@ -41,6 +41,7 @@ PRIVATE=/root/stand-private
 ACME=$PWD/pebble
 ACME_CA=/etc/keel/stand-acme-ca.pem
 TASK=
+TOLD=
 PANEL_BEFORE=
 
 ctl() { (cd /var/lib/keel && runuser -u keel -- "$KEEL" ctl "$@" --out json) 2>>"$STAND_LOG"; }
@@ -52,17 +53,17 @@ panel_is_new() {
   [ "$pid" != 0 ] && [ "$pid" != "$PANEL_BEFORE" ]
 }
 task_is_over() {
-  case $(ctl task.get "id=$TASK" | jq -r '.data.state') in
+  TOLD=$(ctl task.get "id=$TASK") || return 1
+  case $(jq -r '.data.state' <<<"$TOLD") in
     done|failed|cancelled) ;;
     *) return 1 ;;
   esac
 }
 task_done() {
-  local told
+  TOLD=
   eventually 900 task_is_over || true
-  told=$(ctl task.get "id=$TASK") || true
-  log "task.get: $told"
-  [ "$(jq -r '.data.state' <<<"$told")" = "done" ]
+  log "task.get: $TOLD"
+  [ "$(jq -r '.data.state' <<<"$TOLD")" = "done" ]
 }
 product_is_on() {
   panel_is_new && ctl keel.product.list \
