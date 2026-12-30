@@ -1,0 +1,138 @@
+{
+  "keel": 1,
+  "name": "containers.app.install",
+  "module": "containers_app",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.app.manage"
+  },
+  "params": {
+    "title": "ContainersAppInstall",
+    "type": "object",
+    "properties": {
+      "app": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63
+      },
+      "domain": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 253,
+        "x-keel": {
+          "check": "domain"
+        }
+      },
+      "user": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "containers.publication.users"
+        }
+      },
+      "name": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 40,
+        "default": null
+      },
+      "fields": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        },
+        "default": {},
+        "maxProperties": 16
+      },
+      "letsEncrypt": {
+        "type": "boolean",
+        "default": true
+      },
+      "dnsRecord": {
+        "type": "boolean",
+        "default": false
+      },
+      "ip": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
+        "x-keel": {
+          "check": "ipv4",
+          "options": "host.address.options"
+        }
+      },
+      "ip6": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
+        "x-keel": {
+          "check": "ipv6"
+        }
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "app",
+      "domain",
+      "user"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ContainersAppBegun",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "url",
+      "task"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

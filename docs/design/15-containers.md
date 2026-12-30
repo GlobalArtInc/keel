@@ -1749,6 +1749,7 @@ written:
 | `containers-core` | `containers` | `containers.container.*`, `containers.image.*`, `containers.volume.*`, `containers.network.*`, `containers.registry.*` | `containers_server` |
 | `containers-stacks` | `containers_stack` | `containers.stack.*` | `containers_server`, `containers`, `containers_publication` |
 | `containers-publish` | `containers_publication` | `containers.publication.*` | `containers_server`, `containers`, `cron` |
+| `containers-apps` | `containers_app` | `containers.app.*` | `containers_server`, `containers`, `containers_publication`, `containers_stack`, `cron`, `host`, `task` |
 | `containers-publish-local` | `containers_publication_local` | none: the websites through KeelPanel of this installation | `containers_publication`, `hosting`, `hosting_certificate`, `hosting_site` |
 | `containers-publish-off` | `containers_publication_off` | none: the same trait while KeelPanel is off | `containers_publication` |
 
@@ -1946,17 +1947,19 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
 | `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (always empty and not needed: a service is known by the name of its container, which stays when it is made again), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`, `leaving`), `reason`, `gone_at` (when the website of a `leaving` row was gone) |
 | `containers_publication_port` | `server_id`, `port` (of the server) and `site_id` (the three are the key), `container` (the name it is held for), `domain` it led from, `until` (when the port is free for others, unless the website still has to leave it) |
+| `containers_app` | `server_id`, `app` and `revision` (the description it was installed from), `name` (that of the stack) and `port` (each unique per server), `stack_id` and `stack_revision` (as the installation left it, so a change by hand is seen), `domain`, `state` (`installing`, `running`, `failed`, `removing`, `kept`), `step` (`prepare`, `setup`, `start`, `publish`, `done`), `error` (a key and its parameters), `options` (the fields and the choices of the form, the volumes and the task of the last apply), `admin_sealed` (the password of the administrator until it is shown), `secrets_sealed`, `description_sealed` (the whole description it was installed from, never written again), `kept_sealed` (the same with the changes made by hand, written by a removal; empty when there are none to bring back), `setup_done`, `installed_at` |
 
 Permissions, all of level `admin`: `containers.server.read` and `.manage`,
 `containers.container.read`, `.operate`, `.manage`, `.terminal` and `.secrets`,
 `containers.image.read` and `.manage`, `containers.volume.read` and `.manage`,
 `containers.network.read` and `.manage`, `containers.registry.read` and `.manage`,
-`containers.stack.read` and `.manage`, `containers.publication.read` and `.manage`. The terminal, showing a secret and every change go to the
+`containers.stack.read` and `.manage`, `containers.publication.read` and `.manage`,
+`containers.app.read` and `.manage`. The terminal, showing a secret and every change go to the
 audit log; what is typed in a terminal is not recorded, and a session closes after 30 minutes
 without typing.
 
 Components that can be turned off: `containers` (everything except stacks and registries),
-`containers.stack` and `containers.registry`.
+`containers.stack`, `containers.registry` and `containers.app`, which needs the first two.
 
 Containers is an area of the menu
 ([05-modules.md](05-modules.md)): Containers, Stacks, Images, Volumes and Networks, then below a
@@ -1989,7 +1992,7 @@ Note and Problem are shown only when at least one row has them.
 | the settings files of a single container in the backup of the panel | the panel does not have their content (section 8), so a restored panel shows only what the server still has. The files of a stack are in the backup with the stack |
 | containers of customers, Ubuntu 24.04 | second release. Each account gets a login-less service user `kc_…` with a rootless Podman, not the user of a site; root limits CPU, memory and processes, and disk is limited by a folder quota on a separate XFS partition, to be proven on the stand |
 | image building, stacks from git, Swarm | later |
-| an application store, a proxy of its own | not planned; sites and certificates are those of KeelPanel |
+| a store of applications from outside, a proxy of its own | not planned; the applications ship with a release (section 22), sites and certificates are those of KeelPanel |
 
 ## 21. Proofs on the stand
 
@@ -2025,3 +2028,175 @@ the setup command with its service, and files with folders are merged.
 | C12 | `create` twice with one `op`, with a lost answer and with the agent killed in the middle | one container |
 | C13 | Podman next to a KeelVM machine on a bridge; then Docker | the network of the machine is intact with Podman; with Docker the outcome is recorded and the problem is visible |
 | C14 | an own container whose processes signal each other, MariaDB, PostgreSQL and Redis, before and after a reboot; from a container a signal to a process of the server and to another container by the number and by the user numbers alone, and to a process of the server by AppArmor alone; on Podman the text of Podman loaded with the service stopped and then under it. The bare engines too: what they do without Keel, and the profile Keel loads without its two rules against the one Podman loads | the signals inside arrive, a stop ends with 143 and not with 137, the databases answer; no such process, not permitted, refused by AppArmor with a line in the journal, and the target lives each time; under the text of Podman the same running container cannot signal, after the start of the service it can; loaded under the running service, it holds for 35 seconds at most for what `exec` starts, and for the whole container after its next start; Docker needs nothing, and the two profiles are the same |
+
+## 22. Applications
+
+An application is a description that ships with a release: `app.yaml`, two compose files and the
+files they mount, in `catalog/<id>` of the crate `containers-apps`. `revisions.txt` keeps the sum of
+all of them for every revision, so a changed text or script needs a new revision. A description with
+a fault leaves the catalogue with an error in the log, and the others stay. A volume or a network
+with a `name:` of its own is such a fault, because two installations would share it.
+
+The row keeps the whole description, sealed, from the moment the installation is asked for. A later
+release may carry a newer revision or drop the application: the retry, the removal and the return
+still work with the texts the application was installed from.
+
+An installation is one stack, one website and one row of `containers_app`. The stack goes through
+two phases, because an application that answers before it has an administrator gives itself to the
+first visitor:
+
+| Step | What happens | When it is over |
+|------|--------------|-----------------|
+| `prepare` | the server is asked for its memory, user numbers and volumes; the volumes of the application are made one by one with `containers.volume.create` | every volume is proven to be made by this installation, and the first phase is saved and applied in one transaction with the row |
+| `setup` | the first phase runs: the database, the job that installs the application and makes its administrator, and `done`, which waits for that job. It has no service for the web and no port | the task that applied the text of this phase is done |
+| `start` | the second phase replaces the first without the job, its files and the password of the administrator; the service for the web listens at 127.0.0.1 | the container of that service is healthy |
+| `publish` | `containers.publication.create` makes the website | the website is made; a certificate that is not issued does not undo it |
+
+`containers.app.run` is a resumable task that only watches; every step is taken by the internal
+`containers.app.advance` in a transaction with the row, which does nothing when the row is not at
+the step it is asked to leave or when a later task has the row. A panel that restarts reads the row
+and goes on. A failure deletes nothing: the row becomes `failed` with a key and its parameters. The
+job `containers.app.sweep` gives the same end to a row whose task is gone.
+
+The first phase is proven by one thing only: the task `containers.stack.apply` returned for it ended
+as done, which it does after the job has exited with 0. The state of the stack proves nothing. Its
+error is about the last operation, so a stop or a restart by hand erases the failure of the apply. A
+task that failed, was cancelled or is not known any more means that the phase has not ended.
+
+### Whose volumes they are
+
+A stack takes a volume that is already there without a word, so the application makes its volumes
+itself. The row keeps for each of them the task that made it and, once that task is done, the moment
+of creation the server tells. A volume belongs to the installation only while the server shows it
+under the same name, with the same moment and with the mark of the panel; a volume of which any of
+the three is unknown or different belongs to somebody else. Such a volume is never deleted and never
+used: the installation, the retry and the return stop at it and name it.
+
+Docker before 23 (an API below 1.42) tells as the moment of creation the last change of the folder of
+the volume, so there every volume looks replaced after its first use. An installation, a retry and a
+return on such an engine are refused with `containers.app.error.engine_old` before anything is
+created. An engine that does not name its kind or its version in a known form is refused the same way.
+Podman, which Keel takes from 5 on, tells the moment as it was.
+
+A volume of the installation is deleted in two cases only, and both are checked in the transaction
+that orders the deletion, under the lock of the row, after the stack is gone:
+
+* the retry of an installation whose first phase has not ended: nobody could have opened the
+  application yet;
+* `containers.app.remove` with `data: true`.
+
+The end of the first phase is written in a transaction of its own. From then on no retry deletes
+anything. The second phase does not start while any volume of the description is missing, replaced or
+absent from the row, because an application that finds an empty volume offers itself to the first
+visitor.
+
+### Retry, removal and return
+
+`containers.app.retry` goes on from where the row stands. All of it is the task
+`containers.app.run`.
+
+| The row | What the retry does |
+|---------|---------------------|
+| `failed`, the first phase has not ended | removes the stack and the volumes of the installation, then starts from `prepare` with the same passwords; a first phase that ended while nobody watched is kept |
+| `failed` at `setup` or `start` | applies the second phase again, or restarts the stack when there is nothing to apply |
+| `failed` at `setup` or `start`, the text of the second phase was changed by hand | applies the stack as it is now and takes its revision for its own; nothing is written over the change, and `changedByHand` stays true |
+| `failed`, the text of the first phase was changed by hand | refuses with `containers.app.error.edited`: to go on would delete or overwrite the change. The removal stays available |
+| `failed` at `publish` | makes the website |
+| `kept` | checks that the domain is free, then starts the second phase on the kept volumes with the kept text and passwords, and makes the website anew |
+| `failed` in a removal | nothing: only a removal can follow |
+
+`containers.app.remove` works in any state but `installing` and `removing`. The task removes the
+stack with its websites and waits for it, and then, one after another:
+
+* with `data: false` the row becomes `kept`: the sealed passwords and the text of the stack stay in
+  it. The name and the port stay taken, and the domain is free. What was changed by hand is kept only
+  for an application whose installation came to its end; any other comes back as it was installed;
+* with `data: true`, which needs `confirm` equal to the domain, it deletes the volumes of the
+  installation, then the images nothing else uses, and at the end the row. An image that cannot be
+  deleted does not stop the removal. An image nothing uses goes even when it was on the server before
+  the application: it is known by its digest, and the same digest can be downloaded again. Once a
+  volume was deleted or found to be missing or replaced, the application cannot come back, even when
+  the removal fails and the next one is asked to keep the data.
+
+The answer names in `left` what stays: `volume`, `image` and `dns_record`, the record the
+installation asked for. A removal that fails leaves the row `failed`, and the next one goes on from
+there. The images are those of the catalogue: an image put into the stack by hand is neither deleted
+with the data nor named in `left`.
+
+The description the application was installed from (`description_sealed`) is written once, by the
+installation. A text changed by hand is kept beside it in `kept_sealed`, and the return, the retry and
+the card read that one when it is there. The removal of an installed application, whatever happens to
+the data, ends in one of three ways:
+
+| The stack | `kept_sealed` and the ports agreed to |
+|-----------|---------------------------------------|
+| its revision is the one the installation or the last return left, and nothing was applied by hand | both stay as they are |
+| it was changed by hand, and the text can come back | both are written anew |
+| it was changed by hand, and the text cannot come back | both are emptied: the application comes back as it was installed, and the journal says why |
+
+The text and the ports always change together, so an older consent never outlives its text.
+
+The text with the changes made by hand is the compose file that was applied last, not a draft saved
+after it. The variables and the files are those of the row, with the ones of the draft over them: a
+value of the draft wins, and what the draft took away stays. The text cannot come back when:
+
+* the stack the application has now was never applied, or the row or the containers cannot be read;
+* a value or a file was made a secret by hand, and nobody can read it back. A secret the installation
+  generated is known from the row;
+* the applied file needs a variable or a file that is neither in the row nor in the draft;
+* with the values of the draft the applied file opens a port that no container of the stack holds, as
+  a rule after an apply that closed the port and failed later on.
+
+A port beyond the loopback needs consent (`open` of `containers.stack.apply`), and nobody is there to
+give it when an application comes back. So the row keeps, next to the text, the ports this text opens:
+the service, the address, the port on the server and in the container, and the protocol. Each of them
+was held by a container of the stack at the removal, which takes a consent. The return gives `open`
+only when every port the plan opens is among them; the task calls the function with the rights of the
+one who asked for the return, and they are checked as for any call. The text the application was
+installed from and a stack changed by hand that a retry applies as it is get no consent, and are
+refused with `containers.stack.error.opens` when they open a port.
+
+A removal that failed may have deleted some of the containers, so the next one would not find their
+ports. The row remembers the revision of the stack the decision was made for (`keptAt` in `options`),
+and the next removal takes the decision as it is. An apply does not change the revision, so a text that
+was kept is taken again only while it is still the one applied last and while no container of its
+services stands without a port that was agreed to; otherwise the decision is made anew. A decision
+that nothing can be kept stands until the stack is saved again. What could not be read is not
+remembered. The next return forgets the revision, because a new stack counts from one.
+
+Two rare cases keep a consent for a port that an apply had set out to close. After a removal that
+broke off, a failed apply that leaves no container of a service with an agreed port cannot be told
+from the removal itself, so the decision stands. And a removal made before the server is read again
+after a failed apply goes by the containers as they were, at the latest until the next poll that
+succeeds.
+
+`containers.stack.remove` and `containers.stack.delete` refuse the stack of an application and name
+the application. The removal of the application passes, because it takes the stack from the row in
+the same transaction.
+
+### Rights and names
+
+The task acts as the principal that installs, with its scope narrowed to the functions the
+installation calls. A removal has a scope of its own, and only one with the data may delete volumes
+and images. `containers.app.install` checks the scope, the permission and the component of
+each of them first, and refuses what is not known: a server that does not answer, whose memory is
+not told, or whose containers share the user numbers of the server.
+
+The name is `<app>`, or `<app>-2` and so on while an application, a stack, a container or a volume
+holds it. The port is the lowest free one of 20000–29999; one taken by another program while the
+application is prepared gives way to the next, five times at most.
+
+Passwords and keys are letters and digits from the generator of the system. They go to the stack as
+secret variables and are sealed in the row. The answer of the installation has no password:
+`containers.app.password` gives it once, after the installation has ended and within 24 hours, and
+erases it.
+
+| Function | Parameters | Answer |
+|----------|------------|--------|
+| `containers.app.catalog` | none | the applications with their fields, memory in MiB, `fits` and `whyNot` |
+| `containers.app.defaults` | `app` | the free name, the hosting users, the address, `warnings` and `blockers` |
+| `containers.app.install` | `app`, `domain`, `user`, `fields`, `name`, `letsEncrypt`, `dnsRecord`, `ip`, `ip6` | `id`, `name`, `url`, `task` |
+| `containers.app.retry` | `id` | `id`, `step` it goes on from, `task` |
+| `containers.app.remove` | `id`, `data`, `confirm` | `id`, `task`, `left` |
+| `containers.app.list`, `.get` | a list query; `id` | the state, the step, the failure, the addresses, whether the password waits, whether the stack was changed by hand (null when the caller may not read stacks), `canRetry` and `canRemove` |
+| `containers.app.password` | `id` | `login` and `password`, once |

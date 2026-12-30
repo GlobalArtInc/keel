@@ -124,6 +124,8 @@ pub trait Websites: Send + Sync {
 
     async fn users(&self, asking: &dyn Asking, query: &OptionsQuery) -> Result<Choices>;
 
+    async fn vacant(&self, asking: &dyn Asking, domain: &str) -> Result<bool>;
+
     async fn publish(&self, asking: &dyn Asking, wanted: Wanted) -> Result<Website>;
 
     async fn retarget(

@@ -1,0 +1,43 @@
+{
+  "id": "example",
+  "revision": 3,
+  "version": "1.2.3",
+  "name": "Example",
+  "category": "site",
+  "website": "https://example.org",
+  "license": "MIT",
+  "memory": { "least": 900, "advised": 1800 },
+  "disk": 1024,
+  "fields": [
+    { "name": "title", "kind": "text", "max": 80, "default": "Example" },
+    { "name": "adminLogin", "kind": "login", "max": null, "default": null },
+    { "name": "adminEmail", "kind": "email", "max": null, "default": null }
+  ],
+  "variables": {
+    "ADMIN_LOGIN": { "origin": { "Field": { "field": "adminLogin" } }, "setup_only": true },
+    "ADMIN_PASSWORD": {
+      "origin": { "Generated": { "length": 24, "shown_to_admin": true } },
+      "setup_only": true
+    },
+    "DOMAIN": { "origin": "Domain", "setup_only": false },
+    "PORT": { "origin": "Port", "setup_only": false },
+    "SECRET_KEY": {
+      "origin": { "Generated": { "length": 64, "shown_to_admin": false } },
+      "setup_only": false
+    },
+    "THEME": { "origin": { "Given": { "value": "dark" } }, "setup_only": false }
+  },
+  "files": [
+    { "name": "setup.sh", "setup_only": true, "content": "exit 0\n" },
+    { "name": "app.ini", "setup_only": false, "content": "a = 1\n" }
+  ],
+  "publish": { "service": "web", "port": 3000, "signIn": "/login" },
+  "copy": {
+    "volumes": ["data"],
+    "stop": true,
+    "skip": [{ "name": "cache", "reason": "made again by the application" }]
+  },
+  "update": { "from": 1, "major": false },
+  "setup": "services: {}\n",
+  "compose": "services: { web: {} }\n"
+}

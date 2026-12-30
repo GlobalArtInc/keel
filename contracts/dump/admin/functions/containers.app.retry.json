@@ -1,0 +1,66 @@
+{
+  "keel": 1,
+  "name": "containers.app.retry",
+  "module": "containers_app",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "admin",
+    "permission": "containers.app.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersAppRetry",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersAppRetried",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "step": {
+        "type": "string"
+      },
+      "task": {
+        "$ref": "#/$defs/TaskLink"
+      }
+    },
+    "required": [
+      "id",
+      "step",
+      "task"
+    ],
+    "$defs": {
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "keel-containers-apps"
+description = "The containers-apps module of KeelContainers: the applications shipped with a release and their installation"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel.workspace = true
+keel-containers-compose.workspace = true
+keel-containers-core.workspace = true
+keel-containers-publish.workspace = true
+keel-containers-rules.workspace = true
+keel-containers-servers.workspace = true
+keel-host.workspace = true
+keel-system = { workspace = true, features = ["cron", "tasks"] }
+rand.workspace = true
+serde.workspace = true
+serde_yaml_ng.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

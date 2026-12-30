@@ -1,0 +1,161 @@
+{
+  "keel": 1,
+  "name": "containers.app.catalog",
+  "module": "containers_app",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.app.read"
+  },
+  "params": {
+    "title": "ContainersAppNothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "Array_of_ContainersAppOffer",
+    "type": "array",
+    "items": {
+      "$ref": "#/$defs/ContainersAppOffer"
+    },
+    "$defs": {
+      "ContainersAppOffer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "category": {
+            "type": "string"
+          },
+          "website": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "memory": {
+            "$ref": "#/$defs/ContainersAppMemory"
+          },
+          "disk": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersAppField"
+            }
+          },
+          "fits": {
+            "type": "boolean"
+          },
+          "whyNot": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContainersAppMessage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "revision",
+          "category",
+          "website",
+          "license",
+          "memory",
+          "disk",
+          "fields",
+          "fits"
+        ]
+      },
+      "ContainersAppMemory": {
+        "type": "object",
+        "properties": {
+          "least": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "advised": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "least",
+          "advised"
+        ]
+      },
+      "ContainersAppField": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ]
+      },
+      "ContainersAppMessage": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "params",
+          "text"
+        ]
+      }
+    }
+  }
+}

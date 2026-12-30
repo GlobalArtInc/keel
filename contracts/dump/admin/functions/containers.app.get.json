@@ -1,0 +1,202 @@
+{
+  "keel": 1,
+  "name": "containers.app.get",
+  "module": "containers_app",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "containers.app.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "ContainersAppPick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id"
+    ]
+  },
+  "result": {
+    "title": "ContainersAppShown",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "app": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "domain": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "step": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
+      },
+      "changedByHand": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "canRetry": {
+        "type": "boolean"
+      },
+      "canRemove": {
+        "type": "boolean"
+      },
+      "error": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ContainersAppMessage"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "stack": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "user": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "signIn": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "adminLogin": {
+        "type": "string"
+      },
+      "passwordWaiting": {
+        "type": "boolean"
+      },
+      "volumes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "backedUp": {
+        "type": "boolean"
+      },
+      "certificate": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ContainersAppCertificate"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "task": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskLink"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "app",
+      "name",
+      "domain",
+      "state",
+      "step",
+      "version",
+      "canRetry",
+      "canRemove",
+      "user",
+      "url",
+      "adminLogin",
+      "passwordWaiting",
+      "volumes",
+      "backedUp"
+    ],
+    "$defs": {
+      "ContainersAppMessage": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "params",
+          "text"
+        ]
+      },
+      "ContainersAppCertificate": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

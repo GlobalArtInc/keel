@@ -1,3 +1,5 @@
+mod apps;
+mod apps_again;
 mod connect;
 mod create;
 mod files;
@@ -23,7 +25,7 @@ use keel::types::{CallError, ErrorCode};
 use keel_containers::MANIFEST;
 use keel_testkit::{Builder, Harness, Who, tokio};
 
-const LISTS: [&str; 7] = [
+const LISTS: [&str; 8] = [
     "containers.server.list",
     "containers.container.list",
     "containers.stack.list",
@@ -31,12 +33,13 @@ const LISTS: [&str; 7] = [
     "containers.volume.list",
     "containers.network.list",
     "containers.registry.list",
+    "containers.app.list",
 ];
 const OPTIONS: &str = "containers.server.options";
 const NETWORK_OPTIONS: &str = "containers.network.options";
 const OFF: &str = "keel.component.off";
 const ALL_OF_THEM: usize = 100;
-const TABLES: [&str; 12] = [
+const TABLES: [&str; 13] = [
     "containers_server",
     "containers_container",
     "containers_operation",
@@ -49,6 +52,7 @@ const TABLES: [&str; 12] = [
     "containers_stack",
     "containers_stack_variable",
     "containers_stack_file",
+    "containers_app",
 ];
 const PANEL_SERVER: &str = "SELECT id FROM containers_server WHERE node IS NULL";
 const REMOTE: &str = "INSERT INTO containers_server (id, name, node, address, engine, engine_version, state, memory_total, memory_used, disk_total, disk_used, cpu, containers_total, seen_at, created_at, updated_at) VALUES ('zz-silent', 'build-01', 'node-1', '192.0.2.10', 'podman', '5.7.0', 'silent', 17179869184, 6549825126, 214748364800, 88046829568, 14, 2, '2026-01-02T03:04:00Z', now(), now())";
@@ -256,7 +260,10 @@ async fn a_reseller_and_a_user_are_refused() {
 async fn a_turned_off_component_closes_its_lists_and_leaves_the_others() {
     for (component, closed) in [
         ("containers.registry", vec!["containers.registry.list"]),
-        ("containers.stack", vec!["containers.stack.list"]),
+        (
+            "containers.stack",
+            vec!["containers.stack.list", "containers.app.list"],
+        ),
         (
             "containers.container",
             vec![
@@ -266,6 +273,7 @@ async fn a_turned_off_component_closes_its_lists_and_leaves_the_others() {
                 "containers.image.list",
                 "containers.volume.list",
                 "containers.network.list",
+                "containers.app.list",
                 OPTIONS,
                 NETWORK_OPTIONS,
             ],

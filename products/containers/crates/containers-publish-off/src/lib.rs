@@ -48,6 +48,10 @@ impl Websites for Off {
         Ok(Choices::default())
     }
 
+    async fn vacant(&self, _: &dyn Asking, _: &str) -> Result<bool> {
+        Err(off())
+    }
+
     async fn publish(&self, _: &dyn Asking, _: Wanted) -> Result<Website> {
         Err(off())
     }

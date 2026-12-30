@@ -1,0 +1,144 @@
+name: Apps stand
+
+on:
+  push:
+    branches: ['feat/apps-*']
+    paths:
+      - 'products/containers/crates/containers-apps/**'
+      - 'products/containers/crates/containers-publish*/**'
+      - 'products/containers/crates/containers-stacks/**'
+      - 'hack/apps-stand/**'
+      - 'hack/containers-stand/lib.sh'
+      - '.github/workflows/apps-stand.yml'
+  pull_request:
+    paths:
+      - 'products/containers/crates/containers-apps/**'
+      - 'products/containers/crates/containers-publish*/**'
+      - 'products/containers/crates/containers-stacks/**'
+      - 'hack/apps-stand/**'
+      - 'hack/containers-stand/lib.sh'
+      - '.github/workflows/apps-stand.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-stand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/words
+        with:
+          mode: fetch
+
+  build:
+    needs: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: A shell page for the embedded frontend
+        run: |
+          mkdir -p frontend/dist/shell
+          echo '<!doctype html><title>Keel</title>' > frontend/dist/shell/index.html
+
+      - name: Build the panel with the products containers, panel and demo
+        run: |
+          cargo build -p keel-bin --no-default-features --features containers,panel,demo
+          strip --strip-debug "${CARGO_TARGET_DIR:-target}/debug/keel"
+
+      - name: Pack the panel
+        run: tar -cf apps-stand-keel.tar -C "${CARGO_TARGET_DIR:-target}/debug" keel -C "$GITHUB_WORKSPACE" deploy
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps-stand-keel
+          path: apps-stand-keel.tar
+          retention-days: 1
+
+  stand:
+    needs: build
+    name: debian trixie, ${{ matrix.app }} on ${{ matrix.engine }}, ${{ matrix.scenario }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [wordpress, nextcloud, gitea]
+        engine: [podman, docker]
+        scenario: [life]
+        include:
+          - { app: wordpress, engine: podman, scenario: registry }
+          - { app: wordpress, engine: docker, scenario: registry }
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the Debian cloud image
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+
+      - name: Open /dev/kvm to the runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -w /dev/kvm
+
+      - name: Fetch the Debian cloud image
+        run: hack/apps-stand/run.sh --fetch
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apps-stand-keel
+
+      - name: Unpack the panel
+        run: |
+          mkdir -p "$STAND_KEEL"
+          tar -xf apps-stand-keel.tar -C "$STAND_KEEL"
+
+      - name: Install the application in a clean machine
+        run: hack/apps-stand/run.sh ${{ matrix.app }} ${{ matrix.engine }} ${{ matrix.scenario }}
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apps-stand-${{ matrix.app }}-${{ matrix.engine }}-${{ matrix.scenario }}
+          path: |
+            ${{ env.STAND_OUT }}/results.md
+            ${{ env.STAND_OUT }}/logs/
+            ${{ env.STAND_OUT }}/transcript.log
+          if-no-files-found: warn
+          retention-days: 14

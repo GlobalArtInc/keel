@@ -53,6 +53,8 @@ agent.yaml
 /products/demo/i18n/ru.json
 /products/demo/i18n/note/en.json
 /products/demo/i18n/note/ru.json
+/products/containers/crates/containers-apps/i18n/en.json
+/products/containers/crates/containers-apps/i18n/ru.json
 /products/containers/crates/containers-core/i18n/en.json
 /products/containers/crates/containers-core/i18n/ru.json
 /products/containers/crates/containers-publish/i18n/en.json

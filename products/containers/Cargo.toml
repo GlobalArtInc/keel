@@ -13,6 +13,7 @@ repository.workspace = true
 clap = { workspace = true }
 keel = { workspace = true }
 keel-containers-agent = { workspace = true }
+keel-containers-apps = { workspace = true }
 keel-containers-core = { workspace = true }
 keel-containers-engine = { workspace = true }
 keel-containers-publish = { workspace = true }

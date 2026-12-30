@@ -1,0 +1,25 @@
+id: nextcloud
+revision: 1
+version: "35.0.4"
+name: Nextcloud
+category: files
+website: https://nextcloud.com
+license: AGPL-3.0-or-later
+memory: { least: 2800, advised: 3800 }
+disk: 4096
+fields:
+  - { name: adminLogin, kind: login }
+  - { name: adminEmail, kind: email }
+variables:
+  DOMAIN: { from: domain }
+  PORT: { from: port }
+  ADMIN_LOGIN: { from: field, field: adminLogin, phase: setup }
+  ADMIN_EMAIL: { from: field, field: adminEmail, phase: setup }
+  ADMIN_PASSWORD: { from: generated, length: 24, phase: setup, show: admin }
+  DB_PASSWORD: { from: generated, length: 32 }
+  DB_ROOT_PASSWORD: { from: generated, length: 32 }
+files:
+  - { name: setup.php, phase: setup }
+publish: { service: web, port: 80, signIn: /login }
+copy: { volumes: [site, db], stop: true, skip: [{ name: redis, reason: cache }] }
+update: { from: 1, major: false }
