@@ -88,15 +88,20 @@ impl App {
     pub(crate) fn images(&self) -> Result<Vec<String>, serde_yaml_ng::Error> {
         let mut images = Vec::new();
         for text in [&self.setup, &self.compose] {
-            let composed: Composed = serde_yaml_ng::from_str(text)?;
-            for service in composed.services.into_values() {
-                if !images.contains(&service.image) {
-                    images.push(service.image);
+            for image in images_of(text)? {
+                if !images.contains(&image) {
+                    images.push(image);
                 }
             }
         }
         Ok(images)
     }
+}
+
+pub(crate) fn images_of(text: &str) -> Result<Vec<String>, serde_yaml_ng::Error> {
+    let composed: Composed = serde_yaml_ng::from_str(text)?;
+    let services = composed.services.into_values();
+    Ok(services.map(|service| service.image).collect())
 }
 
 impl Variable {

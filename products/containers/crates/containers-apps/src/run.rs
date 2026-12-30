@@ -16,9 +16,10 @@ use crate::advance::{
     working,
 };
 use crate::entity::{INSTALLING, Options, PREPARE, PUBLISH, REMOVING, SETUP, START, app};
+use crate::install::UNKNOWN_APP;
 use crate::kept::described;
-use crate::machine::{Machine, Volume, volumes};
-use crate::manifest::App;
+use crate::machine::{Machine, Volume, images, volumes};
+use crate::manifest::{App, images_of};
 use crate::place::{may_listen, unmade, volumes_of};
 use crate::sweep::{is_alive, is_done};
 use crate::view::Pick;
@@ -30,6 +31,7 @@ const VOLUME_EXISTS: &str = "containers.app.error.volume";
 const VOLUME_UNMADE: &str = "containers.app.error.volume_unmade";
 const SETUP_FAILED: &str = "containers.app.error.setup";
 const START_FAILED: &str = "containers.app.error.start";
+const IMAGE_UNAVAILABLE: &str = "containers.app.error.image_unavailable";
 const NO_STACK: &str = "containers.app.error.no_stack";
 pub(crate) const STOPPED: &str = "containers.app.error.stopped";
 const CANCELLED: &str = "containers.app.error.cancelled";
@@ -118,14 +120,18 @@ impl Work<'_> {
             PREPARE => self.prepare(&app, row, &options).await,
             SETUP => {
                 if !row.setup_done {
-                    self.applied(row, &options, SETUP_FAILED).await?;
+                    self.applied(row, &options, &app.setup, SETUP_FAILED)
+                        .await?;
                     return self.advance(Move::Ready).await;
                 }
                 self.idle(row).await?;
                 self.has_its_data(&app, row, &options).await?;
                 self.start().await
             }
-            START => match self.applied(row, &options, START_FAILED).await {
+            START => match self
+                .applied(row, &options, &app.compose, START_FAILED)
+                .await
+            {
                 Ok(()) => {
                     self.healthy(&app, row).await?;
                     self.advance(Move::Publish).await
@@ -343,7 +349,13 @@ impl Work<'_> {
         }
     }
 
-    async fn applied(&self, row: &app::Model, options: &Options, failed: &str) -> Result<()> {
+    async fn applied(
+        &self,
+        row: &app::Model,
+        options: &Options,
+        composed: &str,
+        failed: &str,
+    ) -> Result<()> {
         let stack = row.stack_id.as_deref();
         let stack = stack.ok_or_else(|| KeelError::conflict(NO_STACK))?;
         if let Some(task) = options.ordered
@@ -351,10 +363,29 @@ impl Work<'_> {
         {
             return Ok(());
         }
-        Err(match self.settled(stack).await?.error {
-            Some(why) => KeelError::conflict(failed).param("why", why),
-            None => KeelError::conflict(STOPPED),
+        let Some(why) = self.settled(stack).await?.error else {
+            return Err(KeelError::conflict(STOPPED));
+        };
+        let generic = KeelError::conflict(failed).param("why", why);
+        Err(match self.not_pulled(composed).await {
+            Ok(Some(image)) => KeelError::conflict(IMAGE_UNAVAILABLE).param("image", image),
+            Ok(None) => generic,
+            Err(error) => {
+                tracing::warn!(app = row.id, %error, "whether the images are pulled is not known");
+                generic
+            }
         })
+    }
+
+    async fn not_pulled(&self, composed: &str) -> Result<Option<String>> {
+        let wanted =
+            images_of(composed).map_err(|error| KeelError::internal(UNKNOWN_APP).source(error))?;
+        let seen = images(self.call).await?;
+        Ok(wanted.into_iter().find_map(|reference| {
+            let (name, digest) = reference.split_once('@')?;
+            let is_there = seen.iter().any(|one| one.is_of(digest));
+            (!is_there).then(|| name.to_owned())
+        }))
     }
 
     async fn healthy(&self, app: &App, row: &app::Model) -> Result<()> {

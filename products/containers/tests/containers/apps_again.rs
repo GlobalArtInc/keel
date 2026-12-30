@@ -29,7 +29,7 @@ const RUN_AGAIN: &str = "UPDATE task_job SET state = 'interrupted', finished_at 
 const SCOPES: &str = "SELECT principal_json -> 'scope' #>> '{}' FROM task_job WHERE function = 'containers.app.run' ORDER BY id DESC LIMIT 1";
 const BOTH: [&str; 2] = ["gitea_data", "gitea_config"];
 
-fn digest() -> String {
+pub(super) fn digest() -> String {
     let mut apps = catalog().apps.into_iter();
     let gitea = apps.find(|app| app.id == "gitea");
     let gitea = gitea.expect("the application").compose;
@@ -233,6 +233,7 @@ async fn a_stack_stopped_by_hand_does_not_prove_a_failed_preparation() {
     })
     .await;
 
+    stand.world.has_image(&digest(), &[]);
     stand.retry().await;
     stand
         .fails_with("failed setup", "containers.app.error.setup")

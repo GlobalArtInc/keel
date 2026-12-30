@@ -5,12 +5,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
-use keel::sdk::serde_json;
 use keel::types::{CallError, ErrorCode, Scope};
 use keel_system::cron::api::Outcome;
 use keel_testkit::{Builder, Harness, TestDatabase, Who, tokio};
 use tempfile::TempDir;
 
+use crate::apps_again::digest;
 use crate::create::{new_digest, nowhere, quieted, stopped_halfway};
 use crate::publications::{booted, error, hosted, on_field, web_off, with_panel};
 use crate::support::{
@@ -568,6 +568,7 @@ async fn volumes_left_from_before_are_not_touched() {
 #[tokio::test]
 async fn a_failed_setup_starts_no_website_service() {
     let stand = Stand::new().await;
+    stand.world.has_image(&digest(), &[]);
     stand
         .agent
         .answers(DETAIL, detail(ended_with(2), healthy()));
@@ -587,6 +588,7 @@ async fn a_website_is_not_made_before_its_container_is_healthy() {
     let mut ill = healthy();
     ill["health"] = json!("unhealthy");
     stand.agent.answers(DETAIL, detail(ended_with(0), ill));
+    stand.world.has_image(&digest(), &[]);
     stand.install().await;
     stand.fails("start", "containers.app.error.start").await;
     stand.harness.finish().await;
@@ -739,6 +741,7 @@ async fn a_failed_start_with_a_taken_port_is_tried_on_five_ports_and_no_more() {
         caller.told(&json!({ "state": "done", "answer": made }));
     }));
     stand.agent.answers(MAKE, refuses);
+    stand.world.has_image(&digest(), &[]);
     stand.install().await;
     stand
         .fails("start", "containers.app.error.ports_busy")
@@ -939,15 +942,33 @@ async fn nothing_is_installed_while_the_websites_or_the_stacks_are_off() {
 }
 
 #[tokio::test]
-async fn an_unknown_operation_of_the_agent_fails_with_its_words() {
+async fn a_failed_pull_names_the_image_that_is_not_on_the_server() {
     let stand = Stand::new().await;
     stand
         .agent
         .answers(PULL, failed("containers.failed.no_image", json!({})));
+    let begun = stand.install().await;
+    stand
+        .fails("setup", "containers.app.error.image_unavailable")
+        .await;
+    let shown = data(&stand.harness, GET, json!({ "id": begun["id"] })).await;
+    let image = "docker.io/gitea/gitea:29.0.0-rootless";
+    assert_eq!(shown["error"]["params"], json!({ "image": image }));
+    assert!(stand.made().is_empty());
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_failed_pull_keeps_its_words_when_the_images_cannot_be_listed() {
+    let stand = Stand::new().await;
+    stand
+        .agent
+        .answers(PULL, failed("containers.failed.no_image", json!({})));
+    stand.agent.answers(IMAGES, Answer::Fails("host.error.op"));
     stand.install().await;
     stand.fails("setup", "containers.app.error.setup").await;
     let why = "SELECT error -> 'params' ->> 'why' FROM containers_app";
     assert!(!rows(&stand.harness, why).await[0].is_empty());
-    assert!(serde_json::to_string(&stand.made()).is_ok_and(|made| made == "[]"));
+    assert!(stand.made().is_empty());
     stand.harness.finish().await;
 }
