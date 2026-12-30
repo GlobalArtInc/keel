@@ -1,0 +1,48 @@
+{
+  "keel": 1,
+  "name": "hosting.app.zone",
+  "module": "hosting_app",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin",
+    "permission": "hosting.site.read"
+  },
+  "params": {
+    "title": "ZoneAsked",
+    "type": "object",
+    "properties": {
+      "domain": {
+        "type": "string",
+        "maxLength": 253
+      },
+      "user": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "domain",
+      "user"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Zone",
+    "type": "object",
+    "properties": {
+      "zone": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  }
+}

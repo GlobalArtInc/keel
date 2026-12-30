@@ -455,6 +455,12 @@ export const BOOT_ONE: Boot = {
     },
   ],
   dashboard: [
+    {
+      kind: 'offer',
+      func: 'hosting.app.offer',
+      title: 'hosting.app.offer.title',
+      screen: 'hosting.app.catalog',
+    },
     { kind: 'props', func: 'note.summary' },
     {
       kind: 'list',

@@ -26775,6 +26775,250 @@
         }
       }
     },
+    "/api/v1/call/hosting.app.catalog": {
+      "post": {
+        "operationId": "hosting.app.catalog",
+        "tags": [
+          "hosting_app"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Catalog",
+                      "type": "object",
+                      "properties": {
+                        "containers": {
+                          "$ref": "#/components/schemas/Containers"
+                        },
+                        "task": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskLink"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "apps": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Listed"
+                          }
+                        }
+                      },
+                      "required": [
+                        "containers",
+                        "apps"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.app.offer": {
+      "post": {
+        "operationId": "hosting.app.offer",
+        "tags": [
+          "hosting_app"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Nothing",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HomeOffer",
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HomeOfferItem"
+                          }
+                        },
+                        "more": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.app.zone": {
+      "post": {
+        "operationId": "hosting.app.zone",
+        "tags": [
+          "hosting_app"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "admin",
+            "permission": "hosting.site.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "ZoneAsked",
+                "type": "object",
+                "properties": {
+                  "domain": {
+                    "type": "string",
+                    "maxLength": 253
+                  },
+                  "user": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "domain",
+                  "user"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Zone",
+                      "type": "object",
+                      "properties": {
+                        "zone": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/hosting.backup.create": {
       "post": {
         "operationId": "hosting.backup.create",
@@ -83790,6 +84034,14 @@
           "added"
         ]
       },
+      "Category": {
+        "type": "string",
+        "enum": [
+          "site",
+          "files",
+          "code"
+        ]
+      },
       "ChannelKind": {
         "type": "string",
         "enum": [
@@ -84961,6 +85213,16 @@
           "param",
           "label",
           "content"
+        ]
+      },
+      "Containers": {
+        "type": "string",
+        "enum": [
+          "on",
+          "off",
+          "enabling",
+          "failed",
+          "missing"
         ]
       },
       "ContainersAppCertificate": {
@@ -87307,6 +87569,57 @@
         "enum": [
           "declared",
           "undeclared"
+        ]
+      },
+      "HomeOfferItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "hue": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "action": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "disabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "note",
+          "icon",
+          "hue",
+          "action",
+          "screen",
+          "params",
+          "main",
+          "disabled"
         ]
       },
       "HostAddressRow": {
@@ -91470,6 +91783,61 @@
           }
         }
       },
+      "Listed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "version": {
+            "type": "string"
+          },
+          "website": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/Memory"
+          },
+          "disk": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "fits": {
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "version",
+          "website",
+          "license",
+          "memory",
+          "disk",
+          "fits"
+        ]
+      },
       "Load": {
         "type": "object",
         "properties": {
@@ -91596,6 +91964,31 @@
         "enum": [
           "authenticated",
           "totp"
+        ]
+      },
+      "Memory": {
+        "type": "object",
+        "properties": {
+          "least": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "advised": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "least",
+          "advised",
+          "limit"
         ]
       },
       "Meta": {
@@ -92849,6 +93242,13 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "Reason": {
+        "type": "string",
+        "enum": [
+          "memory",
+          "unknown"
         ]
       },
       "RecomputedValues": {

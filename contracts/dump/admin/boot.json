@@ -95,6 +95,14 @@
       "icon": "layers",
       "items": [
         {
+          "path": "panel/apps",
+          "label": "hosting.app.menu",
+          "func": "hosting.app.catalog",
+          "kind": "get",
+          "icon": "layout-grid",
+          "order": 5
+        },
+        {
           "path": "panel/web",
           "label": "hosting.site.menu.web",
           "func": "hosting.site.list",
@@ -1596,6 +1604,12 @@
     }
   ],
   "dashboard": [
+    {
+      "kind": "offer",
+      "func": "hosting.app.offer",
+      "title": "hosting.app.offer.title",
+      "screen": "hosting.app.catalog"
+    },
     {
       "kind": "props",
       "func": "note.summary"

@@ -32,6 +32,7 @@ const EDIT: &str = "hosting.site.edit";
 pub(crate) const DELETE: &str = "hosting.site.delete";
 const OPEN_ZONE: &str = "hosting.site.open_zone";
 const PHP: &str = "hosting.site.php";
+const APP_CATALOG: &str = "hosting.app.catalog";
 const EXISTS: &str = "hosting.site.error.exists";
 pub(crate) const USER: &str = "hosting.site.error.user";
 pub(crate) const USER_PENDING: &str = "hosting.site.error.user_pending";
@@ -185,6 +186,11 @@ pub(crate) fn list() -> FunctionDef {
                 Action::new("create", ActionRole::New)
                     .screen(CREATE)
                     .icon("plus"),
+            )
+            .action(
+                Action::new("install_app", ActionRole::Button)
+                    .screen(APP_CATALOG)
+                    .icon("layout-grid"),
             )
             .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())
             .action(

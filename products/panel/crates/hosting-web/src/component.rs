@@ -30,6 +30,8 @@ pub(crate) fn definition() -> ComponentDef {
         .covers([
             "hosting.sites",
             "hosting_site",
+            "hosting.app",
+            "hosting_app",
             "hosting.certificate",
             "hosting_certificate",
             "dns_peer",

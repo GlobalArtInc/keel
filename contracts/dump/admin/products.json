@@ -51,6 +51,7 @@
       "dbclient",
       "hosting",
       "hosting_site",
+      "hosting_app",
       "hosting_certificate",
       "hosting_database",
       "hosting_mail",

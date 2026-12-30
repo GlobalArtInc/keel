@@ -248,6 +248,7 @@ async fn one_request_carries_every_card_of_the_home_page_as_the_calls_of_its_fun
             let shown = match body["kind"].as_str() {
                 Some("stat") => &body["stat"],
                 Some("list") => &body["page"],
+                Some("offer") => &body["offer"],
                 _ => &body["data"],
             };
             assert_eq!(shown, data(&reply), "{who}: {func}");

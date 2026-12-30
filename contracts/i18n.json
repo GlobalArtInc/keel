@@ -111,6 +111,7 @@
       "directories": {
         "products/panel/i18n": ["product.panel", "menu.panel"],
         "products/panel/crates/hosting-users/i18n": ["hosting"],
+        "products/panel/crates/hosting-apps/i18n": ["hosting.app"],
         "products/panel/crates/hosting-web/i18n": ["hosting.site"],
         "products/panel/crates/hosting-db/i18n": ["hosting.database"],
         "products/panel/crates/hosting-mail/i18n": ["hosting.mail"],

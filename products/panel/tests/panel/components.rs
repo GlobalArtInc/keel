@@ -679,7 +679,7 @@ async fn the_web_server_stops_with_ftp_and_php_and_its_dialog_counts_what_that_c
                 "Certificates are not renewed until it is on again",
                 "2 FTP accounts can no longer sign in, they need Web server",
                 "1 backup schedule is paused, it needs Web server",
-                "WWW, FTP accounts, Copies, Rules, Schedules and Config files leave the menu for everyone",
+                "Applications, WWW, FTP accounts, Copies, Rules, Schedules and Config files leave the menu for everyone",
                 "Problems about them are no longer reported",
             ],
         })

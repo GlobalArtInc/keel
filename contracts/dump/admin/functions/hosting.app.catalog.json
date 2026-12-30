@@ -1,0 +1,170 @@
+{
+  "keel": 1,
+  "name": "hosting.app.catalog",
+  "module": "hosting_app",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "Catalog",
+    "type": "object",
+    "properties": {
+      "containers": {
+        "$ref": "#/$defs/Containers"
+      },
+      "task": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskLink"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "apps": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Listed"
+        }
+      }
+    },
+    "required": [
+      "containers",
+      "apps"
+    ],
+    "$defs": {
+      "Containers": {
+        "type": "string",
+        "enum": [
+          "on",
+          "off",
+          "enabling",
+          "failed",
+          "missing"
+        ]
+      },
+      "TaskLink": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "Listed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/$defs/Category"
+          },
+          "version": {
+            "type": "string"
+          },
+          "website": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "memory": {
+            "$ref": "#/$defs/Memory"
+          },
+          "disk": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "fits": {
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "version",
+          "website",
+          "license",
+          "memory",
+          "disk",
+          "fits"
+        ]
+      },
+      "Category": {
+        "type": "string",
+        "enum": [
+          "site",
+          "files",
+          "code"
+        ]
+      },
+      "Memory": {
+        "type": "object",
+        "properties": {
+          "least": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "advised": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "least",
+          "advised",
+          "limit"
+        ]
+      },
+      "Reason": {
+        "type": "string",
+        "enum": [
+          "memory",
+          "unknown"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.app.title"
+  }
+}
