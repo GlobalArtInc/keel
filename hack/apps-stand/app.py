@@ -1104,6 +1104,10 @@ def after():
     HIDDEN.update(state["hidden"])
     app = APPS[APP]()
     app_id, port, baseline = state["app"], state["port"], state["baseline"]
+    hosts = Path("/etc/hosts")
+    if DOMAIN not in hosts.read_text(encoding="utf-8"):
+        with open(hosts, "a", encoding="utf-8") as handle:
+            handle.write(f"127.0.0.1 {DOMAIN}\n")
     canary = journal_canary()
     watcher = Watcher("after the reboot")
     try:

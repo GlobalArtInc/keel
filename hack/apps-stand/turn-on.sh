@@ -102,8 +102,8 @@ mirror() {
 docker_engine() {
   mkdir -p /etc/docker
   printf '%s\n' '{"userns-remap": "default", "registry-mirrors": ["https://mirror.gcr.io"]}' \
-    >/etc/docker/daemon.json
-  run_fact apt-get install -y -q --no-install-recommends docker.io docker-cli
+    >/etc/docker/daemon.json || return 1
+  run_fact apt-get install -y -q --no-install-recommends docker.io docker-cli || return 1
   eventually 60 run_fact docker info
 }
 
@@ -116,20 +116,20 @@ docker_is_fit() {
 }
 
 prepare() {
-  run_fact apt-get update -q
+  run_fact apt-get update -q || return 1
   run_fact apt-get install -y -q --no-install-recommends \
-    jq ca-certificates curl git openssl python3 python3-yaml
+    jq ca-certificates curl git openssl python3 python3-yaml || return 1
   if [ "$engine" = docker ]; then
-    docker_engine
+    docker_engine || return 1
   else
     mkdir -p /etc/containers/registries.conf.d
-    mirror public.ecr.aws/docker/library mirror.gcr.io/library
+    mirror public.ecr.aws/docker/library mirror.gcr.io/library || return 1
     if [ "$app" = gitea ]; then
-      mirror docker.io mirror.gcr.io
+      mirror docker.io mirror.gcr.io || return 1
     fi
   fi
   run_fact bash bin/deploy/install.sh --product demo --binary "$PWD/bin/keel" \
-    --listen 127.0.0.1:1500 --yes
+    --listen 127.0.0.1:1500 --yes || return 1
   eventually 60 answers keel.product.list
 }
 
@@ -143,32 +143,35 @@ containers_on() {
   fi
 }
 
-certificates() {
-  mkdir -p "$ACME/bin" "$PRIVATE"
-  chmod 0700 "$PRIVATE"
-  run_fact tar -xzf pebble.tar.gz -C "$ACME/bin"
-  run_fact install -m 0755 "$(find "$ACME/bin" -type f -name pebble)" /usr/local/bin/pebble
+acme_server() {
+  mkdir -p "$ACME/bin" "$PRIVATE" && chmod 0700 "$PRIVATE" || return 1
+  run_fact tar -xzf pebble.tar.gz -C "$ACME/bin" || return 1
+  run_fact install -m 0755 "$(find "$ACME/bin" -type f -name pebble)" /usr/local/bin/pebble || return 1
   run_fact openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj '/CN=Keel stand ACME CA' \
-    -keyout "$ACME/ca.key" -out "$ACME/ca.pem"
+    -keyout "$ACME/ca.key" -out "$ACME/ca.pem" || return 1
   run_fact openssl req -newkey rsa:2048 -nodes -subj '/CN=localhost' \
-    -keyout "$ACME/key.pem" -out "$ACME/server.csr"
+    -keyout "$ACME/key.pem" -out "$ACME/server.csr" || return 1
   printf '%s\n' 'subjectAltName=DNS:localhost,IP:127.0.0.1' 'extendedKeyUsage=serverAuth' \
-    'basicConstraints=CA:FALSE' >"$ACME/server.ext"
+    'basicConstraints=CA:FALSE' >"$ACME/server.ext" || return 1
   run_fact openssl x509 -req -in "$ACME/server.csr" -CA "$ACME/ca.pem" -CAkey "$ACME/ca.key" \
-    -CAcreateserial -days 30 -out "$ACME/cert.pem" -extfile "$ACME/server.ext"
+    -CAcreateserial -days 30 -out "$ACME/cert.pem" -extfile "$ACME/server.ext" || return 1
   jq -n --arg cert "$ACME/cert.pem" --arg key "$ACME/key.pem" '{pebble: {
     listenAddress: "127.0.0.1:14000", managementListenAddress: "127.0.0.1:15000",
     certificate: $cert, privateKey: $key, httpPort: 80, tlsPort: 443,
-    ocspResponderURL: "", externalAccountBindingRequired: false}}' >"$ACME/config.json"
-  printf '127.0.0.1 %s\n' "$DOMAIN" >>/etc/hosts
+    ocspResponderURL: "", externalAccountBindingRequired: false}}' >"$ACME/config.json" || return 1
+  printf '127.0.0.1 %s\n' "$DOMAIN" >>/etc/hosts || return 1
   run_fact systemd-run --quiet --unit=stand-pebble --setenv=PEBBLE_VA_NOSLEEP=1 \
-    --setenv=PEBBLE_WFE_NONCEREJECT=0 /usr/local/bin/pebble -config "$ACME/config.json"
+    --setenv=PEBBLE_WFE_NONCEREJECT=0 /usr/local/bin/pebble -config "$ACME/config.json" || return 1
   eventually 60 run_fact curl -fsS --cacert "$ACME/ca.pem" -o "$PRIVATE/roots.pem" \
     https://localhost:15000/roots/0
-  run_fact install -m 0644 "$ACME/ca.pem" "$ACME_CA"
-  printf '\nhosting_certificate:\n  directory_ca: %s\n' "$ACME_CA" >>/etc/keel/config.yaml
-  run_fact systemctl restart keel.service
-  eventually 120 answers hosting.certificate.list
+}
+
+certificates() {
+  acme_server || return 1
+  run_fact install -m 0644 "$ACME/ca.pem" "$ACME_CA" || return 1
+  printf '\nhosting_certificate:\n  directory_ca: %s\n' "$ACME_CA" >>/etc/keel/config.yaml || return 1
+  run_fact systemctl restart keel.service || return 1
+  eventually 120 answers hosting.certificate.list || return 1
   ctl settings.set key=hosting.certificate.directory value=https://localhost:14000/dir \
     | jq -e 'has("data")' >>"$STAND_LOG"
 }
