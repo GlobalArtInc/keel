@@ -57,8 +57,16 @@ const FOLDERS: [&str; 3] = [
     "/var/lib/keel-access/roots",
 ];
 const SSHD: &str = "sshd";
-const OF_ROOT: [&str; 2] = ["permitrootlogin", "passwordauthentication"];
-const ROOT_SHUT_OUT: &str = "permitrootlogin no";
+const ROOT: &str = "root";
+const ROOT_LOGIN: &str = "permitrootlogin";
+const OF_ROOT: [&str; 6] = [
+    ROOT_LOGIN,
+    "passwordauthentication",
+    "allowusers",
+    "denyusers",
+    "allowgroups",
+    "denygroups",
+];
 const SYSTEMCTL: &str = "systemctl";
 const GROUPADD: &str = "groupadd";
 const GPASSWD: &str = "gpasswd";
@@ -90,7 +98,7 @@ struct Before {
     config: Config,
     listens: String,
     root: Vec<String>,
-    is_root_in: bool,
+    keeps_root_out: Option<&'static str>,
     others: Vec<(String, String)>,
 }
 
@@ -218,7 +226,17 @@ fn withdrawn(
         }
         _ => return Ok(fault),
     };
-    let open = before.open(setup, door)?;
+    let open = match before.opened(setup, door) {
+        Ok(open) => open,
+        Err(why) => {
+            return Ok(Fault::refused(
+                key,
+                format!(
+                    "{detail}. The rules an earlier setup has left in {DROP_IN} stay there for now, for sshd would have to read its files again without them: {why}"
+                ),
+            ));
+        }
+    };
     setup.give_way();
     setup.withdraw(&found, &SSH)?;
     open.reread(setup, &before.root.join(", "))?;
@@ -478,8 +496,13 @@ impl Before {
         let listens = answer_of(setup, Some(&without), &usual)?;
         let session = Session::own(setup)?;
         let is_root_in = session.as_ref().is_some_and(|session| session.is_of_root);
-        let connection = session.map_or_else(Connection::usual, |session| session.connection);
-        let root = answer_of(setup, Some(&without), &connection.of("root"))?;
+        let session = session.and_then(|session| session.connection);
+        let connection = session.clone().unwrap_or_else(Connection::usual);
+        let root = answer_of(setup, Some(&without), &connection.of(ROOT))?;
+        let keeps_root_out = match is_root_in {
+            true => keeps_root_out(&root, &people.groups_by_name(ROOT), session.as_ref()),
+            false => None,
+        };
         let root = root.lines().filter(|line| {
             let keyword = line.split(' ').next();
             keyword.is_some_and(|keyword| OF_ROOT.contains(&keyword))
@@ -498,22 +521,34 @@ impl Before {
             config,
             listens,
             root,
-            is_root_in,
+            keeps_root_out,
             others,
         })
     }
 
     fn open(&self, setup: &Setup<'_>, door: &Door) -> Result<Open, Fault> {
-        if self.is_root_in && self.root.iter().any(|line| line == ROOT_SHUT_OUT) {
-            let (turn, place) = (door.turn(), config::CONFIG);
+        if let Some(keyword) = self.keeps_root_out {
+            let said = self.root.iter().map(String::as_str);
+            let said = said.filter(|line| line.split(' ').next() == Some(keyword));
             return Err(Fault::refused(
                 "ssh_root",
                 format!(
-                    "the files of sshd say {ROOT_SHUT_OUT}, and this session of root over SSH shows that the sshd that runs has not read that: root could not log in any more after {turn}, by which the setup makes sshd read its files again. If root needs to log in, put PermitRootLogin right in {place} and the files it includes. If root is to stay out, run {turn} yourself with this session open and see that you can log in another way. Then run the setup from a new session"
+                    "the files of sshd say {}, which keeps root out or may do so, and this is a session of root over SSH: the sshd that runs may not have read that, and then root could not log in any more after {}, by which the setup makes sshd read its files again. If root needs to log in, put that right in {} and the files it includes and run the setup again. If root is to stay out, log in as a user of your own and run the setup with sudo",
+                    listed(&said.collect::<Vec<_>>()),
+                    door.turn(),
+                    config::CONFIG
                 ),
             ));
         }
         door.open(setup, &self.listens)
+    }
+
+    fn opened(&self, setup: &Setup<'_>, door: &Door) -> Result<Open, String> {
+        match door.gap(setup, &self.listens) {
+            Ok(None) => self.open(setup, door).map_err(|fault| fault.to_string()),
+            Ok(Some(gap)) => Err(gap.reason()),
+            Err(fault) => Err(fault.to_string()),
+        }
     }
 
     fn is_kept(
@@ -633,10 +668,12 @@ fn is_open(
         let mut groups = people.groups(client);
         groups.push(CLIENTS);
         number += 1;
-        closed.extend(shut_by(&answer, &client.name, &groups).map(|list| (&*client.name, list)));
+        let list = shut_by(&answer, &client.name, &groups, is_likely_from);
+        closed.extend(list.map(|list| (&*client.name, list)));
     }
     if number == 0 {
-        closed.extend(shut_by(&answer, CLIENTS, &[CLIENTS]).map(|list| (CLIENTS, list)));
+        let list = shut_by(&answer, CLIENTS, &[CLIENTS], is_likely_from);
+        closed.extend(list.map(|list| (CLIENTS, list)));
     }
     let Some((_, list)) = closed.first() else {
         return Ok(());
@@ -658,7 +695,31 @@ fn is_open(
     Ok(())
 }
 
-fn shut_by(answer: &str, name: &str, groups: &[&str]) -> Option<&'static str> {
+fn keeps_root_out(
+    answer: &str,
+    groups: &[&str],
+    session: Option<&Connection>,
+) -> Option<&'static str> {
+    let is_no = |line: &str| line.split_once(' ') == Some((ROOT_LOGIN, "no"));
+    if answer.lines().any(is_no) {
+        return Some(ROOT_LOGIN);
+    }
+    shut_by(answer, ROOT, groups, |place, is_allowed| {
+        let is_from = session.and_then(|session| session.is_from(place));
+        is_from.unwrap_or(!is_allowed)
+    })
+}
+
+fn is_likely_from(place: &str, is_allowed: bool) -> bool {
+    is_allowed || place == "*"
+}
+
+fn shut_by(
+    answer: &str,
+    name: &str,
+    groups: &[&str],
+    is_from: impl Fn(&str, bool) -> bool,
+) -> Option<&'static str> {
     let listed = |list: &'static str| {
         let lines = answer
             .lines()
@@ -667,8 +728,8 @@ fn shut_by(answer: &str, name: &str, groups: &[&str]) -> Option<&'static str> {
         lines.flat_map(str::split_whitespace).collect::<Vec<_>>()
     };
     let is_met = |pattern: &str, text: &str| fits(pattern.as_bytes(), text.as_bytes());
-    let is_user = |pattern: &&str, is_anywhere: bool| match pattern.rsplit_once('@') {
-        Some((user, from)) => is_met(user, name) && (is_anywhere || from == "*"),
+    let is_user = |pattern: &&str, is_allowed: bool| match pattern.rsplit_once('@') {
+        Some((user, place)) => is_met(user, name) && is_from(place, is_allowed),
         None => is_met(pattern, name),
     };
     let is_group = |pattern: &&str| groups.iter().any(|group| is_met(pattern, group));

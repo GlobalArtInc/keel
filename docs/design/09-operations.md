@@ -749,19 +749,21 @@ with a `Match` for each group. Nobody else's login may change, and this is what 
    `ss` is refused before the first change and told to install `iproute2`: nothing else says where sshd listens.
 
    And root comes last. A setup that runs in a session of root over SSH, by `loginuid` and `SSH_CONNECTION`, is
-   refused when the files say `permitrootlogin no` to the connection of that session: sshd has let root in, so it
-   has not read that line yet, and after the setup nobody could come back the same way.
+   refused when the files keep root out of the connection of that session, by `permitrootlogin no` or by
+   `AllowUsers`, `DenyUsers`, `AllowGroups` or `DenyGroups`: sshd may not have read that since it let root in, and
+   then nobody could come back the same way. A pattern of a host the setup cannot tell counts as against root. An
+   administrator who means it logs in as another user and runs the setup with `sudo`.
 2. The groups, their members and the directories `/var/lib/keel-access`, `keys` and `roots` are made; sshd
    does not know of them yet.
 3. The file is put in place, and `sshd -t` and the questions of step 1 are asked once more, of the files
    themselves now. If the answers differ, the file is put back as it was.
 4. sshd reads its files again, all of them: what an administrator has changed there and has not put in force
-   takes effect with it, and the command says so, together with the `permitrootlogin` and the
-   `passwordauthentication` the files give root. Then it has to run and to greet at every address where it
-   greeted before. `0.0.0.0` and `[::]` are asked over the loopback, and `::1` of a server without IPv6 is silent
-   before and is not waited for. If one is silent now, the rules are taken away and sshd reads its files without
-   them or is started, but never while an sshd still answers there: the start would fail on the port and take
-   `/run/sshd` away from the one that works. How it reads them depends on what started it:
+   takes effect with it, and the command says so, together with what the files give root: `permitrootlogin`,
+   `passwordauthentication` and the four lists. Then it has to run and to greet at every address where it
+   greeted before. `0.0.0.0` and `[::]` are asked over the loopback, and `::1` of a server without IPv6 is
+   silent before and is not waited for. If one is silent now, the rules are taken away and sshd reads its files
+   without them or is started, but never while an sshd still answers there: the start would fail on the port and
+   take `/run/sshd` away from the one that works. How it reads them depends on what started it:
 
    | sshd was started by | The setup runs | Because |
    |---------------------|----------------|---------|
@@ -779,13 +781,14 @@ with a `Match` for each group. Nobody else's login may change, and this is what 
    setup ends none. It names the accounts of the sites that have a process of sshd and the command that ends
    their sessions.
 
-A repeat that is refused leaves the rules that are in place, unless they are what is wrong: when they change
-how sshd treats somebody else, or sshd does not accept them, they are taken away and the refusal says so. The
-file is of keel to the last byte: with a line of somebody else in it the setup refuses and leaves it, and with
-another owner or mode it goes back to root and `0644`. A release that words the rules differently names the old
-text in `EARLIER_TEXTS` of `setup/ssh.rs`, or the setup would take the file of the release before it for a
-changed one. `deploy/uninstall.sh` knows the file by its sum, and `ACCESS_RULES_SUMS` there gets the sum of the
-new text and keeps the old ones.
+A repeat that is refused leaves the rules that are in place, unless they are what is wrong: when they change how
+sshd treats somebody else, or sshd does not accept them, they are taken away and the refusal says so. When sshd
+could not read its files without them safely, by the addresses or by root of step 1, they stay for now, and the
+same refusal says why. The file is of keel to the last byte: with a line of somebody else in it the setup
+refuses and leaves it, and with another owner or mode it goes back to root and `0644`. A release that words the
+rules differently names the old text in `EARLIER_TEXTS` of `setup/ssh.rs`, or the setup would take the file of
+the release before it for a changed one. `deploy/uninstall.sh` knows the file by its sum, and
+`ACCESS_RULES_SUMS` there gets the sum of the new text and keeps the old ones.
 
 An account of the sites with a shell is not decided about without an answer: `--keep-shell all`, `none` or
 the names, which join those that have kept theirs already. The command names who gets, keeps and loses a
@@ -807,7 +810,7 @@ but that it may not run sudo, stops the setup.
 | `ssh_stopped` | neither `ssh.service` nor `ssh.socket` runs, and the setup does not start what root has stopped; or sshd runs and `ssh.service` does not know of it, and then the refusal warns against a start |
 | `ssh_ports` | sshd would not listen everywhere it does now after it has read its files, or `ss` does not show where it listens or is not there; before a restart also: an address of the files is held by another program or is not of this server. The refusal names the address and what to do |
 | `ssh_silent` | sshd greets nowhere before the setup, or is silent at an address where it greeted before it was made to read its files; the refusal says whether it does without the rules |
-| `ssh_root` | the setup runs in a session of root over SSH, and the files say `permitrootlogin no`, which sshd would read now |
+| `ssh_root` | the setup runs in a session of root over SSH, and the files keep root out of it, or may do so, and sshd would read that now. The refusal names the lines |
 | `own_drop_in` | the file of the rules has other content than keel gave it |
 | `sshd_options`, `sshd_unread` | the command line of `ssh.service`, or a variable it takes from `Environment` or `EnvironmentFile`, has `-f`, `-o` or `-p`; an `Include` or a `Match` is worded so that the setup cannot tell what it takes. The refusal names the line |
 | `no_include` | `sshd_config` does not include `sshd_config.d/*.conf` outside every `Match` |

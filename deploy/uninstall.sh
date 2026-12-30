@@ -693,7 +693,34 @@ root_in_the_files_of_sshd() {
   if [[ ${SSH_CONNECTION:-} =~ ^([0-9a-fA-F:.]+)\ [0-9]+\ ([0-9a-fA-F:.]+)\ ([0-9]+)$ ]]; then
     from=${BASH_REMATCH[1]} there=${BASH_REMATCH[2]} port=${BASH_REMATCH[3]}
   fi
-  sshd -T -C "user=root,host=$from,addr=$from,laddr=$there,lport=$port" | grep -E '^(permitrootlogin|passwordauthentication) '
+  sshd -T -C "user=root,host=$from,addr=$from,laddr=$there,lport=$port" | grep -E '^(permitrootlogin|passwordauthentication|(allow|deny)(users|groups)) '
+}
+
+in_one_line() {
+  paste -sd, | sed 's/,/, /g'
+}
+
+what_may_shut_root_out() {
+  local list names own
+  if grep -x 'permitrootlogin no' <<<"$1"; then
+    return
+  fi
+  for list in denyusers allowusers denygroups allowgroups; do
+    names=$(sed -n "s/^$list //p" <<<"$1")
+    if [ -z "$names" ]; then
+      continue
+    fi
+    case $list in
+      *users) own=root ;;
+      *) own=$(id -Gn root | tr ' ' '\n') || own= ;;
+    esac
+    case $list in
+      deny*) if [ -n "$own" ] && ! grep -qxF -e "$own" <<<"$names" && ! grep -q '[^A-Za-z0-9_.-]' <<<"$names"; then continue; fi ;;
+      *) if [ -n "$own" ] && grep -qxF -e "$own" <<<"$names"; then continue; fi ;;
+    esac
+    grep "^$list " <<<"$1" | in_one_line
+    return
+  done
 }
 
 is_root_in_over_ssh() {
@@ -705,7 +732,7 @@ leave_sshd() {
 }
 
 reread_sshd() {
-  local way lost root addresses
+  local way lost root shut addresses
   if ! has_systemd; then
     return
   fi
@@ -729,15 +756,15 @@ reread_sshd() {
     leave_sshd "that could close SSH, for ${lost:-nobody knows where it listens}" "Name every address in use in /etc/ssh/sshd_config with Port or ListenAddress, or in ssh.socket when that one starts sshd, then run systemctl $way ssh.service with this session open and see that you can log in"
     return
   fi
-  if is_root_in_over_ssh && grep -qx 'permitrootlogin no' <<<"$root"; then
-    leave_sshd "its files say permitrootlogin no, and this session of root over SSH shows that it has not read that, so root could not log in any more" "If root needs to log in, put PermitRootLogin right in /etc/ssh/sshd_config and the files it includes. Then run systemctl $way ssh.service with this session open and see that you can log in, another way if root is to stay out"
+  if is_root_in_over_ssh && { ! shut=$(what_may_shut_root_out "$root") || [ -n "$shut" ]; }; then
+    leave_sshd "its files say ${shut:-what nobody could tell}, which keeps root out or may do so, and this is a session of root over SSH: sshd may not have read that, and then root could not log in any more" "If root needs to log in, put that right in /etc/ssh/sshd_config and the files it includes and run systemctl $way ssh.service with this session open. If root is to stay out, log in as a user of your own and run sudo systemctl $way ssh.service"
     return
   fi
   if ! addresses=$(addresses_of_sshd "$way") || ! addresses=$(those_that_greet "$addresses") || [ -z "$addresses" ]; then
     leave_sshd "it does not answer where it listens" "Run systemctl $way ssh.service with this session open and see that you can log in"
     return
   fi
-  say "note: sshd reads all of its files again, so what somebody has changed there since it read them last takes effect too; for root they say $(paste -sd, <<<"$root" | sed 's/,/, /g')"
+  say "note: sshd reads all of its files again, so what somebody has changed there since it read them last takes effect too; for root they say $(in_one_line <<<"$root")"
   if systemctl "$way" ssh.service && sshd_answers "$addresses"; then
     return
   fi

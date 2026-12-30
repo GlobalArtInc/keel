@@ -37,6 +37,7 @@ pub(super) struct Gap {
     what: String,
     harm: String,
     remedy: String,
+    by_hand: String,
 }
 
 #[derive(Debug)]
@@ -124,18 +125,26 @@ impl Gap {
         Fault::refused(
             "ssh_ports",
             format!(
-                "{}, so {} after {}, by which the setup makes sshd read its files again. {}; then run the setup again",
+                "{}, so {} after {}, by which the setup makes sshd read its files again. {}{}; then run the setup again",
                 self.what,
                 self.harm,
                 door.turn(),
-                self.remedy
+                self.remedy,
+                self.by_hand
             ),
         )
     }
 
     pub(super) fn note(&self) -> String {
         format!(
-            "note: {}, so {} once sshd starts anew or reads its files. {}",
+            "note: {}, so {} once sshd starts anew or reads its files. {}{}",
+            self.what, self.harm, self.remedy, self.by_hand
+        )
+    }
+
+    pub(super) fn reason(&self) -> String {
+        format!(
+            "{}, so {} once sshd starts anew or reads its files. {}; then run the setup again",
             self.what, self.harm, self.remedy
         )
     }
@@ -237,6 +246,7 @@ impl Listeners {
                 what: format!("{SS} does not show where sshd of {unit} listens"),
                 harm: "nobody knows whether it would still listen there".to_owned(),
                 remedy: "See that ss -ltnp names it".to_owned(),
+                by_hand: String::new(),
             });
         }
         if door.refresh == Refresh::Stop {
@@ -245,9 +255,8 @@ impl Listeners {
             return Some(Gap {
                 what: format!("sshd listens on {} and {SOCKET} does not", address_in(line)),
                 harm: "nobody could log in there".to_owned(),
-                remedy: format!(
-                    "Name the address in {SOCKET} if somebody needs it, and run {turn} yourself with another way in open"
-                ),
+                remedy: format!("Name the address in {SOCKET} if somebody needs it"),
+                by_hand: format!(", and run {turn} yourself with another way in open"),
             });
         }
         let named = answer.lines();
@@ -274,9 +283,10 @@ impl Listeners {
                 ),
                 harm: "it might listen nowhere".to_owned(),
                 remedy: format!(
-                    "Do not run {turn} before you have put the addresses in {} right or taken away what stands in the way",
+                    "Put the addresses in {} right or take away what stands in the way",
                     config::CONFIG
                 ),
+                by_hand: format!(" before you run {turn}"),
             });
         }
         let lost = lost?;
@@ -288,8 +298,11 @@ impl Listeners {
             what: format!("sshd listens on {lost} now and its files name {named}"),
             harm: format!("nobody could log in at {lost}"),
             remedy: format!(
-                "Name every address that is in use in {} with Port or ListenAddress, or, when nobody needs {lost}, run {turn} yourself with another way in open",
+                "Name every address that is in use in {} with Port or ListenAddress",
                 config::CONFIG
+            ),
+            by_hand: format!(
+                ", or, when nobody needs {lost}, run {turn} yourself with another way in open"
             ),
         })
     }

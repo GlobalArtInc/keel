@@ -13,7 +13,7 @@ const OF_SSHD: [&str; 2] = ["sshd", "sshd-session"];
 const NO_SUCH_PROCESS: i32 = 3;
 
 pub(super) struct Session {
-    pub(super) connection: Connection,
+    pub(super) connection: Option<Connection>,
     pub(super) is_of_root: bool,
 }
 
@@ -26,7 +26,7 @@ impl Session {
         };
         let login = setup.text(LOGIN)?.unwrap_or_default();
         Ok(Some(Self {
-            connection: Connection::between(connection).unwrap_or_else(Connection::usual),
+            connection: Connection::between(connection),
             is_of_root: login.trim() == "0",
         }))
     }

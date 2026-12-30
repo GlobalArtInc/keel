@@ -1044,7 +1044,7 @@ sites could log in by the keys in their own directories again. `--purge` removes
 `sshd -t` passes and the files name every address sshd listens on; if it does not run afterwards, it is started
 again. Before that it says what the files give root, for the changes of an administrator that sshd has not read
 yet take effect too. When the files do not name an address, when `ss` is not there to show the addresses, or when
-root runs the script over SSH and the files say `permitrootlogin no`, sshd is left alone and the script says what
+root runs the script over SSH and the files keep root out or may do so, sshd is left alone and the script says what
 to do. The accounts of the sites log in by the general rules at once all the same, since the groups the rules name
 are gone; sshd forgets the rules when it reads its files the next time. A file of rules somebody has changed is
 moved to `keel-panel-access.changed` beside it, or to that name with a number when it is taken, where sshd does not

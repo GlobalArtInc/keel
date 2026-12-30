@@ -129,6 +129,11 @@ impl People {
         groups.map(|group| group.name.as_str()).collect()
     }
 
+    pub(super) fn groups_by_name(&self, name: &str) -> Vec<&str> {
+        let account = self.accounts.iter().find(|account| account.name == name);
+        account.map_or_else(Vec::new, |account| self.groups(account))
+    }
+
     fn administers(&self, account: &Account) -> Option<&str> {
         let mut groups = self.groups.iter();
         let group = groups.find(|group| is_of_administrators(group) && holds(group, account))?;

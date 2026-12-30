@@ -180,6 +180,26 @@ impl Connection {
         })
     }
 
+    pub(super) fn is_from(&self, place: &str) -> Option<bool> {
+        let address: IpAddr = self.address.parse().ok()?;
+        let place = place.to_ascii_lowercase();
+        if let Some((net, bits)) = place.split_once('/') {
+            let is_plain = net.parse::<IpAddr>().is_ok() && bits.parse::<u32>().is_ok();
+            return is_plain.then(|| lies_in(address, net, bits));
+        }
+        if let Ok(other) = place.parse::<IpAddr>() {
+            return Some(other == address);
+        }
+        let has_letters = place.contains(':');
+        let is_of_an_address = |byte: u8| {
+            byte.is_ascii_digit()
+                || b"*?.:".contains(&byte)
+                || (has_letters && byte.is_ascii_hexdigit())
+        };
+        let is_met = fits(place.as_bytes(), self.address.as_bytes());
+        (is_met || place.bytes().all(is_of_an_address)).then_some(is_met)
+    }
+
     pub(super) fn of(&self, user: &str) -> String {
         format!(
             "user={user},host={},addr={},laddr={},lport={}",

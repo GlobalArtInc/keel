@@ -444,9 +444,25 @@ fn a_repeat_warns_of_an_address_and_refuses_only_when_sshd_would_read_its_files(
     room.put(MARK, "");
     assert_eq!(room.refusal(None).0, "ssh_ports");
     fs::remove_file(room.path(MARK)).unwrap();
-    room.put("leaks", "");
-    assert_eq!(room.refusal(None).0, "ssh_ports");
     assert!(room.has(DROP_IN) && room.read("log") == log);
+}
+
+#[test]
+fn rules_that_do_harm_and_cannot_be_taken_away_yet_stay_and_are_refused_for_what_they_do() {
+    let room = Room::new();
+    room.run(None).unwrap();
+    let log = room.read("log");
+    room.add("listens", &listener("127.0.0.1:2222", OF_THE_SERVICE));
+    for (flag, own) in [("leaks", CHANGES_OTHERS), ("breaks", REFUSED)] {
+        room.put(flag, "");
+        let (key, detail) = room.refusal(None);
+        assert_eq!(key, own, "{detail}");
+        assert!(detail.contains("stay there for now"), "{detail}");
+        assert!(detail.contains("on 127.0.0.1:2222 now"), "{detail}");
+        assert!(!detail.contains(SYSTEMCTL), "{detail}");
+        assert!(room.has(DROP_IN) && room.read("log") == log);
+        fs::remove_file(room.path(flag)).unwrap();
+    }
 }
 
 #[test]
@@ -472,23 +488,26 @@ fn without_ss_nothing_is_begun_however_sshd_was_started() {
 #[test]
 fn a_session_of_root_is_not_followed_by_files_that_shut_root_out() {
     let of_ssh = "10.0.0.1 40000 10.0.0.2 22";
-    for (login, connection, is_refused) in [
-        ("0", of_ssh, true),
-        ("0", "UNKNOWN 65535 UNKNOWN 65535", true),
-        ("1000", of_ssh, false),
+    let of_nobody = "UNKNOWN 65535 UNKNOWN 65535";
+    for (login, connection, shut, is_refused) in [
+        ("0", of_ssh, "permitrootlogin no", true),
+        ("0", of_nobody, "permitrootlogin no", true),
+        ("0", of_ssh, "allowusers shop", true),
+        ("1000", of_ssh, "permitrootlogin no", false),
     ] {
         let room = Room::new();
         room.comes_from(login, connection);
-        let shut = "permitrootlogin no\npasswordauthentication yes\n";
+        let lines = format!("{shut}\npasswordauthentication yes\n");
         let answer = room.read("answer");
         room.put(
             "answer",
-            &answer.replace("permitrootlogin without-password\n", shut),
+            &answer.replace("permitrootlogin without-password\n", &lines),
         );
         if is_refused {
             let (key, detail) = room.refusal(None);
             assert_eq!(key, "ssh_root", "{detail}");
-            assert!(detail.contains("systemctl reload ssh.service"), "{detail}");
+            assert!(detail.contains(&format!("say {shut}, which")), "{detail}");
+            assert!(detail.ends_with("run the setup with sudo"), "{detail}");
             assert!(!room.has(DROP_IN) && !room.has("log"), "{detail}");
             continue;
         }
@@ -498,6 +517,28 @@ fn a_session_of_root_is_not_followed_by_files_that_shut_root_out() {
         room.comes_from("0", connection);
         assert_eq!(room.run(None).unwrap(), ["nothing to change"]);
     }
+}
+
+#[test]
+fn root_is_shut_out_by_what_the_files_say_to_the_address_of_the_session() {
+    let session = Connection::between("10.0.0.1 40000 10.0.0.2 22").unwrap();
+    for (answer, keyword) in [
+        ("permitrootlogin yes\nallowusers r*t\n", None),
+        ("permitrootlogin no\n", Some("permitrootlogin")),
+        ("allowusers root@10.0.0.0/8\n", None),
+        ("allowusers root@192.0.2.9\n", Some("allowusers")),
+        ("denyusers root@192.0.2.*\n", None),
+        ("denyusers root@10.0.0.1\n", Some("denyusers")),
+        ("denyusers root@*.example.be\n", Some("denyusers")),
+        ("allowgroups root\n", None),
+        ("allowgroups sudo\n", Some("allowgroups")),
+        ("denygroups r*\n", Some("denygroups")),
+    ] {
+        let found = keeps_root_out(answer, &[ROOT], Some(&session));
+        assert_eq!(found, keyword, "{answer}");
+    }
+    let found = keeps_root_out("allowusers root@10.0.0.1\n", &[ROOT], None);
+    assert_eq!(found, Some("allowusers"));
 }
 
 #[test]
@@ -822,6 +863,10 @@ fn an_account_is_shut_out_by_the_lists_of_the_administrator() {
         ("denygroups shop\n", Some("denygroups")),
     ] {
         let groups = ["shop", CLIENTS];
-        assert_eq!(shut_by(answer, "shop", &groups), list, "{answer}");
+        assert_eq!(
+            shut_by(answer, "shop", &groups, is_likely_from),
+            list,
+            "{answer}"
+        );
     }
 }

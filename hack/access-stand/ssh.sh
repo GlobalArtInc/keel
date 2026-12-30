@@ -391,9 +391,15 @@ check "from elsewhere the setup says what the files say of root" setup --check -
 check "word for word" says 'for root they say permitrootlogin no, passwordauthentication yes'
 FROM=(by_key root)
 check "a session of root that could not come back is refused" \
-  refuses_and_leaves_nothing 'the files of sshd say permitrootlogin no, and this session of root' --keep-shell blog
+  refuses_and_leaves_nothing 'the files of sshd say permitrootlogin no, which keeps root out' --keep-shell blog
 install -m 0644 "$WORK/rules" "$RULES"
-check "and uninstall.sh leaves sshd alone in it" purge_does_not_touch_sshd 'its files say permitrootlogin no'
+check "and uninstall.sh leaves sshd alone in it" purge_does_not_touch_sshd 'its files say permitrootlogin no, which'
+echo 'AllowUsers anna shop blog' >"$OWN"
+check "a session of root the files name no more is refused" \
+  refuses_and_leaves_nothing 'the files of sshd say allowusers anna, allowusers shop, allowusers blog, which' --keep-shell blog
+install -m 0644 "$WORK/rules" "$RULES"
+check "and uninstall.sh leaves sshd alone in that too" \
+  purge_does_not_touch_sshd 'its files say allowusers anna, allowusers shop, allowusers blog, which'
 FROM=()
 check "root logs in" by_key root true
 rm "$OWN"

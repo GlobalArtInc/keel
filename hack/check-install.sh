@@ -1500,7 +1500,7 @@ dir=$1
 ACCESS_RULES=$dir/rules.conf
 ACCESS_LIB=$dir/lib
 ACCESS_KEYS=$dir/lib/keys
-if [ -e "$dir/root" ]; then SSH_CONNECTION="10.0.0.1 40000 10.0.0.2 22"; else unset SSH_CONNECTION; fi
+if [ -e "$dir/root" ] || [ -e "$dir/lists" ] || [ -e "$dir/named" ]; then SSH_CONNECTION="10.0.0.1 40000 10.0.0.2 22"; else unset SSH_CONNECTION; fi
 login_of_this_session() { echo 0; }
 command() { [ "$*" != "-v ss" ] || [ ! -e "$dir/unseen" ]; }
 has_systemd() { return 0; }
@@ -1534,6 +1534,8 @@ sshd() {
   printf "port 22\nlistenaddress [::]:22\nlistenaddress 0.0.0.0:22\n"
   if [ -e "$dir/root" ] && [[ $3 == *,addr=10.0.0.1,* ]]; then echo "permitrootlogin no"; else echo "permitrootlogin yes"; fi
   echo "passwordauthentication yes"
+  if [ -e "$dir/lists" ]; then printf "allowusers anna\nallowusers root@10.0.0.1\n"; fi
+  if [ -e "$dir/named" ]; then printf "allowusers anna\nallowusers root\ndenygroups guests\n"; fi
   if [ -e "$dir/taken" ]; then echo "listenaddress 127.0.0.1:2224"; fi
 }
 sshd_answers() {
@@ -1554,7 +1556,7 @@ access_left() {
   printf '%s %s\n' "$(cd "$1" && find rules* lib 2>/dev/null | sort | tr '\n' ',')" \
     "$(grep -E '^(reload|restart|stop|start|asked|groupdel) ' "$1/calls" | tr '\n' ',')"
 }
-for state in ready stopped broken socket left kills dies lost uncovered taken unseen root changed; do
+for state in ready stopped broken socket left kills dies lost uncovered taken unseen root lists named changed; do
   ssh_dir=$(mktemp -d)
   mkdir -p "$ssh_dir/lib/keys" "$ssh_dir/lib/roots/shop/files"
   cp products/panel/src/setup/ssh/keel-panel-access.conf "$ssh_dir/rules.conf"
@@ -1568,7 +1570,7 @@ for state in ready stopped broken socket left kills dies lost uncovered taken un
   kept=''
   case $state in
     lost) turned='reload ssh.service,asked 127.0.0.1 22,asked 127.0.0.1 22,' ;;
-    ready) turned='reload ssh.service,asked 127.0.0.1 22,' ;;
+    ready|named) turned='reload ssh.service,asked 127.0.0.1 22,' ;;
     socket) turned='stop ssh.service,asked 127.0.0.1 2222,' ;;
     left) turned='restart ssh.service,asked 127.0.0.1 22,' ;;
     dies) turned='reload ssh.service,asked 127.0.0.1 22,start ssh.service,asked 127.0.0.1 22,' ;;
@@ -1579,12 +1581,14 @@ for state in ready stopped broken socket left kills dies lost uncovered taken un
   check "uninstall.sh --purge takes the rules of SSH back ($state) and never empties the directory of a site" test "$(access_left "$ssh_dir")" = "lib,lib/roots,lib/roots/shop,lib/roots/shop/files$kept, ${turned}groupdel keel-panel-clients,"
   check "and warns about the entry the sites get back ($state)" grep -qF 'log in over SSH the way the rest of sshd_config allows again' "$ssh_dir/said"
   check "and says when sshd has not read its files again ($state)" test "$(grep -c 'sshd has not been made to read its files again' "$ssh_dir/said")" = "$still"
-  check "and says before it reads them what they say of root ($state)" test "$(grep -c 'for root they say permitrootlogin yes, passwordauthentication yes$' "$ssh_dir/told")" = "$([ -z "$turned" ] && echo 0 || echo 1)"
+  check "and says before it reads them what they say of root ($state)" test "$(grep -c 'for root they say permitrootlogin yes, passwordauthentication yes' "$ssh_dir/told")" = "$([ -z "$turned" ] && echo 0 || echo 1)"
   case $state in
     uncovered) check "and names the address sshd would close" grep -qF 'it listens on 127.0.0.1:2223, which' "$ssh_dir/said" ;;
     taken) check "and names the address sshd could not open" grep -qF 'its files name 127.0.0.1:2224, and' "$ssh_dir/said" ;;
     unseen) check "and names the package of ss" grep -qF 'apt-get install iproute2' "$ssh_dir/said" ;;
-    root) check "and says that root would be shut out" grep -qF 'its files say permitrootlogin no' "$ssh_dir/said" ;;
+    root) check "and says that root would be shut out" grep -qF 'its files say permitrootlogin no, which' "$ssh_dir/said" ;;
+    lists) check "and names the list root may not be on" grep -qF 'its files say allowusers anna, allowusers root@10.0.0.1, which' "$ssh_dir/said" ;;
+    named) check "and names the lists in the note" grep -qF 'yes, allowusers anna, allowusers root, denygroups guests' "$ssh_dir/told" ;;
     changed)
       check "and keeps the lines of somebody else beside, over no other file" test "$(cat "$ssh_dir/rules.changed") $(tail -n 1 "$ssh_dir/rules.changed.2")" = 'kept PermitRootLogin yes'
       check "and names the file" grep -qF "kept as $ssh_dir/rules.changed.2," "$ssh_dir/said"
