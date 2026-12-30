@@ -211,7 +211,7 @@ fn shipped(lists: &[&[&[&str]]], stated: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::catalogue::{GUARD, PROGRAMS, program};
+    use super::super::catalogue::{GUARD, SSH, program, programs};
     use super::*;
     use crate::policy::PolicyError;
 
@@ -466,19 +466,22 @@ mod tests {
         let policy = Policy::parse(text).unwrap();
         let grant = Grant::of(&policy);
         assert_eq!(grant.allowed, Allowed::Whole);
-        for program in &PROGRAMS {
+        for program in programs() {
             assert_eq!(grant.program(program), None, "{}", program.id);
             assert_eq!(unserved(&policy, program), None, "{}", program.id);
         }
         assert!(shipped(&SHIPPED, policy.allowed_packages()));
         let named = policy.allowed_software().unwrap();
-        let unnamed: Vec<_> = PROGRAMS
-            .iter()
+        let unnamed: Vec<_> = programs()
             .filter(|program| program.parts.is_empty())
             .map(|program| program.id)
             .filter(|id| !named.iter().any(|name| name == id))
             .collect();
-        assert_eq!(unnamed, [GUARD], "an earlier release reads this file");
+        let ours: &[&str] = match cfg!(feature = "access") {
+            true => &[GUARD, SSH],
+            false => &[GUARD],
+        };
+        assert_eq!(unnamed, ours, "an earlier release reads this file");
         assert!(policy.denied_software().is_some_and(<[String]>::is_empty));
         let shortened = text.replacen(", containers]", "]", 1);
         assert_ne!(shortened, text);

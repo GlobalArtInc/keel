@@ -339,12 +339,12 @@ checks the request, writes a job down and starts a unit that does the work, and 
 its progress.
 
 The catalogue is code (`crates/host-agent/src/software/catalogue.rs`), not configuration: `nginx`,
-`php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix`, `dovecot`, `mail`, `web`, `containers` and `guard`, each with the
+`php`, `vsftpd`, `mariadb`, `postgresql`, `bind`, `postfix`, `dovecot`, `mail`, `web`, `containers`, `guard` and `ssh`, each with the
 release of Debian 13, its packages, its services, the modules it has and whether the agent installs and
 removes it. This revision installs and removes `mariadb` (see "Installing and removing MariaDB"), the
 server for clients of `postgresql` (see "PostgreSQL for clients"), installs and never removes
 `containers` (see "Installing containers") and `guard` (the package `nftables`, see
-[17-guard](17-guard.md)), `bind`, `vsftpd`, `mail` and `web` (see "Installing DNS,
+[17-guard](17-guard.md)), `bind`, `vsftpd`, `mail`, `web` and `ssh` (see "Installing DNS,
 FTP, mail and the web server") and installs and removes modules of PHP: `bcmath`, `curl`, `gd`,
 `imagick`, `intl`, `mbstring`, `mysql`,
 `pgsql`, `redis`, `soap`, `xml` and `zip`, each through its default package `php-<id>`, which brings
@@ -548,6 +548,16 @@ steps, the bounds and the keys of a refusal are those of `containers`. `mail` is
 | `vsftpd` | `vsftpd`, `libpam-pwdfile` | `keel panel setup ftp --turn-on --check --json` | | `keel panel setup ftp --turn-on` |
 | `mail` | `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`, `rspamd` | `keel panel setup mail --turn-on --check --json` | `keel panel setup mail --before-packages` | `keel panel setup mail --turn-on` |
 | `web` | `nginx`, `php-fpm` and `php-` with `curl`, `gd`, `intl`, `mbstring`, `mysql`, `xml`, `zip` | `keel panel setup web --turn-on --check --json` | | `keel panel setup web --turn-on` |
+| `ssh` | `openssh-server` | `keel panel setup ssh --check --json` | | `keel panel setup ssh` |
+
+`ssh` is the access of the accounts of the sites over SSH ([09-operations.md](09-operations.md)), and
+nearly every server has its package before Keel comes. So the package alone does not make it `partial`: it
+is `absent` while the server has neither the rules of Keel for sshd nor the class `access`, `installed`
+with the package, the rules, the class and no mark that sshd has yet to read them, and `partial` otherwise.
+A build without the feature `access` of `keel-panel` has neither the command nor the program in the
+catalogue; no release carries them yet. sshd looks the groups of a name up in the system, so it cannot be
+asked about a name that is not there: on a server without accounts of the panel the setup asks about one
+with a copy of the rules that take everybody.
 
 `--before-packages` answers the questions the package of Postfix asks and masks `rspamd.service`, so
 that the package of rspamd does not start the filter of the distribution; a package that is there
@@ -1067,7 +1077,10 @@ over `uid_range`. An `agent.yaml` of an earlier release does not have the class 
 `panel`: `keel panel setup mail` adds it, run by root or by the job that installs `mail`, keeps every other
 byte of the file and leaves the file as it was in `/etc/keel/agent.yaml.before-mail`. Nor does it have
 `schedule`; the agent then refuses the operations of
-[the tasks by the clock](#the-tasks-by-the-clock) and does everything else as before.
+[the tasks by the clock](#the-tasks-by-the-clock) and does everything else as before. No release ships the
+class `access` of `panel` either, `{ shell: allow | refuse }`: `keel panel setup ssh` adds it with `allow` and
+leaves the file as it was in `agent.yaml.before-ssh`. With `refuse` that command leaves no account of the
+sites a shell. An `agent.yaml` without the class works as before.
 
 | Key | Meaning |
 |-----|---------|
@@ -1081,7 +1094,7 @@ byte of the file and leaves the file as it was in `/etc/keel/agent.yaml.before-m
 | `timeouts` | `{ default_seconds, tools, answer_seconds }`: `answer_seconds` is the answer limit of "Locks and the answer limit", 1 to 86400; the others are the seconds every process an operation runs may take, `default_seconds` for all but the tools named in `tools`, 120 when the section is missing. A tool is named as the policy names it: a check, an entry of `exec_allow`, or one of the tools the agent runs (`systemctl`, `getent`, `useradd`, `userdel`, `groupadd`, `groupdel`, `usermod`, `apt_get`, `dpkg_query`, `apt_cache`, `setquota`, `repquota`, `kill`, `keel`, `systemd_run`, `journalctl`, `runuser`, `pg_createcluster`, `pg_lsclusters`, `systemd_tmpfiles`; `dpkg` runs under the limit of `apt_get`); a name the policy does not know, zero and more than 86400 fail the policy. When the time passes the process and its process group are killed, the lock is released, and the operation answers `host.error.timeout`, which its journal line carries as the outcome. A tool whose stdout and stderr together exceed 16 MiB, the frame limit of the client, is killed and answers `host.error.io`; a tool that exits while a descendant still holds its pipes returns what it wrote after a grace of 2 seconds, the agent logs a warning, and the descendant is left running |
 | `reserved` | user and group names a new account under `names: bare` may not take, on top of the list the agent carries (see "Account names and homes"); each a valid user or group name |
 | `packages` | `{ allow }`: the package names `host.pkg.install`, `remove` and `get` accept, each a valid package name; a request naming another package is refused with `host.error.policy` before any tool runs, and without the section no package is allowed |
-| `software` | `{ allow, deny }`, one of them at least: ids of the catalogue, a program with all its modules; an id the catalogue does not carry fails the policy. An update does not edit this file, so a list a release shipped says what the catalogue was then and not what root decided. In a file without the key `deny`, `allow` that equals, as a set, the list of the eight programs before `containers` is the untouched list of an earlier release and allows the whole catalogue. In a file with `deny`, even an empty one, as releases ship it since, the list of those eight and `containers`, the shipped one, allows the whole catalogue too, `guard` with it. Any other list allows what it names and nothing else, so taking a name out forbids that program. Without `allow` the whole catalogue is allowed when `packages.allow` equals one of the lists a release shipped, and otherwise only the programs and modules whose packages it names. `deny` is stronger than all of that: `deny: [containers]` refuses the program whatever `allow` and `packages` say, and it is the way to forbid a program in a file of an earlier release. An earlier release does not load a policy with `deny`, nor one whose `allow` names `containers`, so before going back to one take `deny` and that name out |
+| `software` | `{ allow, deny }`, one of them at least: ids of the catalogue, a program with all its modules; an id the catalogue does not carry fails the policy. An update does not edit this file, so a list a release shipped says what the catalogue was then and not what root decided. In a file without the key `deny`, `allow` that equals, as a set, the list of the eight programs before `containers` is the untouched list of an earlier release and allows the whole catalogue. In a file with `deny`, even an empty one, as releases ship it since, the list of those eight and `containers`, the shipped one, allows the whole catalogue too, `guard` and `ssh` with it. Any other list allows what it names and nothing else, so taking a name out forbids that program. Without `allow` the whole catalogue is allowed when `packages.allow` equals one of the lists a release shipped, and otherwise only the programs and modules whose packages it names. `deny` is stronger than all of that: `deny: [containers]` refuses the program whatever `allow` and `packages` say, and it is the way to forbid a program in a file of an earlier release. An earlier release does not load a policy with `deny`, nor one whose `allow` names `containers`, so before going back to one take `deny` and that name out |
 | `plugins` | `{ root, user_prefix }`: `root`, the directory holding one directory per plugin, `/var/lib/keel/plugins` as shipped; `user_prefix`, the prefix of the plugin accounts, `kp_` as shipped, refused when it is a prefix of the `user_prefix` of a product or that one of it, so a plugin account is never a product's account; a plugin id longer than 29 characters gives no account name and its start fails; without the section every `host.plugin.*` operation answers `host.error.policy` |
 
 The placement rules hold for every file the agent writes. The root of `file_roots` is

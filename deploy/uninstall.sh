@@ -23,6 +23,10 @@ MAIL_FILTER_FILES=(/etc/keel-mail-filter /var/lib/keel-mail-filter)
 MAIL_FILTER_USER=keel-mail-filter
 MAIL_KEYS=/var/lib/keel-panel-dkim
 MASTER_CF=/etc/postfix/master.cf
+ACCESS_RULES=/etc/ssh/sshd_config.d/keel-panel-access.conf
+ACCESS_LIB=/var/lib/keel-access
+ACCESS_KEYS=/var/lib/keel-access/keys
+ACCESS_GROUPS=(keel-panel-clients keel-panel-shell)
 CONTAINER_SLICE=keel-containers.slice
 CONTAINER_PARENT_SLICE=keel.slice
 CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
@@ -91,6 +95,13 @@ On a server with the mail of the panel it takes the signer out of
 and ${MAIL_FILTER_FILES[*]}. The mail goes on
 unsigned. The packages, rspamd among them, stay, rspamd.service stays masked when
 keel masked it, and the keys in $MAIL_KEYS go with --purge alone.
+
+On a server prepared by keel panel setup ssh the rules of sshd in
+$ACCESS_RULES and the groups
+${ACCESS_GROUPS[*]} stay without --purge: the accounts of the
+sites go on without a password and without the keys in their own directories. With
+--purge the rules, the groups and $ACCESS_KEYS go, sshd reads its
+files again, and those accounts log in the way the rest of sshd_config allows.
 
 With --purge: also removes $ETC, $LIB, $SOFTWARE, $SCHEDULE, $GUARD_LIB,
 $AGENT, $NODE_STATE, $RUN, $AGENT_RUN, $MAIL_KEYS,
@@ -248,6 +259,9 @@ confirm() {
   fi
   if names_mail_filter; then
     say "  The mail the programs of this server send is not signed any more."
+  fi
+  if [ -e "$ACCESS_RULES" ] && [ "$purge" -eq 1 ]; then
+    say "  The rules of keel for SSH go: the accounts of the sites log in the way the rest of sshd_config allows, by the keys in their own directories too."
   fi
   if [ "$is_node" -eq 1 ] && [ "$purge" -eq 1 ]; then
     say "  This server is a node, and its key goes too: it comes back only by a new invitation of the panel. No database is dropped on a node."
@@ -531,6 +545,115 @@ remove_mail_keys() {
   fi
 }
 
+way_to_reread_sshd() {
+  local pid own
+  if systemctl is-active --quiet ssh.socket; then
+    echo stop
+    return
+  fi
+  pid=$(systemctl show --property=MainPID --value ssh.service)
+  own=cgroup:$(systemctl show --property=ControlGroup --value ssh.service)
+  if command -v ss >/dev/null && [ -n "$(ss -H -l -t -n -p --cgroup | grep -F "pid=$pid," | grep -vF "$own")" ]; then
+    echo restart
+  else
+    echo reload
+  fi
+}
+
+addresses_of_sshd() {
+  if [ "$1" = stop ]; then
+    systemctl show --property=Listen --value ssh.socket
+  else
+    sshd -T -C user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.2,lport=22 | sed -n 's/^listenaddress //p'
+  fi | sed -nE 's/^\[?([^] ]+)\]?:([0-9]+)( .*)?$/\1 \2/p' | sed -e 's/^0\.0\.0\.0 /127.0.0.1 /' -e 's/^:: \(.*\)/::1 \1\n127.0.0.1 \1/'
+}
+
+sshd_greets() {
+  local address port line
+  while read -r address port; do
+    line=
+    if { read -r -t 2 line <"/dev/tcp/$address/$port"; } 2>/dev/null && [[ $line == SSH-* ]]; then
+      return 0
+    fi
+  done <<<"$1"
+  return 1
+}
+
+sshd_answers() {
+  local deadline=$((SECONDS + 10))
+  sleep 0.5
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if sshd_greets "$1" && systemctl is-active --quiet ssh.service; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+start_sshd_again() {
+  if [ "$1" = stop ]; then
+    systemctl stop ssh.service || true
+    systemctl reset-failed ssh.service ssh.socket || true
+    systemctl restart ssh.socket
+  elif ! systemctl is-active --quiet ssh.service && ! sshd_greets "$2"; then
+    systemctl reset-failed ssh.service || true
+    systemctl start ssh.service
+  fi
+}
+
+reread_sshd() {
+  local way addresses
+  if ! has_systemd; then
+    return
+  fi
+  if ! systemctl is-active --quiet ssh.service; then
+    say "warning: ssh.service does not run. An sshd that runs without it works by the rules of keel until it ends" >&2
+    return
+  fi
+  if ! sshd -t || ! way=$(way_to_reread_sshd) || ! addresses=$(addresses_of_sshd "$way"); then
+    say "warning: sshd still works by the rules of keel. See that sshd -t ends well and run systemctl reload ssh.service" >&2
+    return
+  fi
+  if [ "$way" != reload ] && [ "$(systemctl show --property=KillMode --value ssh.service)" != process ]; then
+    say "warning: sshd still works by the rules of keel: ssh.socket has started it, and a stop of ssh.service would end the open sessions. Run systemctl $way ssh.service when there are none" >&2
+    return
+  fi
+  if systemctl "$way" ssh.service && sshd_answers "$addresses"; then
+    return
+  fi
+  say "warning: sshd does not answer after systemctl $way ssh.service, or ssh.service has ended" >&2
+  if ! start_sshd_again "$way" "$addresses" || ! sshd_answers "$addresses"; then
+    say "warning: ssh.service does not run sshd the way it should. Keep this session open, do not start ssh.service while ss -ltnp shows an sshd, and see journalctl -u ssh.service" >&2
+  fi
+}
+
+remove_access() {
+  local group entry
+  if [ -e "$ACCESS_RULES" ]; then
+    begin "removing the rules of SSH for the accounts of the sites"
+    rm "$ACCESS_RULES"
+    say "removed $ACCESS_RULES"
+    say "warning: the accounts of the sites log in over SSH the way the rest of sshd_config allows again, by the keys in their own directories too" >&2
+    reread_sshd
+  fi
+  for group in "${ACCESS_GROUPS[@]}"; do
+    if getent group "$group" >/dev/null; then
+      groupdel "$group"
+      say "removed the group $group"
+    fi
+  done
+  if [ ! -e "$ACCESS_LIB" ]; then
+    return
+  fi
+  rm -rf --one-file-system "$ACCESS_KEYS"
+  for entry in "$ACCESS_LIB"/roots/* "$ACCESS_LIB/roots" "$ACCESS_LIB"; do
+    if [ -e "$entry" ] && ! rmdir "$entry"; then
+      say "warning: $entry is not empty and stays: the files of a site may be mounted in it" >&2
+    fi
+  done
+}
+
 report_containers() {
   say ""
   say "The containers of keel, their images and volumes are kept, and so are"
@@ -712,6 +835,9 @@ report() {
     say "keel is removed from $(hostname) together with its data. The Postgres server stays installed."
   else
     say "keel is removed from $(hostname). Kept: $ETC, $LIB, $SOFTWARE, $SCHEDULE, $AGENT, the unix user keel and the database keel."
+    if [ -e "$ACCESS_RULES" ]; then
+      say "Kept as well: $ACCESS_RULES and the groups ${ACCESS_GROUPS[*]}, so that the accounts of the sites do not get back the entry over SSH they had before keel."
+    fi
     say "Run uninstall.sh --purge to remove them as well."
   fi
   if [ "$is_node" -eq 1 ]; then
@@ -750,6 +876,7 @@ main() {
     fi
     remove_data
     remove_mail_keys
+    remove_access
     remove_user
   fi
   report

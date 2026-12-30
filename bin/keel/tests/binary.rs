@@ -545,6 +545,16 @@ fn the_command_of_the_firewall_comes_with_its_feature_alone() {
     assert_eq!(status.success(), carries, "{status}");
 }
 
+#[test]
+fn the_setup_of_the_access_over_ssh_comes_with_its_feature_alone() {
+    let output = std::process::Command::new(KEEL)
+        .args(["panel", "setup", "ssh", "--help"])
+        .output()
+        .expect("the binary runs");
+    let carries = cfg!(feature = "access");
+    assert_eq!(output.status.success(), carries, "{}", output.status);
+}
+
 #[cfg(feature = "demo")]
 mod demo {
     use std::net::{SocketAddr, TcpListener};

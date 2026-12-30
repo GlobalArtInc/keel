@@ -5,12 +5,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::apt::{self, Action};
-use super::catalogue::{Inventory, Kind, Presence, Program};
+use super::catalogue::{Inventory, Kind, Presence, Program, Recipe};
 use super::grant::Grant;
 use super::recipe::check;
 use super::{
-    Order, clients_server, dns_unprepared, has_guard, inventory_within, known, mail_unfinished,
-    mariadb_unfinished, missing, names_containers, supported, worker,
+    Order, access, clients_server, dns_unprepared, has_guard, inventory_within, known,
+    mail_unfinished, mariadb_unfinished, missing, names_containers, supported, worker,
 };
 use crate::node;
 use crate::policy::Policy;
@@ -118,7 +118,14 @@ impl Seen {
                     return;
                 }
             };
-            self.state = checked.presence();
+            let held = program.presence(inventory);
+            self.state = match (recipe, checked.presence()) {
+                (Recipe::Ssh, Presence::Partial | Presence::Absent) if held == Presence::Absent => {
+                    Presence::Absent
+                }
+                (Recipe::Ssh, Presence::Absent) => Presence::Partial,
+                (_, presence) => presence,
+            };
             match checked.packages(program) {
                 Ok(packages) => order.packages = packages,
                 Err(failure) => self.refusal = Some(failure),
@@ -201,7 +208,8 @@ fn surveyed(
                 .with_containers(names_containers(policy))
                 .with_guard(has_guard(policy))
                 .with_dns_unprepared(dns_unprepared(policy))
-                .with_mail_unfinished(mail_unfinished(policy)),
+                .with_mail_unfinished(mail_unfinished(policy))
+                .with_access(access(policy)),
             None,
         ),
         Kind::Packages | Kind::Php => (inventory, None),

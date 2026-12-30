@@ -12,8 +12,10 @@ const EMBED_HEAD: &str = "libphp";
 const EMBED_TAIL: &str = "-embed";
 pub(crate) const CONTAINERS: &str = "containers";
 pub(crate) const GUARD: &str = "guard";
+pub(crate) const SSH: &str = "ssh";
 pub(crate) const PODMAN: &str = "podman";
 const NFTABLES: &str = "nftables";
+const OPENSSH: &str = "openssh-server";
 const NGINX: &str = "nginx";
 const NGINX_FAMILY: [&str; 2] = ["nginx-", "libnginx-"];
 const BIND_FAMILY: [&str; 1] = ["bind9-"];
@@ -47,6 +49,7 @@ pub(crate) enum Recipe {
     Ftp,
     Guard,
     Mail,
+    Ssh,
     Web,
 }
 
@@ -100,7 +103,7 @@ static PHP_MODULES: [Module; 13] = [
     module("zip"),
 ];
 
-pub(crate) static PROGRAMS: [Program; 12] = [
+static PROGRAMS: [Program; 13] = [
     Program {
         id: "nginx",
         title: "nginx",
@@ -281,10 +284,28 @@ pub(crate) static PROGRAMS: [Program; 12] = [
         modules: &[],
         parts: &[],
     },
+    Program {
+        id: SSH,
+        title: "SSH access",
+        release: "10.0",
+        packages: &[OPENSSH],
+        versioned_by: OPENSSH,
+        services: &["ssh"],
+        kind: Kind::Setup(Recipe::Ssh),
+        installable: true,
+        removable: false,
+        modules: &[],
+        parts: &[],
+    },
 ];
 
+pub(crate) fn programs() -> impl Iterator<Item = &'static Program> {
+    let carried = |program: &&Program| program.id != SSH || cfg!(feature = "access");
+    PROGRAMS.iter().filter(carried)
+}
+
 pub(crate) fn program(id: &str) -> Option<&'static Program> {
-    PROGRAMS.iter().find(|program| program.id == id)
+    programs().find(|program| program.id == id)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -336,6 +357,13 @@ impl Program {
                     (Presence::Absent, false) => Presence::Absent,
                     (Presence::Installed, true) => Presence::Installed,
                     _ => Presence::Partial,
+                }
+            }
+            Kind::Setup(Recipe::Ssh) => {
+                match (self.presence_of_packages(inventory), inventory.access) {
+                    (Presence::Partial, _) => Presence::Partial,
+                    (Presence::Absent, Presence::Installed) => Presence::Partial,
+                    (_, access) => access,
                 }
             }
             Kind::Setup(Recipe::Web) => {
@@ -451,7 +479,7 @@ impl Program {
             }
             Kind::Packages
             | Kind::Cluster
-            | Kind::Setup(Recipe::Containers | Recipe::Ftp | Recipe::Guard) => false,
+            | Kind::Setup(Recipe::Containers | Recipe::Ftp | Recipe::Guard | Recipe::Ssh) => false,
         }
     }
 
@@ -561,6 +589,7 @@ pub(crate) struct Inventory {
     dns_unprepared: bool,
     guard: bool,
     mail_unfinished: bool,
+    access: Presence,
 }
 
 impl Inventory {
@@ -608,6 +637,7 @@ impl Inventory {
             dns_unprepared: false,
             guard: false,
             mail_unfinished: false,
+            access: Presence::Absent,
         }
     }
 
@@ -638,6 +668,11 @@ impl Inventory {
 
     pub(crate) fn with_mail_unfinished(mut self, unfinished: bool) -> Self {
         self.mail_unfinished = unfinished;
+        self
+    }
+
+    pub(crate) fn with_access(mut self, access: Presence) -> Self {
+        self.access = access;
         self
     }
 
@@ -734,7 +769,10 @@ mod tests {
             ("containers", Presence::Absent, None),
             ("guard", Presence::Absent, None),
         ];
-        assert_eq!(expected.len(), PROGRAMS.len());
+        let ids = programs().map(|program| program.id);
+        let ids: Vec<_> = ids.filter(|id| *id != SSH).collect();
+        assert_eq!(ids, expected.map(|(id, ..)| id));
+        assert_eq!(program(SSH).is_some(), cfg!(feature = "access"));
         for (id, presence, version) in expected {
             let program = program(id).unwrap();
             assert_eq!(program.presence(&inventory), presence, "{id}");
@@ -819,6 +857,28 @@ mod tests {
             );
         }
         assert!(!guard.removable);
+    }
+
+    #[test]
+    fn access_is_there_by_the_rules_of_keel_and_never_by_the_server_of_ssh_alone() {
+        let ssh = PROGRAMS.iter().find(|program| program.id == SSH).unwrap();
+        let server = "openssh-server\tii \t1:10.0p1-7\n";
+        for (packages, access, presence) in [
+            ("", Presence::Absent, Presence::Absent),
+            (server, Presence::Absent, Presence::Absent),
+            (server, Presence::Partial, Presence::Partial),
+            (server, Presence::Installed, Presence::Installed),
+            ("", Presence::Installed, Presence::Partial),
+            (
+                "openssh-server\tiF \t1\n",
+                Presence::Installed,
+                Presence::Partial,
+            ),
+        ] {
+            let inventory = Inventory::parse(packages).with_access(access);
+            assert_eq!(ssh.presence(&inventory), presence, "{packages}{access:?}");
+        }
+        assert!(!ssh.removable);
     }
 
     #[test]

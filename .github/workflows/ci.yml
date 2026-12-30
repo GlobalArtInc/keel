@@ -41,6 +41,7 @@ jobs:
       guard_rules: ${{ steps.scope.outputs.guard_rules }}
       kernel: ${{ steps.scope.outputs.kernel }}
       schedule_stand: ${{ steps.scope.outputs.schedule_stand }}
+      access_stand: ${{ steps.scope.outputs.access_stand }}
       frontend: ${{ steps.scope.outputs.frontend }}
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -968,6 +969,41 @@ jobs:
       - name: The jobs of the agent against the systemd of each
         run: hack/jobs-stand/run.sh "$JOBS"
 
+  access-stand:
+    name: access over SSH on Debian 12 and 13
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.access_stand == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Build keel as one static file
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          mkdir -p frontend/dist/shell
+          echo '<!doctype html>' >frontend/dist/shell/index.html
+          cargo build --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features access
+
+      - name: The panel of a release, without the access
+        run: cargo check --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,kube,panel,containers
+
+      - name: The setup of sshd against the sshd of each
+        run: hack/access-stand/run.sh ssh "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/debug/keel"
+
   guard-rules:
     name: firewall rules on the kernel of Debian 13
     needs: scope
@@ -1294,7 +1330,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [scope, lint, test, build, binary, conformance, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, agent-jobs, schedule-stand, guard-rules, frontend-tests, frontend, storybook, rehearsal]
+    needs: [scope, lint, test, build, binary, conformance, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, agent-jobs, schedule-stand, access-stand, guard-rules, frontend-tests, frontend, storybook, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
@@ -1321,6 +1357,7 @@ jobs:
                 "containers-agent": $scope.containers_agent,
                 "agent-jobs": $scope.kernel,
                 "schedule-stand": $scope.schedule_stand,
+                "access-stand": $scope.access_stand,
                 "guard-rules": $scope.guard_rules,
                 "frontend-tests": $scope.frontend,
                 "frontend": $scope.frontend,

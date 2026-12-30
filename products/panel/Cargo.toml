@@ -11,7 +11,7 @@ repository.workspace = true
 
 [features]
 default = ["access"]
-access = ["dep:keel-hosting-schedule"]
+access = ["dep:keel-hosting-schedule", "keel/access"]
 
 [dependencies]
 clap = { workspace = true }

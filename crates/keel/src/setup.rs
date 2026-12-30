@@ -15,6 +15,7 @@ use nix::sys::signal::{Signal, killpg};
 use nix::unistd::{Pid, geteuid};
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
+pub use tempfile::TempPath;
 
 const RUN: &str = "/run";
 const MARKS: &str = "/run/keel-setup";
@@ -153,6 +154,7 @@ pub struct Rights {
 pub enum Refresh {
     Reload,
     Restart,
+    Stop,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -184,7 +186,6 @@ pub struct Answer {
 }
 
 pub type Say<'a> = &'a mut dyn FnMut(&str);
-pub type Steps = fn(&mut Setup<'_>) -> Result<(), Fault>;
 pub type Prepare = fn(&mut Setup<'_>, &[&'static str]) -> Result<(), Fault>;
 
 pub struct Setup<'a> {
@@ -202,7 +203,7 @@ pub struct Setup<'a> {
     held: Option<Fault>,
 }
 
-pub fn perform(asked: Asked, steps: Steps) -> ExitCode {
+pub fn perform(asked: Asked, steps: impl Fn(&mut Setup<'_>) -> Result<(), Fault>) -> ExitCode {
     match performed(asked, steps) {
         Ok(()) => ExitCode::SUCCESS,
         Err(fault) => {
@@ -212,7 +213,10 @@ pub fn perform(asked: Asked, steps: Steps) -> ExitCode {
     }
 }
 
-fn performed(asked: Asked, steps: Steps) -> Result<(), Fault> {
+fn performed(
+    asked: Asked,
+    steps: impl Fn(&mut Setup<'_>) -> Result<(), Fault>,
+) -> Result<(), Fault> {
     if !geteuid().is_root() {
         return Err(Fault::NotRoot);
     }
@@ -267,11 +271,14 @@ impl<'a> Setup<'a> {
         }
     }
 
-    pub fn run(&mut self, steps: Steps) -> Result<(), Fault> {
+    pub fn run(
+        &mut self,
+        steps: impl Fn(&mut Setup<'_>) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
         let _alone = match self.asked.check {
             true => None,
             false => {
-                let (alone, held) = self.rehearsed(steps)?;
+                let (alone, held) = self.rehearsed(&steps)?;
                 self.held = held;
                 Some(alone)
             }
@@ -285,7 +292,10 @@ impl<'a> Setup<'a> {
         Ok(())
     }
 
-    pub fn answer(&mut self, steps: Steps) -> Result<String, Fault> {
+    pub fn answer(
+        &mut self,
+        steps: impl Fn(&mut Setup<'_>) -> Result<(), Fault>,
+    ) -> Result<String, Fault> {
         (self.asked.check, self.asked.json) = (true, true);
         let refusal = match steps(self) {
             Ok(()) => Value::Null,
@@ -534,6 +544,17 @@ impl<'a> Setup<'a> {
         self.take_away(found.file)
     }
 
+    pub fn withdraw(&mut self, found: &Found, service: &Service) -> Result<(), Fault> {
+        if found.content().is_none() {
+            return Ok(());
+        }
+        self.stale.insert(service.unit);
+        if !self.asked.check {
+            self.mark(service.unit, STALE)?;
+        }
+        self.remove(found)
+    }
+
     fn take_away(&self, file: &str) -> Result<(), Fault> {
         let path = self.path(file);
         fs::remove_file(&path).map_err(at(&path))?;
@@ -595,11 +616,28 @@ impl<'a> Setup<'a> {
     }
 
     pub fn refresh(&mut self, service: &Service) -> Result<(), Fault> {
+        self.refresh_with(service, |_| Ok(()))
+    }
+
+    pub fn refresh_with(
+        &mut self,
+        service: &Service,
+        proof: impl FnOnce(&Self) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
         let unit = service.unit;
-        let is_stale = self.is_stale(service)?;
-        if is_stale && is_up(&self.state("is-active", unit)?) {
-            self.turn(service.refresh.verb(), unit)?;
+        if self.is_stale(service)? {
+            if is_up(&self.state("is-active", unit)?) {
+                self.turn(service.refresh.verb(), unit)?;
+            }
+            if !self.asked.check {
+                proof(self)?;
+            }
         }
+        self.caught_up(service)
+    }
+
+    pub fn caught_up(&mut self, service: &Service) -> Result<(), Fault> {
+        let unit = service.unit;
         self.stale.remove(unit);
         if self.asked.check {
             return Ok(());
@@ -727,7 +765,10 @@ impl<'a> Setup<'a> {
         self.ask(program, args, patience)?.whole().map(drop)
     }
 
-    fn rehearsed(&self, steps: Steps) -> Result<(File, Option<Fault>), Fault> {
+    fn rehearsed(
+        &self,
+        steps: impl Fn(&mut Setup<'_>) -> Result<(), Fault>,
+    ) -> Result<(File, Option<Fault>), Fault> {
         let alone = self.locked()?;
         let check = Asked {
             check: true,
@@ -869,6 +910,7 @@ impl Refresh {
         match self {
             Self::Reload => "reload",
             Self::Restart => RESTART,
+            Self::Stop => "stop",
         }
     }
 }

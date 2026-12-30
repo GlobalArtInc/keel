@@ -995,6 +995,26 @@ impl Policy {
         self.product(product)?.classes.get(class)
     }
 
+    pub fn is_home(&self, product: &str, account: &str, home: &Path) -> bool {
+        let Some(Section { product, naming }) = self.products.get(product) else {
+            return false;
+        };
+        let name = home.file_name().and_then(|name| name.to_str());
+        let (Some(name), Some(folder)) = (name, home.parent()) else {
+            return false;
+        };
+        if naming.bare() {
+            let mut roots = naming.home_roots.iter().filter_map(|root| self.root(root));
+            return name == account && roots.any(|root| root == folder);
+        }
+        let without = |text, prefix: &Option<String>| str::strip_prefix(text, prefix.as_deref()?);
+        let (name, own) = (
+            without(name, &product.drop_in_prefix),
+            without(account, &product.user_prefix),
+        );
+        name.is_some() && name == own && self.roots().any(|root| root == folder)
+    }
+
     pub(crate) fn uid_range(&self) -> Option<UidRange> {
         self.uid_range
     }
@@ -1981,5 +2001,28 @@ policy:
         for product in ["bill", "dns"] {
             assert!(!policy.naming(product).unwrap().bare(), "{product}");
         }
+    }
+
+    #[test]
+    fn a_home_of_an_account_is_the_one_the_panel_makes_and_no_other() {
+        let bare = Policy::parse(include_str!("../../../deploy/agent.yaml")).unwrap();
+        let strict = Policy::parse(
+            "policy:\n  file_roots: { www: /var/www }\n  products: { panel: { user_prefix: hp_, drop_in_prefix: keel-panel- } }\n",
+        )
+        .unwrap();
+        for (policy, account, home, is_home) in [
+            (&bare, "shop", "/var/www/shop", true),
+            (&bare, "shop", "/var/www/shop/", true),
+            (&bare, "shop", "/var/www/blog", false),
+            (&bare, "shop", "/home/shop", false),
+            (&bare, "shop", "/", false),
+            (&strict, "hp_shop", "/var/www/keel-panel-shop", true),
+            (&strict, "hp_shop", "/var/www/hp_shop", false),
+            (&strict, "shop", "/var/www/keel-panel-shop", false),
+        ] {
+            let found = policy.is_home("panel", account, Path::new(home));
+            assert_eq!(found, is_home, "{account} {home}");
+        }
+        assert!(!strict.is_home("vm", "shop", Path::new("/var/www/shop")));
     }
 }

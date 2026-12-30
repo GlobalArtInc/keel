@@ -1492,6 +1492,74 @@ remove_signer_under "$mail_dir"
 check "a second uninstall.sh reloads postfix and then removes them" test "$(signer_left "$mail_dir")" = "none 1 2"
 rm -rf "$mail_dir"
 
+remove_access_under() {
+  bash -c '
+eval "$(sed "\$d" deploy/uninstall.sh)"
+set -Eeuo pipefail
+dir=$1
+ACCESS_RULES=$dir/rules.conf
+ACCESS_LIB=$dir/lib
+ACCESS_KEYS=$dir/lib/keys
+has_systemd() { return 0; }
+systemctl() {
+  echo "$*" >>"$dir/calls"
+  case "$*" in
+    *is-active*ssh.socket) [ -e "$dir/socket" ] || [ -e "$dir/kills" ] ;;
+    *is-active*ssh.service)
+      [ ! -e "$dir/stopped" ] || return 3
+      [ ! -e "$dir/dies" ] && [ ! -e "$dir/lost" ] || ! grep -q "^reload ssh.service$" "$dir/calls"
+      ;;
+    *MainPID*) echo $$ ;;
+    *KillMode*) if [ -e "$dir/kills" ]; then echo control-group; else echo process; fi ;;
+    *Listen*) echo "[::]:2222 (Stream)" ;;
+    *ControlGroup*) echo /system.slice/ssh.service ;;
+  esac
+}
+ss() {
+  printf "LISTEN 0 128 *:22 *:* users:((\"sshd\",pid=$$,fd=3)) cgroup:%s\n" \
+    "$(if [ -e "$dir/left" ]; then echo /init.scope; else echo /system.slice/ssh.service; fi)"
+}
+sshd() {
+  [ ! -e "$dir/broken" ] || return 255
+  if [ "$1" = -T ]; then printf "port 22\nlistenaddress [::]:22\n"; fi
+}
+sshd_answers() {
+  printf "asked %s\n" "$1" >>"$dir/calls"
+  [ ! -e "$dir/lost" ] || return 1
+  [ ! -e "$dir/dies" ] || grep -q "^start ssh.service$" "$dir/calls"
+}
+sshd_greets() { [ -e "$dir/lost" ]; }
+getent() { [ "$2" = keel-panel-clients ]; }
+groupdel() { echo "groupdel $*" >>"$dir/calls"; }
+remove_access
+' bash "$1" >/dev/null 2>"$1/said"
+}
+access_left() {
+  printf '%s %s\n' "$(cd "$1" && find rules.conf lib 2>/dev/null | sort | tr '\n' ',')" \
+    "$(grep -E '^(reload|restart|stop|start|asked|groupdel) |^127' "$1/calls" | tr '\n' ',')"
+}
+for state in ready stopped broken socket left kills dies lost; do
+  ssh_dir=$(mktemp -d)
+  mkdir -p "$ssh_dir/lib/keys" "$ssh_dir/lib/roots/shop/files"
+  touch "$ssh_dir/rules.conf" "$ssh_dir/lib/keys/shop" "$ssh_dir/calls" "$ssh_dir/$state"
+  remove_access_under "$ssh_dir"
+  still=0
+  case $state in
+    lost) turned='reload ssh.service,asked ::1 22,127.0.0.1 22,asked ::1 22,127.0.0.1 22,' ;;
+    ready) turned='reload ssh.service,asked ::1 22,127.0.0.1 22,' ;;
+    socket) turned='stop ssh.service,asked ::1 2222,127.0.0.1 2222,' ;;
+    left) turned='restart ssh.service,asked ::1 22,127.0.0.1 22,' ;;
+    dies) turned='reload ssh.service,asked ::1 22,127.0.0.1 22,start ssh.service,asked ::1 22,127.0.0.1 22,' ;;
+    *) turned='' still=1 ;;
+  esac
+  check "uninstall.sh --purge takes the rules of SSH back ($state) and never empties the directory of a site" test "$(access_left "$ssh_dir")" = "lib,lib/roots,lib/roots/shop,lib/roots/shop/files, ${turned}groupdel keel-panel-clients,"
+  check "and warns about the entry the sites get back ($state)" grep -qF 'log in over SSH the way the rest of sshd_config allows again' "$ssh_dir/said"
+  check "and says when sshd still works by the rules ($state)" test "$(grep -c 'works by the rules of keel' "$ssh_dir/said")" = "$still"
+  rm -rf "$ssh_dir"
+done
+check "uninstall.sh removes the rules of SSH with --purge alone" test "$(grep -c '^ *remove_access$' deploy/uninstall.sh) $(uninstall_line '    remove_access')" = "1 $(($(uninstall_line '    remove_mail_keys') + 1))"
+check "uninstall.sh names the rules the setup writes" grep -qF "const DROP_IN: &str = \"$(sed -n 's/^ACCESS_RULES=//p' deploy/uninstall.sh)\"" products/panel/src/setup/ssh.rs
+
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
 check "the installer of a node never names Postgres" test "$(grep -ciE 'postgres|psql|pg_|run_keel|keel-update|keel\.service' <<<"$node_part")" = "0"
 check "the installer of a node evaluates nothing it is given" test "$(grep -cE '\beval\b|bash -c|sh -c' <<<"$node_part")" = "0"
