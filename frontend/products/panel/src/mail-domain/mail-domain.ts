@@ -3,6 +3,7 @@ import type { PhxIconName } from '@globalart/phoenix-ui';
 
 export const MAIL_CHECK = 'hosting.mail.domain.check';
 export const MAIL_CREATE = 'hosting.mail.domain.create';
+export const MAIL_KEY = 'hosting.mail.key.get';
 export const MAIL_LIST = 'hosting.mail.domain.list';
 export const MAIL_RECORDS = 'hosting.mail.record.list';
 export const MAIL_PUBLISH = 'publish';
@@ -42,6 +43,13 @@ export const KEYS = {
   linkFailed: 'keel.list.linkFailed',
   copied: 'keel.log.copied',
   copyFailed: 'keel.log.copyFailed',
+  keyTitle: 'hosting.mail.key.title',
+  keyState: 'hosting.mail.domain.column.state',
+  keyName: 'hosting.mail.key.name',
+  keySince: 'hosting.mail.key.since',
+  keyKind: 'hosting.mail.key.kind',
+  keyWaiting: 'hosting.mail.key.waiting',
+  setupOpen: 'hosting.mail.check.dkim.setup_open',
 } as const;
 
 export const RECORD_KINDS = ['mx', 'spf', 'dkim', 'dmarc', 'ptr'] as const;
@@ -72,6 +80,26 @@ export interface Published {
   taken: number;
   full: number;
   elsewhere: number;
+}
+
+export interface MailKey {
+  selector: string;
+  kind: string;
+  state: string;
+  signingAt?: string | null;
+}
+
+export interface MailKeys {
+  keys: MailKey[];
+  signing?: string | null;
+  startsByItself: boolean;
+}
+
+export interface ShownKey {
+  tone: SummaryTone;
+  word: string;
+  details: MailKey | null;
+  waiting: boolean;
 }
 
 export interface ValuePart {
@@ -108,6 +136,7 @@ export interface ShownRow {
   add: string | null;
   missing: boolean;
   needed: MailRecord | null;
+  setup: boolean;
   hint: Words | null;
 }
 
@@ -134,12 +163,20 @@ const ADDRESS_UNKNOWN = `${PREFIX}address_unknown`;
 const MISSING: Readonly<Record<string, (record: MailRecord) => boolean>> = {
   mx: (record) => record.type === 'MX',
   spf: (record) => record.type === 'TXT' && record.value.startsWith('v=spf1'),
+  dkim: (record) => record.type === 'TXT' && record.name.includes('._domainkey.'),
   dmarc: (record) => record.type === 'TXT' && record.name.startsWith('_dmarc.'),
 };
-const HERE: Readonly<Record<string, string>> = {
-  mx: `${PREFIX}mx.missing_here`,
-  spf: `${PREFIX}spf.missing_here`,
-  dmarc: `${PREFIX}dmarc.missing_here`,
+const DKIM_WRONG = `${PREFIX}dkim.wrong`;
+const DKIM_SETUP = `${PREFIX}dkim.setup`;
+const KEY_STATES: Readonly<Record<string, Pick<ShownKey, 'tone' | 'word'>>> = {
+  signing: { tone: 'success', word: 'hosting.mail.key.state.signing' },
+  new: { tone: 'warning', word: 'hosting.mail.key.state.new' },
+  none: { tone: 'muted', word: 'hosting.mail.domain.signing.none' },
+  stopped: { tone: 'danger', word: 'hosting.mail.domain.signing.stopped' },
+};
+const KEY_UNKNOWN: Pick<ShownKey, 'tone' | 'word'> = {
+  tone: 'muted',
+  word: `${PREFIX}status.unknown`,
 };
 const CLIENT: Readonly<Record<string, string>> = {
   [`${PREFIX}ptr.missing`]: `${PREFIX}ptr.missing_client`,
@@ -168,16 +205,19 @@ export function addressUnknown(rows: readonly CheckRow[]): boolean {
 }
 
 export function shownRow(row: CheckRow, context: CheckContext): ShownRow {
+  const isSetup = row.key === DKIM_SETUP;
   const administrators =
-    !context.admin && row.record === 'ptr' && (row.status === 'error' || row.status === 'warning');
+    !context.admin &&
+    (isSetup || (row.record === 'ptr' && (row.status === 'error' || row.status === 'warning')));
   const matches = MISSING[row.record];
-  const missing = matches !== undefined && row.key === `${PREFIX}${row.record}.missing`;
+  const absent = `${PREFIX}${row.record}.missing`;
+  const missing = matches !== undefined && (row.key === absent || row.key === `${absent}_here`);
   const tone = administrators ? 'warning' : row.status;
   let key = row.key;
   if (key === ADDRESS_UNKNOWN) {
     key = `${PREFIX}no_address`;
-  } else if (missing && context.publishable) {
-    key = HERE[row.record] ?? key;
+  } else if (missing) {
+    key = context.publishable ? `${absent}_here` : absent;
   } else if (administrators) {
     key = CLIENT[key] ?? key;
   }
@@ -190,7 +230,11 @@ export function shownRow(row: CheckRow, context: CheckContext): ShownRow {
     found: row.status === 'ok' ? null : (row.found ?? null),
     add: row.params['add'] ?? null,
     missing,
-    needed: missing ? (context.records.find(matches) ?? null) : null,
+    needed:
+      matches !== undefined && (missing || row.key === DKIM_WRONG)
+        ? (context.records.find(matches) ?? null)
+        : null,
+    setup: isSetup && context.admin,
     hint: hintOf(row, administrators),
   };
 }
@@ -223,6 +267,14 @@ export function summaryOf(rows: readonly ShownRow[]): Summary {
     }
   }
   return { tone: 'success', key: `${PREFIX}sum.ok` };
+}
+
+export function shownKey({ keys, signing, startsByItself }: MailKeys): ShownKey {
+  return {
+    ...(KEY_STATES[signing ?? ''] ?? KEY_UNKNOWN),
+    details: keys.find((key) => key.state === 'signing') ?? null,
+    waiting: signing === 'new' && startsByItself,
+  };
 }
 
 export function isLong(value: string): boolean {

@@ -33,6 +33,7 @@ import {
   PhxPanelComponent,
   PhxToastService,
 } from '@globalart/phoenix-ui';
+import { MailKeyComponent } from './mail-key.component';
 import { MailRecordComponent } from './mail-record.component';
 import { MailValueComponent } from './mail-value.component';
 import {
@@ -40,6 +41,7 @@ import {
   CHECK_BUSY,
   KEYS,
   MAIL_CHECK,
+  MAIL_KEY,
   MAIL_LIST,
   MAIL_PUBLISH,
   MAIL_RECORDS,
@@ -50,15 +52,18 @@ import {
   administers,
   allPlaced,
   recordLines,
+  shownKey,
   shownRow,
   summaryOf,
   type MailCheck,
+  type MailKeys,
   type MailRecords,
   type Published,
   type Summary,
 } from './mail-domain';
 
 const COPY_LINK_ITEM = 'copy-link';
+const COMPONENT_LIST: ScreenTarget = { screen: 'keel.component.list', params: {} };
 const BUSY_WAIT = 2000;
 const BUSY_TRIES = 10;
 
@@ -70,6 +75,7 @@ interface Publisher {
 @Component({
   selector: 'panel-mail-domain',
   imports: [
+    MailKeyComponent,
     MailRecordComponent,
     MailValueComponent,
     PhxBannerComponent,
@@ -266,6 +272,13 @@ interface Publisher {
                   @if (row.needed; as record) {
                     <panel-mail-record [record]="record" [domain]="name" />
                   }
+                  @if (row.setup) {
+                    <p class="check__setup">
+                      <a class="zone" [href]="url(components)" (click)="open($event, components)">{{
+                        t(keys.setupOpen)
+                      }}</a>
+                    </p>
+                  }
                   @if (row.hint; as hint) {
                     <p class="check__hint">{{ t(hint.key, hint.params) }}</p>
                   }
@@ -273,6 +286,17 @@ interface Publisher {
               </li>
             }
           </ul>
+        }
+      </phx-panel>
+
+      <phx-panel padding="compact" class="signing">
+        <h2 class="signing__title">{{ t(keys.keyTitle) }}</h2>
+        @if (keyFailure(); as error) {
+          <phx-error [text]="describe(error)" [retryLabel]="t(retry)" (retry)="retryKey()" />
+        } @else if (signingKey(); as shown) {
+          <panel-mail-key [shown]="shown" />
+        } @else {
+          <div class="loading"><phx-loader [size]="24" /></div>
         }
       </phx-panel>
     } @else {
@@ -368,6 +392,9 @@ interface Publisher {
     .asking {
       color: var(--phx-ink-muted);
     }
+    .signing__title {
+      margin-bottom: 16px;
+    }
     .checks {
       margin: 0;
       padding: 0;
@@ -421,7 +448,8 @@ interface Publisher {
     }
     .check__say,
     .check__found,
-    .check__hint {
+    .check__hint,
+    .check__setup {
       margin: 0;
       overflow-wrap: anywhere;
     }
@@ -432,6 +460,9 @@ interface Publisher {
     .check__hint {
       margin-top: 8px;
       color: var(--phx-ink-muted);
+    }
+    .check__setup {
+      margin-top: 8px;
     }
     .mono,
     .add__value {
@@ -517,6 +548,8 @@ export class MailDomainComponent {
 
   private readonly records = signal<MailRecords | null>(null);
   private readonly check = signal<MailCheck | null>(null);
+  private readonly signingKeys = signal<MailKeys | null>(null);
+  protected readonly keyFailure = signal<CallError | null>(null);
   protected readonly failure = signal<CallError | null>(null);
   protected readonly checkFailure = signal<CallError | null>(null);
   protected readonly publisher = signal<Publisher | null>(null);
@@ -525,6 +558,7 @@ export class MailDomainComponent {
 
   protected readonly admin = administers(this.context.principal?.level);
   protected readonly keys = KEYS;
+  protected readonly components = COMPONENT_LIST;
   protected readonly retry = RETRY_KEY;
   protected readonly kinds = RECORD_KINDS;
   protected readonly widths = SKELETON_WIDTHS;
@@ -549,6 +583,10 @@ export class MailDomainComponent {
       records: this.records()?.records ?? [],
     };
     return (this.check()?.rows ?? []).map((row) => shownRow(row, context));
+  });
+  protected readonly signingKey = computed(() => {
+    const keys = this.signingKeys();
+    return keys === null ? null : shownKey(keys);
   });
   protected readonly missing = computed(() => this.rows().filter((row) => row.missing).length);
   protected readonly hidden = computed(() => addressUnknown(this.check()?.rows ?? []));
@@ -586,6 +624,7 @@ export class MailDomainComponent {
       next: (envelope) => this.listed(turn, envelope),
       error: (error: unknown) => this.listed(turn, { ok: false, error: unreachable(error) }),
     });
+    this.askKey(turn);
     this.ask(turn, BUSY_TRIES);
   }
 
@@ -608,6 +647,10 @@ export class MailDomainComponent {
     } finally {
       this.publishing.set(false);
     }
+  }
+
+  protected retryKey(): void {
+    this.askKey(this.turn);
   }
 
   protected url(target: ScreenTarget): string {
@@ -635,7 +678,9 @@ export class MailDomainComponent {
   }
 
   protected copyAll(): void {
-    const missing = this.rows().flatMap((row) => (row.needed === null ? [] : [row.needed]));
+    const missing = this.rows().flatMap((row) =>
+      row.missing && row.needed !== null ? [row.needed] : [],
+    );
     this.write(recordLines(missing), KEYS.copied, KEYS.copyFailed);
   }
 
@@ -664,6 +709,26 @@ export class MailDomainComponent {
       error: (error: unknown) =>
         this.checked(turn, tries, { ok: false, error: unreachable(error) }),
     });
+  }
+
+  private askKey(turn: number): void {
+    this.keyFailure.set(null);
+    this.client.call<MailKeys>(MAIL_KEY, { id: this.id }).subscribe({
+      next: (envelope) => this.keyed(turn, envelope),
+      error: (error: unknown) => this.keyed(turn, { ok: false, error: unreachable(error) }),
+    });
+  }
+
+  private keyed(turn: number, envelope: Envelope<MailKeys>): void {
+    if (turn !== this.turn || this.gone) {
+      return;
+    }
+    if (envelope.ok) {
+      this.signingKeys.set(envelope.data);
+    } else {
+      this.signingKeys.set(null);
+      this.keyFailure.set(envelope.error);
+    }
   }
 
   private write(text: string, done: string, failed: string): void {

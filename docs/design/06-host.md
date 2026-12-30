@@ -2602,7 +2602,11 @@ still hold the record of the old one, so the new key needs a name of its own. A 
 `keelYYYYMMDD` or `keelYYYYMMDD-2` keeps its name. A domain has at most one key in the
 state `new` and one that is `signing`; one that is `retired` signs nothing. No function, log line or
 error carries `sealed`: `hosting.mail.key.get` answers the selector, the kind, the state and the dates of
-the keys of a domain, to its account.
+the keys of a domain, to its account. With them go `signing`, the word of the domain in the list of the
+mail domains, and `startsByItself`: a new key begins to sign without anybody's help. Both ask the signer:
+`signing` is `stopped` while it does not run or the wiring of postfix gives a doubt, and nothing while the
+agent does not tell, and `startsByItself` is true only when it runs without a doubt and the setup of the
+mail is finished.
 
 A key is made right after the domain is, and the job `hosting.mail.sign`, which runs every minute, does
 the rest and repeats whatever did not succeed:
@@ -2673,6 +2677,12 @@ agent refuses the class `mail_signing`, the panel knows such a server by the mar
 
 The list of the mail domains shows in `signing` what a domain does: `signing`, `new`, `none` without a
 key, `stopped` when the table with it is not in force, and nothing while that is not known.
+
+**An unfinished setup.** While a domain is not signed, the list and the check say that the setup of the
+mail is not finished when the agent calls the program `mail` absent or partial. The panel asks once for
+all callers, waits 3 seconds and keeps the answer for 15, also one it did not get, about which it says
+nothing. It says nothing either when the doubt is `own_filter`, `rules_skipped` or `other_service`: that
+mail may be signed by somebody else, and the setup may refuse such a server.
 
 ### The tasks by the clock
 

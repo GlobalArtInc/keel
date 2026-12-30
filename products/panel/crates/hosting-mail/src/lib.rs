@@ -30,6 +30,7 @@ use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostingUserWatch, HostingUsers};
 use keel_hosting_web::api::DnsProvider;
 
+use component::Survey;
 use config::{MailConfig, SECTION};
 use host::{DOVECOT_CHECK, MAP_TEMPLATE, Mail, PASSWD_TEMPLATE, POSTFIX_CHECK};
 use lookup::Lookup;
@@ -75,6 +76,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let archived = Arc::clone(&mail);
     let catching_up = Arc::clone(&mail);
     let signing = Arc::new(Signing::default());
+    let survey = Arc::new(Survey::new(Arc::clone(&signing)));
     let signs = Arc::clone(&signing);
     let watching = Arc::clone(&signing);
     let starting = Arc::clone(&signing);
@@ -83,7 +85,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn ServerAddresses>()
         .require::<dyn HostingUsers>()
         .provide::<dyn api::Mailboxes>(Arc::new(Lookup))
-        .function(domains::list(Arc::clone(&signing)))
+        .function(domains::list(Arc::clone(&signing), Arc::clone(&survey)))
         .function(domains::create(Arc::clone(&mail), Arc::clone(&signing)))
         .function(domains::delete(Arc::clone(&mail), Arc::clone(&signing)))
         .function(domains::options())
@@ -92,8 +94,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(check::definition(
             check::Running::default(),
             Arc::clone(&signing),
+            Arc::clone(&survey),
         ))
-        .function(shown::get())
+        .function(shown::get(Arc::clone(&signing), survey))
         .function(schedule::prepare(Arc::clone(&signing)))
         .function(schedule::publish())
         .function(schedule::reconcile(Arc::clone(&signing)))

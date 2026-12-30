@@ -7,16 +7,24 @@ use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     Statement,
 };
+use keel::sdk::system::Texts;
 use keel_hosting_web::api::{DnsProvider, ZoneRecord};
 
+use crate::component::{Standing, Survey};
 use crate::key::{self, STATE_NEW, STATE_RETIRED, STATE_SIGNING};
-use crate::ops::KeyName;
+use crate::ops::{KeyName, State};
 use crate::records::{self, Pick};
 use crate::signing::{Seen, Signing};
+use crate::wiring::Reason;
 use crate::{READ, domain, domains};
 
 const GET: &str = "hosting.mail.key.get";
 const KIND: &str = "RSA 2048";
+const COMPONENTS: &str = "keel.component.list";
+const UNFINISHED: &str = "hosting.mail.domain.notice.unfinished";
+const UNFINISHED_TEXT: &str = "hosting.mail.domain.notice.unfinished_text";
+const UNFINISHED_ASK: &str = "hosting.mail.domain.notice.unfinished_ask";
+const UNFINISHED_OPEN: &str = "hosting.mail.domain.notice.open_components";
 const SAVEPOINT: &str = "SAVEPOINT hosting_mail_withdrawal";
 const RELEASE: &str = "RELEASE SAVEPOINT hosting_mail_withdrawal";
 const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT hosting_mail_withdrawal";
@@ -56,10 +64,16 @@ struct Shown {
 }
 
 #[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "HostingMailKeys")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "HostingMailKeys",
+    rename_all = "camelCase"
+)]
 struct ShownKeys {
     keys: Vec<Shown>,
+    signing: Option<String>,
+    starts_by_itself: bool,
 }
 
 impl From<key::Model> for Shown {
@@ -76,7 +90,10 @@ impl From<key::Model> for Shown {
     }
 }
 
-pub(crate) struct Rows(pub(crate) Arc<Signing>);
+pub(crate) struct Rows {
+    pub(crate) signing: Arc<Signing>,
+    pub(crate) survey: Arc<Survey>,
+}
 
 #[async_trait]
 impl ListSource for Rows {
@@ -105,11 +122,10 @@ impl ListSource for Rows {
                 states.entry(domain).or_default().insert(state);
             }
         }
-        let seen = self.0.seen();
-        let nothing = BTreeSet::new();
-        Ok(Page {
-            data: page
-                .data
+        let data: Vec<DomainRow> = {
+            let seen = self.signing.seen();
+            let nothing = BTreeSet::new();
+            page.data
                 .into_iter()
                 .map(|domain| {
                     let held = states.get(&domain.id).unwrap_or(&nothing);
@@ -118,16 +134,43 @@ impl ListSource for Rows {
                         domain,
                     }
                 })
-                .collect(),
+                .collect()
+        };
+        let has_keyless = data.iter().any(|row| row.signing.as_deref() == Some(NONE));
+        let is_unfinished = has_keyless && self.survey.standing(call).await == Standing::Unfinished;
+        let notice = if is_unfinished {
+            Some(Box::new(unfinished(call)?))
+        } else {
+            page.notice
+        };
+        Ok(Page {
+            data,
             total: page.total,
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
             footer: page.footer,
-            notice: page.notice,
+            notice,
             columns: page.columns,
         })
     }
+}
+
+fn unfinished<P>(call: &Call<P>) -> Result<Notice> {
+    let texts = call.require::<dyn Texts>()?;
+    let say = |key: &str| {
+        texts
+            .text(&call.principal().lang, key, &Value::Null)
+            .unwrap_or_else(|| key.to_owned())
+    };
+    let notice = Notice::new(say(UNFINISHED)).tone(NoticeTone::Warning);
+    Ok(if call.principal().level >= Level::Admin {
+        notice
+            .text(say(UNFINISHED_TEXT))
+            .open(say(UNFINISHED_OPEN), COMPONENTS, [])
+    } else {
+        notice.text(say(UNFINISHED_ASK))
+    })
 }
 
 fn signing(domain: &str, held: &BTreeSet<String>, seen: &Seen) -> Option<&'static str> {
@@ -141,17 +184,52 @@ fn signing(domain: &str, held: &BTreeSet<String>, seen: &Seen) -> Option<&'stati
     }
 }
 
-pub(crate) fn get() -> FunctionDef {
+fn is_ready_to_sign(state: &State) -> bool {
+    state.running && state.listening && state.doubt.is_none()
+}
+
+fn confirmed(state: Option<&State>) -> Option<&'static str> {
+    let state = state?;
+    let doubt = state.doubt.as_ref().map(|doubt| doubt.reason);
+    if doubt == Some(Reason::Unread) {
+        None
+    } else if is_ready_to_sign(state) {
+        Some(SIGNING)
+    } else {
+        Some(STOPPED)
+    }
+}
+
+pub(crate) fn get(signer: Arc<Signing>, survey: Arc<Survey>) -> FunctionDef {
     function::<Pick, ShownKeys>(GET)
         .kind(Kind::Get)
         .access(Level::User, READ)
         .owned::<domain::Entity>()
-        .handler(|call: Call<Pick>| async move {
-            let row = domains::held(&call, &call.params().id).await?;
-            let keys = key::standing(call.db(), &row.id).await?;
-            Ok(ShownKeys {
-                keys: keys.into_iter().map(Shown::from).collect(),
-            })
+        .handler(move |call: Call<Pick>| {
+            let signer = Arc::clone(&signer);
+            let survey = Arc::clone(&survey);
+            async move {
+                let row = domains::held(&call, &call.params().id).await?;
+                let keys = key::standing(call.db(), &row.id).await?;
+                let held = keys.iter().map(|key| key.state.clone()).collect();
+                let mut signing = signing(&row.id, &held, &signer.seen());
+                let mut starts_by_itself = false;
+                if signing == Some(SIGNING) {
+                    signing = confirmed(signer.state().await.as_deref());
+                } else if signing == Some(NEW) {
+                    starts_by_itself = survey.standing(&call).await == Standing::Finished
+                        && signer
+                            .state()
+                            .await
+                            .as_deref()
+                            .is_some_and(is_ready_to_sign);
+                }
+                Ok(ShownKeys {
+                    keys: keys.into_iter().map(Shown::from).collect(),
+                    signing: signing.map(str::to_owned),
+                    starts_by_itself,
+                })
+            }
         })
 }
 
@@ -230,6 +308,7 @@ async fn take_back<P: Send + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wiring::Doubt;
 
     #[test]
     fn a_domain_is_said_to_sign_only_when_the_table_with_its_key_is_in_force() {
@@ -252,5 +331,35 @@ mod tests {
                 "{held:?} {signs:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_key_signs_only_with_a_signer_that_runs_and_is_trusted_and_nobody_guesses() {
+        let state = |running, listening, doubt| State {
+            running,
+            listening,
+            hostname: None,
+            keys: Vec::new(),
+            doubt,
+        };
+        let unread = Doubt {
+            reason: Reason::Unread,
+            detail: String::new(),
+        };
+        for (state, is_ready, word) in [
+            (state(true, true, None), true, Some(SIGNING)),
+            (state(false, true, None), false, Some(STOPPED)),
+            (state(true, false, None), false, Some(STOPPED)),
+            (
+                state(true, true, Some(Doubt::marked())),
+                false,
+                Some(STOPPED),
+            ),
+            (state(true, true, Some(unread)), false, None),
+        ] {
+            assert_eq!(is_ready_to_sign(&state), is_ready);
+            assert_eq!(confirmed(Some(&state)), word);
+        }
+        assert_eq!(confirmed(None), None);
     }
 }

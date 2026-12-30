@@ -8,6 +8,7 @@ use keel::sdk::futures::future::BoxFuture;
 use keel::sdk::{ServerAddress, ServerAddresses, tokio};
 use keel::types::net;
 
+use crate::component::{Standing, Survey};
 use crate::key::{self, STATE_SIGNING};
 use crate::lookup_dns::{Answer, Dns, Family, Resolver, Unanswered};
 use crate::ops::State;
@@ -23,6 +24,7 @@ const UNANSWERED: &str = "hosting.mail.check.unanswered";
 const ASKED_ITSELF: &str = "hosting.mail.check.asked_itself";
 const PTR: &str = "ptr";
 const DKIM: &str = "dkim";
+const SETUP: &str = "hosting.mail.check.dkim.setup";
 const LIMIT: Duration = Duration::from_secs(10);
 const SPF_LOOKUPS_MAX: u32 = 10;
 const SPF_VOIDS_MAX: u32 = 2;
@@ -166,6 +168,7 @@ struct Expected<'a> {
     signs: Signs,
     zone_is_here: bool,
     hostname: Option<&'a str>,
+    setup: Option<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -198,7 +201,11 @@ impl Drop for Turn {
     }
 }
 
-pub(crate) fn definition(running: Running, signing: Arc<Signing>) -> FunctionDef {
+pub(crate) fn definition(
+    running: Running,
+    signing: Arc<Signing>,
+    survey: Arc<Survey>,
+) -> FunctionDef {
     function::<Pick, Checked>(CHECK)
         .kind(Kind::Get)
         .access(Level::User, READ)
@@ -206,6 +213,7 @@ pub(crate) fn definition(running: Running, signing: Arc<Signing>) -> FunctionDef
         .handler(move |call: Call<Pick>| {
             let running = running.clone();
             let signing = Arc::clone(&signing);
+            let survey = Arc::clone(&survey);
             async move {
                 let row = domains::held(&call, &call.params().id).await?;
                 let _turn = running.claim(&row.id)?;
@@ -218,10 +226,16 @@ pub(crate) fn definition(running: Running, signing: Arc<Signing>) -> FunctionDef
                 let key = own.map(records::of);
                 let state = signing.state().await;
                 let state = state.as_deref();
+                let signs = Signs::of(state, signing.seen().signs_for(&row.id), &row.name, key);
+                let is_unsigned = key.is_none() || signs == Signs::No;
+                let is_unfinished =
+                    is_unsigned && survey.standing(&call).await == Standing::Unfinished;
+                let setup = is_unfinished.then_some(SETUP);
                 let expected = Expected {
                     key,
                     is_signing: own.is_some_and(|key| key.state == STATE_SIGNING),
-                    signs: Signs::of(state, signing.seen().signs_for(&row.id), &row.name, key),
+                    signs,
+                    setup,
                     zone_is_here: domains::holds_zone(&call, &row).await,
                     hostname: state
                         .and_then(|state| state.hostname.as_deref())
@@ -739,6 +753,14 @@ async fn dkim(dns: &dyn Dns, domain: &str, expected: &Expected<'_>) -> Finding {
     if expected.signs == Signs::Filtered {
         return Finding::new(DKIM, Status::Unknown, "hosting.mail.check.dkim.own_filter");
     }
+    if let Some(setup) = expected.setup {
+        let status = if expected.is_signing {
+            Status::Error
+        } else {
+            Status::Warning
+        };
+        return Finding::new(DKIM, status, setup);
+    }
     let Some((selector, public)) = expected.key else {
         return Finding::new(DKIM, Status::Warning, "hosting.mail.check.dkim.no_key");
     };
@@ -752,7 +774,7 @@ async fn dkim(dns: &dyn Dns, domain: &str, expected: &Expected<'_>) -> Finding {
         Signs::LeftOut => Some("hosting.mail.check.dkim.left_out"),
         Signs::Yes | Signs::Filtered | Signs::Unknown => None,
     }
-    .filter(|_| expected.is_signing);
+    .filter(|_| expected.is_signing || expected.signs == Signs::No);
     match (published, is_unsigned) {
         (Ok(found), _) if found.is_empty() => row(
             Status::Error,
@@ -1312,10 +1334,20 @@ mod tests {
         let own_zone = but(|expected| expected.zone_is_here = true);
         let waiting = but(|expected| expected.is_signing = false);
         let down = but(|expected| expected.signs = Signs::No);
+        let waiting_down = but(|expected| {
+            expected.is_signing = false;
+            expected.signs = Signs::No;
+        });
         let left_out = but(|expected| expected.signs = Signs::LeftOut);
         let filtered = but(|expected| expected.signs = Signs::Filtered);
         let unknown = but(|expected| expected.signs = Signs::Unknown);
+        let unfinished = but(|expected| {
+            expected.is_signing = false;
+            expected.signs = Signs::No;
+            expected.setup = Some(SETUP);
+        });
         for (expected, records, status, key, policy) in [
+            (unfinished, vec![], Warning, "dkim.setup", Warning),
             (signed(), vec![OWN], Ok, "dkim.ok", Ok),
             (signed(), vec![], Error, "dkim.missing", Warning),
             (own_zone, vec![], Error, "dkim.missing_here", Warning),
@@ -1324,6 +1356,7 @@ mod tests {
             (signed(), vec![SILENCE], Unknown, "unanswered", Unknown),
             (waiting, vec![OWN], Warning, "dkim.waiting", Warning),
             (down, vec![OWN], Error, "dkim.signer_down", Warning),
+            (waiting_down, vec![OWN], Error, "dkim.signer_down", Warning),
             (left_out, vec![OWN], Error, "dkim.left_out", Warning),
             (filtered, vec![OWN], Unknown, "dkim.own_filter", Unknown),
             (unknown, vec![OWN], Unknown, "dkim.unknown", Unknown),

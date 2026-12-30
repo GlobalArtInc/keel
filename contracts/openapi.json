@@ -39179,10 +39179,20 @@
                           "items": {
                             "$ref": "#/components/schemas/HostingMailKey"
                           }
+                        },
+                        "signing": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "startsByItself": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "keys"
+                        "keys",
+                        "startsByItself"
                       ]
                     },
                     "meta": {

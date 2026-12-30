@@ -25,6 +25,7 @@ const SORT_BYTES: &str = "bytes";
 pub(super) const HERE: &str = "backup.place.here";
 const UNREACHED: &str = "!here && state != 'ready'";
 const TAKEN: &str = "taken";
+const LEFT_OUT: &str = "backup.left_out";
 const MOMENT: &str = "%Y-%m-%d %H:%M";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -87,6 +88,8 @@ pub struct ArchiveRow {
     pub taken: String,
     #[serde(skip)]
     pub(super) is_whole: bool,
+    #[serde(skip)]
+    left_out: Vec<String>,
 }
 
 impl ArchiveRow {
@@ -114,6 +117,11 @@ impl ArchiveRow {
             reason: None,
             taken: String::new(),
             is_whole: true,
+            left_out: manifest
+                .left_out
+                .iter()
+                .map(|left| left.file.clone())
+                .collect(),
         }
     }
 
@@ -141,6 +149,7 @@ impl ArchiveRow {
             reason: None,
             taken: String::new(),
             is_whole: true,
+            left_out: Vec::new(),
         }
     }
 
@@ -175,6 +184,18 @@ impl ArchiveRow {
             Away::Queued | Away::Failed => why(row, copies, words),
             Away::Nowhere | Away::Sending | Away::Stored => None,
         };
+        self
+    }
+
+    fn noted(mut self, say: impl FnOnce(&str) -> String) -> Self {
+        if self.left_out.is_empty() {
+            return self;
+        }
+        let note = say(&self.left_out.join(", "));
+        self.reason = Some(match self.reason.take() {
+            Some(why) => format!("{}. {note}", why.trim_end_matches('.')),
+            None => note,
+        });
         self
     }
 
@@ -325,13 +346,14 @@ pub(super) async fn rows(backups: &dyn Backups, db: &Db, words: &Words) -> Resul
         let own = scheduled
             .iter()
             .find(|own| own.file == row.file && own.is_of(row.bytes));
-        rows.push(match own {
+        let row = match own {
             Some(own) => {
                 found.insert(own.id.as_str());
                 row.on_schedule(own, &copies, &names, words)
             }
             None => row,
-        });
+        };
+        rows.push(row.noted(|files| words.say(LEFT_OUT, json!({ "files": files }))));
     }
     let elsewhere = scheduled
         .iter()
@@ -530,6 +552,25 @@ mod tests {
         assert_eq!(row.products, "demo, dns");
         assert_eq!(row.sources, 1);
         assert!(row.secret_key);
+        let mut left = manifest("2026-09-21T10:15:30Z", &["demo"]);
+        left.left_out = ["a.key", "b.yaml"]
+            .map(|file| keel_sdk::system::BackupLeftOut {
+                file: file.into(),
+                without: None,
+            })
+            .into();
+        let mut left = ArchiveRow::of("keel-0.1.0-b.tar.zst".into(), 1, &left, "Server");
+        let say = |files: &str| format!("Without {files}");
+        assert_eq!(
+            left.clone().noted(say).reason.as_deref(),
+            Some("Without a.key, b.yaml")
+        );
+        left.reason = Some("The storage does not answer.".to_owned());
+        assert_eq!(
+            left.noted(say).reason.as_deref(),
+            Some("The storage does not answer. Without a.key, b.yaml")
+        );
+        assert_eq!(row.clone().noted(say).reason, None);
         let json = serde_json::to_value(&row).unwrap();
         assert_eq!(json["secretKey"], json!(true));
         assert_eq!(json["bytes"], json!(2048));

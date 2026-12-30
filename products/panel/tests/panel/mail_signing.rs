@@ -177,6 +177,8 @@ async fn every_mail_domain_gets_a_key_and_its_record_once_and_signs_for_its_own_
     );
     let listed = harness.call(Who::A1, DOMAIN_LIST, json!({})).await;
     assert_eq!(data(&listed)["data"][0]["signing"], "signing");
+    let key = harness.call(Who::A1, KEY_GET, json!({ "id": one })).await;
+    assert_eq!(data(&key)["signing"], "stopped", "nobody listens");
 
     let closed = harness
         .call(Who::A1, "hosting.user.delete", json!({ "ids": [user] }))
@@ -398,6 +400,42 @@ async fn beside_a_filter_of_the_server_nothing_is_a_problem_and_the_check_says_w
         told.contains("hosting.mail.check.dkim.own_filter"),
         "{told}"
     );
+    let key = harness
+        .call(Who::A1, KEY_GET, json!({ "id": domain }))
+        .await;
+    assert_eq!(data(&key)["signing"], "stopped");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_unfinished_setup_is_told_to_everybody_and_the_way_out_to_an_administrator_alone() {
+    let site = Site::new();
+    fs::remove_file(site.path("system/etc/keel-mail-filter/ready")).expect("the mark goes");
+    let harness = mail(&site, with_dns(&site)).boot().await;
+    let domain = domain_of(&harness, Who::A1, "one.example").await;
+    for (who, screen) in [
+        (Who::Admin, json!("keel.component.list")),
+        (Who::A1, Value::Null),
+    ] {
+        let listed = harness.call(who, DOMAIN_LIST, json!({})).await;
+        let notice = &data(&listed)["notice"];
+        assert_eq!(notice["title"], "The mail setup is not finished", "{who:?}");
+        assert_eq!(notice["open"]["screen"], screen, "{who:?}");
+    }
+    let key = harness
+        .call(Who::A1, KEY_GET, json!({ "id": domain }))
+        .await;
+    assert_eq!(
+        *data(&key),
+        json!({ "keys": [], "signing": "none", "startsByItself": false })
+    );
+    let made = "INSERT INTO hosting_mail_key (id, account_id, domain_id, selector, public_key, sealed, state, created_at) SELECT id, account_id, id, 'keel20261230', 'QUJD', 'sealed', 'new', now() FROM hosting_mail_domain RETURNING id";
+    assert_eq!(rows(&harness, made).await.len(), 1);
+    let key = harness
+        .call(Who::A1, KEY_GET, json!({ "id": domain }))
+        .await;
+    assert_eq!(data(&key)["signing"], "new");
+    assert_eq!(data(&key)["startsByItself"], false);
     harness.finish().await;
 }
 

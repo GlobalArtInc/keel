@@ -1272,7 +1272,8 @@ without paths; the whole error is in the log of the panel.
 `here` says whether the archive is on this server; `places` names where a copy lies in words that are
 ready to be shown, "Server" in the language of the person and then the names of the storages, and is a
 column of the screen; `sending` is `waiting`, `sending`, `failed` or `null`; `state` is `ready`,
-`sending` or `unsent`, and `reason` says why a copy did not arrive; `scheduled` and `customerData` say
+`sending` or `unsent`, and `reason` says why a copy did not arrive and names the files left out of an
+archive of this server, all of them in the title of the cell; `scheduled` and `customerData` say
 who made it and what is in it; `taken` is the time in the time zone of the reader, which the questions
 before a restore and a deletion show. The notice above the list says what the schedule does, warns when
 it is off and warns with the reason when its last copy failed. A row can be

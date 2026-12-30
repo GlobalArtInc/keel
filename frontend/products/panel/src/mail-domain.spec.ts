@@ -28,6 +28,7 @@ const DUMP = resolve(__dirname, '../../../../contracts/dump');
 const CHECK = 'hosting.mail.domain.check';
 const CREATE = 'hosting.mail.domain.create';
 const RECORDS = 'hosting.mail.record.list';
+const KEY = 'hosting.mail.key.get';
 const DOMAIN = 'example.com';
 const ID = '01J9ZX0000000000000000MAIL';
 
@@ -36,6 +37,52 @@ const NEEDED: MailRecord[] = [
   { name: DOMAIN, type: 'TXT', value: 'v=spf1 mx -all', priority: null },
   { name: `_dmarc.${DOMAIN}`, type: 'TXT', value: 'v=DMARC1; p=none', priority: null },
 ];
+
+const DKIM: MailRecord = {
+  name: `keel20261229._domainkey.${DOMAIN}`,
+  type: 'TXT',
+  value: 'v=DKIM1; k=rsa; p=QUJD',
+  priority: null,
+};
+
+const SIGNING_KEY = {
+  selector: 'keel20261229',
+  kind: 'RSA 2048',
+  state: 'signing',
+  createdAt: '2026-12-29T21:00:00Z',
+  signingAt: '2026-12-29T21:20:00Z',
+};
+
+const WAITING_KEY = { ...SIGNING_KEY, state: 'new', signingAt: null };
+const NO_KEY = { keys: [], signing: 'none', startsByItself: false };
+
+function signed(
+  keys: unknown[],
+  signing: string | null,
+  rows: CheckRow[],
+  startsByItself = false,
+  check: Envelope = ok({ rows }),
+  setup: Setup = {},
+) {
+  return render(
+    'admin',
+    CHECK,
+    {
+      [RECORDS]: ok({ records: [...NEEDED, DKIM], zone: null }),
+      [CHECK]: check,
+      [KEY]: ok({ keys, signing, startsByItself }),
+    },
+    setup,
+  );
+}
+
+function neverChecked(client: KeelMockClient): void {
+  const call = client.call.bind(client);
+  jest
+    .spyOn(client, 'call')
+    .mockImplementation(((func: string, params?: unknown) =>
+      func === CHECK ? new Subject<Envelope>() : call(func, params)) as KeelMockClient['call']);
+}
 
 function ok(data: unknown): Envelope {
   return { ok: true, data, meta: { requestId: 'req-mail' } };
@@ -98,7 +145,10 @@ async function render(
   if (setup.level !== undefined && boot?.principal) {
     fixtures.boot = { ...boot, principal: { ...boot.principal, level: setup.level } };
   }
-  const client = new KeelMockClient({ ...fixtures, answers });
+  const client = new KeelMockClient({
+    ...fixtures,
+    answers: { [KEY]: ok(NO_KEY), ...answers },
+  });
   setup.client?.(client);
   TestBed.configureTestingModule({
     imports: [KeelScreenComponent],
@@ -132,6 +182,11 @@ function page(level: DumpLevel, zone: string | null, rows: CheckRow[], setup: Se
 function textOf(fixture: ComponentFixture<unknown>, selector: string): string | null {
   const element = (fixture.nativeElement as HTMLElement).querySelector(selector);
   return element?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+}
+
+function toneOf(fixture: ComponentFixture<unknown>, selector: string): string | null {
+  const element = (fixture.nativeElement as HTMLElement).querySelector(selector);
+  return element?.getAttribute('data-tone') ?? null;
 }
 
 function t(key: string, params?: Record<string, unknown>): string {
@@ -192,6 +247,113 @@ describe('the page of a mail domain', () => {
     );
     expect(textOf(fixture, '.copy-all')).toBe(t('hosting.mail.record.copy_all'));
     expect(textOf(fixture, '.publish-records')).toBeNull();
+  });
+
+  it('tells to add the DKIM record by hand when the panel cannot put it into the zone', () => {
+    const missing = row('dkim', 'error', 'dkim.missing_here');
+    const context = { admin: true, publishable: false, records: [...NEEDED, DKIM] };
+    const byHand = shownRow(missing, context);
+    expect(byHand.say.key).toBe('hosting.mail.check.dkim.missing');
+    expect(byHand.needed).toBe(DKIM);
+    const published = shownRow(missing, { ...context, publishable: true });
+    expect(published.say.key).toBe('hosting.mail.check.dkim.missing_here');
+    expect(published.missing).toBe(true);
+  });
+
+  it('shows the DKIM record that replaces a wrong one and does not copy it as missing', async () => {
+    const writeText = clipboard();
+    const fixture = await signed([SIGNING_KEY], 'signing', [
+      row('dkim', 'error', 'dkim.wrong'),
+      row('dmarc', 'error', 'dmarc.missing'),
+    ]);
+    expect(textOf(fixture, '[data-record="dkim"] .record__value .record__text')).toBe(DKIM.value);
+    click(fixture, '.copy-all');
+    expect(writeText).toHaveBeenCalledWith(`_dmarc.${DOMAIN}\tTXT\tv=DMARC1; p=none`);
+  });
+
+  it('names the key that signs, since when and of which type', async () => {
+    const fixture = await signed([SIGNING_KEY], 'signing', [row('dkim', 'ok', 'dkim.ok')]);
+    expect(textOf(fixture, 'panel-mail-key [data-field="state"] dd')).toBe(
+      t('hosting.mail.key.state.signing'),
+    );
+    expect(textOf(fixture, 'panel-mail-key [data-field="selector"] dd')).toBe('keel20261229');
+    expect(textOf(fixture, 'panel-mail-key [data-field="since"] dd')).toContain('2026');
+    expect(textOf(fixture, 'panel-mail-key [data-field="kind"] dd')).toBe('RSA 2048');
+  });
+
+  it('says why a key that waits for its record signs nothing yet', async () => {
+    const missing = [row('dkim', 'error', 'dkim.missing')];
+    const fixture = await signed([WAITING_KEY], 'new', missing, true);
+    expect(textOf(fixture, 'panel-mail-key .state')).toBe(t('hosting.mail.key.state.new'));
+    expect(textOf(fixture, 'panel-mail-key .hint')).toBe(t('hosting.mail.key.waiting'));
+    expect(textOf(fixture, 'panel-mail-key dl')).toBeNull();
+  });
+
+  it('promises no signing while the setup is unfinished or the signer is down', async () => {
+    const fixture = await signed([WAITING_KEY], 'new', [row('dkim', 'warning', 'dkim.setup')]);
+    expect(textOf(fixture, 'panel-mail-key .state')).toBe(t('hosting.mail.key.state.new'));
+    expect(textOf(fixture, 'panel-mail-key .hint')).toBeNull();
+  });
+
+  it.each(['dkim.missing', 'dkim.wrong', 'dkim.signer_down', 'unanswered'])(
+    'says that nothing is signed now whatever the check answers: %s',
+    async (key) => {
+      const fixture = await signed([SIGNING_KEY], 'stopped', [row('dkim', 'error', key)]);
+      const state = '[data-field="state"] .state';
+      expect(textOf(fixture, state)).toBe(t('hosting.mail.domain.signing.stopped'));
+      expect(toneOf(fixture, state)).toBe('danger');
+    },
+  );
+
+  it('does not say a key signs while that is not known', async () => {
+    const failed: Envelope = {
+      ok: false,
+      error: { code: 'unavailable', key: 'keel.error.internal', requestId: 'r' },
+    };
+    const unanswered = ok({ rows: [row('dkim', 'unknown', 'dkim.unknown')] });
+    const cases: [Envelope, Setup][] = [
+      [unanswered, { client: neverChecked }],
+      [failed, {}],
+      [unanswered, {}],
+    ];
+    for (const [check, setup] of cases) {
+      const fixture = await signed([SIGNING_KEY], null, [], false, check, setup);
+      const state = '[data-field="state"] .state';
+      expect(textOf(fixture, state)).toBe(t('hosting.mail.check.status.unknown'));
+      expect(toneOf(fixture, state)).toBe('muted');
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('leads the administrator to the components while the setup of the mail is not finished', async () => {
+    const rows = [row('dkim', 'warning', 'dkim.setup')];
+    const admin = await page('admin', null, rows);
+    expect(textOf(admin, '[data-record="dkim"] .check__say')).toBe(
+      t('hosting.mail.check.dkim.setup'),
+    );
+    expect(textOf(admin, '[data-record="dkim"] .check__setup a')).toBe(
+      t('hosting.mail.check.dkim.setup_open'),
+    );
+    TestBed.resetTestingModule();
+    const client = await page('user', null, rows);
+    expect(textOf(client, '[data-record="dkim"] .check__setup')).toBeNull();
+    expect(textOf(client, '[data-record="dkim"] .check__hint')).toBe(
+      t('hosting.mail.check.by_admin'),
+    );
+  });
+
+  it('shows why the key could not be read and reads it again', async () => {
+    const fixture = await render('admin', CHECK, {
+      [RECORDS]: ok({ records: NEEDED, zone: null }),
+      [CHECK]: ok({ rows: [] }),
+      [KEY]: [
+        { ok: false, error: { code: 'unavailable', key: 'keel.error.internal', requestId: 'r' } },
+        ok(NO_KEY),
+      ],
+    });
+    click(fixture, 'phx-panel.signing phx-error button');
+    await settle(fixture);
+    expect(textOf(fixture, 'panel-mail-key')).toBe(t('hosting.mail.domain.signing.none'));
   });
 
   it('offers the outside address to the administrator alone', async () => {
