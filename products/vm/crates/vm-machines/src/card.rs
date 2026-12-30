@@ -10,7 +10,7 @@ use keel_vm_nodes::api::NodeDirectory;
 
 use crate::operation::{self, OperationKind};
 use crate::state::State;
-use crate::view::{Card, Words, cards, clusters, is_admin, reached, system_of, systems};
+use crate::view::{About, Card, Words, cards, clusters, is_admin, reached, system_of, systems};
 use crate::{disk, machine};
 
 pub(crate) const GET: &str = "vm.machine.get";
@@ -178,7 +178,11 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
     let detail = told.and_then(|told| told.detail.clone()).filter(|_| admin);
     let previous_error = ended.and_then(|ended| {
         let detail = ended.detail.as_deref();
-        Some(words.reason(ended.error.as_deref()?, detail, &machine.id))
+        let about = About {
+            machine: &machine.id,
+            operation: Some(&ended.id),
+        };
+        Some(words.reason(ended.error.as_deref()?, detail, &about))
     });
     let operation = match open {
         Some(open) => Some(Running {

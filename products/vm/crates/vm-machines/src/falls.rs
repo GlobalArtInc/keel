@@ -53,7 +53,7 @@ pub(crate) fn fell(
         until: Some(now + pause(count)),
     })?;
     let told = detail.map_or_else(|| error.to_owned(), |detail| format!("{error}: {detail}"));
-    open.detail = open.detail.filter(|_| is_undone).or(Some(told));
+    open.detail = open.also_told(Some(told));
     Ok(open)
 }
 

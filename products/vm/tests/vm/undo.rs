@@ -7,7 +7,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel::types::{CallError, ErrorCode};
-use keel_testkit::{Reply, Who, tokio};
+use keel_testkit::{Harness, Reply, Who, tokio};
 use keel_vm_agent::MachineId;
 use keel_vm_agent::hypervisor::{Domain, DomainReason, DomainState, Hypervisor, HypervisorError};
 use keel_vm_agent::names::{
@@ -34,9 +34,8 @@ const NOTHING: &str = "vm.machine.error.nothing_to_cancel";
 const SECRET: &str = "vm.machine.error.secret";
 const BUSY: &str = "vm.address.error.busy";
 const EPOCH: &str = "vm.machine.error.epoch";
+const NO_ROOM: &str = "vm.image.error.room";
 const NEIGHBOUR: &str = "02:00:00:00:be:ef";
-const WAITING: &str = "SELECT count(*)::text FROM pg_stat_activity \
-    WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%vm_operation%'";
 const ADDRESSES: &str = "SELECT concat_ws(' ', ip, state, coalesce(reason, '-')) \
     FROM vm_address ORDER BY ip";
 const SET_ASIDE: &str =
@@ -117,6 +116,26 @@ impl Site {
         assert_eq!(self.row(LEFT).await, format!("0 0 0 0 {machines}"));
     }
 
+    async fn reasons(&self, who: Who, machine: Id) -> [Value; 2] {
+        let scope = json!({ "scope": { "machine_id": machine } });
+        let history = self.stand.panel.call(who, EVENTS, scope).await;
+        let last = &data(&history)["data"][0];
+        assert_eq!(last["kind"], json!("failed"));
+        let card = self.card(who, machine).await;
+        [card["previousError"].clone(), last["reason"].clone()]
+    }
+
+    fn refuses_the_rules_once_it_started(&self) {
+        let node = Arc::clone(&self.stand.node);
+        node.break_at(MACHINE_START, 1, Break::After);
+        let act = move |_: &FakeHypervisor| {
+            let refused = AgentOpError::new(EPOCH, "the test refuses the rules");
+            node.firewall().fail_next(refused);
+        };
+        let hypervisor = self.stand.node.hypervisor();
+        hypervisor.before_call(HypervisorCall::Start, 1, act);
+    }
+
     fn refuses_to_start(&self) {
         let hypervisor = self.stand.node.hypervisor();
         let refused = HypervisorError::Refused("no such model".to_owned());
@@ -130,6 +149,15 @@ impl Site {
         })
         .await;
     }
+}
+
+async fn waits_at(panel: &Harness, table: &str, count: &str) {
+    let waiting = format!(
+        "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() \
+         AND wait_event_type = 'Lock' AND query LIKE '%{table}%'"
+    );
+    let is_so = async || rows(panel, &waiting).await == [count];
+    eventually(&format!("{count} at {table}"), is_so).await;
 }
 
 struct Held {
@@ -232,10 +260,7 @@ async fn of_a_cancel_and_a_start_that_meet_at_the_operation_the_first_one_wins()
             turn.await.expect("the turn of the cancel");
             site.cancel(Who::A1, machine).await
         };
-        let wait = async |count: &str| {
-            let is_so = async || rows(panel, WAITING).await == [count];
-            eventually(&format!("{count} at the operation"), is_so).await;
-        };
+        let wait = async |count: &str| waits_at(panel, "vm_operation", count).await;
         let meet = async {
             if is_cancel_first {
                 now.send(()).expect("a cancel");
@@ -275,10 +300,11 @@ async fn a_machine_the_node_refuses_to_start_is_gone_and_its_owner_alone_still_r
     site.tasks_are(&["failed"]).await;
 
     let why = json!("The server could not start the machine");
+    assert_eq!(site.reasons(Who::A1, machine).await, [why.clone(), why]);
     let card = site.card(Who::A1, machine).await;
     assert_eq!(
-        (&card["state"], &card["previousError"], &card["operation"]),
-        (&json!("error"), &why, &Value::Null)
+        (&card["state"], &card["operation"]),
+        (&json!("error"), &Value::Null)
     );
     assert_eq!(
         (&card["detail"], &card["node"]),
@@ -286,18 +312,63 @@ async fn a_machine_the_node_refuses_to_start_is_gone_and_its_owner_alone_still_r
     );
     let told = site.card(Who::Admin, machine).await["detail"].to_string();
     assert!(told.contains("no such model"), "{told}");
-    let scope = json!({ "scope": { "machine_id": machine } });
     let panel = &site.stand.panel;
-    let history = panel.call(Who::A1, EVENTS, scope).await;
-    let last = &data(&history)["data"][0];
-    assert_eq!((&last["kind"], &last["reason"]), (&json!("failed"), &why));
     let list = panel.call(Who::A1, LIST, json!({})).await;
     assert_eq!(data(&list)["data"], json!([]));
     site.nobody_else_sees(machine).await;
     assert_eq!(error(&site.cancel(Who::A1, machine).await).key, NOTHING);
 
+    let operation = site.row("SELECT id FROM vm_operation").await;
+    for (key, to_the_owner) in [
+        (
+            NO_ROOM,
+            "The server could not finish the operation".to_owned(),
+        ),
+        (
+            "vm.machine.error.operation_row",
+            format!("The stored operation {operation} has an unreadable -"),
+        ),
+    ] {
+        let other = format!(
+            "UPDATE vm_operation SET error = '{key}'; \
+             UPDATE vm_machine_event SET reason = '{key}' WHERE kind = 'failed'"
+        );
+        execute(panel, &other).await;
+        let told = json!(to_the_owner);
+        assert_eq!(site.reasons(Who::A1, machine).await, [told.clone(), told]);
+        if key == NO_ROOM {
+            let told = json!("The storage has too little free space for the image");
+            assert_eq!(
+                site.reasons(Who::Admin, machine).await,
+                [told.clone(), told]
+            );
+        }
+    }
+
     let next = site.machine("web", json!({})).await;
     site.becomes(next, RUNNING).await;
+}
+
+#[tokio::test]
+async fn a_task_whose_creation_is_closed_while_it_begins_ends_without_a_failure() {
+    let site = Site::at_work().await;
+    site.without_work().await;
+    site.machine("web", json!({})).await;
+    let panel = &site.stand.panel;
+    let at_work = "DROP TRIGGER vm_test_hold ON task_job; \
+        UPDATE task_job SET state = 'done' WHERE function = 'vm.machine.run'";
+    execute(panel, at_work).await;
+    let holder = panel.db().begin().await.expect("a transaction");
+    let lock = "LOCK TABLE vm_disk IN ACCESS EXCLUSIVE MODE";
+    holder.execute_unprepared(lock).await.expect("the lock");
+    site.stand.poll().await;
+    waits_at(panel, "vm_disk", "1").await;
+    let closed = "DELETE FROM vm_disk; \
+        UPDATE vm_operation SET state = 'cancelled', cancel_requested = TRUE, ended_at = now()";
+    holder.execute_unprepared(closed).await.expect("the end");
+    holder.commit().await.expect("the lock is released");
+    site.tasks_are(&["done", "done"]).await;
+    assert_eq!(calls(&site.stand.node, MACHINE_PUT), 0);
 }
 
 #[tokio::test]
@@ -306,14 +377,19 @@ async fn an_address_somebody_else_answers_for_is_set_aside_and_the_next_machine_
     let node = &site.stand.node;
     let taken = "192.0.2.5".parse().expect("an address");
     node.neighbours().occupy("br0", None, taken, NEIGHBOUR);
+    site.refuses("NEW.state = 'failed'").await;
     let asked = json!({ "ip4": taken });
     data(&site.create(Who::A1, asked).await);
+    site.tasks_are(&["failed"]).await;
+    execute(&site.stand.panel, PUT_AGAIN).await;
+    site.stand.panel.clock().advance(TimeDelta::seconds(30));
     let after = [
         format!("192.0.2.5 blocked {BUSY}"),
         "2001:db8::5 resting -".to_owned(),
     ];
     let panel = &site.stand.panel;
     eventually("the end of the addresses", async || {
+        site.stand.poll().await;
         rows(panel, ADDRESSES).await == after
     })
     .await;
@@ -471,12 +547,8 @@ async fn after_the_start_and_on_the_way_back_a_failing_panel_waits_longer_after_
             }
         }
         let told = site.card(Who::Admin, machine).await["detail"].to_string();
-        let reason = if is_back {
-            "no such model"
-        } else {
-            "keel.error."
-        };
-        assert!(told.contains(reason), "{told}");
+        assert!(told.contains("keel.error."), "{told}");
+        assert_eq!(told.contains("no such model"), is_back, "{told}");
         assert_eq!(site.card(Who::A1, machine).await["detail"], Value::Null);
 
         execute(panel, PUT_AGAIN).await;
@@ -490,14 +562,8 @@ async fn after_the_start_and_on_the_way_back_a_failing_panel_waits_longer_after_
 async fn a_machine_that_may_run_is_powered_off_before_anything_of_it_is_let_go() {
     let site = Site::roomy().await;
     site.only_one_fits().await;
-    let node = Arc::clone(&site.stand.node);
     let hypervisor = site.stand.node.hypervisor();
-    node.break_at(MACHINE_START, 1, Break::After);
-    let act = move |_: &FakeHypervisor| {
-        let refused = AgentOpError::new(EPOCH, "the test refuses the rules");
-        node.firewall().fail_next(refused);
-    };
-    hypervisor.before_call(HypervisorCall::Start, 1, act);
+    site.refuses_the_rules_once_it_started();
     let mut held = held_at(hypervisor, HypervisorCall::Destroy);
     let machine = site.machine("web", json!({})).await;
     held.is_reached().await;
@@ -516,4 +582,27 @@ async fn a_machine_that_may_run_is_powered_off_before_anything_of_it_is_let_go()
     site.is_off_the_node(machine);
     assert_eq!(hypervisor.starts(id), 1);
     assert_eq!(site.told(machine).await, "unknown,error");
+}
+
+#[tokio::test]
+async fn a_machine_the_node_does_not_power_off_is_unknown_and_keeps_all_it_holds() {
+    let site = Site::roomy().await;
+    site.only_one_fits().await;
+    site.refuses_the_rules_once_it_started();
+    for _ in 0..3 {
+        let refused = HypervisorError::Refused("the power stays on".to_owned());
+        let hypervisor = site.stand.node.hypervisor();
+        hypervisor.fail_next(HypervisorCall::Destroy, refused, Break::Before);
+    }
+    let machine = site.machine("web", json!({})).await;
+    let kept = format!("unknown f f failed stop {EPOCH} 1 created,failed reserved");
+    site.becomes(machine, &kept).await;
+    assert_eq!(calls(&site.stand.node, MACHINE_STOP), 3);
+    assert_eq!(calls(&site.stand.node, DISK_TRASH), 0);
+    assert_eq!(site.row(LEFT).await, "1 1 1 0 0");
+    site.is_full().await;
+    let told = site.card(Who::Admin, machine).await["detail"].to_string();
+    for words in ["the test refuses the rules", "the power stays on"] {
+        assert!(told.contains(words), "{told}");
+    }
 }

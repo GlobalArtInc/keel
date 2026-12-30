@@ -101,7 +101,7 @@ pub(crate) async fn undone<P: Send + Sync>(call: &Call<P>, open: row::Model) -> 
         addresses.release(tx, address, now).await?;
     }
     if open.error.as_deref() == Some(ADDRESS_BUSY) {
-        match busy(open.detail.as_deref(), &let_go) {
+        match busy(open.first_told(), &let_go) {
             Some(AddressRef { network, ip, .. }) => {
                 let blocked = addresses.block(tx, Some(network), *ip, ADDRESS_BUSY);
                 for blocked in blocked.await? {
@@ -147,7 +147,7 @@ pub(crate) async fn unsure<P: Send + Sync>(
     detail: Option<String>,
 ) -> Result<()> {
     let error = open.error.clone().unwrap_or_else(|| STILL_ON.to_owned());
-    let detail = open.detail.clone().or(detail);
+    let detail = open.also_told(detail);
     left(call, open.refused(&error, detail), State::Unknown, &error).await
 }
 

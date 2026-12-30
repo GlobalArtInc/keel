@@ -221,7 +221,12 @@ impl Links {
         };
         let mut told = Err(Halt::Undone);
         if drive.watch.is_ahead {
-            let script = self.script(&open, &machine).await?;
+            let script = match self.script(&open, &machine).await {
+                Err(_) if operation::going(&self.db, &operation).await?.is_none() => {
+                    return self.end_of(&operation).await;
+                }
+                script => script?,
+            };
             told = drive.run(&script).await;
         }
         if matches!(told, Err(Halt::Undone)) {
@@ -497,8 +502,8 @@ impl Drive<'_> {
         let key = named(error.key());
         let Attention { operation, .. } = self.watch;
         tracing::error!(%operation, node = %self.node, step = stage.as_str(), key, detail, "a machine that is not created stays on its node with everything it holds");
-        let is_on = matches!(stage, Stage::Stop | Stage::Trash) && key == EXISTS;
-        self.change_back(if is_on {
+        let may_run = stage == Stage::Stop || (stage == Stage::Trash && key == EXISTS);
+        self.change_back(if may_run {
             Change::Unsure { detail }
         } else {
             Change::Stuck { error: key, detail }

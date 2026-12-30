@@ -3378,17 +3378,17 @@ public (none by default, and the node has its own list, `images.networks`), `ret
 repeats of a call, of which the last one goes on (`[1000, 2000, 4000, 8000, 15000]`), `poll_ms`, the pause between
 two looks at a work (2000), and `patience_seconds`, how long the task waits for a silent node (300).
 
-`vm-machines` keeps the machines. A customer and a reseller reach the
-machines of their accounts and nobody else's; a machine of another account, a deleted one and one that
-never existed answer alike, `keel.error.not_found`, in the card and in the history. A machine that was never made
-is the exception: its owner finds it in no list and still reads its card and history with the reason. The node, the
-storage, the epoch, who asked for an operation and what a node said in its own words are told to administrators alone:
-the rest read the reason of a refusal, and for a `host.error.*` only that the server did not finish the operation. The
-cluster is told to the rest only when there are several. An administrator still reads the card and the history of
-a deleted machine, whose row stays with `deleted_at`. `hold` is shown as the state `suspended`, which
-the database does not keep as one. A machine keeps the name of its image beside the reference, so the
-name outlives the image. The totals under the list count everything the list was narrowed to and not
-the page, so the function computes them itself: the kernel would count the rows it sees.
+`vm-machines` keeps the machines. A customer and a reseller reach the machines of their accounts and nobody else's; a
+machine of another account, a deleted one and one that never existed answer alike, `keel.error.not_found`, in the card
+and in the history. A machine that was never made is the exception: its owner finds it in no list and still reads its
+card and history with the reason. The node, the storage, the epoch, who asked for an operation and what a node said in
+its own words are told to administrators alone: the rest read the reason of a refusal, and for a `host.error.*` or a
+storage that is away or full only that the server did not finish the operation. The cluster is told to the rest only
+when there are several. An administrator still reads the card and the history of a deleted machine, whose row stays
+with `deleted_at`. `hold` is shown as the state `suspended`, which the database does not keep as one. A machine keeps
+the name of its image beside the reference, so the name outlives the image. The totals under the list count everything
+the list was narrowed to and not the page, so the function computes them itself: the kernel would count the rows it
+sees.
 
 `vm.machine.create` writes a machine whole or leaves nothing. It does not speak to a node: what it leaves is
 the machine in the state `creating` with its disk, card, addresses and sealed secrets, the first line of its
@@ -3459,7 +3459,7 @@ and the next look at the node gives it another one. `numbers` count the tasks th
 step that differs from the last begins the count again. Before `start` the tenth of them is a refusal with the key of
 that error. After `start` it is not, since the machine may run: the reason is written to `detail` for the administrator,
 and the next task waits for 30 seconds, then twice as long after every failure, up to an hour. The way back waits so
-too.
+too, and adds the reason to what the node had said.
 
 An operation goes back when it was refused or cancelled. When the node was sent nothing, it is closed at once and the
 node is not asked. Otherwise the steps are `stop`, `trash`, `forget` and `drop`: `vm.machine.stop`, `vm.disk.trash` for
@@ -3482,8 +3482,8 @@ says with `operation.canCancel` whether there is something to cancel.
 | refused or cancelled later, and the node confirmed the way back | deleted | `failed` or `cancelled` | the same, from the moment of the last confirmation |
 | the same after `vm.address.error.busy` | deleted | `failed` | the same, but the address somebody else answers for is `blocked` with that reason |
 | the node is silent on the way back | as it was | open | nothing until it answers |
-| the machine still runs, `host.error.exists` to `stop` or `trash` | `unknown` | `failed` | nothing, the secrets stay too |
-| the node refused the way back otherwise | `error` | `failed` with the reason of that refusal | nothing, the secrets stay too |
+| the node did not power the machine off, or says at `trash` that it runs, `host.error.exists` | `unknown` | `failed` | nothing, the secrets stay too |
+| the node refused a later step for another reason | `error` | `failed` with the reason of that refusal | nothing, the secrets stay too |
 
 A machine that was never made keeps its row with `deleted_at`, in the state `error` when it was refused and `stopped`
 when it was cancelled, and its history ends with `failed` and the reason or with `deleted`. Nothing of it is counted in

@@ -11,8 +11,8 @@ use crate::numbers::Numbers;
 use crate::view::{not_found, within_transaction};
 
 const BUSY: &str = "vm.machine.error.busy";
-const KIND: &str = "vm.machine.error.operation";
-const ROW: &str = "vm.machine.error.operation_row";
+pub(crate) const KIND: &str = "vm.machine.error.operation";
+pub(crate) const ROW: &str = "vm.machine.error.operation_row";
 const RUNNING: &str = "running";
 pub(crate) const DONE: &str = "done";
 pub(crate) const FAILED: &str = "failed";
@@ -249,6 +249,18 @@ impl row::Model {
                 Ok(self)
             }
             None => Err(self.unreadable("numbers")),
+        }
+    }
+
+    pub(crate) fn first_told(&self) -> Option<&str> {
+        self.detail.as_deref()?.lines().next()
+    }
+
+    pub(crate) fn also_told(&self, told: Option<String>) -> Option<String> {
+        let first = self.first_told().filter(|_| self.error.is_some());
+        match (first, told) {
+            (Some(first), Some(told)) if first != told => Some(format!("{first}\n{told}")),
+            (first, told) => told.or_else(|| first.map(str::to_owned)),
         }
     }
 
