@@ -1,8 +1,20 @@
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
+import type { Page, TestInfo } from '@playwright/test';
+import { join } from 'node:path';
 import { areaLink, menuItem, openArea } from './system-menu';
 
+const WIDE = { width: 1440, height: 760 };
 const PHONE = { width: 390, height: 844 };
+const SCREEN = /\/f\/keel\.principal\.list$/;
 const QUERY = 'users';
+
+async function picture(page: Page, info: TestInfo, state: string): Promise<void> {
+  const width = page.viewportSize()?.width;
+  await page.screenshot({
+    path: join(info.config.rootDir, 'screens', `area-click-${state}-${width}.png`),
+    animations: 'disabled',
+  });
+}
 
 keelTest.describe('menu', () => {
   keelTest(
@@ -42,6 +54,68 @@ keelTest.describe('menu', () => {
       await report.click();
       await expect(page).toHaveURL(/\/f\/dns\.report\.zones$/);
       await expect(area).toBeHidden();
+    },
+  );
+
+  keelTest(
+    'a click on an area shows its menu and leaves the screen until the screen is asked for',
+    async ({ page, keel }, info) => {
+      await page.setViewportSize(WIDE);
+      await keel.asAdmin();
+      await page.goto('/f/keel.principal.list');
+      const settings = areaLink(page, 'system');
+      const server = areaLink(page, 'monitor');
+      const tabs = page.locator('phx-tab-bar [role="tab"]');
+      const active = page.locator('phx-tab-bar [role="tab"][aria-selected="true"]');
+      await expect(settings).toHaveAttribute('aria-current', 'true');
+      await expect(active).toHaveCount(1);
+      const opened = await tabs.count();
+
+      await openArea(server);
+      await expect(page).toHaveURL(SCREEN);
+      await expect(tabs).toHaveCount(opened);
+      await expect(server).toBeFocused();
+      await expect(server).toHaveClass(/\bshown\b/);
+      await expect(server).not.toHaveAttribute('aria-current', 'true');
+      await expect(settings).toHaveAttribute('aria-current', 'true');
+      await expect(settings).not.toHaveClass(/\bshown\b/);
+      await picture(page, info, 'aside');
+
+      await active.click();
+      await expect(page.locator('phx-sidebar')).toHaveAttribute('data-menu', 'system');
+
+      await page.locator('keel-areas a[data-home]').click();
+      await expect(page).toHaveURL(/\/$/);
+      await openArea(server);
+      await expect(page.locator('phx-sidebar')).toHaveClass(/\bfloating\b/);
+      await expect(page).toHaveURL(/\/$/);
+      await expect(server).not.toHaveClass(/\bshown\b/);
+      await picture(page, info, 'home');
+    },
+  );
+
+  keelTest(
+    'on a phone a click on another area keeps the drawer open over the same screen',
+    async ({ page, keel }, info) => {
+      await page.setViewportSize(PHONE);
+      await keel.asAdmin();
+      const menu = page.locator('phx-topbar').getByRole('button', { name: 'Menu', exact: true });
+      const server = areaLink(page, 'monitor');
+
+      await page.goto('/f/keel.principal.list');
+      await menu.click();
+      await openArea(server);
+      await expect(server).toBeVisible();
+      await expect(menuItem(page, 'task.list')).toBeVisible();
+      await expect(page).toHaveURL(SCREEN);
+      await picture(page, info, 'aside');
+
+      await page.goto('/');
+      await menu.click();
+      await openArea(server);
+      await expect(menuItem(page, 'task.list')).toBeVisible();
+      await expect(page).toHaveURL(/\/$/);
+      await picture(page, info, 'home');
     },
   );
 

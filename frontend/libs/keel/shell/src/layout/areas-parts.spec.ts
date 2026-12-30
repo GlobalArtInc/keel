@@ -22,6 +22,7 @@ function area(id: string, over: Partial<AreaLink> = {}): AreaLink {
     url: `/f/${id}`,
     badge: null,
     current: false,
+    shown: false,
     divided: false,
     ...over,
   };
@@ -91,6 +92,14 @@ describe('the parts of the menu by areas', () => {
     fixture.componentRef.setInput('home', true);
     await settle(fixture);
     expect(one(fixture, 'a[data-home]').getAttribute('aria-current')).toBe('page');
+  });
+
+  it('marks the area whose menu is shown apart from the area of the screen', async () => {
+    const fixture = await strip([area('dns', { shown: true }), area('monitor', { current: true })]);
+    expect(one(fixture, 'a[data-area="dns"]').classList).toContain('shown');
+    expect(one(fixture, 'a[data-area="dns"]').getAttribute('aria-current')).toBeNull();
+    expect(one(fixture, 'a[data-area="monitor"]').classList).not.toContain('shown');
+    expect(one(fixture, 'a[data-area="monitor"]').getAttribute('aria-current')).toBe('true');
   });
 
   it('draws a count above ninety nine as 99+ and says it whole', async () => {

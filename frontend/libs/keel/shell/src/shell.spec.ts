@@ -244,7 +244,7 @@ describe('KeelShellComponent', () => {
     areas[0]?.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(true);
     await settle(fixture);
-    expect(router.url).toBe('/f/keel.doctor.run');
+    expect(router.url).toBe('/f/keel.principal.list');
 
     const items = [...element.querySelectorAll('keel-layout phx-sidebar-item')];
     expect(items.map((item) => item.querySelector('.label')?.textContent)).toEqual([

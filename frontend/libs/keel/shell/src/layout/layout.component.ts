@@ -596,7 +596,13 @@ export class KeelLayoutComponent {
       return;
     }
     event.preventDefault();
-    void this.product.openArea(area.id);
+    this.dropAim();
+    if (this.product.openArea(area.id)) {
+      this.closeOnPhone();
+    } else {
+      this.peek();
+      this.justOpened = false;
+    }
   }
 
   protected goHome(event: MouseEvent): void {
@@ -731,7 +737,7 @@ export class KeelLayoutComponent {
     const choice = away ? null : root.querySelector<HTMLElement>(NARROW_CHOICE);
     const rest = choice ?? root.querySelector<HTMLElement>(ACTIVE_TAB);
     rest?.focus({ preventScroll: true });
-    this.product.narrowTo('');
+    this.product.showAll();
   }
 
   holds(branch: ProductEntry, highlighted: string | null): boolean {

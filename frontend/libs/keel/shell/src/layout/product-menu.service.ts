@@ -20,22 +20,14 @@ import {
 import { KeelBoot, KeelI18n } from '@globalart/keel/client';
 import type { BootMenuGrowth, BootMenuItem, BootSwitcher, Choice } from '@globalart/keel/meta';
 import { AT_PARAM, describeError } from '@globalart/keel/renderer';
-import { PhxTabsService, type PhxIconName, type PhxTab } from '@globalart/phoenix-ui';
+import { PhxTabsService, type PhxIconName } from '@globalart/phoenix-ui';
 import { HOME_URL } from '../guard';
 import { blockOf } from '../workspace/blocks';
 import { KeelKeptScreens } from '../workspace/reuse';
 import { isTabData } from '../workspace/state';
 import { KeelWorkspace } from '../workspace/workspace';
 import type { AreaLink, MenuHit } from './area-view';
-import {
-  areaHolding,
-  areaItems,
-  areaOfTrail,
-  areasOf,
-  branchIn,
-  highlightedIn,
-  type MenuArea,
-} from './areas';
+import { areaItems, areaOfTrail, areasOf, branchIn, highlightedIn, type MenuArea } from './areas';
 import { hitSources, searchHits, type HitSource } from './menu-search';
 import { KeelProductChoices } from './product-choices';
 import { KeelProductTabs, type TabNarrow } from './product-tabs';
@@ -108,6 +100,12 @@ interface AreaScope {
 interface ShownSource {
   areas: MenuArea[];
   trail: string[];
+  arrivals: number;
+}
+
+interface NarrowShown {
+  aside: boolean;
+  value: string;
 }
 
 function isSettled(event: RouterEvent): boolean {
@@ -123,8 +121,12 @@ function choiceIn(list: ChoiceList | null, value: string | null): Choice | null 
   return list?.choices.find((choice) => choice.value === value) ?? null;
 }
 
-function lastActiveOf(tab: PhxTab): number {
-  return isTabData(tab.data) ? tab.data.lastActive : 0;
+function sameFuncs(first: readonly string[], second: readonly string[]): boolean {
+  return first.length === second.length && first.every((func, index) => func === second[index]);
+}
+
+function isArrival(event: RouterEvent): boolean {
+  return event instanceof NavigationEnd || event instanceof NavigationSkipped;
 }
 
 function readMemory(key: string | null): ProductMemory | null {
@@ -159,6 +161,7 @@ export class KeelProductMenu {
   private readonly shownByTab = inject(KeelProductTabs);
   private readonly label: LabelWith = (key, params) => this.i18n.t(key, params);
   private readonly settled = signal(0);
+  private readonly arrivals = signal(0);
   private readonly completed = new Set<string>();
   private turn = 0;
   private popped = false;
@@ -180,9 +183,12 @@ export class KeelProductMenu {
     const active = this.tabs.activeId();
     return active === null ? [] : this.visitsOf(active);
   });
-  private readonly trail = computed(() => this.visited().map((visit) => visit.func));
+  private readonly trail = computed(() => this.visited().map((visit) => visit.func), {
+    equal: sameFuncs,
+  });
+  private readonly ownArea = computed(() => areaOfTrail(this.areas(), this.trail()));
   private readonly area = linkedSignal<ShownSource, MenuArea | null>({
-    source: () => ({ areas: this.areas(), trail: this.trail() }),
+    source: () => ({ areas: this.areas(), trail: this.trail(), arrivals: this.arrivals() }),
     computation: ({ areas, trail }, previous) =>
       areaOfTrail(areas, trail) ??
       areas.find((area) => area.id === previous?.value?.id) ??
@@ -190,13 +196,14 @@ export class KeelProductMenu {
       null,
   });
   private readonly shownId = computed(() => this.area()?.id ?? null);
-  private readonly belongs = computed(() => areaOfTrail(this.areas(), this.trail()) !== null);
+  private readonly belongs = computed(() => this.ownArea()?.id === this.shownId());
+  private readonly aside = computed(() => this.ownArea() !== null && !this.belongs());
   private readonly section = computed(() => this.area()?.section ?? null);
   private readonly path = computed(() => this.section()?.path ?? null);
   private readonly switcher = computed(() => this.section()?.switcher ?? null);
   private readonly screen = computed((): ScreenMark | null => {
     const area = this.area();
-    if (area === null) {
+    if (area === null || !this.belongs()) {
       return null;
     }
     const branches = growingItems(areaItems(area));
@@ -232,7 +239,9 @@ export class KeelProductMenu {
   private readonly address = computed(() => {
     const switcher = this.switcher();
     const data: unknown = this.tabs.activeTab()?.data;
-    return switcher === null || !isTabData(data) ? null : this.paramIn(data.url, switcher.param);
+    return switcher === null || !this.belongs() || !isTabData(data)
+      ? null
+      : this.paramIn(data.url, switcher.param);
   });
   private readonly inherited = computed(() => {
     const switcher = this.switcher();
@@ -264,7 +273,8 @@ export class KeelProductMenu {
       return null;
     }
     const list = this.list();
-    const candidates = [this.inherited(), this.had(), rememberedValue(this.memory(), path)];
+    const held = this.belongs() ? [this.inherited(), this.had()] : [];
+    const candidates = [...held, rememberedValue(this.memory(), path)];
     return pickValue(this.address(), firstKnown(candidates, list), list);
   });
   private readonly chosen = computed(() => choiceIn(this.list(), this.value()));
@@ -419,6 +429,9 @@ export class KeelProductMenu {
     if (path === null || chosen === null || this.narrowing() === null) {
       return null;
     }
+    if (!this.belongs()) {
+      return rememberedNarrow(this.memory(), path, chosen) ?? NARROW_DEFAULT;
+    }
     return (
       this.narrowAddress() ??
       this.narrowHad() ??
@@ -453,9 +466,14 @@ export class KeelProductMenu {
       : null;
   });
 
-  readonly shownOnly = computed(() =>
+  private readonly narrowedBy = computed(() =>
     this.value() === null ? NARROW_DEFAULT : (this.narrowAddress() ?? NARROW_DEFAULT),
   );
+  readonly shownOnly = linkedSignal<NarrowShown, string>({
+    source: () => ({ aside: this.aside(), value: this.narrowedBy() }),
+    computation: ({ aside, value }, previous) =>
+      aside ? (previous?.value ?? NARROW_DEFAULT) : value,
+  });
 
   readonly view = computed((): ProductView | null => {
     const area = this.area();
@@ -476,7 +494,8 @@ export class KeelProductMenu {
   readonly links = computed((): AreaLink[] => {
     const areas = this.areas();
     const shown = this.shownId();
-    const belongs = this.belongs();
+    const own = this.ownArea()?.id ?? null;
+    const onScreen = this.trail().length > 0;
     const platform = areas.findIndex((area) => area.platform);
     return areas.map((area, index) => ({
       id: area.id,
@@ -484,7 +503,8 @@ export class KeelProductMenu {
       icon: area.icon,
       url: this.leaves(area, this.scopeOf(area))[0]?.url ?? HOME_URL,
       badge: null,
-      current: area.id === shown && belongs,
+      current: area.id === own,
+      shown: onScreen && area.id === shown,
       divided: index > 0 && index === platform,
     }));
   });
@@ -504,7 +524,11 @@ export class KeelProductMenu {
       if (event instanceof NavigationStart) {
         this.turn += 1;
         this.popped = event.navigationTrigger === 'popstate';
-      } else if (event instanceof NavigationEnd && this.popped) {
+      }
+      if (isArrival(event)) {
+        this.arrivals.update((count) => count + 1);
+      }
+      if (event instanceof NavigationEnd && this.popped) {
         this.takeAddress();
       }
       if (isSettled(event)) {
@@ -585,21 +609,22 @@ export class KeelProductMenu {
     }
   }
 
-  openArea(id: string): Promise<boolean> {
+  openArea(id: string): boolean {
     this.interrupt();
     const area = this.areas().find((item) => item.id === id);
     if (area === undefined) {
-      return Promise.resolve(false);
+      return false;
+    }
+    const only = this.soleEntry(area);
+    if (only === null) {
+      this.showArea(id);
+      return false;
     }
     if (this.shownId() === id && this.belongs()) {
-      return Promise.resolve(true);
+      return false;
     }
-    const left = this.lastTabOf(area);
-    if (left !== null) {
-      return this.workspace.activate(left);
-    }
-    const switcher = area.section?.switcher ?? null;
-    return switcher === null ? this.openLeaf(area, null) : this.openScoped(area, switcher, null);
+    void this.workspace.openFunc(only);
+    return true;
   }
 
   find(query: string): MenuHit[] {
@@ -672,6 +697,14 @@ export class KeelProductMenu {
     }
   }
 
+  showAll(): void {
+    const own = this.ownArea();
+    if (own !== null) {
+      this.showArea(own.id);
+    }
+    this.narrowTo(NARROW_DEFAULT);
+  }
+
   narrowTo(wanted: string): void {
     const path = this.path();
     const chosen = this.value();
@@ -680,7 +713,8 @@ export class KeelProductMenu {
       return;
     }
     const value = parseNarrow(wanted) ?? NARROW_DEFAULT;
-    const closing = value !== this.narrowValue() && this.kept.current()?.holdsPanel() === true;
+    const closing =
+      this.belongs() && value !== this.narrowValue() && this.kept.current()?.holdsPanel() === true;
     this.turn += 1;
     const keep = (): void => {
       this.write((memory) => withNarrow(memory, path, chosen, value));
@@ -710,7 +744,9 @@ export class KeelProductMenu {
     this.interrupt();
     const menu = this.boot.menu();
     const url = this.workspace.address(link.url);
-    if (link.kind !== 'all' && this.trail().some((func) => ownSectionOf(menu, func) !== null)) {
+    const section = this.path();
+    const inside = this.trail().some((func) => ownSectionOf(menu, func)?.path === section);
+    if (link.kind !== 'all' && inside) {
       this.workspace.expectChild(this.workspace.activeId());
       void this.router.navigateByUrl(url);
     } else {
@@ -785,13 +821,15 @@ export class KeelProductMenu {
     return entry === undefined ? Promise.resolve(false) : this.workspace.openFunc(entry);
   }
 
-  private lastTabOf(area: MenuArea): PhxTab | null {
-    const areas = this.areas();
-    const [last] = this.tabs
-      .tabs()
-      .filter((tab) => !tab.pinned && areaHolding(areas, this.trailOf(tab.id))?.id === area.id)
-      .sort((first, second) => lastActiveOf(second) - lastActiveOf(first));
-    return last ?? null;
+  private soleEntry(area: MenuArea): ProductEntry | null {
+    if ((area.section?.switcher ?? null) !== null) {
+      return null;
+    }
+    const [only, ...rest] = this.entriesOf(areaItems(area), area, this.scopeOf(area));
+    if (only === undefined || rest.length > 0) {
+      return null;
+    }
+    return only.tabs.length === 0 && !only.growing ? only : null;
   }
 
   private visitsOf(id: string): Visit[] {
@@ -804,10 +842,6 @@ export class KeelProductMenu {
           ? [{ func: tab.data.func, url: tab.data.url }]
           : [],
       );
-  }
-
-  private trailOf(id: string): string[] {
-    return this.visitsOf(id).map((visit) => visit.func);
   }
 
   private scopeOf(area: MenuArea): AreaScope {
