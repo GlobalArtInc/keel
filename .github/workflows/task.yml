@@ -221,9 +221,6 @@ jobs:
       - name: Build the shell the binary embeds
         if: ${{ !cancelled() && needs.scope.outputs.shell == 'true' }}
         uses: ./.github/actions/shell
-        with:
-          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
-          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
 
       - name: Wait for the test services
         if: ${{ !cancelled() && needs.scope.outputs.services == 'true' }}
@@ -304,9 +301,6 @@ jobs:
       - name: Build the shell the binary embeds
         if: ${{ !cancelled() }}
         uses: ./.github/actions/shell
-        with:
-          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
-          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
 
       - name: The binary with the firewall bundle alone
         if: ${{ !cancelled() }}
@@ -364,9 +358,6 @@ jobs:
 
       - name: Build the shell the binary embeds
         uses: ./.github/actions/shell
-        with:
-          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
-          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
 
       - name: Wait for the test services
         id: services
@@ -468,9 +459,6 @@ jobs:
 
       - name: Set up the frontend toolchain
         uses: ./.github/actions/frontend-setup
-        with:
-          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
-          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
 
       - name: Install dependencies
         id: install

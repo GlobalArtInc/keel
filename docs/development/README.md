@@ -126,11 +126,9 @@ the Build workflow, `release.yml` and `publish-npm.yml` build from the sources e
 every test creates and drops a database of its own; when the variable is unset, `keel-testkit`
 starts the container `keel-testkit-postgres` from `postgres:16` through the local Docker socket,
 keeps it running for the next test process and prints the URL it uses, which is the path the
-`env -u` command below proves. The frontend commands run in `frontend/` with the credentials of the
-private registry `@globalart/phoenix-ui` comes from in the user's `~/.npmrc`, the line
-`//astrum.globalart.hu/repository/npm-hosted/:_auth=<base64 of user:password>`, which CI writes
-from the secrets `ASTRUM_NPM_USERNAME` and `ASTRUM_NPM_PASSWORD`; `pnpm exec playwright install chromium`
-is needed once for the browser suite.
+`env -u` command below proves. The frontend commands run in `frontend/`; every dependency,
+`@globalart/phoenix-ui` among them, comes from the public npm registry, so no account is needed.
+`pnpm exec playwright install chromium` is needed once for the browser suite.
 
 The `dev` profile, which the tests inherit, compiles the dependencies with `opt-level = 1` and
 without debug information, so that the tests spend less time in them; the first build takes longer
@@ -310,7 +308,7 @@ the profiles of `Cargo.toml` into account. After a change of a profile raise `pr
 libraries, builds its own and never keeps them. `release.yml` publishes an
 annotated `keel-v*` tag to the release channel behind `https://dl.globalart.hu/keel/`, and
 `publish-npm.yml` publishes `@globalart/keel` to Astrum on a `keel-v*` tag or by hand, stamped with
-the binary's version. One job installs and builds as the reader; a second one installs nothing,
+the binary's version. One job installs and builds with no password; a second one installs nothing,
 runs no script of the artifact, checks it before the password is written and publishes it as
 `keel-release`. A version with a pre-release part gets the dist-tag `next`, any other `latest`.
 

@@ -1,13 +1,5 @@
 name: Set up the frontend toolchain
-description: Install node and pnpm, restore the pnpm store and authenticate to the Astrum npm registry
-
-inputs:
-  username:
-    description: The Astrum user that reads the npm registry
-    required: true
-  password:
-    description: The password of that user
-    required: true
+description: Install node and pnpm and restore the pnpm store
 
 runs:
   using: composite
@@ -32,9 +24,3 @@ runs:
         path: ~/.local/share/pnpm/store
         key: pnpm-store-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
         restore-keys: pnpm-store-${{ runner.os }}-
-
-    - name: Authenticate to the Astrum npm registry
-      uses: ./.github/actions/astrum-npm-auth
-      with:
-        username: ${{ inputs.username }}
-        password: ${{ inputs.password }}

@@ -3,7 +3,7 @@ description: Write the credentials of the Astrum npm registry into the user npmr
 
 inputs:
   username:
-    description: The Astrum user that reads the npm registry
+    description: The Astrum user that publishes to the npm registry
     required: true
   password:
     description: The password of that user

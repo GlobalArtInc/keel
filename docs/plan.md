@@ -7382,12 +7382,11 @@ against `hack/size-cap`, which leaves 0.3 MB.
 `ubuntu-24.04`. The disk of the self-hosted runner filled and failed Clippy, the service
 containers and the musl build, so the heavy jobs free the preinstalled toolchains first, build
 without incremental compilation and with line tables only, and keep the dependency build in
-`rust-cache`; the Rust toolchain comes from `rust-toolchain.toml`. The frontend reads
-`@globalart/phoenix-ui` from Astrum with the secrets `ASTRUM_NPM_USERNAME` and `ASTRUM_NPM_PASSWORD`
-through the composite action `.github/actions/astrum-npm-auth`, which masks the derived value
-before it writes it, and the images of the service containers come from public mirrors that need no
-account: the pull limit of one Docker Hub account does not cover a run. A pull request from a fork
-has no secrets and fails the jobs that need them; CI does not serve outside contributors yet.
+`rust-cache`; the Rust toolchain comes from `rust-toolchain.toml`. The frontend takes every
+dependency, `@globalart/phoenix-ui` among them, from the public npm registry, and the images of the
+service containers come from public mirrors that need no account: the pull limit of one Docker Hub
+account does not cover a run. A pull request from a fork installs and builds the frontend with no
+secret.
 
 **Touches.** `.github/workflows/`, `.github/actions/`, `frontend/.npmrc`, `README.md`.
 

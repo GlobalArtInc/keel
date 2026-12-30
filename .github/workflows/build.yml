@@ -83,12 +83,6 @@ jobs:
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
           restore-keys: pnpm-store-${{ runner.os }}-
 
-      - name: Authenticate to the Astrum npm registry
-        uses: ./.github/actions/astrum-npm-auth
-        with:
-          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
-          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
-
       - name: Install the frontend dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile
@@ -163,9 +157,6 @@ jobs:
 
       - name: Build the shell the binary embeds
         uses: ./.github/actions/shell
-        with:
-          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
-          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
 
       - name: Compile what the lints of a task need
         run: cargo clippy --workspace --all-targets
