@@ -37,6 +37,7 @@ pub struct Model {
     pub seed_sealed: bool,
     pub started_at: Option<DateTimeUtc>,
     pub seal_task_id: Option<String>,
+    pub seal_asked_at: Option<DateTimeUtc>,
     pub created_at: DateTimeUtc,
     pub deleted_at: Option<DateTimeUtc>,
 }

@@ -392,6 +392,15 @@ pub(crate) async fn by_id(db: &Db, id: &Id) -> Result<Option<row::Model>> {
     Ok(row::Entity::find_by_id(id.to_string()).one(db).await?)
 }
 
+pub(crate) async fn that_made(db: &Db, machine: &str) -> Result<Option<row::Model>> {
+    Ok(row::Entity::find()
+        .filter(row::Column::MachineId.eq(machine))
+        .filter(row::Column::Kind.eq(OperationKind::Create.as_str()))
+        .filter(row::Column::State.eq(DONE))
+        .one(db)
+        .await?)
+}
+
 pub(crate) async fn is_never_made(db: &Db, machine: &str) -> Result<bool> {
     let ended = row::Entity::find()
         .filter(row::Column::MachineId.eq(machine))

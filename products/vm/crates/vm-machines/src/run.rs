@@ -8,11 +8,11 @@ use crate::close::cancelled;
 use crate::drive::{Carried, Operations};
 use crate::falls::fell;
 use crate::machine;
-use crate::operation::{self, OperationKind, row};
+use crate::operation::{self, OperationKind};
 
 const RUN: &str = "vm.machine.run";
 const TEND: &str = "vm.machine.tend";
-const CLASS: &str = "vm";
+pub(crate) const CLASS: &str = "vm";
 const CREATING: &str = "vm.machine.task.create";
 const UNTOLD: &str = "keel.error.internal";
 
@@ -32,6 +32,15 @@ struct Tend {
 
 pub(crate) struct Job<'a> {
     pub(crate) operation: &'a str,
+    pub(crate) machine: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) node: &'a Id,
+}
+
+pub(crate) struct Work<'a> {
+    pub(crate) function: &'static str,
+    pub(crate) params: Value,
+    pub(crate) title: &'static str,
     pub(crate) machine: &'a str,
     pub(crate) name: &'a str,
     pub(crate) node: &'a Id,
@@ -70,11 +79,32 @@ pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'
         name,
         node,
     } = job;
+    let work = Work {
+        function: RUN,
+        params: json!({ "operation": operation }),
+        title: CREATING,
+        machine,
+        name,
+        node,
+    };
+    let task = queue(call, work).await?;
+    operation::give(call.tx()?, operation, &task).await
+}
+
+pub(crate) async fn queue<P: Send + Sync + 'static>(call: &Call<P>, work: Work<'_>) -> Result<Id> {
+    let Work {
+        function,
+        params,
+        title,
+        machine,
+        name,
+        node,
+    } = work;
     let tx = call.tx()?;
     let runner = call.require::<dyn TaskRunner>()?;
     let spec = TaskSpec {
-        function: RUN.to_owned(),
-        params: json!({ "operation": operation }),
+        function: function.to_owned(),
+        params,
         principal: owner(),
         class: format!("{CLASS}:{node}"),
         sequence: vec![format!("machine:{machine}")],
@@ -82,11 +112,10 @@ pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'
         request_id: Some(call.request_id().to_owned()),
     };
     let task = runner.enqueue(tx, spec).await?;
-    let title = TaskTitle::new(CREATING)?.with("name", name)?;
+    let title = TaskTitle::new(title)?.with("name", name)?;
     runner.title(tx, task, title).await?;
-    operation::give(tx, operation, &task).await?;
     call.after_commit(move |_| async move { runner.wake(task).await });
-    Ok(())
+    Ok(task)
 }
 
 pub(crate) async fn look(operations: &Operations, node: Id) -> Result<()> {
@@ -94,7 +123,8 @@ pub(crate) async fn look(operations: &Operations, node: Id) -> Result<()> {
     let now = links.clock.now();
     for open in operation::begun_on(&links.db, &node, OperationKind::Create).await? {
         let runner = links.runner.as_ref();
-        if open.falls().hold(now) || end_of_its_task(runner, &open).await?.is_none() {
+        let task = open.task_id.as_deref();
+        if open.falls().hold(now) || end_of(runner, task).await?.is_none() {
             continue;
         }
         let params = json!({ "operation": open.id });
@@ -125,7 +155,7 @@ async fn tended(call: &Call<Tend>) -> Result<()> {
     let Some(open) = operation::hold(tx, &id).await? else {
         return Ok(());
     };
-    let Some(end) = end_of_its_task(runner.as_ref(), &open).await? else {
+    let Some(end) = end_of(runner.as_ref(), open.task_id.as_deref()).await? else {
         return Ok(());
     };
     let open = match end {
@@ -158,8 +188,11 @@ async fn tended(call: &Call<Tend>) -> Result<()> {
     enqueue(call, job).await
 }
 
-async fn end_of_its_task(runner: &dyn TaskRunner, open: &row::Model) -> Result<Option<TaskState>> {
-    let Some(task) = open.task_id.as_deref().and_then(|id| id.parse().ok()) else {
+pub(crate) async fn end_of(
+    runner: &dyn TaskRunner,
+    task: Option<&str>,
+) -> Result<Option<TaskState>> {
+    let Some(task) = task.and_then(|id| id.parse().ok()) else {
         return Ok(Some(TaskState::Done));
     };
     match runner.state(task).await {
