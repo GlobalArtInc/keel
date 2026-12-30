@@ -132,6 +132,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(limit::mailbox_usage())
         .contribute(ConfigSection::new::<MailConfig>(SECTION))
         .contribute(lifecycle::contribution(mail, Arc::clone(&signing)))
+        .contribute(ops::leaving())
         .contribute(schedule::job())
         .contribute(schedule::problems(signing))
         .contribute(HostingUserWatch::new(move |db| {

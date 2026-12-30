@@ -26,9 +26,9 @@ const MODE: u32 = 0o640;
 const BITS_OF_MODE: u32 = 0o7777;
 const WRITABLE_BY_OTHERS: u32 = 0o022;
 const FILE_MAX: u64 = 4 * 1024 * 1024;
-const NAME_MAX: usize = 253;
+pub(crate) const NAME_MAX: usize = 253;
 const LABEL_MAX: usize = 63;
-const SELECTOR_MAX: usize = 32;
+pub(crate) const SELECTOR_MAX: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Name {
@@ -230,6 +230,18 @@ impl Keys {
         }
         put.map(|()| true)
             .map_err(|error| self.failed(file, &error))
+    }
+
+    pub(crate) fn text(&self, file: &str, longest: u64) -> Result<Option<String>, AgentOpError> {
+        let Some((_, found)) = self
+            .read(file, longest)
+            .map_err(|error| self.failed(file, &error))?
+        else {
+            return Ok(None);
+        };
+        std::str::from_utf8(&found)
+            .map(|text| Some(text.to_owned()))
+            .map_err(|error| self.failed(file, &io::Error::new(io::ErrorKind::InvalidData, error)))
     }
 
     pub(crate) fn empty(&self, file: &str) -> Result<bool, AgentOpError> {

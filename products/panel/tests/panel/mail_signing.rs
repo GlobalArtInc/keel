@@ -285,6 +285,56 @@ async fn a_domain_or_an_account_that_goes_takes_its_key_its_record_and_its_rows_
 }
 
 #[tokio::test]
+async fn the_next_owner_of_a_uid_never_signs_for_the_domain_of_the_last_one() {
+    let site = Site::new();
+    site.set_up_signer();
+    let harness = mail(&site, with_dns(&site)).boot().await;
+    let domain = domain_of(&harness, Who::A1, "one.example").await;
+    let [selector, ..] = key_of(&harness, &domain).await;
+    let user = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &user, "active").await;
+    signs(&harness).await;
+    let uid_of = async |user: &str| {
+        let sql = format!("SELECT uid::text FROM hosting_user WHERE id = '{user}'");
+        rows(&harness, &sql).await.concat()
+    };
+    let uid = uid_of(&user).await;
+    let row = |uid: &str| format!("{uid}:one.example {selector}\n");
+    let old = format!("{}{}", row("0"), row(&uid));
+    assert_eq!(table(&site), old);
+
+    for (function, id) in [(DOMAIN_DELETE, &domain), ("hosting.user.delete", &user)] {
+        let gone = harness
+            .call(Who::A1, function, json!({ "ids": [id] }))
+            .await;
+        data(&gone);
+    }
+    eventually("the account of the first user goes", async || {
+        table(&site).is_empty() && site.passwd_line("hp_alice").is_none()
+    })
+    .await;
+
+    let left_behind = || fs::write(keys(&site).join("signers"), &old).expect("an old table");
+    left_behind();
+    let next = create(&harness, Who::A2, "bob").await;
+    state_becomes(&harness, &next, "active").await;
+    assert_eq!(uid_of(&next).await, uid);
+    assert_eq!(table(&site), row("0"));
+
+    left_behind();
+    let gone = harness
+        .call(Who::A2, "hosting.user.delete", json!({ "ids": [next] }))
+        .await;
+    data(&gone);
+    eventually("the account of the next user goes", async || {
+        site.passwd_line("hp_bob").is_none()
+    })
+    .await;
+    assert_eq!(table(&site), row("0"));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_key_the_server_lost_comes_back_from_its_sealed_copy_or_is_replaced_and_told() {
     let site = Site::new();
     site.set_up_signer();

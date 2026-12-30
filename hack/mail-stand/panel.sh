@@ -16,8 +16,11 @@ the key from the BIND of the panel.
 
 It says that the sites of both domains sign, that neither signs for the other, that a wrong DKIM
 record is named together with the right one, that a user who is closed leaves the table before the
-account of the system goes, that a restore of the panel brings the same keys back, that a sealed key
-that does not open is replaced and told, and that a domain takes its key and its record along.
+account of the system goes, that the agent alone, with the panel frozen, takes a number out of an old
+table before it makes and before it removes an account, so its next owner does not sign for the domain
+of the last one, that a restore of the panel brings the same keys back, that a
+sealed key that does not open is replaced and told, and that a domain takes its key and its record
+along.
 EOF
 }
 
@@ -158,15 +161,52 @@ leaves_before_its_account() {
   done
   ! grep "^$uid:" "$TABLE"
 }
+puts_the_old_table_back() {
+  install -o root -g "$FILTER" -m 0640 work/old-signers "$TABLE.new" && mv -f "$TABLE.new" "$TABLE"
+}
+gets_the_same_uid() {
+  puts_the_old_table_back && grep "^$1:alpha\.test " "$TABLE" || return 1
+  ask host.user.create '{"name": "site-d"}' \
+    && jq -e --argjson uid "$1" '.ok and .data.created and .data.uid == $uid' <<<"$ANSWER"
+}
+has_the_others_alone() { diff <(grep -v "^$1:" work/old-signers) "$TABLE"; }
+goes_by_the_agent() {
+  puts_the_old_table_back && ask host.user.delete '{"name": "site-d"}' \
+    && jq -e '.ok and .data.removed' <<<"$ANSWER" && ! getent passwd site-d \
+    && has_the_others_alone "$1"
+}
+next_is_unsigned() {
+  mail_from site-d box@beta.test <<<'From: web@alpha.test' || true
+  delivered "$PROMPT" && is_unsigned
+}
+is_frozen() {
+  systemctl freeze keel.service \
+    && [ "$(systemctl show --value --property FreezerState keel.service)" = frozen ]
+}
+next_owner() {
+  local uid=$1
+  must D3 "the panel" "it is frozen, only the agent works" "it is not" is_frozen || return 0
+  must D3 "an account made by the agent alone while the table is an old one" \
+    "it gets the uid of the closed user" "it does not" gets_the_same_uid "$uid" || return 0
+  verdict D3 "the table then" "without that uid, the other rows stay" "it is not" \
+    has_the_others_alone "$uid"
+  takes_effect D3 "its letters from alpha.test without a signature" next_is_unsigned
+  verdict D4 "that account removed by the agent, with the old table there again" \
+    "its uid is out of the table, the other rows stay" "it is not" goes_by_the_agent "$uid"
+}
+panel_is_back() { systemctl thaw keel.service && eventually 120 panel_answers; }
 closed_user() {
   local id uid
   id=$(made hosting.user.create name=site-c "account=${ACCOUNTS[alpha.test]}") || true
   verdict D1 "another user of the account of alpha.test" "in the table within 2 minutes" "it is not" \
     eventually 120 in_the_table site-c alpha.test
   uid=$(id -u site-c) || return 0
+  cp "$TABLE" work/old-signers
   verdict D2 "that user is closed" "its uid is out of the table when the account goes" "it stays" \
     leaves_before_its_account "$uid" site-c "$id"
   verdict D2 "the other rows of the table" "as before" "they are not" are_both_in_the_table
+  next_owner "$uid"
+  verdict D5 "the panel after that" "it answers" "it does not" panel_is_back
 }
 
 keys_and_table() { (cd "$KEYS" && sha256sum -- *.key && sort signers); }

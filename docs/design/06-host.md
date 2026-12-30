@@ -2538,6 +2538,23 @@ and answers the error: no letter is signed until a table is written. The file is
 rspamd keeps in memory a map whose file is gone. When it cannot be emptied either, as on a disk that was
 made read-only, the error says that the old table stays in force.
 
+**A number that is given again.** The table holds numbers of users, and the lowest free one goes to the
+next account. The panel takes a closed user out of the table before it asks for the removal of the
+account, but a table can still name a number nobody has, after a `userdel` by hand for instance. So
+`hosting-mail` contributes an `AgentLeaving` ([above](#leaving-accounts)): before an account is removed and
+before a new one is made, the agent takes the rows of its uid out of the table and leaves the others. An
+account that is not in `passwd` any more has no uid to look for; its rows go when the uid is given again. A
+line that is not a row as the agent writes it goes as well, and a table that is not read or not replaced
+is emptied, since the panel writes it anew within a minute. Only when it cannot even be emptied, or when the
+directory is open to other writers, is the account neither removed nor made. A server without the directory
+has nothing to remove. An `agent.yaml` without the class `mail_signing` does not stop the accounts: the
+same is done then under `/`. The signer notices a changed table within seconds, by itself.
+
+One short window stays after a `userdel` by hand. The panel still has the row of the old user as active, so
+a table it writes between `useradd` and the record of the new user names the uid for the domains of the old
+account again. Once the new user is recorded two accounts hold the uid, and the next table gives it to
+neither. Closing the user in the panel, instead of `userdel`, leaves no such window.
+
 **Beside a filter of the server** ([09-operations.md](09-operations.md)) the setup makes neither the
 directory nor the sealing key, and nothing leads to the signer. There `hosting.mail.sign.set` checks the
 table it was given, writes nothing and answers with the reason `own_filter` and every entry in `skipped`,
