@@ -51,6 +51,31 @@ async function dragBefore(page: Page, moved: Locator, target: Locator): Promise<
   await page.mouse.up();
 }
 
+function stripBlocks(page: Page): Locator {
+  return page
+    .locator('phx-tab-bar [role="tablist"] [data-cluster]')
+    .filter({ has: page.getByRole('tab', { name: 'DNS', exact: true }) });
+}
+
+function listedTabs(page: Page): Locator {
+  return page.locator('phx-dropdown-item.open-tab[data-tab]');
+}
+
+async function attributeOfEach(items: Locator, name: string): Promise<string[]> {
+  return items.evaluateAll(
+    (elements, attribute) => elements.map((element) => element.getAttribute(attribute) ?? ''),
+    name,
+  );
+}
+
+async function holdOver(page: Page, target: Locator): Promise<void> {
+  const box = await target.boundingBox();
+  if (box === null) {
+    throw new Error('a drag has nowhere to go');
+  }
+  await page.mouse.move(box.x + box.width / 2, box.y + 4, { steps: 12 });
+}
+
 async function fillNewForm(page: Page, list: string, form: string): Promise<void> {
   await page.locator(`keel-list[data-list="${list}"] [data-action="create"]`).click();
   const fields = page.locator(`keel-form[data-form="${form}"]`).getByRole('textbox');
@@ -253,6 +278,53 @@ test.describe('workspace', () => {
     await expect(dnsTabs(page)).toHaveCount(2);
     await dnsTabs(page).first().click();
     await expect(page).toHaveURL(/_tab=2$/);
+  });
+
+  test('tabs are dragged between the strip and the list of open tabs', async ({ page, keel }) => {
+    await page.setViewportSize(NARROW);
+    await keel.asReseller();
+    await page.goto(ZONE_LIST);
+    for (let tab = 2; tab <= MANY; tab++) {
+      await openAnother(page);
+      await expect(page).toHaveURL(new RegExp(`_tab=${tab}$`));
+    }
+    await dnsTabs(page).first().click();
+    await expect(page).toHaveURL(/dns\.zone\.browse$/);
+
+    const tally = page.getByRole('button', { name: OPEN_TABS });
+    const blocks = stripBlocks(page);
+    const rows = listedTabs(page);
+    await tally.click();
+    await expect(rows).toHaveCount(MANY);
+    const shown = await attributeOfEach(blocks, 'data-cluster');
+    const listed = await attributeOfEach(rows, 'data-tab');
+    const hidden = listed.filter((tab) => !shown.includes(tab));
+    expect(hidden.length).toBeGreaterThan(0);
+    const [moved] = hidden;
+
+    const row = rows.and(page.locator(`[data-tab="${moved}"]`));
+    await row.scrollIntoViewIfNeeded();
+    await dragBefore(page, row, blocks.nth(1));
+    await expect(rows).toHaveCount(0);
+    await expect(blocks.nth(1)).toHaveAttribute('data-cluster', moved);
+    await page.reload();
+    await expect(blocks.nth(0)).toHaveAttribute('data-cluster', shown[0]);
+    await expect(blocks.nth(1)).toHaveAttribute('data-cluster', moved);
+    await expect(blocks.nth(2)).toHaveAttribute('data-cluster', shown[1]);
+
+    await blocks.first().hover();
+    await page.mouse.down();
+    await holdOver(page, tally);
+    await expect(rows).toHaveCount(MANY);
+    const before = await attributeOfEach(rows, 'data-tab');
+    await holdOver(page, rows.nth(3));
+    await page.mouse.up();
+    const after = [before[1], before[2], before[0], ...before.slice(3)];
+    await expect.poll(() => attributeOfEach(rows, 'data-tab')).toEqual(after);
+
+    await page.reload();
+    await tally.click();
+    await expect.poll(() => attributeOfEach(rows, 'data-tab')).toEqual(after);
   });
 
   test('a pinned tab stands in front and stays through Close all', async ({ page, keel }) => {

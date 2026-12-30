@@ -1186,7 +1186,10 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   of the block stay ordinary. A
   tab moves only among the pinned or only among the rest. The order and the pins are the order and
   the `pinned` of the stored tabs, so they survive a reload; `pinned` counts on the first tab of a
-  block alone, and a `home` stored as pinned is read as fixed.
+  block alone, and a `home` stored as pinned is read as fixed. A drag also works in the list of
+  open tabs while it is not filtered, and between the list and the strip: a row dropped on the strip
+  lands there, and a tab held over the counter opens the list to be dropped into it. In a row of the
+  list Alt with Up or Down moves the block.
 - A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
   carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the
