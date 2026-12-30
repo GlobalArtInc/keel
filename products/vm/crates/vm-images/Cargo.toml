@@ -12,6 +12,8 @@ repository.workspace = true
 [dependencies]
 ipnet = { workspace = true }
 keel = { workspace = true }
+keel-system = { workspace = true, features = ["cron"] }
 keel-vm-agent = { workspace = true }
 keel-vm-nodes = { workspace = true }
 reqwest = { workspace = true }
+tracing = { workspace = true }

@@ -2,11 +2,12 @@ mod access;
 pub mod api;
 mod audience;
 mod catalog;
+mod config;
 mod copy;
+mod delivery;
 mod functions;
 mod image;
 mod listing;
-#[allow(dead_code)]
 mod outside;
 mod record;
 mod viewer;
@@ -14,8 +15,10 @@ mod viewer;
 use keel::prelude::*;
 
 use access::StoredImages;
-use api::Images;
+use api::{Delivery, Images};
 use catalog::Catalog;
+use config::ImageConfig;
+use delivery::StoredDelivery;
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_vm_image");
@@ -24,16 +27,19 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "vm_image",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["vm_node"],
+    requires: &["vm_node", "cron"],
     migrations: Some(&MIGRATIONS),
     init,
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
     let images = Arc::new(StoredImages::default());
-    let attached = Arc::clone(&images);
+    let delivery = Arc::new(StoredDelivery::default());
+    let attached = (Arc::clone(&images), Arc::clone(&delivery));
     let catalog = Arc::new(Catalog::load()?);
     r.provide::<dyn Images>(Arc::clone(&images) as Arc<dyn Images>)
+        .provide::<dyn Delivery>(delivery)
+        .contribute(ConfigSection::new::<ImageConfig>(config::SECTION))
         .function(listing::list(Arc::clone(&images)))
         .function(listing::options(images))
         .function(functions::get())
@@ -56,6 +62,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .attach(move |ctx| async move { attached.attach(&ctx) });
+        .attach(move |ctx| async move {
+            let (images, delivery) = attached;
+            images.attach(&ctx)?;
+            delivery.attach(&ctx)
+        });
     Ok(())
 }

@@ -1,7 +1,8 @@
 use std::net::IpAddr;
+use std::time::Duration;
 
 use keel::prelude::*;
-
+use keel::sdk::TaskStop;
 use keel_vm_agent::ops::seed::Hidden;
 pub use keel_vm_agent::spec::Firmware;
 
@@ -162,6 +163,38 @@ pub struct Hop {
 pub trait Outside: Send + Sync {
     async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>>;
     async fn ask(&self, url: &str, addresses: &[IpAddr]) -> Result<Hop>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivered {
+    Ready {
+        digest: String,
+    },
+    Failed {
+        error: String,
+        detail: Option<String>,
+    },
+    Stopped(TaskStop),
+    Silent,
+    Gone,
+}
+
+#[async_trait]
+pub trait Watch: Send + Sync {
+    async fn stop(&self) -> Result<Option<TaskStop>>;
+    fn patience(&self) -> Option<Duration>;
+    async fn written(&self, bytes: u64);
+}
+
+#[async_trait]
+pub trait Delivery: Send + Sync {
+    async fn advance(
+        &self,
+        image: &Id,
+        node: &Id,
+        storage: &Id,
+        watch: &dyn Watch,
+    ) -> Result<Delivered>;
 }
 
 #[async_trait]
