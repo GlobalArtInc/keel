@@ -31,7 +31,7 @@ answers() { ctl keel.product.list | jq -e 'has("data")' >/dev/null; }
 
 prepare() {
   apt-get update -q
-  apt-get install -y -q --no-install-recommends jq curl ca-certificates python3 tmux openssl
+  apt-get install -y -q --no-install-recommends jq curl ca-certificates python3 tmux openssl iputils-ping
 }
 
 install_keel() {

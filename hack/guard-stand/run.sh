@@ -12,6 +12,8 @@ NEAR=$NODE_ADDRESS
 NEAR6=fd77::2
 FAR=10.77.0.3
 FAR6=fd77::3
+INSIDE6=fd77::5:7
+NET6=fd77::5:0/112
 HARNESS=10.0.2.0/24
 SERVER_MEM=${STAND_SERVER_MEM:-6144}
 OUTSIDE_MEM=${STAND_OUTSIDE_MEM:-1536}
@@ -138,7 +140,7 @@ boot() {
     "$PANEL_OUTER_MAC" "$PANEL_WIRE_MAC" "$WORK/console.sock" "$SERVER/24" "$SERVER6/64"
   eventually 30 wire_listens
   start_machine outside "$NODE_PORT" "$OUTSIDE_MEM" "connect=127.0.0.1:$WIRE_PORT" \
-    "$NODE_OUTER_MAC" "$NODE_WIRE_MAC" "" "$NEAR/24" "$FAR/24" "$NEAR6/64" "$FAR6/64"
+    "$NODE_OUTER_MAC" "$NODE_WIRE_MAC" "" "$NEAR/24" "$FAR/24" "$NEAR6/64" "$FAR6/64" "$INSIDE6/64"
   await_machine server "$PANEL_PORT" &
   waiter_server=$!
   await_machine outside "$NODE_PORT" &
@@ -158,13 +160,21 @@ prepare() {
     | server 'mkdir -p /root/stand/bin && tar -C /root/stand -xf -'
   tar -C "$STAND_KEEL" -cf - keel deploy | server 'tar -C /root/stand/bin -xf -'
   tar -cf - net.py panel.py | outside 'mkdir -p /root/stand && tar -C /root/stand -xf -'
-  outside 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q --no-install-recommends python3 python3-h2 bind9-dnsutils' \
+  outside 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q --no-install-recommends python3 python3-h2 bind9-dnsutils iputils-ping' \
     </dev/null >"$OUT/logs/outside-packages.log" 2>&1
   outside 'ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519 && cat /root/.ssh/id_ed25519.pub' </dev/null \
     | server 'cat >>/root/.ssh/authorized_keys'
   outside 'cat >/root/.ssh/config' <<EOF
 Host server
   HostName $SERVER
+  User root
+  StrictHostKeyChecking no
+  UserKnownHostsFile /dev/null
+  ConnectTimeout 5
+  LogLevel ERROR
+Host server6
+  HostName $SERVER6
+  BindAddress $NEAR6
   User root
   StrictHostKeyChecking no
   UserKnownHostsFile /dev/null
@@ -181,12 +191,13 @@ install_server() {
 }
 
 api() {
-  outside "$(printf '%q ' python3 /root/stand/panel.py "$SERVER" "${VIA_PORT:-1500}" "$@")" </dev/null
+  outside "$(printf '%q ' env "STAND_FROM=${VIA_FROM:-}" python3 /root/stand/panel.py \
+    "${VIA_HOST:-$SERVER}" "${VIA_PORT:-1500}" "$@")" </dev/null
 }
 ask() {
   : >"$WORK/reply"
   api "$@" >"$WORK/reply" 2>>"$STAND_LOG" || true
-  log "panel ${VIA_PORT:-1500} $* -> $(cat "$WORK/reply")"
+  log "panel ${VIA_HOST:-$SERVER} ${VIA_PORT:-1500} $* -> $(cat "$WORK/reply")"
 }
 replied() { [ -s "$WORK/reply" ] && jq -e "$@" "$WORK/reply"; }
 got() { jq -r "$1" "$WORK/reply"; }
@@ -217,13 +228,16 @@ greets() {
   [[ $said == "open $4"* ]]
 }
 
-open_session() { outside "ssh -M -N -f -S /root/$1.sock server </dev/null >/dev/null 2>&1" </dev/null; }
+open_session() {
+  outside "ssh -M -N -f -S /root/$1.sock ${2:-server} </dev/null >/dev/null 2>&1" </dev/null
+}
 through() {
   local name=$1
   shift
   outside "$(printf '%q ' ssh -S "/root/$name.sock" server "$@")" </dev/null
 }
 fresh_ssh() { outside "$(printf '%q ' ssh -o ControlPath=none server "$@")" </dev/null; }
+fresh_ssh6() { outside "$(printf '%q ' ssh -o ControlPath=none server6 "$@")" </dev/null; }
 tuple_of() { through "$1" 'echo $SSH_CONNECTION'; }
 session_lives() {
   local now
@@ -429,6 +443,9 @@ reboots() {
   check G6 "keel-guard.service against the network and the services" "before them" "after them" \
     on_server rules_came_first
   check G6 "the firewall after the reboot" "on" "not on" eventually 90 firewall_is on
+  check G6 "the IPv6 address of the server after the reboot" "in force" "missing or not usable" \
+    eventually 30 address_holds
+  neighbours G6 "after the reboot"
 
   check G6 "closing a port before a reboot" "a trial" "no trial" trial_begins edit tcp-8101 server
   id=$(got .data.id)
@@ -452,6 +469,170 @@ reboots() {
   check G6 "rules.nft once rules.json can be read" "written again" "still broken" \
     eventually 45 on_server ready_is_whole
   check G6 "the closed port again" "silent" "it answers" eventually 30 shut_both 8103
+}
+
+forget_neighbours() {
+  server 'ip -6 neigh flush all' </dev/null || return 1
+  outside 'ip -6 neigh flush all' </dev/null
+}
+counted() { server "awk '\$1 == \"$1\" { print \$2 }' /proc/net/snmp6" </dev/null; }
+server_finds_neighbour() {
+  local before after
+  forget_neighbours || return 1
+  before=$(counted Icmp6InNeighborAdvertisements) || return 1
+  server "ping -6 -c 2 -W 3 $NEAR6" </dev/null || return 1
+  after=$(counted Icmp6InNeighborAdvertisements) || return 1
+  echo "advertisements taken by the server: $before, then $after"
+  [ "$after" -gt "$before" ] || return 1
+  server "ip -6 neigh show $NEAR6" </dev/null | grep "lladdr $NODE_WIRE_MAC"
+}
+neighbour_finds_server() {
+  local before after
+  forget_neighbours || return 1
+  before=$(counted Icmp6InNeighborSolicits) || return 1
+  outside "ping -6 -c 2 -W 3 -I $NEAR6 $SERVER6" </dev/null || return 1
+  after=$(counted Icmp6InNeighborSolicits) || return 1
+  echo "solicitations taken by the server: $before, then $after"
+  [ "$after" -gt "$before" ] || return 1
+  outside "ip -6 neigh show $SERVER6" </dev/null | grep "lladdr $PANEL_WIRE_MAC"
+}
+address_holds() {
+  local said
+  said=$(server "ip -6 addr show to $SERVER6/128" </dev/null) || return 1
+  echo "$said"
+  grep -q 'scope global' <<<"$said" && ! grep -Eq 'tentative|dadfailed' <<<"$said"
+}
+neighbours() {
+  check "$1" "the server finds its neighbour with an empty cache $2" "found by discovery" "not found" \
+    server_finds_neighbour
+  check "$1" "the neighbour finds the server with an empty cache $2" "found by discovery" "not found" \
+    neighbour_finds_server
+  check "$1" "a port over IPv6 after that $2" "open" "not open" opens "$NEAR6" "$SERVER6" 8101
+}
+
+confirmed_edit() { trial_begins edit "$@" && keeps "$(got .data.id)"; }
+enters() {
+  ask call guard.firewall.get '{}' && replied --arg way "$1" --arg address "$2" \
+    '.data.entry.way == $way and .data.entry.address == $address'
+}
+loses_exactly() {
+  replied --arg who "$1" --arg address "$2" \
+    '.error.key == "guard.refused.locks_out" and .error.params.losses == [{who: $who, address: $address}]'
+}
+expired_back() {
+  ask call guard.firewall.get '{}' && replied --arg id "$1" \
+    '.data.state == "on" and .data.rolledBack.id == $id and .data.rolledBack.why == "expired"'
+}
+panel_is_silent() { ask call guard.firewall.get '{}' && replied '.error.key == "stand.timeout"'; }
+
+held_keep() {
+  check G4 "a held HTTP/2 connection $1 with no change" "serves a request after 6 s" "it does not" \
+    replied '.idle.ok'
+  check G4 "closing a port over that connection $1" "a trial" "no trial" \
+    replied '.change.ok and .change.data.state == "trial"'
+  check G4 "keep over the connection $1 held since before the change" "the connection is reset" \
+    "it got through, or ended another way" replied '.held == "reset"'
+  check G4 "keep over a new connection $1" "kept" "refused" replied '.fresh.ok'
+}
+
+rules_by_ipv6() {
+  stage "a port opened to an IPv6 address and to an IPv6 network"
+  check G2 "one IPv6 address for a port" "a trial, kept" "not so" \
+    confirmed_edit tcp-8102 addresses "[\"$FAR6\"]"
+  check G2 "the port from that IPv6 address" "open" "not open" opens "$FAR6" "$SERVER6" 8102
+  check G2 "the port from another IPv6 address" "silent" "it answers" shut "$NEAR6" "$SERVER6" 8102
+  check G2 "the port over IPv4 with an IPv6 address alone" "silent" "it answers" \
+    shut "$NEAR" "$SERVER" 8102
+  check G2 "an IPv6 network for a port" "a trial, kept" "not so" \
+    confirmed_edit tcp-8102 addresses "[\"$NET6\"]"
+  check G2 "the port from an address inside the network" "open" "not open" \
+    opens "$INSIDE6" "$SERVER6" 8102
+  check G2 "the port from the neighbour outside the network" "silent" "it answers" \
+    shut "$NEAR6" "$SERVER6" 8102
+  check G2 "the port from another address outside the network" "silent" "it answers" \
+    shut "$FAR6" "$SERVER6" 8102
+}
+
+panel_on_ipv6() {
+  local VIA_HOST=$SERVER6 VIA_FROM=$NEAR6
+  stage "confirmed in the panel over IPv6"
+  check G4 "the way in over IPv6" "direct, from the IPv6 address" "told otherwise" \
+    enters direct "$NEAR6"
+  ask held-edit tcp-8101 server
+  held_keep "over IPv6"
+  check G4 "the port confirmed over IPv6" "silent" "it answers" shut_both 8101
+  check G4 "opening it again over IPv6" "applied without a trial" "not applied" \
+    applies edit tcp-8101 everyone
+}
+
+panel_to_ipv4_alone() {
+  local VIA_HOST=$SERVER6 VIA_FROM=$NEAR6 only="[\"$NEAR\"]" started id
+  stage "the panel opened to IPv4 alone while the administrator is on IPv6"
+  ask edit panel addresses "$only"
+  check G5 "the panel to IPv4 alone from IPv6 without accept" "refused, the IPv6 address named" \
+    "taken, or refused for something else" loses_exactly panel "$NEAR6"
+  check G5 "the firewall after that refusal" "on, no trial" "not so" firewall_is on
+  started=$SECONDS
+  ask held-edit panel addresses "$only" '["panel"]'
+  id=$(got .change.data.id)
+  check G5 "the same with accept" "a trial" "no trial" \
+    replied '.change.ok and .change.data.state == "trial"'
+  check G5 "keep on the IPv6 connection held since before the change" "the connection is reset" \
+    "it got through, or ended another way" replied '.held == "reset"'
+  check G5 "keep on a new IPv6 connection to the closed panel" "not answered" "answered" \
+    replied '.fresh.error.key == "stand.timeout"'
+  check G5 "the panel over IPv6 during the trial" "not answered" "answered" panel_is_silent
+  sleep_until $((started + TRIAL + 5))
+  check G5 "the panel over IPv6 once nothing confirmed" "answers, the former rules are back" \
+    "still shut, or something else" eventually 30 expired_back "$id"
+}
+
+ssh_on_ipv6() {
+  local only="[\"$NEAR\",\"$HARNESS\"]" started id
+  stage "confirmed over SSH on IPv6"
+  open_session old6 server6
+  check G5 "the SSH session of the administrator" "over IPv6" "not so" came_from old6 "$NEAR6"
+  check G5 "closing a port from the panel" "a trial" "no trial" trial_begins edit tcp-8101 server
+  check G5 "keel guard keep in the IPv6 session from before the change" "refused" "taken" \
+    refused_keep through old6
+  check G5 "keel guard keep over a new SSH connection on IPv6" "kept" "refused" \
+    kept_over_ssh fresh_ssh6
+  check G5 "the port confirmed over SSH on IPv6" "silent" "it answers" shut_both 8101
+  check G5 "opening it again" "applied without a trial" "not applied" applies edit tcp-8101 everyone
+
+  stage "SSH opened to IPv4 alone while the administrator is on IPv6"
+  ask edit ssh addresses "$only"
+  check G5 "SSH to IPv4 alone with a session on IPv6, without accept" \
+    "refused, the IPv6 address named" "taken, or refused for something else" \
+    loses_exactly ssh "$NEAR6"
+  started=$SECONDS
+  check G5 "the same with accept" "a trial" "no trial" \
+    trial_begins edit ssh addresses "$only" '["ssh"]'
+  id=$(got .data.id)
+  check G5 "a new SSH connection on IPv6 during the trial" "not answered" "answered" \
+    shut "$NEAR6" "$SERVER6" 22
+  check G5 "keel guard keep in the IPv6 session, the only one there is" "refused" "taken" \
+    refused_keep through old6
+  sleep_until $((started + TRIAL + 5))
+  check G5 "SSH on IPv6 once nothing confirmed" "open again" "still shut" \
+    eventually 30 greets "$NEAR6" "$SERVER6" 22 SSH-2.0
+  check G5 "what the panel says about that change" "it expired, the firewall on" "something else" \
+    expired_back "$id"
+}
+came_from() {
+  local said
+  said=$(tuple_of "$1") || return 1
+  echo "$said"
+  [[ $said == "$2 "* ]]
+}
+
+over_ipv6() {
+  rules_by_ipv6
+  panel_on_ipv6
+  panel_to_ipv4_alone
+  ssh_on_ipv6
+  stage "neighbour discovery with the firewall on"
+  neighbours G2 "with the firewall on"
 }
 
 through_a_proxy() {
@@ -482,6 +663,18 @@ through_a_proxy() {
   check G4 "keep over a new connection through the proxy" "kept" "refused" replied '.fresh.ok'
   check G4 "the port confirmed through the proxy" "silent" "it answers" shut_both 8101
   check G4 "opening it again" "applied without a trial" "not applied" applies edit tcp-8101 everyone
+  proxy_on_ipv6
+}
+proxy_on_ipv6() {
+  local VIA_HOST=$SERVER6 VIA_FROM=$NEAR6
+  stage "through a trusted proxy over IPv6"
+  check G4 "the way in through the proxy over IPv6" "proxied, from the IPv6 address" \
+    "told otherwise" enters proxied "$NEAR6"
+  ask held-edit tcp-8101 server
+  held_keep "to the proxy over IPv6"
+  check G4 "the port confirmed through the proxy over IPv6" "silent" "it answers" shut_both 8101
+  check G4 "opening it again through the proxy" "applied without a trial" "not applied" \
+    applies edit tcp-8101 everyone
 }
 way_is() { ask call guard.firewall.get '{}' && replied --arg way "$1" '.data.entry.way == $way'; }
 
@@ -502,7 +695,7 @@ keep_over_tmux() {
 }
 kept_over_ssh() {
   local said
-  said=$(fresh_ssh keel guard keep) || return 1
+  said=$("${1:-fresh_ssh}" keel guard keep) || return 1
   echo "$said"
   grep -qx 'the change is kept' <<<"$said"
 }
@@ -664,6 +857,7 @@ services
 flush_and_ports
 expiry
 reboots
+over_ipv6
 through_a_proxy
 locks_out
 off_and_removal
