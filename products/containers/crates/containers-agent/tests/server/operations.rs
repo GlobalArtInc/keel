@@ -134,9 +134,11 @@ fn every_kind_of_container_gets_the_operations_of_its_row() {
     );
 }
 
+type Act = fn(&Server, Value) -> String;
+
 #[test]
 fn a_container_that_may_be_gone_once_it_stops_is_left_as_it_is_for_who_has_to_keep_it() {
-    let acts: [(&str, bool, fn(&Server, Value) -> String); 3] = [
+    let acts: [(&str, bool, Act); 3] = [
         ("start", false, |server, request| {
             key(server.start(&asked(request)))
         }),
