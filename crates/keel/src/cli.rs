@@ -18,7 +18,7 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use crate::VERSION;
 use crate::agent::{self, CheckArgs};
-use crate::backup::{self, BackupCliError, RESTORE_CLI, describe_manifest};
+use crate::backup::{self, BackupCliError, RESTORE_CLI, describe_manifest, warn_of_left_out};
 use crate::doctor::SupportCliError;
 use crate::error::{Error, describe};
 use crate::fetch::FetchArgs;
@@ -819,6 +819,7 @@ impl Runtime {
                     serde_json::to_string_pretty(&manifest)
                         .unwrap_or_else(|_| describe_manifest(&manifest))
                 );
+                warn_of_left_out(&manifest);
                 return Ok(());
             }
             Some(BackupAction::Fetch(fetch)) => return self.fetch(config, named, *fetch).await,
@@ -838,6 +839,7 @@ impl Runtime {
             created.bytes,
             describe_manifest(&created.manifest)
         );
+        warn_of_left_out(&created.manifest);
         Ok(())
     }
 
@@ -902,6 +904,9 @@ impl Runtime {
                     .unwrap_or_default(),
                 fallback.display()
             );
+        }
+        for left in &restored.config_left_out {
+            println!("configuration: {left}");
         }
         if !note.sources.is_empty() {
             println!("sources restored: {}", note.sources.join(", "));

@@ -1092,6 +1092,28 @@ runuser -u keel -- keel ctl backup.list
 - The schedule never sends or removes archives you make yourself. An archive that waits for its restore
   at the next start is not removed either, and cannot be deleted.
 
+### Files a backup leaves out
+
+A backup of the panel runs without root and leaves out the files of `/etc/keel` that only root may read.
+The backup itself is whole and good: `keel backup`, `keel backup inspect`, the log of the task and `keel
+restore` name every such file in a warning. Keep a copy of them yourself, as root and apart from the
+backups.
+
+`/etc/keel/mail-keys.key` is always among them. It seals the keys that sign the mail of your domains, and
+the backup holds only the sealed keys. A restore on the same server finds the file in its place. On another
+server the domain keys are made anew without it, so the DNS records of your mail domains change. To keep
+the keys and the records, carry the file over as root, before the restore or after it, in place of the one
+the new server has made for itself:
+
+```
+scp -p root@old-server:/etc/keel/mail-keys.key /etc/keel/mail-keys.key
+chown root:root /etc/keel/mail-keys.key
+chmod 0600 /etc/keel/mail-keys.key
+```
+
+Versions up to 0.8.0-rc.81 stopped every backup at this file with "Permission denied". After the update
+backups work again without anything to set up.
+
 ## When the server is gone
 
 The scheduled copies of the panel in the storage bring the panel back on another server. You need the
@@ -1122,7 +1144,9 @@ the copies. The databases, letters and files of the customers are in the backups
    ```
 
    When `keel restore` names a tree with `agent.yaml`, copy that file to `/etc/keel` as root and restart
-   `keel-privileged.service` before the start.
+   `keel-privileged.service` before the start. It also names the files the copy does not have. If you still
+   have `/etc/keel/mail-keys.key` of the old server, put it in place now, or the DNS records of your mail
+   domains change: [Files a backup leaves out](#files-a-backup-leaves-out).
 
 ### The hosting after that
 

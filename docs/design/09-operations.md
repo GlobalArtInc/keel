@@ -635,7 +635,8 @@ stopped, and its configuration is not touched.
   When the signer cannot tell who sent a letter, it leaves the letter unsigned. The setup makes no keys of domains: while there is no
   `signers`, every letter goes unsigned.
 - `/etc/keel/mail-keys.key`, `0600` of root, is the key that seals the private keys of the domains. It is
-  made once, from 32 bytes of the generator of the kernel, and never written again.
+  made once, from 32 bytes of the generator of the kernel, and never written again. A backup of the panel
+  leaves it out and says so ("Backup and restore").
 - `/etc/keel/agent.yaml` gets the class `mail_signing` of the product `panel` when it does not have it
   ([06-host.md](06-host.md)); then `keel-privileged.service` is restarted.
 
@@ -1140,7 +1141,8 @@ and the schema versions of the modules. It contains:
 - the database: a logical `COPY` dump of every base table of the schema, taken in one `REPEATABLE
   READ` snapshot over the kernel's own connection with the column list in each statement and the
   generated columns left out; `pg_dump` is not consulted, since the archive has one reader;
-- `/etc/keel/` in full (regular files), `instance.id` and the TLS material of the data directory;
+- the regular files of `/etc/keel/` without those for root alone (below), `instance.id` and the TLS
+  material of the data directory;
   brand assets live in a table of the `settings` module and travel with the dump, and plugins
   join with M7;
 - contributions of every loaded module through `BackupSource` (for example the zone files
@@ -1152,6 +1154,23 @@ A backup can be made without the data of customers. A source that carries such d
 server, and `hosting_mail.maildirs`, the letters. They do not run then, and the manifest names them in
 `omitted`; an archive of an earlier version has no such field and left nothing out. The other sources
 learn it from `BackupDir::customer_data()`. `keel backup` and `backup.create` always take everything.
+
+The backup runs as `keel` and goes on without the files of `/etc/keel` that are for root alone. The
+manifest names each in `leftOut` with the field `file`, and with `without`, what a restore without it
+means, when a module has said so; an archive of an earlier version has no such list. The same is said as a
+warning by `keel backup`, `keel backup inspect` and `keel restore`, in the log of the task of
+`backup.create` and of a scheduled copy, and in the journal of the service. Left out is
+
+- a file a source names with `BackupSource::root_file(file, without)`, whoever runs the backup and whatever
+  its mode is. `hosting-mail` names `mail-keys.key`: the database holds the keys of the mail domains sealed
+  with it, so an archive never has both. After a restore on a server that has another `mail-keys.key` or
+  none, the domain keys are made anew and their DNS records change, unless root copies the file over from
+  the old server, before the restore or after it;
+- a file or directory, such as `node.yaml`, that root owns and neither others nor a group but that of root
+  may read, when the backup is denied it, and also when root runs the backup and could read it.
+
+`config.yaml` is never left out: when it cannot be read, the backup fails, whoever owns it. So does
+every other read that fails, also in the data directory.
 
 `keel backup [--out <path>] [--with-secret-key]` writes the archive, by default
 `<data_dir>/backups/keel-<version>-<instant>.tar.zst`, never over an existing one; `keel backup inspect

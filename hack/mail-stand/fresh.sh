@@ -19,6 +19,9 @@ may reach its socket and keys, that the agent makes keys which sign and empties 
 could be told a false sender, that a second setup changes nothing, that a filter root adds later
 gets the mail of the programs back, that a setup cut short is finished by the next one, and that
 uninstall.sh leaves the mail working.
+
+Before that it backs the panel up as the user keel, by hand and by the schedule, and restores it:
+both backups name the sealing key and another file of root as left out.
 EOF
 }
 
@@ -602,6 +605,65 @@ uninstalled() {
   expect_unsigned U3 "a letter after uninstall.sh --purge"
 }
 
+BACKUPS=/var/lib/keel/backups
+BY_ROOT=/etc/keel/by-root.key
+as_keel() { (cd /var/lib/keel && runuser -u keel -- "$KEEL" "$@"); }
+says_what_is_left_out() {
+  cat "$1"
+  grep -F 'mail-keys.key of the configuration directory is not in the backup' "$1" \
+    | grep -F 'their DNS records change' \
+    && grep -F 'by-root.key of the configuration directory is not in the backup' "$1"
+}
+lists_what_is_left_out() {
+  as_keel backup inspect "$1" >work/manifest.json && cat work/manifest.json \
+    && jq -e '[.leftOut[].file] == ["by-root.key", "mail-keys.key"]
+      and (.leftOut[1].without | test("their DNS records change"))
+      and (.config | index("agent.yaml") != null and index("mail-keys.key") == null)' work/manifest.json
+}
+backs_up_by_hand() {
+  as_keel backup --out "$BACKUPS/by-hand.tar.zst" >work/backup.log 2>&1 || { cat work/backup.log; return 1; }
+  says_what_is_left_out work/backup.log
+}
+has_taken_the_scheduled_one() {
+  local task
+  ctl cron.job.run id=backup.schedule.hourly
+  task=$(ctl task.list | jq -er '[.data.data[] | select(.function == "backup.schedule.take")][0].id') \
+    || return 1
+  ctl task.get "id=$task" >work/task.json && jq -e '.data.state == "done"' work/task.json
+}
+backs_up_on_schedule() {
+  ctl backup.schedule.edit enabled=true "schedule=* * * * *" customerData=false keepLocal=3 || return 1
+  eventually 180 has_taken_the_scheduled_one || { cat work/task.json; return 1; }
+  ctl backup.schedule.edit enabled=false "schedule=* * * * *" keepLocal=3
+  jq -r '.data.logTail[]' work/task.json >work/scheduled.log
+  says_what_is_left_out work/scheduled.log \
+    && lists_what_is_left_out "$BACKUPS/$(jq -r '.data.result.file' work/task.json)"
+}
+restores() {
+  local before status=0
+  before=$(stat -c '%U:%G %a %i' "$SEAL") || return 1
+  systemctl stop keel.service
+  as_keel restore "$BACKUPS/by-hand.tar.zst" >work/restore.log 2>&1 || status=1
+  systemctl start keel.service
+  says_what_is_left_out work/restore.log && [ "$status" -eq 0 ] \
+    && [ -f "$BACKUPS/by-hand.etc/agent.yaml" ] && [ ! -e "$BACKUPS/by-hand.etc/mail-keys.key" ] \
+    && [ "$(stat -c '%U:%G %a %i' "$SEAL")" = "$before" ]
+}
+backed_up() {
+  install -o root -g root -m 0600 /dev/null "$BY_ROOT"
+  verdict V1 "keel backup as keel" "it ends well and names what it leaves out" "it does not" \
+    backs_up_by_hand
+  verdict V1 "the manifest of that backup" "it names the sealing key and the other file" \
+    "it does not" lists_what_is_left_out "$BACKUPS/by-hand.tar.zst"
+  verdict V2 "a scheduled backup" "it ends well, its log and its manifest name them" "it does not" \
+    backs_up_on_schedule
+  verdict V3 "keel restore as keel" "it names them again and leaves the sealing key as it is" \
+    "it does not" restores
+  verdict V3 "the row Mail after that" "on, nothing to install" "it is not" eventually 90 shows_on
+  verdict V3 "keel on the sealing key" "refused" "let in" is_shut_file keel "$SEAL"
+  rm -f "$BY_ROOT"
+}
+
 scenario() {
   installed || return 0
   people
@@ -623,6 +685,7 @@ scenario() {
   filter_of_root_later
   rules_skipped_later
   cut_short
+  backed_up
   uninstalled
 }
 

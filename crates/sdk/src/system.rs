@@ -637,8 +637,31 @@ pub struct BackupManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omitted: Vec<String>,
     pub config: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<BackupLeftOut>,
     pub data: Vec<String>,
     pub secret_key: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupLeftOut {
+    pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without: Option<String>,
+}
+
+impl fmt::Display for BackupLeftOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} of the configuration directory is not in the backup, since it is for root alone: {}",
+            self.file,
+            self.without
+                .as_deref()
+                .unwrap_or("as root, keep a copy of it yourself")
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

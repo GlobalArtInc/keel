@@ -10,7 +10,7 @@ use keel_kernel::instance::SECRET_KEY_FILE;
 use keel_kernel::loader::{BootError, Sections};
 use keel_kernel::secret::Key;
 use keel_kernel::{Config, Storage};
-use keel_sdk::system::BackupManifest;
+use keel_sdk::system::{BackupLeftOut, BackupManifest};
 use zeroize::Zeroizing;
 
 use crate::error::Error;
@@ -54,6 +54,7 @@ pub(crate) struct Restored {
     pub(crate) skipped_tables: Vec<String>,
     pub(crate) config_kept: Vec<String>,
     pub(crate) config_fallback: Option<PathBuf>,
+    pub(crate) config_left_out: Vec<BackupLeftOut>,
     pub(crate) files_written: usize,
     pub(crate) sources_skipped: Vec<String>,
     pub(crate) secret_key: Option<PathBuf>,
@@ -187,6 +188,7 @@ impl Runtime {
                 skipped_tables: loaded.skipped,
                 config_kept: files.etc.kept,
                 config_fallback: files.etc_fallback,
+                config_left_out: manifest.left_out.clone(),
                 files_written: files.etc.written.len() + files.data.written.len(),
                 sources_skipped: sources.skipped,
                 secret_key,
@@ -232,6 +234,9 @@ impl Runtime {
                 tables = restored.note.tables,
                 "{RESTORE_BOOT} restored the archive the request named"
             );
+            for left in &restored.config_left_out {
+                tracing::warn!("{left}");
+            }
         }
         if let Some(note) = Note::consume(&config.data_dir).map_err(BootError::from)? {
             tracing::info!(
@@ -340,6 +345,12 @@ pub(crate) mod terminal {
     }
 }
 
+pub(crate) fn warn_of_left_out(manifest: &BackupManifest) {
+    for left in &manifest.left_out {
+        eprintln!("warning: {left}");
+    }
+}
+
 pub(crate) fn describe_manifest(manifest: &BackupManifest) -> String {
     let products: Vec<String> = manifest
         .products
@@ -430,6 +441,7 @@ mod tests {
             sources: vec!["dns.zonefiles".into()],
             omitted: Vec::new(),
             config: vec!["config.yaml".into()],
+            left_out: Vec::new(),
             data: Vec::new(),
             secret_key: true,
         };
