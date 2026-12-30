@@ -1,4 +1,4 @@
-mod draft;
+pub(super) mod draft;
 mod live;
 
 use std::collections::BTreeSet;
@@ -32,7 +32,7 @@ const PATIENCE: Duration = Duration::from_secs(3);
 const MEASURING: Duration = Duration::from_secs(3);
 const SWEEPING: Duration = Duration::from_millis(500);
 const SWEPT: usize = 4096;
-const MIB: u32 = 20;
+pub(super) const MIB: u32 = 20;
 
 #[derive(Clone)]
 pub struct Ports {
@@ -90,6 +90,8 @@ pub struct DiskTrashArgs {
     pub epoch: i64,
     pub disk: Option<Id>,
 }
+
+pub(super) type Laid = BTreeSet<(String, String, Option<u64>)>;
 
 struct Work<'a> {
     parts: &'a Parts,
@@ -373,12 +375,10 @@ impl<'a> Work<'a> {
     }
 
     fn shaped(&self, draft: &Draft<'_>, source: Option<&File>) -> Result<File, AgentOpError> {
-        let boot = self.parts.facts.boot_id();
-        let origin =
-            Origin::of(self.record.id, self.disk, boot, source).map_err(|error| failed(&error))?;
-        draft.shaped(
-            self.parts.disk.volumes.as_ref(),
-            &origin,
+        shaped(
+            self.parts,
+            draft,
+            (self.record.id, self.disk),
             source,
             self.bytes,
         )
@@ -397,6 +397,18 @@ impl<'a> Work<'a> {
     }
 }
 
+pub(super) fn shaped(
+    parts: &Parts,
+    draft: &Draft<'_>,
+    (machine, disk): (Id, Id),
+    source: Option<&File>,
+    bytes: u64,
+) -> Result<File, AgentOpError> {
+    let boot = parts.facts.boot_id();
+    let origin = Origin::of(machine, disk, boot, source).map_err(|error| failed(&error))?;
+    draft.shaped(parts.disk.volumes.as_ref(), &origin, source, bytes)
+}
+
 fn file<'a>(storage: &'a Storage, record: &MachineRecord, disk: Id) -> MachineFile<'a> {
     storage.machine(record.id).disk(record.files(), disk)
 }
@@ -411,14 +423,14 @@ fn there(disk: &MachineFile<'_>, access: OFlags) -> Result<(File, File), AgentOp
         .ok_or_else(|| AgentOpError::new(NOT_FOUND, "the storage has no such disk"))
 }
 
-fn shrink() -> AgentOpError {
+pub(super) fn shrink() -> AgentOpError {
     AgentOpError::new(
         SHRINK,
         "the disk is bigger than that, and no disk is made smaller",
     )
 }
 
-fn owned(record: &MachineRecord) -> Result<(), AgentOpError> {
+pub(super) fn owned(record: &MachineRecord) -> Result<(), AgentOpError> {
     match record.ownership {
         Ownership::Owned => Ok(()),
         Ownership::Quarantined => Err(AgentOpError::new(
@@ -480,7 +492,7 @@ fn offered(policy: &NodePolicy, machine: Id, storage: &str) -> bool {
     offered
 }
 
-fn opened(
+pub(super) fn opened(
     policy: &NodePolicy,
     needed: impl Fn(&str) -> bool,
 ) -> Result<Vec<Storage>, AgentOpError> {
@@ -576,28 +588,38 @@ pub(super) fn adopted(
         let mut sets = folder.sets().map_err(|error| failed(&error))?;
         sets.retain(|(known, _)| *known == set);
         for (_, dir) in &sets {
-            for name in disks(dir).map_err(|error| failed(&error))? {
-                let disk = single(dir, &name, OFlags::RDONLY).map_err(|error| failed(&error))?;
-                let bytes = disk.as_ref().map(qcow2::size).transpose();
-                let bytes = bytes.map_err(|error| failed(&error))?;
-                found.insert((storage.name().to_owned(), name, bytes));
-            }
+            found.extend(laid(&storage, dir)?);
         }
     }
     let Some(set) = noted else {
         return Ok(machine);
     };
-    let described = spec.disks.iter().map(|disk| {
-        let bytes = disk.size_mib << MIB;
-        (disk.storage.clone(), disk_file(disk.id), Some(bytes))
-    });
-    if found == described.collect::<BTreeSet<_>>() {
+    if found == expected(spec) {
         Ok(set)
     } else {
         Err(unfit(
             "the disks of the set are not those of the description",
         ))
     }
+}
+
+pub(super) fn laid(storage: &Storage, dir: &File) -> Result<Laid, AgentOpError> {
+    let mut found = Laid::new();
+    for name in disks(dir).map_err(|error| failed(&error))? {
+        let disk = single(dir, &name, OFlags::RDONLY).map_err(|error| failed(&error))?;
+        let bytes = disk.as_ref().map(qcow2::size).transpose();
+        let bytes = bytes.map_err(|error| failed(&error))?;
+        found.insert((storage.name().to_owned(), name, bytes));
+    }
+    Ok(found)
+}
+
+pub(super) fn expected(spec: &MachineSpec) -> Laid {
+    let described = spec.disks.iter().map(|disk| {
+        let bytes = disk.size_mib << MIB;
+        (disk.storage.clone(), disk_file(disk.id), Some(bytes))
+    });
+    described.collect()
 }
 
 fn unfit(why: &str) -> AgentOpError {
@@ -637,7 +659,7 @@ pub(super) fn note(policy: &NodePolicy, record: &MachineRecord) -> Result<(), Ag
     Ok(())
 }
 
-fn agreed(storage: &Storage, record: &MachineRecord) -> Result<(), AgentOpError> {
+pub(super) fn agreed(storage: &Storage, record: &MachineRecord) -> Result<(), AgentOpError> {
     told(storage.machine(record.id).agrees(record))
 }
 
@@ -655,7 +677,7 @@ fn told(agrees: io::Result<bool>) -> Result<(), AgentOpError> {
     ))
 }
 
-fn clear(parts: &Parts, policy: &NodePolicy, record: &MachineRecord, number: Id) {
+pub(super) fn clear(parts: &Parts, policy: &NodePolicy, record: &MachineRecord, number: Id) {
     let outgoing = record.outgoing();
     if outgoing.is_empty() {
         return;
@@ -668,19 +690,20 @@ fn clear(parts: &Parts, policy: &NodePolicy, record: &MachineRecord, number: Id)
         }
     };
     for set in outgoing {
-        if let Err(error) = carry_off(parts, policy, &storages, record, set, number) {
+        let carried = (number, Duration::ZERO);
+        if let Err(error) = carry_off(parts, policy, &storages, record, set, carried) {
             tracing::warn!(machine = %record.id, %set, %error, "a retired set of a machine stays");
         }
     }
 }
 
-fn carry_off(
+pub(super) fn carry_off(
     parts: &Parts,
     policy: &NodePolicy,
     storages: &[Storage],
     record: &MachineRecord,
     set: FileSet,
-    number: Id,
+    (number, patience): (Id, Duration),
 ) -> Result<(), AgentOpError> {
     let mut held = Vec::new();
     for storage in storages {
@@ -704,7 +727,7 @@ fn carry_off(
                 .map_err(|error| failed(&error))?;
             continue;
         }
-        let trash = storage.trash(Duration::ZERO)?;
+        let trash = storage.trash(patience)?;
         machine.seed(set).remove()?;
         trash
             .take(record.id, number, &dir, &set.to_string())
@@ -810,7 +833,7 @@ fn discard_folder(
     }
 }
 
-fn claims(parts: &Parts, set: &File) -> Result<Vec<File>, AgentOpError> {
+pub(super) fn claims(parts: &Parts, set: &File) -> Result<Vec<File>, AgentOpError> {
     let mut held = Vec::new();
     for name in disks(set).map_err(|error| failed(&error))? {
         let disk = regular(set, name.as_str(), OFlags::RDWR).map_err(|error| failed(&error))?;
@@ -822,7 +845,7 @@ fn claims(parts: &Parts, set: &File) -> Result<Vec<File>, AgentOpError> {
     Ok(held)
 }
 
-fn claimed(parts: &Parts, disk: &File) -> Result<(), AgentOpError> {
+pub(super) fn claimed(parts: &Parts, disk: &File) -> Result<(), AgentOpError> {
     match parts.disk.volumes.claim(disk) {
         Ok(true) => Ok(()),
         Ok(false) => Err(AgentOpError::new(
@@ -833,7 +856,7 @@ fn claimed(parts: &Parts, disk: &File) -> Result<(), AgentOpError> {
     }
 }
 
-fn active(hypervisor: &dyn Hypervisor, id: MachineId) -> Result<bool, AgentOpError> {
+pub(super) fn active(hypervisor: &dyn Hypervisor, id: MachineId) -> Result<bool, AgentOpError> {
     match hypervisor.domain(id) {
         Ok(domain) => Ok(domain.state.active()),
         Err(HypervisorError::Missing) => Ok(false),

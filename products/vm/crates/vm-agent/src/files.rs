@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
-use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use rustix::path::Arg;
 use rustix::process::{getegid, geteuid};
@@ -32,8 +32,8 @@ const FILE_LIMIT: usize = 64 * 1024;
 const SUFFIX: &str = ".json";
 pub(crate) const MACHINES: &str = "machines";
 const DISK_SUFFIX: &str = ".qcow2";
-const VARIABLES: &str = "nvram.fd";
-const SEED: &str = "seed.iso";
+pub(crate) const VARIABLES: &str = "nvram.fd";
+pub(crate) const SEED: &str = "seed.iso";
 const SNAPSHOTS: &str = "snapshots";
 const NOTE: &str = "set.json";
 const NOTE_VERSION: u32 = 1;
@@ -367,6 +367,33 @@ impl SetFolder<'_> {
     pub(crate) fn made(self) -> io::Result<File> {
         kept(&self.machine.made()?, &self.set.to_string(), PASSED_THROUGH)
     }
+
+    pub(crate) fn enter(self, work: &File) -> io::Result<()> {
+        let machine = self.machine.made()?;
+        let name = self.set.to_string();
+        if let Some(set) = folder(work, name.as_str())? {
+            power::step("open the directory")?;
+            rustix::fs::fchmod(&set, PASSED_THROUGH)?;
+            sync_directory(&set)?;
+            power::step("rename")?;
+            let flags = RenameFlags::NOREPLACE;
+            rustix::fs::renameat_with(work, &name, &machine, &name, flags)?;
+        }
+        sync_directory(&machine)?;
+        sync_directory(work)
+    }
+
+    pub(crate) fn erase(self) -> io::Result<()> {
+        let Some(machines) = folder(self.machine.storage, MACHINES)? else {
+            return Ok(());
+        };
+        let name = self.machine.id.to_string();
+        if let Some(machine) = folder(&machines, name.as_str())? {
+            erased(&machine, &self.set.to_string())?;
+            removed_if_empty(&machines, &name)?;
+        }
+        Ok(())
+    }
 }
 
 impl<'a> MachineFile<'a> {
@@ -419,7 +446,33 @@ fn failed(error: &io::Error) -> AgentOpError {
     AgentOpError::new(IO, format!("the storage of the machine: {error}"))
 }
 
-fn removed_if_empty(at: &File, name: &str) -> io::Result<bool> {
+pub(crate) fn erased(at: &File, name: &str) -> io::Result<()> {
+    if let Some(dir) = folder(at, name)? {
+        discard(&dir, SEED)?;
+        for name in names(&dir)? {
+            unlink(&dir, name.as_str())?;
+        }
+        sync_directory(&dir)?;
+    }
+    if removed_if_empty(at, name)? {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "something came into the folder of the set while it was removed",
+        ))
+    }
+}
+
+pub(crate) fn moved(file: &File, from: &File, name: &str, onto: &File) -> io::Result<()> {
+    private(file)?;
+    sealed(file, GROUP_READS)?;
+    power::step("rename")?;
+    rustix::fs::renameat_with(from, name, onto, name, RenameFlags::NOREPLACE)?;
+    sync_directory(onto)?;
+    sync_directory(from)
+}
+
+pub(crate) fn removed_if_empty(at: &File, name: &str) -> io::Result<bool> {
     power::step("remove the directory")?;
     match rustix::fs::unlinkat(at, name, AtFlags::REMOVEDIR) {
         Ok(()) | Err(Errno::NOENT) => sync_directory(at).map(|()| true),
@@ -690,7 +743,7 @@ pub(crate) fn unlink(dir: &File, name: impl Arg) -> io::Result<()> {
     }
 }
 
-fn discard(dir: &File, name: &str) -> io::Result<()> {
+pub(crate) fn discard(dir: &File, name: &str) -> io::Result<()> {
     unlink(dir, temporary(name))?;
     unlink(dir, name)?;
     sync_directory(dir)

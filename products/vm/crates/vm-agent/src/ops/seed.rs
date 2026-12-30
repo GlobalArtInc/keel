@@ -157,8 +157,7 @@ fn write(parts: &Parts, scope: &dyn AgentScope, args: &SeedWriteArgs) -> Result<
     Ledger::of(&policy, &parts.at_work).once(args.operation, SEED_WRITE, args, || {
         let machine = MachineId::from(args.machine);
         let record = Machines::of(&policy).current(machine, args.epoch)?;
-        args.valid()?;
-        let image = args.sources.image(&record.spec.interfaces)?;
+        let image = args.sources.checked(args.sealed, &record.spec.interfaces)?;
         Storage::open(&policy, beside(&record)?)?
             .machine(record.id)
             .seed(record.files())
@@ -176,17 +175,20 @@ pub(super) fn beside(record: &MachineRecord) -> Result<&str, AgentOpError> {
     Ok(&disk.storage)
 }
 
-impl SeedWriteArgs {
-    fn valid(&self) -> Result<(), AgentOpError> {
+impl SeedSources {
+    pub(super) fn checked(
+        &self,
+        sealed: bool,
+        interfaces: &[InterfaceSpec],
+    ) -> Result<Vec<u8>, AgentOpError> {
         rule(
-            self.sealed == self.sources.secrets.is_none(),
+            sealed == self.secrets.is_none(),
             "secrets: a sealed seed takes none, and one that is not sealed names them, if only as empty",
         )?;
-        self.sources.valid()
+        self.valid()?;
+        self.image(interfaces)
     }
-}
 
-impl SeedSources {
     fn valid(&self) -> Result<(), AgentOpError> {
         rule(
             hostname(&self.hostname),

@@ -4,7 +4,7 @@ use std::time::Duration;
 use keel::prelude::*;
 
 use super::power::{SETTLING, StartGate};
-use super::{CLASS, disk, power, seed};
+use super::{CLASS, disk, power, seed, set};
 use crate::errors::{EXISTS, FILES, IO, NOT_FOUND};
 use crate::hypervisor::{Hypervisor, HypervisorError};
 use crate::ledger::Ledger;
@@ -158,7 +158,8 @@ fn quarantine(
 
 fn forget(parts: &Parts, scope: &dyn AgentScope, args: &MachineArgs) -> Result<(), AgentOpError> {
     let policy = NodePolicy::of(scope)?;
-    Ledger::of(&policy, &parts.at_work).once(args.operation, MACHINE_FORGET, args, || {
+    let ledger = Ledger::of(&policy, &parts.at_work);
+    ledger.once(args.operation, MACHINE_FORGET, args, || {
         let id = MachineId::from(args.machine);
         let machines = Machines::of(&policy);
         let record = machines.leaving(id, args.epoch)?;
@@ -189,8 +190,12 @@ fn forget(parts: &Parts, scope: &dyn AgentScope, args: &MachineArgs) -> Result<(
             power::remove_variables(storage, record)?;
         }
         for (storage, record) in &places {
+            set::left(parts, scope, storage, record)?;
             disk::tidied(parts, scope, storage, record.id, None)?;
             storage.machine(record.id).remove_empty(record)?;
+        }
+        if let Some(set) = record.as_ref().and_then(MachineRecord::unfinished) {
+            set::ended(&ledger, set.id())?;
         }
         machines.remove(id)
     })

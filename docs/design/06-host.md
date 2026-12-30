@@ -2556,14 +2556,17 @@ The probe tells the panel that VLAN, and the screens of the node and of the netw
 | `vm.host.inventory` | the machines libvirt or the agent knows, 1 to 200 a page in the order of their ids: whether libvirt has it (`defined`), state, its reason, autostart, whether the description could be read (`described`), the MACs of the interfaces, the addresses, the ownership, the epoch, the revision, the `set` and the `making` of its record, and as `strange` what lies in its folders and [has no record](14-backups.md#sets-of-files) |
 | `vm.machine.put` | writes the record of a machine: epoch, revision and description. Answers with what was kept. `vm.machine.error.files` when there is no record and the files in the storages [do not tell their set](14-backups.md#sets-of-files), or when a storage names a set the record has never run with |
 | `vm.machine.quarantine` | takes the right to start the machine away and leaves it as it is, running or not. A machine without a record is `host.error.not_found`, and its epoch is used up all the same |
-| `vm.machine.start` | starts a machine that is off: describes it to libvirt anew and answers with the exact `machineType`. A machine that has a process already is a success, paused or not |
+| `vm.machine.start` | starts a machine that is off: describes it to libvirt anew and answers with the exact `machineType`. A machine that has a process already is a success, paused or not. `vm.machine.error.set` while [another set of files](14-backups.md#sets-of-files) is being made for it |
 | `vm.machine.shutdown` | presses the power button and does not wait for the guest to end |
 | `vm.machine.stop` | takes the power away, from a machine that hangs too |
 | `vm.machine.reset` | presses the reset button of a machine that runs |
 | `vm.machine.reboot` | asks the guest of a machine that runs to reboot |
 | `vm.machine.resume` | lets a paused machine run on |
-| `vm.machine.forget` | removes the description of a machine that is off from libvirt, then its UEFI variables, its seed, its unfinished disks with their jobs, its empty folder and at last its record; `host.error.exists` while the machine is not off or a storage has a disk or a snapshot of it |
+| `vm.machine.forget` | removes the description of a machine that is off from libvirt, then its UEFI variables, its seed, its unfinished disks and its unfinished set with their jobs, its empty folder and at last its record; `host.error.exists` while the machine is not off or a storage has a disk or a snapshot of it |
 | `vm.seed.write` | writes the disk a guest reads its name, network and secrets from at its first start |
+| `vm.set.make` | prepares another [set of files](14-backups.md#sets-of-files) for a machine that is off, beside the one it runs with: `vm.machine.error.set` while another one is being made, `vm.disk.error.shrink` for a disk smaller than its source |
+| `vm.set.switch` | puts the prepared set in the place of the one in use and moves the former one to the trash; `vm.set.error.gone` when the set is not there, not finished or not that of the description |
+| `vm.set.drop` | removes a prepared set the machine does not use; `host.error.exists` for one it runs or has run with |
 | `vm.storage.prepare` | makes a mounted XFS volume a storage: four directories and the mark |
 | `vm.disk.create` | makes a disk of the record from an image of its storage, as a clone, or from nothing; `vm.machine.error.files` when the storage names a [set](14-backups.md#sets-of-files) the record has never run with |
 | `vm.disk.grow` | makes a disk bigger, of a machine that runs or is off; `vm.disk.error.shrink` for a smaller size |
@@ -2582,7 +2585,8 @@ The probe tells the panel that VLAN, and the screens of the node and of the netw
 
 `vm.machine.start` answers within 55 seconds, `vm.machine.stop` within 35, the other four that change the
 power within 15, `vm.net.apply` and `vm.net.drop` within 50, those of the jobs and the images within 15,
-`vm.net.check`, `vm.machine.forget` and those of the storages and the disks within 10, the others within 5.
+`vm.net.check`, `vm.machine.forget` and those of the storages, the disks and the sets within 10, the others
+within 5.
 `vm.host.probe`, `vm.host.inventory`, `vm.job.status`, `vm.job.list` and `vm.image.list` only read;
 `vm.net.check` changes nothing either, but holds the lock of its machine. A probe does not fail for
 a missing thing: the field stays empty, which is how the panel sees what is wrong with the node. Of a
@@ -2770,8 +2774,8 @@ machine that still has a disk there, in whatever set, or a snapshot is `host.err
 operation would find the disk again, so `vm.disk.trash` comes first. After that `forget` uses the epoch up,
 removes the description, what libvirt left of the machine (its AppArmor profile under
 `/etc/apparmor.d/libvirt` and its logs under `/var/log/libvirt/qemu`, which libvirt keeps for good), the
-[seed](#the-seed), the UEFI variables, the unfinished disks of the machine with their jobs, its folders and
-the record, in this order: the places are known from the record alone, and the seed may hold
+[seed](#the-seed), the UEFI variables, the unfinished set and disks of the machine with their jobs, its folders
+and the record, in this order: the places are known from the record alone, and the seed may hold
 secrets. A profile or a log that cannot be removed holds nothing back and is named in the journal. A seed that
 cannot be removed is `host.error.io` and a job that has not ended yet
 `host.error.busy`; the record stays and the repeat goes on. A folder with something in it the node did not
@@ -2982,7 +2986,7 @@ the panel asks once for `vm.storage.prepare`:
 | `machines/<id>/<set>/` | 0711, both levels | a [set of the files](14-backups.md#sets-of-files) of a machine: its disks, `<disk id>.qcow2`, and beside the first one its seed and its UEFI variables |
 | `machines/<id>/set.json` | 0600 | the set the machine runs with, for the day its record is lost |
 | `images/` | 0711 | the [images](#the-images), `<digest>.qcow2`, mode 0444 |
-| `work/<number>/` | 0700 | what the operation with this number has not finished: the draft of a disk or the files of the work on an image |
+| `work/<number>/` | 0700 | what the operation with this number has not finished: the draft of a disk, a [set of files](14-backups.md#sets-of-files) that is not in use yet, or the files of the work on an image |
 | `trash/<id>-<number>/` | 0700 | the folder of a machine with its sets, or one disk of it, as the operation with this number took it away |
 | `.keel-reserve` | 0600 | 4 MiB of nothing, which the trash takes from when the volume has no room |
 | `.keel-storage` | 0600 | the mark: the name the storage has in the policy |
@@ -3005,7 +3009,7 @@ A volume that is not XFS or does not clone is `vm.disk.error.clones`. The agent 
 of cloning it.
 
 No path is taken from the panel. A storage is a name of the policy, for a disk the one its record has, a disk is
-an id of the record, an image is its [digest](#the-images). Every directory and file on the way is opened from
+an id of the record or of a set that is being made, an image is its [digest](#the-images). Every directory and file on the way is opened from
 the one above it, and a link and another volume mounted inside the storage are `host.error.io`. So is a second
 name of a disk or an image when a disk is made or grown; the trash takes a disk all the same, or its machine
 could never be deleted, and the second name, which only root gives, keeps the data past the 24 hours. An image

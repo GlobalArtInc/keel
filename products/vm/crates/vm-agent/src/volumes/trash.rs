@@ -228,6 +228,18 @@ impl Storage {
         sync_directory(&self.part(MACHINES)?)
     }
 
+    pub(crate) fn thrown(&self, machine: Id, number: Id, time: Duration) -> io::Result<u64> {
+        let mut measure = Measure {
+            until: Instant::now() + time,
+            whole: true,
+        };
+        let found = measure.folder(&self.part(TRASH)?, &entry(machine, number), BELOW)?;
+        if !measure.whole {
+            tracing::warn!(%machine, %number, "what went to the trash is counted in part");
+        }
+        Ok(found.unwrap_or(0))
+    }
+
     pub(crate) fn sweep(&self, mut budget: Budget) {
         let swept = self.locked(Duration::ZERO).and_then(|trash| match trash {
             Some(trash) => trash.expire(&mut budget).and_then(|()| self.refill()),

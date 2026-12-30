@@ -3435,6 +3435,7 @@ dependencies = [
  "keel",
  "keel-host",
  "keel-host-agent",
+ "keel-vm-agent",
  "keel-vm-libvirt",
  "nix",
  "rand 0.10.2",

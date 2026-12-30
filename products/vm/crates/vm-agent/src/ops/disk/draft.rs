@@ -6,14 +6,14 @@ use std::time::{Duration, Instant};
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
+use rustix::fs::{Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 
 use super::shrink;
 use crate::errors::{BUSY, IO, NOT_FOUND, of_a_job};
 use crate::files::{
-    FILE_MODE, GROUP_READS, content, created, folder, kept, names, power, put, sealed,
-    sync_directory, temporary, unlink,
+    FILE_MODE, GROUP_READS, content, created, folder, kept, names, power, put, removed_if_empty,
+    sealed, sync_directory, temporary, unlink,
 };
 use crate::job_id;
 use crate::volumes::{Storage, Volumes, WORK, cloned, failed, qcow2, single};
@@ -35,7 +35,7 @@ const FOR_THE_JOB: Mode = Mode::RUSR
     .union(Mode::ROTH)
     .union(Mode::WOTH);
 
-pub(super) struct Draft<'a> {
+pub(in crate::ops) struct Draft<'a> {
     storage: &'a Storage,
     jobs: &'a dyn AgentJobs,
     patience: Duration,
@@ -141,7 +141,7 @@ pub(super) fn drafts<'a>(
 }
 
 impl<'a> Draft<'a> {
-    pub(super) fn of(
+    pub(in crate::ops) fn of(
         storage: &'a Storage,
         jobs: &'a dyn AgentJobs,
         patience: Duration,
@@ -189,7 +189,7 @@ impl<'a> Draft<'a> {
             .ok_or_else(|| AgentOpError::new(IO, "qemu-img left a disk of another size"))
     }
 
-    pub(super) fn publish(
+    pub(in crate::ops) fn publish(
         &self,
         file: &File,
         onto: &File,
@@ -204,11 +204,18 @@ impl<'a> Draft<'a> {
         sync_directory(&dir)
     }
 
-    pub(super) fn tidy(&self) -> Result<(), AgentOpError> {
+    pub(in crate::ops) fn tidy(&self) -> Result<(), AgentOpError> {
         if self.ended(true)?.is_some() {
             self.forget_the_job()?;
         }
         self.removed().map_err(|error| failed(&error))
+    }
+
+    pub(in crate::ops) fn tidy_after(&self, machine: Id, disk: Id) -> Result<(), AgentOpError> {
+        match self.origin().map_err(|error| failed(&error))? {
+            Some(origin) if origin.belongs(machine, Some(disk)) => self.tidy(),
+            _ => Ok(()),
+        }
     }
 
     fn begun(&self, origin: &Origin) -> io::Result<File> {
@@ -300,11 +307,8 @@ impl<'a> Draft<'a> {
         unlink(&dir, FILE)?;
         unlink(&dir, temporary(ORIGIN))?;
         unlink(&dir, ORIGIN)?;
-        power::step("remove the directory")?;
-        match rustix::fs::unlinkat(&work, self.name(), AtFlags::REMOVEDIR) {
-            Ok(()) | Err(Errno::NOENT) => sync_directory(&work),
-            Err(error) => Err(error.into()),
-        }
+        sync_directory(&dir)?;
+        removed_if_empty(&work, &self.name()).map(drop)
     }
 
     fn dir(&self) -> io::Result<Option<File>> {
