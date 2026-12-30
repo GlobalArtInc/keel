@@ -213,6 +213,7 @@ protocol lmtp {
 pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     if !setup.is_check() {
         signer::give_way(setup)?;
+        setup.go_on()?;
     }
     let missing = setup.install_after(&PACKAGES, prepare)?;
     if setup.is_check() {
@@ -241,8 +242,9 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     if setup.is_check() {
         rehearse(setup, to_come, &drop_in)?;
     }
-    for owner in [&VMAIL, &signer::OWNER] {
-        user(setup, owner)?;
+    user(setup, &VMAIL)?;
+    if signer.is_some() {
+        user(setup, &signer::OWNER)?;
     }
     for (folder, rights) in FOLDERS {
         setup.own_folder(folder, rights)?;
@@ -254,7 +256,10 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     if passwords.content().is_none() {
         setup.write(&passwords, b"", SECRET, None)?;
     }
-    let mut changes = signer.prepare(setup)?;
+    let mut changes = match &mut signer {
+        Some(signer) => signer.prepare(setup)?,
+        None => Vec::new(),
+    };
     changes.push(Change {
         file: DROP_IN,
         found: drop_in,
@@ -274,18 +279,23 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         }
     }
     if !setup.is_check()
-        && let Err(refused) = accepted(setup)
+        && let Err(refused) = accepted(setup, signer.is_some())
     {
         for change in written.into_iter().rev() {
             setup.say(&format!("==> put {} back as it was", change.file));
             setup.restore(&change.found, &change.after)?;
         }
-        signer.put_back(setup)?;
+        if let Some(signer) = &signer {
+            signer.put_back(setup)?;
+        }
         return Err(refused);
     }
     setup.service(&DOVECOT_UNIT)?;
     setup.service(&POSTFIX_UNIT)?;
-    signer.turn_on(setup)
+    match signer {
+        Some(signer) => signer.turn_on(setup),
+        None => signer::stand_aside(setup),
+    }
 }
 
 pub(super) fn before_packages(setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -594,7 +604,7 @@ fn rehearse(setup: &Setup<'_>, to_come: &[&str], drop_in: &Found) -> Result<(), 
     }
 }
 
-fn accepted(setup: &Setup<'_>) -> Result<(), Fault> {
+fn accepted(setup: &Setup<'_>, has_signer: bool) -> Result<(), Fault> {
     dovecot_accepts(setup)?;
     accepts(setup, POSTFIX, &["check"], "postfix_check")?;
     let args = SETTINGS.map(|setting| setting.name);
@@ -602,7 +612,8 @@ fn accepted(setup: &Setup<'_>) -> Result<(), Fault> {
     let lines = lines_of(read.out.as_bytes());
     let is_ours = |setting: &Setting| setting.is_ours(&value_of(&lines, setting.name));
     match SETTINGS.iter().all(is_ours) {
-        true => signer::accepted(setup),
+        true if has_signer => signer::accepted(setup),
+        true => Ok(()),
         false => Err(Fault::refused(
             "postfix_check",
             format!("postfix does not read the settings of keel from {MAIN_CF}"),
@@ -794,6 +805,8 @@ grep -qx "$3" "$here/installed" 2>/dev/null && echo installed || exit 1
     case $1 in
       enable) : >"$here/$2.enabled" ;;
       start) : >"$here/$2.active" ;;
+      disable) rm "$here/$2.enabled" ;;
+      stop) rm "$here/$2.active" ;;
       mask) : >"$here/$2.masked" ;;
       daemon-reload) rm "$here/unread-units" ;;
     esac
@@ -872,6 +885,7 @@ fi
     const STOCK_MASTER: &str = "pickup unix n - y 60 1 pickup\ncleanup unix n - y - 0 cleanup\n";
     const FILTER_CONF: &str = "/etc/keel-mail-filter/rspamd.conf";
     const READY: &str = "/etc/keel-mail-filter/ready";
+    const OWN_FILTER: &str = "/etc/keel-mail-filter/own-filter";
     const SEAL: &str = "/etc/keel/mail-keys.key";
     const KEEL_POLICY: &str = "/etc/keel/agent.yaml";
     const KEEL_POLICY_TEXT: &str = include_str!("../../../../deploy/agent.yaml");
@@ -1205,7 +1219,7 @@ start keel-mail-filter.service
     #[test]
     fn what_cannot_be_prepared_is_refused_before_anything_changes() {
         type Case = (&'static str, &'static str, fn(&Room));
-        let cases: [Case; 29] = [
+        let cases: [Case; 27] = [
             ("not_debian", "apt-get", |room| {
                 room.remove("usr/bin/apt-get")
             }),
@@ -1234,19 +1248,6 @@ start keel-mail-filter.service
             ("postfix_taken", "sets virtual_maps", |room| {
                 room.put(MAIN_CF, "virtual_maps = hash:/etc/a\n");
             }),
-            (
-                "own_milter",
-                "non_smtpd_milters = inet:localhost:11332",
-                |room| {
-                    room.put(MAIN_CF, "non_smtpd_milters =\n  inet:localhost:11332\n");
-                },
-            ),
-            ("own_milter", "cleanup_service_name = pre", |room| {
-                room.put(MAIN_CF, "cleanup_service_name = pre\n");
-            }),
-            ("own_milter", "header_checks = regexp:/etc/a", |room| {
-                room.put(MAIN_CF, "header_checks = regexp:/etc/a\n");
-            }),
             ("own_milter", "no_header_body_checks", |room| {
                 let own = "  -o receive_override_options=no_header_body_checks\n";
                 room.put(
@@ -1255,6 +1256,10 @@ start keel-mail-filter.service
                 );
             }),
             ("own_master_cf", MASTER_CF, |room| room.remove(MASTER_CF)),
+            ("own_master_cf", MASTER_CF, |room| {
+                room.remove(MASTER_CF);
+                room.put(MAIN_CF, "header_checks = regexp:/etc/a\n");
+            }),
             ("policy", KEEL_POLICY, |room| {
                 room.put(KEEL_POLICY, "policy: [\n");
             }),
@@ -1457,35 +1462,78 @@ start keel-mail-filter.service
             (MASTER_CF, skips(&signed), &signed, skips(STOCK_MASTER)),
             (MASTER_CF, glued(&signed), &signed, glued(STOCK_MASTER)),
         ] {
+            let is_filter = file == MAIN_CF;
             room.put(file, &own);
             room.put("log", "");
             let answer = room.json();
-            assert_eq!(answer["refusal"]["key"], "own_milter");
-            let said = answer["refusal"]["detail"].as_str().unwrap();
-            assert!(
-                said.contains("run by root, takes the signer of keel out"),
-                "{said}"
-            );
-
-            let refused = room.run(APPLY).unwrap_err().to_string();
-            assert!(
-                refused.contains("has taken the signer of keel out"),
-                "{refused}"
-            );
+            if is_filter {
+                let steps = [
+                    "remove /etc/keel-mail-filter/ready",
+                    "write /etc/postfix/master.cf",
+                    "reload postfix.service",
+                    "disable keel-mail-filter.service",
+                    "stop keel-mail-filter.service",
+                    "write /etc/keel-mail-filter/own-filter",
+                ];
+                assert_eq!(answer["refusal"], Value::Null);
+                assert_eq!(answer["changes"], json!(steps));
+                room.run(APPLY).unwrap();
+            } else {
+                room.put(OWN_FILTER, "");
+                assert_eq!(answer["refusal"]["key"], "own_milter");
+                let said = answer["refusal"]["detail"].as_str().unwrap();
+                assert!(
+                    said.contains("run by root, takes the signer of keel out"),
+                    "{said}"
+                );
+                let refused = room.run(APPLY).unwrap_err().to_string();
+                assert!(
+                    refused.contains("has taken the signer of keel out"),
+                    "{refused}"
+                );
+            }
             assert_eq!(room.read(MASTER_CF), left);
-            assert_eq!(room.read("log"), "reload postfix.service\n");
+            let off = "disable keel-mail-filter.service\nstop keel-mail-filter.service\n";
+            let off = if is_filter { off } else { "" };
+            assert_eq!(room.read("log"), format!("reload postfix.service\n{off}"));
             assert!(!room.path(READY).exists());
+            assert_eq!(room.path(OWN_FILTER).exists(), is_filter);
 
             let before = room.files();
-            let refused = room.run(APPLY).unwrap_err().to_string();
-            assert!(refused.contains("The setup changes nothing"), "{refused}");
+            let again = room.run(APPLY);
+            assert_eq!(again.is_ok(), is_filter, "{again:?}");
             assert_eq!(room.files(), before);
+            if !is_filter {
+                room.put(OWN_FILTER, "");
+                let refused = room.run(APPLY).unwrap_err().to_string();
+                assert!(refused.contains("leaves postfix as it is"), "{refused}");
+                assert_eq!(room.files(), before);
+            }
 
             room.put(file, ours);
             room.run(APPLY).unwrap();
             assert_eq!(room.read(MASTER_CF), signed);
-            assert!(room.path(READY).exists());
+            assert!(room.path(READY).exists() && !room.path(OWN_FILTER).exists());
+            for state in ["enabled", "active"] {
+                assert!(room.path(&format!("{FILTER}.{state}")).exists(), "{state}");
+            }
         }
+
+        let taken = main.replace("virtual_transport = ", "virtual_transport = a:");
+        room.put(MAIN_CF, &(taken + "header_checks = pcre:/a\n"));
+        let refused = room.run(APPLY);
+        assert!(
+            matches!(
+                refused,
+                Err(Fault::Refused {
+                    key: "postfix_taken",
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(room.read(MASTER_CF), STOCK_MASTER);
+        assert!(!room.path(READY).exists() && !room.path(OWN_FILTER).exists());
 
         let smtps = "smtps inet n - y - - smtpd\n  -vo cleanup_service_name=keel-cleanup\n";
         for (own, master, named) in [
@@ -1512,8 +1560,101 @@ start keel-mail-filter.service
         room.remove("reload-fails");
         room.put("postfix.service.active", "");
         room.put("log", "");
-        assert!(room.run(APPLY).is_err());
+        room.run(APPLY).unwrap();
         assert_eq!(room.read("log"), "reload postfix.service\n");
+        assert!(room.path(OWN_FILTER).exists());
+    }
+
+    #[test]
+    fn a_server_with_a_filter_of_its_own_gets_the_mail_and_nothing_of_the_signer() {
+        let main = "myhostname = b\n";
+        let cleaned = STOCK_MASTER.to_owned() + "  -o header_checks=regexp:/etc/a\n";
+        let picked = STOCK_MASTER.replacen('\n', "\n  -o cleanup_service_name=pre\n", 1);
+        for (own, master, named) in [
+            (
+                "non_smtpd_milters =\n  inet:localhost:11332\n",
+                STOCK_MASTER,
+                "non_smtpd_milters = inet:localhost:11332",
+            ),
+            (
+                "cleanup_service_name = pre\n",
+                STOCK_MASTER,
+                "cleanup_service_name = pre",
+            ),
+            (
+                "header_checks = regexp:/etc/a\n",
+                STOCK_MASTER,
+                "header_checks = regexp:/etc/a",
+            ),
+            ("", cleaned.as_str(), "its own header_checks"),
+            (
+                "receive_override_options = no_header_body_checks\n",
+                picked.as_str(),
+                "cleanup_service_name=pre",
+            ),
+        ] {
+            let room = Room::with_mail();
+            room.put(MAIN_CF, &(main.to_owned() + own));
+            room.put(MASTER_CF, master);
+            assert_eq!(room.json()["refusal"], Value::Null, "{named}");
+            let said = room.run(TURN_ON).unwrap();
+            let is_note = |line: &&String| line.starts_with("note: ") && line.contains(named);
+            assert_eq!(said.iter().filter(is_note).count(), 1, "{said:?}");
+            assert!(room.read(MAIN_CF).contains("virtual_transport = lmtp:"));
+            assert_eq!(room.read(DROP_IN), DROP_IN_TEXT);
+            assert_eq!(room.read(MASTER_CF), master);
+            assert_eq!(room.read(KEEL_POLICY), KEEL_POLICY_TEXT);
+            assert_eq!(
+                fs::read_dir(room.path("/etc/keel-mail-filter"))
+                    .unwrap()
+                    .count(),
+                1
+            );
+            let mode = fs::metadata(room.path(OWN_FILTER)).unwrap().mode();
+            assert_eq!(mode & 0o7777, 0o644);
+            assert!(!room.path(SEAL).exists() && !room.read(USERS).contains("keel-mail-filter"));
+            assert!(!room.read("log").contains(FILTER));
+
+            let before = room.files();
+            assert_eq!(room.json()["changes"], json!([]), "{named}");
+            assert_eq!(
+                room.run(TURN_ON).unwrap().last().unwrap(),
+                "nothing to change"
+            );
+            assert_eq!(room.files(), before);
+
+            room.put(MAIN_CF, main);
+            room.put(MASTER_CF, STOCK_MASTER);
+            room.run(APPLY).unwrap();
+            assert!(room.path(READY).exists() && !room.path(OWN_FILTER).exists());
+            assert!(room.read(MASTER_CF).contains("keel-cleanup"));
+            assert!(room.path(&format!("{FILTER}.active")).exists());
+        }
+    }
+
+    #[test]
+    fn a_mark_of_a_filter_goes_with_the_filter_also_when_the_setup_is_refused() {
+        let room = Room::with_mail();
+        room.put("installed", FIRST);
+        room.put(MAIN_CF, "myhostname = b\nnon_smtpd_milters = inet:a\n");
+        let said = room.run(APPLY).unwrap();
+        let mask = said.iter().find(|line| line.starts_with("==> mask"));
+        assert!(
+            mask.unwrap().ends_with("keel runs none of its own"),
+            "{said:?}"
+        );
+        assert!(room.path(OWN_FILTER).exists());
+
+        let main = room.read(MAIN_CF);
+        room.put(MAIN_CF, &main.replace("non_smtpd_milters = inet:a\n", ""));
+        room.put(KEEL_POLICY, "products: [");
+        assert_eq!(room.json()["refusal"]["key"], "policy");
+        let refused = room.run(APPLY);
+        assert!(
+            matches!(refused, Err(Fault::Refused { key: "policy", .. })),
+            "{refused:?}"
+        );
+        assert!(!room.path(OWN_FILTER).exists() && !room.path(READY).exists());
     }
 
     #[test]

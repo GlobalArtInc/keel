@@ -356,7 +356,7 @@ impl Program {
                 presence => presence,
             },
             Kind::Setup(Recipe::Mail) => match self.presence_of_packages(inventory) {
-                Presence::Installed if inventory.mail_unsigned => Presence::Partial,
+                Presence::Installed if inventory.mail_unfinished => Presence::Partial,
                 presence => presence,
             },
             Kind::Packages | Kind::Setup(Recipe::Ftp) => self.presence_of_packages(inventory),
@@ -560,7 +560,7 @@ pub(crate) struct Inventory {
     containers: bool,
     dns_unprepared: bool,
     guard: bool,
-    mail_unsigned: bool,
+    mail_unfinished: bool,
 }
 
 impl Inventory {
@@ -607,7 +607,7 @@ impl Inventory {
             containers: false,
             dns_unprepared: false,
             guard: false,
-            mail_unsigned: false,
+            mail_unfinished: false,
         }
     }
 
@@ -636,8 +636,8 @@ impl Inventory {
         self
     }
 
-    pub(crate) fn with_mail_unsigned(mut self, unsigned: bool) -> Self {
-        self.mail_unsigned = unsigned;
+    pub(crate) fn with_mail_unfinished(mut self, unfinished: bool) -> Self {
+        self.mail_unfinished = unfinished;
         self
     }
 
@@ -833,14 +833,14 @@ mod tests {
         ]
         .join("\tii \t3.10.4\n");
         let whole = servers.clone() + "rspamd\tii \t3.12.1\n";
-        for (packages, unsigned, presence) in [
+        for (packages, unfinished, presence) in [
             ("", true, Presence::Absent),
             ("postfix\tii \t3.10.4\n", true, Presence::Partial),
             (servers.as_str(), true, Presence::Partial),
             (whole.as_str(), true, Presence::Partial),
             (whole.as_str(), false, Presence::Installed),
         ] {
-            let inventory = Inventory::parse(packages).with_mail_unsigned(unsigned);
+            let inventory = Inventory::parse(packages).with_mail_unfinished(unfinished);
             assert_eq!(mail.presence(&inventory), presence, "{packages}");
         }
         assert_eq!(mail.version(&Inventory::parse(&whole)), Some("3.10.4"));

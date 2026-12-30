@@ -483,8 +483,9 @@ check the policy names for it, then enables and restarts `nginx`, `mariadb`, `po
 dovecot drop-in is written for dovecot 2.4, the one of Debian 13. Last it runs `keel panel setup mail` of
 the release, which installs `rspamd` and wires the signer of the mail the programs of this server send
 into postfix (see "Setups of products" in [docs/design/09-operations.md](../docs/design/09-operations.md)).
-When that command refuses, for instance because postfix hands that mail to a filter of its own already, the
-installation goes on: the mail works unsigned, and the report says so. On a server an earlier release
+Where postfix hands that mail to a filter of the server already, the command wires nothing and says so, and
+keel does not sign that mail; once the filter is gone, `keel panel setup mail` wires the signer. When the
+command refuses, the installation goes on: the mail works unsigned, and the report says so. On a server an earlier release
 prepared the row Mail of the components turns unfinished after an update, and its button does the same.
 `hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that

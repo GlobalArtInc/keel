@@ -199,6 +199,7 @@ pub struct Setup<'a> {
     marked: BTreeSet<&'static str>,
     written: RefCell<Vec<(&'static str, &'static str)>>,
     gives_way: bool,
+    held: Option<Fault>,
 }
 
 pub fn perform(asked: Asked, steps: Steps) -> ExitCode {
@@ -262,13 +263,18 @@ impl<'a> Setup<'a> {
             marked: BTreeSet::new(),
             written: RefCell::default(),
             gives_way: false,
+            held: None,
         }
     }
 
     pub fn run(&mut self, steps: Steps) -> Result<(), Fault> {
         let _alone = match self.asked.check {
             true => None,
-            false => Some(self.rehearsed(steps)?),
+            false => {
+                let (alone, held) = self.rehearsed(steps)?;
+                self.held = held;
+                Some(alone)
+            }
         };
         steps(self)?;
         self.say(match (self.changes.is_empty(), self.asked.check) {
@@ -309,6 +315,10 @@ impl<'a> Setup<'a> {
 
     pub fn give_way(&mut self) {
         self.gives_way = true;
+    }
+
+    pub fn go_on(&mut self) -> Result<(), Fault> {
+        self.held.take().map_or(Ok(()), Err)
     }
 
     pub fn say(&mut self, line: &str) {
@@ -590,10 +600,12 @@ impl<'a> Setup<'a> {
         if is_stale && is_up(&self.state("is-active", unit)?) {
             self.turn(service.refresh.verb(), unit)?;
         }
-        match self.asked.check {
-            true => Ok(()),
-            false => self.unmark(unit, STALE),
+        self.stale.remove(unit);
+        if self.asked.check {
+            return Ok(());
         }
+        self.written.get_mut().retain(|(_, other)| *other != unit);
+        self.unmark(unit, STALE)
     }
 
     pub fn service(&mut self, service: &Service) -> Result<(), Fault> {
@@ -612,7 +624,7 @@ impl<'a> Setup<'a> {
         }
         let state = self.state("is-active", unit)?;
         let is_running = is_up(&state);
-        let is_down = matches!(state.as_str(), "" | "inactive" | "failed" | "unknown");
+        let is_down = is_down(&state);
         let is_stale = self.is_stale(service)?;
         if is_started && !is_enabled {
             self.turn("enable", unit)?;
@@ -628,6 +640,28 @@ impl<'a> Setup<'a> {
             self.say(&format!(
                 "{unit} does not run and is left so; the setup with --turn-on starts it"
             ));
+        }
+        if self.asked.check {
+            return Ok(());
+        }
+        for what in [START, STALE] {
+            self.unmark(unit, what)?;
+        }
+        Ok(())
+    }
+
+    pub fn is_off(&self, service: &Service) -> Result<bool, Fault> {
+        let is_enabled = self.state("is-enabled", service.unit)? == "enabled";
+        Ok(!is_enabled && is_down(&self.state("is-active", service.unit)?))
+    }
+
+    pub fn switch_off(&mut self, service: &Service) -> Result<(), Fault> {
+        let unit = service.unit;
+        if self.state("is-enabled", unit)? == "enabled" {
+            self.turn("disable", unit)?;
+        }
+        if !is_down(&self.state("is-active", unit)?) {
+            self.turn("stop", unit)?;
         }
         if self.asked.check {
             return Ok(());
@@ -693,7 +727,7 @@ impl<'a> Setup<'a> {
         self.ask(program, args, patience)?.whole().map(drop)
     }
 
-    fn rehearsed(&self, steps: Steps) -> Result<File, Fault> {
+    fn rehearsed(&self, steps: Steps) -> Result<(File, Option<Fault>), Fault> {
         let alone = self.locked()?;
         let check = Asked {
             check: true,
@@ -702,8 +736,9 @@ impl<'a> Setup<'a> {
         let mut quiet = |_: &str| {};
         let mut rehearsal = Setup::new(&self.base, check, &mut quiet);
         match steps(&mut rehearsal) {
-            Err(fault) if !rehearsal.gives_way => Err(fault),
-            _ => Ok(alone),
+            Ok(()) => Ok((alone, None)),
+            Err(fault) if rehearsal.gives_way => Ok((alone, Some(fault))),
+            Err(fault) => Err(fault),
         }
     }
 
@@ -901,6 +936,10 @@ fn is_up(state: &str) -> bool {
     matches!(state, "active" | "reloading")
 }
 
+fn is_down(state: &str) -> bool {
+    matches!(state, "" | "inactive" | "failed" | "unknown")
+}
+
 fn beside(target: &Path) -> PathBuf {
     let mut path = target.as_os_str().to_owned();
     path.push(NEW);
@@ -1073,6 +1112,30 @@ mod tests {
         ));
         assert!(!path.exists());
         assert_eq!(said, ["==> remove /etc/thing.conf"]);
+    }
+
+    #[test]
+    fn what_the_rehearsal_refuses_besides_giving_way_is_refused_right_after_it() {
+        fn step_aside_and_go_on(setup: &mut Setup<'_>) -> Result<(), Fault> {
+            if !setup.is_check() {
+                setup.go_on()?;
+            }
+            let found = setup.file(FILE)?;
+            setup.write(&found, b"ours", RIGHTS, None)?;
+            if setup.is_check() {
+                setup.give_way();
+                return Err(Fault::refused("late", ""));
+            }
+            Ok(())
+        }
+        let room = room();
+        let mut say = |_: &str| {};
+        let refused = Setup::new(room.path(), Asked::default(), &mut say).run(step_aside_and_go_on);
+        assert!(
+            matches!(refused, Err(Fault::Refused { key: "late", .. })),
+            "{refused:?}"
+        );
+        assert!(!room.path().join("etc/thing.conf").exists());
     }
 
     #[test]

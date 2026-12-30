@@ -161,7 +161,9 @@ installed the programs; after the command on a server where the product is on al
 
 `keel panel setup mail` installs Postfix and Dovecot when they are missing and points them at the
 mailboxes of the panel. When another mail server is installed, or `/etc/postfix/main.cf` already serves
-virtual mailboxes of its own, the command refuses before anything changes and says what to do.
+virtual mailboxes of its own, the command refuses before anything changes and says what to do. When the mail
+of the programs of the server goes through a filter of the server, the command leaves that as it is, and the
+panel does not sign that mail; after you have removed the filter, run `keel panel setup mail` again.
 
 `keel panel setup ftp` installs vsftpd when it is missing and points it at the FTP accounts of the
 panel; the `/etc/vsftpd.conf` of the package is kept as `/etc/vsftpd.conf.orig`. A running vsftpd with

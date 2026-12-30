@@ -349,7 +349,9 @@ maildrop  unix  -       n       n       -       -       pipe
         ] {
             let found = seen(main, &master);
             assert!(
-                found.as_ref().is_some_and(|found| found.contains(named)),
+                found
+                    .as_ref()
+                    .is_some_and(|other| other.found.contains(named)),
                 "{named}: {found:?}"
             );
         }

@@ -781,6 +781,7 @@ PANEL_MAIL_PASSWD_DIR=$dir/dovecot
 PANEL_MAIL_PASSWD=$PANEL_MAIL_PASSWD_DIR/keel-panel-passwd
 PANEL_MAILDIRS=$dir/maildirs
 PANEL_MAIL_DROP_IN=$dir/90-keel-panel.conf
+PANEL_MAIL_OWN_FILTER=$dir/own-filter
 PANEL_FTP_CONF=$dir/vsftpd.conf
 PANEL_PAM_DIR=$dir/pam.d
 PANEL_FTP_DIR=$dir/ftp
@@ -839,6 +840,7 @@ install() {
 product_ids=("$2")
 prepare_products >/dev/null
 echo "$mail_unsigned" >"$dir/mail-unsigned"
+echo "$mail_filtered" >"$dir/mail-filtered"
 ' bash "$dir" "$product"
 }
 
@@ -876,6 +878,17 @@ signer_after() {
 check "install.sh does not ask a release that sets up the mail without the signer" test "$(signer_after "$old_help" 0)" = "0 0 0"
 check "install.sh does not ask a release that sets up no mail" test "$(signer_after '' 0)" = "0 0 0"
 check "a refused signer stops no installation and is said" test "$(signer_after "$new_help" 1)" = "1 1 1"
+filtered_after() {
+  local dir
+  dir=$(mktemp -d)
+  stub_keel "$dir" "$new_help" 0
+  [ "$1" = none ] || : >"$dir/own-filter"
+  prepare_panel_under "$dir" 2>/dev/null || { rm -rf "$dir"; return 1; }
+  cat "$dir/mail-unsigned" "$dir/mail-filtered" | tr '\n' ' '
+  rm -rf "$dir"
+}
+check "install.sh keeps for its report that the mail goes through a filter of the server" test "$(filtered_after some)" = "0 1 "
+check "install.sh says nothing of a filter where there is none" test "$(filtered_after none)" = "0 0 "
 stub_keel "$prepared" "$new_help" 0
 if prepare_panel_under "$prepared"; then
   check "install.sh sets up the signer of the mail after the units of panel are started" recorded_before "$prepared" "systemctl restart ${panel_units[*]}" "keel panel setup mail"

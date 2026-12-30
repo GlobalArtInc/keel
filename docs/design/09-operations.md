@@ -428,9 +428,10 @@ syntax of Debian 13, the PAM service `keel-panel-ftp` and a `vsftpd.conf` for gu
 previous one kept as `.orig`), checks each with the check the policy names, and enables and
 restarts `nginx`, `mariadb`, `postfix`, `dovecot`, `vsftpd` and every `php*-fpm` unit, stopping
 when one of them does not run. Then it runs `keel panel setup mail` of the release, which finds the mail
-prepared and adds the signer with its package `rspamd`; a refusal of that command does not stop the
+prepared and adds the signer with its package `rspamd`, or leaves it out where that mail goes through a filter
+of the server; a refusal of that command does not stop the
 installation, since the mail works without the signer, and the report repeats that the mail of the
-programs of the server goes unsigned. The preparation is idempotent and lives in the installer rather
+programs of the server goes unsigned, or says that it goes through a filter of the server. The preparation is idempotent and lives in the installer rather
 than in a hook of the release. For `dns` the same preparation is also the command `keel dns setup`,
 and for the parts of `panel` it is `keel panel setup web`, `mail` and `ftp` ("Setups of products" below);
 the agent installs MariaDB itself ("Installing and removing MariaDB" in [06-host.md](06-host.md)).
@@ -583,7 +584,7 @@ instead of `postfix check`, since that one also writes to the spool of postfix.
 | `system_mail` | dovecot was installed before keel and serves mail of the users of the server; the refusal names it |
 | `postfix_check`, `dovecot_check` | postfix or dovecot refuses its configuration |
 | `vmail_taken`, `mail_filter_taken` | there is a user `vmail` or `keel-mail-filter` with the number 0 or without a group of that name |
-| `own_milter` | the mail of the programs of the server goes through somebody else's filter already: `main.cf` sets `non_smtpd_milters`, `cleanup_service_name`, `header_checks`, or `mime_header_checks` or `nested_header_checks` to something else than `$header_checks`, or in `master.cf` the service `pickup` names another cleanup service or such checks or the service `cleanup` has options of its own; or `receive_override_options`, of `pickup` or of `main.cf`, holds `no_header_body_checks`, and then postfix would skip the rules that tell the signer who has sent a letter |
+| `own_milter` | `receive_override_options`, of `pickup` or of `main.cf`, holds `no_header_body_checks`, and there is no filter of the server (below): postfix would skip the rules that tell the signer who has sent a letter |
 | `own_master_cf` | `/etc/postfix/master.cf` is missing or does not have exactly one service `pickup`; or the signer has to make way and something besides `pickup`, another service or `main.cf`, still names `keel-cleanup`, so its mail would be stuck without that service; the refusal names it |
 | `mail_filter_check` | rspamd refuses the configuration of the signer |
 | `policy`, `policy_layout` | `/etc/keel/agent.yaml` does not parse, or is laid out so that the class `mail_signing` cannot be added to it without a change of anything else |
@@ -624,11 +625,25 @@ stopped, and its configuration is not touched.
   `mime_header_checks` and `nested_header_checks` are written out empty: by default postfix takes
   `header_checks` for them, and an attached letter would be changed.
 - The signer does not work beside a filter or checks of root for that mail, since `keel-cleanup` would
-  pass them by. On a server that has them the setup refuses with `own_milter` and changes nothing. When
-  root adds them after the signer, the next `keel panel setup mail` of root takes the option of `pickup`
-  and the service `keel-cleanup` out of `master.cf`, leaves the rest of the file as it is, reloads postfix
-  and then refuses with the same key, so the mail goes the way root has set. The check of the panel
-  changes nothing and names that command. Until the setup runs again, that mail still goes past them.
+  pass them by. That mail goes through a filter of the server when `main.cf` sets `non_smtpd_milters`,
+  `cleanup_service_name`, `header_checks`, or `mime_header_checks` or `nested_header_checks` to something
+  else than `$header_checks`, or when in `master.cf` the service `pickup` names another cleanup service or
+  such checks or the service `cleanup` has options of its own. There the setup prepares postfix and
+  dovecot, says which setting it is, wires nothing and ends well: root has decided how that mail goes, and
+  there is nothing to put right. The user, the files and the key of the signer are not made, its unit is
+  neither written nor started, and `agent.yaml` stays as it is. The package `rspamd` is installed all the same, since it is one of the parts
+  of `mail`; its service is masked as above. keel does not know what that filter does and says no more than
+  that the mail goes through it and that keel does not sign it.
+- What is not such a filter stays a refusal. `no_header_body_checks` alone filters nothing and only blinds
+  the signer, so it is named and left to root; a `master.cf` that is missing or has no single `pickup` does
+  not tell how that mail goes, with a filter or without one.
+- When root adds a filter after the signer, the next `keel panel setup mail` takes the option of `pickup`
+  and the service `keel-cleanup` out of `master.cf`, leaves the rest of the file as it is, reloads postfix,
+  disables and stops `keel-mail-filter.service` and goes on as on a server that had the filter before. The
+  user, the files and the keys of the signer stay; once the filter is gone, the setup enables and starts the
+  unit again. This comes before everything else, so it also
+  happens when the setup then refuses for another reason. After `no_header_body_checks` it does the same
+  and refuses with `own_milter`. Until the setup runs again, that mail still goes past the filter.
 - When the signer does not answer, postfix sends the letter as it is; a signer that hangs costs a letter
   about ten seconds. A process of the signer that hangs is killed and replaced by its main process in
   about half a minute.
@@ -641,10 +656,21 @@ stopped, and its configuration is not touched.
   ([06-host.md](06-host.md)); then `keel-privileged.service` is restarted.
 
 Dovecot and postfix are started and reloaded before the signer, so a signer that does not start leaves
-the mail working. The last thing the setup writes is the mark `/etc/keel-mail-filter/ready`, and before it
-changes a file of the signer or takes the signer out of `master.cf` it removes the mark. While there is no
-mark, the panel shows the mail as unfinished, and the next run starts the signer as one that is new. With
-the mark, a later run without `--turn-on` does not start it when root has stopped it.
+the mail working. The last thing the setup writes is a mark of root, and before it changes a file of the
+signer or takes the signer out of `master.cf` it removes the one that no longer holds. `own-filter` goes as
+soon as a run finds no filter, also when that run then refuses, so the panel does not show such a mail as
+finished. There is one of two:
+
+- `/etc/keel-mail-filter/ready`: the signer is set up. A later run without `--turn-on` does not start it
+  when root has stopped it.
+- `/etc/keel-mail-filter/own-filter`: the mail goes through a filter of the server and keel wires nothing.
+  The panel says so in the row Mail. This mark never stands for a signer: it says that nobody signs, and
+  nothing is signed because of it.
+
+While there is neither, the panel shows the mail as unfinished, and the next run starts the signer as one
+that is new. Nobody watches the configuration of postfix between two runs. When root has removed the
+filter, `keel panel setup mail`, run by root, removes `own-filter` and wires the signer; the panel offers no
+button for it, since the mail is finished there.
 
 `keel panel setup ftp` installs `vsftpd` and `libpam-pwdfile` and makes `/etc/vsftpd`, in it `keel` and
 `keel-users` with mode `0700`, and an empty `keel/keel-panel-passwd` with mode `0600` when there is none.

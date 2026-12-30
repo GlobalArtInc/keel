@@ -13,12 +13,13 @@ install-before.sh, the installer of the release \$STAND_BEFORE.
 
 That release, one without the signer, is installed from the public channel with the product panel,
 and the panel makes alpha.test and beta.test with a mailbox each. The path unit of that release then
-updates it to the keel of this tree, and the row Mail of the components is turned on, which finishes
-the setup.
+updates it to the keel of this tree, and the row Mail of the components is turned on, first beside a
+filter of root and then without it, which finishes the setup.
 
 It says that the letters of the programs arrive before the update, after it, while Mail is being
-finished and after that, that a filter of somebody else is refused and nothing changes then, and
-that agent.yaml gets the class of the signer and nothing else.
+finished and after that, that beside a filter of root Mail is finished without anything of the
+signer and the agent says why nobody signs, that the signer comes once that filter is gone, and that
+agent.yaml gets the class of the signer and nothing else.
 EOF
 }
 
@@ -93,57 +94,6 @@ task_said() {
   log "task.get: $told"
   jq -e "$1" <<<"$told"
 }
-window_refuses() {
-  local answer
-  answer=$(ctl keel.component.on_preview 'ids=["hosting.mail"]') || true
-  log "keel.component.on_preview: $answer"
-  jq -e --arg words "$OWN_FILTER" '.data.refused == true and (.data.banner | test($words))' \
-    <<<"$answer"
-}
-turn_on_is_refused() {
-  if turn_on; then
-    eventually 300 task_is_over && task_said '.data.state == "failed"' \
-      && task_said ".data.error | tostring | test(\"$OWN_FILTER\")"
-  else
-    jq -e --arg words "$OWN_FILTER" '.ok == false and (.error | tostring | test($words))' \
-      <<<"$ANSWER"
-  fi
-}
-panel_refuses() {
-  snapshot >out/before
-  window_refuses && turn_on_is_refused && is_as_it_was
-}
-filters_of_others() {
-  postconf -e "non_smtpd_milters = $FOREIGN_MILTER"
-  run_fact systemctl reload postfix.service
-  verdict R1 "Turn on of Mail beside a filter in main.cf" "refused, nothing changes" \
-    "it is not, or something changes" panel_refuses
-  mail_of_a
-  expect_unsigned R1 "a letter after that refusal"
-  postconf -X non_smtpd_milters
-
-  postconf -M "own-cleanup/unix=$OWN_CLEANUP"
-  postconf -P -e pickup/unix/cleanup_service_name=own-cleanup
-  run_fact systemctl reload postfix.service
-  verdict R2 "the setup beside a cleanup service of somebody else" "refused, nothing changes" \
-    "it is not, or something changes" refuses_over
-  mail_of_a
-  expect_unsigned R2 "a letter after that refusal"
-  postconf -P -X pickup/unix/cleanup_service_name
-  postconf -M -X own-cleanup/unix
-  run_fact systemctl reload postfix.service
-
-  postconf -e "header_checks = regexp:/etc/postfix/own_checks"
-  verdict R3 "the setup beside header_checks of root" "refused, nothing changes" \
-    "it is not, or something changes" refuses_over
-  postconf -X header_checks
-  postconf -e "receive_override_options = no_header_body_checks"
-  verdict R4 "the setup beside no_header_body_checks" "refused, nothing changes" \
-    "it is not, or something changes" refuses_over "$SKIPS_RULES"
-  postconf -X receive_override_options
-  run_fact systemctl reload postfix.service
-}
-
 have_arrived() {
   local number=$1
   while [ "$number" -le "$NUMBER" ]; do
@@ -152,20 +102,112 @@ have_arrived() {
   done
 }
 finished() {
-  local first=$((NUMBER + 1)) deadline=$((SECONDS + 900))
+  local number=$1 what=$2 first=$((NUMBER + 1)) deadline=$((SECONDS + 900))
   cp -p "$POLICY" work/agent.yaml
-  must F1 "Turn on of the unfinished Mail" "it starts a task" "there is no task" turn_on || return 1
+  must "$number" "Turn on of the unfinished Mail$what" "it starts a task" "there is no task" turn_on \
+    || return 1
   until task_is_over || [ "$SECONDS" -ge "$deadline" ]; do
     mail_of_a
     sleep 2
   done
-  must F1 "the task that finishes Mail" "it ends well" "it does not" \
+  must "$number" "the task that finishes Mail$what" "it ends well" "it does not" \
     task_said '.data.state == "done"' || return 1
   if eventually "$BOUND" have_arrived "$first"; then
-    ok F2 "the letters sent while Mail was being finished" "all $((NUMBER - first + 1)) arrive"
+    ok "$number" "the letters sent during that task" \
+      "all $((NUMBER - first + 1)) arrive"
   else
-    fail F2 "the letters sent while Mail was being finished" "some of $((NUMBER - first + 1)) do not"
+    fail "$number" "the letters sent during that task" \
+      "some of $((NUMBER - first + 1)) do not"
   fi
+}
+
+repeats_quietly() {
+  snapshot >out/before
+  ANSWER=$(ctl keel.component.on 'ids=["hosting.mail"]') || return 1
+  log "keel.component.on again: $ANSWER"
+  jq -e '.data.changed == false and (.data | has("task") | not)' <<<"$ANSWER" && is_as_it_was
+}
+
+window_offers() {
+  local answer
+  answer=$(ctl keel.component.on_preview 'ids=["hosting.mail"]') || true
+  log "keel.component.on_preview: $answer"
+  jq -e '(.data | type) == "object" and .data.refused != true' <<<"$answer"
+}
+has_only_the_mark() {
+  [ "$(ls -A "/etc/$FILTER")" = own-filter ] && rights "$OWN_MARK" 'root:root 644' \
+    && ! systemctl is-active "$UNIT" && ! systemctl is-enabled "$UNIT" \
+    && [ ! -e "$SEAL" ] && [ ! -e "$KEYS" ] && ! getent passwd "$FILTER" \
+    && cmp work/agent.yaml "$POLICY" && cmp work/master.cf "$MASTER_CF"
+}
+is_refused_without_the_class() {
+  ask hosting.mail.sign.state '{}' && refused_as host.error.policy \
+    && ask hosting.mail.sign.set '{"signers": []}' && refused_as host.error.policy
+}
+tells_the_agent() {
+  "$@" >"$POLICY.new" && chown --reference="$POLICY" "$POLICY.new" \
+    && chmod --reference="$POLICY" "$POLICY.new" && mv "$POLICY.new" "$POLICY" \
+    && systemctl restart keel-privileged.service && eventually 30 ask hosting.mail.sign.state '{}'
+}
+says_nobody_signs() {
+  local rows='{"signers": [{"domain": "alpha.test", "selector": "one", "uids": [0]}]}'
+  state_is '.doubt.reason == "own_filter" and .keys == []' \
+    && ask hosting.mail.sign.set "$rows" \
+    && jq -e '.ok and .data.doubt.reason == "own_filter" and (.data.skipped | length) == 1' <<<"$ANSWER" \
+    && [ ! -e "$KEYS" ] && [ ! -e "$SEAL" ]
+}
+asks_the_agent_there() {
+  local status=0
+  tells_the_agent sed 's/ classes: { backup:/ classes: { mail_signing: {}, backup:/' "$POLICY" \
+    && says_nobody_signs || status=1
+  tells_the_agent cat work/agent.yaml && cmp work/agent.yaml "$POLICY" && return "$status"
+}
+takes_the_mark_and_refuses() {
+  ! set_up && grep -qF "$SKIPS_RULES" work/setup.log && [ -z "$(ls -A "/etc/$FILTER")" ] \
+    && refuses_over "$SKIPS_RULES"
+}
+filters_of_others() {
+  postconf -e "non_smtpd_milters = $FOREIGN_MILTER"
+  run_fact systemctl reload postfix.service
+  cp "$MASTER_CF" work/master.cf
+  verdict R1 "the dialog of Turn on beside a filter in main.cf" "it offers to finish Mail" \
+    "it does not" window_offers
+  finished R1 " beside a filter in main.cf" || return 1
+  verdict R1 "the server after that" "the mark of that filter and nothing of the signer" \
+    "it is not" has_only_the_mark
+  verdict R1 "the row Mail" "on, nothing to install, it tells of the filter" "it is not" \
+    eventually 90 shows_own_filter
+  verdict R1 "a second Turn on" "no task, and nothing changes" "it changes something" repeats_quietly
+  verdict R1 "the operations of the signer without their class in agent.yaml" "refused" "let in" \
+    is_refused_without_the_class
+  verdict R1 "the same with the class" "nobody signs because of that filter, and nothing is made" \
+    "it does not say so" asks_the_agent_there
+  mail_of_a
+  expect_unsigned R1 "a letter after that"
+  postconf -X non_smtpd_milters
+
+  postconf -M "own-cleanup/unix=$OWN_CLEANUP"
+  postconf -P -e pickup/unix/cleanup_service_name=own-cleanup
+  run_fact systemctl reload postfix.service
+  verdict R2 "the setup beside a cleanup service of somebody else" "nothing changes" \
+    "something changes" changes_nothing_beside
+  mail_of_a
+  expect_unsigned R2 "a letter after that"
+  postconf -P -X pickup/unix/cleanup_service_name
+  postconf -M -X own-cleanup/unix
+  run_fact systemctl reload postfix.service
+
+  postconf -e "header_checks = regexp:/etc/postfix/own_checks"
+  verdict R3 "the setup beside header_checks of root" "nothing changes" "something changes" \
+    changes_nothing_beside
+  postconf -X header_checks
+  postconf -e "receive_override_options = no_header_body_checks"
+  verdict R4 "the setup beside no_header_body_checks alone" "refused, only the mark goes" \
+    "it is not, or something else changes" takes_the_mark_and_refuses
+  verdict R4 "the row Mail" "unfinished" "it is not" eventually 90 is_unfinished
+  postconf -X receive_override_options
+  run_fact systemctl reload postfix.service
+  return 0
 }
 
 adds_the_class_alone() {
@@ -179,12 +221,6 @@ agent_is_new() {
   changed=$(stat -c %Z "$POLICY")
   log "agent.yaml changed at $changed, the agent started at $started"
   systemctl is-active --quiet keel-privileged.service && [ "$started" -ge "$changed" ]
-}
-repeats_quietly() {
-  snapshot >out/before
-  ANSWER=$(ctl keel.component.on 'ids=["hosting.mail"]') || return 1
-  log "keel.component.on again: $ANSWER"
-  jq -e '.data.changed == false and (.data | has("task") | not)' <<<"$ANSWER" && is_as_it_was
 }
 
 scenario() {
@@ -203,10 +239,9 @@ scenario() {
   expect_unsigned M2 "a letter after the update"
   verdict P5 "the row Mail after the update" "unfinished, with a button that finishes it" \
     "it is not" eventually 90 is_unfinished
-  filters_of_others
-  verdict P6 "the server after the refusals" "it has no signer" "it has one" has_no_signer
+  filters_of_others || return 0
 
-  finished || return 0
+  finished F1 " without a filter of root" || return 0
   verdict F3 "the row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
   verdict F3 "the signer" "enabled and running" "it is not" is_running "$UNIT"
   verdict F3 "the rspamd.service of the package" "masked, and it never ran" "it is not" stock_is_off
