@@ -1244,8 +1244,12 @@ def fails_without_the_registry(baseline, turn):
     port = app_row(app_id)["port"]
     found = ended(app_id, 900)
     error = found.get("error") or {}
+    named = {compose(file)["services"][service]["image"].partition("@")[0]
+             for file in ("setup.yaml", "compose.yaml")
+             for service in compose(file)["services"]}
     must("G2", f"the installation without the registry, {turn}",
-         found["state"] == "failed" and error.get("key") and error.get("text"),
+         found["state"] == "failed" and error.get("key") == "containers.app.error.image_unavailable"
+         and error.get("params", {}).get("image") in named and error.get("text"),
          f"failed at step {found['step']}, {error.get('key')}: {error.get('text')}",
          reason(found))
     emit("note", "G2", f"the error of containers.app.get, {turn}",
