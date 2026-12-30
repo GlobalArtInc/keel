@@ -686,7 +686,7 @@ when it is not is in "Duties" of [06-host.md](06-host.md#duties).
 
 | `AgentSelf` | What a duty gets |
 |-------------|------------------|
-| `scope()` | what a handler gets, `caller()` being `Agent`, except `jobs()`, which answers `host.error.unavailable`: a job belongs to the operation that holds the lock of its object |
+| `scope()` | what a handler gets, `caller()` being `Agent`, `jobs()` included: a duty that watches the jobs of its product does not write a line of the audit journal at every look. A job that changes something is still started by an operation, which holds the lock of its object |
 | `call(op, args)` | the operation, exactly as if it came through the socket: what the caller may do, the policy, the lock, the time limit and the audit journal are the same |
 | `uptime()` | how long the server is up; it does not jump with the clock |
 | `stopping()` | true when the agent is about to end |

@@ -30,6 +30,7 @@ OUTPUTS = (
     "containers_agent",
     "kube_client",
     "guard_rules",
+    "schedule_stand",
     "frontend",
 )
 
@@ -71,10 +72,12 @@ PATH_RULES = (
     (r"contracts/icons\.json", ("keel-kernel",), ("frontend", "binary", "browser")),
     (r"contracts/.*", ("keel-dev",), ("frontend", "lint", "binary", "browser")),
     (r"(?:deploy|hack)/iso/.*|hack/check-iso\.sh", (), ()),
+    (r"deploy/(?:agent\.yaml|systemd/keel-privileged\.service)", DEPLOYED, ("binary", "schedule_stand")),
     (r"deploy/.*", DEPLOYED, ("binary",)),
     (r"deny\.toml", (), ("lint",)),
     (r"\.github/workflows/(?:release|refresh-channel)\.yml", (), ("rest", "binary")),
     (r"\.github/workflows/(?!ci\.yml$)[^/]+", (), ()),
+    (r"hack/access-stand/(?:run|schedule)\.sh", (), ("schedule_stand",)),
     (r"hack/(?:[^/]+-stand/.*|size-cap|check-size\.sh|check-size-test\.sh)", (), ()),
 )
 
@@ -86,6 +89,11 @@ CRATE_FILE_RULES = (
         ("frontend",),
     ),
     (r"products/import/(?:reader|tests/fixtures)/.*", ("import_reader",)),
+    (
+        r"products/panel/crates/hosting-schedule/src/.*"
+        r"|crates/host-agent/src/(?:duty\.rs|ops/(?:(?:extension|leaving|user)\.rs|jobs/.*))",
+        ("schedule_stand",),
+    ),
 )
 
 
@@ -355,6 +363,7 @@ def self_test():
     binaries = {"build", "binary", "browser", "bundles"}
     every_crate = {"rust", "lint", "rest", *binaries}
     over_kernel = every_crate | {"panel", "system", "dns", "import", "products", "kernel", "kube_client"}
+    over_the_agent = every_crate | {"panel", "dns", "import", "products", "kernel", "kube_client", "schedule_stand"}
 
     cases = {
         "documents": (on("docs/plan.md", "README.md", "LICENSE"), set()),
@@ -376,6 +385,10 @@ def self_test():
         "the CI actions": (on(".github/actions/rust-setup/action.yml"), everything),
         "a script of hack": (on("hack/e2e.sh"), everything),
         "a stand": (on("hack/containers-stand/checks/40-ports.sh"), set()),
+        "the stand of the tasks": (on("hack/access-stand/schedule.sh"), {"schedule_stand"}),
+        "the jobs of the agent": (on("crates/host-agent/src/ops/jobs/mod.rs"), over_the_agent),
+        "the accounts of the agent": (on("crates/host-agent/src/ops/user.rs"), over_the_agent),
+        "another part of the agent": (on("crates/host-agent/src/ops/quota.rs"), over_the_agent - {"schedule_stand"}),
         "the installation ISO": (
             on("deploy/iso/target/usr/local/sbin/keel-setup", "hack/iso/vm.py", "hack/check-iso.sh"),
             set(),
@@ -388,7 +401,9 @@ def self_test():
         "another workflow": (on(".github/workflows/task.yml"), set()),
         "the release workflow": (on(".github/workflows/release.yml"), {"rest", "build", "binary"}),
         "the licence rules": (on("deny.toml"), {"lint"}),
-        "a deployed file": (on("deploy/agent.yaml"), over_kernel),
+        "a deployed file": (on("deploy/install.sh"), over_kernel),
+        "the policy of the agent": (on("deploy/agent.yaml"), over_kernel | {"schedule_stand"}),
+        "the unit of the agent": (on("deploy/systemd/keel-privileged.service"), over_kernel | {"schedule_stand"}),
         "a fixture": (on("contracts/fixtures/boot.json"), over_kernel | {"storage", "frontend"}),
         "the dump": (on("contracts/dump/a.json"), {"rust", "lint", "rest", "frontend", "build", "binary", "browser"}),
         "a removed dictionary": (on("crates/kernel/i18n/en.json"), over_kernel),

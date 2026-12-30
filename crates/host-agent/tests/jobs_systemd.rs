@@ -1149,6 +1149,11 @@ fn a_new_agent_finds_a_job_of_an_account_with_its_own_journal_and_cancels_it() {
     wait_for("the journal of the job is read", || {
         second.log("journaled") == "the first step\n"
     });
+    second.run("long", shell("long", "seq 300"));
+    let last: String = (201..=300).map(|line| format!("{line}\n")).collect();
+    wait_for("the log is the last lines of the job", || {
+        second.log("long") == last
+    });
     let unit = "--unit=keel-job-jobtest-journaled.service";
     let of_the_host = said("journalctl", &["--no-pager", "--output=cat", unit]);
     assert!(!of_the_host.contains("the first step"), "{of_the_host}");

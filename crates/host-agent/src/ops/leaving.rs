@@ -56,6 +56,7 @@ impl Leaving {
                 &self.product,
                 &self.class,
                 "what it does when an account leaves",
+                true,
                 |scope| catch_unwind(AssertUnwindSafe(|| (self.leave)(scope, account))),
             ),
         };
@@ -480,9 +481,10 @@ mod tests {
                 })
                 .without_section(|_| panic!("the class is granted")),
                 Leaving::new("demo", "jobs", |call, _| {
-                    call.jobs().state("a").map(|_| ()).map_err(|failure| {
-                        Failure::new(&failure.key, "no lock is taken under another")
-                    })
+                    call.jobs()
+                        .state("a")
+                        .map(|_| ())
+                        .map_err(|failure| Failure::new(&failure.key, "its job is not there"))
                 }),
                 Leaving::new("demo", "gone", |_, _| Ok(())),
                 Leaving::new("demo", "bare", |_, _| Ok(())).without_section(move |account| {
@@ -495,7 +497,7 @@ mod tests {
         let failure = settle(&site.context, "demo", &alice).unwrap_err();
         assert_eq!(
             failure.detail,
-            "what the product demo keeps of the account alice was not removed: keys: it panicked; jobs: host.error.unavailable: no lock is taken under another; gone: host.error.policy: the product demo is not granted the policy class gone of what it does when an account leaves"
+            "what the product demo keeps of the account alice was not removed: keys: it panicked; jobs: host.error.not_found: its job is not there; gone: host.error.policy: the product demo is not granted the policy class gone of what it does when an account leaves"
         );
         assert_eq!(
             heard.try_iter().collect::<Vec<_>>(),

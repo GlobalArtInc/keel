@@ -811,7 +811,7 @@ decides what may run, and a product sees its own jobs only.
 | `credential` | a name and at most 64 KiB, read by the program from `$CREDENTIALS_DIRECTORY` |
 | `folder` | at most one directory where a job of a temporary user writes files that stay, such as the target of a backup. It belongs to root and to a group other than that of root, is not writable by everybody, and no part of its path is a link, `.` or `..`. The job is a member of that group while it runs and may do whatever the group may, so the product names a folder whose group was made for it and opens nothing else on the host. The agent does not check that: it takes any group but that of root. The group needs a name on the host, since systemd does not start a service in a group known by its number alone. What the job makes is open to the group (`UMask=0007`) and belongs to it when the folder carries the setgid bit; without the bit the next job, which is another user, cannot read it. There is no such folder below `/home`, `/root`, `/tmp` and `/var/tmp`, which are hidden from a job or its own. A job of root has its writable paths instead and is refused with a folder |
 | `hosts` | names of hosts with the address each leads to, at most 16 names and 64 pairs, for a job with a list of addresses: the servers of names are not on the list, so a name leads nowhere without this. A name is one of the DNS, `localhost` excepted, and an address is one from the list. The names become the `/etc/hosts` of the job, with `localhost` in front; the host's own is not changed and not read. A name that is not there may still be answered by the resolver of the host where the host asks one through its socket, as with `nss-resolve`; what the job reaches is limited by the list either way |
-| `journal` | a journal of its own for the output, a namespace of journald: `keel-` and at most 24 lowercase letters, digits and `-`. `log` reads it there, and it is not in the journal of the host. How much of it is kept is up to the `journald@<name>.conf` of whoever names it. Debian 13 writes such a journal out when the last job in it ends and refuses a start meanwhile, so the agent tries again for five seconds and then answers `host.error.busy` |
+| `journal` | a journal of its own for the output, a namespace of journald: `keel-` and at most 24 lowercase letters, digits and `-`. `log` reads it there, and it is not in the journal of the host. A job of an account may write 20 000 lines in 30 seconds into it, every other job 1000; journald raises the number with the space the journal has left and drops what comes above it. How much of it is kept is up to the `journald@<name>.conf` of whoever names it. Debian 13 writes such a journal out when the last job in it ends and refuses a start meanwhile, so the agent tries again for five seconds and then answers `host.error.busy` |
 | `file` | at most 32; a regular file or a block device opened for the job, from descriptor 3 in the order given, so that a temporary user works on a disk it could not open. The program works on the descriptor itself: opening `/proc/self/fd/3` checks the rights on the file again, so for a temporary user it fails on a file of root with mode 0600 and works where the mode gives the access to everyone. The directories on the way to the file are not checked then, so a file with such a mode is kept in a directory of root with mode 0700. The agent opens the file in its own view of the host, where `/home` and `/root` are hidden and `/tmp` is its own, and follows no link in any part of the path. It needs systemd 253; Debian 12 has 252 and refuses the start |
 | `socket` | a listening socket the job is connected to, counted and numbered among the files; whose it may be is in [13-cluster.md](13-cluster.md#agenttool-a-program-of-the-product). It lies in one of the directories `tools.job_sockets` of the policy names, `/run/keel-link` alone by default; any other is refused with `host.error.args` |
 
@@ -900,9 +900,10 @@ The record of a job is `/var/lib/keel-agent/jobs/<product>/<id>`, root's alone:
 | `lost` | neither the unit nor its end is there: the host lost power, or the last step could not run |
 
 `status` is the last text the main process of the job sent with `sd_notify` (`STATUS=copying 40%`),
-the way to report progress. `log` answers at most 200 lines and 64 KiB of the journal of the unit. A
-normal reboot ends a job the way a stop does: `failed` with a signal, or `succeeded` for a program
-that catches SIGTERM and exits with 0, so a program that stops early exits with another code.
+the way to report progress. `log` answers the last lines of the journal of the unit, at most 200 of
+them and 64 KiB. A normal reboot ends a job the way a stop does: `failed` with a signal, or
+`succeeded` for a program that catches SIGTERM and exits with 0, so a program that stops early exits
+with another code.
 Nothing starts a job again by itself, since only the product knows whether its work may be repeated.
 
 `start` that did not hear from systemd in time answers `host.error.timeout`, one whose `systemd-run`
@@ -1002,8 +1003,9 @@ What is called is every contribution of the product that sends the operation, wh
 after the other in the order the modules contributed them. One that fails does not keep the next from
 its call, and the refusal, `host.error.exec_failed`, names each that failed by its class.
 
-The scope is that of a hold: `caller()` is `Agent`, `jobs()` answers `host.error.unavailable`, and
-there is nothing to call an operation with. The lock of the host is held meanwhile, in a deletion that
+`caller()` is `Agent`, and there is nothing to call an operation with. `jobs()` reaches the jobs of the
+product, so a contribution can cancel those of the account and remove their records; a job that would
+start as an account is refused with `host.error.busy`. The lock of the host is held meanwhile, in a deletion that
 of the accounts too, so a contribution that could wait for either would wait for itself. For the same
 reason an operation that writes what a contribution removes asks for the lock of the host,
 `AgentAccess::Host`, and looks the account up under it. Under the lock of an object it would run
@@ -2688,13 +2690,18 @@ mail may be signed by somebody else, and the setup may refuse such a server.
 
 `hosting-schedule` keeps for each hosting account the list of what it runs by the clock. The crate is
 behind the cargo feature `access` of `bin/keel`, which is among the default ones and not yet in the
-release builds. So far the agent keeps the lists and tells about them; nothing runs them yet, and
-nothing in the panel calls the operations. Both are under the class `schedule` of `panel`:
+release builds. The agent keeps the lists, starts what is due and keeps how it ended; it needs no
+panel for that, and nothing in the panel calls the operations yet. All are under the class `schedule`
+of `panel`:
 
 | Operation | Takes | Answers |
 |---|---|---|
-| `hosting.schedule.put` | `account`, `over`, `closed`, `tasks`: the whole list of one account | `fingerprint` of the list it wrote, `null` for an empty one, whose file goes |
-| `hosting.schedule.look` | `after`, a name | `accounts` in the order of their names, each with `uid`, `fingerprint`, `closed`, its `tasks` (`id`, `fingerprint`, `next`) and `crontab`, the number of lines cron runs for it; `next`, the name to go on after |
+| `hosting.schedule.put` | `account`, `over`, `replace`, `closed`, `tasks`: the whole list of one account | `fingerprint` of the list it wrote, `null` for an empty one, whose file goes |
+| `hosting.schedule.look` | `after`, a name | `accounts` in the order of their names, each with `uid`, `fingerprint`, `closed`, its `tasks` (`id`, `fingerprint`, `next`, `run`) and `crontab`, the number of lines cron runs for it; `next`, the name to go on after; `round`, the last round of the duty |
+| `hosting.schedule.run` | `account`, `task` | `run`, the id of the run that now waits for its turn |
+| `hosting.schedule.stop` | `account`, `task`, `run` | `run`, or `null` when it only waited |
+| `hosting.schedule.take` | `series`, `after`, a number | `runs`, the results after that number, `more`, `series`, and `lost`, how many were replaced before anybody took them |
+| `hosting.schedule.start`, `.settle` | what the duty hands them | the agent alone calls them |
 
 A task has an `id`, `enabled`, a `kind`, `command` or `address`, its text in `command`, a `schedule`
 with its `timezone`, `runSeconds` and, when it wants less than the policy gives, `memoryMb`. `put` holds
@@ -2712,17 +2719,24 @@ the fingerprint is that of the list it wanted, an earlier call has written it al
 lost. For an empty list the same is told by no fingerprint.
 
 A list is `/var/lib/keel-schedule/accounts/<name>.json`, `0600` in directories of root with `0700`,
-replaced as a whole by a rename. It carries a `version`; how the runs went will lie in files beside it. A
+replaced as a whole by a rename. It carries a `version`, the uid and the home of the account. A
 file that is a link, belongs to another, is open to others, has another version or does not parse is not
-replaced. `look` names it in `listUnknown` and answers for the others; a crontab that is not read is
+replaced, and nothing of it is started. `look` names it in `listUnknown` and answers for the others.
+When the list is read and the state of its runs is not, `runsUnknown` tells why, and no task has a `run`.
+`put` with `replace: true` and no `over` takes its place: the old file stays beside it as
+`<name>.broken`, `0600`, the last one alone. What is no plain file is left for a person. A crontab that is not read is
 `crontabUnknown`. A name that has a crontab alone is told when it is an account of `panel`: when the
 policy refuses it, for its home for instance, the reason is in `crontabUnknown`, and names of the system
 and of other products are left out. The crontabs are read in `/var/spool/cron/crontabs`; another
 `tools.cron_spool` does not change that. One answer has at most 200 names and stops after 10 000 tasks, under the 4 MiB the
 panel takes from a node.
 
-The list goes with the account, by name: before an account is deleted, before one of that name is made,
-and also where `agent.yaml` has no `panel` or no class.
+The list goes with the account, by name, and with it what runs, the state, the results and
+`<name>.broken`: before an account is deleted, before one of that name is made, and also where
+`agent.yaml` has no `panel` or no class. The list goes first, so nothing starts any more; then the jobs
+are cancelled, every process in `keel-panel-<uid>.slice` is killed at once and the slice is stopped, so
+the next owner of the uid does not take over its processes or its counters. Once a minute the agent also removes the lists of names that are not in
+`passwd`.
 
 A command and an address may carry a password. They are in the file alone: no answer, error or line of
 the journal repeats them, a refusal names the task by its id, and `look` tells no line of a crontab.
@@ -2736,8 +2750,84 @@ comes right after the jump, and one it repeats comes once. Any other schedule, `
 `*/30 * * * *`, follows the clock: what falls into the missing hour is left out, and what falls into the
 repeated hour comes twice.
 
+**The duty.** `hosting.schedule.tick` goes its round every five seconds, on a thread of its own:
+
+| Case | What happens |
+|---|---|
+| a time has come | the task waits for its turn: by the planned time, and at the same time the account served longest ago goes first |
+| the queue | at most `at_once` runs on the server and two of one account |
+| it waited ten minutes, or its next time has come | `skipped`, reason `queue` |
+| the last run still goes | the time is counted in `overlapped` of that run, and nothing starts |
+| the agent or the server was away | the last time runs once when it is at most 15 minutes old; the others are one result, `skipped` with the reason `missed` and their number in `times` (counted up to about a thousand) |
+| the clock went back | a time that was handled does not come again |
+| a task is turned on, gets another schedule, or its account is opened | it goes from the next time on |
+| `host.error.busy`, as while an account is deleted | the task goes back into the queue |
+
+An account whose task cannot start for another reason waits for the next round alone, and the reason is
+among the `problems` of `round`. After three accounts that were `busy` the round starts nothing more.
+
+`hosting.schedule.run` goes through the same queue and works for a task that is not `enabled`. It is
+refused with `hosting.schedule.error.running` while a run of the task goes and while one asked for by
+hand waits already, and with `host.error.args` when the schedule or the limits of the task would not
+pass today. `closed` refuses it. A planned time that waits in the queue does not refuse it: the run
+asked for by hand goes, and the planned time is counted in its `overlapped`.
+
+**A start.** The operation reads the list and the state again and compares the uid and the home of the
+list with `passwd`. When they differ, or the task no longer fits the limits of the class, the run is
+`failed` with the reason `account` or `limits`. Every planned time gets a run id of its own. The state
+is written before the job is started, so after a power cut a run may be missing and is never doubled:
+one of which the agent finds nothing is `interrupted` and is not repeated. A start that failed is
+`failed` with the reason `start`, is not repeated either, and is stopped when it reached systemd all
+the same; the cause is in the journal of the agent.
+
+A run is a job of the agent as the account (see "Jobs"), without network limits, in the journal
+`keel-tasks`. The text of a command is a credential, `/bin/sh` reads it from there, and neither `ps` of
+another account nor `systemctl show` tells it. An address is opened by `/usr/bin/curl` as the account,
+with the address in a credential too: `http` and `https` alone, also after a redirect, at most five
+redirects, `[` and `{` taken as they are, and an answer of 400 or more is a failure (exit code 22) with
+the text of the answer as its output. What a run leaves in the background ends with it.
+
+The journal takes 20 000 lines of a run in 30 seconds, and more while it has room. What a run prints
+above that is dropped, so the output of one that floods may lack its last lines.
+
+**Results.** `outcome` is `done`, `failed`, `time`, `memory`, `stopped`, `interrupted` or `skipped`,
+with `exitCode` or `signal` where there is one and `reason` for the rest. That of a failed one is an
+open list: `start`, `account`, `limits` or the word of systemd for its end, such as `resources`. A
+stopped or a skipped one has `suspended` or `removed`, a skipped one also `queue` or `missed`, and one
+stopped by hand has none. The output is its last 200 lines and 16 KiB, with control characters replaced;
+`outputCut` tells that there was more, `null` that it could not be read.
+
+The results wait at the agent until the panel has them. `take` answers up to 100 from the lowest number
+on. A call with `after` tells that everything up to that number arrived, and the agent forgets it; the
+panel writes the results down first and asks for the next ones then. `series` names the row of numbers.
+With another `series`, or with a number the agent has not reached, as after a restored copy of
+the server, everything is told again, and the run id tells what is known already. The agent keeps 5000
+results or 50 MB; beyond that the oldest go and are counted in `lost`.
+
+**State.** `/var/lib/keel-schedule/state/<name>.state` has the last handled time of every task and the
+run it has, `results/` a file for each result and `series`. Both are of root alone, like the lists. A
+state that does not parse stops every start of its account, since a run of it may go; `put` with
+`replace: true` stops the slice of the account and begins a new one.
+
+**A suspension.** `put` writes the closed list, then cancels the runs and stops the slice. When it ends
+halfway, the next round of the duty goes on with it. A run of a task that is no longer in the list ends
+the same way.
+
+`round` of `look` is `null` until the first round: `secondsAgo`, `going`, `waiting`, `atOnce` and
+`problems`, such as a list that cannot be read. While `secondsAgo` grows, nothing starts.
+
+The agent writes two files before the first start and whenever they differ from what it would write,
+and tells systemd: `/etc/systemd/system/keel-panel-.slice.d/limits.conf` with the limits of all runs of
+one account together, and `/etc/systemd/journald@keel-tasks.conf`, which keeps the journal of the tasks
+to 200 MB, apart from the journal of the server. An administrator who wants other values for the
+journal puts them into `/etc/systemd/journald@keel-tasks.conf.d/`. `uninstall.sh` removes both files,
+with `--purge` the journal as well. When a run ends, a last step of systemd writes its end down inside
+the same slice. So that this step always finds a free process, the slice has room for eight processes and
+64 MB more than one run may take, even when the class says less.
+
 | Key of `schedule` | Default | Meaning |
 |---|---|---|
+| `at_once` | twice the cores, from 4 to 16 | runs on the server at once, from 1 to 48 |
 | `memory_mb` | 512 | memory of one run, at least 16 |
 | `tasks` | 64 | processes of one run, at least 16 |
 | `run_minutes` | 360 | the longest a run may take, at most 7 days |

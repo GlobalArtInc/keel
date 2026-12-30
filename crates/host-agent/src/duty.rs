@@ -68,7 +68,7 @@ impl Duty {
         context: &Context,
         act: impl FnOnce(&OperationCall<'_>) -> T,
     ) -> Result<T, Failure> {
-        ops::of_the_agent(context, &self.product, &self.class, &self.name, act)
+        ops::of_the_agent(context, &self.product, &self.class, &self.name, true, act)
     }
 }
 
@@ -382,9 +382,14 @@ impl Hold {
 
     fn reasons(&self, context: &Context) -> Vec<String> {
         let asked = if context.knows(&self.product) {
-            ops::of_the_agent(context, &self.product, &self.class, "its holds", |scope| {
-                catch_unwind(AssertUnwindSafe(|| (self.held)(scope)))
-            })
+            ops::of_the_agent(
+                context,
+                &self.product,
+                &self.class,
+                "its holds",
+                false,
+                |scope| catch_unwind(AssertUnwindSafe(|| (self.held)(scope))),
+            )
         } else if let Some(bare) = &self.bare {
             Ok(catch_unwind(AssertUnwindSafe(bare)))
         } else {
@@ -454,7 +459,7 @@ mod tests {
 
     use super::*;
     use crate::policy::Policy;
-    use crate::protocol::ERROR_IO;
+    use crate::protocol::{ERROR_IO, ERROR_NOT_FOUND};
 
     const POLICY: &str =
         "policy:\n  products:\n    demo: { classes: { demo: { root: notes }, probe: {} } }\n";
@@ -526,7 +531,7 @@ mod tests {
         });
         let stop = watch::Sender::new(false);
         let clock = Clock::start(&Arc::new(context()), vec![deaf], &stop).unwrap();
-        assert_eq!(next(&events), (ERROR_UNAVAILABLE.to_owned(), true));
+        assert_eq!(next(&events), (ERROR_NOT_FOUND.to_owned(), true));
         ended(clock, Duration::from_millis(50)).await;
         assert!(events.try_recv().is_err());
         release.send(()).unwrap();

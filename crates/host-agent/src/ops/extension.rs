@@ -318,6 +318,7 @@ pub(crate) fn of_the_agent<T>(
     product: &str,
     class: &str,
     whose: &str,
+    operates: bool,
     act: impl FnOnce(&OperationCall<'_>) -> T,
 ) -> Result<T, Failure> {
     let call = context.call(product)?;
@@ -328,7 +329,7 @@ pub(crate) fn of_the_agent<T>(
         class,
         policy,
         caller: Caller::Agent,
-        operates: false,
+        operates,
     }))
 }
 

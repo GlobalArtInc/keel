@@ -282,9 +282,9 @@ mod tests {
     use std::sync::{Mutex, mpsc};
 
     use keel_host_agent::{Agent, Policy};
+    use keel_sdk::AgentHome;
     use keel_sdk::chrono::{TimeDelta, Utc};
     use keel_sdk::serde_json::{self, json};
-    use keel_sdk::{AgentHome, JobLimits};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
     use tokio::sync::oneshot;
@@ -476,12 +476,11 @@ mod tests {
             Duration::from_secs(3600),
             move |agent| {
                 let scope = agent.scope();
-                let limits = JobLimits::new(1 << 30, Duration::from_secs(60));
-                let started = scope.jobs().start(&AgentJob::new("a", "/bin/true", limits));
+                let job = scope.jobs().state("absent");
                 let _ = told.send(json!({
                     "caller": format!("{:?}", scope.caller()),
                     "policy": scope.policy(),
-                    "job": started.unwrap_err().key(),
+                    "job": job.unwrap_err().key(),
                     "answer": agent.call("probe.look", json!({ "a": 1 })).unwrap(),
                     "refused": agent.call("probe.purge", json!({})).unwrap_err().key(),
                     "up": agent.uptime() > Duration::ZERO,
@@ -491,7 +490,10 @@ mod tests {
             },
         )
         .apart();
-        let kept = AgentHold::new("demo", |scope| Ok(vec![scope.policy()["root"].to_string()]));
+        let kept = AgentHold::new("demo", |scope| {
+            let job = scope.jobs().state("absent").unwrap_err();
+            Ok(vec![format!("{} {}", scope.policy()["root"], job.key())])
+        });
         let broken = AgentHold::new("demo", |scope| {
             let root = &scope.policy()["root"];
             Err(AgentOpError::new("vm.error.records", root.to_string()))
@@ -516,7 +518,7 @@ mod tests {
                 .held_by([kept, broken, bare].map(hold).into())
                 .holds(Duration::from_secs(60)),
             [
-                r#""notes""#,
+                r#""notes" host.error.unavailable"#,
                 r#"the product demo could not tell what it keeps on this host: vm.error.records: "probes""#,
                 "the product absent could not tell what it keeps on this host: vm.error.records: no section",
             ]
@@ -541,7 +543,7 @@ mod tests {
             json!({
                 "caller": "Agent",
                 "policy": { "root": "notes" },
-                "job": "host.error.unavailable",
+                "job": "host.error.not_found",
                 "answer": r#"Agent {"a":1}"#,
                 "refused": "host.error.policy",
                 "up": true,

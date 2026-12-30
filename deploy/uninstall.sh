@@ -36,6 +36,11 @@ GUARD_LINKS=(current next asked)
 SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")
 JOBS='keel-job-*.service'
 JOBS_DROP_IN_DIR=/run/systemd/system/keel-job-.service.d
+TASK_LIMITS_DIR=$UNIT_DIR/keel-panel-.slice.d
+TASK_LIMITS=$TASK_LIMITS_DIR/limits.conf
+TASK_JOURNAL=/etc/systemd/journald@keel-tasks.conf
+TASK_JOURNAL_UNITS=(systemd-journald@keel-tasks.service systemd-journald@keel-tasks.socket systemd-journald-varlink@keel-tasks.socket)
+TASK_LOGS=(/var/log/journal/*.keel-tasks /run/log/journal/*.keel-tasks)
 AGENT_RUN=/run/keel-agent
 LINK=/usr/local/bin/keel
 PG_SOCKET_DIR=/run/postgresql
@@ -58,11 +63,12 @@ keel-link.service, keel-update.path and keel-update.service, ends the jobs of th
 run ($JOBS), removes the units, the drop-in
 $UNIT_DROP_IN_DIR/keel-panel.conf of the panel, the drop-in
 $NODE_DROP_IN of a node, the drop-in of
-the jobs, the sockets $RUN/agent.sock and $RUN/core.sock they left
+the jobs, the limits of the tasks the accounts run by the clock ($TASK_LIMITS
+and $TASK_JOURNAL), the sockets $RUN/agent.sock and $RUN/core.sock they left
 behind, $LINK and $OPT.
 The configuration in $ETC (config.yaml and the host agent policy agent.yaml),
 the data in $LIB, the records of the software jobs in $SOFTWARE,
-the tasks the accounts run by the clock in $SCHEDULE,
+the tasks the accounts run by the clock in $SCHEDULE, the journal keel-tasks of their output,
 the key of the host agent and the records of its other jobs in
 $AGENT, the key of a node in $NODE_STATE, the unix user keel and the
 Postgres database keel stay in place.
@@ -88,6 +94,7 @@ keel masked it, and the keys in $MAIL_KEYS go with --purge alone.
 
 With --purge: also removes $ETC, $LIB, $SOFTWARE, $SCHEDULE, $GUARD_LIB,
 $AGENT, $NODE_STATE, $RUN, $AGENT_RUN, $MAIL_KEYS,
+the journal keel-tasks with the output of the tasks of the accounts,
 the unix users and groups keel and $MAIL_FILTER_USER, and drops the
 database keel and the role keel from the Postgres server on $PG_SOCKET_DIR.
 The Postgres server itself is left installed. The backup archives under
@@ -273,6 +280,7 @@ remove_service() {
       fi
     done
     systemctl stop "$JOBS" || true
+    systemctl stop "${TASK_JOURNAL_UNITS[@]}" 2>/dev/null || true
   else
     say "systemd is not running; the unit files are removed without stopping anything"
   fi
@@ -301,6 +309,14 @@ remove_service() {
     rm -rf "$JOBS_DROP_IN_DIR"
     say "removed $JOBS_DROP_IN_DIR"
   fi
+  local limits
+  for limits in "$TASK_LIMITS" "$TASK_JOURNAL"; do
+    if [ -f "$limits" ]; then
+      rm -f "$limits"
+      say "removed $limits"
+    fi
+  done
+  rmdir "$TASK_LIMITS_DIR" 2>/dev/null || true
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload || true
   fi
@@ -648,7 +664,7 @@ drop_database() {
 remove_data() {
   begin "removing $ETC, $LIB, $SOFTWARE, $SCHEDULE, $GUARD_LIB, $AGENT, $RUN and $AGENT_RUN"
   local path entry
-  for path in "$ETC" "$RUN" "$SOFTWARE" "$SCHEDULE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB"; do
+  for path in "$ETC" "$RUN" "$SOFTWARE" "$SCHEDULE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB" "${TASK_LOGS[@]}"; do
     if [ -e "$path" ]; then
       rm -rf "$path"
       say "removed $path"
