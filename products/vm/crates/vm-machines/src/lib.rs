@@ -73,8 +73,11 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.contribute(AfterPoll::new("vm.machine", move |polled| {
         let operations = Arc::clone(&tended);
         async move {
-            run::look(&operations, polled.node).await?;
-            seal::look(&operations, polled.node).await
+            let tended = run::look(&operations, polled.node).await;
+            if let Err(error) = seal::look(&operations, polled.node).await {
+                tracing::error!(node = %polled.node, error = %error, "the settings disks that hold secrets are not dealt with, the next look at the node tries again");
+            }
+            tended
         }
     }));
     r.provide::<dyn Machines>(Arc::new(StoredMachines));

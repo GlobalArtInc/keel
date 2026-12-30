@@ -60,6 +60,13 @@ struct Sealed {
     instance: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Waiting {
+    machine: Id,
+    epoch: i64,
+    is_counted: bool,
+}
+
 struct Sealing<'a> {
     links: &'a Links,
     task: Option<&'a TaskHandle>,
@@ -90,11 +97,14 @@ fn unsealed() -> Condition {
         .add(machine::Column::Id.not_in_subquery(with_an_open_operation))
 }
 
-fn ripe(before: DateTime<Utc>) -> Condition {
+fn uncounted_or_ripe(before: DateTime<Utc>) -> Condition {
+    let started = Condition::any()
+        .add(machine::Column::StartedAt.is_null())
+        .add(machine::Column::StartedAt.lte(before));
     unsealed()
         .add(machine::Column::State.eq(State::Running.as_str()))
         .add(machine::Column::Want.eq(State::Running.as_str()))
-        .add(machine::Column::StartedAt.lte(before))
+        .add(started)
 }
 
 fn same(epoch: i64, instance: &str) -> Condition {
@@ -126,19 +136,24 @@ async fn is_free(
     })
 }
 
-async fn candidates(links: &Links, node: &Id) -> Result<Vec<(Id, i64)>> {
+async fn candidates(links: &Links, node: &Id) -> Result<Vec<Waiting>> {
     let now = links.clock.now();
     let found = machine::Entity::find()
         .filter(machine::Column::NodeId.eq(node.to_string()))
-        .filter(ripe(now - links.config.seal_after()))
+        .filter(uncounted_or_ripe(now - links.config.seal_after()))
         .all(&links.db)
         .await?;
     let mut candidates = Vec::new();
     for machine in found {
-        if is_free(links.runner.as_ref(), &machine, now).await? {
-            let id = machine.id.parse().map_err(|_| machine.unreadable("id"))?;
-            candidates.push((id, machine.epoch));
+        let is_counted = machine.started_at.is_some();
+        if is_counted && !is_free(links.runner.as_ref(), &machine, now).await? {
+            continue;
         }
+        candidates.push(Waiting {
+            machine: machine.id.parse().map_err(|_| machine.unreadable("id"))?,
+            epoch: machine.epoch,
+            is_counted,
+        });
     }
     candidates.sort_unstable();
     Ok(candidates)
@@ -168,14 +183,22 @@ pub(crate) async fn look(operations: &Operations, node: Id) -> Result<()> {
             return Ok(());
         }
         let passed = next.map_or(waiting.len(), |next| {
-            waiting.partition_point(|(id, _)| *id <= next)
+            waiting.partition_point(|waiting| waiting.machine <= next)
         });
-        for (machine, epoch) in waiting.drain(..passed) {
+        for Waiting {
+            machine,
+            epoch,
+            is_counted,
+        } in waiting.drain(..passed)
+        {
             let seen = machines.iter().find(|seen| seen.id == machine);
             let seen = seen.map(|seen| (seen.state, seen.epoch));
             let Some(is_running) = runs(seen, epoch) else {
                 continue;
             };
+            if !is_running && !is_counted {
+                continue;
+            }
             if left == 0 {
                 return Ok(());
             }
@@ -216,34 +239,38 @@ async fn tended(call: &Call<Tend>) -> Result<()> {
     let now = call.require::<dyn Clock>()?.now();
     let runner = call.require::<dyn TaskRunner>()?;
     let before = now - call.config::<MachineConfig>()?.seal_after();
-    let Some(found) = held(tx, &machine, ripe(before)).await? else {
+    let Some(found) = held(tx, &machine, uncounted_or_ripe(before)).await? else {
         return Ok(());
     };
-    if found.epoch != epoch || !is_free(runner.as_ref(), &found, now).await? {
+    let is_counted = found.started_at.is_some();
+    if found.epoch != epoch || (is_counted && !is_free(runner.as_ref(), &found, now).await?) {
         return Ok(());
     }
     let mut kept = machine::ActiveModel {
         id: Set(found.id.clone()),
         ..Default::default()
     };
-    if is_running {
-        let node = found.node_id.parse::<Id>();
-        let work = Work {
-            function: SEAL,
-            params: serde_json::to_value(Seal {
-                machine,
-                operation: Id::generate(),
-                epoch,
-            })?,
-            title: SEALING,
-            machine: &found.id,
-            name: &found.name,
-            node: &node.map_err(|_| found.unreadable("node"))?,
-        };
-        kept.seal_task_id = Set(Some(queue(call, work).await?.to_string()));
-        kept.seal_asked_at = Set(Some(now));
-    } else {
-        kept.started_at = Set(None);
+    match (is_counted, is_running) {
+        (false, false) => return Ok(()),
+        (false, true) => kept.started_at = Set(Some(now)),
+        (true, false) => kept.started_at = Set(None),
+        (true, true) => {
+            let node = found.node_id.parse::<Id>();
+            let work = Work {
+                function: SEAL,
+                params: serde_json::to_value(Seal {
+                    machine,
+                    operation: Id::generate(),
+                    epoch,
+                })?,
+                title: SEALING,
+                machine: &found.id,
+                name: &found.name,
+                node: &node.map_err(|_| found.unreadable("node"))?,
+            };
+            kept.seal_task_id = Set(Some(queue(call, work).await?.to_string()));
+            kept.seal_asked_at = Set(Some(now));
+        }
     }
     kept.update(tx).await?;
     Ok(())
@@ -336,7 +363,7 @@ impl Sealing<'_> {
     }
 
     async fn addresses(&self) -> Result<Vec<SeedAddress>> {
-        let made = operation::that_made(&self.links.db, &self.machine.id).await?;
+        let made = operation::creation_of(&self.links.db, &self.machine.id).await?;
         let made = made.ok_or_else(|| self.machine.unreadable("addresses"))?;
         Ok(made.numbers()?.addresses)
     }

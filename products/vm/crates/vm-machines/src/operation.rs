@@ -18,6 +18,7 @@ pub(crate) const DONE: &str = "done";
 pub(crate) const FAILED: &str = "failed";
 pub(crate) const CANCELLED: &str = "cancelled";
 const FALLS: &str = "falls";
+const SEEDED: &str = "seeded";
 
 pub(crate) mod row {
     use keel::sdk::sea_orm;
@@ -241,15 +242,30 @@ impl row::Model {
             .unwrap_or_default()
     }
 
-    pub(crate) fn with_falls(mut self, falls: Falls) -> Result<Self> {
-        let falls = serde_json::to_value(falls)?;
+    pub(crate) fn with_falls(self, falls: Falls) -> Result<Self> {
+        self.with(FALLS, serde_json::to_value(falls)?)
+    }
+
+    pub(crate) fn seeded(self) -> Result<Self> {
+        self.with(SEEDED, Value::Bool(true))
+    }
+
+    fn with(mut self, member: &str, value: Value) -> Result<Self> {
         match self.numbers.as_object_mut() {
             Some(numbers) => {
-                numbers.insert(FALLS.to_owned(), falls);
+                numbers.insert(member.to_owned(), value);
                 Ok(self)
             }
             None => Err(self.unreadable("numbers")),
         }
+    }
+
+    pub(crate) fn may_have_left_a_seed(&self) -> bool {
+        let is_seeded = self.numbers.get(SEEDED).and_then(Value::as_bool);
+        let is_erased = [Stage::Forget, Stage::Drop]
+            .iter()
+            .any(|stage| self.step.as_deref() == Some(stage.as_str()));
+        self.state == DONE || (is_seeded == Some(true) && !is_erased)
     }
 
     pub(crate) fn first_told(&self) -> Option<&str> {
@@ -392,11 +408,10 @@ pub(crate) async fn by_id(db: &Db, id: &Id) -> Result<Option<row::Model>> {
     Ok(row::Entity::find_by_id(id.to_string()).one(db).await?)
 }
 
-pub(crate) async fn that_made(db: &Db, machine: &str) -> Result<Option<row::Model>> {
+pub(crate) async fn creation_of(db: &Db, machine: &str) -> Result<Option<row::Model>> {
     Ok(row::Entity::find()
         .filter(row::Column::MachineId.eq(machine))
         .filter(row::Column::Kind.eq(OperationKind::Create.as_str()))
-        .filter(row::Column::State.eq(DONE))
         .one(db)
         .await?)
 }

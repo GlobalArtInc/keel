@@ -224,8 +224,13 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
             .map(|room| (room.storage.to_string(), room.name))
             .collect();
     }
-    let holds_secrets = admin && !machine.seed_sealed && machine.deleted_at.is_none();
-    let seed = holds_secrets.then(|| words.say(&format!("{TEXT}.seed_open"), &json!({})));
+    let mut seed = None;
+    if admin && !machine.seed_sealed && machine.deleted_at.is_none() {
+        let creation = operation::creation_of(db, &machine.id).await?;
+        if creation.is_none_or(|creation| creation.may_have_left_a_seed()) {
+            seed = Some(words.say(&format!("{TEXT}.seed_open"), &json!({})));
+        }
+    }
     let owner = if call.principal().level >= Level::Reseller {
         Some(owner_of(call, &machine.account_id).await?)
     } else {

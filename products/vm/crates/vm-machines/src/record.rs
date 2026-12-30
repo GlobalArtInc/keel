@@ -161,12 +161,16 @@ async fn kept(tx: &Db, next: row::Model) -> Result<Verdict> {
 }
 
 fn at(open: row::Model, step: Stage) -> Result<row::Model> {
-    let step = Some(step.as_str().to_owned());
-    if open.step == step {
+    let named = Some(step.as_str().to_owned());
+    if open.step == named {
         return Ok(open);
     }
-    let open = open.with_falls(Falls::default())?;
-    Ok(row::Model { step, ..open })
+    let mut open = open.with_falls(Falls::default())?;
+    if step == Stage::Seed {
+        open = open.seeded()?;
+    }
+    open.step = named;
+    Ok(open)
 }
 
 fn summed(open: row::Model, digest: &str) -> Result<row::Model> {
@@ -309,6 +313,26 @@ mod tests {
             assert_eq!(after.digest.as_deref(), Some("a"));
             assert_eq!(after.put, before.put);
         }
+    }
+
+    #[test]
+    fn a_settings_disk_is_there_from_its_step_until_the_node_has_erased_it() {
+        let before = open(None);
+        assert!(!before.may_have_left_a_seed());
+        let trash = at(before.clone(), Stage::Trash).unwrap();
+        assert!(!trash.may_have_left_a_seed());
+        let mut row = before;
+        for (step, is_there) in [
+            (Stage::Seed, true),
+            (Stage::Net, true),
+            (Stage::Trash, true),
+            (Stage::Forget, false),
+            (Stage::Drop, false),
+        ] {
+            row = at(row, step).unwrap();
+            assert_eq!(row.may_have_left_a_seed(), is_there, "{step:?}");
+        }
+        assert!(row.ended(DONE, DateTime::UNIX_EPOCH).may_have_left_a_seed());
     }
 
     #[test]

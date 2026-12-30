@@ -3525,22 +3525,27 @@ audit.
 The settings disk of a machine holds the keys, the password and the settings of the customer until the machine has run
 for `seal_after_seconds` without a break. Then it is sealed: written again without the secrets, with the same instance,
 name and addresses, so that the guest does not set itself up again. Not earlier, since a guest that was switched off in
-the middle of its first boot still needs them. The count begins with `vm_machine.started_at`, which is set when the
-machine starts and cleared when it is off, and the end of it is `seed_sealed`.
+the middle of its first boot still needs them. The count begins with `vm_machine.started_at`: the end of a creation
+that starts the machine sets it, and so does a look that sees a machine without a count run. The end of it is
+`seed_sealed`.
 
-The same look at the node finds the machines whose time has come: they run and are meant to, are not sealed, and have
-no open operation and no seal in the queue. When there are none, the node is not asked. Otherwise it is asked for its
-machines, `vm.host.inventory`, page by page:
+The same look at the node finds the machines it has to ask about: they are `running` to the panel and meant to be, are
+not sealed, have no open operation, and either have no count or have run for long enough with no seal in the queue. When
+there are none, the node is not asked. Otherwise it is asked for its machines, `vm.host.inventory`, page by page:
 
-| What the node says of the machine | What is done |
-|-----------------------------------|--------------|
-| it runs, with the epoch the panel knows | the task `vm.machine.seal` is put in the queue |
-| it is off, paused, on its way down or not there | `started_at` is cleared, and the next start begins the count again |
-| it runs with another epoch, or its state is not known | nothing |
+| What the node says of the machine | With a count that is over | Without a count |
+|-----------------------------------|---------------------------|-----------------|
+| it runs, with the epoch the panel knows | the task `vm.machine.seal` is put in the queue | the count begins now |
+| it is off, paused, on its way down or not there | `started_at` is cleared | nothing |
+| it runs with another epoch, or its state is not known | nothing | nothing |
 
-One look deals with twenty machines at most and leaves the rest to the next one. For each of them the internal function
+So a machine that was off and was started again past the panel counts from the moment the node was seen to run it. One
+that is `stopped` to the panel is not asked about, whatever the node runs.
+
+One look writes to twenty machines at most and leaves the rest to the next one; a machine about which there is nothing
+to write takes none of these places and leaves no line in the audit. For each of the others the internal function
 `vm.machine.seal.tend` locks the row of the machine and reads it again, so a machine that has stopped, changed or got an
-operation since then is left alone.
+operation since then is left alone. The look for open operations comes first, and its failure does not stop this one.
 
 A seal is a task and no operation: it is not in `vm_operation`, it is in nobody's way, and an operation that is opened
 ends it. It belongs to the class `vm:<node>` and goes one after another with the other tasks of the machine. It carries
@@ -3554,7 +3559,8 @@ written, and a later look seals it once more.
 Calls are repeated by the rules of a creation. A refusal fails the task, and so does an error of the panel itself; the
 next one gets another number, and not before an hour has passed since the last was put in the queue,
 `vm_machine.seal_asked_at`. The same holds after a cancel. The card of a machine tells an administrator that the
-settings disk still holds secrets.
+settings disk still holds secrets, from the step `seed` of its creation, which `numbers` keep as `seeded`, until it is
+sealed or the way back has erased it.
 
 The section `vm` of `config.yaml` has `retry_ms`, the pauses between the repeats of a call to a node, of which the last one
 goes on (`[1000, 2000, 4000, 8000, 15000]`), and `seal_after_seconds`, how long a machine runs before its settings disk is

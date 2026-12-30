@@ -3463,7 +3463,8 @@ with `#cloud-config` as its first line. The boundary between the parts has chara
 have, so no data ends a part. Both parts are merged by the guest, and where they name the same key
 the customer's wins. A refusal is `host.error.args` with the name of the field and never its value.
 
-**Sealed.** Once the machine has started, the panel writes the seed again with `sealed: true`: the same
+**Sealed.** Once the machine has run for 15 minutes without a break (`seal_after_seconds`,
+[05-modules.md](05-modules.md)), the panel writes the seed again with `sealed: true`: the same
 `instance-id`, name and network without keys, password and user data. The id has to stay, since a new
 one makes the guest set itself up again. A sealed call with secrets is refused, and so is one that is
 not sealed and does not say `secrets`, if only as empty lists.
