@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use keel::prelude::*;
 use keel_host::api::{HostExecutor, Origin};
@@ -76,9 +77,7 @@ impl Stand {
     }
 
     pub fn mounts_a_spare_one(&self) {
-        let spare = self.node.storage().with_file_name("spare");
-        fs::create_dir(&spare).expect("a volume");
-        fs::set_permissions(&spare, Permissions::from_mode(0o755)).expect("its mode");
+        empty(&self.node.storage().with_file_name("spare"));
         self.offers(&["local", "spare"]);
     }
 
@@ -93,18 +92,16 @@ impl Stand {
         self.poll().await;
     }
 
-    fn unmount(&self) {
+    pub fn unmount(&self) {
         let mounted = self.node.storage();
-        self.node.volumes().are_of_the_system(true);
         fs::rename(&mounted, mounted.with_extension("absent")).expect("a volume that goes");
-        fs::create_dir(&mounted).expect("the directory it was mounted at");
+        empty(&mounted);
     }
 
     fn mount(&self) {
         let mounted = self.node.storage();
         fs::remove_dir(&mounted).expect("nothing was written beside the volume");
         fs::rename(mounted.with_extension("absent"), &mounted).expect("a volume that is back");
-        self.node.volumes().are_of_the_system(false);
     }
 
     async fn is_shut(&self, is_shut: bool) {
@@ -134,6 +131,11 @@ impl Stand {
         let is_so = async || rows(&self.panel, TASKS).await == states;
         eventually(&format!("{states:?} of the tasks"), is_so).await;
     }
+}
+
+fn empty(place: &Path) {
+    fs::create_dir(place).expect("a directory with nothing in it");
+    fs::set_permissions(place, Permissions::from_mode(0o755)).expect("its mode");
 }
 
 #[tokio::test]

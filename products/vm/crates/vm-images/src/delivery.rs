@@ -36,7 +36,7 @@ use crate::{copy, image};
 const DAMAGED: &str = "vm.image.error.damaged";
 const DETACHED: &str = "vm.image.error.detached";
 const DIGEST: &str = "vm.image.error.digest";
-const UNKNOWN: &str = "vm.image.error.unknown";
+pub(crate) const UNKNOWN: &str = "vm.image.error.unknown";
 const BUSY: &str = "host.error.busy";
 const EXISTS: &str = "host.error.exists";
 const NOT_FOUND: &str = "host.error.not_found";
@@ -151,6 +151,16 @@ impl StoredDelivery {
             Ok(()) | Err(Halt::Ended(_)) => Ok(()),
             Err(Halt::Refused(error) | Halt::Broken(error)) => Err(error),
         }
+    }
+
+    pub(crate) async fn stumbled(&self, spot: Spot, error: &KeelError) -> Result<()> {
+        let watch = Farewell(Instant::now() + FAREWELL);
+        let reason = Change::Stumbled {
+            error: named(error.key()),
+            detail: detail_of(error),
+        };
+        self.drive(spot, &watch)?.change(reason).await?;
+        Ok(())
     }
 
     fn drive<'a>(&'a self, spot: Spot, watch: &'a dyn Watch) -> Result<Drive<'a>> {
@@ -290,8 +300,12 @@ impl Drive<'_> {
     }
 
     async fn claim(&self) -> Step<()> {
-        if let Some(refused) = self.unlearnt().await? {
-            return self.fail(None, &refused).await;
+        let is_begun = |copy: copy::Model| copy.is_going() && copy.numbers.target.is_some();
+        let is_begun = self.copy().await?.is_some_and(is_begun);
+        if let Some(refused) = self.unlearnt().await?
+            && !is_begun
+        {
+            return self.fail(&refused).await;
         }
         let since = Instant::now();
         while self.change(Change::Claim).await? == Verdict::Wait {
@@ -303,10 +317,10 @@ impl Drive<'_> {
         Ok(())
     }
 
-    async fn fail(&self, work: Option<Id>, error: &KeelError) -> Step<()> {
+    async fn fail(&self, error: &KeelError) -> Step<()> {
         let (error, detail) = (named(error.key()), detail_of(error));
         let failed = Change::Failed {
-            work,
+            work: None,
             error: error.clone(),
             detail: detail.clone(),
             held: false,
@@ -327,7 +341,16 @@ impl Drive<'_> {
         };
         let digest = match self.persisted(|| self.links.latest(&image)).await {
             Ok(digest) => digest,
-            Err(Halt::Refused(error)) => return Ok(Some(error)),
+            Err(Halt::Refused(error)) => {
+                let (key, detail) = (named(error.key()), detail_of(&error));
+                tracing::warn!(
+                    image = image.id,
+                    key,
+                    detail,
+                    "the list of the sums of an image is not known"
+                );
+                return Ok(Some(error));
+            }
             Err(halt) => return Err(halt),
         };
         let params = json!({ "image": image.id, "digest": digest, "refresh": false });
@@ -520,8 +543,8 @@ impl Drive<'_> {
                 true
             }
         };
-        if is_again && let Some(refused) = self.unlearnt().await? {
-            return self.fail(Some(work), &refused).await;
+        if is_again {
+            self.unlearnt().await?;
         }
         self.change(if is_again {
             Change::Renew {

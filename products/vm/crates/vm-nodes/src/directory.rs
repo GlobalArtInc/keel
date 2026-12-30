@@ -107,6 +107,13 @@ impl NodeDirectory for StoredNodes {
             })
             .collect()
     }
+
+    async fn is_being_deleted(&self, db: &Db, storage: &Id) -> Result<bool> {
+        let storage = storage::Entity::find_by_id(storage.to_string())
+            .one(db)
+            .await?;
+        Ok(storage.is_some_and(|storage| storage.deleting))
+    }
 }
 
 fn away(storage: storage::Model) -> Result<Room> {

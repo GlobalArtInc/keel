@@ -110,6 +110,10 @@ impl<'a> Words<'a> {
         self.say(&format!("{REASON}.{reason}"), &params)
     }
 
+    pub(crate) fn lost(&self, node: &str) -> String {
+        self.say(&format!("{REASON}.lost"), &json!({ "name": node }))
+    }
+
     fn measure(&self, mib: i64) -> (String, &'static str) {
         let mut value = mib as f64;
         let mut unit = 0;

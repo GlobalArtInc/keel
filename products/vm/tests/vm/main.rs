@@ -4,6 +4,7 @@ mod agent;
 mod create;
 mod delivery;
 mod images;
+mod limits;
 mod machines;
 mod networks;
 mod nodes;

@@ -25,6 +25,11 @@ const STAMP: &str = "WITH node AS ( \
          WHERE id = $1 AND answered < $2 AND state = 'online' \
              AND boot_id IS NOT DISTINCT FROM $5 AND probe = $6 \
          RETURNING id, cluster_id \
+     ), remembered AS ( \
+         INSERT INTO vm_node_storage_prepared (node_id, name) \
+         SELECT node.id, room.key FROM node \
+         JOIN jsonb_each($3 -> 'storages') room ON (room.value ->> 'prepared')::boolean \
+         ON CONFLICT DO NOTHING \
      ), offered AS ( \
          SELECT storage.id AS storage_id, node.id AS node_id, \
              (room.value ->> 'totalMib')::bigint AS total_mib, \
@@ -46,6 +51,8 @@ const STAMP: &str = "WITH node AS ( \
          ON CONFLICT (storage_id, node_id) DO UPDATE SET total_mib = excluded.total_mib, \
              free_mib = excluded.free_mib, clones = excluded.clones, prepared = excluded.prepared, \
              seen_at = excluded.seen_at, \
+             error = CASE WHEN excluded.prepared THEN NULL ELSE known.error END, \
+             error_detail = CASE WHEN excluded.prepared THEN NULL ELSE known.error_detail END, \
              low = excluded.low OR (known.low AND (excluded.total_mib - excluded.free_mib)::numeric * 100 \
                  >= excluded.total_mib::numeric * ($7 - $9)), \
              filled = excluded.filled OR (known.filled AND (excluded.total_mib - excluded.free_mib)::numeric * 100 \

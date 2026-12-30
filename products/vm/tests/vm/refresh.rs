@@ -5,7 +5,9 @@ use keel_testkit::{Reply, Who, tokio};
 use keel_vm_agent::names::{IMAGE_DROP, JOB_START};
 use keel_vm_agent::testing::{Break, FakeImage};
 
-use crate::advance::{DISK_MIB, IMAGES, Stand, calls, cancels, end_the_jobs, file_of, running};
+use crate::advance::{
+    DISK_MIB, IMAGES, Stand, calls, cancels, end_the_jobs, file_of, reboot, running,
+};
 use crate::images::{image, offered};
 use crate::support::{data, eventually, problems, rows};
 use crate::tending::{STATES, TASKS};
@@ -16,16 +18,20 @@ const READY: &str = "local ready -";
 const ANOTHER_SUM: &str = "vm.image.error.digest";
 
 impl Stand {
-    async fn with(list: &FakeImage) -> (Self, Id) {
+    pub async fn with(list: &FakeImage) -> (Self, Id) {
         let stand = Self::tended().await;
         stand.publishes(list);
-        let chosen = json!({ "from": "catalog", "catalog": "debian-13-x86_64" });
-        let image = image(&stand.panel, chosen).await;
+        let image = stand.of_the_catalogue().await;
         (stand, image)
     }
 
-    fn publishes(&self, file: &FakeImage) {
-        self.lists(format!("{}  {FILE}\n", file.digest()));
+    async fn of_the_catalogue(&self) -> Id {
+        let chosen = json!({ "from": "catalog", "catalog": "debian-13-x86_64" });
+        image(&self.panel, chosen).await
+    }
+
+    pub fn publishes(&self, file: &FakeImage) {
+        self.lists(Some(format!("{}  {FILE}\n", file.digest())));
     }
 
     async fn refresh(&self, image: Id) -> Reply {
@@ -33,17 +39,17 @@ impl Stand {
         self.panel.call(Who::Admin, "vm.image.refresh", id).await
     }
 
-    async fn refreshed(&self, image: Id) -> Value {
+    pub async fn refreshed(&self, image: Id) -> Value {
         data(&self.refresh(image).await)["refreshed"].clone()
     }
 
-    async fn retried(&self, image: Id) -> Value {
+    pub async fn retried(&self, image: Id) -> Value {
         let ids = json!({ "ids": [image] });
         let reply = self.panel.call(Who::Admin, "vm.image.retry", ids).await;
         data(&reply)["retried"].clone()
     }
 
-    async fn never_lacks(&self, image: Id, file: &FakeImage) {
+    pub async fn never_lacks(&self, image: Id, file: &FakeImage) {
         eventually("the new file alone", async || {
             self.poll().await;
             file.deliver(self.node.jobs());
@@ -57,7 +63,7 @@ impl Stand {
     }
 }
 
-fn versions() -> [FakeImage; 2] {
+pub fn versions() -> [FakeImage; 2] {
     ["one", "two"].map(|text| FakeImage::new(text, DISK_MIB).known_by_sha512())
 }
 
@@ -177,6 +183,48 @@ async fn a_refresh_that_fails_leaves_the_old_file_and_a_problem_until_it_is_trie
 }
 
 #[tokio::test]
+async fn a_refresh_in_a_storage_the_node_offers_no_more_ends_with_the_reason_and_gets_no_task() {
+    const GONE: &str = "local ready vm.image.error.storage";
+    let [old, new] = versions();
+    let (stand, image) = Stand::with(&old).await;
+    stand.arrives(&old, &[READY]).await;
+    stand.tasks_are(&["done"]).await;
+    stand.offers(&[]);
+    stand.looked().await;
+    stand.publishes(&new);
+    assert_eq!(stand.refreshed(image).await, json!(1));
+    for is_tried_again in [false, true] {
+        if is_tried_again {
+            assert_eq!(stand.retried(image).await, json!(1));
+        }
+        stand.settles(GONE).await;
+        assert_eq!(rows(&stand.panel, TASKS).await, ["done"]);
+    }
+
+    stand.offers(&["local"]);
+    stand.looked().await;
+    assert_eq!(stand.retried(image).await, json!(1));
+    stand.never_lacks(image, &new).await;
+}
+
+#[tokio::test]
+async fn a_list_nobody_can_read_refuses_a_delivery_that_begins_and_not_one_that_goes_on() {
+    let [file, _] = versions();
+    let stand = Stand::tended().await;
+    let image = stand.of_the_catalogue().await;
+    stand.settles("local failed vm.image.error.fetch").await;
+
+    stand.publishes(&file);
+    assert_eq!(stand.retried(image).await, json!(1));
+    let is_fetched = async || !running(&stand.node).is_empty();
+    eventually("the fetch", is_fetched).await;
+    stand.lists(None);
+    reboot(&stand.node, 1);
+    stand.arrives(&file, &[READY]).await;
+    assert_eq!(stand.works().await.len(), 2);
+}
+
+#[tokio::test]
 async fn a_failed_delivery_is_a_problem_until_somebody_asks_for_another_try() {
     let stand = Stand::tended().await;
     let [file, other] = ["base", "another file"].map(|text| FakeImage::new(text, DISK_MIB));
@@ -202,7 +250,7 @@ async fn a_list_without_the_file_changes_nothing_and_an_image_by_a_link_has_no_l
         rows(&stand.panel, SUMS).await,
         rows(&stand.panel, STATES).await,
     ];
-    stand.lists(format!("{}  another.qcow2\n", file.digest()));
+    stand.lists(Some(format!("{}  another.qcow2\n", file.digest())));
     assert_eq!(refusal(&stand.refresh(image).await), NO_SUM);
     assert_eq!(rows(&stand.panel, SUMS).await, images);
     assert_eq!(rows(&stand.panel, STATES).await, copies);

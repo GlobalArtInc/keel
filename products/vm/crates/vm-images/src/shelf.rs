@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
     ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
@@ -46,8 +47,11 @@ impl StorageHolder for Shelf {
         copy::Entity::update_many()
             .set(copy::ActiveModel {
                 state: Set(CopyState::Dropping.as_str().to_owned()),
+                error: Set(None),
+                error_detail: Set(None),
                 ..Default::default()
             })
+            .col_expr(copy::Column::Numbers, Expr::cust(copy::ANEW))
             .filter(kept())
             .exec(tx)
             .await?;

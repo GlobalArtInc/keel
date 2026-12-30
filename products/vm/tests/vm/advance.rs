@@ -73,7 +73,7 @@ struct Looks(AtomicUsize);
 #[derive(Default)]
 struct Mirrors {
     asked: AtomicUsize,
-    list: Mutex<String>,
+    list: Mutex<Option<String>>,
 }
 
 #[async_trait]
@@ -98,7 +98,8 @@ impl Outside for Mirrors {
     }
 
     async fn read(&self, _: &str, _: &[IpAddr], _: usize) -> Result<String> {
-        Ok(self.list.lock().expect("the list of sums").clone())
+        let list = self.list.lock().expect("the list of sums").clone();
+        list.ok_or_else(|| KeelError::unavailable("vm.image.error.fetch"))
     }
 }
 
@@ -180,7 +181,7 @@ impl Stand {
         looks.0.load(Ordering::SeqCst)
     }
 
-    pub fn lists(&self, text: String) {
+    pub fn lists(&self, text: Option<String>) {
         let mirrors = self.panel.registry().services().get::<Mirrors>();
         let mirrors = mirrors.expect("a module with the servers of the images");
         *mirrors.list.lock().expect("the list of sums") = text;
@@ -303,7 +304,7 @@ pub fn end_the_jobs(node: &FakeNode) {
     }
 }
 
-fn reboot(node: &FakeNode, round: usize) {
+pub fn reboot(node: &FakeNode, round: usize) {
     node.facts()
         .change(|facts| facts.boot_id = Some(format!("boot-{round}")));
     end_the_jobs(node);

@@ -199,7 +199,6 @@ pub(crate) fn retry() -> FunctionDef {
             let tx = call.tx()?;
             let images = image::Entity::find()
                 .filter(image::Column::Id.is_in(ids))
-                .filter(image::Column::State.eq(image::ACTIVE))
                 .order_by_asc(image::Column::Id)
                 .lock_exclusive()
                 .all(tx)
@@ -215,7 +214,7 @@ pub(crate) fn retry() -> FunctionDef {
                     .await?;
                 let failed: Vec<copy::Model> = copies
                     .into_iter()
-                    .filter(copy::Model::has_failed)
+                    .filter(|copy| copy.has_failed() || copy.is_stuck())
                     .map(|copy| copy.tried_again(image.digest.clone()))
                     .collect();
                 retried += failed.len() as u64;

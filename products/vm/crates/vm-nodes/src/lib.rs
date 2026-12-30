@@ -11,6 +11,7 @@ mod problems;
 mod record;
 mod screen;
 mod storage;
+mod storage_prepared;
 mod storage_state;
 mod storages;
 
@@ -52,6 +53,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(storages::create(&station))
         .function(deletion::delete(&station))
         .function(deletion::finish(&station))
+        .function(preparation::by_hand(&station))
         .function(preparation::tried())
         .function(storages::offered())
         .contribute(problems::source())

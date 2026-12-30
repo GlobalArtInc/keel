@@ -80267,6 +80267,82 @@
         }
       }
     },
+    "/api/v1/call/vm.node.storage.prepare": {
+      "post": {
+        "operationId": "vm.node.storage.prepare",
+        "tags": [
+          "vm_node"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "admin"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Chosen",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Prepared",
+                      "type": "object",
+                      "properties": {
+                        "prepared": {
+                          "type": "integer",
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "prepared"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/webhook.delivery.get": {
       "post": {
         "operationId": "webhook.delivery.get",
@@ -92248,6 +92324,9 @@
               "string",
               "null"
             ]
+          },
+          "canPrepare": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -92258,7 +92337,8 @@
           "clusterName",
           "nodes",
           "totalMib",
-          "freeMib"
+          "freeMib",
+          "canPrepare"
         ]
       },
       "Subscription": {

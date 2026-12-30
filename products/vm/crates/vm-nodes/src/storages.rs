@@ -12,8 +12,9 @@ use crate::api::{CLOSED_PERCENT, Clusters, Nodes, WARNING_PERCENT, used_percent}
 use crate::cluster::StoredClusters;
 use crate::deletion::DELETE;
 use crate::poll::Station;
+use crate::preparation::PREPARE;
 use crate::screen::Words;
-use crate::{cluster, node, preparation, storage, storage_state};
+use crate::{cluster, node, preparation, storage, storage_prepared, storage_state};
 
 const LIST: &str = "vm.node.storage.list";
 const CREATE: &str = "vm.node.storage.create";
@@ -21,7 +22,7 @@ const OFFERED: &str = "vm.node.storage.offered";
 const SUBJECT: &str = "vm.node.storage";
 const CLUSTERS: &str = "vm.node.cluster.options";
 const UNKNOWN_CLUSTER: &str = "vm.node.error.cluster";
-const NOT_OFFERED: &str = "vm.node.error.storage_unknown";
+pub(crate) const NOT_OFFERED: &str = "vm.node.error.storage_unknown";
 const TAKEN: &str = "vm.node.error.storage_taken";
 const MAX_NAME: usize = 32;
 const MAX_OPTIONS: u32 = 100;
@@ -64,6 +65,7 @@ struct StorageRow {
     room: Option<String>,
     clones: Option<bool>,
     reason: Option<String>,
+    can_prepare: bool,
 }
 
 struct Storages;
@@ -102,6 +104,13 @@ impl ListSource for Storages {
             .into_tuple::<(String, String, String)>()
             .all(call.db())
             .await?;
+        let remembered: HashSet<(String, String)> = storage_prepared::Entity::find()
+            .filter(storage_prepared::Column::Name.is_in(page.data.iter().map(|row| &row.name)))
+            .all(call.db())
+            .await?
+            .into_iter()
+            .map(|known| (known.node_id, known.name))
+            .collect();
         let words = Words::of(call)?;
         let rows = page
             .data
@@ -122,7 +131,9 @@ impl ListSource for Storages {
                 } else {
                     standing(nodes.iter().map(|(node, _)| *node), &states)
                 };
-                let reason = reason(&nodes, &states, &words);
+                let was_prepared =
+                    |node: &str| remembered.contains(&(node.to_owned(), storage.name.clone()));
+                let reason = reason(&nodes, &states, was_prepared, &words);
                 let row = row(storage, state, cluster_name, &states, &words);
                 Ok(StorageRow { reason, ..row })
             })
@@ -152,14 +163,19 @@ fn standing<'a>(
 fn reason(
     nodes: &[(&str, &str)],
     states: &[storage_state::Model],
+    was_prepared: impl Fn(&str) -> bool,
     words: &Words<'_>,
 ) -> Option<String> {
     let mut reasons = Vec::new();
     for state in states.iter().filter(|state| !state.prepared) {
-        let known = nodes.iter().find(|(node, _)| *node == state.node_id);
-        if let (Some(error), Some((_, name))) = (&state.error, known) {
+        let Some((node, name)) = nodes.iter().find(|(node, _)| *node == state.node_id) else {
+            continue;
+        };
+        if let Some(error) = &state.error {
             let detail = state.error_detail.as_deref().unwrap_or(error);
             reasons.push(words.refusal(name, error, detail));
+        } else if was_prepared(node) {
+            reasons.push(words.lost(name));
         }
     }
     (!reasons.is_empty()).then(|| reasons.join("; "))
@@ -177,6 +193,7 @@ fn row(
     };
     let (total_mib, free_mib) = (sum(|state| state.total_mib), sum(|state| state.free_mib));
     let seen = !states.is_empty();
+    let can_prepare = !storage.deleting && states.iter().any(|state| !state.prepared);
     StorageRow {
         storage,
         state,
@@ -187,6 +204,7 @@ fn row(
         room: seen.then(|| words.room(total_mib, free_mib)),
         clones: seen.then(|| states.iter().all(|state| state.clones)),
         reason: None,
+        can_prepare,
     }
 }
 
@@ -217,6 +235,14 @@ pub(crate) fn list() -> FunctionDef {
                     .icon("plus"),
             )
             .action(
+                Action::new("prepare", ActionRole::Button)
+                    .function(PREPARE)
+                    .params([("id", "$id")])
+                    .icon("wrench")
+                    .hidden_if("!canPrepare")
+                    .confirm(),
+            )
+            .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
                     .confirm_with(ConfirmDetails {
@@ -226,7 +252,7 @@ pub(crate) fn list() -> FunctionDef {
                         from: None,
                     }),
             )
-            .row_actions(["delete"])
+            .row_actions(["prepare", "delete"])
             .empty("vm.node.storage.empty", Some("create"))
             .invalidate_on(["vm.node.*"]))
         .default_sort("name", SortDir::Asc)

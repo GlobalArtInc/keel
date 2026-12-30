@@ -3158,7 +3158,7 @@ answers that come meanwhile are told as one, the last, and a miss is not told. A
 panics or is late goes to the journal. `Nodes::host` is the only place that chooses a node, and today it
 knows the local one alone. `NodeDirectory` answers from the last answer and never asks: the nodes of a
 cluster with their architecture, the memory left for machines and every reason a node takes none, the
-room on its storages, its bridges. `Room::faults` and `Room::closed` take what is promised to disks that
+room on its storages, its bridges, and whether a storage is being deleted. `Room::faults` and `Room::closed` take what is promised to disks that
 do not exist yet, since the node cannot know it, and close a storage to disks that is full or that the
 node has not prepared. A storage the policy of the node names and the node cannot use, because its directory is
 missing or open to others, stays among the rooms without any space, and `Room::is_away` tells it from one the
@@ -3172,6 +3172,14 @@ asks these nodes again, so it takes disks without waiting for the next poll. Aft
 module asks the same for each storage of the panel that is not prepared there, once for a storage and a start of
 the node: `vm_node_storage_state` keeps the boot id of the try and the refusal, which the list of storages shows
 as the reason. A try that breaks off or finds the node busy is none and is repeated after the next poll.
+
+A storage that was prepared once and is not any more has most likely lost its volume, and whatever volume lies at that
+directory now is not the one it was. So the module never prepares such a storage by itself: every answer of a node
+puts the names it calls prepared into `vm_node_storage_prepared`, which outlives the state of a storage, its removal
+from the policy and its deletion, and goes with the node alone. The list of storages gives the reason. The way on is
+`vm.node.storage.prepare`, the button "Prepare" of an administrator: it asks every node that offers the storage and
+has it unprepared, also one that was prepared before or was refused, and answers
+`vm.node.error.storage_refused` with what each node said when one does not prepare it.
 
 `vm.node.storage.delete` refuses a storage something of value lies on and lets go of one that holds only what the
 panel can bring again. A module whose table refers to `vm_node_storage` and that can give its rows up contributes
@@ -3277,7 +3285,9 @@ an answer with another sum is a failure of the copy.
 
 A distribution puts a new file under the address of the old one. So every attempt at a catalogue image reads the
 list anew before it takes a target: `digest` of the image is the last sum the panel knows, `digest` of a copy is what
-lies in the storage. A new sum changes the digest of the image and its version, the day in UTC the panel saw it on,
+lies in the storage. When the list cannot be read, a delivery that is about to begin fails with the reason, and one
+that has its target already goes on with it, so a mirror that is down for a moment ends no delivery that was
+interrupted or waits for a place. A new sum changes the digest of the image and its version, the day in UTC the panel saw it on,
 through the internal function `vm.image.sum.learn`, and touches no ready copy. A file of another sum than the list
 gave may have been replaced between the list and the download, so it is worth one more attempt with a new list; the
 second one is the failure.
@@ -3323,21 +3333,25 @@ interrupts leaves the work as it is, and the next panel goes on with it. A task 
 than the patience ends as done, and the first answer of the node gets the copy another one. A copy that is on
 its way, is being removed or still has a work on the node never stays without a task: the look gives it another
 when its own has ended, however it ended, and a removal the node refused is tried again that way, once a poll.
-The exception is a storage the policy names and that is away or not prepared, as when its volume is not mounted:
-nothing there can be cancelled or removed, so its copies get no task until it is prepared again, and the work stays
-in the row.
+There are two exceptions. In a storage the policy names and that is away or not prepared, as when its volume is not
+mounted, nothing can be cancelled or removed, so its copies get no task until it is prepared again, and the work stays
+in the row. And ten tasks in a row that ended with an error are enough. `numbers` of the copy counts them and keeps the
+reason of the last one. A copy on its way fails with that reason, one that is refreshed stays ready with its old file
+and the reason beside it, and what is left of its work on the node has ten tasks more. A file ten tasks did not erase
+stays, its copy keeps the state `dropping`, its image or its storage waits, and the problem `vm.image.copy.stuck` says
+why.
 
 A task somebody cancelled fails the copy with `vm.image.error.cancelled`, cancels the work on the node and takes
 its files away; when the node is silent or slow then, the failure keeps the work and the next look has it
 cancelled. A failed copy is not tried again by itself and holds the image in its cluster, also while its storage is
 away, and it keeps its reason. `vm.image.retry` of an administrator puts the failed copies of the chosen images
-back to `waiting` and begins a failed refresh again; a work the node still has is cancelled first. Until then each
-of them is the problem `vm.image.copy.failed` with the image, the node, the storage and the reason.
+back to `waiting`, begins a failed refresh again and has the files erased that ten tasks did not erase; a work the
+node still has is cancelled first. Until then each failed copy is the problem `vm.image.copy.failed` with the image, the node, the storage and the reason.
 `vm.image.error.storage` is different: a copy on its way gets it when the node offers its storage no more or the
 storage is away or not prepared, it is no problem of the image, since the storage is one of its own, and such a
 copy holds nothing, and neither does a ready one there, so the image goes to another storage or comes back to the
-same one once that is prepared again. A ready copy that is being refreshed there waits instead and keeps its old
-file.
+same one once that is prepared again. A ready copy that is being refreshed there keeps its old file: it waits while
+the storage is away or not prepared, and when the node offers the storage no more, the refresh ends with this reason.
 
 The copies of images do not keep a storage from being deleted: the module is the `StorageHold` of `vm_image_copy`.
 Asked to let go it locks the images and turns their copies there to `dropping`, their tasks remove the files, and the
@@ -3475,7 +3489,7 @@ of addresses a machine refers to are not deleted, and their own functions say so
 
 | Crate | Module | What it keeps |
 |-------|--------|---------------|
-| `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding, preparing and deleting a storage; `Clusters`, `Nodes`, `NodeDirectory`, `AfterPoll` and `StorageHold` in its `api` |
+| `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding, preparing and deleting a storage; `vm_node_storage_prepared` remembers which storages a node has had prepared; `Clusters`, `Nodes`, `NodeDirectory`, `AfterPoll` and `StorageHold` in its `api` |
 | `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
 | `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
 | `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; `vm_image_stray`, the files of nobody that are being removed from the nodes; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |

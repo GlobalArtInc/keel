@@ -15,7 +15,8 @@ use keel_system::cron::api::owner;
 use keel_vm_nodes::api::{NodeCard, NodeDirectory, Room};
 
 use crate::api::{CopyState, Delivered, Watch};
-use crate::delivery::StoredDelivery;
+use crate::copy::{Numbers, Reason};
+use crate::delivery::{StoredDelivery, UNKNOWN};
 use crate::functions::{announce, parsed};
 use crate::record::{CANCELLED, CHANGED, NO_STORAGE, Spot, failed, waiting};
 use crate::{copy, image};
@@ -43,7 +44,7 @@ struct Tend {
 
 struct Errand {
     row: copy::Model,
-    former: Option<String>,
+    former: Option<copy::Model>,
     needs_a_task: bool,
 }
 
@@ -104,7 +105,17 @@ async fn distributed(call: &Call<Spot>, delivery: &StoredDelivery) -> Result<()>
         patience: delivery.links()?.config.patience(),
         told: Mutex::default(),
     };
-    match (delivery.go_on(spot, &watch).await?, &watch.task) {
+    let told = match delivery.go_on(spot, &watch).await {
+        Ok(told) => told,
+        Err(error) => {
+            if let Err(untold) = delivery.stumbled(spot, &error).await {
+                let Spot { image, node, .. } = spot;
+                tracing::error!(%image, %node, error = %untold, "why a delivery stopped is not written down");
+            }
+            return Err(error);
+        }
+    };
+    match (told, &watch.task) {
         (Delivered::Stopped(stop), Some(task)) => {
             if stop == TaskStop::Cancelled
                 && let Err(error) = delivery.give_up(spot).await
@@ -185,7 +196,9 @@ async fn tended(call: &Call<Tend>) -> Result<()> {
         if needs_a_task {
             row.task_id = Some(enqueued(call, &runner, &row, image).await?.to_string());
         }
-        let is_news = former.as_ref() != Some(&row.state);
+        let is_news = former
+            .as_ref()
+            .is_none_or(|former| (&former.state, &former.error) != (&row.state, &row.error));
         let row = copy::ActiveModel::from(row).reset_all();
         if former.is_some() {
             copy::Entity::update(row).exec(tx).await?;
@@ -236,7 +249,7 @@ impl Ward<'_> {
         for copy in &copies {
             if let Some(row) = self.gone_on(copy, &rooms).await? {
                 errands.push(Errand {
-                    former: Some(copy.state.clone()),
+                    former: Some(copy.clone()),
                     needs_a_task: !row.rests() && !is_shut(&row, &rooms),
                     row,
                 });
@@ -258,11 +271,35 @@ impl Ward<'_> {
             if end == TaskState::Cancelled {
                 return Ok(fails(CANCELLED));
             }
-            if !copy.is_refreshed() && !is_open(copy, rooms) {
+            let is_lost = if copy.is_refreshed() {
+                room_of(copy, rooms).is_none()
+            } else {
+                !is_open(copy, rooms)
+            };
+            if is_lost {
                 return Ok(fails(NO_STORAGE));
             }
         }
-        Ok((!is_shut(copy, rooms)).then(|| copy.clone()))
+        if is_shut(copy, rooms) {
+            return Ok(None);
+        }
+        let failures = if end == TaskState::Failed {
+            copy.numbers.failures + 1
+        } else {
+            0
+        };
+        let copy = copy::Model {
+            numbers: Numbers {
+                failures,
+                ..copy.numbers.clone()
+            },
+            ..copy.clone()
+        };
+        Ok(Some(if copy.is_exhausted() {
+            given_up(copy)
+        } else {
+            copy
+        }))
     }
 
     async fn placed(
@@ -308,14 +345,9 @@ impl Ward<'_> {
                 continue;
             };
             let known = there(&room.storage).cloned();
-            let former = known.as_ref().map(|copy| copy.state.clone());
+            let former = known.clone();
             let row = match known {
-                Some(copy) => copy::Model {
-                    state: CopyState::Waiting.as_str().to_owned(),
-                    error: None,
-                    error_detail: None,
-                    ..copy
-                },
+                Some(copy) => copy.tried_again(None),
                 None => waiting(&Spot {
                     image: parsed(&image.id, "id", &image.id)?,
                     node: self.node,
@@ -389,6 +421,26 @@ fn is_open(copy: &copy::Model, rooms: &[Room]) -> bool {
 
 fn is_shut(copy: &copy::Model, rooms: &[Room]) -> bool {
     room_of(copy, rooms).is_some_and(|room| !room.prepared)
+}
+
+fn given_up(copy: copy::Model) -> copy::Model {
+    let reason = copy.numbers.reason.clone().unwrap_or_else(|| Reason {
+        error: UNKNOWN.to_owned(),
+        detail: None,
+    });
+    let Reason { error, detail } = reason;
+    if copy.is_going() {
+        let attempt = copy.numbers.attempt;
+        return failed(copy, attempt, &error, detail);
+    }
+    match copy.error {
+        Some(_) => copy,
+        None => copy::Model {
+            error: Some(error),
+            error_detail: detail,
+            ..copy
+        },
+    }
 }
 
 fn holds(copy: &copy::Model, rooms: &[Room]) -> bool {

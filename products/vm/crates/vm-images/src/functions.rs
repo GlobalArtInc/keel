@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::referenced;
+use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, Statement,
@@ -446,8 +447,11 @@ pub(crate) fn delete() -> FunctionDef {
                 copy::Entity::update_many()
                     .set(copy::ActiveModel {
                         state: Set(CopyState::Dropping.as_str().to_owned()),
+                        error: Set(None),
+                        error_detail: Set(None),
                         ..Default::default()
                     })
+                    .col_expr(copy::Column::Numbers, Expr::cust(copy::ANEW))
                     .filter(copy::Column::ImageId.is_in(held))
                     .exec(tx)
                     .await?;

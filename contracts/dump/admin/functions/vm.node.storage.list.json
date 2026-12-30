@@ -131,6 +131,9 @@
               "string",
               "null"
             ]
+          },
+          "canPrepare": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -141,7 +144,8 @@
           "clusterName",
           "nodes",
           "totalMib",
-          "freeMib"
+          "freeMib",
+          "canPrepare"
         ]
       },
       "Notice": {
@@ -324,6 +328,21 @@
         "icon": "plus"
       },
       {
+        "id": "prepare",
+        "role": "button",
+        "function": "vm.node.storage.prepare",
+        "icon": "wrench",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "not": {
+            "truthy": "canPrepare"
+          }
+        }
+      },
+      {
         "id": "delete",
         "role": "delete",
         "function": "vm.node.storage.delete",
@@ -335,6 +354,7 @@
       }
     ],
     "row_actions": [
+      "prepare",
       "delete"
     ],
     "empty": {

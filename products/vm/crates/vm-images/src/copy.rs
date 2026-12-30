@@ -7,6 +7,9 @@ use keel::sdk::serde_json;
 
 use crate::api::CopyState;
 
+pub(crate) const ANEW: &str = "numbers - 'failures' - 'reason'";
+const FAILURES: u32 = 10;
+
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "vm_image_copy")]
 pub struct Model {
@@ -35,6 +38,8 @@ pub struct Numbers {
     pub old: Option<Old>,
     pub mismatched: bool,
     pub void: bool,
+    pub failures: u32,
+    pub reason: Option<Reason>,
     #[serde(flatten)]
     pub attempt: Option<Attempt>,
 }
@@ -44,6 +49,13 @@ pub struct Numbers {
 pub struct Old {
     pub digest: String,
     pub drop: Id,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub struct Reason {
+    pub error: String,
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,11 +113,22 @@ impl Model {
         self.is(CopyState::Failed) || self.is(CopyState::Ready) && self.error.is_some()
     }
 
+    pub(crate) fn is_exhausted(&self) -> bool {
+        self.numbers.failures >= FAILURES
+    }
+
+    pub(crate) fn is_stuck(&self) -> bool {
+        let is_left_with_the_old_file = self.is(CopyState::Ready)
+            && self.numbers.old.is_some()
+            && self.numbers.attempt.is_none();
+        self.is_exhausted() && (self.is(CopyState::Dropping) || is_left_with_the_old_file)
+    }
+
     pub(crate) fn rests(&self) -> bool {
-        !self.is_going()
-            && !self.is(CopyState::Dropping)
+        let is_done = !self.is(CopyState::Dropping)
             && self.numbers.attempt.is_none()
-            && self.numbers.old.is_none()
+            && self.numbers.old.is_none();
+        !self.is_going() && (is_done || self.is_exhausted())
     }
 
     pub(crate) fn failed_with(&self, error: &str) -> bool {
@@ -137,7 +160,21 @@ impl Model {
 
     pub(crate) fn tried_again(self, target: Option<String>) -> Self {
         let is_there = self.is(CopyState::Ready);
-        let is_fresh = is_there && self.digest == target;
+        let is_fresh = self.digest == target;
+        let fresh = Self {
+            error: None,
+            error_detail: None,
+            task_id: None,
+            numbers: Numbers {
+                failures: 0,
+                reason: None,
+                ..self.numbers
+            },
+            ..self
+        };
+        if fresh.is(CopyState::Dropping) {
+            return fresh;
+        }
         let state = if is_there {
             CopyState::Ready
         } else {
@@ -146,14 +183,11 @@ impl Model {
         Self {
             state: state.as_str().to_owned(),
             numbers: Numbers {
-                target: target.filter(|_| !is_fresh),
-                void: self.numbers.attempt.is_some(),
-                ..self.numbers
+                target: target.filter(|_| is_there && !is_fresh),
+                void: fresh.numbers.attempt.is_some(),
+                ..fresh.numbers
             },
-            error: None,
-            error_detail: None,
-            task_id: None,
-            ..self
+            ..fresh
         }
     }
 }

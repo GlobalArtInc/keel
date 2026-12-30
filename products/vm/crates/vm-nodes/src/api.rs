@@ -56,6 +56,7 @@ pub trait NodeDirectory: Send + Sync {
     async fn nodes(&self, db: &Db, cluster: &Id) -> Result<Vec<NodeCard>>;
     async fn room(&self, db: &Db, node: &Id) -> Result<Vec<Room>>;
     async fn bridges(&self, db: &Db, node: &Id) -> Result<Vec<BridgeCard>>;
+    async fn is_being_deleted(&self, db: &Db, storage: &Id) -> Result<bool>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

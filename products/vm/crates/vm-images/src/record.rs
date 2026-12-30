@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::{
 use keel_vm_nodes::api::{NodeDirectory, Room};
 
 use crate::api::CopyState;
-use crate::copy::{Attempt, Numbers, Old};
+use crate::copy::{Attempt, Numbers, Old, Reason};
 use crate::functions::{announce, not_found};
 use crate::{copy, image, stray};
 
@@ -69,6 +69,10 @@ pub(crate) enum Change {
         error: String,
         detail: Option<String>,
         held: bool,
+    },
+    Stumbled {
+        error: String,
+        detail: Option<String>,
     },
     Lost {
         digest: String,
@@ -294,6 +298,19 @@ async fn next(
             let attempt = copy.numbers.attempt.filter(|_| *held);
             write(failed(copy, attempt, error, detail.clone()))
         }
+        (Change::Stumbled { error, detail }, Some(copy)) if !copy.rests() => {
+            let reason = Reason {
+                error: error.clone(),
+                detail: detail.clone(),
+            };
+            write(copy::Model {
+                numbers: Numbers {
+                    reason: Some(reason),
+                    ..copy.numbers
+                },
+                ..copy
+            })
+        }
         (Change::Lost { digest }, Some(copy))
             if copy.is(CopyState::Ready) && copy.digest.as_ref() == Some(digest) =>
         {
@@ -301,6 +318,8 @@ async fn next(
                 state: CopyState::Waiting.as_str().to_owned(),
                 numbers: Numbers {
                     target: copy.numbers.target.or(copy.digest),
+                    failures: 0,
+                    reason: None,
                     ..copy.numbers
                 },
                 digest: None,
@@ -348,7 +367,8 @@ async fn claimed(
     let directory = call.require::<dyn NodeDirectory>()?;
     let rooms = directory.room(tx, &spot.node).await?;
     let is_the_storage = |room: &Room| room.storage == spot.storage && !room.is_away();
-    if !rooms.iter().any(is_the_storage) {
+    let is_there = rooms.iter().any(is_the_storage);
+    if !is_there || directory.is_being_deleted(tx, &spot.storage).await? {
         return Err(not_found());
     }
     let known = known.unwrap_or_else(|| waiting(spot));

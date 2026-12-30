@@ -148,7 +148,9 @@ impl ListSource for Images {
                     on_nodes: admin.then(|| words.nodes(ready, suited)),
                     delivery: admin.then(|| delivery.to_owned()),
                     can_refresh: is_kept && image.catalog.is_some(),
-                    can_retry: is_kept && copies.iter().any(copy::Model::has_failed),
+                    can_retry: copies
+                        .iter()
+                        .any(|copy| copy.has_failed() || copy.is_stuck()),
                     id: image.id,
                     name: image.name,
                     family: image.family,
