@@ -519,6 +519,35 @@ fn a_whole_bind_is_partial_until_the_index_of_the_zones_is_there_and_its_configu
 }
 
 #[test]
+fn a_whole_mail_is_partial_until_its_signer_is_set_up() {
+    let server = Server::new();
+    let seen = || {
+        let args = json!({ "program": "mail" });
+        let denied = server.ask("", OP_PREVIEW, args).unwrap();
+        let list = server.ask(SHIPPED, OP_LIST, json!({})).unwrap();
+        let programs = list["programs"].as_array().unwrap().clone();
+        let mail = programs.into_iter().find(|program| program["id"] == "mail");
+        [mail.unwrap()["state"].clone(), denied["state"].clone()]
+    };
+    let servers = [
+        "postfix",
+        "dovecot-core",
+        "dovecot-imapd",
+        "dovecot-lmtpd",
+        "",
+    ]
+    .join("\tii \t3.10.5\n");
+    for signer in ["", "rspamd\tii \t3.12.1\n"] {
+        server.set("packages", &(servers.clone() + signer));
+        assert_eq!(seen(), ["partial", "partial"], "{signer}");
+    }
+    server.set("etc/keel-mail-filter/rspamd.conf", "");
+    assert_eq!(seen(), ["partial", "partial"], "the setup was cut short");
+    server.set("etc/keel-mail-filter/ready", "");
+    assert_eq!(seen(), ["installed", "installed"]);
+}
+
+#[test]
 fn bind_vsftpd_mail_and_web_are_set_up_by_the_commands_of_their_products_and_nothing_else() {
     for (program, command, packages, before) in [
         ("bind", "dns setup", &["bind9", "bind9-utils"][..], false),

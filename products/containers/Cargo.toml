@@ -23,7 +23,6 @@ keel-containers-servers = { workspace = true }
 keel-containers-stacks = { workspace = true }
 keel-host = { workspace = true }
 rustix = { workspace = true }
-saphyr-parser = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

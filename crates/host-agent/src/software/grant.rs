@@ -37,7 +37,13 @@ const PHP_MODULES: [&str; 7] = [
     "php-xml",
     "php-zip",
 ];
-const SHIPPED: [&[&[&str]]; 3] = [&[&FIRST], &[&FIRST, &BIND], &[&FIRST, &BIND, &PHP_MODULES]];
+const SIGNER: [&str; 1] = ["rspamd"];
+const SHIPPED: [&[&[&str]]; 4] = [
+    &[&FIRST],
+    &[&FIRST, &BIND],
+    &[&FIRST, &BIND, &PHP_MODULES],
+    &[&FIRST, &BIND, &PHP_MODULES, &SIGNER],
+];
 const FIRST_PROGRAMS: [&str; 8] = [
     "nginx",
     "php",
@@ -245,6 +251,19 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_shipped_before_the_signer_of_the_mail_allows_to_finish_the_mail() {
+        let programs = PROGRAMS_WITH_DENY.concat().join(", ");
+        let software = format!("  software: {{ allow: [{programs}], deny: [] }}\n");
+        for older in &SHIPPED[..3] {
+            for software in ["", &software] {
+                let policy = policy(&(list(older) + software));
+                assert!(!policy.allows_package(SIGNER[0]));
+                assert_eq!(Grant::of(&policy).program(program("mail").unwrap()), None);
+            }
+        }
+    }
+
+    #[test]
     fn a_list_of_programs_that_was_shipped_allows_the_whole_catalogue_and_a_changed_one_its_names()
     {
         let containers = program(CONTAINERS).unwrap();
@@ -379,6 +398,10 @@ mod tests {
         assert_eq!(
             grant.program(program("dovecot").unwrap()).unwrap().add,
             ["dovecot-imapd", "dovecot-lmtpd"]
+        );
+        assert_eq!(
+            grant.program(program("mail").unwrap()).unwrap().to_string(),
+            "packages.allow lacks postfix, dovecot-imapd, dovecot-lmtpd, rspamd"
         );
     }
 

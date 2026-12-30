@@ -546,28 +546,34 @@ steps, the bounds and the keys of a refusal are those of `containers`. `mail` is
 |---|---|---|---|---|
 | `bind` | `bind9`, `bind9-utils`, `bind9-dnsutils` | `keel dns setup --turn-on --check --json` | | `keel dns setup --turn-on` |
 | `vsftpd` | `vsftpd`, `libpam-pwdfile` | `keel panel setup ftp --turn-on --check --json` | | `keel panel setup ftp --turn-on` |
-| `mail` | `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd` | `keel panel setup mail --turn-on --check --json` | `keel panel setup mail --before-packages` | `keel panel setup mail --turn-on` |
+| `mail` | `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`, `rspamd` | `keel panel setup mail --turn-on --check --json` | `keel panel setup mail --before-packages` | `keel panel setup mail --turn-on` |
 | `web` | `nginx`, `php-fpm` and `php-` with `curl`, `gd`, `intl`, `mbstring`, `mysql`, `xml`, `zip` | `keel panel setup web --turn-on --check --json` | | `keel panel setup web --turn-on` |
 
-`--before-packages` answers the questions the package of Postfix asks and changes nothing when the
-packages are there. That Dovecot came with this job and not from somebody else is read from the
-history of apt ([09-operations.md](09-operations.md)). A command that finds a configuration Keel did
-not write refuses in the check, before `dpkg` or `apt-get` runs. A `php-fpm` that stands for a version
-Keel does not run sites on may show only in the refreshed lists, and then the second check refuses,
-before any package is installed. `installed` means that every
-package is whole: whether the configuration is in place is known to the check alone, and Keel does
-not run it for every read of a list. `bind` also needs the index `keel-dns-zones.conf` in
-`/etc/bind/keel` or in the root `named` of the policy, and is `partial` without it, so a BIND that
-root installed by hand is offered for finishing. The installer, `keel dns setup` and the manual way
-that came before them all make the index, and no package does. The agent only looks whether the file
-is there and reads nothing of the configuration; when it cannot tell, it logs that and takes BIND as
-prepared. `web` is `installed` with nginx and any PHP-FPM, whatever modules
-PHP has, since a module may have been removed on purpose. None of the four is removed from here.
+`--before-packages` answers the questions the package of Postfix asks and masks `rspamd.service`, so
+that the package of rspamd does not start the filter of the distribution; a package that is there
+already is left alone, its service included. That Dovecot came with this job and not from somebody
+else is read from the history of apt ([09-operations.md](09-operations.md)). A command that finds a
+configuration Keel did not write refuses in the check, before `dpkg` or `apt-get` runs. A `php-fpm`
+that stands for a version Keel does not run sites on may show only in the refreshed lists, and then
+the second check refuses, before any package is installed. `installed` means that every package is
+whole: whether the configuration is in place is known to the check alone, and Keel does not run it for
+every read of a list. `bind` also needs the index `keel-dns-zones.conf` in `/etc/bind/keel` or in the
+root `named` of the policy, and is `partial` without it, so a BIND that root installed by hand is
+offered for finishing. The installer, `keel dns setup` and the manual way that came before them all
+make the index, and no package does. `mail` also needs `/etc/keel-mail-filter/ready`, the mark that the
+signer of the mail that the programs of the server send is set up, and is `partial` without it. The
+setup writes the mark last. So a server whose mail an earlier release set up is offered for finishing,
+also when root has installed rspamd there, and so is one whose setup was cut short. The agent only looks whether the file is there and reads nothing of the
+configuration; when it cannot tell, it logs that and takes the program as prepared. `web` is
+`installed` with nginx and any PHP-FPM, whatever modules PHP has, since a module may have been removed
+on purpose. None of the four is removed from here.
 
 The policy knows `mail` by its own name and by its two parts: `software.allow` takes `mail` or both
-`postfix` and `dovecot`, so a file written before `mail` existed needs no change, and
-`software.deny` with any of the three names refuses it. `web` goes by its parts `nginx` and `php` the
-same way.
+`postfix` and `dovecot`, so a file written before `mail` existed needs no change, and `software.deny`
+with any of the three names refuses it. `rspamd` is a package of `mail` and no program of its own. The
+untouched `packages.allow` of an earlier release does not name it and still allows `mail` whole, as
+every untouched list allows the whole catalogue; a list root has shortened allows `mail` again once
+root adds `rspamd` to it. `web` goes by its parts `nginx` and `php` the same way.
 
 The agent never writes the policy itself, and one job runs at a time, so two installations from the
 panel do not write `agent.yaml` together. A `keel containers setup` that root runs by hand in the same
@@ -923,15 +929,17 @@ policy:
   products:
     bill: { drop_in_prefix: keel-bill- }
     dns: { drop_in_prefix: keel-dns- }
-    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
+    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
     vm: { classes: { vm: { storages: {}, bridges: {} } }, drop_in_prefix: keel-vm- }
   timeouts: { default_seconds: 120, tools: { apt_get: 1800, certbot: 600, keel: 600, mariadb: 3600, mariadb-dump: 3600, mail.archive: 3600 } }
-  packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, php-curl, php-gd, php-intl, php-mbstring, php-mysql, php-xml, php-zip, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile, bind9, bind9-utils, bind9-dnsutils] }
+  packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, php-curl, php-gd, php-intl, php-mbstring, php-mysql, php-xml, php-zip, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile, bind9, bind9-utils, bind9-dnsutils, rspamd] }
   software: { allow: [nginx, php, vsftpd, mariadb, postgresql, bind, postfix, dovecot, containers], deny: [] }
 ```
 
 This is `deploy/agent.yaml` as the release ships it; the installer writes the range it allotted
-over `uid_range`.
+over `uid_range`. An `agent.yaml` of an earlier release does not have the class `mail_signing` of
+`panel`: `keel panel setup mail` adds it, run by root or by the job that installs `mail`, keeps every other
+byte of the file and leaves the file as it was in `/etc/keel/agent.yaml.before-mail`.
 
 | Key | Meaning |
 |-----|---------|
@@ -992,7 +1000,7 @@ customer. A name that starts with `keel` or `kp_`, with the `user_prefix` of `pl
 operation refuses it, whatever its uid. The second list holds the names of the system: the base
 accounts and groups of Debian such as `root`, `adm`, `sudo` and `nogroup`, the accounts of the
 packages `packages.allow` may install (`www-data`, `postfix`, `postdrop`, `dovecot`, `dovenull`,
-`mysql`, `bind`, `ftp`, `postgres`, `ssl-cert`) and of the packages a host commonly carries besides
+`mysql`, `bind`, `ftp`, `postgres`, `ssl-cert`, `_rspamd`) and of the packages a host commonly carries besides
 (`nginx`, `apache`, `caddy`, `haproxy`, `redis`, `memcached`, `unbound`, `docker`, `plocate`),
 `debian`, `ubuntu`, `html`, `anonymous`, the mail roles `postmaster`, `hostmaster`, `webmaster` and
 `abuse`, the names under `systemd-`, `debian-` and `_`, and the names the top-level key

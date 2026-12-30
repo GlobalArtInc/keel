@@ -26,6 +26,7 @@ keel-hosting-users = { workspace = true }
 keel-hosting-web = { workspace = true }
 keel-import = { workspace = true }
 md-5 = { workspace = true }
+rand = { workspace = true }
 
 [dev-dependencies]
 keel-dns = { workspace = true }

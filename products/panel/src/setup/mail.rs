@@ -1,6 +1,10 @@
+mod signer;
+
 use std::time::Duration;
 
 use keel::setup::{BY_NAME_ALONE, Fault, Found, Package, Refresh, Rights, Service, Setup};
+
+use self::signer::{RSPAMD, Signer};
 
 const POSTFIX: &str = "postfix";
 const DOVECOT: &str = "dovecot-core";
@@ -12,7 +16,7 @@ const DOVECOT_UNIT: Service = Service {
     unit: "dovecot.service",
     refresh: Refresh::Restart,
 };
-const PACKAGES: [Package; 4] = [
+const PACKAGES: [Package; 5] = [
     Package {
         name: POSTFIX,
         unit: Some(POSTFIX_UNIT.unit),
@@ -27,6 +31,10 @@ const PACKAGES: [Package; 4] = [
     },
     Package {
         name: "dovecot-lmtpd",
+        unit: None,
+    },
+    Package {
+        name: RSPAMD,
         unit: None,
     },
 ];
@@ -47,6 +55,12 @@ const DOVECOT_CONF: &str = "/etc/dovecot/dovecot.conf";
 const DOVECOT_FOLDER: &str = "/etc/dovecot";
 const DROP_INS: &str = "/etc/dovecot/conf.d";
 const DROP_IN: &str = "/etc/dovecot/conf.d/90-keel-panel.conf";
+const VMAIL: Owner = Owner {
+    name: USER,
+    home: MAILDIRS,
+    taken: "vmail_taken",
+    work: "own the mailboxes",
+};
 const HISTORY: &str = "/var/log/apt/history.log";
 const SYSTEM_MAIL: &str = "/var/mail";
 const FIRST_PERSON: u32 = 1000;
@@ -100,6 +114,22 @@ const POSTCONF: &str = "postconf";
 const DOVECONF: &str = "doveconf";
 const FOR_A_QUESTION: Duration = Duration::from_secs(20);
 const FOR_A_CHANGE: Duration = Duration::from_secs(60);
+
+struct Owner {
+    name: &'static str,
+    home: &'static str,
+    taken: &'static str,
+    work: &'static str,
+}
+
+struct Change {
+    file: &'static str,
+    found: Found,
+    after: Vec<u8>,
+    service: &'static Service,
+}
+
+type Line<'a> = (&'a [u8], &'a [u8]);
 
 struct Map {
     file: &'static str,
@@ -184,8 +214,12 @@ protocol lmtp {
 ";
 
 pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    if !setup.is_check() {
+        signer::give_way(setup)?;
+    }
     let missing = setup.install_after(&PACKAGES, prepare)?;
     if setup.is_check() {
+        signer::give_way(setup)?;
         fits(setup, &missing)?;
     }
     let to_come: &[&str] = match setup.is_check() {
@@ -201,13 +235,18 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
             ),
         ));
     }
-    let pointed = pointed(main.content().unwrap_or_default())?;
+    let settings = lines_of(main.content().unwrap_or_default());
+    let pointed = pointed(&settings)?;
+    let has_postfix = !to_come.contains(&POSTFIX);
+    let mut signer = Signer::of(setup, has_postfix)?;
     let drop_in = setup.file(DROP_IN)?;
     reads_drop_ins(setup, to_come)?;
     if setup.is_check() {
         rehearse(setup, to_come, &drop_in)?;
     }
-    user(setup)?;
+    for owner in [&VMAIL, &signer::OWNER] {
+        user(setup, owner)?;
+    }
     for (folder, rights) in FOLDERS {
         setup.own_folder(folder, rights)?;
     }
@@ -218,37 +257,48 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     if passwords.content().is_none() {
         setup.write(&passwords, b"", SECRET, None)?;
     }
-    let files: [(&str, &Found, &[u8], &Service); 2] = [
-        (DROP_IN, &drop_in, DROP_IN_TEXT.as_bytes(), &DOVECOT_UNIT),
-        (MAIN_CF, &main, &pointed, &POSTFIX_UNIT),
-    ];
+    let mut changes = signer.prepare(setup)?;
+    changes.push(Change {
+        file: DROP_IN,
+        found: drop_in,
+        after: DROP_IN_TEXT.as_bytes().to_vec(),
+        service: &DOVECOT_UNIT,
+    });
+    changes.push(Change {
+        file: MAIN_CF,
+        after: pointed,
+        found: main,
+        service: &POSTFIX_UNIT,
+    });
     let mut written = Vec::new();
-    for (file, found, after, service) in files {
-        if setup.write(found, after, PLAIN, Some(service))? {
-            written.push((file, found, after));
+    for change in &changes {
+        if setup.write(&change.found, &change.after, PLAIN, Some(change.service))? {
+            written.push(change);
         }
     }
     if !setup.is_check()
         && let Err(refused) = accepted(setup)
     {
-        for (file, found, after) in written {
-            setup.say(&format!("==> put {file} back as it was"));
-            setup.restore(found, after)?;
+        for change in written.into_iter().rev() {
+            setup.say(&format!("==> put {} back as it was", change.file));
+            setup.restore(&change.found, &change.after)?;
         }
+        signer.put_back(setup)?;
         return Err(refused);
     }
     setup.service(&DOVECOT_UNIT)?;
-    setup.service(&POSTFIX_UNIT)
+    setup.service(&POSTFIX_UNIT)?;
+    signer.turn_on(setup)
 }
 
 pub(super) fn before_packages(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let mut missing = Vec::new();
-    for package in [POSTFIX, DOVECOT] {
+    for package in [POSTFIX, DOVECOT, RSPAMD] {
         if is_absent(setup, package)? {
             missing.push(package);
         }
     }
-    if missing.is_empty() || !setup.plan("answer the questions of the packages of the mail") {
+    if missing.is_empty() || !setup.plan("prepare the server for the packages of the mail") {
         return Ok(());
     }
     prepare(setup, &missing)
@@ -258,9 +308,16 @@ fn prepare(setup: &mut Setup<'_>, missing: &[&'static str]) -> Result<(), Fault>
     if missing.contains(&DOVECOT) {
         dovecot_fits(setup, false)?;
     }
-    if !missing.contains(&POSTFIX) || !is_absent(setup, POSTFIX)? {
-        return Ok(());
+    if missing.contains(&POSTFIX) && is_absent(setup, POSTFIX)? {
+        answer_postfix(setup)?;
     }
+    match missing.contains(&RSPAMD) && is_absent(setup, RSPAMD)? {
+        true => signer::keep_the_stock_one_off(setup),
+        false => Ok(()),
+    }
+}
+
+fn answer_postfix(setup: &Setup<'_>) -> Result<(), Fault> {
     let answers = match setup.file(MAIN_CF)?.content() {
         Some(_) => "postfix postfix/main_mailer_type select No configuration\n".to_owned(),
         None => format!(
@@ -548,7 +605,7 @@ fn accepted(setup: &Setup<'_>) -> Result<(), Fault> {
     let lines = lines_of(read.out.as_bytes());
     let is_ours = |setting: &Setting| setting.is_ours(&value_of(&lines, setting.name));
     match SETTINGS.iter().all(is_ours) {
-        true => Ok(()),
+        true => signer::accepted(setup),
         false => Err(Fault::refused(
             "postfix_check",
             format!("postfix does not read the settings of keel from {MAIN_CF}"),
@@ -579,44 +636,46 @@ fn accepts(
     })
 }
 
-fn user(setup: &mut Setup<'_>) -> Result<(), Fault> {
-    let has_group = line_of(setup, GROUPS)?.is_some();
-    if let Some(line) = line_of(setup, USERS)? {
+fn user(setup: &mut Setup<'_>, owner: &Owner) -> Result<(), Fault> {
+    let name = owner.name;
+    let has_group = line_of(setup, GROUPS, name)?.is_some();
+    if let Some(line) = line_of(setup, USERS, name)? {
         let number = line.split(':').nth(2);
         let number = number.and_then(|id| id.parse::<u32>().ok());
         return match number {
             Some(1..) if has_group => Ok(()),
             _ => Err(Fault::refused(
-                "vmail_taken",
+                owner.taken,
                 format!(
-                    "the user {USER} of {USERS} cannot own the mailboxes: it needs a number other than 0 and the group {USER} in {GROUPS}"
+                    "the user {name} of {USERS} cannot {}: it needs a number other than 0 and the group {name} in {GROUPS}",
+                    owner.work
                 ),
             )),
         };
     }
-    if !setup.plan(&format!("add the user {USER}")) {
+    if !setup.plan(&format!("add the user {name}")) {
         return Ok(());
     }
     let mut args = vec![
         "--system",
         "--home-dir",
-        MAILDIRS,
+        owner.home,
         "--no-create-home",
         "--shell",
         "/usr/sbin/nologin",
     ];
     match has_group {
-        true => args.extend(["--gid", USER]),
+        true => args.extend(["--gid", name]),
         false => args.push("--user-group"),
     }
-    args.push(USER);
+    args.push(name);
     setup.done(USERADD, &args, FOR_A_CHANGE)
 }
 
-fn line_of(setup: &Setup<'_>, file: &str) -> Result<Option<String>, Fault> {
+fn line_of(setup: &Setup<'_>, file: &str, name: &str) -> Result<Option<String>, Fault> {
     let text = setup.text(file)?.unwrap_or_default();
     let mut lines = text.lines();
-    let line = lines.find(|line| line.split(':').next() == Some(USER));
+    let line = lines.find(|line| line.split(':').next() == Some(name));
     Ok(line.map(str::to_owned))
 }
 
@@ -645,11 +704,10 @@ impl Setting {
     }
 }
 
-fn pointed(before: &[u8]) -> Result<Vec<u8>, Fault> {
-    let lines = lines_of(before);
+fn pointed(lines: &[Line<'_>]) -> Result<Vec<u8>, Fault> {
     let (mut taken, mut left) = (Vec::new(), Vec::new());
     for setting in &SETTINGS {
-        let value = value_of(&lines, setting.name);
+        let value = value_of(lines, setting.name);
         if setting.is_ours(&value) {
             continue;
         }
@@ -659,7 +717,7 @@ fn pointed(before: &[u8]) -> Result<Vec<u8>, Fault> {
         }
     }
     if left.iter().any(|setting| setting.name == ALIAS_MAPS)
-        && !value_of(&lines, OLD_ALIAS_MAPS).is_empty()
+        && !value_of(lines, OLD_ALIAS_MAPS).is_empty()
     {
         taken.push(OLD_ALIAS_MAPS);
     }
@@ -673,7 +731,7 @@ fn pointed(before: &[u8]) -> Result<Vec<u8>, Fault> {
         ));
     }
     let mut after = Vec::new();
-    for (name, line) in &lines {
+    for (name, line) in lines {
         if !left.iter().any(|setting| setting.name.as_bytes() == *name) {
             after.extend_from_slice(line);
         }
@@ -687,7 +745,7 @@ fn pointed(before: &[u8]) -> Result<Vec<u8>, Fault> {
     Ok(after)
 }
 
-fn lines_of(text: &[u8]) -> Vec<(&[u8], &[u8])> {
+fn lines_of(text: &[u8]) -> Vec<Line<'_>> {
     let mut lines = Vec::new();
     let mut name: &[u8] = b"";
     for line in text.split_inclusive(|byte| *byte == b'\n') {
@@ -701,7 +759,7 @@ fn lines_of(text: &[u8]) -> Vec<(&[u8], &[u8])> {
     lines
 }
 
-fn value_of(lines: &[(&[u8], &[u8])], name: &str) -> String {
+fn value_of(lines: &[Line<'_>], name: &str) -> String {
     let mut value = String::new();
     for (_, line) in lines.iter().filter(|(of, _)| *of == name.as_bytes()) {
         let line = String::from_utf8_lossy(line);
@@ -732,7 +790,7 @@ mod tests {
     use crate::setup::tests::ONE_AT_A_TIME;
 
     const HERE: &str = "#!/bin/sh\nhere=${0%/usr/bin/*}\n";
-    const PROGRAMS: [(&str, &str); 12] = [
+    const PROGRAMS: [(&str, &str); 13] = [
         (
             "apt-get",
             r#"echo "apt-get $1" >>"$here/log"
@@ -741,10 +799,11 @@ mod tests {
 mkdir -p "$here/var/log/apt"
 printf '\nStart-Date: 2026-12-28  10:00:00\nCommandline: /usr/bin/apt-get %s\nInstall: postfix:amd64 (3.10.5-1), dovecot-core:amd64 (1:2.4.1)\n' "$*" >>"$here/var/log/apt/history.log"
 [ ! -e "$here/killed-early" ] || exit 1
-printf 'postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\n' >"$here/installed"
+printf 'postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\nrspamd\n' >"$here/installed"
 [ ! -e "$here/killed-late" ] || exit 1
 mkdir -p "$here/etc/postfix" "$here/etc/dovecot/conf.d"
 [ -e "$here/etc/postfix/main.cf" ] || echo 'myhostname = a' >"$here/etc/postfix/main.cf"
+cp "$here/stock-master" "$here/etc/postfix/master.cf"
 echo '!include conf.d/*.conf' >"$here/etc/dovecot/dovecot.conf"
 for unit in postfix dovecot; do : >"$here/$unit.service.enabled"; : >"$here/$unit.service.active"; done
 "#,
@@ -760,12 +819,15 @@ grep -qx "$3" "$here/installed" 2>/dev/null && echo installed || exit 1
             r#"case $1 in
   is-enabled) [ -e "$here/$2.masked" ] && echo masked || { [ -e "$here/$2.enabled" ] && echo enabled || echo disabled; } ;;
   is-active) [ -e "$here/$2.active" ] && echo active || echo inactive ;;
+  show) [ -e "$here/unread-units" ] && echo yes || echo no ;;
   *)
     echo "$1 $2" >>"$here/log"
     [ ! -e "$here/$1-fails" ] || { rm "$here/$2.active"; exit 1; }
     case $1 in
       enable) : >"$here/$2.enabled" ;;
       start) : >"$here/$2.active" ;;
+      mask) : >"$here/$2.masked" ;;
+      daemon-reload) rm "$here/unread-units" ;;
     esac
     ;;
 esac
@@ -792,8 +854,9 @@ done
         (
             USERADD,
             r#"echo "useradd $*" >>"$here/log"
+for name; do :; done
 for file in passwd group; do
-  line=$(sed -n 's/^root:/vmail:/p' "$here/etc/$file")
+  line=$(sed -n "s/^root:/$name:/p" "$here/etc/$file")
   echo "$line" >>"$here/etc/$file"
 done
 "#,
@@ -815,13 +878,36 @@ done
         (
             POSTCONF,
             r#"[ ! -e "$here/bad-postfix" ] || { echo "main.cf: bad" >&2; exit 1; }
+if [ "$1" = -xP ]; then
+  [ ! -e "$here/deaf-master" ] || exit 0
+  sed -n -e 's|^  -o cleanup_service_name=|pickup/unix/cleanup_service_name = |p' \
+    -e 's|^  -vo \([a-z_]*\)=|pickup/unix/\1 = |p' \
+    -e 's|^  -o header_checks=|keel-cleanup/unix/header_checks = |p' \
+    -e 's|^  -o { non_smtpd_milters = |keel-cleanup/unix/non_smtpd_milters = |p' "$here/etc/postfix/master.cf"
+  exit
+fi
 [ -e "$here/deaf-postfix" ] || cat "$here/etc/postfix/main.cf"
+"#,
+        ),
+        (
+            "runuser",
+            r#"[ "$*" = "-u keel-mail-filter -- rspamadm configtest -s -c /etc/keel-mail-filter/rspamd.conf" ] || exit 2
+[ ! -e "$here/late-filter" ] || { echo late >&2; exit 1; }
 "#,
         ),
     ];
     const POLICY: &str =
         "dovecot-core:\n  Installed: 1:2.4.1+dfsg1-6\n  Candidate: 1:2.4.1+dfsg1-6\n";
-    const ALL: &str = "postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\n";
+    const FIRST: &str = "postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\n";
+    const MASTER_CF: &str = "/etc/postfix/master.cf";
+    const STOCK_MASTER: &str = "pickup unix n - y 60 1 pickup\ncleanup unix n - y - 0 cleanup\n";
+    const FILTER_CONF: &str = "/etc/keel-mail-filter/rspamd.conf";
+    const READY: &str = "/etc/keel-mail-filter/ready";
+    const SEAL: &str = "/etc/keel/mail-keys.key";
+    const KEEL_POLICY: &str = "/etc/keel/agent.yaml";
+    const KEEL_POLICY_TEXT: &str = include_str!("../../../../deploy/agent.yaml");
+    const AGENT: &str = "keel-privileged.service";
+    const FILTER: &str = "keel-mail-filter.service";
     const INSTALLER: &str = include_str!("../../../../deploy/install.sh");
     const TENTH: &str = "/etc/dovecot/conf.d/10-mail.conf";
     const INBOX: &str = "/var/mail/anna";
@@ -865,13 +951,17 @@ done
             room.put(USERS, &users);
             room.put(GROUPS, &format!("root:x:{gid}:\ndovecot:x:{gid}:\n"));
             room.put("policy", POLICY);
+            room.put("stock-master", STOCK_MASTER);
+            room.put(KEEL_POLICY, KEEL_POLICY_TEXT);
+            fs::create_dir_all(room.path("etc/systemd/system")).unwrap();
             room
         }
 
         fn with_mail() -> Self {
             let room = Self::empty();
-            room.put("installed", ALL);
+            room.put("installed", &(FIRST.to_owned() + "rspamd\n"));
             room.put(MAIN_CF, "myhostname = b\n");
+            room.put(MASTER_CF, STOCK_MASTER);
             room.put(DOVECOT_CONF, "!include_try conf.d/*.conf\n");
             fs::create_dir(room.path("etc/dovecot/conf.d")).unwrap();
             for unit in [POSTFIX_UNIT.unit, DOVECOT_UNIT.unit] {
@@ -947,10 +1037,11 @@ done
             room.json(),
             json!({
                 "found": [],
-                "packages": ["postfix", "dovecot-core", "dovecot-imapd", "dovecot-lmtpd"],
+                "packages": ["postfix", "dovecot-core", "dovecot-imapd", "dovecot-lmtpd", "rspamd"],
                 "changes": [
-                    "install postfix dovecot-core dovecot-imapd dovecot-lmtpd",
+                    "install postfix dovecot-core dovecot-imapd dovecot-lmtpd rspamd",
                     "add the user vmail",
+                    "add the user keel-mail-filter",
                     "make /etc/postfix/keel",
                     "make /etc/dovecot/keel",
                     "make /var/lib/keel-panel-mail",
@@ -961,12 +1052,24 @@ done
                     "write /etc/postfix/keel/keel-panel-aliases",
                     "build /etc/postfix/keel/keel-panel-aliases.db",
                     "write /etc/dovecot/keel/keel-panel-passwd",
+                    "make /etc/keel-mail-filter",
+                    "make /var/lib/keel-panel-dkim",
+                    "make /var/lib/keel-mail-filter",
+                    "write /etc/keel-mail-filter/rspamd.conf",
+                    "write /etc/keel-mail-filter/sign.lua",
+                    "write /etc/keel-mail-filter/origin",
+                    "write /etc/systemd/system/keel-mail-filter.service",
+                    "write /etc/postfix/master.cf",
                     "write /etc/dovecot/conf.d/90-keel-panel.conf",
                     "write /etc/postfix/main.cf",
                     "enable dovecot.service",
                     "start dovecot.service",
                     "enable postfix.service",
                     "start postfix.service",
+                    "write /etc/keel/mail-keys.key",
+                    "enable keel-mail-filter.service",
+                    "start keel-mail-filter.service",
+                    "write /etc/keel-mail-filter/ready",
                 ],
                 "refusal": null,
             })
@@ -974,13 +1077,17 @@ done
         room.run(APPLY).unwrap();
         let log = "apt-get update
 debconf
+mask rspamd.service
 apt-get install
 useradd --system --home-dir /var/lib/keel-panel-mail --no-create-home --shell /usr/sbin/nologin --user-group vmail
+useradd --system --home-dir /var/lib/keel-mail-filter --no-create-home --shell /usr/sbin/nologin --user-group keel-mail-filter
 postmap hash:/etc/postfix/keel/keel-panel-domains
 postmap hash:/etc/postfix/keel/keel-panel-mailboxes
 postmap hash:/etc/postfix/keel/keel-panel-aliases
 restart dovecot.service
 reload postfix.service
+enable keel-mail-filter.service
+start keel-mail-filter.service
 ";
         assert_eq!(room.read("log"), log);
         assert_eq!(
@@ -994,10 +1101,23 @@ reload postfix.service
             (DOMAINS.file, 0o644),
             (PASSWORD_FILE, 0o640),
             (DROP_IN, 0o644),
+            (FILTER_CONF, 0o644),
+            (READY, 0o644),
+            ("/var/lib/keel-panel-dkim", 0o750),
+            ("/var/lib/keel-mail-filter", 0o700),
+            (SEAL, 0o600),
         ] {
             let found = fs::metadata(room.path(path)).unwrap().mode();
             assert_eq!(found & 0o7777, mode, "{path}");
         }
+
+        let seal = room.read(SEAL);
+        let is_digit = |c: char| c.is_ascii_hexdigit();
+        assert_eq!(
+            (seal.len(), seal.trim_end().trim_matches(is_digit)),
+            (65, "")
+        );
+        assert_eq!(room.read(KEEL_POLICY), KEEL_POLICY_TEXT);
 
         room.put(DOMAINS.file, "example.test OK\n");
         room.put(PASSWORD_FILE, "mailboxes of the panel");
@@ -1018,7 +1138,7 @@ reload postfix.service
             Setup::new(room.path(""), APPLY, &mut say).run(before_packages)
         };
         answer_first().unwrap();
-        assert_eq!(room.read("log"), "debconf\n");
+        assert_eq!(room.read("log"), "debconf\nmask rspamd.service\n");
         assert!(room.read("answers").contains("mail.example.test"));
 
         let mut apt = Command::new(room.path("usr/bin/apt-get"));
@@ -1083,7 +1203,8 @@ reload postfix.service
         room.remove("postfix.service.active");
         let turned = || {
             let log = room.read("log");
-            let lines = log.lines().filter(|line| line.contains(".service"));
+            let is_of_mail = |line: &&str| line.contains(".service") && !line.contains(FILTER);
+            let lines = log.lines().filter(is_of_mail);
             lines.map(str::to_owned).collect::<Vec<_>>()
         };
         let said = room.run(APPLY).unwrap();
@@ -1107,7 +1228,7 @@ reload postfix.service
         room.run(APPLY).unwrap();
         assert!(room.path("dovecot.service.active").exists());
         let log = room.read("log");
-        let end = "restart dovecot.service\nstart dovecot.service\nreload postfix.service\n";
+        let end = "restart dovecot.service\nstart dovecot.service\nreload postfix.service\nenable keel-mail-filter.service\nstart keel-mail-filter.service\n";
         assert!(log.ends_with(end), "{log}");
         assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }
@@ -1115,7 +1236,7 @@ reload postfix.service
     #[test]
     fn what_cannot_be_prepared_is_refused_before_anything_changes() {
         type Case = (&'static str, &'static str, fn(&Room));
-        let cases: [Case; 21] = [
+        let cases: [Case; 29] = [
             ("not_debian", "apt-get", |room| {
                 room.remove("usr/bin/apt-get")
             }),
@@ -1143,6 +1264,37 @@ reload postfix.service
             }),
             ("postfix_taken", "sets virtual_maps", |room| {
                 room.put(MAIN_CF, "virtual_maps = hash:/etc/a\n");
+            }),
+            (
+                "own_milter",
+                "non_smtpd_milters = inet:localhost:11332",
+                |room| {
+                    room.put(MAIN_CF, "non_smtpd_milters =\n  inet:localhost:11332\n");
+                },
+            ),
+            ("own_milter", "cleanup_service_name = pre", |room| {
+                room.put(MAIN_CF, "cleanup_service_name = pre\n");
+            }),
+            ("own_milter", "header_checks = regexp:/etc/a", |room| {
+                room.put(MAIN_CF, "header_checks = regexp:/etc/a\n");
+            }),
+            ("own_milter", "no_header_body_checks", |room| {
+                let own = "  -o receive_override_options=no_header_body_checks\n";
+                room.put(
+                    MASTER_CF,
+                    &STOCK_MASTER.replacen('\n', &format!("\n{own}"), 1),
+                );
+            }),
+            ("own_master_cf", MASTER_CF, |room| room.remove(MASTER_CF)),
+            ("policy", KEEL_POLICY, |room| {
+                room.put(KEEL_POLICY, "policy: [\n");
+            }),
+            ("policy_layout", "mail_signing: {}", |room| {
+                room.put(KEEL_POLICY, "policy:\n  products: {}\n");
+            }),
+            ("mail_filter_taken", "keel-mail-filter", |room| {
+                let users = room.read(USERS) + "keel-mail-filter:x:7:7\n";
+                room.put(USERS, &users);
             }),
             ("own_dovecot_conf", TENTH, |room| room.put(TENTH, "mine")),
             ("own_dovecot_conf", TENTH, |room| {
@@ -1252,6 +1404,7 @@ reload postfix.service
             }
             room.put(DOVECOT_CONF, "!include conf.d/*.conf\n");
             room.put(MAIN_CF, "myhostname = a\n");
+            room.put(MASTER_CF, STOCK_MASTER);
             assert_eq!(room.json()["refusal"]["key"], refusal, "{cut}");
         }
     }
@@ -1271,15 +1424,205 @@ reload postfix.service
 
     #[test]
     fn a_configuration_refused_after_it_is_written_is_put_back() {
-        for late in ["late-dovecot", "late-postfix", "deaf-postfix"] {
+        for late in [
+            "late-dovecot",
+            "late-postfix",
+            "deaf-postfix",
+            "deaf-master",
+            "late-filter",
+        ] {
             let room = Room::with_mail();
             room.put(late, "");
             let refused = room.run(APPLY);
             assert!(matches!(refused, Err(Fault::Refused { .. })), "{refused:?}");
             assert_eq!(room.read(MAIN_CF), "myhostname = b\n", "{late}");
-            assert!(!room.path(DROP_IN).exists(), "{late}");
+            assert_eq!(room.read(MASTER_CF), STOCK_MASTER, "{late}");
+            for file in [DROP_IN, FILTER_CONF, SEAL] {
+                assert!(!room.path(file).exists(), "{late} {file}");
+            }
             assert!(!room.read("log").contains(".service"), "{late}");
         }
+
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        room.put(FILTER_CONF, "older");
+        assert_eq!(
+            room.json()["changes"],
+            json!([
+                "remove /etc/keel-mail-filter/ready",
+                "write /etc/keel-mail-filter/rspamd.conf",
+                "restart keel-mail-filter.service",
+                "write /etc/keel-mail-filter/ready",
+            ])
+        );
+        room.put("late-filter", "");
+        let before = room.files();
+        assert!(room.run(APPLY).is_err());
+        assert_eq!(room.files(), before);
+        assert!(room.path(READY).exists());
+    }
+
+    #[test]
+    fn a_filter_root_adds_later_gets_the_mail_and_the_signer_comes_back_after_it() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        let (main, signed) = (room.read(MAIN_CF), room.read(MASTER_CF));
+        let skips = |master: &str| {
+            let own = "  -o receive_override_options=no_header_body_checks\ncleanup unix n - y";
+            master.replace("cleanup unix n - y", own)
+        };
+        let glued = |master: &str| skips(master).replace("  -o receive", "  -vo receive");
+        for (file, own, ours, left) in [
+            (
+                MAIN_CF,
+                main.clone() + "non_smtpd_milters = inet:a\n",
+                &main,
+                STOCK_MASTER.to_owned(),
+            ),
+            (
+                MAIN_CF,
+                main.clone() + "header_checks = pcre:/a\n",
+                &main,
+                STOCK_MASTER.to_owned(),
+            ),
+            (MASTER_CF, skips(&signed), &signed, skips(STOCK_MASTER)),
+            (MASTER_CF, glued(&signed), &signed, glued(STOCK_MASTER)),
+        ] {
+            room.put(file, &own);
+            room.put("log", "");
+            let answer = room.json();
+            assert_eq!(answer["refusal"]["key"], "own_milter");
+            let said = answer["refusal"]["detail"].as_str().unwrap();
+            assert!(
+                said.contains("run by root, takes the signer of keel out"),
+                "{said}"
+            );
+
+            let refused = room.run(APPLY).unwrap_err().to_string();
+            assert!(
+                refused.contains("has taken the signer of keel out"),
+                "{refused}"
+            );
+            assert_eq!(room.read(MASTER_CF), left);
+            assert_eq!(room.read("log"), "reload postfix.service\n");
+            assert!(!room.path(READY).exists());
+
+            let before = room.files();
+            let refused = room.run(APPLY).unwrap_err().to_string();
+            assert!(refused.contains("The setup changes nothing"), "{refused}");
+            assert_eq!(room.files(), before);
+
+            room.put(file, ours);
+            room.run(APPLY).unwrap();
+            assert_eq!(room.read(MASTER_CF), signed);
+            assert!(room.path(READY).exists());
+        }
+
+        let smtps = "smtps inet n - y - - smtpd\n  -vo cleanup_service_name=keel-cleanup\n";
+        for (own, master, named) in [
+            ("cleanup_service_name = keel-cleanup\n", "", MAIN_CF),
+            ("header_checks = pcre:/a\n", smtps, "smtps/inet"),
+        ] {
+            room.put(MAIN_CF, &(main.clone() + own));
+            room.put(MASTER_CF, &(signed.clone() + master));
+            let before = room.files();
+            let refused = room.run(APPLY);
+            assert!(
+                matches!(&refused, Err(Fault::Refused { key: "own_master_cf", detail }) if detail.contains(named)),
+                "{refused:?}"
+            );
+            assert_eq!(room.files(), before);
+        }
+
+        room.put(MASTER_CF, &signed);
+        room.put(MAIN_CF, &(main + "header_checks = pcre:/a\n"));
+        room.put("reload-fails", "");
+        let failed = room.run(APPLY);
+        assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
+        assert_eq!(room.read(MASTER_CF), STOCK_MASTER);
+        room.remove("reload-fails");
+        room.put("postfix.service.active", "");
+        room.put("log", "");
+        assert!(room.run(APPLY).is_err());
+        assert_eq!(room.read("log"), "reload postfix.service\n");
+    }
+
+    #[test]
+    fn a_setup_cut_short_before_the_signer_runs_is_finished_by_the_next_one() {
+        let room = Room::with_mail();
+        room.put("start-fails", "");
+        let failed = room.run(APPLY);
+        assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
+        assert!(room.read(MASTER_CF).contains("keel-cleanup"));
+        assert!(!room.path(READY).exists());
+
+        room.remove("start-fails");
+        room.remove(&format!("{FILTER}.enabled"));
+        fs::remove_dir_all(room.path("run/keel-setup")).unwrap();
+        room.run(APPLY).unwrap();
+        for state in ["enabled", "active"] {
+            assert!(room.path(&format!("{FILTER}.{state}")).exists(), "{state}");
+            room.remove(&format!("{FILTER}.{state}"));
+        }
+        assert!(room.path(READY).exists());
+        room.run(APPLY).unwrap();
+        assert!(!room.path(&format!("{FILTER}.active")).exists());
+    }
+
+    #[test]
+    fn a_server_of_an_earlier_release_gets_the_signer_and_the_agent_its_class() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        let signed = [MASTER_CF, KEEL_POLICY].map(|file| room.read(file));
+        let older = KEEL_POLICY_TEXT.replacen(" mail_signing: {},", "", 1);
+        assert_ne!(older, KEEL_POLICY_TEXT);
+        room.put("installed", FIRST);
+        room.put(MASTER_CF, STOCK_MASTER);
+        room.put(KEEL_POLICY, &older);
+        for part in ["etc", "var/lib"] {
+            fs::remove_dir_all(room.path(part).join("keel-mail-filter")).unwrap();
+        }
+        for file in [SEAL, "keel-mail-filter.service.active", "log"] {
+            room.remove(file);
+        }
+        room.put(&format!("{AGENT}.active"), "");
+        assert_eq!(room.json()["packages"], json!(["rspamd"]));
+        room.run(APPLY).unwrap();
+        assert_eq!([MASTER_CF, KEEL_POLICY].map(|file| room.read(file)), signed);
+        assert_eq!(room.read("/etc/keel/agent.yaml.before-mail"), older);
+        assert_eq!(
+            room.read("log"),
+            "apt-get update\nmask rspamd.service\napt-get install\nreload postfix.service\nstart keel-mail-filter.service\nrestart keel-privileged.service\n"
+        );
+        assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+    }
+
+    #[test]
+    fn a_filter_of_the_server_is_left_alone_and_ours_stays_as_root_left_it() {
+        let room = Room::with_mail();
+        room.put("rspamd.service.enabled", "");
+        room.put("rspamd.service.active", "");
+        room.put("unread-units", "");
+        room.run(APPLY).unwrap();
+        assert!(!room.read("log").contains("rspamd.service"));
+        assert_eq!(room.read("log").matches("daemon-reload").count(), 1);
+
+        room.put(SEAL, "the key");
+        fs::set_permissions(room.path(SEAL), Permissions::from_mode(0o644)).unwrap();
+        room.put(FILTER_CONF, "changed");
+        for state in ["enabled", "active"] {
+            room.remove(&format!("{FILTER}.{state}"));
+        }
+        let said = room.run(APPLY).unwrap();
+        let note = format!("{FILTER} does not run and is left so");
+        assert!(said.iter().any(|line| line.contains(&note)), "{said:?}");
+        assert_eq!(room.read(SEAL), "the key");
+        let mode = fs::metadata(room.path(SEAL)).unwrap().mode();
+        assert_eq!(mode & 0o7777, 0o600);
+        assert_ne!(room.read(FILTER_CONF), "changed");
+        room.run(TURN_ON).unwrap();
+        assert!(room.path(&format!("{FILTER}.active")).exists());
+        assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }
 
     #[test]
@@ -1296,7 +1639,7 @@ reload postfix.service
             "virtual_transport=virtual\n",
             "myhostname = caf\u{e9}"
         );
-        let after = String::from_utf8(pointed(text.as_bytes()).unwrap()).unwrap();
+        let after = String::from_utf8(pointed(&lines_of(text.as_bytes())).unwrap()).unwrap();
         let wanted = concat!(
             "# virtual_transport = lmtp:a\n",
             "# kept\n",
@@ -1309,6 +1652,7 @@ reload postfix.service
             "virtual_transport = lmtp:unix:private/dovecot-lmtp\n",
         );
         assert_eq!(after, wanted);
-        assert_eq!(pointed(wanted.as_bytes()).unwrap(), wanted.as_bytes());
+        let again = pointed(&lines_of(wanted.as_bytes())).unwrap();
+        assert_eq!(again, wanted.as_bytes());
     }
 }

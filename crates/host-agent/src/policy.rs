@@ -1312,6 +1312,10 @@ policy:
             )
         );
         assert_eq!(
+            policy.class("panel", "mail_signing"),
+            Some(&serde_json::json!({}))
+        );
+        assert_eq!(
             policy.check("vsftpd.check"),
             Some(
                 [
@@ -1367,11 +1371,12 @@ policy:
             "dovecot-lmtpd",
             "vsftpd",
             "libpam-pwdfile",
+            "rspamd",
         ] {
             assert!(policy.allows_package(package), "{package}");
         }
         assert!(!policy.allows_package("openssh-server"));
-        assert_eq!(policy.packages.allow.len(), 25);
+        assert_eq!(policy.packages.allow.len(), 26);
     }
 
     #[test]

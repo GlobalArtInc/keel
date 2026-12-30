@@ -66,6 +66,7 @@ const NAMED_DIR: &str = "etc/bind/keel";
 const GUARD_UNIT: &str = "etc/systemd/system/keel-guard.service";
 const GUARD_ENABLED: &str = "etc/systemd/system/sysinit.target.wants/keel-guard.service";
 const ZONES_INDEX: &str = "keel-dns-zones.conf";
+const MAIL_SIGNER: &str = "etc/keel-mail-filter/ready";
 
 #[derive(Default)]
 pub(crate) struct Desk {
@@ -166,7 +167,8 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
         .with_mariadb_unfinished(mariadb_unfinished(policy)?)
         .with_containers(names_containers(policy))
         .with_guard(has_guard(policy))
-        .with_dns_unprepared(dns_unprepared(policy));
+        .with_dns_unprepared(dns_unprepared(policy))
+        .with_mail_unsigned(mail_unsigned(policy));
     let grant = Grant::of(policy);
     let programs: Vec<Value> = PROGRAMS
         .iter()
@@ -239,6 +241,21 @@ fn dns_unprepared(policy: &Policy) -> bool {
                 }
             }
         })
+}
+
+fn mail_unsigned(policy: &Policy) -> bool {
+    let signer = policy.tools().system_root.join(MAIL_SIGNER);
+    match signer.try_exists() {
+        Ok(is_there) => !is_there,
+        Err(error) => {
+            tracing::warn!(
+                path = %signer.display(),
+                %error,
+                "it is not known whether the signer of the mail is set up, so it is taken as set up"
+            );
+            false
+        }
+    }
 }
 
 fn missing(policy: &Policy, grant: &Grant<'_>, program: &Program) -> Option<Missing> {

@@ -17,7 +17,7 @@ const NFTABLES: &str = "nftables";
 const NGINX: &str = "nginx";
 const NGINX_FAMILY: [&str; 2] = ["nginx-", "libnginx-"];
 const BIND_FAMILY: [&str; 1] = ["bind9-"];
-const MAIL_FAMILY: [&str; 2] = ["postfix-", "dovecot-"];
+const MAIL_FAMILY: [&str; 3] = ["postfix-", "dovecot-", "rspamd-"];
 const ENGINES: [&str; 3] = [PODMAN, "docker.io", "docker-ce"];
 pub(crate) const MARIADB_SERVER: &str = "mariadb-server";
 const MARIADB_FAMILY: [&str; 2] = ["mariadb-", "libmariadb"];
@@ -209,7 +209,13 @@ pub(crate) static PROGRAMS: [Program; 12] = [
         id: "mail",
         title: "Mail",
         release: "3.10",
-        packages: &["postfix", "dovecot-core", "dovecot-imapd", "dovecot-lmtpd"],
+        packages: &[
+            "postfix",
+            "dovecot-core",
+            "dovecot-imapd",
+            "dovecot-lmtpd",
+            "rspamd",
+        ],
         versioned_by: "postfix",
         services: &["postfix", "dovecot"],
         kind: Kind::Setup(Recipe::Mail),
@@ -349,9 +355,11 @@ impl Program {
                 Presence::Installed if inventory.dns_unprepared => Presence::Partial,
                 presence => presence,
             },
-            Kind::Packages | Kind::Setup(Recipe::Ftp | Recipe::Mail) => {
-                self.presence_of_packages(inventory)
-            }
+            Kind::Setup(Recipe::Mail) => match self.presence_of_packages(inventory) {
+                Presence::Installed if inventory.mail_unsigned => Presence::Partial,
+                presence => presence,
+            },
+            Kind::Packages | Kind::Setup(Recipe::Ftp) => self.presence_of_packages(inventory),
             Kind::Php => {
                 let states: Vec<Option<Held>> = inventory
                     .php_versions()
@@ -552,6 +560,7 @@ pub(crate) struct Inventory {
     containers: bool,
     dns_unprepared: bool,
     guard: bool,
+    mail_unsigned: bool,
 }
 
 impl Inventory {
@@ -598,6 +607,7 @@ impl Inventory {
             containers: false,
             dns_unprepared: false,
             guard: false,
+            mail_unsigned: false,
         }
     }
 
@@ -623,6 +633,11 @@ impl Inventory {
 
     pub(crate) fn with_dns_unprepared(mut self, unprepared: bool) -> Self {
         self.dns_unprepared = unprepared;
+        self
+    }
+
+    pub(crate) fn with_mail_unsigned(mut self, unsigned: bool) -> Self {
+        self.mail_unsigned = unsigned;
         self
     }
 
@@ -807,9 +822,9 @@ mod tests {
     }
 
     #[test]
-    fn mail_is_there_with_both_servers_and_covers_what_comes_from_their_sources() {
+    fn mail_is_there_with_both_servers_and_its_signer_and_covers_what_comes_from_their_sources() {
         let mail = program("mail").unwrap();
-        let whole = [
+        let servers = [
             "postfix",
             "dovecot-core",
             "dovecot-imapd",
@@ -817,15 +832,19 @@ mod tests {
             "",
         ]
         .join("\tii \t3.10.4\n");
-        for (packages, presence) in [
-            ("", Presence::Absent),
-            ("postfix\tii \t3.10.4\n", Presence::Partial),
-            (whole.as_str(), Presence::Installed),
+        let whole = servers.clone() + "rspamd\tii \t3.12.1\n";
+        for (packages, unsigned, presence) in [
+            ("", true, Presence::Absent),
+            ("postfix\tii \t3.10.4\n", true, Presence::Partial),
+            (servers.as_str(), true, Presence::Partial),
+            (whole.as_str(), true, Presence::Partial),
+            (whole.as_str(), false, Presence::Installed),
         ] {
-            assert_eq!(mail.presence(&Inventory::parse(packages)), presence);
+            let inventory = Inventory::parse(packages).with_mail_unsigned(unsigned);
+            assert_eq!(mail.presence(&inventory), presence, "{packages}");
         }
         assert_eq!(mail.version(&Inventory::parse(&whole)), Some("3.10.4"));
-        for own in ["postfix-sqlite", "dovecot-sieve"] {
+        for own in ["postfix-sqlite", "dovecot-sieve", "rspamd"] {
             assert!(mail.covers(own), "{own}");
         }
         let bind = program("bind").unwrap();
@@ -835,7 +854,7 @@ mod tests {
             .parts
             .iter()
             .flat_map(|part| program(part).unwrap().packages);
-        assert!(parts.eq(mail.packages));
+        assert!(parts.chain(&["rspamd"]).eq(mail.packages));
     }
 
     #[test]

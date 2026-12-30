@@ -36,7 +36,7 @@ enum Part {
     )]
     Ftp(Asked),
     #[command(
-        about = "Install postfix and dovecot when they are missing, point them at the mailboxes of keel and start them when this run installed them"
+        about = "Install postfix, dovecot and rspamd when they are missing, point them at the mailboxes of keel, sign the mail of the programs of this server and start what this run installed"
     )]
     Mail(MailAsked),
     #[command(
@@ -52,7 +52,7 @@ struct MailAsked {
     #[arg(
         long,
         conflicts_with_all = ["check", "json", "turn_on"],
-        help = "Only answer the questions of the packages, for a program that installs them itself"
+        help = "Only answer the questions of the packages and keep the stock filter of rspamd from starting, for a program that installs them itself"
     )]
     before_packages: bool,
 }
@@ -87,6 +87,16 @@ mod tests {
     use super::*;
 
     pub(super) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn the_help_of_the_mail_names_the_filter_the_installer_looks_for() {
+        use clap::CommandFactory;
+
+        let mut cli = Cli::command();
+        let setup = cli.find_subcommand_mut("setup").unwrap();
+        let mail = setup.find_subcommand_mut("mail").unwrap();
+        assert!(mail.render_long_help().to_string().contains("rspamd"));
+    }
 
     #[test]
     fn the_command_line_is_whole_and_refuses_what_it_does_not_know() {

@@ -275,6 +275,7 @@ prepares them again.
 | `keel-update.path` | root | watches `/var/lib/keel/update.request` and starts the oneshot below |
 | `keel-update.service` | root | `keel privileged update --from-request`, the root half of an update |
 | `keel-link.service` | `keel` | `keel link`, on a node of a cluster alone: the link to its panel; off until `keel agent enroll` |
+| `keel-mail-filter.service` | `keel-mail-filter` | rspamd with the configuration of keel: the signer of the mail the programs of the server send; off until `keel panel setup mail` |
 
 After the installer exits, `keel privileged` is the only process of keel running as root, which
 `ps -eo user,comm | grep keel` shows.
@@ -408,7 +409,8 @@ the allotted `uid_range`, keeps an existing one, and an update never touches it.
 under `products`, one section per product id carries `user_prefix`, `drop_in_prefix` and `classes`.
 `packages: { allow: [...] }` lists the packages `host.pkg.*` may install, remove or read, and the
 release lists exactly those `install.sh` installs: `curl`, `ca-certificates`, `openssl`, `zstd`,
-`postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils` and the packages of `panel` named above.
+`postgresql`, `bind9`, `bind9-utils`, `bind9-dnsutils`, the packages of `panel` named below and
+`rspamd`, which `keel panel setup mail` installs.
 `software: { allow: [...], deny: [...] }` lists the programs `host.software.*` may change. `allow`
 allows what it names, and the shipped list, untouched and beside an empty `deny`, allows the whole
 catalogue, `guard` with it, which it does not name: taking `containers` out of it forbids that program and
@@ -478,7 +480,13 @@ points postfix and dovecot at the
 mailboxes and vsftpd at the FTP accounts as described below, checks each configuration with the
 check the policy names for it, then enables and restarts `nginx`, `mariadb`, `postfix`,
 `dovecot`, `vsftpd` and every `php*-fpm` unit and stops if one of them is not running. The
-dovecot drop-in is written for dovecot 2.4, the one of Debian 13. `hack/panel-vm.sh install`
+dovecot drop-in is written for dovecot 2.4, the one of Debian 13. Last it runs `keel panel setup mail` of
+the release, which installs `rspamd` and wires the signer of the mail the programs of this server send
+into postfix (see "Setups of products" in [docs/design/09-operations.md](../docs/design/09-operations.md)).
+When that command refuses, for instance because postfix hands that mail to a filter of its own already, the
+installation goes on: the mail works unsigned, and the report says so. On a server an earlier release
+prepared the row Mail of the components turns unfinished after an update, and its button does the same.
+`hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that
 `systemctl show keel -p ReadWritePaths` names the transfer root. Turning `panel` on later in
 Installation, Products installs and prepares nginx and PHP; the command `keel product enable panel`
@@ -532,7 +540,7 @@ three keys `names: bare`, `home_roots: [www]` and `home_group: www-data` to the 
 before, so that the section reads
 
 ```
-    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
+    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
 ```
 
 and restart the privileged unit, which reads the policy at start:
@@ -998,7 +1006,7 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, the user keel, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, /var/lib/keel-panel-dkim, the users keel and keel-mail-filter, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 
@@ -1019,7 +1027,11 @@ nftables table `keel_containers`; the containers, their images, volumes and `/va
 stay, and the script prints what removes them. `/etc/containers/containers.conf.d/10-keel.conf` stays
 too: it names the port of the name server of Podman, and the containers left on the server find each
 other through it. The Postgres server itself is never removed. The daemons the panel installed with
-`--product panel`, their packages and their configuration are left in place as well.
+`--product panel`, their packages and their configuration are left in place as well. The signer of the
+mail alone is taken out of postfix, together with `keel-mail-filter.service`, `/etc/keel-mail-filter` and
+`/var/lib/keel-mail-filter`: the mail goes on unsigned. `rspamd.service`, which keel masked, stays masked;
+`systemctl unmask rspamd.service` gives it back. `--purge` also removes the keys in
+`/var/lib/keel-panel-dkim` and the user `keel-mail-filter`.
 
 The firewall of keel is turned off by both: the agent is stopped first, as it puts the rules back every
 fifteen seconds, then `keel-guard.service`, the links in `/var/lib/keel-guard` that say which rules are in

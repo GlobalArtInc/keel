@@ -1,0 +1,35 @@
+[Unit]
+Description=keel mail filter: signs the mail of the programs of this server
+Documentation=https://github.com/GlobalArtInc/keel
+After=local-fs.target
+Before=postfix.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=keel-mail-filter
+Group=keel-mail-filter
+SupplementaryGroups=postfix
+ExecStart=/usr/bin/rspamd -f -c /etc/keel-mail-filter/rspamd.conf
+ExecStartPost=/bin/sh -c 'for i in $(seq 300); do [ -S /run/keel-mail-filter/milter.sock ] && exit 0; kill -0 $MAINPID || exit 1; sleep 0.1; done; exit 1'
+WorkingDirectory=/
+Restart=always
+RestartSec=2
+TimeoutStartSec=60
+TimeoutStopSec=30
+UMask=0077
+RuntimeDirectory=keel-mail-filter
+RuntimeDirectoryMode=0711
+StateDirectory=keel-mail-filter
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
