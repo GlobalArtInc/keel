@@ -51,7 +51,7 @@
           "null"
         ]
       },
-      "shell": {
+      "signIn": {
         "type": "boolean"
       },
       "state": {
@@ -62,15 +62,11 @@
           "string",
           "null"
         ]
-      },
-      "signIn": {
-        "type": "boolean"
       }
     },
     "required": [
       "id",
       "name",
-      "shell",
       "state",
       "signIn"
     ]

@@ -16,12 +16,15 @@
       "id": {
         "$ref": "#/$defs/Id"
       },
-      "shell": {
+      "apiTokens": {
         "type": "boolean",
+        "default": null,
+        "x-keel": {
+          "level": "reseller"
+        },
         "x-ui": {
           "control": "checkbox",
-          "caption": "hosting.user.caption.shell",
-          "help": "hosting.user.hint.shell"
+          "caption": "hosting.user.caption.apiTokens"
         }
       },
       "fullName": {
@@ -46,15 +49,16 @@
           "control": "textarea"
         }
       },
-      "apiTokens": {
+      "certificates": {
         "type": "boolean",
         "default": null,
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "component": "hosting.certificate"
         },
         "x-ui": {
           "control": "checkbox",
-          "caption": "hosting.user.caption.apiTokens"
+          "caption": "hosting.user.caption.certificates"
         }
       },
       "owner": {
@@ -246,23 +250,10 @@
         "x-ui": {
           "helpFrom": "dnsZonesHint"
         }
-      },
-      "certificates": {
-        "type": "boolean",
-        "default": null,
-        "x-keel": {
-          "level": "reseller",
-          "component": "hosting.certificate"
-        },
-        "x-ui": {
-          "control": "checkbox",
-          "caption": "hosting.user.caption.certificates"
-        }
       }
     },
     "required": [
-      "id",
-      "shell"
+      "id"
     ],
     "$defs": {
       "Id": {
@@ -398,10 +389,37 @@
       {
         "id": "access",
         "fields": [
-          "shell",
           "certificates",
           "apiTokens"
-        ]
+        ],
+        "show_if": {
+          "and": [
+            {
+              "ne": [
+                "$principal.level",
+                "user"
+              ]
+            },
+            {
+              "or": [
+                {
+                  "ne": [
+                    "$principal.level",
+                    "reseller"
+                  ]
+                },
+                {
+                  "not": {
+                    "truthy": "owner"
+                  }
+                },
+                {
+                  "empty": "ownerLogin"
+                }
+              ]
+            }
+          ]
+        }
       }
     ],
     "fields": {

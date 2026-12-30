@@ -392,7 +392,7 @@ async fn an_old_prefixed_user_keeps_working_under_bare_names_and_its_site_runs_i
 
     let edited = harness
         .call(
-            Who::A1,
+            Who::Admin,
             "hosting.user.edit",
             json!({ "id": old, "shell": true }),
         )
@@ -908,7 +908,7 @@ async fn a_row_the_host_refused_or_left_pending_sends_nothing_to_the_agent_in_ei
         data(
             &harness
                 .call(
-                    Who::A2,
+                    Who::Admin,
                     "hosting.user.edit",
                     json!({ "id": ghost, "shell": true }),
                 )
@@ -1197,7 +1197,7 @@ async fn the_agent_is_asked_once_per_request_and_never_while_a_row_is_locked() {
                 harness.call(
                     Who::A1,
                     "hosting.user.edit",
-                    json!({ "id": rex, "shell": false, "fullName": "Rex" }),
+                    json!({ "id": rex, "fullName": "Rex" }),
                 ),
             )
             .await;
@@ -1291,7 +1291,7 @@ async fn a_shell_changed_while_the_account_is_made_reaches_the_host() {
     eventually("the agent makes shelly", async || site.held("getent")).await;
     let edited = harness
         .call(
-            Who::A1,
+            Who::Admin,
             "hosting.user.edit",
             json!({ "id": id, "shell": true }),
         )

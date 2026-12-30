@@ -41447,7 +41447,10 @@
                   },
                   "shell": {
                     "type": "boolean",
-                    "default": false
+                    "default": false,
+                    "x-keel": {
+                      "level": "admin"
+                    }
                   },
                   "account": {
                     "anyOf": [
@@ -41650,7 +41653,10 @@
                       "type": "object",
                       "properties": {
                         "shell": {
-                          "type": "boolean"
+                          "type": "boolean",
+                          "x-keel": {
+                            "level": "admin"
+                          }
                         },
                         "mailLink": {
                           "type": "boolean"
@@ -41965,6 +41971,10 @@
                   },
                   "shell": {
                     "type": "boolean",
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin"
+                    },
                     "x-ui": {
                       "control": "checkbox",
                       "caption": "hosting.user.caption.shell",
@@ -42224,8 +42234,7 @@
                   }
                 },
                 "required": [
-                  "id",
-                  "shell"
+                  "id"
                 ]
               }
             }
@@ -43077,6 +43086,9 @@
                   "shell": {
                     "type": "boolean",
                     "default": false,
+                    "x-keel": {
+                      "level": "admin"
+                    },
                     "x-ui": {
                       "control": "checkbox",
                       "caption": "hosting.user.caption.shell",
@@ -43440,7 +43452,10 @@
                           ]
                         },
                         "shell": {
-                          "type": "boolean"
+                          "type": "boolean",
+                          "x-keel": {
+                            "level": "admin"
+                          }
                         },
                         "state": {
                           "type": "string"
@@ -83870,7 +83885,10 @@
             ]
           },
           "shell": {
-            "type": "boolean"
+            "type": "boolean",
+            "x-keel": {
+              "level": "admin"
+            }
           },
           "state": {
             "type": "string"

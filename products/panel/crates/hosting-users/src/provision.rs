@@ -60,7 +60,7 @@ struct UserProvision {
     #[schemars(with = "Option<u64>", extend("x-keel" = json!({ "component": "dns" }), "x-ui" = json!({ "helpFrom": "dnsZonesHint" })))]
     dns_zones: Option<Option<u64>>,
     #[serde(default)]
-    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.shell", "help": "hosting.user.hint.shell" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.shell", "help": "hosting.user.hint.shell" })))]
     shell: bool,
     #[serde(default)]
     #[schemars(with = "bool", extend("x-keel" = json!({ "component": "hosting.certificate" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.certificates" })))]
@@ -111,6 +111,7 @@ struct Nothing {}
     rename_all = "camelCase"
 )]
 struct Defaults {
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     shell: bool,
     mail_link: bool,
     #[schemars(extend("x-keel" = json!({ "component": "hosting.certificate" })))]
@@ -208,29 +209,26 @@ async fn provide(call: &Call<UserProvision>, offered: &Offered) -> Result<user::
             .await
             .map_err(|error| onto(error, "mailLink"))?;
     }
-    let row = call
-        .invoke(
-            CREATE,
-            json!({
-                "name": params.login,
-                "account": account,
-                "principal": principal,
-                "shell": params.shell,
-                "fullName": text(params.full_name.as_deref()),
-                "comment": text(params.comment.as_deref()),
-            }),
+    let mut wanted = json!({
+        "name": params.login,
+        "account": account,
+        "principal": principal,
+        "fullName": text(params.full_name.as_deref()),
+        "comment": text(params.comment.as_deref()),
+    });
+    if params.shell {
+        wanted["shell"] = json!(true);
+    }
+    let row = call.invoke(CREATE, wanted).await.map_err(|error| {
+        renamed(
+            error,
+            &[
+                ("name", "login"),
+                ("account", "parent"),
+                ("principal", "login"),
+            ],
         )
-        .await
-        .map_err(|error| {
-            renamed(
-                error,
-                &[
-                    ("name", "login"),
-                    ("account", "parent"),
-                    ("principal", "login"),
-                ],
-            )
-        })?;
+    })?;
     Ok(keel::sdk::serde_json::from_value(row)?)
 }
 

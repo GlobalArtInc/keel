@@ -122,7 +122,10 @@
             ]
           },
           "shell": {
-            "type": "boolean"
+            "type": "boolean",
+            "x-keel": {
+              "level": "admin"
+            }
           },
           "state": {
             "type": "string"
@@ -396,6 +399,14 @@
           "missing": "danger",
           "policy": "danger",
           "unconfirmed": "warning"
+        }
+      },
+      {
+        "key": "shell",
+        "type": "boolean",
+        "sortable": true,
+        "access": {
+          "level": "admin"
         }
       },
       {

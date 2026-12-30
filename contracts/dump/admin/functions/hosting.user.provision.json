@@ -197,6 +197,9 @@
       "shell": {
         "type": "boolean",
         "default": false,
+        "x-keel": {
+          "level": "admin"
+        },
         "x-ui": {
           "control": "checkbox",
           "caption": "hosting.user.caption.shell",

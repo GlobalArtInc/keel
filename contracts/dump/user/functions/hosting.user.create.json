@@ -22,10 +22,6 @@
           "help": "hosting.user.hint.name"
         }
       },
-      "shell": {
-        "type": "boolean",
-        "default": false
-      },
       "fullName": {
         "type": [
           "string",
@@ -121,8 +117,7 @@
       {
         "id": "main",
         "fields": [
-          "name",
-          "shell"
+          "name"
         ]
       },
       {

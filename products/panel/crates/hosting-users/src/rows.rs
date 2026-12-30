@@ -36,6 +36,7 @@ pub(crate) struct UserRow {
     comment: Option<String>,
     uid: Option<i64>,
     home: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     shell: bool,
     state: String,
     error: Option<String>,

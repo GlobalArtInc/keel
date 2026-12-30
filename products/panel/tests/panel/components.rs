@@ -536,7 +536,7 @@ async fn saving_a_user_keeps_the_limits_of_a_component_that_is_off_and_a_new_one
             .call(
                 Who::Reseller,
                 "hosting.user.edit",
-                json!({ "id": id, "shell": true, "comment": "kept" }),
+                json!({ "id": id, "comment": "kept" }),
             )
             .await,
     );

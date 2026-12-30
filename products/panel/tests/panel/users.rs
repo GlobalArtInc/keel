@@ -202,7 +202,7 @@ async fn a_hosting_user_is_an_os_user_inside_the_uid_range_under_hp() {
 
     let edited = harness
         .call(
-            Who::A1,
+            Who::Admin,
             "hosting.user.edit",
             json!({ "id": id, "shell": true }),
         )

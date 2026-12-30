@@ -447,3 +447,37 @@ async fn the_list_names_auth_su_first_in_the_row_and_it_answers_with_a_delegatio
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn an_administrator_under_the_login_of_a_user_gives_the_shell_only_after_leaving_it() {
+    let site = Site::new();
+    let harness = composed(&site).boot().await;
+    let user = harness.principal(Who::A1);
+    let alice = seed(&harness, user.account_id, "alice", Some(user.id)).await;
+    data(
+        &harness
+            .call(
+                Who::Owner,
+                "auth.password.set",
+                json!({ "principal": harness.principal(Who::Admin).id, "password": PASSWORD }),
+            )
+            .await,
+    );
+    let http = harness.http().await;
+    let admin = login(&http, Who::Admin).await;
+    let wanted = json!({ "id": alice, "shell": true });
+    let entered = post(&http, &admin, "auth.su", json!({ "principal": user.id })).await;
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let refused = post(&http, &admin, "hosting.user.edit", wanted.clone()).await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    let error = refused.json()["error"].clone();
+    assert_eq!(error["code"], json!("forbidden_field"));
+    assert_eq!(error["fields"][0]["path"], json!("shell"));
+    let exited = post(&http, &admin, "auth.su.exit", json!({})).await;
+    assert_eq!(exited.status, 200, "{}", exited.body);
+    let given = post(&http, &admin, "hosting.user.edit", wanted).await;
+    assert_eq!(given.status, 200, "{}", given.body);
+    assert_eq!(given.json()["data"]["shell"], json!(true));
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}

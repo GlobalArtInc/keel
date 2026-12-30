@@ -12,6 +12,9 @@ use crate::support::{
 };
 
 const PROVISION: &str = "hosting.user.provision";
+const CREATE: &str = "hosting.user.create";
+const EDIT: &str = "hosting.user.edit";
+const SHELLS: &str = "SELECT name || ' ' || shell FROM hosting_user ORDER BY name";
 const PASSWORD: &str = "kV7r-p2Qx-9mTz-LwE4";
 const RENEWED: &str = "battery-staple-horse-9";
 const SHELL_URL: &str = "https://panel.example.org:9443";
@@ -84,6 +87,7 @@ async fn one_call_makes_the_account_the_login_the_limits_the_grants_and_the_stri
     assert_eq!(row["name"], json!("hp_test"));
     assert_eq!(row["fullName"], json!("Test User"));
     assert_eq!(row["comment"], json!("first"));
+    assert_eq!(row["shell"], json!(false));
     let id = row["id"].as_str().expect("an id").to_owned();
     let account = row["accountId"].as_str().expect("an account").to_owned();
     let principal = row["principalId"].as_str().expect("a login").to_owned();
@@ -473,7 +477,7 @@ async fn an_edit_gives_a_row_a_login_and_changes_the_password_only_when_one_is_t
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": id, "shell": false, "owner": false, "login": "a2", "password": PASSWORD }),
+            json!({ "id": id, "owner": false, "login": "a2", "password": PASSWORD }),
         )
         .await;
     refused(&elsewhere, "login", "keel.principal.error.login_exists");
@@ -481,7 +485,7 @@ async fn an_edit_gives_a_row_a_login_and_changes_the_password_only_when_one_is_t
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": id, "shell": false, "owner": false, "login": "web", "password": PASSWORD, "fullName": "Web" }),
+            json!({ "id": id, "owner": false, "login": "web", "password": PASSWORD, "fullName": "Web" }),
         )
         .await;
     quiet(&made);
@@ -513,7 +517,7 @@ async fn an_edit_gives_a_row_a_login_and_changes_the_password_only_when_one_is_t
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": id, "shell": false, "login": "web", "password": "", "comment": "kept" }),
+            json!({ "id": id, "login": "web", "password": "", "comment": "kept" }),
         )
         .await;
     assert_eq!(data(&kept)["comment"], json!("kept"));
@@ -524,7 +528,7 @@ async fn an_edit_gives_a_row_a_login_and_changes_the_password_only_when_one_is_t
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": id, "shell": false, "password": RENEWED }),
+            json!({ "id": id, "password": RENEWED }),
         )
         .await;
     quiet(&renewed);
@@ -534,7 +538,7 @@ async fn an_edit_gives_a_row_a_login_and_changes_the_password_only_when_one_is_t
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": id, "shell": false, "login": "other" }),
+            json!({ "id": id, "login": "other" }),
         )
         .await;
     refused(&fixed, "login", "hosting.user.error.login_fixed");
@@ -890,7 +894,7 @@ async fn an_edit_with_the_owner_ticked_links_the_free_login_of_the_account_once(
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": web, "shell": false, "owner": true }),
+            json!({ "id": web, "owner": true }),
         )
         .await;
     let a1 = harness.principal(Who::A1).id.to_string();
@@ -899,7 +903,7 @@ async fn an_edit_with_the_owner_ticked_links_the_free_login_of_the_account_once(
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": other, "shell": false, "owner": true }),
+            json!({ "id": other, "owner": true }),
         )
         .await;
     refused(&again, "owner", "hosting.user.error.no_owner");
@@ -907,7 +911,7 @@ async fn an_edit_with_the_owner_ticked_links_the_free_login_of_the_account_once(
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": other, "shell": false, "certificates": true, "apiTokens": true }),
+            json!({ "id": other, "certificates": true, "apiTokens": true }),
         )
         .await;
     refused(&typed, "apiTokens", "hosting.user.error.no_sign_in");
@@ -915,7 +919,7 @@ async fn an_edit_with_the_owner_ticked_links_the_free_login_of_the_account_once(
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": other, "shell": false, "certificates": false, "apiTokens": false }),
+            json!({ "id": other, "certificates": false, "apiTokens": false }),
         )
         .await;
     assert!(unticked.data().is_some(), "{:?}", unticked.error());
@@ -923,7 +927,7 @@ async fn an_edit_with_the_owner_ticked_links_the_free_login_of_the_account_once(
         .call(
             Who::Reseller,
             "hosting.user.edit",
-            json!({ "id": other, "shell": false, "login": "Other.One", "password": PASSWORD }),
+            json!({ "id": other, "login": "Other.One", "password": PASSWORD }),
         )
         .await;
     refused(&named, "login", "hosting.user.error.name");
@@ -1078,13 +1082,146 @@ async fn a_user_reads_neither_the_comment_nor_the_login_rights_and_a_reseller_re
         .call_as_principal(
             &seen,
             "hosting.user.edit",
-            json!({ "id": id, "shell": false, "comment": "mine" }),
+            json!({ "id": id, "comment": "mine" }),
         )
         .await;
     assert_eq!(
         written.error().expect("refused").code,
         ErrorCode::ForbiddenField
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_administrator_alone_gives_the_shell_in_each_of_the_three_forms() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let kept = create(&harness, Who::A1, "kept").await;
+    state_becomes(&harness, &kept, "active").await;
+    let with_shell = |form: &str| match form {
+        CREATE => json!({ "name": "made", "shell": true }),
+        EDIT => json!({ "id": kept, "shell": true }),
+        _ => json!({ "login": "lent", "password": PASSWORD, "shell": true }),
+    };
+    for (who, form) in [
+        (Who::A1, CREATE),
+        (Who::A1, EDIT),
+        (Who::Reseller, CREATE),
+        (Who::Reseller, EDIT),
+        (Who::Reseller, PROVISION),
+    ] {
+        let reply = harness.call(who, form, with_shell(form)).await;
+        let error = reply.error().expect("the shell is refused");
+        assert_eq!(error.code, ErrorCode::ForbiddenField, "{who} {form}");
+        assert_eq!(error.fields.len(), 1, "{who} {form}: {error:?}");
+        assert_eq!(error.fields[0].path, "shell", "{who} {form}");
+    }
+    let above = harness
+        .call(Who::A1, PROVISION, with_shell(PROVISION))
+        .await;
+    assert_eq!(above.error().expect("refused").key, "keel.error.level");
+    assert_eq!(rows(&harness, SHELLS).await, ["hp_kept false"]);
+
+    for form in [CREATE, EDIT, PROVISION] {
+        let reply = harness.call(Who::Admin, form, with_shell(form)).await;
+        assert_eq!(data(&reply)["shell"], json!(true), "{form}");
+    }
+    let plain = harness
+        .call(Who::Reseller, PROVISION, new_user("plain"))
+        .await;
+    assert_eq!(data(&plain)["shell"], json!(false));
+    assert_eq!(
+        rows(&harness, SHELLS).await,
+        [
+            "hp_kept true",
+            "hp_lent true",
+            "hp_made true",
+            "hp_plain false"
+        ]
+    );
+    for (name, shell) in [
+        ("hp_kept", ":/bin/bash"),
+        ("hp_lent", ":/bin/bash"),
+        ("hp_made", ":/bin/bash"),
+        ("hp_plain", ":/usr/sbin/nologin"),
+    ] {
+        eventually(&format!("the host gives {name}{shell}"), async || {
+            site.passwd_line(name)
+                .is_some_and(|line| line.ends_with(shell))
+        })
+        .await;
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_edit_without_the_shell_leaves_it_and_only_an_administrator_reads_it() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let given = create(&harness, Who::A1, "given").await;
+    let bare = create(&harness, Who::A1, "bare").await;
+    for id in [&given, &bare] {
+        state_becomes(&harness, id, "active").await;
+    }
+    let edited = harness
+        .call(Who::Admin, EDIT, json!({ "id": given, "shell": true }))
+        .await;
+    data(&edited);
+    eventually("the shell of hp_given turns to bash", async || {
+        site.passwd_line("hp_given")
+            .is_some_and(|line| line.ends_with(":/bin/bash"))
+    })
+    .await;
+    let calls = site.calls();
+    for who in [Who::A1, Who::Reseller, Who::Admin] {
+        for (id, shell) in [(&given, true), (&bare, false)] {
+            let values = harness
+                .call(who, "hosting.user.values", json!({ "id": id }))
+                .await;
+            let mut read = data(&values).clone();
+            let listed = harness.call(who, "hosting.user.list", json!({})).await;
+            let row = data(&listed)["data"]
+                .as_array()
+                .expect("rows")
+                .iter()
+                .find(|row| row["id"] == json!(id))
+                .expect("the row");
+            let seen = matches!(who, Who::Admin).then_some(json!(shell));
+            assert_eq!(read.get("shell").cloned(), seen, "{who}");
+            assert_eq!(row.get("shell").cloned(), seen, "{who}");
+
+            read["fullName"] = json!(format!("Named by {who}"));
+            let saved = harness.call(who, EDIT, read).await;
+            assert_eq!(
+                data(&saved)["fullName"],
+                json!(format!("Named by {who}")),
+                "{who}"
+            );
+            assert_eq!(data(&saved)["shell"], json!(shell), "{who}");
+        }
+    }
+    let named = harness
+        .call(
+            Who::Admin,
+            EDIT,
+            json!({ "id": given, "fullName": "Given" }),
+        )
+        .await;
+    assert_eq!(data(&named)["shell"], json!(true));
+    let sorted = harness
+        .call(
+            Who::Admin,
+            "hosting.user.list",
+            json!({ "sort": { "key": "shell", "dir": "desc" } }),
+        )
+        .await;
+    assert_eq!(data(&sorted)["data"][0]["id"], json!(given));
+    assert_eq!(
+        rows(&harness, SHELLS).await,
+        ["hp_bare false", "hp_given true"]
+    );
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(site.calls(), calls);
     harness.finish().await;
 }
 

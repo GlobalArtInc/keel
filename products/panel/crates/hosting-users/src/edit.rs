@@ -23,6 +23,8 @@ const LOGIN_FIXED: &str = "hosting.user.error.login_fixed";
 const LOGIN_REQUIRED: &str = "hosting.user.error.login_required";
 const NO_OWNER: &str = "hosting.user.error.no_owner";
 const SWITCHES_SHOWN: &str = "!owner || empty(ownerLogin)";
+const ACCESS_SHOWN: &str =
+    "$principal.level != 'user' && ($principal.level != 'reseller' || !owner || empty(ownerLogin))";
 pub(crate) const NO_SIGN_IN: &str = "hosting.user.error.no_sign_in";
 const LOGIN_MAX: usize = 32;
 
@@ -31,8 +33,9 @@ const LOGIN_MAX: usize = 32;
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct UserEdit {
     id: Id,
-    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.shell", "help": "hosting.user.hint.shell" })))]
-    shell: bool,
+    #[serde(default)]
+    #[schemars(with = "bool", extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "control": "checkbox", "caption": "hosting.user.caption.shell", "help": "hosting.user.hint.shell" })))]
+    shell: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "Option<String>", length(max = 200))]
     full_name: Option<Option<String>>,
@@ -126,6 +129,7 @@ struct Values {
     name: String,
     home: Option<String>,
     home_hint: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     shell: bool,
     state: String,
     full_name: Option<String>,
@@ -183,6 +187,7 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
             .page("limits", LIMIT_FIELDS.map(|(field, _)| field))
             .hint("hosting.user.hint.limits")
             .page("access", ["shell", "certificates", "apiTokens"])
+            .show_if(ACCESS_SHOWN)
             .field("certificates")
             .show_if(SWITCHES_SHOWN)
             .field("apiTokens")
@@ -229,7 +234,6 @@ async fn change(call: &Call<UserEdit>, offered: &Offered) -> Result<user::Model>
     let now = call.require::<dyn Clock>()?.now();
     let mut update = user::ActiveModel {
         id: Set(current.id.clone()),
-        shell: Set(params.shell),
         updated_at: Set(now),
         ..Default::default()
     };
@@ -237,6 +241,9 @@ async fn change(call: &Call<UserEdit>, offered: &Offered) -> Result<user::Model>
         && let Some(principal) = principal
     {
         update.principal_id = Set(Some(principal.to_string()));
+    }
+    if let Some(shell) = params.shell {
+        update.shell = Set(shell);
     }
     if let Some(full_name) = &params.full_name {
         update.full_name = Set(text(full_name.as_deref()));
@@ -516,5 +523,32 @@ mod tests {
         assert!(shown(json!({ "owner": false, "ownerLogin": "a1" })));
         assert!(!shown(json!({ "owner": true, "ownerLogin": null })));
         assert!(!shown(json!({ "owner": false, "ownerLogin": null })));
+    }
+
+    #[test]
+    fn the_access_page_is_shown_to_those_who_have_a_field_on_it() {
+        let descriptor = edit(Arc::new(Offered::default()))
+            .descriptor()
+            .expect("the descriptor compiles");
+        let ui = descriptor.ui.expect("a form");
+        let page = ui
+            .pages
+            .iter()
+            .find(|page| page.id == "access")
+            .expect("the page");
+        let show_if = page.show_if.as_ref().expect("a condition");
+        let shown = |level: &str, owner: bool| {
+            let context: Context = keel::sdk::serde_json::from_value(json!({
+                "fields": { "owner": owner, "ownerLogin": "a1" },
+                "principal": { "level": level }
+            }))
+            .expect("a context");
+            show_if.eval(&context).expect("evaluates")
+        };
+        assert!(!shown("user", false));
+        assert!(shown("reseller", false));
+        assert!(!shown("reseller", true));
+        assert!(shown("admin", true));
+        assert!(shown("owner", true));
     }
 }
