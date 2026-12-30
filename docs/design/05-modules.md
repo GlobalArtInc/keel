@@ -3275,28 +3275,36 @@ The task of a copy is `vm.image.distribute`, one at a time for an image, a node 
 `vm.image` of its own, since a download may take hours and must not hold the places of the tasks of machines. It
 calls the same driver as `advance`, except that it begins no failed copy anew. A task that a stop of the panel
 interrupts leaves the work as it is, and the next panel goes on with it. A task whose node is silent for longer
-than the patience ends as done, and the first answer of the node gets the copy another one. A copy that is on its
-way, is being removed or still has a work on the node never stays without a task: the look gives it another when
-its own has ended, however it ended, and a removal the node refused is tried again that way, once a poll.
+than the patience ends as done, and the first answer of the node gets the copy another one. A copy that is on
+its way, is being removed or still has a work on the node never stays without a task: the look gives it another
+when its own has ended, however it ended, and a removal the node refused is tried again that way, once a poll.
+The exception is a storage the node offers and that is not prepared, as when its volume is not mounted: nothing
+there can be cancelled or removed, so its copies get no task until it is prepared again, and the work stays in
+the row.
 
 A task somebody cancelled fails the copy with `vm.image.error.cancelled`, cancels the work on the node and takes
 its files away; when the node is silent or slow then, the failure keeps the work and the next look has it
-cancelled. A failed copy is not tried again by itself, whatever the reason, and still holds the image in its
-cluster. The exception is a storage the node offers no more or that lost its mark: a copy there, ready or not,
-holds nothing, one on its way fails with `vm.image.error.storage`, and the image goes to another storage or comes
-back to the same one once the node offers it again. A copy that is being removed from a storage that is there but
-not prepared waits for it.
+cancelled. A failed copy is not tried again by itself and holds the image in its cluster, also while its storage is
+away, and it keeps its reason. The exception is `vm.image.error.storage`, which a copy on its way gets when the node
+offers its storage no more or the storage is not prepared: such a copy holds nothing, and neither does a ready one
+there, so the image goes to another storage or comes back to the same one once that is prepared again.
 
-A deleted image lets go of a storage that is away, and the volume may come back with the file. So after every poll
-the module asks each prepared storage of the node for its images, `vm.image.list`. A sum is nobody's when no
-image of the panel has it and no copy in that storage was made or is being made for it. The first time it is seen
-the journal names the node, the storage and the sum. When the same panel has seen it as nobody's for a day, the
-internal function `vm.image.stray.change` checks that once more under the advisory lock of the storage and writes
-a row of `vm_image_stray` with the number of the removal, which is the line in the audit, and only then
-`vm.image.drop` is called with that number; the end of it is a second line. A call that breaks off is repeated
-with the same number after the next poll. While the row is there, a copy of that sum waits as it does for a file
-removed with another image, so a file that is brought anew is never the one that is removed. A sum that finds an
-owner, a storage that goes away and a start of the panel begin the day again.
+A deleted image lets go of a storage that is away, and the volume may come back with the file. So after a poll
+the module asks each prepared storage of the node for its images, `vm.image.list`, at most once in five minutes
+for a storage. A sum is nobody's when no image of the panel has it and no copy in that storage was made or is
+being made for it. The first time it is seen the journal names the node, the storage and the sum. When the same
+panel has seen it as nobody's for a day, with no more than 30 minutes between two looks, the internal function
+`vm.image.stray.change` checks that once more under the advisory lock of the storage and writes a row of
+`vm_image_stray` with the number of the removal, which is the line in the audit, and only then `vm.image.drop`
+is called with that number; the end of it is a second line. A call that breaks off is repeated with the same
+number after the next poll. While the row is there, a copy of that sum waits as it does for a file removed with
+another image, so a file that is brought anew is never the one that is removed. A sum that finds an owner, a
+storage that goes away, a longer time without a look, as when the node is silent, and a start of the panel begin
+the day again.
+
+A panel restored from an older copy does not know the images that were added after the copy was made. Their files are
+nobody's then, and they are erased after a day. The disks of machines do not suffer, since a disk is a clone of its
+own, and an image that is added again is downloaded again.
 
 The section `vm_image` of `config.yaml` has `networks`, the networks an image may come from although they are not
 public (none by default, and the node has its own list, `images.networks`), `retry_ms`, the pauses between the

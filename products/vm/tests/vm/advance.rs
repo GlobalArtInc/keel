@@ -17,8 +17,10 @@ use keel_vm_agent::names::{
 use keel_vm_agent::ops::job::{JobCancelArgs, JobListArgs};
 use keel_vm_agent::testing::{Break, FakeImage, FakeNode};
 use keel_vm_images::api::{Delivered, Delivery, Hop, Outside, Watch};
+use keel_vm_nodes::api::AfterPoll;
 
 use crate::support::{MAIN, PATIENCE, data, eventually, execute, panel, rows};
+use crate::tending::TASKS;
 
 const STORAGE: &str = "00000000000000000000000009";
 const SPARE: &str = "0000000000000000000000000A";
@@ -31,6 +33,7 @@ pub const IMAGES: &str =
     "SELECT name || ' ' || state || ' ' || min_disk_mib FROM vm_image ORDER BY 1";
 const COPIES: &str = "SELECT to_json(copy)::text FROM vm_image_copy copy";
 const INTERRUPTED: &str = "vm.image.error.interrupted";
+const NO_LOOK_AFTER_A_POLL: &str = "UPDATE vm_node SET answered = asked + 1000000";
 
 static MIRRORS: ModuleDef = ModuleDef {
     id: "vm_test_mirrors",
@@ -43,6 +46,26 @@ static MIRRORS: ModuleDef = ModuleDef {
         Ok(())
     },
 };
+
+static LOOKS: ModuleDef = ModuleDef {
+    id: "vm_test_looks",
+    version: "0.0.1",
+    sdk: VERSION,
+    requires: &["vm_image"],
+    migrations: None,
+    init: |r| {
+        let looks = Arc::new(Looks::default());
+        r.provide::<Looks>(Arc::clone(&looks))
+            .contribute(AfterPoll::new("vm.test.looks", move |_| {
+                looks.0.fetch_add(1, Ordering::SeqCst);
+                async { Ok(()) }
+            }));
+        Ok(())
+    },
+};
+
+#[derive(Default)]
+struct Looks(AtomicUsize);
 
 #[derive(Default)]
 struct Mirrors(AtomicUsize);
@@ -112,8 +135,10 @@ pub struct Stand {
 impl Stand {
     async fn new() -> Self {
         let node = FakeNode::new();
-        reboot(&node, 0);
+        node.unplug();
         let panel = configured(&node).boot().await;
+        execute(&panel, NO_LOOK_AFTER_A_POLL).await;
+        node.plug();
         let sql = format!(
             "INSERT INTO vm_node_cluster (id, name, created_at, updated_at) \
                  VALUES ('{SPARE}', 'spare', now(), now()); \
@@ -131,6 +156,12 @@ impl Stand {
         let database = panel.stop().await;
         let panel = configured(&node).database(database).boot().await;
         Self { node, panel }
+    }
+
+    pub fn looks(&self) -> usize {
+        let looks = self.panel.registry().services().get::<Looks>();
+        let looks = looks.expect("a module that counts the looks");
+        looks.0.load(Ordering::SeqCst)
     }
 
     pub async fn image(&self, name: &str, image: &FakeImage) -> Id {
@@ -222,6 +253,7 @@ pub fn configured(node: &Arc<FakeNode>) -> keel_testkit::Builder {
     panel(node)
         .module(&keel_system::audit::MODULE)
         .module(&MIRRORS)
+        .module(&LOOKS)
         .section("vm_image", quick)
 }
 
@@ -250,7 +282,7 @@ pub fn end_the_jobs(node: &FakeNode) {
 
 fn reboot(node: &FakeNode, round: usize) {
     node.facts()
-        .change(|facts| facts.boot_id = Some(format!("unreadable {round}")));
+        .change(|facts| facts.boot_id = Some(format!("boot-{round}")));
     end_the_jobs(node);
 }
 
@@ -389,6 +421,29 @@ async fn two_that_deliver_one_image_at_once_do_one_work_and_both_get_it() {
         }
         assert_eq!(published(&stand.works().await, &file), 1, "{round}");
     }
+}
+
+#[tokio::test]
+async fn a_task_and_a_caller_that_deliver_one_image_at_once_do_one_work_and_both_get_it() {
+    let stand = Stand::tended().await;
+    let storage = "SELECT id FROM vm_node_storage";
+    let storage = rows(&stand.panel, storage).await.remove(0);
+    for round in 0..4 {
+        let name = format!("base-{round}");
+        let file = FakeImage::new(&name, DISK_MIB);
+        let image = stand.image(&name, &file).await;
+        let mut tasks = vec!["done"; round];
+        tasks.push("running");
+        stand.tasks_are(&tasks).await;
+        let watch = to_the_end();
+        let advancing = stand.advance_on(image, &storage, &watch);
+        let delivered = stand.with_the_node_at_work(&file, advancing).await;
+        assert_eq!(delivered.expect("an end"), ready(&file), "{round}");
+        stand.tasks_are(&vec!["done"; round + 1]).await;
+        assert_eq!(published(&stand.works().await, &file), 1, "{round}");
+    }
+    assert_eq!(cancels(&stand.node), 0);
+    assert_eq!(rows(&stand.panel, TASKS).await, ["done"; 4]);
 }
 
 #[tokio::test]

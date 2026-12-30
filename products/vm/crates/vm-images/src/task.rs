@@ -44,6 +44,7 @@ struct Tend {
 struct Errand {
     row: copy::Model,
     former: Option<String>,
+    needs_a_task: bool,
 }
 
 struct Ward<'a> {
@@ -171,11 +172,16 @@ async fn tended(call: &Call<Tend>) -> Result<()> {
         .lock_exclusive()
         .all(tx)
         .await?;
-    for Errand { mut row, former } in ward.errands().await? {
+    for errand in ward.errands().await? {
+        let Errand {
+            mut row,
+            former,
+            needs_a_task,
+        } = errand;
         let Some(image) = held.iter().find(|image| image.id == row.image_id) else {
             continue;
         };
-        if !row.rests() {
+        if needs_a_task {
             row.task_id = Some(enqueued(call, &runner, &row, image).await?.to_string());
         }
         let is_news = former.as_ref() != Some(&row.state);
@@ -230,6 +236,7 @@ impl Ward<'_> {
             if let Some(row) = self.gone_on(copy, &rooms).await? {
                 errands.push(Errand {
                     former: Some(copy.state.clone()),
+                    needs_a_task: !row.rests() && !is_shut(&row, &rooms),
                     row,
                 });
             }
@@ -239,33 +246,22 @@ impl Ward<'_> {
     }
 
     async fn gone_on(&self, copy: &copy::Model, rooms: &[Room]) -> Result<Option<copy::Model>> {
-        let room = room_of(copy, rooms);
-        let is_open = room.is_some_and(|room| room.prepared);
-        let attempt = copy.numbers.attempt;
-        if copy.is(CopyState::Ready) {
+        if copy.rests() {
             return Ok(None);
         }
-        if copy.is(CopyState::Dropping) {
-            let is_in_reach = is_open || room.is_none() || attempt.is_some();
-            let is_due = is_in_reach && self.end_of_its_task(copy).await?.is_some();
-            return Ok(is_due.then(|| copy.clone()));
+        let Some(end) = self.end_of_its_task(copy).await? else {
+            return Ok(None);
+        };
+        if copy.is_going() {
+            let fails = |error| Some(failed(copy.clone(), copy.numbers.attempt, error, None));
+            if end == TaskState::Cancelled {
+                return Ok(fails(CANCELLED));
+            }
+            if !is_open(copy, rooms) {
+                return Ok(fails(NO_STORAGE));
+            }
         }
-        let mut is_cancelled = false;
-        if !copy.rests() {
-            let Some(end) = self.end_of_its_task(copy).await? else {
-                return Ok(None);
-            };
-            is_cancelled = copy.is_going() && end == TaskState::Cancelled;
-        }
-        let is_settled = copy.failed_with(CANCELLED) || copy.failed_with(NO_STORAGE);
-        let fails = |error| Some(failed(copy.clone(), attempt, error, None));
-        Ok(if is_cancelled {
-            fails(CANCELLED)
-        } else if !is_open && !is_settled {
-            fails(NO_STORAGE)
-        } else {
-            (!copy.rests()).then(|| copy.clone())
-        })
+        Ok((!is_shut(copy, rooms)).then(|| copy.clone()))
     }
 
     async fn placed(
@@ -321,7 +317,11 @@ impl Ward<'_> {
                     storage: room.storage,
                 }),
             };
-            errands.push(Errand { row, former });
+            errands.push(Errand {
+                row,
+                former,
+                needs_a_task: true,
+            });
         }
         Ok(errands)
     }
@@ -378,11 +378,18 @@ fn room_of<'a>(copy: &copy::Model, rooms: &'a [Room]) -> Option<&'a Room> {
         .find(|room| room.storage.to_string() == copy.storage_id)
 }
 
+fn is_open(copy: &copy::Model, rooms: &[Room]) -> bool {
+    room_of(copy, rooms).is_some_and(|room| room.prepared)
+}
+
+fn is_shut(copy: &copy::Model, rooms: &[Room]) -> bool {
+    room_of(copy, rooms).is_some_and(|room| !room.prepared)
+}
+
 fn holds(copy: &copy::Model, rooms: &[Room]) -> bool {
-    let is_open = room_of(copy, rooms).is_some_and(|room| room.prepared);
-    match copy.error.as_deref().filter(|_| copy.is(CopyState::Failed)) {
-        Some(CANCELLED) => true,
-        Some(NO_STORAGE) => false,
-        _ => is_open && !copy.is(CopyState::Dropping),
+    if copy.is(CopyState::Failed) {
+        !copy.failed_with(NO_STORAGE)
+    } else {
+        !copy.is(CopyState::Dropping) && is_open(copy, rooms)
     }
 }

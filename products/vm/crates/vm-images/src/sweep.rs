@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::mem;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use keel::prelude::*;
@@ -23,6 +24,8 @@ use crate::{copy, image, stray};
 
 const CHANGE: &str = "vm.image.stray.change";
 const KEPT_FOR: TimeDelta = TimeDelta::days(1);
+const LISTED_EVERY: TimeDelta = TimeDelta::minutes(5);
+const LONGEST_GAP: TimeDelta = TimeDelta::minutes(30);
 const SUMS: [usize; 2] = [64, 128];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,11 +53,15 @@ struct StrayChange {
     change: Change,
 }
 
-type Seen = BTreeMap<String, DateTime<Utc>>;
+struct Sight {
+    asked: DateTime<Utc>,
+    looked: Option<DateTime<Utc>>,
+    since: BTreeMap<String, DateTime<Utc>>,
+}
 
 pub(crate) struct Sweeper {
     delivery: Arc<StoredDelivery>,
-    seen: Mutex<HashMap<Place, Seen>>,
+    seen: Mutex<HashMap<Place, Sight>>,
 }
 
 struct Visit<'a> {
@@ -80,8 +87,13 @@ impl Sweeper {
         let node = polled.node;
         let mut rooms = links.directory.room(&links.db, &node).await?;
         rooms.retain(|room| room.prepared);
-        self.seen().retain(|place, _| {
-            place.node != node || rooms.iter().any(|room| room.storage == place.storage)
+        self.seen().retain(|place, sight| {
+            let is_kept =
+                place.node != node || rooms.iter().any(|room| room.storage == place.storage);
+            if !is_kept {
+                sight.forget();
+            }
+            is_kept || !sight.is_due(polled.at)
         });
         let visits = rooms
             .iter()
@@ -91,8 +103,32 @@ impl Sweeper {
         Ok(())
     }
 
-    fn seen(&self) -> MutexGuard<'_, HashMap<Place, Seen>> {
+    fn seen(&self) -> MutexGuard<'_, HashMap<Place, Sight>> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Sight {
+    fn begun(asked: DateTime<Utc>) -> Self {
+        Self {
+            asked,
+            looked: None,
+            since: BTreeMap::new(),
+        }
+    }
+
+    fn is_due(&self, now: DateTime<Utc>) -> bool {
+        !(TimeDelta::zero()..LISTED_EVERY).contains(&(now - self.asked))
+    }
+
+    fn is_unbroken(&self, now: DateTime<Utc>) -> bool {
+        self.looked
+            .is_some_and(|looked| (TimeDelta::zero()..=LONGEST_GAP).contains(&(now - looked)))
+    }
+
+    fn forget(&mut self) {
+        self.looked = None;
+        self.since.clear();
     }
 }
 
@@ -114,6 +150,31 @@ impl<'a> Visit<'a> {
     }
 
     async fn look(&self) -> Result<()> {
+        if self.is_time_to_list() {
+            self.list().await?;
+        }
+        for stray in marked(&self.links.db, &self.place).await? {
+            self.erase(&stray).await?;
+        }
+        Ok(())
+    }
+
+    fn is_time_to_list(&self) -> bool {
+        let mut seen = self.sweeper.seen();
+        match seen.get_mut(&self.place) {
+            Some(sight) if !sight.is_due(self.now) => false,
+            Some(sight) => {
+                sight.asked = self.now;
+                true
+            }
+            None => {
+                seen.insert(self.place, Sight::begun(self.now));
+                true
+            }
+        }
+    }
+
+    async fn list(&self) -> Result<()> {
         let Links { db, .. } = self.links;
         let Place { node, storage } = self.place;
         let mut taken = owned(db, &self.place).await?;
@@ -126,7 +187,7 @@ impl<'a> Visit<'a> {
                 let key = named(error.key());
                 tracing::warn!(%node, %storage, name = self.storage, key, "the images that lie in a storage are not known");
                 if !passing(error.key()) {
-                    self.sweeper.seen().remove(&self.place);
+                    self.change_sight(Sight::forget);
                 }
                 return Ok(());
             }
@@ -143,18 +204,20 @@ impl<'a> Visit<'a> {
         for digest in due {
             self.change(&digest, Change::Erase).await?;
         }
-        for stray in marked(db, &self.place).await? {
-            self.erase(&stray).await?;
-        }
         Ok(())
     }
 
     fn noticed(&self, strays: BTreeSet<String>) -> Vec<String> {
         let Place { node, storage } = self.place;
         let mut seen = self.sweeper.seen();
-        let known = seen.remove(&self.place).unwrap_or_default();
+        let sight = seen
+            .entry(self.place)
+            .or_insert_with(|| Sight::begun(self.now));
+        if !sight.is_unbroken(self.now) {
+            sight.forget();
+        }
+        let known = mem::take(&mut sight.since);
         let mut due = Vec::new();
-        let mut still = Seen::new();
         for digest in strays {
             let since = known.get(&digest).copied().unwrap_or_else(|| {
                 tracing::warn!(%node, %storage, name = self.storage, digest, "a file in the storage is the image of nobody, it is erased if it stays so for a day");
@@ -163,9 +226,9 @@ impl<'a> Visit<'a> {
             if self.now - since >= KEPT_FOR {
                 due.push(digest.clone());
             }
-            still.insert(digest, since);
+            sight.since.insert(digest, since);
         }
-        seen.insert(self.place, still);
+        sight.looked = Some(self.now);
         due
     }
 
@@ -179,7 +242,11 @@ impl<'a> Visit<'a> {
             digest: digest.to_owned(),
         };
         let Err(error) = self.remote.op::<_, ()>(IMAGE_DROP, &args).await else {
-            return self.change(digest, Change::Erased { operation }).await;
+            self.change(digest, Change::Erased { operation }).await?;
+            self.change_sight(|sight| {
+                sight.since.remove(digest);
+            });
+            return Ok(());
         };
         let key = named(error.key());
         tracing::warn!(%node, %storage, name = self.storage, digest, key, "a file that is the image of nobody is not erased yet");
@@ -187,10 +254,16 @@ impl<'a> Visit<'a> {
             return Ok(());
         }
         self.change(digest, Change::Refused { operation }).await?;
-        let mut seen = self.sweeper.seen();
-        let seen = seen.entry(self.place).or_default();
-        seen.insert(digest.to_owned(), self.now);
+        self.change_sight(|sight| {
+            sight.since.insert(digest.to_owned(), self.now);
+        });
         Ok(())
+    }
+
+    fn change_sight(&self, change: impl FnOnce(&mut Sight)) {
+        if let Some(sight) = self.sweeper.seen().get_mut(&self.place) {
+            change(sight);
+        }
     }
 
     async fn change(&self, digest: &str, change: Change) -> Result<()> {

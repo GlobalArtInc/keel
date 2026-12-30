@@ -4,9 +4,9 @@ use std::os::unix::fs::PermissionsExt;
 
 use keel::prelude::*;
 use keel_host::api::{HostExecutor, Origin};
-use keel_testkit::{Who, tokio};
+use keel_testkit::{Builder, Who, tokio};
 use keel_vm_agent::images::WorkEnd;
-use keel_vm_agent::names::{IMAGE_LIST, STORAGE_PREPARE};
+use keel_vm_agent::names::{JOB_START, STORAGE_PREPARE};
 use keel_vm_agent::testing::{FakeImage, FakeNode};
 
 use crate::advance::{
@@ -17,16 +17,24 @@ use crate::support::{MAIN, data, eventually, online, rows};
 
 const STATES: &str = "SELECT storage.name || ' ' || copy.state || ' ' || coalesce(copy.error, '-') \
     FROM vm_image_copy copy JOIN vm_node_storage storage ON storage.id = copy.storage_id ORDER BY 1";
-const TASKS: &str = "SELECT state FROM task_job WHERE function = 'vm.image.distribute' ORDER BY id";
+pub const TASKS: &str =
+    "SELECT state FROM task_job WHERE function = 'vm.image.distribute' ORDER BY id";
 const TASK: &str = "SELECT id FROM task_job WHERE function = 'vm.image.distribute'";
 const TENDED: &str = "SELECT count(*)::text FROM audit_call WHERE function = 'vm.image.copy.tend'";
+const SHUT: &str = "SELECT count(*)::text FROM vm_node_storage_state WHERE NOT prepared";
 const CANCELLED: &str = "local failed vm.image.error.cancelled";
-const LOOKS: usize = 3;
+const AWAY: &str = "local failed vm.image.error.storage";
+const LOOKS: usize = 2;
 
 impl Stand {
     pub async fn tended() -> Self {
         let node = FakeNode::new();
-        let panel = configured(&node).boot().await;
+        let panel = configured(&node);
+        Self::tended_by(node, panel).await
+    }
+
+    async fn tended_by(node: Arc<FakeNode>, panel: Builder) -> Self {
+        let panel = panel.boot().await;
         online(&panel).await;
         let stand = Self { node, panel };
         stand.add_storage("local").await;
@@ -51,11 +59,55 @@ impl Stand {
 
     pub async fn looked(&self) {
         for _ in 0..LOOKS {
-            let before = calls(&self.node, IMAGE_LIST);
+            let before = self.looks();
             self.poll().await;
-            let is_looked_at = async || calls(&self.node, IMAGE_LIST) > before;
-            eventually("a look at the storage", is_looked_at).await;
+            eventually("a look at the node", async || self.looks() > before).await;
         }
+    }
+
+    fn offers(&self, names: &[&str]) {
+        let path = |name: &&str| {
+            let path = self.node.storage().with_file_name(name);
+            ((*name).to_owned(), json!(path))
+        };
+        let storages = Value::Object(names.iter().map(path).collect());
+        self.node
+            .change_policy(|policy| policy["storages"] = storages);
+    }
+
+    async fn offers_a_spare_one(&self) {
+        let spare = self.node.storage().with_file_name("spare");
+        fs::create_dir(&spare).expect("a volume");
+        fs::set_permissions(&spare, Permissions::from_mode(0o755)).expect("its mode");
+        self.offers(&["local", "spare"]);
+        let host = self.panel.registry().services().get::<dyn HostExecutor>();
+        host.expect("a host module")
+            .on(Origin::installation("vm", "test"))
+            .op::<_, ()>(STORAGE_PREPARE, &json!({ "storage": "spare" }))
+            .await
+            .expect("the volume is prepared");
+        self.poll().await;
+    }
+
+    fn unmount(&self) {
+        let mounted = self.node.storage();
+        fs::rename(&mounted, mounted.with_extension("absent")).expect("a volume that goes");
+        fs::create_dir(&mounted).expect("the directory it was mounted at");
+    }
+
+    fn mount(&self) {
+        let mounted = self.node.storage();
+        fs::remove_dir(&mounted).expect("nothing was written beside the volume");
+        fs::rename(mounted.with_extension("absent"), &mounted).expect("a volume that is back");
+    }
+
+    async fn is_shut(&self, is_shut: bool) {
+        let expected = [u8::from(is_shut).to_string()];
+        eventually("the news of the storage", async || {
+            self.poll().await;
+            rows(&self.panel, SHUT).await == expected
+        })
+        .await;
     }
 
     pub async fn arrives(&self, file: &FakeImage, states: &[&str]) {
@@ -72,9 +124,9 @@ impl Stand {
         eventually("a job of the delivery", is_running).await;
     }
 
-    async fn tasks_are(&self, states: &[&str]) {
+    pub async fn tasks_are(&self, states: &[&str]) {
         let is_so = async || rows(&self.panel, TASKS).await == states;
-        eventually("the end of the task", is_so).await;
+        eventually(&format!("{states:?} of the tasks"), is_so).await;
     }
 }
 
@@ -209,28 +261,110 @@ async fn a_cancelled_delivery_leaves_nothing_on_the_node_and_is_not_repeated() {
 }
 
 #[tokio::test]
+async fn a_delivery_cancelled_while_it_waits_for_its_turn_never_begins_and_is_not_repeated() {
+    let node = FakeNode::new();
+    let panel = configured(&node).section("task", json!({ "max_running": 4 }));
+    let stand = Stand::tended_by(node, panel).await;
+    let file = FakeImage::new("base", DISK_MIB);
+    for (name, tasks) in [
+        ("one", &["running"][..]),
+        ("two", &["running", "running"]),
+        ("three", &["running", "running", "queued"]),
+    ] {
+        stand.image(name, &file).await;
+        stand.tasks_are(tasks).await;
+    }
+    let queued = format!("{TASK} AND state = 'queued'");
+    let task = json!({ "id": rows(&stand.panel, &queued).await[0] });
+    data(&stand.panel.call(Who::Admin, "task.cancel", task).await);
+    stand.tasks_are(&["running", "running", "cancelled"]).await;
+    let are_both_begun = async || running(&stand.node).len() == 2;
+    eventually("the jobs of the others", are_both_begun).await;
+    let ready = "local ready -";
+    stand.arrives(&file, &[CANCELLED, ready, ready]).await;
+    stand.tasks_are(&["done", "done", "cancelled"]).await;
+    stand.looked().await;
+    assert_eq!(rows(&stand.panel, STATES).await, [CANCELLED, ready, ready]);
+    assert_eq!(
+        rows(&stand.panel, TASKS).await,
+        ["done", "done", "cancelled"]
+    );
+    assert_eq!(stand.works().await.len(), 2);
+    assert_eq!(cancels(&stand.node), 0);
+}
+
+#[tokio::test]
+async fn a_work_in_a_storage_that_lost_its_volume_has_no_task_until_the_volume_is_back() {
+    for is_deleted in [false, true] {
+        let stand = Stand::tended().await;
+        let file = FakeImage::new("base", DISK_MIB);
+        let image = stand.image("base", &file).await;
+        stand.is_at_a_job().await;
+        stand.node.unplug();
+        stand.tasks_are(&["done"]).await;
+        stand.unmount();
+        stand.node.plug();
+        stand.is_shut(true).await;
+        let is_failed = async || rows(&stand.panel, STATES).await == [AWAY];
+        eventually("the look that found the storage shut", is_failed).await;
+        if is_deleted {
+            stand.delete(image).await;
+        }
+        let is_written_down = async || rows(&stand.panel, TENDED).await == ["2"];
+        eventually("the record of that look", is_written_down).await;
+        for _ in 0..3 {
+            stand.looked().await;
+        }
+        let copy = stand.copies().await.pop().expect("a copy");
+        assert!(copy["numbers"]["work"].is_string(), "{copy}");
+        assert_eq!(rows(&stand.panel, TASKS).await, ["done"]);
+        assert_eq!(rows(&stand.panel, TENDED).await, ["2"]);
+        assert_eq!(cancels(&stand.node), 0);
+
+        stand.mount();
+        stand.is_shut(false).await;
+        eventually("the cancel", async || cancels(&stand.node) > 0).await;
+        end_the_jobs(&stand.node);
+        if is_deleted {
+            let is_gone = async || rows(&stand.panel, IMAGES).await.is_empty();
+            eventually("the end of the image", is_gone).await;
+            assert_eq!(stand.files("images"), BTreeSet::new());
+        } else {
+            stand.arrives(&file, &["local ready -"]).await;
+            assert_eq!(stand.files("images"), BTreeSet::from([file_of(&file)]));
+        }
+        assert_eq!(stand.files("work"), BTreeSet::new());
+    }
+}
+
+#[tokio::test]
+async fn a_failure_keeps_its_reason_and_its_image_while_the_volume_is_away_and_after_it_is_back() {
+    const FAILED: &str = "local failed vm.image.error.digest";
+    let stand = Stand::tended().await;
+    let [file, other] = ["base", "another file"].map(|text| FakeImage::new(text, DISK_MIB));
+    stand.image("base", &file).await;
+    stand.arrives(&other, &[FAILED]).await;
+    stand.tasks_are(&["failed"]).await;
+    let began = calls(&stand.node, JOB_START);
+    stand.offers_a_spare_one().await;
+    stand.unmount();
+    stand.is_shut(true).await;
+    stand.add_storage("spare").await;
+    stand.looked().await;
+    assert_eq!(rows(&stand.panel, STATES).await, [FAILED]);
+
+    stand.mount();
+    stand.is_shut(false).await;
+    stand.looked().await;
+    assert_eq!(rows(&stand.panel, STATES).await, [FAILED]);
+    assert_eq!(rows(&stand.panel, TASKS).await, ["failed"]);
+    assert_eq!(calls(&stand.node, JOB_START), began);
+}
+
+#[tokio::test]
 async fn an_image_goes_to_another_storage_when_its_own_is_away_and_back_when_that_one_is() {
     let stand = Stand::tended().await;
-    let spare = stand.node.storage().with_file_name("spare");
-    fs::create_dir(&spare).expect("a volume");
-    fs::set_permissions(&spare, Permissions::from_mode(0o755)).expect("its mode");
-    let offer = |names: &[&str]| {
-        let paths = names
-            .iter()
-            .map(|name| ((*name).to_owned(), json!(spare.with_file_name(name))));
-        let storages = Value::Object(paths.collect());
-        stand
-            .node
-            .change_policy(|policy| policy["storages"] = storages);
-    };
-    offer(&["local", "spare"]);
-    let host = stand.panel.registry().services().get::<dyn HostExecutor>();
-    host.expect("a host module")
-        .on(Origin::installation("vm", "test"))
-        .op::<_, ()>(STORAGE_PREPARE, &json!({ "storage": "spare" }))
-        .await
-        .expect("the volume is prepared");
-    stand.poll().await;
+    stand.offers_a_spare_one().await;
 
     let file = FakeImage::new("base", DISK_MIB);
     stand.image("base", &file).await;
@@ -238,13 +372,12 @@ async fn an_image_goes_to_another_storage_when_its_own_is_away_and_back_when_tha
     stand.node.unplug();
     stand.tasks_are(&["done"]).await;
     assert_eq!(file.deliver(stand.node.jobs()), 1);
-    offer(&["spare"]);
+    stand.offers(&["spare"]);
     stand.add_storage("spare").await;
     stand.node.plug();
-    let away = "local failed vm.image.error.storage";
-    stand.arrives(&file, &[away, "spare ready -"]).await;
+    stand.arrives(&file, &[AWAY, "spare ready -"]).await;
 
-    offer(&["local"]);
+    stand.offers(&["local"]);
     let both = ["local ready -", "spare ready -"];
     stand.arrives(&file, &both).await;
     assert_eq!(stand.files("images"), BTreeSet::from([file_of(&file)]));
