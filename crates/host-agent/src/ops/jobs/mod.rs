@@ -240,7 +240,7 @@ impl<'a> Jobs<'a> {
         if !self.open {
             return Err(Failure::new(
                 ERROR_UNAVAILABLE,
-                "a job is reached by an operation of its product alone; a duty calls the operation",
+                "what a product keeps on the host is asked without its jobs",
             ));
         }
         let product = self.call.product_id;
