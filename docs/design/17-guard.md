@@ -2,7 +2,8 @@
 
 Status: the specification of the first release. The rules crate `keel-guard-rules` is in the
 repository, and so is `keel-guard-agent`, everything the agent does with them, both with tests that
-load their tables into the kernel of a Debian 13 machine; the module and the screens are not.
+load their tables into the kernel of a Debian 13 machine. So are the module and the product bundle, built only with the cargo feature
+`guard`; the functions of the panel and the screens are not.
 
 KeelGuard, product id `guard`, filters what reaches the server itself over TCP and UDP. It is off
 until a person turns it on, and turning the product on does not turn the firewall on.
@@ -180,3 +181,11 @@ panel: a locked server with no console is worse than an open one.
 
 `uninstall.sh` removes the unit and the table. `keel guard off` as root opens the server without the
 agent, the panel and the database.
+
+The module `guard` requires `host`, and `notify` for its problems. The agent takes a change or a
+confirmation from the panel only when the section of `agent.yaml` says exactly `firewall: manage`. With
+`watch` it looks, goes back and turns off; with a section it cannot read it only looks and says why,
+and `keel guard off` as root still works. The duty runs in all three cases and keeps the ports of the
+confirmed rules up to date; an unreadable section adds nothing by `always_from`. Turning off has an
+object of its own in the agent and does not wait behind a change. `keel guard keep` asks `yes` on the
+terminal itself, so the answer cannot be piped in.

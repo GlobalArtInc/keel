@@ -1,6 +1,6 @@
 [package]
 name = "keel-guard"
-description = "The KeelGuard product bundle: the firewall of a server"
+description = "The KeelGuard product bundle: the manifest, the brand, the setup of the server and the command of root for its firewall"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -8,3 +8,17 @@ publish.workspace = true
 repository.workspace = true
 
 [lib]
+
+[dependencies]
+clap = { workspace = true }
+keel = { workspace = true }
+keel-guard-agent = { workspace = true }
+keel-guard-firewall = { workspace = true }
+keel-guard-rules = { workspace = true }
+keel-host = { workspace = true }
+rustix = { workspace = true }
+saphyr-parser = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

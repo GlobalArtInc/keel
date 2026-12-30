@@ -21,6 +21,7 @@ impl Recipe {
             Self::Containers => &["containers", "setup", "--check", "--json"],
             Self::Dns => &["dns", "setup", "--turn-on", "--check", "--json"],
             Self::Ftp => &["panel", "setup", "ftp", "--turn-on", "--check", "--json"],
+            Self::Guard => &["guard", "setup", "--check", "--json"],
             Self::Mail => &["panel", "setup", "mail", "--turn-on", "--check", "--json"],
             Self::Web => &["panel", "setup", "web", "--turn-on", "--check", "--json"],
         }
@@ -32,7 +33,7 @@ impl Recipe {
                 Some(&["containers", "setup", "--close-storage"])
             }
             Self::Mail => Some(&["panel", "setup", "mail", "--before-packages"]),
-            Self::Containers | Self::Dns | Self::Ftp | Self::Web => None,
+            Self::Containers | Self::Dns | Self::Ftp | Self::Guard | Self::Web => None,
         }
     }
 
@@ -41,6 +42,7 @@ impl Recipe {
             Self::Containers => &["containers", "setup"],
             Self::Dns => &["dns", "setup", "--turn-on"],
             Self::Ftp => &["panel", "setup", "ftp", "--turn-on"],
+            Self::Guard => &["guard", "setup"],
             Self::Mail => &["panel", "setup", "mail", "--turn-on"],
             Self::Web => &["panel", "setup", "web", "--turn-on"],
         }

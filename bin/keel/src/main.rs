@@ -35,5 +35,9 @@ fn main() -> keel::ExitCode {
     let runtime = runtime
         .product(&keel_containers::MANIFEST)
         .command(&keel_containers::COMMAND);
+    #[cfg(feature = "guard")]
+    let runtime = runtime
+        .product(&keel_guard::MANIFEST)
+        .command(&keel_guard::COMMAND);
     runtime.run()
 }

@@ -205,7 +205,7 @@ fn shipped(lists: &[&[&[&str]]], stated: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::catalogue::{PROGRAMS, program};
+    use super::super::catalogue::{GUARD, PROGRAMS, program};
     use super::*;
     use crate::policy::PolicyError;
 
@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_policy_names_every_program_and_its_packages_are_among_the_shipped_lists() {
+    fn the_shipped_policy_allows_every_program_and_its_packages_are_among_the_shipped_lists() {
         let text = include_str!("../../../../deploy/agent.yaml");
         let policy = Policy::parse(text).unwrap();
         let grant = Grant::of(&policy);
@@ -449,8 +449,13 @@ mod tests {
         }
         assert!(shipped(&SHIPPED, policy.allowed_packages()));
         let named = policy.allowed_software().unwrap();
-        let of_its_own = PROGRAMS.iter().filter(|program| program.parts.is_empty());
-        assert_eq!(named.len(), of_its_own.count());
+        let unnamed: Vec<_> = PROGRAMS
+            .iter()
+            .filter(|program| program.parts.is_empty())
+            .map(|program| program.id)
+            .filter(|id| !named.iter().any(|name| name == id))
+            .collect();
+        assert_eq!(unnamed, [GUARD], "an earlier release reads this file");
         assert!(policy.denied_software().is_some_and(<[String]>::is_empty));
         let shortened = text.replacen(", containers]", "]", 1);
         assert_ne!(shortened, text);
@@ -460,5 +465,29 @@ mod tests {
             missing.unwrap().to_string(),
             "software.allow lacks containers"
         );
+    }
+
+    #[test]
+    fn the_firewall_is_allowed_by_every_untouched_list_and_by_a_changed_one_that_names_it() {
+        let guard = program(GUARD).unwrap();
+        let eight = FIRST_PROGRAMS.join(", ");
+        for (inside, expected) in [
+            (format!("allow: [{eight}]"), None),
+            (format!("allow: [{eight}, containers], deny: []"), None),
+            ("allow: [nginx, guard], deny: []".to_owned(), None),
+            (
+                format!("allow: [{eight}], deny: []"),
+                Some("software.allow lacks guard"),
+            ),
+            (
+                format!("allow: [{eight}, containers], deny: [guard]"),
+                Some("software.deny names guard"),
+            ),
+        ] {
+            let policy = policy(&format!("  software: {{ {inside} }}\n"));
+            let missing = Grant::of(&policy).program(guard);
+            let said = missing.map(|missing| missing.to_string());
+            assert_eq!(said.as_deref(), expected, "{inside}");
+        }
     }
 }

@@ -62,7 +62,7 @@ TEST_PARTS = {
     "rest": "rest",
 }
 
-DEPLOYED = ("keel-host-agent", "keel-containers", "keel", "keel-release", "keel-kernel")
+DEPLOYED = ("keel-host-agent", "keel-containers", "keel-guard", "keel", "keel-release", "keel-kernel")
 
 PATH_RULES = (
     (r"docs/.*|[^/]+\.md|LICENSE|integrations/.*", (), ()),
@@ -293,9 +293,23 @@ def sample_crates():
         "keel-kube": ("products/kube/", ("keel", "keel-kube-client")),
         "keel-guard-rules": ("products/guard/crates/guard-rules/", ()),
         "keel-guard-agent": ("products/guard/crates/guard-agent/", ("keel-guard-rules",)),
+        "keel-guard-firewall": (
+            "products/guard/crates/guard-firewall/",
+            ("keel", "keel-guard-agent", "keel-guard-rules"),
+        ),
+        "keel-guard": ("products/guard/", ("keel", "keel-guard-agent", "keel-guard-firewall")),
         "keel-bin": (
             "bin/keel/",
-            ("keel-panel", "keel-dns", "keel-import", "keel-containers", "keel-kube", "keel-storage", "keel-age"),
+            (
+                "keel-panel",
+                "keel-dns",
+                "keel-import",
+                "keel-containers",
+                "keel-guard",
+                "keel-kube",
+                "keel-storage",
+                "keel-age",
+            ),
         ),
     }
     return {
@@ -346,12 +360,13 @@ def self_test():
         "the kernel": (on("crates/kernel/src/lib.rs"), over_kernel),
         "the firewall rules": (
             on("products/guard/crates/guard-rules/src/table.rs"),
-            {"rust", "lint", "rest", "guard_rules"},
+            every_crate | {"guard_rules"},
         ),
         "the firewall agent": (
             on("products/guard/crates/guard-agent/src/guard.rs"),
-            {"rust", "lint", "rest", "guard_rules"},
+            every_crate | {"guard_rules"},
         ),
+        "the firewall bundle": (on("products/guard/src/setup.rs"), every_crate),
         "an unknown path": (on("something/new"), everything),
         "the CI workflow": (on(".github/workflows/ci.yml"), everything),
         "the CI actions": (on(".github/actions/rust-setup/action.yml"), everything),
