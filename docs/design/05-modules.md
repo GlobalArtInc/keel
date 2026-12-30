@@ -282,7 +282,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   `upload` registered with `r.function` is served at `/api/v1/x/<module>/<name>`, `<name>` being
   the function name without its module prefix, through the full pipeline. A module registers no
   free-form raw route of its own: a terminal and the screen of a machine are byte streams, and the
-  two custom views of `panel`, the file manager and the configuration editor, are served by the
+  custom views of `panel`, among them the file manager and the configuration editor, are served by the
   `upload` and `download` kinds and ordinary functions. The one exception to the guards and the
   audit event is the hidden `Endpoint` of `keel_sdk::system`, contributed with `r.contribute(Endpoint::get(name,
   handler))` or `Endpoint::post` and served at `/api/v1/x/<module>/<name>`: the kernel resolves the

@@ -1752,10 +1752,11 @@ Measures:
 
 Milestone targets: at M5 `panel` has exactly two custom views (the file manager and the
 configuration editor) and the share of custom views is at most 10 % of the functions of `panel`
-(see [../plan.md](../plan.md)); `hack/descriptors.sh` fails unless `keel-dev views share` reports
-exactly those two for `panel` within that share. M5 closed with two views over 66 functions of
-`panel`, 3.0 %, and 5 over 194 functions, 2.6 %, for the composition. The two views, written in
-`frontend/products/panel` with phoenix-ui components alone:
+(see [../plan.md](../plan.md)). M5 closed with two views over 66 functions of `panel`, 3.0 %, and
+5 over 194 functions, 2.6 %, for the composition. The mail domain screens added two replacements of
+generic screens, listed in `frontend/products/panel/views.json`, and `hack/descriptors.sh` fails
+unless `keel-dev views share` reports exactly those four for `panel` within that share. The views,
+written in `frontend/products/panel` with phoenix-ui components alone:
 
 - `hosting.file-manager` (module `hosting`, menu node `panel/files`) lists,
   uploads, renames, downloads, changes the mode of and deletes files in the home of a hosting
@@ -1774,6 +1775,18 @@ exactly those two for `panel` within that share. M5 closed with two views over 6
   `before` hook of its own module, the one stage outside the transaction that can still refuse
   with a field error, and a refused check answers `host.error.validate_failed` with the check's
   output on `server` or `pool`, keeping the edited text.
+- the page of a mail domain replaces the screen of `hosting.mail.domain.check`, and is what the
+  list of mail domains links a name to. It reads `hosting.mail.record.list` for the records and for
+  the zone of this server, and the check for what DNS answers. A missing record of a zone here
+  points to the button that runs `hosting.mail.record.publish`; of a zone elsewhere it is shown to
+  be copied, and the button that copies all takes the missing records only. Once a publish has put
+  every record into the zone the page offers it no more and says that DNS may lag behind. A caller
+  who may not see the zones is told nothing about where the zone is. Below `Level::Admin` the
+  advice on the reverse record and the outside address of the server are left to the administrator
+  and are not counted as something to fix.
+- the form of `hosting.mail.domain.create` is replaced by a view that draws the same form and then
+  opens the page of the new domain only when the answer says `needsRecords`, since a form has no
+  way to choose where it leads from its result.
 
 ## Internationalisation
 

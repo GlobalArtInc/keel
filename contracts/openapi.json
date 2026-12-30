@@ -37606,7 +37606,7 @@
                       "const": true
                     },
                     "data": {
-                      "title": "HostingMailDomain",
+                      "title": "HostingMailDomainCreated",
                       "type": "object",
                       "properties": {
                         "id": {
@@ -37634,6 +37634,9 @@
                         "updatedAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "needsRecords": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -37642,7 +37645,8 @@
                         "name",
                         "state",
                         "createdAt",
-                        "updatedAt"
+                        "updatedAt",
+                        "needsRecords"
                       ]
                     },
                     "meta": {
@@ -38742,10 +38746,20 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "zone": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "zoneHidden": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "records"
+                        "records",
+                        "zoneHidden"
                       ]
                     },
                     "meta": {

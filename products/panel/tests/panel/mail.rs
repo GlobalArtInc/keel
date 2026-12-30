@@ -251,13 +251,16 @@ async fn a_domain_with_a_zone_gets_mx_and_spf_through_the_bridge() {
         json!({ "name": "zoned.example" }),
     )
     .await;
-    let domain = created(
-        &harness,
-        Who::A1,
-        DOMAIN_CREATE,
-        json!({ "name": "zoned.example" }),
-    )
-    .await;
+    let reply = harness
+        .call(Who::A1, DOMAIN_CREATE, json!({ "name": "zoned.example" }))
+        .await;
+    assert_eq!(data(&reply)["needsRecords"], false);
+    let domain = data(&reply)["id"].as_str().expect("an id").to_owned();
+    let listed = harness
+        .call(Who::A1, RECORD_LIST, json!({ "id": domain }))
+        .await;
+    assert_eq!(data(&listed)["zone"], json!(zone));
+    assert_eq!(data(&listed)["zoneHidden"], false);
     let records = format!(
         "SELECT type || ' ' || name || ' ' || value || ' ' || coalesce(priority::text, '-') FROM dns_record WHERE zone_id = '{zone}' ORDER BY type, name COLLATE \"C\""
     );
@@ -391,13 +394,11 @@ async fn a_policy_of_the_zone_is_left_alone_and_a_lost_record_is_published_again
         let record = json!({ "zone": zone, "type": "TXT", "name": name, "value": value });
         created(&harness, Who::A1, "dns.record.create", record).await;
     }
-    let domain = created(
-        &harness,
-        Who::A1,
-        DOMAIN_CREATE,
-        json!({ "name": "kept.example" }),
-    )
-    .await;
+    let reply = harness
+        .call(Who::A1, DOMAIN_CREATE, json!({ "name": "kept.example" }))
+        .await;
+    assert_eq!(data(&reply)["needsRecords"], true);
+    let domain = data(&reply)["id"].as_str().expect("an id").to_owned();
     let records = format!(
         "SELECT type || ' ' || name || ' ' || value FROM dns_record WHERE zone_id = '{zone}' ORDER BY type, name COLLATE \"C\""
     );
@@ -487,6 +488,7 @@ async fn the_records_of_a_mail_domain_are_for_its_account_alone() {
         .await;
     let listed = data(&listed);
     assert_eq!(listed["note"], "hosting.mail.record.no_key");
+    assert_eq!(listed["zone"], Value::Null);
     assert_eq!(listed["records"].as_array().map(Vec::len), Some(3));
     assert_eq!(listed["records"][2]["name"], "_dmarc.example.org");
     assert_eq!(listed["records"][2]["value"], "v=DMARC1; p=none");

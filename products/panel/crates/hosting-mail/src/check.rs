@@ -12,7 +12,7 @@ use crate::lookup_dns::{Dns, Family, Resolver, Unanswered};
 use crate::records::{self, MX_PRIORITY, Pick, SigningKey};
 use crate::{READ, domain, domains};
 
-const CHECK: &str = "hosting.mail.domain.check";
+pub(crate) const CHECK: &str = "hosting.mail.domain.check";
 const BUSY: &str = "hosting.mail.domain.error.checking";
 const ADDRESS_UNKNOWN: &str = "hosting.mail.check.address_unknown";
 const UNANSWERED: &str = "hosting.mail.check.unanswered";
@@ -66,6 +66,11 @@ impl Finding {
     fn param(mut self, name: &str, value: impl ToString) -> Self {
         self.params
             .insert(name.to_owned(), shown(&value.to_string()));
+        self
+    }
+
+    fn uncut(mut self, name: &str, value: String) -> Self {
+        self.params.insert(name.to_owned(), value);
         self
     }
 
@@ -327,7 +332,7 @@ async fn spf(dns: &dyn Dns, domain: &str, server: &Server) -> Finding {
         let add: Vec<String> = refused.into_iter().map(records::sender).collect();
         return answer(Status::Error, "hosting.mail.check.spf.refused")
             .param("addresses", addresses.join(", "))
-            .param("add", add.join(" "));
+            .uncut("add", add.join(" "));
     }
     match stopped {
         Some(stop) => answer(Status::Unknown, stop.key()),
@@ -673,7 +678,14 @@ async fn dmarc(dns: &dyn Dns, domain: &str, signs: bool) -> Finding {
             Some(policy) if policy != "none" && !signs => {
                 row(Status::Warning, "hosting.mail.check.dmarc.strict").param("policy", policy)
             }
-            Some(_) => row(Status::Ok, "hosting.mail.check.dmarc.ok"),
+            Some(policy) => row(
+                Status::Ok,
+                match policy {
+                    "reject" => "hosting.mail.check.dmarc.reject",
+                    "quarantine" => "hosting.mail.check.dmarc.quarantine",
+                    _ => "hosting.mail.check.dmarc.none",
+                },
+            ),
         }
         .found(record),
         several => row(Status::Error, "hosting.mail.check.dmarc.several")
@@ -1069,7 +1081,7 @@ mod tests {
                 "unanswered",
             ),
             ("dkim", &[], Warning, "dkim.no_key"),
-            ("dmarc", &[], Ok, "dmarc.ok"),
+            ("dmarc", &[], Ok, "dmarc.none"),
             ("dmarc", &[(POLICY, "TXT", "")], Error, "dmarc.missing"),
             (
                 "dmarc",
@@ -1152,9 +1164,14 @@ mod tests {
             key: Some(("s1", "QUJD")),
             hostname: None,
         };
-        let strict = [("_dmarc.example.org", "TXT", "v=DMARC1; p=reject")];
-        let found = answered(&strict, &mapped, &signed, "dmarc").await;
-        assert_eq!(found, (Status::Ok, "dmarc.ok".to_owned()));
+        for (policy, key) in [
+            ("v=DMARC1; p=reject", "dmarc.reject"),
+            ("v=DMARC1; p=quarantine", "dmarc.quarantine"),
+        ] {
+            let strict = [("_dmarc.example.org", "TXT", policy)];
+            let found = answered(&strict, &mapped, &signed, "dmarc").await;
+            assert_eq!(found, (Status::Ok, key.to_owned()), "{policy}");
+        }
         let found = answered(&[], &mapped, &signed, "dkim").await;
         assert_eq!(found, (Status::Unknown, "dkim.unchecked".to_owned()));
     }
@@ -1191,6 +1208,22 @@ mod tests {
             assert_eq!(keys, [first.as_slice(), &["asked_itself"]].concat());
             assert_eq!(rows[4].status, Status::Unknown);
         }
+    }
+
+    #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]
+    async fn every_sender_to_add_is_named_whole() {
+        let addresses: Vec<String> = (1..=40).map(|host| format!("2001:db8::1:{host}")).collect();
+        let standing: Vec<(&str, Option<&str>)> = addresses
+            .iter()
+            .map(|address| (address.as_str(), None))
+            .collect();
+        let dns = Fake::but(&[("example.org", "TXT", "v=spf1 -all")]);
+        let row = spf(&dns, "example.org", &server(&standing)).await;
+        let senders: Vec<String> = addresses
+            .iter()
+            .map(|address| format!("ip6:{address}"))
+            .collect();
+        assert_eq!(row.params["add"], senders.join(" "));
     }
 
     #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]
