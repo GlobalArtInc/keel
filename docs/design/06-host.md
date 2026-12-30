@@ -308,7 +308,7 @@ and a policy that constrains it. There is no "run this command" operation with f
 
 | Family | What it does | Constraint |
 |--------|--------------|------------|
-| `host.user.*` | operating-system users: create, delete, which first locks the account and removes its crontab, then ends every process the user's real uid owns (SIGTERM, then SIGKILL after 3 seconds, never pid 1, the agent or a uid outside the range) so `userdel` does not fail on a worker that outlives its reload; a `userdel` that still finds the user busy is tried again after 200 ms, up to five rounds in all (each round ends the processes first), and any other failure ends at once; the kernel side of the panel retries the whole `host.user.delete` up to six times with a pause of two seconds when it answers `host.error.exec_failed`, so that a concurrent reload of the user's pool gets the lock of the host in between, and since M5 `modify`, which runs `usermod` with a fixed vector to set one of the shells the policy admits, to lock (`--lock --expiredate 1`, so no key opens the account either) or to unlock | names under `user_prefix`; uid from the range allotted to the installation at install, named under the calling product's `user_prefix`; under `names: bare` the rules of "Account names and homes" instead of the prefix |
+| `host.user.*` | operating-system users: create, delete, which first locks the account and removes its crontab, has the products remove what they keep of it (see "Leaving accounts"), then ends every process the user's real uid owns (SIGTERM, then SIGKILL after 3 seconds, never pid 1, the agent or a uid outside the range) so `userdel` does not fail on a worker that outlives its reload; a `userdel` that still finds the user busy is tried again after 200 ms, up to five rounds in all (each round ends the processes first), and any other failure ends at once; the kernel side of the panel retries the whole `host.user.delete` up to six times with a pause of two seconds when it answers `host.error.exec_failed`, so that a concurrent reload of the user's pool gets the lock of the host in between, and since M5 `modify`, which runs `usermod` with a fixed vector to set one of the shells the policy admits, to lock (`--lock --expiredate 1`, so no key opens the account either) or to unlock | names under `user_prefix`; uid from the range allotted to the installation at install, named under the calling product's `user_prefix`; under `names: bare` the rules of "Account names and homes" instead of the prefix |
 | `host.user.check` | whether a name can be given to a new account: `{ name }` answers `valid`, `reserved`, `account` (`free`, `ours` when its uid, and under `names: bare` its gid, lie in the range, `foreign` otherwise or when a group of that name lies outside it, `null` for a name that is not valid or reserved), `homes`, one `{ root, path, free }` per home root, `free` false as well for a home root that another uid owns or that others may write to, and `available`, true for an account that is ours or free with every home path free | reads `getent` and the home roots, changes nothing |
 | `host.group.*` | groups | as for users |
 | `host.fs.*` | files and directories | path policy from `file_roots`; writes go through a temporary file and rename |
@@ -701,7 +701,8 @@ the wait, and what a handler of a product checks itself is checked only then.
 
 `host.user.delete` looks the account up, waits for its home and looks again under the lock of the
 host. When the home in `passwd` is another one by then, it gives everything back and waits for the
-new one, within the same limit; when the account is gone, it answers `removed: false`.
+new one, within the same limit; when the account is gone, it answers `removed: false`, once the
+crontab of that name and what the products kept of it are removed.
 `host.user.modify` changes the shell and the lock of an account, never its home or its uid, so it
 names no object. Neither do `host.home.*` and the rest of `host.fs.*`: a copy walks the tree by
 descriptors, and an operation of the file manager is one more change by the client, whose own
@@ -910,6 +911,75 @@ its own duties with it. When the host gives no thread for a duty kept apart, the
 journal and calls the duty on the common thread, where it may wait for others, until the agent starts
 again.
 
+### Leaving accounts
+
+A product that keeps something of an account outside its home, such as its SSH keys or its schedule,
+contributes an `AgentLeaving` that removes it:
+
+```rust
+r.contribute(
+    AgentLeaving::new("panel", |scope, account| keys::remove(scope.policy(), account))
+        .policy("access")
+        .without_section(|account| keys::remove_default(account)),
+);
+```
+
+A name and a uid are given again, the lowest free uid first, so a file left under the name `alice`
+would open the home of the next `alice` to the owner of the last one. The agent therefore calls the
+contribution itself, and `AgentAccount` tells it whose things to remove:
+
+| When | `name` | `uid` | `home` |
+|------|--------|-------|--------|
+| `host.user.delete`, once the account is locked and its crontab is gone, before its processes are ended and `userdel` runs | yes | as in `passwd` | as in `passwd` |
+| the repeat of a deletion that ended halfway, the account being there | yes | as in `passwd` | as in `passwd` |
+| `host.user.delete` for a name that is not in `passwd`, as after a `userdel` by hand; the answer stays `removed: false` | yes | none | none |
+| `host.user.create` of a new account, before it makes a directory, a group or an account | yes | the one the account is about to get | none |
+
+The name has passed the rules of "Account names and homes". Nothing is called for an account that
+`host.user.create` finds there, since that would take the keys of a living user. When an account was
+removed by hand, what is kept by its name goes with the next deletion or creation of the name, and
+what is kept by its uid when a new account is about to get the uid. The crontab of a name without an
+account is removed at the same two moments.
+
+A failure ends a deletion before `userdel`: the account stays, locked, and the repeat calls the
+contributions again. It ends a creation before anything is made. So a contribution finds nothing to
+remove without failing and may be called any number of times.
+
+What is called is every contribution of the product that sends the operation, whose account it is, one
+after the other in the order the modules contributed them. One that fails does not keep the next from
+its call, and the refusal, `host.error.exec_failed`, names each that failed by its class.
+
+The scope is that of a hold: `caller()` is `Agent`, `jobs()` answers `host.error.unavailable`, and
+there is nothing to call an operation with. The lock of the host is held meanwhile, in a deletion that
+of the accounts too, so a contribution that could wait for either would wait for itself. For the same
+reason an operation that writes what a contribution removes asks for the lock of the host,
+`AgentAccess::Host`, and looks the account up under it. Under the lock of an object it would run
+beside the deletion, and what it writes could land after the contribution was done and wait for the
+next owner of the name.
+
+`scope.policy()` is the class named like the product, or the one of `.policy(class)`. Root may have
+taken that class out of `agent.yaml` while the files made under it are still there:
+`without_section` is called then, without a scope. It stands here for a class that is not granted,
+while `without_section` of an [AgentHold](13-cluster.md#agenthold-why-a-node-is-busy) stands for a
+product without a section; such a product has no account operations at all. A contribution without it
+fails when its class is not granted, and the accounts of the product are neither deleted nor made
+until root adds the class. An installation whose `agent.yaml` is older than the class is in that
+state from its update on, so a contribution with a class of its own brings `without_section`.
+
+Each contribution has 15 seconds, on a thread of its own. The agent cannot stop a thread, so one that
+is late fails and works on, and until it ends:
+
+- deleting the account, unlocking it with `host.user.modify` and making a new one of that name answer
+  `host.error.busy`, and no other new account gets the uid. Whatever the thread still removes belongs
+  to the account it was called for;
+- the contribution is not called for another account and fails at once for each, so the product
+  neither deletes nor makes accounts while it hangs. The thread ends with the agent, so after a
+  restart the deletion can be repeated and calls the contributions anew.
+
+A contribution leaves nothing working when it returns, since the agent would not know of it. A panic
+is a failure like any other. What it panicked with may hold a command or a password, so neither the
+answer nor the journal has it, only that the contribution of that class panicked.
+
 ## Policy: agent.yaml
 
 The policy lives at `/etc/keel/agent.yaml` and is read by the privileged process. It is one file
@@ -1043,11 +1113,11 @@ every home. The group is the root policy's and never part of a request; `host.us
 removal of a home look at the uid alone. A home belongs to its account, so a process of the account,
 its shell, PHP or FTP, may change the mode of the home itself; `host.home.chmod` reaches only the
 entries below the home, and a link inside the home that points at the home is refused by the worker
-as leaving it. When `groupadd`,
-the settlement or `useradd` fails, the directory this call made is removed if the root still holds
-that same directory and it is empty, and left otherwise with the reason in the detail; when the
-directory cannot be opened right after `mkdirat`, it is removed by name, which is safe because
-nobody but the agent writes to the root. A process
+as leaving it. A crontab of that name and what the products keep of it are removed before that
+directory is made (see "Leaving accounts"). When `groupadd`, the settlement or `useradd` fails, the
+directory this call made is removed if the root still holds that same directory and it is empty, and
+left otherwise with the reason in the detail; when the directory cannot be opened right after
+`mkdirat`, it is removed by name, which is safe because nobody but the agent writes to the root. A process
 that stops between the directory and `useradd` leaves an empty directory owned by an unused uid,
 which a later create of that name refuses until the administrator removes it. A new account never
 gets a uid that owns an entry directly in a home root or in the root its home is placed in, so a
@@ -1059,11 +1129,13 @@ that is not a home root follows the strict rules, a name under `drop_in_prefix` 
 `host.user.delete` first locks the account with `usermod --lock --expiredate 1` and removes its
 crontab from `tools.cron_spool` (`/var/spool/cron/crontabs` by default), so nothing of it starts
 between the end of its processes and `userdel`; a missing spool means no crontab, and an agent that
-does not run as root and may not read the spool, as in a test run, logs a warning and skips it; a lock that fails refuses the delete before anything
-else changes, and an account whose `userdel` fails afterwards stays locked until the delete is
-repeated. With `remove_home` it removes the home under `names: bare` only when the home that
-`passwd` names lies directly in a home root and is, read without following a link from the
-descriptor of that root, a directory the account's uid owns; then `userdel --remove` runs, and
+does not run as root and may not read the spool, as in a test run, logs a warning and skips it. Then
+the products remove what they keep of the account (see "Leaving accounts"). A lock that fails refuses
+the delete before anything else changes, and an account that a product could not let go of, or whose
+`userdel` fails afterwards, stays locked until the delete is repeated. With `remove_home` it removes
+the home under `names: bare` only when the home that `passwd` names lies directly in a home root and
+is, read without following a link from the descriptor of that root, a directory the account's uid
+owns; then `userdel --remove` runs, and
 otherwise `userdel` alone, the answer carrying `home_removed`. The root belongs to the agent and
 nobody else writes to it, so the entry checked is the one `userdel` removes. A home root that
 another uid owns or that its group or others may write to does not stop the delete: the account is

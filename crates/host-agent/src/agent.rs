@@ -25,7 +25,9 @@ use crate::accounts::Accounts;
 use crate::duty::{self, Clock, Duty, Hold};
 use crate::journal;
 use crate::node::Node;
-use crate::ops::{self, Claim, Context, Ended, Held, Operation, Returned, Template, plugin};
+use crate::ops::{
+    self, Claim, Context, Ended, Held, Leaving, Operation, Returned, Template, plugin,
+};
 use crate::peer::{self, Peer};
 use crate::policy::{Policy, PolicyError};
 use crate::protocol::{
@@ -256,6 +258,11 @@ impl Agent {
 
     pub fn held_by(mut self, holds: Vec<Hold>) -> Self {
         self.context.hold(holds);
+        self
+    }
+
+    pub fn leaving(mut self, leavings: Vec<Leaving>) -> Self {
+        self.context.leaving(leavings);
         self
     }
 

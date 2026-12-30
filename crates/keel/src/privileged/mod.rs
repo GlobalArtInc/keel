@@ -91,7 +91,8 @@ fn agent_of(host: HostPolicy<'_>) -> Result<Agent, PrivilegedError> {
     let agent = Agent::for_user(policy, host.user, host.templates.to_owned(), node)?
         .extend(host.catalogue.operations, host.catalogue.templates)?
         .duties(host.catalogue.duties)?
-        .held_by(host.catalogue.holds);
+        .held_by(host.catalogue.holds)
+        .leaving(host.catalogue.leavings);
     tracing::info!(
         policy = %host.policy.display(),
         user = %host.user,

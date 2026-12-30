@@ -7,6 +7,7 @@ mod group;
 mod home;
 mod homedir;
 mod jobs;
+mod leaving;
 mod locks;
 pub(crate) mod mariadb;
 mod names;
@@ -49,6 +50,7 @@ use crate::software;
 pub use extension::{Access, Operation, OperationCall, Template};
 pub(crate) use extension::{Returned, of_the_agent};
 pub use jobs::Jobs;
+pub use leaving::Leaving;
 pub(crate) use locks::{Claim, Held};
 pub(crate) use unfinished::clear as clear_unfinished;
 pub(crate) use user::silence;
@@ -180,6 +182,7 @@ pub(crate) struct Context {
     compiled: BTreeMap<String, Template>,
     operations: BTreeMap<String, Operation>,
     holds: Vec<Hold>,
+    leavings: leaving::Leavings,
     locks: locks::Locks,
     jobs: jobs::Table,
     processes: Arc<plugin::Processes>,
@@ -273,6 +276,7 @@ impl Context {
             compiled: BTreeMap::new(),
             operations: BTreeMap::new(),
             holds: Vec::new(),
+            leavings: leaving::Leavings::default(),
             locks: locks::Locks::default(),
             jobs: jobs::Table::default(),
             processes: Arc::default(),
@@ -361,8 +365,18 @@ impl Context {
         &self.holds
     }
 
+    pub(crate) fn leaving(&mut self, leavings: Vec<Leaving>) {
+        self.leavings.extend(leavings);
+    }
+
     pub(crate) fn knows(&self, product: &str) -> bool {
         self.policy.product(product).is_some()
+    }
+
+    fn grants(&self, product: &str, class: &str) -> bool {
+        self.policy
+            .product(product)
+            .is_some_and(|section| section.classes.contains_key(class))
     }
 
     pub(crate) fn unread(&self) -> Option<&str> {
@@ -599,7 +613,7 @@ fn unknown(op: &str) -> Failure {
 }
 
 pub(crate) fn run(
-    context: &Context,
+    context: &Arc<Context>,
     peer: Peer,
     request: &Request,
     held: &mut Held,
@@ -616,14 +630,14 @@ pub(crate) fn run(
             node: context.node(),
         };
         let call = context.call(&request.product)?;
-        let deleted = user::delete(&call, held, who, parse(args)?)?;
+        let deleted = user::delete(context, &call, held, who, parse(args)?)?;
         return Ok(deleted.map_or(Ended::Again, |data| Ended::Returned(Returned::plain(data))));
     }
     execute(context, peer, request, held).map(|data| Ended::Returned(Returned::plain(data)))
 }
 
 fn execute(
-    context: &Context,
+    context: &Arc<Context>,
     peer: Peer,
     request: &Request,
     held: &mut Held,
@@ -664,10 +678,10 @@ fn execute(
         software::idle(&context.policy, &context.software)?;
     }
     match request.op.as_str() {
-        OP_USER_CREATE => user::create(&call, parse(args)?),
+        OP_USER_CREATE => user::create(context, &call, parse(args)?),
         OP_USER_GET => user::get(&call, parse(args)?),
         OP_USER_LIST => user::list(&call, parse::<Empty>(args).map(drop)?),
-        OP_USER_MODIFY => user::modify(&call, parse(args)?),
+        OP_USER_MODIFY => user::modify(context, &call, parse(args)?),
         OP_USER_CHECK => user::check(&call, parse(args)?),
         OP_POLICY_GET => policy_get(&call, parse::<Empty>(args).map(drop)?),
         OP_GROUP_CREATE => group::create(&call, parse(args)?),
@@ -712,7 +726,7 @@ fn execute(
 }
 
 #[cfg(test)]
-fn answered(context: &Context, request: &Request) -> Result<Returned, Failure> {
+fn answered(context: &Arc<Context>, request: &Request) -> Result<Returned, Failure> {
     let mut held = locks::held(&context.claim(request)?, Duration::from_secs(60))?;
     let peer = Peer {
         uid: context.admitted,
@@ -1169,7 +1183,7 @@ mod tests {
 
     #[test]
     fn a_product_without_a_section_reaches_the_programs_of_the_host_and_nothing_else() {
-        let context = Context::new(Policy::default(), 0, PathBuf::new());
+        let context = Arc::new(Context::new(Policy::default(), 0, PathBuf::new()));
         let answer = |op: &str, args: Value| {
             answered(&context, &asked(op, "containers", args))
                 .unwrap_err()

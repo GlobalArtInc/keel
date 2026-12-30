@@ -3,14 +3,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use keel_host_agent::{
-    Access, Caller, Duty, DutyCall, Failure, Hold, Operation, OperationCall, Template,
+    Access, Caller, Duty, DutyCall, Failure, Hold, Leaving, Operation, OperationCall, Template,
 };
 use keel_kernel::loader::BootError;
 use keel_sdk::serde_json::Value;
 use keel_sdk::{
     AgentAccess, AgentCaller, AgentChecks, AgentCommand, AgentContact, AgentDuty, AgentHold,
-    AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf, AgentTool, ConfigTemplate,
-    JobState,
+    AgentJob, AgentJobs, AgentLeaving, AgentOp, AgentOpError, AgentScope, AgentSelf, AgentTool,
+    ConfigTemplate, JobState,
 };
 
 use crate::backup::throwaway_key;
@@ -24,6 +24,7 @@ pub(crate) struct Catalogue {
     pub(crate) commands: Vec<AgentCommand>,
     pub(crate) duties: Vec<Duty>,
     pub(crate) holds: Vec<Hold>,
+    pub(crate) leavings: Vec<Leaving>,
     pub(crate) tools: Vec<AgentTool>,
     pub(crate) checks: Vec<AgentChecks>,
 }
@@ -56,6 +57,11 @@ impl Runtime {
             commands: contributions.of::<AgentCommand>().cloned().collect(),
             duties: contributions.of::<AgentDuty>().cloned().map(duty).collect(),
             holds: contributions.of::<AgentHold>().cloned().map(hold).collect(),
+            leavings: contributions
+                .of::<AgentLeaving>()
+                .cloned()
+                .map(leaving)
+                .collect(),
             tools: contributions.of::<AgentTool>().cloned().collect(),
             checks: contributions.of::<AgentChecks>().cloned().collect(),
         })
@@ -240,6 +246,17 @@ fn hold(hold: AgentHold) -> Hold {
     }
 }
 
+fn leaving(leaving: AgentLeaving) -> Leaving {
+    let asked = leaving.clone();
+    let called = Leaving::new(leaving.product(), leaving.class(), move |call, account| {
+        asked.leave(&Scope(call), account).map_err(refused)
+    });
+    match leaving.left_without_section() {
+        Some(bare) => called.without_section(move |account| bare(account).map_err(refused)),
+        None => called,
+    }
+}
+
 fn template(template: &ConfigTemplate) -> Template {
     Template::new(template.id(), template.text(), template.check())
 }
@@ -255,7 +272,7 @@ mod tests {
     use keel_host_agent::{Agent, Policy};
     use keel_sdk::chrono::{TimeDelta, Utc};
     use keel_sdk::serde_json::{self, json};
-    use keel_sdk::{AgentHome, JobLimits};
+    use keel_sdk::{AgentAccount, AgentHome, JobLimits};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
     use tokio::sync::oneshot;
@@ -520,6 +537,59 @@ mod tests {
                 "thread": "keel-duty-demo.tend",
             })
         );
+        stop.send(()).unwrap();
+        agent.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_leaving_of_a_product_hears_the_account_with_the_policy_of_its_class_or_without_one()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let getent = root.join("getent");
+        fs::write(&getent, "#!/bin/sh\nexit 2\n").unwrap();
+        fs::set_permissions(&getent, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(
+            root.join("agent.yaml"),
+            format!(
+                "policy:\n  uid_range: {{ from: 100000, to: 100009 }}\n  products:\n    demo: {{ user_prefix: kd_, classes: {{ probe: {{ root: keys }} }} }}\n  tools: {{ getent: {}, cron_spool: {}/spool }}\n",
+                getent.display(),
+                root.display()
+            ),
+        )
+        .unwrap();
+        let policy = Policy::load(&root.join("agent.yaml")).unwrap();
+        let (told, heard) = mpsc::channel();
+        let keys = AgentLeaving::new("demo", move |scope, account| {
+            let _ = told.send((scope.policy().clone(), account.clone()));
+            Ok(())
+        })
+        .policy("probe");
+        let bare = AgentLeaving::new("demo", |_, _| Ok(()))
+            .without_section(|account| Err(AgentOpError::new("probe.error.keys", account.name())));
+        let socket = root.join("agent.sock");
+        let uid = fs::metadata(root).unwrap().uid();
+        let bound = Agent::new(policy, uid, root.join("templates"))
+            .leaving([keys, bare].map(leaving).into())
+            .bind(&socket)
+            .await
+            .unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let agent = tokio::spawn(bound.serve(async {
+            stopped.await.ok();
+        }));
+
+        let args = json!({ "name": "kd_alice" });
+        let answer = called(&socket, "host.user.delete", None, args).await;
+        assert_eq!(
+            answer["error"]["detail"],
+            "what the product demo keeps of the account kd_alice was not removed: demo: probe.error.keys: kd_alice"
+        );
+        assert_eq!(
+            heard.try_iter().collect::<Vec<_>>(),
+            [(json!({ "root": "keys" }), AgentAccount::absent("kd_alice"))]
+        );
+
         stop.send(()).unwrap();
         agent.await.unwrap();
     }

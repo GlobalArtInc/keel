@@ -2,13 +2,13 @@ pub use std::sync::Arc;
 
 pub use async_trait::async_trait;
 pub use keel_types::{
-    Access, ActionRole, AgentJob, AssistantRight, Choice, Choices, ColumnType, ConfirmContent,
-    ConfirmDetails, ConfirmInput, ConfirmOption, ConfirmPreview, DownloadFile, DownloadRef,
-    EventSubject, ExportFormat, FileAttrs, GroupResult, Id, Idempotency, JobCredential, JobFile,
-    JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Kind, Level, ListQuery,
-    LogLevel, LogLine, Mode, NoteTone, Notice, NoticeLink, NoticeTone, OptionsQuery, Page,
-    PageColumn, PageColumnType, PageColumns, PipeTicket, Principal, ScreenResult, SortDir, TaskRef,
-    Tone, Total, WidgetKind,
+    Access, ActionRole, AgentAccount, AgentJob, AssistantRight, Choice, Choices, ColumnType,
+    ConfirmContent, ConfirmDetails, ConfirmInput, ConfirmOption, ConfirmPreview, DownloadFile,
+    DownloadRef, EventSubject, ExportFormat, FileAttrs, GroupResult, Id, Idempotency,
+    JobCredential, JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Kind,
+    Level, ListQuery, LogLevel, LogLine, Mode, NoteTone, Notice, NoticeLink, NoticeTone,
+    OptionsQuery, Page, PageColumn, PageColumnType, PageColumns, PipeTicket, Principal,
+    ScreenResult, SortDir, TaskRef, Tone, Total, WidgetKind,
 };
 pub use schemars::JsonSchema;
 pub use serde::{Deserialize, Serialize};
@@ -32,8 +32,8 @@ pub use crate::function::{FunctionDef, function};
 pub use crate::guard::Guard;
 pub use crate::host::{
     AgentAccess, AgentCaller, AgentCheck, AgentChecks, AgentCommand, AgentConsole, AgentContact,
-    AgentDuty, AgentHold, AgentHome, AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf,
-    AgentStream, AgentTool, CheckContext, CheckStage, CheckStatus, ConfigTemplate,
+    AgentDuty, AgentHold, AgentHome, AgentJobs, AgentLeaving, AgentOp, AgentOpError, AgentScope,
+    AgentSelf, AgentStream, AgentTool, CheckContext, CheckStage, CheckStatus, ConfigTemplate,
 };
 pub use crate::lifecycle::{AccountLifecycle, PrincipalLifecycle};
 pub use crate::limit::{LimitDef, LimitUsage, UsageSource};

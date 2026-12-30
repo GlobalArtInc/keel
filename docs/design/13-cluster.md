@@ -658,7 +658,9 @@ that is not `bin/current`, which means the service was not restarted.
 ## Duties and tools
 
 An `AgentOp` runs when somebody calls it. Three more contributions of a product live in the agent and
-need no caller, which is how a node goes on looking after itself while the panel is out of reach.
+need no caller, which is how a node goes on looking after itself while the panel is out of reach. One
+more, `AgentLeaving`, is called when an account is deleted and before one is made
+([06-host.md](06-host.md#leaving-accounts)).
 
 ### AgentDuty: work by the clock
 

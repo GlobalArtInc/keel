@@ -100,7 +100,7 @@ enum State {
     Ended(Option<i32>),
 }
 
-pub(super) fn account(context: &Context, args: Account) -> Result<Value, Failure> {
+pub(super) fn account(context: &Arc<Context>, args: Account) -> Result<Value, Failure> {
     let plugins = section(context)?;
     let name = account_name(plugins, &args.plugin)?;
     let product = Product {
@@ -118,7 +118,7 @@ pub(super) fn account(context: &Context, args: Account) -> Result<Value, Failure
         product_id: SECTION,
         jobs: &context.jobs,
     };
-    user::create(&call, Create::plain(name))
+    user::create(context, &call, Create::plain(name))
 }
 
 pub(crate) struct Launched {

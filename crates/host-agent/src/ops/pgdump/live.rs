@@ -3,6 +3,7 @@ use std::net::TcpListener;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ const LEFT: &str = "SELECT count(*) FROM (SELECT datname FROM pg_database UNION 
 struct Live {
     dir: tempfile::TempDir,
     bin: PathBuf,
-    context: Context,
+    context: Arc<Context>,
 }
 
 fn ran<S: AsRef<OsStr>>(program: &Path, args: &[S]) -> Result<String, String> {
@@ -88,7 +89,7 @@ impl Live {
         Self {
             dir,
             bin,
-            context: Context::new(policy, uid, PathBuf::from("/nonexistent")),
+            context: Arc::new(Context::new(policy, uid, PathBuf::from("/nonexistent"))),
         }
     }
 

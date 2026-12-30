@@ -674,7 +674,7 @@ mod tests {
             missing.display()
         ))
         .unwrap();
-        let context = Context::new(policy, 0, PathBuf::from("/nonexistent"));
+        let context = Arc::new(Context::new(policy, 0, PathBuf::from("/nonexistent")));
         let request = Request {
             id: 1,
             op: "host.system.info".to_owned(),
