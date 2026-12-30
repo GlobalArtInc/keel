@@ -205,7 +205,9 @@ impl ListSource for Events {
                 Ok(EventRow {
                     kind: EventKind::from_name(&row.kind)
                         .ok_or_else(|| KeelError::internal(KIND).param("id", row.id.as_str()))?,
-                    reason: row.reason.map(|key| words.say(&key, &json!({}))),
+                    reason: row
+                        .reason
+                        .map(|key| words.reason(&key, None, &row.machine_id)),
                     node_id: row.node_id.filter(|_| admin),
                     principal: row
                         .principal

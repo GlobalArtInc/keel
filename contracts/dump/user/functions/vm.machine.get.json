@@ -61,6 +61,9 @@
           "null"
         ]
       },
+      "id": {
+        "type": "string"
+      },
       "system": {
         "type": [
           "string",
@@ -92,8 +95,8 @@
           "null"
         ]
       },
-      "id": {
-        "type": "string"
+      "protected": {
+        "type": "boolean"
       },
       "createdAt": {
         "type": "string",
@@ -106,9 +109,6 @@
         "type": "string"
       },
       "restartNeeded": {
-        "type": "boolean"
-      },
-      "protected": {
         "type": "boolean"
       }
     },
@@ -156,11 +156,15 @@
           "since": {
             "type": "string",
             "format": "date-time"
+          },
+          "canCancel": {
+            "type": "boolean"
           }
         },
         "required": [
           "kind",
-          "since"
+          "since",
+          "canCancel"
         ]
       },
       "VmOperationKind": {

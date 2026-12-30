@@ -1,11 +1,12 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
-use keel::sdk::serde_json;
 use keel::sdk::system::{CallerOptions, TaskRunner, TaskSpec};
 use keel::types::{ErrorCode, TaskState, TaskTitle};
 use keel_system::cron::api::owner;
 
+use crate::close::cancelled;
 use crate::drive::{Carried, Operations};
+use crate::falls::fell;
 use crate::machine;
 use crate::operation::{self, OperationKind, row};
 
@@ -13,6 +14,7 @@ const RUN: &str = "vm.machine.run";
 const TEND: &str = "vm.machine.tend";
 const CLASS: &str = "vm";
 const CREATING: &str = "vm.machine.task.create";
+const UNTOLD: &str = "keel.error.internal";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -25,7 +27,7 @@ struct Run {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct Tend {
-    node: Id,
+    operation: Id,
 }
 
 pub(crate) struct Job<'a> {
@@ -89,15 +91,16 @@ pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'
 
 pub(crate) async fn look(operations: &Operations, node: Id) -> Result<()> {
     let links = operations.links()?;
+    let now = links.clock.now();
     for open in operation::begun_on(&links.db, &node, OperationKind::Create).await? {
-        if end_of_its_task(links.runner.as_ref(), &open)
-            .await?
-            .is_some()
-        {
-            let params = serde_json::to_value(Tend { node })?;
-            let options = CallerOptions::default();
-            links.caller.call(owner(), TEND, params, options).await?;
-            return Ok(());
+        let runner = links.runner.as_ref();
+        if open.falls().hold(now) || end_of_its_task(runner, &open).await?.is_none() {
+            continue;
+        }
+        let params = json!({ "operation": open.id });
+        let options = CallerOptions::default();
+        if let Err(error) = links.caller.call(owner(), TEND, params, options).await {
+            tracing::error!(operation = %open.id, error = %error, "an operation gets no other task, the next look at the node tries again");
         }
     }
     Ok(())
@@ -110,45 +113,49 @@ pub(crate) fn tend() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .internal()
-        .key("node")
+        .key("operation")
         .handler(|call: Call<Tend>| async move { tended(&call).await })
 }
 
 async fn tended(call: &Call<Tend>) -> Result<()> {
     let tx = call.tx()?;
     let runner = call.require::<dyn TaskRunner>()?;
-    let node = &call.params().node;
-    for seen in operation::begun_on(tx, node, OperationKind::Create).await? {
-        let Some(open) = operation::hold(tx, &seen.id).await? else {
-            continue;
-        };
-        if open.is_undone() {
-            continue;
+    let now = call.require::<dyn Clock>()?.now();
+    let id = call.params().operation.to_string();
+    let Some(open) = operation::hold(tx, &id).await? else {
+        return Ok(());
+    };
+    let Some(end) = end_of_its_task(runner.as_ref(), &open).await? else {
+        return Ok(());
+    };
+    let open = match end {
+        TaskState::Failed => {
+            let open = fell(open, UNTOLD, None, now)?;
+            operation::keep(tx, open.clone()).await?;
+            open
         }
-        let Some(end) = end_of_its_task(runner.as_ref(), &open).await? else {
-            continue;
-        };
-        if end == TaskState::Cancelled && !open.is_committed() {
-            let cancelled = row::Model {
-                cancel_requested: true,
-                ..open
+        TaskState::Cancelled if open.can_be_cancelled() => {
+            let Some(open) = cancelled(call, open).await? else {
+                return Ok(());
             };
-            operation::keep(tx, cancelled).await?;
-            continue;
+            open
         }
-        let machine = machine::Entity::find_by_id(open.machine_id.as_str())
-            .one(tx)
-            .await?
-            .ok_or_else(|| open.unreadable("machine_id"))?;
-        let job = Job {
-            operation: &open.id,
-            machine: &machine.id,
-            name: &machine.name,
-            node,
-        };
-        enqueue(call, job).await?;
+        _ => open,
+    };
+    if open.falls().hold(now) {
+        return Ok(());
     }
-    Ok(())
+    let machine = machine::Entity::find_by_id(open.machine_id.as_str())
+        .one(tx)
+        .await?
+        .ok_or_else(|| open.unreadable("machine_id"))?;
+    let job = Job {
+        operation: &open.id,
+        machine: &machine.id,
+        name: &machine.name,
+        node: &open.number("node_id", &machine.node_id)?,
+    };
+    enqueue(call, job).await
 }
 
 async fn end_of_its_task(runner: &dyn TaskRunner, open: &row::Model) -> Result<Option<TaskState>> {

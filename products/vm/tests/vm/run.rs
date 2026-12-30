@@ -8,9 +8,10 @@ use keel::types::ErrorCode;
 use keel_system::audit::api::Flush;
 use keel_testkit::{Harness, Who, tokio};
 use keel_vm_agent::MachineId;
+use keel_vm_agent::hypervisor::HypervisorError;
 use keel_vm_agent::names::{
-    DISK_CREATE, DISK_TRASH, MACHINE_FORGET, MACHINE_PUT, MACHINE_START, NET_APPLY, NET_CHECK,
-    NET_DROP, SEED_WRITE,
+    DISK_CREATE, DISK_TRASH, MACHINE_FORGET, MACHINE_PUT, MACHINE_START, MACHINE_STOP, NET_APPLY,
+    NET_CHECK, NET_DROP, SEED_WRITE,
 };
 use keel_vm_agent::testing::{Break, FakeHypervisor, FakeImage, FakeNode, HypervisorCall};
 use keel_vm_machines::limits::MACHINES;
@@ -34,9 +35,12 @@ const STEPS: [&str; 6] = [
     NET_APPLY,
     MACHINE_START,
 ];
-const RUNNING: &str = "running t t done start - 0 created,started bound";
+pub const BACK: [&str; 4] = [MACHINE_STOP, DISK_TRASH, MACHINE_FORGET, NET_DROP];
+pub const RUNNING: &str = "running t t done start - 0 created,started bound";
 const SILENT: &str = "unknown f f running start - 1 created reserved";
 const UNAVAILABLE: &str = "host.error.unavailable";
+pub const REFUSED: &str = "vm.machine.error.refused";
+pub const UNDONE: &str = "stopped f f cancelled drop - 0 created,deleted resting";
 const STOPPED: &str = "stopped f f done net - 0 created bound";
 const STORY: &str = "SELECT concat_ws(' ', machine.state, machine.started_at IS NOT NULL, \
     machine.machine_type IS NOT NULL, operation.state, coalesce(operation.step, '-'), \
@@ -53,21 +57,17 @@ const TOLD: &str = "SELECT coalesce(string_agg(data_json ->> 'state', ',' ORDER 
 const NUMBERS: &str = "SELECT numbers::text FROM vm_operation";
 const DIRECTION: &str =
     "SELECT concat_ws(' ', state, step, coalesce(error, '-'), cancel_requested) FROM vm_operation";
-const TASKS: &str = "SELECT state FROM task_job WHERE function = 'vm.machine.run' ORDER BY id";
+pub const TASKS: &str = "SELECT state FROM task_job WHERE function = 'vm.machine.run' ORDER BY id";
 const TASK: &str = "SELECT id FROM task_job WHERE function = 'vm.machine.run'";
 const ENDS: &str = "SELECT concat_ws(' ', state, error_json) FROM task_job \
     WHERE function = 'vm.machine.run' ORDER BY id";
 const TENDED: &str = "SELECT count(*)::text FROM audit_call WHERE function = 'vm.machine.tend'";
-const NO_PUT: &str = "CREATE FUNCTION vm_test_refuse() RETURNS trigger LANGUAGE plpgsql AS \
-        $$ BEGIN RAISE EXCEPTION 'the test refuses the step'; END $$; \
-    CREATE TRIGGER vm_test_refuse BEFORE UPDATE ON vm_operation FOR EACH ROW \
-        WHEN (NEW.step = 'put') EXECUTE FUNCTION vm_test_refuse()";
-const PUT_AGAIN: &str = "DROP TRIGGER vm_test_refuse ON vm_operation";
+pub const PUT_AGAIN: &str = "DROP TRIGGER vm_test_refuse ON vm_operation";
 const BURY: &str = "SELECT pg_terminate_backend(pid)::text FROM pg_stat_activity \
     WHERE datname = current_database() AND pid <> pg_backend_pid()";
 
 impl Site {
-    async fn roomy() -> Self {
+    pub async fn roomy() -> Self {
         let mut site = Self::at_work().await;
         let accounts = site.stand.panel.fixtures().accounts.clone();
         for account in [accounts.reseller, accounts.a1] {
@@ -80,7 +80,7 @@ impl Site {
         site
     }
 
-    async fn machine(&self, name: &str, changes: Value) -> Id {
+    pub async fn machine(&self, name: &str, changes: Value) -> Id {
         let mut asked = json!({ "name": name, "memoryMib": 512, "pool6": null });
         merge(&mut asked, changes);
         let reply = self.create(Who::A1, asked).await;
@@ -88,15 +88,15 @@ impl Site {
         id.parse().expect("an id")
     }
 
-    async fn story(&self, machine: Id) -> String {
+    pub async fn story(&self, machine: Id) -> String {
         self.row(&format!("{STORY}'{machine}'")).await
     }
 
-    async fn told(&self, machine: Id) -> String {
+    pub async fn told(&self, machine: Id) -> String {
         self.row(&format!("{TOLD}'{machine}'")).await
     }
 
-    async fn becomes(&self, machine: Id, story: &str) {
+    pub async fn becomes(&self, machine: Id, story: &str) {
         let is_so = async || self.story(machine).await == story;
         let in_time = timeout(PATIENCE / 2, eventually("the end", is_so)).await;
         if in_time.is_err() {
@@ -105,24 +105,24 @@ impl Site {
         }
     }
 
-    async fn is_at(&self, direction: &str) {
+    pub async fn is_at(&self, direction: &str) {
         let is_so = async || rows(&self.stand.panel, DIRECTION).await == [direction];
         eventually(&format!("{direction} of the operation"), is_so).await;
     }
 
-    async fn tasks_are(&self, states: &[&str]) {
+    pub async fn tasks_are(&self, states: &[&str]) {
         let is_so = async || rows(&self.stand.panel, TASKS).await == states;
         eventually(&format!("{states:?} of the tasks"), is_so).await;
     }
 
-    async fn restarted(self) -> Self {
+    pub async fn restarted(self) -> Self {
         Self {
             stand: self.stand.restarted().await,
             ..self
         }
     }
 
-    async fn made_slow(self) -> Self {
+    pub async fn made_slow(self) -> Self {
         let slow = json!({ "retry_ms": [600_000] });
         let stand = self.stand.handed_over(|panel| panel.section("vm", slow));
         Self {
@@ -131,7 +131,7 @@ impl Site {
         }
     }
 
-    async fn left_before_the_disk(self) -> (Self, Id) {
+    pub async fn left_before_the_disk(self) -> (Self, Id) {
         let site = self.made_slow().await;
         site.stand.node.break_at(DISK_CREATE, 1, Break::Before);
         let machine = site.machine("web", json!({})).await;
@@ -139,7 +139,22 @@ impl Site {
         (site, machine)
     }
 
+    pub async fn refuses(&self, change: &str) {
+        let refuse = format!(
+            "CREATE FUNCTION vm_test_refuse() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN RAISE EXCEPTION 'the test refuses the change'; END $$; \
+             CREATE TRIGGER vm_test_refuse BEFORE UPDATE ON vm_operation FOR EACH ROW \
+                 WHEN ({change}) EXECUTE FUNCTION vm_test_refuse()"
+        );
+        execute(&self.stand.panel, &refuse).await;
+    }
+
     fn stands_on_the_node(&self, machines: &[Id]) {
+        self.stand_alone_on_the_node(machines);
+        self.nothing_is_undone();
+    }
+
+    fn stand_alone_on_the_node(&self, machines: &[Id]) {
         let node = &self.stand.node;
         for machine in machines {
             let id = MachineId::from(*machine);
@@ -148,11 +163,10 @@ impl Site {
         }
         let named = machines.iter().map(ToString::to_string);
         assert_eq!(self.stand.files("machines"), named.collect());
-        self.nothing_is_undone();
     }
 
     fn nothing_is_undone(&self) {
-        for op in [DISK_TRASH, MACHINE_FORGET, NET_DROP] {
+        for op in BACK {
             assert_eq!(calls(&self.stand.node, op), 0, "{op}");
         }
         for folder in ["trash", "work"] {
@@ -160,7 +174,7 @@ impl Site {
         }
     }
 
-    fn loses(&self, file: &FakeImage) {
+    pub fn loses(&self, file: &FakeImage) {
         let images = self.stand.node.storage().join("images");
         fs::remove_file(images.join(file_of(file))).expect("the image on the node");
     }
@@ -173,12 +187,26 @@ impl Site {
         .await;
     }
 
-    async fn numbers(&self) -> Value {
+    async fn is_taken_back(&self, machine: Id) {
+        eventually("the way back", async || {
+            self.stand.poll().await;
+            self.story(machine).await == UNDONE
+        })
+        .await;
+        self.tasks_are(&["cancelled", "done"]).await;
+        assert_eq!(self.stand.files("machines"), BTreeSet::new());
+    }
+
+    pub async fn numbers(&self) -> Value {
         serde_json::from_str(&self.row(NUMBERS).await).expect("the numbers")
     }
 }
 
-fn base() -> FakeImage {
+pub fn given_up(step: &str, reason: &str) -> String {
+    format!("error f f failed {step} {reason} 0 created,failed resting")
+}
+
+pub fn base() -> FakeImage {
     FakeImage::new("base", DISK_MIB)
 }
 
@@ -260,12 +288,25 @@ fn a_panel_that_dies_in_a_step_leaves_the_machine_to_the_next_one() {
         }
     };
     let mut machines: Vec<Id> = Vec::new();
-    for op in STEPS {
+    let end = |made: usize| {
+        if made < STEPS.len() {
+            RUNNING.to_owned()
+        } else {
+            given_up("drop", REFUSED)
+        }
+    };
+    let steps = STEPS.into_iter().chain(BACK);
+    for (made, op) in steps.enumerate() {
         let dying = life();
         let machine = dying.block_on(async {
             let site = panel(&node, 600_000).await;
-            for machine in &machines {
-                site.becomes(*machine, RUNNING).await;
+            for (made, machine) in machines.iter().enumerate() {
+                site.becomes(*machine, &end(made)).await;
+            }
+            if made >= STEPS.len() {
+                let refused = HypervisorError::Refused("no such model".to_owned());
+                let hypervisor = node.hypervisor();
+                hypervisor.fail_next(HypervisorCall::Start, refused, Break::Before);
             }
             node.break_at(op, 1, Break::After);
             let asked = calls(&node, op);
@@ -283,11 +324,12 @@ fn a_panel_that_dies_in_a_step_leaves_the_machine_to_the_next_one() {
     }
     life().block_on(async {
         let site = panel(&node, 10).await;
-        for machine in &machines {
-            site.becomes(*machine, RUNNING).await;
+        for (made, machine) in machines.iter().enumerate() {
+            site.becomes(*machine, &end(made)).await;
         }
-        site.stands_on_the_node(&machines);
-        site.tasks_are(&["done"; STEPS.len()]).await;
+        site.stand_alone_on_the_node(&machines[..STEPS.len()]);
+        let ends = [vec!["done"; STEPS.len()], vec!["failed"; BACK.len()]].concat();
+        site.tasks_are(&ends).await;
         site.stand.panel.release().await;
     });
 }
@@ -387,11 +429,9 @@ async fn a_node_that_lacks_something_is_asked_ten_more_times_and_then_has_refuse
     let hypervisor = node.hypervisor();
     hypervisor.before_call(HypervisorCall::Domain, 1, act);
     let machine = site.machine("mail", json!({})).await;
-    let refused = format!("creating f f running start {UNAVAILABLE} 1 created reserved");
-    site.becomes(machine, &refused).await;
+    site.becomes(machine, &given_up("drop", UNAVAILABLE)).await;
     assert_eq!(calls(node, MACHINE_START), 12);
     site.tasks_are(&["done", "failed"]).await;
-    site.nothing_is_undone();
 }
 
 #[tokio::test]
@@ -399,7 +439,7 @@ async fn a_task_that_failed_is_followed_by_one_more_and_a_look_without_work_writ
     let site = Site::at_work().await;
     let panel = &site.stand.panel;
     site.stand.looked().await;
-    execute(panel, NO_PUT).await;
+    site.refuses("NEW.step = 'put'").await;
     let machine = site.machine("web", json!({})).await;
     site.tasks_are(&["failed"]).await;
     site.is_at("running image - f").await;
@@ -416,14 +456,11 @@ async fn a_task_that_failed_is_followed_by_one_more_and_a_look_without_work_writ
 }
 
 #[tokio::test]
-async fn a_task_cancelled_before_the_start_marks_the_operation_and_no_other_goes_on_with_it() {
-    let (site, _) = Site::at_work().await.left_before_the_disk().await;
+async fn a_task_cancelled_before_the_start_is_a_cancel_and_another_task_takes_the_way_back() {
+    let (site, machine) = Site::at_work().await.left_before_the_disk().await;
     let task = json!({ "id": site.row(TASK).await });
     data(&site.stand.panel.call(Who::Admin, "task.cancel", task).await);
-    site.is_at("running disk - t").await;
-    site.stand.looked().await;
-    site.tasks_are(&["cancelled"]).await;
-    site.nothing_is_undone();
+    site.is_taken_back(machine).await;
 
     let site = Site::at_work().await;
     site.without_work().await;
@@ -431,11 +468,10 @@ async fn a_task_cancelled_before_the_start_marks_the_operation_and_no_other_goes
     let never_begun = "UPDATE task_job SET state = 'cancelled' WHERE function = 'vm.machine.run'";
     execute(&site.stand.panel, never_begun).await;
     site.stand.poll().await;
-    site.is_at("running - t").await;
+    let over = "stopped f f cancelled - - 0 created,deleted resting";
+    site.becomes(machine, over).await;
     site.stand.looked().await;
     site.tasks_are(&["cancelled"]).await;
-    let written = "creating f f running - - 1 created reserved";
-    assert_eq!(site.story(machine).await, written);
     assert_eq!(calls(&site.stand.node, MACHINE_PUT), 0);
 }
 
@@ -452,15 +488,13 @@ async fn a_cancel_that_comes_in_the_middle_of_a_quick_step_is_not_lost() {
         };
         let hypervisor = node.hypervisor();
         hypervisor.before_call(HypervisorCall::Domain, 1, act);
-        site.machine("web", json!({ "start": starts })).await;
+        let machine = site.machine("web", json!({ "start": starts })).await;
         at_the_node.await.expect("the question about the addresses");
         let task = json!({ "id": site.row(TASK).await });
         data(&site.stand.panel.call(Who::Admin, "task.cancel", task).await);
         let_go.send(()).expect("a node that waits");
-        site.tasks_are(&["cancelled"]).await;
-        site.is_at("running net - t").await;
+        site.is_taken_back(machine).await;
         assert_eq!(calls(node, MACHINE_START), 0);
-        site.nothing_is_undone();
     }
 }
 
@@ -482,8 +516,8 @@ async fn a_storage_the_node_offers_no_more_is_a_refusal() {
     node.change_policy(|policy| policy["storages"] = json!({}));
     site.stand.poll().await;
     let site = site.restarted().await;
-    let refused = "creating f f running image vm.image.error.storage 1 created reserved";
-    site.becomes(machine, refused).await;
+    let refused = given_up("image", "vm.image.error.storage");
+    site.becomes(machine, &refused).await;
     site.tasks_are(&["failed"]).await;
 }
 
@@ -503,13 +537,12 @@ async fn an_image_gone_from_the_node_is_delivered_again_but_not_without_end() {
     let node = &site.stand.node;
     node.volumes().refuse_clones(Some(Errno::IO));
     let machine = site.machine("web", json!({})).await;
-    let refused = "creating f f running disk host.error.io 1 created reserved";
-    site.becomes(machine, refused).await;
+    site.becomes(machine, &given_up("drop", "host.error.io"))
+        .await;
     site.tasks_are(&["failed"]).await;
     site.stand.looked().await;
     site.tasks_are(&["failed"]).await;
     assert_eq!(calls(node, DISK_CREATE), 4);
-    site.nothing_is_undone();
 }
 
 #[tokio::test]
