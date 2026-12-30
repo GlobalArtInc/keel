@@ -11,6 +11,14 @@ const OF_OTHERS: [&str; 4] = ["docker", "podman", "cni-podman", OF_LIBVIRT];
 const OF_DOCKER: &str = "br-";
 const DIGITS_OF_DOCKER: usize = 12;
 const FOR_AN_ANSWER: Duration = Duration::from_secs(10);
+const SETTINGS: [&str; 3] = [
+    "/etc/netplan",
+    "/etc/network/interfaces.d",
+    "/etc/systemd/network",
+];
+const OF_CLOUD_INIT: &str = "cloud-init";
+const CLOUD: &str = "/etc/cloud/cloud.cfg.d";
+const LEFT_ALONE: &str = "/etc/cloud/cloud.cfg.d/99-keel-network.cfg";
 const IN_WORDS: &str = "make a bridge over the interface that carries the address of this server, be it a network card, a bond or a VLAN, leave the settings of that interface as they are, move the address and the default route from it to the bridge, give the bridge its MAC address and turn STP off";
 
 #[derive(Debug, Default)]
@@ -87,7 +95,7 @@ pub(crate) fn advice(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
     let Some(bridge) = names.find(|name| is_free(name)) else {
         return Ok(vec![IN_WORDS.to_owned()]);
     };
-    let of_netplan = setup.names("/etc/netplan")?;
+    let of_netplan = setup.names(SETTINGS[0])?;
     let networkd = ["is-active", "systemd-networkd.service"];
     let text = if of_netplan.iter().any(|name| name.ends_with(".yaml")) {
         uplink.for_netplan(&bridge)
@@ -98,10 +106,28 @@ pub(crate) fn advice(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
     } else {
         IN_WORDS.to_owned()
     };
+    let first = written_again(setup)?;
     let last = format!(
         "keep the console of the server at hand, a mistake here cuts its network off; afterwards: keel vm setup --bridge {bridge}:untagged"
     );
-    Ok(text.lines().map(str::to_owned).chain([last]).collect())
+    let lines = first.iter().chain([&text]).flat_map(|text| text.lines());
+    Ok(lines.map(str::to_owned).chain([last]).collect())
+}
+
+fn written_again(setup: &Setup<'_>) -> Result<Option<String>, Fault> {
+    if setup.look(CLOUD)?.is_none() || setup.look(LEFT_ALONE)?.is_some() {
+        return Ok(None);
+    }
+    for folder in SETTINGS {
+        let names = setup.names(folder)?;
+        if let Some(name) = names.iter().find(|name| name.contains(OF_CLOUD_INIT)) {
+            return Ok(Some(format!(
+                "cloud-init has written {folder}/{name}, and some clouds make it write that file again whenever the server starts; first tell it to leave the network to you:
+  echo 'network: {{ config: disabled }}' >{LEFT_ALONE}"
+            )));
+        }
+    }
+    Ok(None)
 }
 
 fn uplink(setup: &Setup<'_>) -> Result<Option<Uplink>, Fault> {
@@ -169,7 +195,7 @@ impl Uplink {
             .map(|via| format!("{{ to: default, via: \"{via}\", on-link: true }}"))
             .collect();
         format!(
-            "this server takes its network from /etc/netplan; take the addresses, the routes and the DNS servers of {port} out of the files there, write /etc/netplan/90-{bridge}.yaml, then run netplan try:
+            "this server takes its network from /etc/netplan; take the addresses, the routes and the DNS servers of {port} out of the files there, write /etc/netplan/90-{bridge}.yaml, then run netplan apply:
   network:
     version: 2
     ethernets:
@@ -248,7 +274,7 @@ the DNS servers of {port}, when it named any, go to {bridge}",
             .map(|lines| format!("  iface {bridge} inet6 static\n{lines}"))
             .unwrap_or_default();
         format!(
-            "this server takes its network from /etc/network/interfaces; run apt-get install bridge-utils, put this there in place of the lines of {port}, then restart the server:
+            "this server takes its network from /etc/network/interfaces; run apt-get install bridge-utils, take the lines of {port} out of that file and of the files in /etc/network/interfaces.d, put this into /etc/network/interfaces, then restart the server:
   iface {port} inet manual
   auto {bridge}
   iface {bridge} inet {v4}    bridge_ports {port}
@@ -293,6 +319,7 @@ mod tests {
             address("2001:db8::10", 64, false)
         ]));
         let netplan = fixed.for_netplan("br0");
+        assert!(netplan.contains("then run netplan apply:\n"), "{netplan}");
         for line in [
             "        addresses: [\"192.0.2.10/24\",\"2001:db8::10/64\"]\n",
             "        routes: [{ to: default, via: \"192.0.2.1\", on-link: true }, { to: default, via: \"fe80::1\", on-link: true }]\n",

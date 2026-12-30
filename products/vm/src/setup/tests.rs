@@ -630,6 +630,30 @@ fn over_a_bond_a_bridge_is_told_in_words_without_lines_that_would_break_it() {
 }
 
 #[test]
+fn cloud_init_is_kept_from_the_settings_it_would_write_again_over_the_bridge() {
+    const TOLD: &str =
+        "  echo 'network: { config: disabled }' >/etc/cloud/cloud.cfg.d/99-keel-network.cfg";
+    for file in [
+        "etc/netplan/50-cloud-init.yaml",
+        "etc/network/interfaces.d/50-cloud-init",
+    ] {
+        let room = Room::new(SHIPPED);
+        fs::create_dir_all(room.path("sys/class/net/eth0/device")).unwrap();
+        room.put(file, "");
+        let is_told = || {
+            let said = room.perform(true).unwrap();
+            assert!(has(&said, "eth0"), "{said:?}");
+            said.iter().any(|line| line == TOLD)
+        };
+        assert!(!is_told(), "{file}");
+        room.put("etc/cloud/cloud.cfg.d/05_logging.cfg", "");
+        assert!(is_told(), "{file}");
+        room.put("etc/cloud/cloud.cfg.d/99-keel-network.cfg", "");
+        assert!(!is_told(), "{file}");
+    }
+}
+
+#[test]
 fn a_check_misses_the_bridge_of_the_policy_and_prints_the_lines_that_make_it() {
     let known = SHIPPED.replace("bridges: {}", "bridges: { br0: { untagged: true } }");
     let room = Room::new(&known);
