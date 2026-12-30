@@ -77329,6 +77329,9 @@
                     "x-keel": {
                       "level": "reseller",
                       "options": "keel.account.options"
+                    },
+                    "x-ui": {
+                      "help": "vm.machine.hint.account"
                     }
                   },
                   "source": {
@@ -77337,26 +77340,35 @@
                   "name": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 63
+                    "maxLength": 63,
+                    "x-ui": {
+                      "help": "vm.machine.hint.name"
+                    }
                   },
                   "vcpu": {
                     "type": "integer",
                     "format": "uint16",
                     "minimum": 1,
-                    "maximum": 65535
+                    "maximum": 65535,
+                    "default": 2
                   },
                   "memoryMib": {
                     "type": "integer",
                     "format": "uint32",
-                    "minimum": 512
+                    "minimum": 512,
+                    "default": 4096
                   },
                   "diskMib": {
                     "type": "integer",
                     "format": "uint32",
-                    "minimum": 1
+                    "minimum": 1,
+                    "default": 40960
                   },
                   "network": {
-                    "$ref": "#/components/schemas/Id"
+                    "$ref": "#/components/schemas/Id",
+                    "x-keel": {
+                      "options": "vm.machine.network.options"
+                    }
                   },
                   "pool4": {
                     "anyOf": [
@@ -77367,7 +77379,10 @@
                         "type": "null"
                       }
                     ],
-                    "default": null
+                    "default": null,
+                    "x-keel": {
+                      "options": "vm.machine.pool.options"
+                    }
                   },
                   "ip4": {
                     "type": [
@@ -77375,7 +77390,10 @@
                       "null"
                     ],
                     "format": "ipv4",
-                    "default": null
+                    "default": null,
+                    "x-ui": {
+                      "help": "vm.machine.hint.ip"
+                    }
                   },
                   "pool6": {
                     "anyOf": [
@@ -77386,7 +77404,10 @@
                         "type": "null"
                       }
                     ],
-                    "default": null
+                    "default": null,
+                    "x-keel": {
+                      "options": "vm.machine.pool.options"
+                    }
                   },
                   "ip6": {
                     "type": [
@@ -77394,7 +77415,10 @@
                       "null"
                     ],
                     "format": "ipv6",
-                    "default": null
+                    "default": null,
+                    "x-ui": {
+                      "help": "vm.machine.hint.ip"
+                    }
                   },
                   "keys": {
                     "anyOf": [
@@ -77408,17 +77432,29 @@
                     "default": null,
                     "x-keel": {
                       "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "vm.machine.hint.keys"
                     }
                   },
                   "password": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "x-ui": {
+                      "control": "checkbox",
+                      "caption": "vm.machine.caption.password",
+                      "help": "vm.machine.hint.password"
+                    }
                   },
                   "sshPassword": {
                     "type": [
                       "boolean",
                       "null"
                     ],
-                    "default": null
+                    "default": null,
+                    "x-ui": {
+                      "help": "vm.machine.hint.sshPassword"
+                    }
                   },
                   "userData": {
                     "anyOf": [
@@ -77432,6 +77468,10 @@
                     "default": null,
                     "x-keel": {
                       "secret": true
+                    },
+                    "x-ui": {
+                      "control": "textarea",
+                      "help": "vm.machine.hint.userData"
                     }
                   },
                   "start": {
@@ -77449,7 +77489,11 @@
                     ],
                     "default": null,
                     "x-keel": {
-                      "level": "admin"
+                      "level": "admin",
+                      "options": "vm.machine.node.options"
+                    },
+                    "x-ui": {
+                      "help": "vm.machine.hint.node"
                     }
                   },
                   "storage": {
@@ -77464,6 +77508,10 @@
                     "default": null,
                     "x-keel": {
                       "level": "admin"
+                    },
+                    "x-ui": {
+                      "control": "select",
+                      "help": "vm.machine.hint.storage"
                     }
                   }
                 },
@@ -77634,6 +77682,146 @@
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/vm.machine.form": {
+      "post": {
+        "operationId": "vm.machine.form",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Filled",
+                "type": "object",
+                "properties": {
+                  "values": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "changed": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "values",
+                  "changed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "VmMachineForm",
+                      "type": "object",
+                      "properties": {
+                        "values": {
+                          "type": "object",
+                          "additionalProperties": true
+                        },
+                        "options": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/Choice"
+                            }
+                          }
+                        },
+                        "limits": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "$ref": "#/components/schemas/VmLimitLeft"
+                          }
+                        },
+                        "pools": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/VmMachineFormPool"
+                          }
+                        },
+                        "image": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/VmMachineFormImage"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nodes": {
+                          "type": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "$ref": "#/components/schemas/VmMachineFormNode"
+                          },
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
+                        "place": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/VmMachineFormPlace"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        }
+                      },
+                      "required": [
+                        "values",
+                        "options",
+                        "limits",
+                        "pools"
                       ]
                     },
                     "meta": {
@@ -77864,6 +78052,116 @@
         }
       }
     },
+    "/api/v1/call/vm.machine.image.options": {
+      "post": {
+        "operationId": "vm.machine.image.options",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        },
+                        "total": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/vm.machine.list": {
       "post": {
         "operationId": "vm.machine.list",
@@ -77963,6 +78261,116 @@
                       "required": [
                         "data",
                         "total"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/vm.machine.network.options": {
+      "post": {
+        "operationId": "vm.machine.network.options",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        },
+                        "total": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
                       ]
                     },
                     "meta": {
@@ -78105,6 +78513,116 @@
           "access": {
             "level": "user",
             "permission": "vm.machine.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        },
+                        "total": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/vm.machine.pool.options": {
+      "post": {
+        "operationId": "vm.machine.pool.options",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
           }
         },
         "requestBody": {
@@ -93110,6 +93628,25 @@
           "since"
         ]
       },
+      "VmLimitLeft": {
+        "type": "object",
+        "properties": {
+          "max": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "free": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "max",
+          "free"
+        ]
+      },
       "VmMachineEvent": {
         "type": "object",
         "properties": {
@@ -93165,6 +93702,93 @@
           "released",
           "deleted",
           "failed"
+        ]
+      },
+      "VmMachineFormImage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "minDiskMib": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "login": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "minDiskMib",
+          "login"
+        ]
+      },
+      "VmMachineFormNode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "VmMachineFormPlace": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "node",
+          "storage"
+        ]
+      },
+      "VmMachineFormPool": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "subnet": {
+            "type": "string"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "ip"
+          },
+          "reserved": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "ip"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "subnet",
+          "reserved"
         ]
       },
       "VmMachineRow": {

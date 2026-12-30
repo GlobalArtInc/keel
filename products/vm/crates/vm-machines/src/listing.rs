@@ -11,6 +11,8 @@ use keel::sdk::sea_orm::{
 use keel::sdk::types::{Filter, FilterOp, FilterValue, Sort};
 
 use crate::card::GET;
+use crate::choices::offered;
+use crate::create::CREATE;
 use crate::history::{EVENTS, MACHINE_SCOPE};
 use crate::state::State;
 use crate::view::{
@@ -34,7 +36,7 @@ const NODE: &str = "nodeId";
 const ACCOUNT: &str = "accountId";
 const CLUSTER: &str = "cluster";
 const MIB: i64 = 1024 * 1024;
-const MAX_OPTIONS: u32 = 100;
+pub(crate) const MAX_OPTIONS: u32 = 100;
 const SHOWN: &str =
     r#"CASE WHEN "vm_machine"."hold" THEN 'suspended' ELSE "vm_machine"."state" END"#;
 const DISKS: &str = r#"(SELECT COALESCE(SUM("vm_disk"."size_mib"), 0) FROM "vm_disk"
@@ -345,13 +347,18 @@ pub(crate) fn list() -> FunctionDef {
                     .filter_remote(ACCOUNTS),
             )
             .action(
+                Action::new("create", ActionRole::New)
+                    .screen(CREATE)
+                    .icon("plus"),
+            )
+            .action(
                 Action::new("history", ActionRole::Child)
                     .screen(EVENTS)
                     .params([(MACHINE_SCOPE, "$id")])
                     .icon("history"),
             )
             .row_actions(["history"])
-            .empty("vm.machine.empty", None)
+            .empty("vm.machine.empty", Some("create"))
             .invalidate_on(["vm.machine.*"]))
         .default_sort(NAME, SortDir::Asc)
         .handler(|call: Call<ListQuery>| async move { page(&call).await })
@@ -406,32 +413,8 @@ pub(crate) fn node_options() -> FunctionDef {
         .level(Level::Admin)
         .unowned()
         .handler(|call: Call<OptionsQuery>| async move {
-            let query = call.params();
-            let limit = query.limit.clamp(1, MAX_OPTIONS) as usize;
-            let search = query.search.trim().to_lowercase();
-            let mut data: Vec<Choice> = nodes(&call)
-                .await?
-                .into_iter()
-                .map(|node| Choice::new(node.id.to_string(), node.name))
-                .filter(|node| {
-                    search.is_empty()
-                        || node.label.to_lowercase().contains(&search)
-                        || node.value.eq_ignore_ascii_case(&search)
-                })
-                .filter(|node| query.values.is_empty() || query.values.contains(&node.value))
-                .filter(|node| {
-                    query
-                        .cursor
-                        .as_ref()
-                        .is_none_or(|cursor| node.value > *cursor)
-                })
-                .collect();
-            let more = data.len() > limit;
-            data.truncate(limit);
-            Ok(Choices {
-                data,
-                more,
-                total: None,
-            })
+            let nodes = nodes(&call).await?.into_iter();
+            let nodes = nodes.map(|node| Choice::new(node.id.to_string(), node.name));
+            Ok(offered(call.params(), nodes.collect()))
         })
 }

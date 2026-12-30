@@ -1,0 +1,149 @@
+{
+  "keel": 1,
+  "name": "vm.machine.network.options",
+  "module": "vm",
+  "kind": "options",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.manage"
+  },
+  "params": {
+    "title": "OptionsQuery",
+    "type": "object",
+    "properties": {
+      "search": {
+        "type": "string"
+      },
+      "scope": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "limit": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0,
+        "default": 20
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 100
+      }
+    }
+  },
+  "result": {
+    "title": "Choices",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Choice"
+        }
+      },
+      "more": {
+        "type": "boolean"
+      },
+      "total": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "data",
+      "more"
+    ],
+    "$defs": {
+      "Choice": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Tone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "absent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ]
+      },
+      "Tone": {
+        "type": "string",
+        "enum": [
+          "success",
+          "warning",
+          "danger",
+          "info",
+          "neutral"
+        ]
+      }
+    }
+  }
+}

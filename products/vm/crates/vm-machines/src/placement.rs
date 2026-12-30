@@ -70,10 +70,10 @@ struct Held {
     unborn_mib: i64,
 }
 
-struct Candidate {
-    card: NodeCard,
+pub(crate) struct Candidate {
+    pub(crate) card: NodeCard,
     bridges: Vec<BridgeCard>,
-    rooms: Vec<Room>,
+    pub(crate) rooms: Vec<Room>,
     held: Held,
 }
 
@@ -98,6 +98,13 @@ impl Candidate {
         let memory = self.card.memory;
         let left = memory.machines_mib.saturating_sub(self.held.all_mib);
         left.min(memory.free_mib.saturating_sub(self.held.unborn_mib))
+    }
+
+    pub(crate) fn unfit(&self, demand: Option<&Demand<'_>>) -> Option<Reason> {
+        match demand {
+            Some(demand) => self.room_for(demand).err(),
+            None => self.card.refusals.first().copied().map(Reason::Refuses),
+        }
     }
 
     fn room_for(&self, demand: &Demand<'_>) -> std::result::Result<&Room, Reason> {
@@ -157,9 +164,19 @@ pub(crate) async fn choose(
     directory: &dyn NodeDirectory,
     demand: &Demand<'_>,
 ) -> Result<Choice> {
+    let candidates = survey(db, directory, &demand.cluster, demand.node).await?;
+    settle(candidates, demand)
+}
+
+pub(crate) async fn survey(
+    db: &Db,
+    directory: &dyn NodeDirectory,
+    cluster: &Id,
+    node: Option<Id>,
+) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
-    for card in directory.nodes(db, &demand.cluster).await? {
-        if demand.node.is_none_or(|named| named == card.id) {
+    for card in directory.nodes(db, cluster).await? {
+        if node.is_none_or(|named| named == card.id) {
             candidates.push(Candidate {
                 bridges: directory.bridges(db, &card.id).await?,
                 rooms: directory.room(db, &card.id).await?,
@@ -168,8 +185,15 @@ pub(crate) async fn choose(
             });
         }
     }
-    if demand.node.is_some() && candidates.is_empty() {
-        return Err(not_found().field("node"));
+    Ok(candidates)
+}
+
+pub(crate) fn settle(mut candidates: Vec<Candidate>, demand: &Demand<'_>) -> Result<Choice> {
+    if let Some(node) = demand.node {
+        candidates.retain(|one| one.card.id == node);
+        if candidates.is_empty() {
+            return Err(not_found().field("node"));
+        }
     }
     if let Some(storage) = demand.storage {
         candidates.retain(|one| one.rooms.iter().any(|room| room.storage == storage));

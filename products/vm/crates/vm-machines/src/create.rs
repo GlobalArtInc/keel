@@ -9,13 +9,16 @@ use keel::types::{AccountState, ErrorCode};
 use keel_vm_addresses::api::{AddressRef, Addresses};
 use keel_vm_agent::Mac;
 use keel_vm_agent::ops::seed::{SeedAddress, hostname};
-use keel_vm_images::api::{CopyState, Firmware, ImageRef, Images};
+use keel_vm_images::api::{Firmware, ImageRef, Images};
 use keel_vm_networks::api::{NetworkRef, Networks};
 use keel_vm_nodes::api::NodeDirectory;
 
 use crate::api::Source;
+use crate::choices::{NETWORKS, POOLS, is_ready};
+use crate::form::FORM;
 use crate::history::{self, Entry, EventKind};
 use crate::limits::{Amounts, Quota};
+use crate::listing::NODE_OPTIONS;
 use crate::numbers::Numbers;
 use crate::operation::{self, Begin, OperationKind};
 use crate::placement::{self, Choice, Demand, Place, Reason, Unfit};
@@ -42,7 +45,11 @@ const NO_MAC: &str = "vm.machine.error.mac";
 const FORGED: &str = "vm.machine.error.forged";
 const UNPREPARED: &str = "vm.machine.error.password";
 const REQUIRED: &str = "keel.schema.required";
+const NETWORK_CHOSEN: &str = "!empty(network)";
 const NAME_LIMIT: usize = 63;
+const VCPU: u16 = 2;
+const MEMORY_MIB: u32 = 4096;
+const DISK_MIB: u32 = 40_960;
 const MEMORY_LEAST_MIB: u32 = 512;
 const MAC_ATTEMPTS: usize = 8;
 const LOCAL_CARD: u8 = 0x02;
@@ -55,42 +62,49 @@ const CARD: &str = "SELECT 1 FROM vm_interface WHERE mac = $1 AND NOT gone";
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct MachineCreate {
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" }), "x-ui" = json!({ "help": "vm.machine.hint.account" })))]
     account: Option<Id>,
     source: Source,
-    #[schemars(length(min = 1, max = NAME_LIMIT))]
+    #[schemars(length(min = 1, max = NAME_LIMIT), extend("x-ui" = json!({ "help": "vm.machine.hint.name" })))]
     name: String,
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1), extend("default" = json!(VCPU)))]
     vcpu: u16,
-    #[schemars(range(min = MEMORY_LEAST_MIB))]
+    #[schemars(range(min = MEMORY_LEAST_MIB), extend("default" = json!(MEMORY_MIB)))]
     memory_mib: u32,
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1), extend("default" = json!(DISK_MIB)))]
     disk_mib: u32,
+    #[schemars(extend("x-keel" = json!({ "options": NETWORKS })))]
     network: Id,
     #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "options": POOLS })))]
     pool4: Option<Id>,
     #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "help": "vm.machine.hint.ip" })))]
     ip4: Option<Ipv4Addr>,
     #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "options": POOLS })))]
     pool6: Option<Id>,
     #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "help": "vm.machine.hint.ip" })))]
     ip6: Option<Ipv6Addr>,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "secret": true })))]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "textarea", "help": "vm.machine.hint.keys" })))]
     keys: Option<Secret>,
+    #[schemars(extend("x-ui" = json!({ "control": "checkbox", "caption": "vm.machine.caption.password", "help": "vm.machine.hint.password" })))]
     password: bool,
     #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "help": "vm.machine.hint.sshPassword" })))]
     ssh_password: Option<bool>,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "secret": true })))]
+    #[schemars(extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "textarea", "help": "vm.machine.hint.userData" })))]
     user_data: Option<Secret>,
     #[serde(default = "at_once")]
     start: bool,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "admin", "options": NODE_OPTIONS }), "x-ui" = json!({ "help": "vm.machine.hint.node" })))]
     node: Option<Id>,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "control": "select", "help": "vm.machine.hint.storage" })))]
     storage: Option<Id>,
     #[serde(default)]
     #[schemars(skip)]
@@ -139,7 +153,47 @@ pub(crate) fn create() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::User, crate::MANAGE)
         .owned::<machine::Entity>()
+        .ui(screen())
         .handler(|call: Call<MachineCreate>| async move { made(&call).await })
+}
+
+fn screen() -> Form {
+    let placed = format!("{NETWORK_CHOSEN} && $principal.level in ['admin', 'owner']");
+    [
+        "account",
+        "source",
+        "vcpu",
+        "memoryMib",
+        "diskMib",
+        "network",
+        "node",
+        "storage",
+    ]
+    .into_iter()
+    .fold(
+        Form::new("vm.machine.create.title")
+            .submit("vm.machine.create.submit")
+            .page("system", ["account", "name", "source"])
+            .page("size", ["vcpu", "memoryMib", "diskMib"])
+            .page("network", ["network", "pool4", "ip4", "pool6", "ip6"])
+            .page(
+                "access",
+                ["keys", "password", "sshPassword", "userData", "start"],
+            )
+            .page("placement", ["node", "storage"])
+            .show_if(&placed),
+        |form, field| form.field(field).recompute(FORM),
+    )
+    .field("pool4")
+    .show_if(NETWORK_CHOSEN)
+    .field("ip4")
+    .show_if("!empty(network) && !empty(pool4)")
+    .field("pool6")
+    .show_if(NETWORK_CHOSEN)
+    .field("ip6")
+    .show_if("!empty(network) && !empty(pool6)")
+    .field("sshPassword")
+    .show_if("password")
 }
 
 pub(crate) async fn prepare(call: Call<Value>) -> Result<Before> {
@@ -443,11 +497,7 @@ async fn image(call: &Call<MachineCreate>, tx: &Db, account: &Id) -> Result<Imag
         .one_usable_by(tx, &image, account)
         .await?
         .ok_or_else(|| not_found().field("source"))?;
-    if !image
-        .copies
-        .iter()
-        .any(|copy| copy.state == CopyState::Ready)
-    {
+    if !is_ready(&image) {
         return Err(KeelError::conflict(NOT_READY).field("source"));
     }
     if u64::from(params.disk_mib) < image.min_disk_mib {
