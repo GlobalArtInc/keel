@@ -42,7 +42,8 @@ const PUBLISHED_AT_ONCE: usize = 100;
 const LOOKED_AT_ONCE: usize = 16;
 const LOOK_AT_ONE: Duration = Duration::from_secs(10);
 const HEALS_FOR: Duration = Duration::from_secs(30);
-const LONGEST: &str = "keel00000000-00";
+const LONGEST: &str = "keel00000000000";
+const MARK: usize = 3;
 const SETTLES: TimeDelta = TimeDelta::seconds(20);
 const TRIED_AGAIN: TimeDelta = TimeDelta::minutes(10);
 const RESTS_FOR: TimeDelta = TimeDelta::minutes(3);
@@ -307,7 +308,7 @@ impl Signing {
         }
         let now = self.attached()?.clock.now();
         let taken: BTreeSet<&str> = rows.iter().map(|row| row.selector.as_str()).collect();
-        let selector = selector(now, &taken);
+        let selector = selector(now, &taken, mark);
         if Name::of(&domain.name, &selector).is_err() {
             return Ok(Making::Made);
         }
@@ -832,15 +833,23 @@ async fn is_published(dns: &dyn Dns, domain: &str, row: &key::Model) -> bool {
     }
 }
 
-fn selector(now: DateTime<Utc>, taken: &BTreeSet<&str>) -> String {
-    let day = format!("keel{}", now.format("%Y%m%d"));
-    let mut selector = day.clone();
-    let mut number = 1;
-    while taken.contains(selector.as_str()) {
-        number += 1;
-        selector = format!("{day}-{number}");
+fn selector(
+    now: DateTime<Utc>,
+    taken: &BTreeSet<&str>,
+    mut mark: impl FnMut() -> String,
+) -> String {
+    let day = now.format("%Y%m%d");
+    loop {
+        let selector = format!("keel{day}{}", mark());
+        if !taken.contains(selector.as_str()) {
+            return selector;
+        }
     }
-    selector
+}
+
+fn mark() -> String {
+    let mut random = Id::generate().to_string().to_lowercase();
+    random.split_off(random.len() - MARK)
 }
 
 fn drawn(
@@ -1019,17 +1028,27 @@ mod tests {
     }
 
     #[test]
-    fn a_selector_is_the_day_and_a_number_when_the_day_is_taken() {
+    fn a_selector_is_the_day_and_a_random_mark_that_the_domain_has_not_had() {
         let now = DateTime::parse_from_rfc3339("2026-12-30T23:59:59Z")
             .expect("a time")
             .with_timezone(&Utc);
         for (taken, expected) in [
-            (vec![], "keel20261230"),
-            (vec!["keel20261229"], "keel20261230"),
-            (vec!["keel20261230"], "keel20261230-2"),
-            (vec!["keel20261230", "keel20261230-2"], "keel20261230-3"),
+            (vec!["keel20261230", "keel20261230-2"], "keel202612307k0"),
+            (vec!["keel202612307k0"], "keel20261230zzz"),
         ] {
-            assert_eq!(selector(now, &taken.into_iter().collect()), expected);
+            let mut marks = ["7k0", "7k0", "zzz"].map(str::to_owned).into_iter();
+            let made = selector(now, &taken.into_iter().collect(), || {
+                marks.next().expect("a mark")
+            });
+            assert_eq!(made, expected);
+        }
+        let made: BTreeSet<String> = (0..50)
+            .map(|_| selector(now, &BTreeSet::new(), mark))
+            .collect();
+        assert!(made.len() > 40, "{made:?}");
+        for selector in &made {
+            assert_eq!(selector.len(), LONGEST.len());
+            assert!(Name::of("alpha.test", selector).is_ok(), "{selector}");
         }
     }
 

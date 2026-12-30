@@ -77,7 +77,7 @@ installed() {
 are_days() {
   local selector
   for selector in "$@"; do
-    [[ $selector =~ ^keel20[0-9]{6}$ ]] || return 1
+    [[ $selector =~ ^keel20[0-9]{6}[0-9a-z]{3}$ ]] || return 1
   done
 }
 are_both_out() { record_is_out alpha.test "$ALPHA" && record_is_out beta.test "$BETA"; }
@@ -95,7 +95,7 @@ signs_by_itself() {
     "they are not" eventually 300 are_both_in_the_table || return 1
   ALPHA=$(selector_of alpha.test)
   BETA=$(selector_of beta.test)
-  verdict S1 "the selectors" "the day the keys were made" "something else" are_days "$ALPHA" "$BETA"
+  verdict S1 "the selectors" "the day the keys were made and a mark" "something else" are_days "$ALPHA" "$BETA"
   verdict S1 "the DKIM records in BIND" "the keys of the server" "others" are_both_out
   takes_effect S2 "the first letters of alpha.test" becomes_signed_by "$ALPHA"
   mail_by_site site-a alpha.test box@beta.test
@@ -260,6 +260,13 @@ is_gone_without_a_trace() {
 deletes_beta() {
   ctl hosting.mail.domain.delete "ids=[\"${DOMAINS[beta.test]}\"]" | jq -e '.data.deleted == 1'
 }
+has_a_selector() { selector_of "$1"; }
+gets_another_selector() {
+  local again
+  DOMAINS[beta.test]=$(made hosting.mail.domain.create name=beta.test "account=${ACCOUNTS[beta.test]}") \
+    || return 1
+  eventually 120 has_a_selector beta.test && again=$(selector_of beta.test) && [ "$again" != "$BETA" ]
+}
 are_not_in_the_journal() {
   journalctl --no-pager -b -o cat >work/journal
   ! grep -F 'PRIVATE KEY' work/journal || return 1
@@ -274,6 +281,8 @@ deleted_domain() {
     eventually 60 is_gone_without_a_trace
   mail_from site-b box@alpha.test <<<'From: web@beta.test' || true
   expect_unsigned X2 "beta.test by its owner after that"
+  verdict X2 "beta.test made again the same day" "it gets another selector within 2 minutes" \
+    "it does not" gets_another_selector
   verdict X3 "the private keys and their sealed copies" "in no line of the journal" "they are there" \
     are_not_in_the_journal
 }
