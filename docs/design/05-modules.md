@@ -3004,8 +3004,10 @@ that level, `false` included, is refused with `forbidden_field`; an administrato
 user has the level of the user and is refused the same way. A user made without the field gets
 `nologin`, and an edit without it leaves the shell as it is. `hosting.user.values`,
 `hosting.user.defaults` and the list show it to an administrator only, the list in the sortable
-column "Shell access"; `hosting.user.get` names it to everybody who reads the row. The page
-"Access" of the edit form is left out for a caller who has no field on it.
+column "Shell access"; `hosting.user.get` and the replies of `hosting.user.create`, `.edit`,
+`.password`, `.provision` and `.repair` name it to everybody who gets them. The pages "Password"
+and "Limits" of the edit form are left out below the level `reseller`, and the page "Access" for a
+caller who has no field on it.
 
 The hints of both forms are words made on the server in the language of the caller and shown by
 `x-ui.helpFrom`, the static `help` standing in when a member is empty. `hosting.user.defaults` says

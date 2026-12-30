@@ -23,6 +23,7 @@ const LOGIN_FIXED: &str = "hosting.user.error.login_fixed";
 const LOGIN_REQUIRED: &str = "hosting.user.error.login_required";
 const NO_OWNER: &str = "hosting.user.error.no_owner";
 const SWITCHES_SHOWN: &str = "!owner || empty(ownerLogin)";
+const RESELLER_SHOWN: &str = "$principal.level != 'user'";
 const ACCESS_SHOWN: &str =
     "$principal.level != 'user' && ($principal.level != 'reseller' || !owner || empty(ownerLogin))";
 pub(crate) const NO_SIGN_IN: &str = "hosting.user.error.no_sign_in";
@@ -173,6 +174,7 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
             .read(VALUES)
             .page("main", ["login", "fullName", "email", "home", "comment"])
             .page("password", ["owner", "passwordSet", "password"])
+            .show_if(RESELLER_SHOWN)
             .note_after("hosting.user.hint.passwordChange")
             .note_tone(NoteTone::Info)
             .field("owner")
@@ -186,6 +188,7 @@ pub(crate) fn edit(offered: Arc<Offered>) -> FunctionDef {
             .show_if("!empty(passwordSet)")
             .page("limits", LIMIT_FIELDS.map(|(field, _)| field))
             .hint("hosting.user.hint.limits")
+            .show_if(RESELLER_SHOWN)
             .page("access", ["shell", "certificates", "apiTokens"])
             .show_if(ACCESS_SHOWN)
             .field("certificates")
@@ -525,8 +528,7 @@ mod tests {
         assert!(!shown(json!({ "owner": false, "ownerLogin": null })));
     }
 
-    #[test]
-    fn the_access_page_is_shown_to_those_who_have_a_field_on_it() {
+    fn page_shown(id: &str, level: &str, owner: bool, owner_login: Option<&str>) -> bool {
         let descriptor = edit(Arc::new(Offered::default()))
             .descriptor()
             .expect("the descriptor compiles");
@@ -534,21 +536,38 @@ mod tests {
         let page = ui
             .pages
             .iter()
-            .find(|page| page.id == "access")
+            .find(|page| page.id == id)
             .expect("the page");
         let show_if = page.show_if.as_ref().expect("a condition");
-        let shown = |level: &str, owner: bool| {
-            let context: Context = keel::sdk::serde_json::from_value(json!({
-                "fields": { "owner": owner, "ownerLogin": "a1" },
-                "principal": { "level": level }
-            }))
-            .expect("a context");
-            show_if.eval(&context).expect("evaluates")
-        };
-        assert!(!shown("user", false));
-        assert!(shown("reseller", false));
-        assert!(!shown("reseller", true));
-        assert!(shown("admin", true));
-        assert!(shown("owner", true));
+        let context: Context = keel::sdk::serde_json::from_value(json!({
+            "fields": { "owner": owner, "ownerLogin": owner_login },
+            "principal": { "level": level }
+        }))
+        .expect("a context");
+        show_if.eval(&context).expect("evaluates")
+    }
+
+    #[test]
+    fn the_access_page_is_shown_to_those_who_have_a_field_on_it() {
+        let shown = |level, owner, owner_login| page_shown("access", level, owner, owner_login);
+        assert!(!shown("user", false, Some("a1")));
+        assert!(shown("reseller", false, Some("a1")));
+        assert!(!shown("reseller", true, Some("a1")));
+        assert!(shown("reseller", true, None));
+        assert!(shown("admin", true, Some("a1")));
+        assert!(shown("owner", true, Some("a1")));
+    }
+
+    #[test]
+    fn the_password_and_limits_pages_are_shown_from_the_level_of_the_reseller() {
+        for page in ["password", "limits"] {
+            for owner in [false, true] {
+                let shown = |level| page_shown(page, level, owner, Some("a1"));
+                assert!(!shown("user"), "{page} {owner}");
+                assert!(shown("reseller"), "{page} {owner}");
+                assert!(shown("admin"), "{page} {owner}");
+                assert!(shown("owner"), "{page} {owner}");
+            }
+        }
     }
 }

@@ -395,6 +395,12 @@
           "passwordSet",
           "password"
         ],
+        "show_if": {
+          "ne": [
+            "$principal.level",
+            "user"
+          ]
+        },
         "note_after": [
           {
             "text": "hosting.user.hint.passwordChange",
@@ -413,6 +419,12 @@
           "mailboxes",
           "dnsZones"
         ],
+        "show_if": {
+          "ne": [
+            "$principal.level",
+            "user"
+          ]
+        },
         "hint": "hosting.user.hint.limits"
       },
       {
