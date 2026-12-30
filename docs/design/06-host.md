@@ -3099,6 +3099,32 @@ sum may be more than the volume holds, and `freeMib` is the number to trust. The
 count that took longer than 3 seconds, or met what it could not read or a folder deeper than that, says
 `whole: false`.
 
+#### What holds a node
+
+KeelVM contributes an [AgentHold](13-cluster.md#agenthold-why-a-node-is-busy): a server is not enrolled as a
+node, and does not pass for empty, while it still has machines. The answer comes from the files of the node
+alone. Libvirt is not asked, nothing is started and nothing is changed.
+
+| Holds | Does not hold |
+|-------|---------------|
+| every record of a machine, one that cannot be read included | the epochs of machines that were forgotten |
+| any file in the folder of a machine in a storage of the policy, or in its trash, with or without a record | an empty folder, or one with `set.json` alone |
+| an operation in the journal that has no end, for seven days from its start, or an entry that cannot be read | operations that are done or refused for good, older ones, and those on images and works (`vm.image.*`, `vm.job.*`) |
+| a state, a storage or a section of `vm` that cannot be read, and a class that is not granted | images, the works on them, drafts, and a storage without machines |
+
+The reasons give the number of the machines and the ids of the first five. Folders of machines that cannot be
+read are one reason for each storage, with the first error. A storage that does not open is a
+reason too: a volume that is not mounted looks empty. Only on a server without a `state` is a storage that is
+absent, or that is empty and has no mark, taken for one that is still to be prepared, so that a new server
+with its storages in the policy can be enrolled. When such a volume is lost for good, root takes the storage
+out of the policy.
+
+Without a section of `vm` the agent looks at the default `state`, and a server that has none is not held. No
+storage has a default place, so a disk without a record is not found then. Neither is a machine that only
+libvirt knows, one made by hand for example. The trash holds a node until something empties it. An
+operation that never ended holds it for seven days, and the reason says until when: its machine, record and
+disks hold the node by themselves. An entry that cannot be read holds until it goes.
+
 #### The network
 
 The node holds a guest to its MAC and its addresses, whatever the guest does. The rules are a table of

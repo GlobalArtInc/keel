@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
 use keel::prelude::*;
-use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json::{self, Map};
 use rand::TryRng;
@@ -19,7 +19,9 @@ const OPERATIONS: &str = "operations";
 const KEY: &str = "key";
 const KEY_LENGTH: usize = 32;
 const VERSION: u32 = 1;
-const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub(crate) const KEPT_DAYS: u64 = 7;
+const KEPT: Duration = Duration::from_secs(KEPT_DAYS * 24 * 60 * 60);
+const CHECKED_APART: [&str; 2] = ["vm.image.", "vm.job."];
 const SWEEP_LIMIT: usize = 16;
 
 pub struct Ledger<'a> {
@@ -39,6 +41,12 @@ struct Shared {
 struct Turn<'a> {
     at_work: &'a AtWork,
     number: Id,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Unfinished {
+    pub(crate) until: BTreeMap<Id, DateTime<Utc>>,
+    pub(crate) unread: BTreeSet<Id>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -127,6 +135,30 @@ impl<'a> Ledger<'a> {
         answer
     }
 
+    pub(crate) fn unfinished(&self) -> Result<Unfinished, AgentOpError> {
+        let now = Utc::now();
+        let mut unfinished = Unfinished::default();
+        for number in self.entries.ids()? {
+            let Some(entry) = self.entry(number)? else {
+                unfinished.unread.insert(number);
+                continue;
+            };
+            if !entry.is_waited_for() {
+                continue;
+            }
+            match entry.kept_until() {
+                Some(until) if until < now => {}
+                Some(until) => {
+                    unfinished.until.insert(number, until);
+                }
+                None => {
+                    unfinished.unread.insert(number);
+                }
+            }
+        }
+        Ok(unfinished)
+    }
+
     fn entry(&self, number: Id) -> Result<Option<Entry>, AgentOpError> {
         let read = match self.entries.read(&file(number))? {
             Content::Absent => return Ok(None),
@@ -204,6 +236,18 @@ impl<'a> Ledger<'a> {
                 Ok(key)
             }
         }
+    }
+}
+
+impl Entry {
+    fn is_waited_for(&self) -> bool {
+        matches!(self.outcome, Outcome::Started)
+            && !CHECKED_APART.iter().any(|kind| self.op.starts_with(kind))
+    }
+
+    fn kept_until(&self) -> Option<DateTime<Utc>> {
+        let kept = TimeDelta::from_std(KEPT).ok()?;
+        self.at.checked_add_signed(kept)
     }
 }
 
@@ -434,6 +478,36 @@ mod tests {
         assert_eq!(node.call(&site, numbers[0], json!({}), Ok(8)), Ok(7));
         assert_eq!(node.call(&site, numbers[1], json!({}), Ok(8)), Ok(8));
         assert_eq!(node.runs.get(), 1);
+    }
+
+    #[test]
+    fn an_operation_is_waited_for_until_it_ends_or_is_seven_days_old_and_one_on_images_never() {
+        let site = Site::new();
+        let at_work = AtWork::default();
+        let policy = site.policy();
+        let ledger = Ledger::of(&policy, &at_work);
+        let begun = |op: &str, age: TimeDelta| {
+            let number = Id::generate();
+            let left = ledger.once(number, op, &json!({}), || refused("host.error.busy"));
+            assert_eq!(left, refused("host.error.busy"));
+            let path = entry(&site, number);
+            let mut written: Entry = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            written.at = Utc::now() - age;
+            fs::write(&path, serde_json::to_vec(&written).unwrap()).unwrap();
+            (number, written.at + TimeDelta::days(7))
+        };
+        let week = TimeDelta::days(7);
+        let waited = begun("vm.machine.put", week - TimeDelta::minutes(1));
+        begun("vm.machine.put", week + TimeDelta::minutes(1));
+        begun("vm.image.publish", TimeDelta::zero());
+        begun("vm.job.start", TimeDelta::zero());
+        let unread = begun("vm.job.start", week * 2).0;
+        fs::write(entry(&site, unread), "{").unwrap();
+        let expected = Unfinished {
+            until: BTreeMap::from([waited]),
+            unread: BTreeSet::from([unread]),
+        };
+        assert_eq!(ledger.unfinished(), Ok(expected));
     }
 
     #[test]

@@ -81,6 +81,14 @@ pub struct ImagePolicy {
 
 impl NodePolicy {
     pub fn of(scope: &dyn AgentScope) -> Result<Self, AgentOpError> {
+        Self::read(scope.policy())
+    }
+
+    pub(crate) fn without_section() -> Result<Self, AgentOpError> {
+        Self::read(&json!({}))
+    }
+
+    fn read(section: &Value) -> Result<Self, AgentOpError> {
         let known = [
             "hypervisor",
             "state",
@@ -90,7 +98,7 @@ impl NodePolicy {
             "starts",
             "images",
         ];
-        let class = Section::of(CLASS, scope.policy(), &known)?;
+        let class = Section::of(CLASS, section, &known)?;
         let policy = Self {
             hypervisor: class.path("hypervisor", HYPERVISOR)?,
             state: class.path("state", STATE)?,

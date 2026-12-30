@@ -10,6 +10,7 @@ pub mod firewall;
 mod firewall_stand;
 #[cfg(any(target_os = "linux", test))]
 mod frames;
+mod held;
 pub mod hypervisor;
 mod id;
 pub mod images;
@@ -44,6 +45,7 @@ use hypervisor::Connect;
 use ledger::AtWork;
 use ops::{disk, image, machine, net, seed};
 
+pub use held::hold;
 pub use id::{MachineId, job_id};
 pub use mac::Mac;
 

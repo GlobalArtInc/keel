@@ -370,7 +370,7 @@ fn entry(machine: Id, number: Id) -> String {
     format!("{machine}-{number}")
 }
 
-fn owner(name: &str) -> &str {
+pub(super) fn owner(name: &str) -> &str {
     let own = name.strip_prefix(GOING).unwrap_or(name);
     own.split_once('-').map_or(own, |(machine, _)| machine)
 }

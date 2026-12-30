@@ -503,7 +503,7 @@ fn is_a_file(at: &File, name: &str) -> io::Result<bool> {
     Ok(FileType::from_raw_mode(found.st_mode) == FileType::RegularFile)
 }
 
-fn of_the_note(name: &str) -> bool {
+pub(crate) fn of_the_note(name: &str) -> bool {
     name == NOTE || name == temporary(NOTE)
 }
 
