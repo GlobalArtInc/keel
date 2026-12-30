@@ -371,13 +371,13 @@ async fn an_image_for_an_architecture_no_node_has_is_marked() {
     let marks: Vec<Value> = listed(&harness, Who::Admin)
         .await
         .iter()
-        .map(|row| json!([row["name"], row["delivery"]]))
+        .map(|row| json!([row["name"], row["delivery"], row["onNodes"]]))
         .collect();
     assert_eq!(
         marks,
         [
-            json!(["base", "waiting"]),
-            json!(["foreign", "unsupported"])
+            json!(["base", "waiting", "0 of 1"]),
+            json!(["foreign", "unsupported", "0 of 0"])
         ]
     );
 }

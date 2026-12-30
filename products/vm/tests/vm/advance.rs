@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::net::IpAddr;
 use std::pin::pin;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -42,7 +43,9 @@ static MIRRORS: ModuleDef = ModuleDef {
     requires: &[],
     migrations: None,
     init: |r| {
-        r.provide::<dyn Outside>(Arc::new(Mirrors::default()));
+        let mirrors = Arc::new(Mirrors::default());
+        r.provide::<Mirrors>(Arc::clone(&mirrors))
+            .provide::<dyn Outside>(mirrors);
         Ok(())
     },
 };
@@ -68,7 +71,10 @@ static LOOKS: ModuleDef = ModuleDef {
 struct Looks(AtomicUsize);
 
 #[derive(Default)]
-struct Mirrors(AtomicUsize);
+struct Mirrors {
+    asked: AtomicUsize,
+    list: Mutex<String>,
+}
 
 #[async_trait]
 impl Outside for Mirrors {
@@ -83,12 +89,16 @@ impl Outside for Mirrors {
                 location: None,
             });
         };
-        let mirror = self.0.fetch_add(1, Ordering::Relaxed);
+        let mirror = self.asked.fetch_add(1, Ordering::Relaxed);
         let next = format!("https://mirror-{mirror}.example.org/{file}?{SIGNED}");
         Ok(Hop {
             status: 302,
             location: Some(next.into()),
         })
+    }
+
+    async fn read(&self, _: &str, _: &[IpAddr], _: usize) -> Result<String> {
+        Ok(self.list.lock().expect("the list of sums").clone())
     }
 }
 
@@ -168,6 +178,12 @@ impl Stand {
         let looks = self.panel.registry().services().get::<Looks>();
         let looks = looks.expect("a module that counts the looks");
         looks.0.load(Ordering::SeqCst)
+    }
+
+    pub fn lists(&self, text: String) {
+        let mirrors = self.panel.registry().services().get::<Mirrors>();
+        let mirrors = mirrors.expect("a module with the servers of the images");
+        *mirrors.list.lock().expect("the list of sums") = text;
     }
 
     pub async fn image(&self, name: &str, image: &FakeImage) -> Id {

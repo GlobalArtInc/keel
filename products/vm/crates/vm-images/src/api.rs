@@ -163,6 +163,7 @@ pub struct Hop {
 pub trait Outside: Send + Sync {
     async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>>;
     async fn ask(&self, url: &str, addresses: &[IpAddr]) -> Result<Hop>;
+    async fn read(&self, url: &str, addresses: &[IpAddr], limit: usize) -> Result<String>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

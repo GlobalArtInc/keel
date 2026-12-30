@@ -11,9 +11,10 @@ use keel_vm_agent::images::url;
 use keel_vm_agent::ops::seed::Hidden;
 use reqwest::header::LOCATION;
 use reqwest::redirect::Policy;
-use reqwest::{Client, Url};
+use reqwest::{Client, Response, Url};
 
 use crate::api::{Hop, Outside};
+use crate::sums::SUMS;
 
 pub(crate) const FETCH: &str = "vm.image.error.fetch";
 const ADDRESS: &str = "vm.image.error.address";
@@ -38,6 +39,18 @@ pub(crate) struct Astray {
     pub(crate) passes: bool,
 }
 
+impl Astray {
+    pub(crate) fn of(error: &KeelError) -> Self {
+        let why = error.params().get("detail").and_then(Value::as_str);
+        let is_too_long = error.key() == SUMS;
+        Self {
+            key: if is_too_long { SUMS } else { FETCH },
+            detail: why.unwrap_or("the server is not reached").to_owned(),
+            passes: !is_too_long,
+        }
+    }
+}
+
 pub(crate) struct Internet;
 
 pub(crate) async fn place_of(
@@ -53,8 +66,8 @@ pub(crate) async fn place_of(
             passes,
         };
         let lost = |error: KeelError| {
-            let why = error.params().get("detail").and_then(Value::as_str);
-            astray(FETCH, true, why.unwrap_or("the server is not reached"))
+            let Astray { detail, .. } = Astray::of(&error);
+            astray(FETCH, true, &detail)
         };
         let host = url::host(&url).ok_or_else(|| {
             astray(
@@ -118,33 +131,7 @@ impl Outside for Internet {
     }
 
     async fn ask(&self, url: &str, addresses: &[IpAddr]) -> Result<Hop> {
-        let host = url::host(url).ok_or_else(|| unreached("the address names no host"))?;
-        let pinned: Vec<SocketAddr> = addresses
-            .iter()
-            .map(|address| SocketAddr::new(*address, HTTPS_PORT))
-            .collect();
-        let answer = Client::builder()
-            .user_agent(AGENT)
-            .no_proxy()
-            .https_only(true)
-            .redirect(Policy::none())
-            .connect_timeout(CONNECT)
-            .timeout(ANSWER)
-            .resolve_to_addrs(host, &pinned)
-            .build()
-            .map_err(|_| unreached("the panel has no client for https"))?
-            .get(url)
-            .send()
-            .await
-            .map_err(|error| {
-                unreached(if error.is_timeout() {
-                    "the server does not answer in time"
-                } else if error.is_connect() {
-                    "there is no connection to the server"
-                } else {
-                    "the server breaks the request off"
-                })
-            })?;
+        let answer = get(url, addresses).await?;
         let location = answer.headers().get(LOCATION);
         Ok(Hop {
             status: answer.status().as_u16(),
@@ -153,6 +140,53 @@ impl Outside for Internet {
                 .map(|location| Hidden::from(location.to_owned())),
         })
     }
+
+    async fn read(&self, url: &str, addresses: &[IpAddr], limit: usize) -> Result<String> {
+        let mut answer = get(url, addresses).await?;
+        if !answer.status().is_success() {
+            return Err(unreached("the server does not give the list of sums"));
+        }
+        let mut text = Vec::new();
+        let broken = |_| unreached("the server breaks the list of sums off");
+        while let Some(part) = answer.chunk().await.map_err(broken)? {
+            if text.len() + part.len() > limit {
+                let why = format!("the list of sums is over {limit} bytes");
+                return Err(KeelError::unavailable(SUMS).param("detail", why));
+            }
+            text.extend_from_slice(&part);
+        }
+        Ok(String::from_utf8_lossy(&text).into_owned())
+    }
+}
+
+async fn get(url: &str, addresses: &[IpAddr]) -> Result<Response> {
+    let host = url::host(url).ok_or_else(|| unreached("the address names no host"))?;
+    let pinned: Vec<SocketAddr> = addresses
+        .iter()
+        .map(|address| SocketAddr::new(*address, HTTPS_PORT))
+        .collect();
+    Client::builder()
+        .user_agent(AGENT)
+        .no_proxy()
+        .https_only(true)
+        .redirect(Policy::none())
+        .connect_timeout(CONNECT)
+        .timeout(ANSWER)
+        .resolve_to_addrs(host, &pinned)
+        .build()
+        .map_err(|_| unreached("the panel has no client for https"))?
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| {
+            unreached(if error.is_timeout() {
+                "the server does not answer in time"
+            } else if error.is_connect() {
+                "there is no connection to the server"
+            } else {
+                "the server breaks the request off"
+            })
+        })
 }
 
 fn unreached(why: &str) -> KeelError {
@@ -211,6 +245,10 @@ mod tests {
                 status: *status,
                 location: (!location.is_empty()).then(|| Hidden::from((*location).to_owned())),
             })
+        }
+
+        async fn read(&self, _: &str, _: &[IpAddr], _: usize) -> Result<String> {
+            Err(unreached("nothing is written there"))
         }
     }
 

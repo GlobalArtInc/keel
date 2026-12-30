@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use keel::sdk::serde_json;
 use keel::sdk::system::{CallerOptions, TaskRunner, TaskSpec};
@@ -117,10 +117,11 @@ async fn distributed(call: &Call<Spot>, delivery: &StoredDelivery) -> Result<()>
         (Delivered::Failed { error, detail }, _) => {
             Err(KeelError::unavailable(error).param("detail", detail.unwrap_or_default()))
         }
-        (
-            Delivered::Ready { .. } | Delivered::Gone | Delivered::Silent | Delivered::Stopped(_),
-            _,
-        ) => Ok(()),
+        (Delivered::Gone, _) => {
+            delivery.links()?.nodes.poke(&spot.node);
+            Ok(())
+        }
+        (Delivered::Ready { .. } | Delivered::Silent | Delivered::Stopped(_), _) => Ok(()),
     }
 }
 
@@ -257,7 +258,7 @@ impl Ward<'_> {
             if end == TaskState::Cancelled {
                 return Ok(fails(CANCELLED));
             }
-            if !is_open(copy, rooms) {
+            if !copy.is_refreshed() && !is_open(copy, rooms) {
                 return Ok(fails(NO_STORAGE));
             }
         }
@@ -282,7 +283,11 @@ impl Ward<'_> {
         }
         let images = image::Entity::find()
             .filter(image::Column::State.eq(image::ACTIVE))
-            .filter(image::Column::Digest.is_not_null())
+            .filter(
+                Condition::any()
+                    .add(image::Column::Digest.is_not_null())
+                    .add(image::Column::Catalog.is_not_null()),
+            )
             .filter(image::Column::Arch.eq(arch.as_str()))
             .order_by_asc(image::Column::Id)
             .all(self.db)
