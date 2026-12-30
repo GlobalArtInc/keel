@@ -1,3 +1,4 @@
+mod left;
 #[cfg(target_os = "linux")]
 mod linux;
 pub(crate) mod qcow2;
@@ -21,6 +22,7 @@ use crate::files::{
 use crate::images::digest::Digest;
 use crate::policy::NodePolicy;
 
+pub(crate) use left::Left;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::LinuxVolumes;
 pub(crate) use trash::Budget;

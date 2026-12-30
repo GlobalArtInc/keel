@@ -99,3 +99,11 @@ async fn a_cluster_is_edited_and_its_name_stays_unique() {
     assert_eq!(data(&read)["reserveMemoryMib"], json!(8192));
     assert_eq!(data(&read)["nodes"], json!(1));
 }
+
+#[tokio::test]
+async fn the_product_tells_the_agent_what_holds_a_node() {
+    let harness = booted().await;
+    let holds = harness.registry().contributions().of::<AgentHold>();
+    let products: Vec<&str> = holds.map(AgentHold::product).collect();
+    assert_eq!(products, ["vm"]);
+}
