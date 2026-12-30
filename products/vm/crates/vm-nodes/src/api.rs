@@ -65,6 +65,7 @@ pub struct NodeCard {
     pub name: String,
     pub boot_id: Option<String>,
     pub seen_at: Option<DateTime<Utc>>,
+    pub cpu_level: String,
     pub arch: Option<String>,
     pub threads: u32,
     pub memory: MemoryCard,

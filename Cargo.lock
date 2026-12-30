@@ -3512,9 +3512,13 @@ dependencies = [
  "keel",
  "keel-host",
  "keel-system",
+ "keel-vm-addresses",
  "keel-vm-agent",
+ "keel-vm-images",
  "keel-vm-networks",
  "keel-vm-nodes",
+ "rand 0.10.2",
+ "sha-crypt",
 ]
 
 [[package]]

@@ -24,7 +24,7 @@ const ANSWER: Duration = Duration::from_secs(5);
 const HOSTNAME_LIMIT: usize = 64;
 const LABEL_LIMIT: usize = 63;
 const RESOLVERS_LIMIT: usize = 8;
-const KEYS_LIMIT: usize = 64;
+pub const KEYS_LIMIT: usize = 64;
 const KEY_LIMIT: usize = 4096;
 const USER_DATA_LIMIT: usize = 64 * 1024;
 const USER_DATA_HEAD: &str = "#cloud-config";
@@ -304,7 +304,7 @@ fn rule(kept: bool, broken: &str) -> Result<(), AgentOpError> {
     if kept { Ok(()) } else { Err(refused(broken)) }
 }
 
-fn hostname(name: &str) -> bool {
+pub fn hostname(name: &str) -> bool {
     let label = |label: &str| {
         (1..=LABEL_LIMIT).contains(&label.len())
             && label
@@ -324,7 +324,7 @@ fn of_a_host(address: &IpAddr) -> bool {
     !(special || address.is_unspecified() || address.is_loopback() || address.is_multicast())
 }
 
-fn public_key(line: &str) -> bool {
+pub fn public_key(line: &str) -> bool {
     let mut words = line.splitn(3, ' ');
     let (Some(kind), Some(key)) = (words.next(), words.next()) else {
         return false;
@@ -388,7 +388,7 @@ fn sha512(hash: &str) -> bool {
     })
 }
 
-fn user_data(text: &str) -> bool {
+pub fn user_data(text: &str) -> bool {
     text.len() <= USER_DATA_LIMIT
         && text
             .lines()
