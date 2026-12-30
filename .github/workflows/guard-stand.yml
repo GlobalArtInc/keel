@@ -1,0 +1,117 @@
+name: guard stand
+
+on:
+  push:
+    branches: ['feat/guard-*']
+    paths:
+      - 'hack/guard-stand/**'
+      - 'hack/containers-stand/lib.sh'
+      - 'hack/containers-stand/two.sh'
+      - '.github/workflows/guard-stand.yml'
+      - 'products/guard/**'
+      - 'deploy/systemd/keel-guard.service'
+      - 'deploy/uninstall.sh'
+      - 'crates/kernel/src/http/proxy.rs'
+  pull_request:
+    paths:
+      - 'hack/guard-stand/**'
+      - 'hack/containers-stand/lib.sh'
+      - 'hack/containers-stand/two.sh'
+      - '.github/workflows/guard-stand.yml'
+      - 'products/guard/**'
+      - 'deploy/systemd/keel-guard.service'
+      - 'deploy/uninstall.sh'
+      - 'crates/kernel/src/http/proxy.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-stand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
+  stand:
+    name: two machines
+    needs: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: A shell page for the embedded frontend
+        run: |
+          mkdir -p frontend/dist/shell
+          echo '<!doctype html><title>Keel</title>' > frontend/dist/shell/index.html
+
+      - name: Build keel with demo, containers and guard
+        run: |
+          mkdir -p "$STAND_KEEL/deploy"
+          cargo build -p keel-bin --no-default-features --features demo,containers,guard
+          cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/"
+          cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
+            deploy/config-sample.yaml deploy/systemd "$STAND_KEEL/deploy/"
+          strip --strip-debug "$STAND_KEEL/keel"
+
+      - name: Cache the Debian 13 cloud image
+        uses: actions/cache@v4
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Prove the firewall on two machines
+        run: hack/guard-stand/run.sh
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-guard
+          path: |
+            ${{ env.STAND_OUT }}/logs
+            ${{ env.STAND_OUT }}/results.md
+            ${{ env.STAND_OUT }}/results.txt
+          if-no-files-found: ignore
