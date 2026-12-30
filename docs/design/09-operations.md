@@ -1367,6 +1367,13 @@ that is not on the server, or stands with `login_there`, waiting for that "Retry
 A restored backup without the data of customers has the mailboxes with their passwords and no letters:
 the letters come from the backups of the sites.
 
+A restore brings back the tasks by the clock, which the host may still run elsewhere. The source
+`hosting_schedule.confirmed` makes every restore forget the column `confirmed` of
+`hosting_schedule_task`. After the start a task that stands at the agent with the same fingerprint is
+confirmed by itself; the others are left out of the list of their user, and what the agent holds beside
+the confirmed ones is removed, until the owner, its reseller or an administrator turns them on
+(`hosting.schedule.confirm`). Nothing is confirmed while the agent does not answer.
+
 A restore also brings back hosting users the host may not have. The source `hosting.confirmed` writes
 nothing into the archive and restores nothing from it; it makes every restore, of an older archive
 too, forget the column `confirmed` of `hosting_user`. After the start the panel compares the `active` and `suspended` rows

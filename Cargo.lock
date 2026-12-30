@@ -2984,6 +2984,8 @@ version = "0.8.0-rc.83"
 dependencies = [
  "croner",
  "keel",
+ "keel-host",
+ "keel-hosting-users",
  "rustix",
  "sha2 0.11.0",
  "tempfile",

@@ -1,6 +1,6 @@
 [package]
 name = "keel-hosting-schedule"
-description = "The hosting-schedule module of KeelPanel: the tasks a hosting account runs by the clock, the lists the host agent keeps of them and the runs it starts"
+description = "The hosting-schedule module of KeelPanel: the tasks a hosting account runs by the clock, kept by the panel, handed to the host agent as the list of each account and started there"
 version.workspace = true
 license.workspace = true
 edition.workspace = true
@@ -12,6 +12,8 @@ repository.workspace = true
 [dependencies]
 croner = { workspace = true }
 keel = { workspace = true }
+keel-host = { workspace = true }
+keel-hosting-users = { workspace = true }
 rustix = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }

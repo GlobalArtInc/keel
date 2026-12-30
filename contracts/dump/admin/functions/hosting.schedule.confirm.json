@@ -1,0 +1,51 @@
+{
+  "keel": 1,
+  "name": "hosting.schedule.confirm",
+  "module": "hosting_schedule",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "hosting.schedule.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "Confirming",
+    "type": "object",
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      }
+    },
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "Changed",
+    "type": "object",
+    "properties": {
+      "changed": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "changed"
+    ]
+  }
+}

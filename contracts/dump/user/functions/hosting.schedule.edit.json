@@ -1,0 +1,312 @@
+{
+  "keel": 1,
+  "name": "hosting.schedule.edit",
+  "module": "hosting_schedule",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "hosting.schedule.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "TaskEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "default": null
+      },
+      "kind": {
+        "$ref": "#/$defs/Kind",
+        "default": null
+      },
+      "command": {
+        "type": "string",
+        "maxLength": 4096,
+        "default": null,
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "hosting.schedule.hint.command"
+        }
+      },
+      "address": {
+        "type": "string",
+        "maxLength": 4096,
+        "default": null,
+        "x-keel": {
+          "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "hosting.schedule.hint.address"
+        }
+      },
+      "schedule": {
+        "type": "string",
+        "default": null,
+        "x-ui": {
+          "help": "hosting.schedule.hint.schedule"
+        }
+      },
+      "timezone": {
+        "type": "string",
+        "default": null,
+        "x-ui": {
+          "help": "hosting.schedule.hint.timezone"
+        }
+      },
+      "runMinutes": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 1,
+        "maximum": 360,
+        "default": null,
+        "x-ui": {
+          "help": "hosting.schedule.hint.runMinutes"
+        }
+      },
+      "tell": {
+        "type": "boolean",
+        "default": null,
+        "x-ui": {
+          "help": "hosting.schedule.hint.tell"
+        }
+      },
+      "tellAfter": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 1,
+        "maximum": 100,
+        "default": null
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "Kind": {
+        "type": "string",
+        "enum": [
+          "command",
+          "address"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "HostingScheduleTask",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "userId": {
+        "type": "string"
+      },
+      "user": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "command": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "address": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "runs": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "schedule": {
+        "type": "string"
+      },
+      "timezone": {
+        "type": "string"
+      },
+      "when": {
+        "type": "string"
+      },
+      "runMinutes": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "confirmed": {
+        "type": "boolean"
+      },
+      "tell": {
+        "type": "boolean"
+      },
+      "tellAfter": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "failures": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "state": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "problem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "status": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "startedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "finishedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "exitCode": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "next": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "succeededAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "userId",
+      "user",
+      "name",
+      "kind",
+      "schedule",
+      "timezone",
+      "when",
+      "runMinutes",
+      "enabled",
+      "confirmed",
+      "tell",
+      "tellAfter",
+      "failures",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "hosting.schedule.edit.title",
+    "read": "hosting.schedule.get",
+    "pages": [
+      {
+        "id": "what",
+        "fields": [
+          "name",
+          "kind",
+          "command",
+          "address"
+        ]
+      },
+      {
+        "id": "when",
+        "fields": [
+          "schedule",
+          "timezone"
+        ]
+      },
+      {
+        "id": "limits",
+        "fields": [
+          "runMinutes",
+          "tell",
+          "tellAfter"
+        ]
+      }
+    ],
+    "fields": {
+      "address": {
+        "show_if": {
+          "eq": [
+            "kind",
+            "address"
+          ]
+        }
+      },
+      "command": {
+        "show_if": {
+          "eq": [
+            "kind",
+            "command"
+          ]
+        }
+      },
+      "tellAfter": {
+        "show_if": {
+          "truthy": "tell"
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,5 @@
 #![cfg(all(
+    feature = "access",
     feature = "cluster",
     feature = "containers",
     feature = "demo",
@@ -14,7 +15,7 @@ use keel::types::{AssistantRight, ErrorCode, Kind, X_KEEL};
 use keel_testkit::{Builder, Harness, Who, tokio};
 use serde_json::{Value, json};
 
-const GIVEN: [&str; 64] = [
+const GIVEN: [&str; 66] = [
     "backup.create change",
     "backup.list read",
     "backup.schedule.get read",
@@ -59,6 +60,8 @@ const GIVEN: [&str; 64] = [
     "hosting.mail.domain.list read",
     "hosting.mail.mailbox.get read",
     "hosting.mail.mailbox.list read",
+    "hosting.schedule.list read",
+    "hosting.schedule.run.list read",
     "hosting.service.list read",
     "hosting.service.restart change",
     "hosting.service.software read",

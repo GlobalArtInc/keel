@@ -146,7 +146,7 @@ async fn provisioned(harness: &Harness, params: Value) -> (String, String) {
 }
 
 #[tokio::test]
-async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_holds() {
+async fn the_panel_declares_its_components_and_each_says_what_it_runs_on_and_holds() {
     let site = Site::new();
     let harness = switched(&site).await;
     active_user(&harness, "alice").await;
@@ -167,6 +167,8 @@ async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_h
             ("dns", vec![]),
             ("hosting.mail", vec![]),
             ("hosting.backup", web),
+            #[cfg(feature = "access")]
+            ("hosting.schedule", vec![]),
         ]
     );
     let found = |version: &str| Some(version.to_owned());
@@ -223,6 +225,11 @@ async fn the_panel_declares_seven_components_and_each_says_what_it_runs_on_and_h
     ] {
         assert_eq!(gathered(&harness, id).await, facts, "{id}");
     }
+    #[cfg(feature = "access")]
+    assert_eq!(
+        gathered(&harness, "hosting.schedule").await,
+        ComponentFacts::new().holds("hosting.schedule.component.tasks", 0)
+    );
     harness.finish().await;
 }
 
@@ -442,7 +449,13 @@ async fn with_web_mail_and_files_off_an_administrator_keeps_databases_dns_users_
         .expect("the panel group");
     assert_eq!(
         listed(&group["items"], "path"),
-        ["panel/db", "panel/backup/storages", "panel/users"]
+        [
+            "panel/db",
+            "panel/backup/storages",
+            #[cfg(feature = "access")]
+            "panel/schedule",
+            "panel/users",
+        ]
     );
     let mut kept = others(&before);
     for group in &mut kept {

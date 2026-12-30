@@ -95,6 +95,8 @@ agent.yaml
 /products/panel/crates/hosting-ftp/i18n/ru.json
 /products/panel/crates/hosting-mail/i18n/en.json
 /products/panel/crates/hosting-mail/i18n/ru.json
+/products/panel/crates/hosting-schedule/i18n/en.json
+/products/panel/crates/hosting-schedule/i18n/ru.json
 /products/panel/crates/hosting-services/i18n/en.json
 /products/panel/crates/hosting-services/i18n/ru.json
 /products/panel/crates/hosting-ssl/i18n/en.json

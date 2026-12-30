@@ -48,6 +48,7 @@ const WHAT_TOKEN: &str = "import.undo.what.token";
 const WHAT_GRANT: &str = "import.undo.what.grant";
 const WHAT_WEBHOOK: &str = "import.undo.what.webhook";
 const WHAT_SETTING: &str = "import.undo.what.setting";
+const WHAT_SCHEDULE: &str = "import.undo.what.schedule";
 pub const TRACES: [&str; 5] = [
     "auth_session",
     "dns_account",
@@ -55,7 +56,7 @@ pub const TRACES: [&str; 5] = [
     "notify_problem",
     "webhook_delivery",
 ];
-pub const WORDS: [(&str, &str); 22] = [
+pub const WORDS: [(&str, &str); 24] = [
     ("auth_grant", WHAT_GRANT),
     ("auth_method", WHAT_SETTING),
     ("auth_token", WHAT_TOKEN),
@@ -72,6 +73,8 @@ pub const WORDS: [(&str, &str); 22] = [
     ("hosting_mail_domain", WHAT_MAIL_DOMAIN),
     ("hosting_mail_key", WHAT_MAIL_DOMAIN),
     ("hosting_mailbox", WHAT_MAIL_DOMAIN),
+    ("hosting_schedule_run", WHAT_SCHEDULE),
+    ("hosting_schedule_task", WHAT_SCHEDULE),
     ("hosting_site", WHAT_SITE),
     ("hosting_site_service", WHAT_SERVICE),
     ("hosting_user", WHAT_HOSTING_USER),
@@ -83,7 +86,7 @@ const ERROR_ACCOUNT_LEFT: &str = "import.error.account_left";
 const ERROR_INLINE: &str = "import.error.inline";
 const ERROR_RUN_GONE: &str = "import.error.run_gone";
 #[cfg(test)]
-const KEYS: [&str; 24] = [
+const KEYS: [&str; 25] = [
     WHAT_SITE,
     WHAT_DATABASE,
     WHAT_FTP_LOGIN,
@@ -101,6 +104,7 @@ const KEYS: [&str; 24] = [
     WHAT_GRANT,
     WHAT_WEBHOOK,
     WHAT_SETTING,
+    WHAT_SCHEDULE,
     WHAT_ACCOUNT,
     WHAT_LOGIN,
     WHAT_ZONE,

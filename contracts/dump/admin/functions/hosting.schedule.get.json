@@ -1,0 +1,187 @@
+{
+  "keel": 1,
+  "name": "hosting.schedule.get",
+  "module": "hosting_schedule",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.schedule.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "HostingScheduleTask",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "accountId": {
+        "type": "string",
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "userId": {
+        "type": "string"
+      },
+      "user": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "command": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "address": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "runs": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "schedule": {
+        "type": "string"
+      },
+      "timezone": {
+        "type": "string"
+      },
+      "when": {
+        "type": "string"
+      },
+      "runMinutes": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "confirmed": {
+        "type": "boolean"
+      },
+      "tell": {
+        "type": "boolean"
+      },
+      "tellAfter": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "failures": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "state": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "problem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "status": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "startedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "finishedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "exitCode": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "next": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "succeededAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "accountId",
+      "userId",
+      "user",
+      "name",
+      "kind",
+      "schedule",
+      "timezone",
+      "when",
+      "runMinutes",
+      "enabled",
+      "confirmed",
+      "tell",
+      "tellAfter",
+      "failures",
+      "createdAt",
+      "updatedAt"
+    ]
+  }
+}

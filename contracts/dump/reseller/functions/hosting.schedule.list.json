@@ -1,0 +1,545 @@
+{
+  "keel": 1,
+  "name": "hosting.schedule.list",
+  "module": "hosting_schedule",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.schedule.read"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_HostingScheduleTask",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostingScheduleTask"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "HostingScheduleTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "accountId": {
+            "type": "string",
+            "x-keel": {
+              "level": "reseller"
+            }
+          },
+          "userId": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runs": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string"
+          },
+          "runMinutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "tell": {
+            "type": "boolean"
+          },
+          "tellAfter": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "exitCode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "succeededAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "userId",
+          "user",
+          "name",
+          "kind",
+          "schedule",
+          "timezone",
+          "when",
+          "runMinutes",
+          "enabled",
+          "confirmed",
+          "tell",
+          "tellAfter",
+          "failures",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "hosting.schedule.list.title",
+    "search": [
+      "name"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "hosting.schedule.edit",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "runs",
+        "type": "text"
+      },
+      {
+        "key": "when",
+        "type": "text"
+      },
+      {
+        "key": "status",
+        "type": "status",
+        "map": {
+          "done": "success",
+          "failed": "danger",
+          "interrupted": "warning",
+          "memory": "warning",
+          "running": "info",
+          "skipped": "neutral",
+          "stopped": "neutral",
+          "time": "warning",
+          "waiting": "warning"
+        }
+      },
+      {
+        "key": "next",
+        "type": "datetime"
+      },
+      {
+        "key": "user",
+        "type": "text"
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "active": "success",
+          "error": "danger",
+          "pending": "neutral",
+          "suspended": "warning"
+        },
+        "filter": {
+          "options": [
+            "pending",
+            "active",
+            "suspended",
+            "error"
+          ]
+        }
+      },
+      {
+        "key": "problem",
+        "type": "text",
+        "message": true
+      },
+      {
+        "key": "accountId",
+        "type": "text",
+        "filter": {
+          "remote": "keel.account.options"
+        },
+        "access": {
+          "level": "reseller"
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "hosting.schedule.create",
+        "icon": "plus"
+      },
+      {
+        "id": "edit",
+        "role": "edit",
+        "screen": "hosting.schedule.edit",
+        "default": true
+      },
+      {
+        "id": "enable",
+        "role": "button",
+        "function": "hosting.schedule.switch",
+        "icon": "power",
+        "params": {
+          "id": "$id",
+          "to": "on"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "truthy": "enabled"
+            },
+            {
+              "not": {
+                "truthy": "confirmed"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "disable",
+        "role": "button",
+        "function": "hosting.schedule.switch",
+        "icon": "power-off",
+        "params": {
+          "id": "$id",
+          "to": "off"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "not": {
+                "truthy": "enabled"
+              }
+            },
+            {
+              "not": {
+                "truthy": "confirmed"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "confirm",
+        "role": "button",
+        "function": "hosting.schedule.confirm",
+        "icon": "check",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "truthy": "confirmed"
+        }
+      },
+      {
+        "id": "confirmAll",
+        "role": "button",
+        "function": "hosting.schedule.confirm",
+        "icon": "play",
+        "notice_only": true
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "hosting.schedule.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "count"
+        }
+      }
+    ],
+    "row_actions": [
+      "edit",
+      "enable",
+      "disable",
+      "confirm",
+      "delete"
+    ],
+    "empty": {
+      "title": "hosting.schedule.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "hosting.schedule.*"
+    ]
+  }
+}
