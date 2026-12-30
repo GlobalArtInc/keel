@@ -5,16 +5,22 @@ on:
     branches: ['feat/apps-*']
     paths:
       - 'products/containers/crates/containers-apps/**'
+      - 'products/containers/crates/containers-publish*/**'
+      - 'products/containers/crates/containers-stacks/**'
       - 'hack/apps-stand/**'
       - 'hack/containers-stand/lib.sh'
       - '.github/workflows/apps-stand.yml'
   pull_request:
     paths:
       - 'products/containers/crates/containers-apps/**'
+      - 'products/containers/crates/containers-publish*/**'
+      - 'products/containers/crates/containers-stacks/**'
       - 'hack/apps-stand/**'
       - 'hack/containers-stand/lib.sh'
       - '.github/workflows/apps-stand.yml'
   workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * 1'
 
 permissions:
   contents: read
