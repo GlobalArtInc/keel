@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,13 +11,13 @@ use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, connect, socket};
 
 use crate::keys::{KEYS_MAX, Key, Keys, Name, under};
 use crate::seal::Seal;
-use crate::wiring::{Doubt, MILTER, Reason, UNIT, Wiring};
+use crate::wiring::{Doubt, MILTER, OWN_FILTER, Reason, UNIT, Wiring};
 
-const KEY_MAKE: &str = "hosting.mail.key.make";
-const KEY_PLACE: &str = "hosting.mail.key.place";
-const KEY_REMOVE: &str = "hosting.mail.key.remove";
-const SIGN_SET: &str = "hosting.mail.sign.set";
-const SIGN_STATE: &str = "hosting.mail.sign.state";
+pub(crate) const KEY_MAKE: &str = "hosting.mail.key.make";
+pub(crate) const KEY_PLACE: &str = "hosting.mail.key.place";
+pub(crate) const KEY_REMOVE: &str = "hosting.mail.key.remove";
+pub(crate) const SIGN_SET: &str = "hosting.mail.sign.set";
+pub(crate) const SIGN_STATE: &str = "hosting.mail.sign.state";
 pub(crate) const ERROR_ARGS: &str = "host.error.args";
 pub(crate) const ERROR_IO: &str = "host.error.io";
 pub(crate) const ERROR_NOT_FOUND: &str = "host.error.not_found";
@@ -24,7 +25,6 @@ pub(crate) const ERROR_POLICY: &str = "host.error.policy";
 pub(crate) const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
 
 const CLASS: &str = "mail_signing";
-const SIGNING: &str = "signing";
 const TABLE: &str = "signers";
 pub(crate) const ENTRIES_MAX: usize = KEYS_MAX;
 pub(crate) const UIDS_MAX: usize = 1_000;
@@ -133,40 +133,33 @@ impl KeyName {
     }
 }
 
-#[derive(Clone)]
 struct Server {
     base: PathBuf,
 }
 
 pub(crate) fn all() -> Vec<AgentOp> {
-    Server::at("/").ops()
+    let state = |scope: &dyn AgentScope, _: Nothing| Server::at(scope.system_root()).state();
+    vec![
+        change(KEY_MAKE, Server::make),
+        change(KEY_PLACE, Server::place),
+        change(KEY_REMOVE, Server::remove),
+        change(SIGN_SET, Server::set),
+        AgentOp::read::<Nothing, State>(SIGN_STATE, state).policy(CLASS),
+    ]
+}
+
+fn change<A, R>(name: &str, act: fn(&Server, A) -> Result<R, AgentOpError>) -> AgentOp
+where
+    A: DeserializeOwned + JsonSchema + 'static,
+    R: Serialize + JsonSchema + 'static,
+{
+    let run = move |scope: &dyn AgentScope, args: A| act(&Server::at(scope.system_root()), args);
+    AgentOp::new::<A, R>(name, run).policy(CLASS)
 }
 
 impl Server {
     fn at(base: impl Into<PathBuf>) -> Self {
         Self { base: base.into() }
-    }
-
-    fn ops(&self) -> Vec<AgentOp> {
-        let server = self.clone();
-        let state = move |_: &dyn AgentScope, _: Nothing| server.state();
-        vec![
-            self.change(KEY_MAKE, Self::make),
-            self.change(KEY_PLACE, Self::place),
-            self.change(KEY_REMOVE, Self::remove),
-            self.change(SIGN_SET, Self::set),
-            AgentOp::read::<Nothing, State>(SIGN_STATE, state).policy(CLASS),
-        ]
-    }
-
-    fn change<A, R>(&self, name: &str, act: fn(&Self, A) -> Result<R, AgentOpError>) -> AgentOp
-    where
-        A: DeserializeOwned + JsonSchema + 'static,
-        R: Serialize + JsonSchema + 'static,
-    {
-        let server = self.clone();
-        let run = move |_: &dyn AgentScope, args: A| act(&server, args);
-        AgentOp::on_object::<A, R>(name, |_| SIGNING.to_owned(), run).policy(CLASS)
     }
 
     fn make(&self, args: KeyName) -> Result<Made, AgentOpError> {
@@ -208,7 +201,7 @@ impl Server {
     fn set(&self, args: Signers) -> Result<Written, AgentOpError> {
         let keys = Keys::open(&self.base);
         let (doubt, is_wired) = match self.asking(Wiring::read) {
-            Ok(wiring) => (wiring.doubt(), wiring.has_our_service()),
+            Ok(wiring) => (self.doubt(&wiring), wiring.has_our_service()),
             Err(fault) => (Some(Doubt::unread(&fault)), true),
         };
         let is_beside = !is_wired
@@ -235,9 +228,30 @@ impl Server {
         }
     }
 
+    fn doubt(&self, wiring: &Wiring) -> Option<Doubt> {
+        let doubt = wiring.doubt()?;
+        let is_bare = doubt.reason == Reason::NotWired && !wiring.has_our_service();
+        Some(if is_bare && self.is_marked() {
+            Doubt::marked()
+        } else {
+            doubt
+        })
+    }
+
+    fn is_marked(&self) -> bool {
+        match under(&self.base, OWN_FILTER).symlink_metadata() {
+            Ok(found) => found.is_file(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => {
+                tracing::warn!(path = OWN_FILTER, error = %error, "the mark of a filter of the server is not read, so it does not count");
+                false
+            }
+        }
+    }
+
     fn state(&self) -> Result<State, AgentOpError> {
         let (hostname, doubt) = match self.asking(Wiring::read) {
-            Ok(wiring) => (Some(wiring.host_name()), wiring.doubt()),
+            Ok(wiring) => (Some(wiring.host_name()), self.doubt(&wiring)),
             Err(fault) => (None, Some(Doubt::unread(&fault))),
         };
         let unit = self
@@ -381,7 +395,6 @@ mod fuzz;
 #[cfg(test)]
 mod tests {
     use std::fs::{self, Permissions};
-    use std::io;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
     use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -815,6 +828,40 @@ here=${0%/usr/sbin/*}
         fs::remove_dir_all(room.path(KEYS)).unwrap();
         assert!(server.state().unwrap().keys.is_empty());
         assert_eq!(key_of(server.set(signers(&rows))), ERROR_NOT_FOUND);
+    }
+
+    #[test]
+    fn what_changes_the_keys_or_the_table_holds_the_lock_of_the_host() {
+        for op in all() {
+            let access = match op.name() {
+                SIGN_STATE => AgentAccess::Read,
+                _ => AgentAccess::Host,
+            };
+            assert_eq!(op.access(&json!({})), Ok(access), "{}", op.name());
+        }
+    }
+
+    #[test]
+    fn the_mark_of_the_setup_tells_a_filter_that_postfix_does_not_show() {
+        let room = Room::new();
+        let server = room.server();
+        let nobody = || server.set(signers(&[]));
+        fs::remove_dir_all(room.path(KEYS)).unwrap();
+        room.write("services", "smtp/inet/syslog_name = postfix/smtpd\n", 0o644);
+        assert_eq!(key_of(nobody()), ERROR_NOT_FOUND);
+
+        room.write(OWN_FILTER.trim_start_matches('/'), "", 0o644);
+        let reason = |doubt: Option<Doubt>| doubt.map(|doubt| doubt.reason);
+        assert_eq!(reason(nobody().unwrap().doubt), Some(Reason::OwnFilter));
+        let state = server.state().unwrap();
+        assert_eq!(reason(state.doubt), Some(Reason::OwnFilter));
+
+        let broken = SERVICES.replace("cleanup_service_name = keel-cleanup", "syslog_name = own");
+        assert_ne!(broken, SERVICES);
+        room.write("services", &broken, 0o644);
+        let state = server.state().unwrap();
+        assert_eq!(reason(state.doubt), Some(Reason::NotWired));
+        assert_eq!(key_of(nobody()), ERROR_NOT_FOUND);
     }
 
     #[test]

@@ -391,6 +391,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             .map(|row| Dropped {
                 id: row.id,
                 name: row.name,
+                uid: row.uid.filter(|_| row.confirmed),
                 home: row.home,
                 confirmed: row.confirmed,
             })

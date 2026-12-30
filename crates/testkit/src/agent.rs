@@ -161,6 +161,10 @@ impl AgentScope for Scope<'_, '_> {
         self.0.caller_uid()
     }
 
+    fn system_root(&self) -> &Path {
+        self.0.system_root()
+    }
+
     fn timeout(&self, tool: &str) -> Duration {
         self.0.timeout(tool)
     }

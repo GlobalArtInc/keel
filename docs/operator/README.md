@@ -1104,8 +1104,9 @@ backups.
 `/etc/keel/mail-keys.key` is always among them. It seals the keys that sign the mail of your domains, and
 the backup holds only the sealed keys. A restore on the same server finds the file in its place. On another
 server the domain keys are made anew without it, so the DNS records of your mail domains change. To keep
-the keys and the records, carry the file over as root, before the restore or after it, in place of the one
-the new server has made for itself:
+the keys and the records, carry the file over as root before the panel starts there with the restored data,
+in place of the one the new server may have made for itself. Once the panel has started without it, the
+domains get new keys, and the file does not bring the old ones back by itself:
 
 ```
 scp -p root@old-server:/etc/keel/mail-keys.key /etc/keel/mail-keys.key
@@ -1147,8 +1148,8 @@ the copies. The databases, letters and files of the customers are in the backups
 
    When `keel restore` names a tree with `agent.yaml`, copy that file to `/etc/keel` as root and restart
    `keel-privileged.service` before the start. It also names the files the copy does not have. If you still
-   have `/etc/keel/mail-keys.key` of the old server, put it in place now, or the DNS records of your mail
-   domains change: [Files a backup leaves out](#files-a-backup-leaves-out).
+   have `/etc/keel/mail-keys.key` of the old server, put it in place before the start as well, or the DNS
+   records of your mail domains change: [Files a backup leaves out](#files-a-backup-leaves-out).
 
 ### The hosting after that
 
@@ -1176,6 +1177,8 @@ Bring them back in this order:
    deleting it.
 6. If customers had mail or FTP, install both in Components. The mailboxes and the FTP logins come back by
    themselves, with their passwords, once the hosting user is there. One that stays in error says why.
+   Mail domains get new DKIM keys, since the old ones open on the lost server alone. The panel puts the new
+   record into a zone it holds; for a zone elsewhere copy it from the check of the mail domain.
 7. In "Backups" restore the newest backup of each site. A backup of a site holds all databases of its user, so
    with several sites of one user begin with the oldest of these backups and end with the newest: the
    databases stay as the last one has them.

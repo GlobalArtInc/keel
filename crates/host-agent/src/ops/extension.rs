@@ -214,6 +214,10 @@ impl OperationCall<'_> {
         self.call.admitted
     }
 
+    pub fn system_root(&self) -> &Path {
+        &self.call.policy.tools().system_root
+    }
+
     pub fn timeout(&self, tool: &str) -> Duration {
         self.call.policy.timeout(tool)
     }

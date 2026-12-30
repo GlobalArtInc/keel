@@ -11,8 +11,8 @@ bin/ with the keel binary of this tree and the directory deploy.
 install.sh installs keel with the product panel, and the signer of the mail comes with it. The
 panel makes alpha.test and beta.test with a mailbox each. site-a owns alpha.test and site-b owns
 beta.test: the keys and the signing table are made here at first and then by the agent, which is asked
-as the panel user, since the panel does not ask it yet. BIND serves the DKIM records. Every signature
-is checked by dkimverify through that BIND.
+as the panel user. The job by which the panel does this itself is put off; panel.sh is about it.
+BIND serves the DKIM records. Every signature is checked by dkimverify through that BIND.
 
 It says which letters are signed, that every letter arrives whatever happens to the signer, who
 may reach its socket and keys, that the agent makes keys which sign and empties the table when postfix
@@ -38,6 +38,8 @@ esac
 GTUBE='XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X'
 OWN_CHECKS=/etc/postfix/own_checks
 AGENTS_KEY=$KEYS/alpha.test_three.key
+JOB=hosting.mail.sign
+NEVER='0 0 29 2 *'
 PROCESSES=
 
 config_is_valid() {
@@ -46,6 +48,14 @@ config_is_valid() {
 is_not_said() { ! grep -F "$1" work/install.log; }
 has_the_class_of_the_release() {
   grep -F 'mail_signing: {}' "$POLICY" && [ ! -e "$POLICY.before-mail" ]
+}
+puts_the_job_off() {
+  ctl settings.set key=cron.overrides "value={\"$JOB\":\"$NEVER\"}" | jq -e '.data' \
+    && eventually 90 is_put_off
+}
+is_put_off() {
+  ctl cron.job.list | jq -e --arg job "$JOB" --arg never "$NEVER" \
+    '.data.data[] | select(.id == $job) | .effective == $never and .lastOutcome != "running"'
 }
 installed() {
   must P1 "install.sh with the product panel" "it ends well" "it does not" \
@@ -56,6 +66,8 @@ installed() {
   verdict P1 "the policy the release ships" "it has the class, so the setup adds none" "it does not" \
     has_the_class_of_the_release
   must P2 "two mail domains with a mailbox each" "made by the panel" "they are not" mailboxes \
+    || return 1
+  must P2 "the job of the panel that signs" "put off for years" "it is not" puts_the_job_off \
     || return 1
   verdict P3 "the row Mail of the components" "on, nothing to install" "it is not" \
     eventually 60 shows_on
@@ -388,7 +400,7 @@ empties_the_table() {
 }
 tells_the_state() {
   state_is ".running and .listening and .doubt == null and .hostname == \"$(postconf -hx myhostname)\"
-    and (.keys | length) == 4 and all(.keys[]; .publicKey | type == \"string\")"
+    and (.keys | length) == 6 and all(.keys[]; .publicKey | type == \"string\")"
 }
 
 smtp_leads_to_the_signer() {
@@ -461,7 +473,7 @@ keys_of_the_agent() {
     "the same key, and the copy opens under no other name" "it is not" comes_back
   mail_of_a
   expect_signed J3 "a letter after that" alpha.test three
-  verdict J4 "hosting.mail.sign.state" "the signer listens, the wiring is safe, four public keys" \
+  verdict J4 "hosting.mail.sign.state" "the signer listens, the wiring is safe, six public keys" \
     "it does not say so" tells_the_state
   smtp_leads_to_the_signer
   postfix_hides_the_sender
@@ -661,7 +673,12 @@ restores() {
     && [ -f "$BACKUPS/by-hand.etc/agent.yaml" ] && [ ! -e "$BACKUPS/by-hand.etc/mail-keys.key" ] \
     && [ "$(stat -c '%U:%G %a %i' "$SEAL")" = "$before" ]
 }
+panel_signs_for_itself() {
+  ctl cron.job.run "id=$JOB" | jq -e '.data' && eventually 90 is_put_off \
+    && ! grep ' one$' "$TABLE" && ! compgen -G "$KEYS/*_one.key"
+}
 backed_up() {
+  cp -a "$KEYS" work/keys-of-the-stand
   install -o root -g root -m 0600 /dev/null "$BY_ROOT"
   verdict V1 "keel backup as keel" "it ends well and names what it leaves out" "it does not" \
     backs_up_by_hand
@@ -673,6 +690,11 @@ backed_up() {
     "it does not" restores
   verdict V3 "the row Mail after that" "on, nothing to install" "it is not" eventually 90 shows_on
   verdict V3 "keel on the sealing key" "refused" "let in" is_shut_file keel "$SEAL"
+  must V4 "the keys and the table made here, once the job of the panel has run" \
+    "gone, since the panel knows none of them" "they are there" panel_signs_for_itself || return 0
+  cp -a work/keys-of-the-stand/*_one.key "$KEYS/"
+  table "$(id -u site-a):alpha.test one" "$(rows_but_alpha)"
+  takes_effect V4 "the same keys and table put back" becomes_signed_by one
   rm -f "$BY_ROOT"
 }
 

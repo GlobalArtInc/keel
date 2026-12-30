@@ -21,6 +21,29 @@ const BARE: &str = ", names: bare, home_roots: [www], home_group: www-data";
 const WEB_GID: u32 = 33;
 const BARE_UID_FLOOR: u32 = 1000;
 
+const KEYS: &str = "system/var/lib/keel-panel-dkim";
+const POSTCONF: &str = r#"#!/bin/sh
+if [ "$1" = -xP ]; then
+  cat <<EOF
+pickup/unix/cleanup_service_name = keel-cleanup
+keel-cleanup/unix/header_checks = regexp:/etc/keel-mail-filter/origin
+keel-cleanup/unix/mime_header_checks =
+keel-cleanup/unix/non_smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, default_action=accept }
+keel-cleanup/unix/milter_macro_daemon_name = keel-local
+EOF
+else
+  cat <<EOF
+non_smtpd_milters =
+cleanup_service_name = cleanup
+header_checks =
+mime_header_checks = \$header_checks
+nested_header_checks = \$header_checks
+receive_override_options =
+mail_name = Postfix
+myhostname = mail.example.test
+EOF
+fi
+"#;
 const GETENT: &str = "if [ -f ROOT/hold-getent ]; then : > ROOT/held-getent; while [ -f ROOT/hold-getent ]; do sleep 0.05; done; rm -f ROOT/held-getent; fi\necho \"$*\" >> ROOT/getent.log\nif [ -f ROOT/getent.broken ]; then echo \"getent: ROOT/passwd is unreadable\" >&2; exit 3; fi\ndb=$1; shift\n[ \"${1:-}\" = -- ] && shift\ncase $db in passwd) file=ROOT/passwd;; group) file=ROOT/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nif [ -f \"ROOT/hide-$db-$1\" ]; then rm \"ROOT/hide-$db-$1\"; exit 2; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"\n";
 const USERADD: &str = "echo \"useradd $*\" >> LOG\nuid=; gid=; shell=; home=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --uid) uid=$2; shift 2;;\n    --gid) gid=$2; shift 2;;\n    --shell) shell=$2; shift 2;;\n    --home-dir) home=$2; shift 2;;\n    --create-home) mkdir -p \"$home\"; shift;;\n    --no-create-home) shift;;\n    *) echo \"useradd: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nprintf '%s:x:%s:%s::%s:%s\\n' \"$1\" \"$uid\" \"$gid\" \"$home\" \"$shell\" >> ROOT/passwd\n";
 const USERDEL: &str = "echo \"userdel $*\" >> LOG\nfor last; do :; done\nhome=$(awk -F: -v k=\"$last\" '$1 == k {print $6}' ROOT/passwd)\nif [ \"$1\" = --remove ] && [ -n \"$home\" ]; then rm -rf \"$home\"; fi\nawk -F: -v k=\"$last\" '$1 != k' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd\n";
@@ -211,7 +234,7 @@ impl Site {
   checks: {{ nginx.test: [\"{bin}/nginx\", \"-t\"], php{PHP}-fpm.test: [\"{bin}/php-fpm{PHP}\", \"-t\"], php{OLDER_PHP}-fpm.test: [\"{bin}/php-fpm{OLDER_PHP}\", \"-t\"], named.check: [\"{bin}/named-checkconf\", \"-z\"], postfix.check: [\"{bin}/postfix\", check], dovecot.check: [\"{bin}/doveconf\", -n], vsftpd.check: [\"{bin}/vsftpd\", /etc/vsftpd.conf, -v] }}
   exec_allow: [{{ mariadb: [\"{bin}/mariadb\", --batch, --sandbox, --skip-column-names] }}, {{ mariadb-dump: [\"{bin}/mariadb-dump\", --single-transaction] }}, {{ postmap: [\"{bin}/postmap\", \"hash:{mail}/keel-panel-domains\", \"hash:{mail}/keel-panel-mailboxes\", \"hash:{mail}/keel-panel-aliases\"] }}, {{ mail.archive: [\"{bin}/tar\", --create, --file=-, \"--directory={maildirs}\", .] }}]
   products:
-    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [ftp-users], classes: {{ backup: {{ archives: backups, homes: www, maildirs: maildirs, dumps: dumps }} }}{panel} }}
+    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [ftp-users], classes: {{ {signing}backup: {{ archives: backups, homes: www, maildirs: maildirs, dumps: dumps }} }}{panel} }}
     dns: {{ drop_in_prefix: keel-dns- }}
   tools:
     getent: {bin}/getent
@@ -228,6 +251,11 @@ impl Site {
     agent_dir: {agent}
     system_root: {system}
 ",
+            signing = if self.path(KEYS).exists() {
+                "mail_signing: {}, "
+            } else {
+                ""
+            },
             www = self.path("www").display(),
             vhosts = self.path("vhosts").display(),
             pools = self.path(&format!("pools-{PHP}")).display(),
@@ -249,6 +277,44 @@ impl Site {
             agent = self.path("agent").display(),
             system = self.path("system").display(),
         )
+    }
+
+    pub(crate) fn set_up_signer(&self) {
+        for (file, text, mode) in [
+            ("system/usr/sbin/postconf", POSTCONF, 0o755),
+            (
+                "system/usr/bin/systemctl",
+                "#!/bin/sh\necho active\n",
+                0o755,
+            ),
+            ("system/etc/keel/mail-keys.key", &"5e".repeat(32), 0o600),
+        ] {
+            let path = self.path(file);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("a system directory");
+            fs::write(&path, text).expect("a file of the signer");
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("its mode");
+        }
+        let keys = self.path(KEYS);
+        fs::create_dir_all(&keys).expect("the folder of the keys");
+        fs::set_permissions(&keys, fs::Permissions::from_mode(0o750)).expect("its mode");
+    }
+
+    pub(crate) fn filter_of_the_server(&self) {
+        let postconf = self.path("system/usr/sbin/postconf");
+        let filtered = POSTCONF
+            .replace(
+                "pickup/unix/cleanup_service_name = keel-cleanup",
+                "submission/inet/syslog_name = postfix/submission",
+            )
+            .replace(
+                "\nnon_smtpd_milters =\n",
+                "\nnon_smtpd_milters = inet:127.0.0.1:8891\n",
+            );
+        let filtered: Vec<&str> = filtered
+            .lines()
+            .filter(|line| !line.starts_with("keel-cleanup/"))
+            .collect();
+        fs::write(postconf, filtered.join("\n")).expect("a filter of the server");
     }
 
     pub(crate) fn home(&self, name: &str) -> PathBuf {

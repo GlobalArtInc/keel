@@ -55,7 +55,7 @@ pub const TRACES: [&str; 5] = [
     "notify_problem",
     "webhook_delivery",
 ];
-pub const WORDS: [(&str, &str); 21] = [
+pub const WORDS: [(&str, &str); 22] = [
     ("auth_grant", WHAT_GRANT),
     ("auth_method", WHAT_SETTING),
     ("auth_token", WHAT_TOKEN),
@@ -70,6 +70,7 @@ pub const WORDS: [(&str, &str); 21] = [
     ("hosting_database_user", WHAT_DATABASE),
     ("hosting_ftp_user", WHAT_FTP_LOGIN),
     ("hosting_mail_domain", WHAT_MAIL_DOMAIN),
+    ("hosting_mail_key", WHAT_MAIL_DOMAIN),
     ("hosting_mailbox", WHAT_MAIL_DOMAIN),
     ("hosting_site", WHAT_SITE),
     ("hosting_site_service", WHAT_SERVICE),

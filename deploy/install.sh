@@ -152,8 +152,8 @@ vsftpd at the virtual FTP accounts the panel writes, prepares the roots of
 $AGENT_POLICY it uses, and enables and starts
 ${PANEL_UNITS[*]} and $PANEL_PHP_UNITS.
 Then keel panel setup mail installs rspamd, sets up the signer of the mail that
-the programs of this server send and starts keel-mail-filter.service; the
-rspamd.service of the package is masked.
+the programs of this server send and starts keel-mail-filter.service, unless the
+server has a filter of its own; the rspamd.service of the package is masked.
 
 A product that serves DNS brings bind: dns installs ${DNS_PACKAGES[*]}
 from the distribution, creates $DNS_ZONES and $DNS_INCLUDE_DIR, an empty
@@ -692,9 +692,10 @@ ensure_tools() {
 
 download() {
   local url=$1 out=$2
+  local -a options=(-fsSL --connect-timeout 15 --retry 3 --retry-delay 2 --retry-connrefused)
   case $url in
-    https://*) curl -fsSL --proto '=https' --proto-redir '=https' -o "$out" "$url" ;;
-    *) curl -fsSL -o "$out" "$url" ;;
+    https://*) curl "${options[@]}" --proto '=https' --proto-redir '=https' -o "$out" "$url" ;;
+    *) curl "${options[@]}" -o "$out" "$url" ;;
   esac
 }
 

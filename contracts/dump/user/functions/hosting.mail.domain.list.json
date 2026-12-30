@@ -13,13 +13,13 @@
     "$ref": "keel://ListQuery"
   },
   "result": {
-    "title": "Page_HostingMailDomain",
+    "title": "Page_HostingMailDomainRow",
     "type": "object",
     "properties": {
       "data": {
         "type": "array",
         "items": {
-          "$ref": "#/$defs/HostingMailDomain"
+          "$ref": "#/$defs/HostingMailDomainRow"
         }
       },
       "total": {
@@ -78,7 +78,7 @@
       "total"
     ],
     "$defs": {
-      "HostingMailDomain": {
+      "HostingMailDomainRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -106,6 +106,12 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "signing": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -272,6 +278,16 @@
             "active",
             "error"
           ]
+        }
+      },
+      {
+        "key": "signing",
+        "type": "status",
+        "map": {
+          "new": "warning",
+          "none": "neutral",
+          "signing": "success",
+          "stopped": "danger"
         }
       },
       {

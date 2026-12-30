@@ -36,7 +36,7 @@ enum Part {
     )]
     Ftp(Asked),
     #[command(
-        about = "Install postfix, dovecot and rspamd when they are missing, point them at the mailboxes of keel, sign the mail of the programs of this server and start what this run installed"
+        about = "Install postfix, dovecot and rspamd when they are missing, point them at the mailboxes of keel, sign the mail of the programs of this server unless it has a filter of its own, and start what this run installed"
     )]
     Mail(MailAsked),
     #[command(

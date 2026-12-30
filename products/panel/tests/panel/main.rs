@@ -29,6 +29,7 @@ mod files;
 mod ftp;
 mod home;
 mod mail;
+mod mail_signing;
 mod menu;
 mod names;
 mod open_neighbour;

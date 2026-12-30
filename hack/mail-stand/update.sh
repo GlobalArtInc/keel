@@ -11,15 +11,17 @@ Runs inside the throwaway Debian 13 machine as root. run.sh puts beside it lib.s
 channel/, a release channel with the keel of this tree, release.pub, the key it is signed with, and
 install-before.sh, the installer of the release \$STAND_BEFORE.
 
-That release, one without the signer, is installed from the public channel with the product panel,
-and the panel makes alpha.test and beta.test with a mailbox each. The path unit of that release then
-updates it to the keel of this tree, and the row Mail of the components is turned on, first beside a
-filter of root and then without it, which finishes the setup.
+That release, one without the signer, is installed from the public channel with the products dns and
+panel, and the panel makes two accounts: site-a owns alpha.test and site-b owns beta.test, each with a
+zone, a mail domain and a mailbox. The path unit of that release then updates it to the keel of this
+tree, and the row Mail of the components is turned on, first beside a filter of root and then without
+it, which finishes the setup.
 
 It says that the letters of the programs arrive before the update, after it, while Mail is being
 finished and after that, that beside a filter of root Mail is finished without anything of the
-signer and the agent says why nobody signs, that the signer comes once that filter is gone, and that
-agent.yaml gets the class of the signer and nothing else.
+signer and the agent says why nobody signs, that the signer comes once that filter is gone, that
+agent.yaml gets the class of the signer and nothing else, and that the mail domains made before the
+update get their keys, their records and their signatures with nobody asking for them.
 EOF
 }
 
@@ -52,6 +54,11 @@ has_no_signer() {
 }
 installs_the_release_before() {
   install_keel install-before.sh --channel beta --version "$BEFORE" && runs "$BEFORE"
+}
+
+shows_the_end_of_the_installer() {
+  echo "the last lines of the installer of keel $BEFORE:"
+  tail -n 40 work/install.log
 }
 
 is_updated() {
@@ -140,6 +147,14 @@ has_only_the_mark() {
     && [ ! -e "$SEAL" ] && [ ! -e "$KEYS" ] && ! getent passwd "$FILTER" \
     && cmp work/agent.yaml "$POLICY" && cmp work/master.cf "$MASTER_CF"
 }
+checks_as_filtered() {
+  local id row
+  id=$(ctl hosting.mail.domain.list | jq -er '.data.data[0].id') || return 1
+  row=$(ctl hosting.mail.domain.check "id=$id" \
+    | jq -c '.data.rows[] | select(.record == "dkim")') || return 1
+  log "the DKIM row of hosting.mail.domain.check: $row"
+  jq -e '.key == "hosting.mail.check.dkim.own_filter"' <<<"$row"
+}
 is_refused_without_the_class() {
   ask hosting.mail.sign.state '{}' && refused_as host.error.policy \
     && ask hosting.mail.sign.set '{"signers": []}' && refused_as host.error.policy
@@ -177,6 +192,9 @@ filters_of_others() {
     "it is not" has_only_the_mark
   verdict R1 "the row Mail" "on, nothing to install, it tells of the filter" "it is not" \
     eventually 90 shows_own_filter
+  verdict R1 "the DKIM row of the check of a mail domain" "it tells of the filter" "it does not" \
+    eventually 150 checks_as_filtered
+  verdict R1 "the problems of the mail" "none" "there is one" no_problem_is_left
   verdict R1 "a second Turn on" "no task, and nothing changes" "it changes something" repeats_quietly
   verdict R1 "the operations of the signer without their class in agent.yaml" "refused" "let in" \
     is_refused_without_the_class
@@ -222,14 +240,19 @@ agent_is_new() {
   log "agent.yaml changed at $changed, the agent started at $started"
   systemctl is-active --quiet keel-privileged.service && [ "$started" -ge "$changed" ]
 }
+are_both_out() {
+  record_is_out alpha.test "$(selector_of alpha.test)" \
+    && record_is_out beta.test "$(selector_of beta.test)"
+}
 
 scenario() {
   AFTER=$(cat channel/version)
-  must P1 "keel $BEFORE with the product panel" "installed" "it is not" installs_the_release_before \
-    || return 0
-  must P2 "two mail domains with a mailbox each" "made by the panel" "they are not" mailboxes \
-    || return 0
-  people
+  PRODUCTS=dns,panel
+  must P1 "keel $BEFORE with the products dns and panel" "installed" "it is not" installs_the_release_before \
+    || { shows_the_end_of_the_installer >&2; return 0; }
+  must P2 "the BIND of the panel" "it is the resolver of the server" "it is not" asks_bind || return 0
+  must P2 "two accounts, each with a zone, a user, a mail domain and a mailbox" "made by the panel" \
+    "they are not" owners || return 0
   verdict P3 "the server of that release" "it has no signer" "it has one" has_no_signer
   mail_of_a
   expect_unsigned M1 "a letter before the update"
@@ -248,19 +271,18 @@ scenario() {
   verdict F4 "agent.yaml" "the class of the signer is added and nothing else, the old file is kept" \
     "other changes" adds_the_class_alone
   verdict F4 "the host agent" "it has read the new policy" "it has not" agent_is_new
-  verdict F4 "hosting.mail.sign.state as the panel user" "the signer listens, there are no keys" \
-    "it does not say so" state_is '.running and .listening and .doubt == null and .keys == []'
+  verdict F4 "hosting.mail.sign.state as the panel user" "the signer listens, the wiring is safe" \
+    "it does not say so" state_is '.running and .listening and .doubt == null'
   verdict F5 "a second Turn on" "no task, and nothing changes" "it changes something" repeats_quietly
   verdict F5 "a second setup" "it changes no file, no package and restarts nothing" \
     "it changes something" changes_nothing
 
-  mail_of_a
-  expect_unsigned M3 "a letter after that, while there is no table"
-  names
-  table "$(id -u site-a):alpha.test one" "$(id -u site-b):beta.test one"
-  takes_effect M4 "the first table" becomes_signed_by one
+  must M3 "the domains made before the update" "in the signing table, with nobody asking for it" \
+    "they are not after 7 minutes" eventually 420 are_both_in_the_table || return 0
+  verdict M3 "their DKIM records in BIND" "the keys of the server" "others" are_both_out
+  takes_effect M4 "alpha.test by its owner" becomes_signed_by "$(selector_of alpha.test)"
   mail_from site-b box@alpha.test <<<'From: web@beta.test' || true
-  expect_signed M5 "beta.test by its owner" beta.test one
+  expect_signed M5 "beta.test by its owner" beta.test "$(selector_of beta.test)"
 }
 
 host_name

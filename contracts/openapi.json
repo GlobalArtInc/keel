@@ -38897,13 +38897,13 @@
                       "const": true
                     },
                     "data": {
-                      "title": "Page_HostingMailDomain",
+                      "title": "Page_HostingMailDomainRow",
                       "type": "object",
                       "properties": {
                         "data": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/HostingMailDomain"
+                            "$ref": "#/components/schemas/HostingMailDomainRow"
                           }
                         },
                         "total": {
@@ -39070,6 +39070,84 @@
                       "required": [
                         "data",
                         "more"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.mail.key.get": {
+      "post": {
+        "operationId": "hosting.mail.key.get",
+        "tags": [
+          "hosting_mail"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.mail.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "HostingMailPick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingMailKeys",
+                      "type": "object",
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HostingMailKey"
+                          }
+                        }
+                      },
+                      "required": [
+                        "keys"
                       ]
                     },
                     "meta": {
@@ -84731,7 +84809,7 @@
           "unknown"
         ]
       },
-      "HostingMailDomain": {
+      "HostingMailDomainRow": {
         "type": "object",
         "properties": {
           "id": {
@@ -84759,6 +84837,12 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "signing": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -84768,6 +84852,51 @@
           "state",
           "createdAt",
           "updatedAt"
+        ]
+      },
+      "HostingMailKey": {
+        "type": "object",
+        "properties": {
+          "selector": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "seenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "signingAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "selector",
+          "kind",
+          "state",
+          "createdAt"
         ]
       },
       "HostingMailRecord": {

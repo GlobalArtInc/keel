@@ -2964,6 +2964,7 @@ dependencies = [
  "hickory-resolver",
  "keel",
  "keel-host",
+ "keel-hosting-users",
  "keel-hosting-web",
  "keel-system",
  "proptest",
@@ -2971,6 +2972,7 @@ dependencies = [
  "rsa",
  "rustix",
  "tempfile",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "zeroize",
@@ -3008,6 +3010,7 @@ dependencies = [
  "base64 0.22.1",
  "keel",
  "keel-host",
+ "keel-system",
  "tracing",
 ]
 

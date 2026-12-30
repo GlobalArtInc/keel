@@ -14,7 +14,7 @@ KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/ag
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh <fresh | update | --fetch>
+usage: hack/mail-stand/run.sh <fresh | panel | update | --fetch>
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
 the mail that the programs of a server send, as the product panel sets it up.
@@ -23,12 +23,16 @@ fresh installs keel of this tree: which letters are signed, that every letter ar
 happens to the signer, who may reach its socket and keys, and what the agent does with the keys and
 the table when the panel user asks it: see fresh.sh.
 
+panel installs keel of this tree with the products dns and panel and makes two accounts with a site and
+a mail domain each: which letters the panel signs by itself, and what becomes of the keys, the records
+and the table when a user, a key or a domain goes: see panel.sh.
+
 update installs keel $BEFORE, a release without the signer, or the one \$STAND_BEFORE names, updates
 it to keel of this tree and finishes the row Mail of the components, with letters on their way all
-the time: see update.sh.
+the time, and says that the domains made before it are signed then: see update.sh.
 
-It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the product panel, and the
-directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
+It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the products dns and
+panel, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
 version that names it) and release.pub, the key the channel is signed with. Output goes to
 \$STAND_OUT: results.md and logs/. --fetch only downloads and verifies the image.
 EOF
@@ -37,7 +41,7 @@ EOF
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
-  fresh|update) SCENARIO=$1 ;;
+  fresh|panel|update) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
 esac
 for file in "${KEEL_FILES[@]}"; do
@@ -70,7 +74,7 @@ installer_of_the_release() {
 copy_stand() {
   local kit=$WORK/kit part=bin
   mkdir -p "$kit"
-  cp fresh.sh update.sh mail.sh ask-agent.py ../containers-stand/lib.sh "$kit/"
+  cp fresh.sh panel.sh update.sh mail.sh ask-agent.py ../containers-stand/lib.sh "$kit/"
   if [ "$SCENARIO" = update ]; then
     part=channel
     cp "$STAND_KEEL/release.pub" "$kit/"

@@ -540,7 +540,7 @@ async fn copy(source: &Path, target: &Path) -> io::Result<()> {
     tokio::fs::copy(source, target).await.map(drop)
 }
 
-fn detail(error: &KeelError) -> String {
+pub(crate) fn detail(error: &KeelError) -> String {
     error
         .params()
         .get("detail")

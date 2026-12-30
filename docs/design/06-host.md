@@ -2476,8 +2476,9 @@ The signer of the mail of local programs ([09-operations.md](09-operations.md)) 
 `/var/lib/keel-panel-dkim`: the private keys, `<domain>_<selector>.key`, and the table `signers`, which
 says which user may sign for which domain. Both are written by five operations that `hosting-mail`
 contributes under the class `mail_signing` of `panel`. The class has no keys of its own and the
-operations take no path: the directory, the files and the sealing key are fixed in the agent. Nothing in
-the panel calls them yet.
+operations take no path: the directory, the files and the sealing key are fixed in the agent.
+`AgentScope::system_root()` names the root they lie under, `/` on a server and a directory in a test.
+What the panel does with them is told [below](#what-the-panel-signs).
 
 | Operation | Takes | Answers |
 |---|---|---|
@@ -2515,8 +2516,13 @@ a table, a link in the place of a file is not followed, and a write that was cut
 `.new`, which only root and the signer can read and the next write removes. A link or a file that is no
 key in the place of a key fails `make`, which never replaces what it cannot read, while `place` and
 `remove` take it away. A file that is right already is not written again. The four operations that
-change something take one object, so they run one after another and never meet in the directory; none of
-them takes the lock of the host.
+change something hold the lock of the host, so they run one after another and never meet in the
+directory, and a table is never written while an account is made or removed: the number of a user who is
+gone goes to the next one. A key is generated under the lock as well, but the job asks for one key at a
+time, so other operations get their turn in between. The panel waits for this lock while it holds its own
+lock of the signing, never the other way round, and no operation of the agent waits for the panel, so the
+two cannot block each other. The deletion of a user has the table written first, with no transaction open,
+and sends `host.user.delete` after that.
 
 **No table is better than an old one.** An old table may name a user who is gone and whose number the next
 user of another account gets. So when a new table is refused, or the directory takes no new file because
@@ -2529,7 +2535,9 @@ made read-only, the error says that the old table stays in force.
 directory nor the sealing key, and nothing leads to the signer. There `hosting.mail.sign.set` checks the
 table it was given, writes nothing and answers with the reason `own_filter` and every entry in `skipped`,
 since nobody signs and nothing is wrong; `hosting.mail.sign.state` says the same reason and no keys. Only
-when postfix has a filter and no service `keel-cleanup` is the missing directory taken so. In every other
+when postfix has no service `keel-cleanup`, and either a filter or the mark below, is the missing directory
+taken so. The mark counts because the setup reads `main.cf` as it is written and the agent sees the values
+in force: a setting that names an empty one is a filter to the first and none to the second. In every other
 case it is `host.error.not_found`, as it is for the operations on a key. The setup leaves `agent.yaml` as
 it is there, so on a server of an earlier release the class `mail_signing` may be missing, and then the
 agent refuses all five with `host.error.policy`, as any operation of a class that is not granted. The mark
@@ -2544,7 +2552,7 @@ or postfix cannot be asked, the agent empties the table, which ends every signat
 | `reason` | When |
 |---|---|
 | `unread` | `postconf` is missing, fails or does not end |
-| `own_filter` | the mail goes through a filter of the server, beside which the setup wires nothing |
+| `own_filter` | the mail goes through a filter of the server, beside which the setup wires nothing, or nothing leads to the signer and the setup has left the mark `own-filter` |
 | `rules_skipped` | what the setup refuses with `own_milter`: `no_header_body_checks` without such a filter |
 | `not_wired` | `pickup` does not lead to `keel-cleanup`, or a service of that name does not use the rules, the socket and the daemon name of keel, without which the signer signs nothing |
 | `other_service` | another service than `pickup` names `keel-cleanup`; a letter from the network would get there with a header of its own making |
@@ -2559,6 +2567,85 @@ before it.
 A panel that was taken over can bind any user the table takes to any domain that has a key here, and so
 have a site of its own send signed letters of that domain, and it can remove keys. It cannot carry a key
 away, and it cannot make the signer believe a letter that came from the network.
+
+### What the panel signs
+
+Every mail domain is signed without anyone asking for it, whether it was made today or before the panel
+could sign. `hosting_mail_key` holds a row per key: the domain and its account, the `selector`
+`keelYYYYMMDD`, the public key, `sealed`, the state and its dates. A domain has at most one key in the
+state `new` and one that is `signing`; one that is `retired` signs nothing. No function, log line or
+error carries `sealed`: `hosting.mail.key.get` answers the selector, the kind, the state and the dates of
+the keys of a domain, to its account.
+
+A key is made right after the domain is, and the job `hosting.mail.sign`, which runs every minute, does
+the rest and repeats whatever did not succeed:
+
+1. A mail domain without a key gets one, at most 50 a run. On a server without the signer the job asks
+   again every three minutes, so the domains get their keys soon after the setup.
+2. The record of a new key goes into the zone of the domain through `DnsProvider::place`, once: a record
+   somebody deletes is not put back by the job. When the zone is elsewhere or the name is taken, the key
+   stays `new`, the record is shown for copying by `hosting.mail.record.list`, and the place is tried
+   again every ten minutes.
+3. A new key begins to sign when the resolver of the server answers with one record at its name, and this
+   record holds this very key. A lookup that fails counts as no record. Before that the letters leave as
+   they did, so a domain loses nothing while it waits. The lookups of a run end after 30 seconds, and the
+   next run goes on after the last key this one had the whole 10 seconds of a lookup for, so every key
+   gets its turn, also behind domains whose servers do not answer. A resolver
+   that is the server itself also answers for a zone that is held here and delegated elsewhere, so such a
+   domain may begin to sign while the world does not see its key. That is harmless: a signature whose key
+   cannot be found counts as none (RFC 6376).
+4. The table is drawn from the database and sent whole with `hosting.mail.sign.set`: for each key that
+   signs, root and the users of the account the domain belongs to.
+
+**Whose users.** `HostingUsers::uids` names the users of an account that are active and were confirmed on
+this server. A number that two accounts hold goes to neither. A key is bound to its domain together with
+the account of the domain by one foreign key, and the table leaves out a row whose account differs. A
+closed user leaves the table before the account of the system is removed, since the next user may get its
+number: `HostingUserWatch` of the `api` of `hosting-users` is called first. While it fails, the account of
+the system stays, locked, and `hosting_user_removal` keeps its name, uid and home, since the row of the
+user is gone by then. The panel tries again after 5 seconds and then ever more rarely, every five minutes
+at most, also after its restart, and removes the account once the table is written, provided that its uid
+and home are still the ones kept. Until then the problem `hosting.user.removal` names the account and the
+reason, or `hosting.user.removal_not_locked` when the account could not even be locked. When a user has
+been made under this name since, the account is that user's: it is neither locked nor removed, and the row
+goes. After a restore of the panel no account is removed by such a row, because it may have been given to
+somebody since: the problem `hosting.user.removal_restored` leaves it to an administrator and goes away
+once the server has no such account.
+
+**One at a time.** A mutex of the process and an advisory lock of the database are held together over
+every change of the keys on the server and of the table, so two runs, or a run and a deletion, never
+undo each other. The table is also written at the start of the panel, or by the next run of the job when
+the agent does not answer yet. A domain whose key the server does not have is not in the table in force,
+so it counts as not signed until the key is back.
+
+**What goes with a domain.** The deletion of a mail domain or of its account withdraws the records of its
+keys and, after the commit, writes the table and removes the keys. A DNS that refuses does not hold the
+deletion up: a record without a key proves nothing. A key on the server that no row knows, as after a
+crash between the two, is removed at the next start of the panel. A key whose file could not be read is
+left alone.
+
+**After a restore.** The keys are not in the archive of the panel, `sealed` is. A key that signs and is
+not on the server comes back from its sealed copy by itself, with the same selector, and nobody has to
+change DNS. On a server with another sealing key the copy does not open: the key is retired with the
+reason, the domain gets another one under a new selector, `keelYYYYMMDD-2` when it is the same day, and
+until that one signs the problem `hosting.mail.key.lost` names the domain. The retired row keeps `sealed`,
+but the panel does not go back to it, so the sealing key of the old server has to be in place before the
+panel starts with the restored database. One refusal is not enough to retire a key: the agent is asked for
+`hosting.mail.sign.state` first, and while it refuses the whole class no key is given up.
+
+**What does not fit.** A request to the agent is kept under 900 000 bytes, and the bounds of the table
+above are kept too. Domains that do not fit, those that signed last, and domains with more than 999 users
+are counted by the problem `hosting.mail.sign.left_out`, and so is a domain that gets no key because the
+directory is full. A table that was not written three times in a row, or a wiring of postfix that is not
+safe, is the problem `hosting.mail.sign.failed`.
+
+**A filter of the server.** With the doubt `own_filter` nothing is signed and nothing is wrong: no problem
+is raised, no key is asked for again and the DKIM row of the check says who handles the mail. Where the
+agent refuses the class `mail_signing`, the panel knows such a server by the mark
+`/etc/keel-mail-filter/own-filter`. A refusal without the mark stays a refusal.
+
+The list of the mail domains shows in `signing` what a domain does: `signing`, `new`, `none` without a
+key, `stopped` when the table with it is not in force, and nothing while that is not known.
 
 ### PostgreSQL for clients
 

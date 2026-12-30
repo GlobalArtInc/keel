@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::PathBuf;
 
 use keel::prelude::*;
+use keel::sdk::futures::future::BoxFuture;
 use keel::sdk::serde_json;
 use keel::types::ErrorCode;
 use keel_host::api::Origin;
@@ -24,6 +26,7 @@ pub trait HostingUsers: Send + Sync {
     async fn sole(&self, db: &Db, scope: &AccountScope) -> Result<Option<HostingUser>>;
     async fn unconfirmed(&self, db: &Db) -> Result<Vec<HostingUser>>;
     async fn absent(&self, db: &Db) -> Result<Vec<HostingUser>>;
+    async fn uids(&self, db: &Db) -> Result<BTreeMap<Id, BTreeSet<u32>>>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,5 +169,24 @@ impl HostingUserFigure {
 
     pub async fn counted(&self, db: &Db, users: &[Id]) -> Result<BTreeMap<Id, u64>> {
         self.source.counted(db, users).await
+    }
+}
+
+type Told = Arc<dyn Fn(Db) -> BoxFuture<'static, Result<()>> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct HostingUserWatch(Told);
+
+impl HostingUserWatch {
+    pub fn new<F, Fut>(told: F) -> Self
+    where
+        F: Fn(Db) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        Self(Arc::new(move |db| Box::pin(told(db))))
+    }
+
+    pub async fn changed(&self, db: &Db) -> Result<()> {
+        (self.0)(db.clone()).await
     }
 }

@@ -17,16 +17,20 @@ mod making;
 mod naming;
 mod password;
 mod provision;
+mod removal;
 mod repair;
 mod rows;
 mod user;
+mod watch;
 
 use keel::prelude::*;
 use keel::sdk::limit::Unit;
 use keel::sdk::system::TaskRunner;
 use keel_host::api::HostExecutor;
 
-use api::{HostNaming, HostingHomes, HostingTransfer, HostingUserFigure, HostingUsers};
+use api::{
+    HostNaming, HostingHomes, HostingTransfer, HostingUserFigure, HostingUserWatch, HostingUsers,
+};
 use asked::Asked;
 use config::{HostingConfig, SECTION};
 use form::Offered;
@@ -34,6 +38,7 @@ use lookup::Lookup;
 use making::Making;
 use naming::Policy;
 use rows::Figures;
+use watch::Watches;
 
 const PRODUCT: &str = "panel";
 const LIMIT: &str = "hosting.users";
@@ -46,7 +51,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["auth", "host", "task"],
+    requires: &["auth", "host", "notify", "task"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -68,6 +73,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     let filling = Arc::clone(&offered);
     let figures = Arc::new(Figures::default());
     let counting = Arc::clone(&figures);
+    let watches = Arc::new(Watches::default());
+    let watching = Arc::clone(&watches);
     let homes = Arc::new(files::Homes::default());
     let housing = Arc::clone(&homes);
     let transfer = Arc::clone(&homes);
@@ -78,6 +85,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .provide::<dyn HostingHomes>(homes)
         .provide::<dyn HostingTransfer>(transfer)
         .provide::<Making>(Arc::new(Making::default()))
+        .provide::<Watches>(watches)
         .function(functions::list(figures))
         .function(functions::get())
         .function(functions::create())
@@ -146,6 +154,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(component::definition())
         .contribute(lifecycle::contribution())
         .contribute(confirm::source())
+        .contribute(removal::problems())
         .contribute(ConfigSection::new::<HostingConfig>(SECTION))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
@@ -156,6 +165,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 ctx.contributions::<LimitUsage>(),
             );
             counting.fill(ctx.contributions::<HostingUserFigure>())?;
+            watching.fill(ctx.contributions::<HostingUserWatch>());
             housing.attach(&ctx)?;
             started.attach(ctx.require::<dyn HostExecutor>()?);
             ctx.spawn(started.follow());

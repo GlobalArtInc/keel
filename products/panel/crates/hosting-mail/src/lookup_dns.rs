@@ -48,6 +48,12 @@ pub(crate) trait Dns: Send + Sync {
     async fn names(&self, address: IpAddr) -> Answer<String>;
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Looks<'a> {
+    pub(crate) dns: &'a dyn Dns,
+    pub(crate) until: Instant,
+}
+
 pub(crate) struct Resolver {
     inner: TokioResolver,
     servers: Vec<IpAddr>,
@@ -75,6 +81,13 @@ impl Resolver {
             servers,
             deadline: Instant::now() + limit,
         })
+    }
+
+    pub(crate) fn looks(&self) -> Looks<'_> {
+        Looks {
+            dns: self,
+            until: self.deadline,
+        }
     }
 
     pub(crate) fn asks_itself(&self, standing: &[ServerAddress]) -> bool {

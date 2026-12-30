@@ -39,6 +39,8 @@ STARTED=0
 SPENT=0
 SERIAL=0
 ANSWER=
+PRODUCTS=panel
+declare -A ACCOUNTS ZONES USERS DOMAINS
 
 must() {
   local number=$1 what=$2 hold=$3 broke=$4
@@ -63,7 +65,7 @@ install_keel() {
   local script=$1
   shift
   log "+ $script $*"
-  bash "$script" --product panel --listen 127.0.0.1:1500 --yes "$@" 2>&1 \
+  bash "$script" --product "$PRODUCTS" --listen 127.0.0.1:1500 --yes "$@" 2>&1 \
     | tee -a "$STAND_LOG" >work/install.log
 }
 
@@ -93,6 +95,53 @@ mailboxes() {
     made hosting.mail.mailbox.create "domain=$id" local=box "password=$password" quota=64 || return 1
   done
   eventually 60 has_box alpha.test && eventually 60 has_box beta.test
+}
+
+owner() {
+  local user=$1 domain=$2
+  ACCOUNTS[$domain]=$(made keel.account.create kind=user) || return 1
+  ZONES[$domain]=$(made dns.zone.create "name=$domain" "account=${ACCOUNTS[$domain]}") || return 1
+  USERS[$domain]=$(made hosting.user.create "name=$user" "account=${ACCOUNTS[$domain]}") || return 1
+  DOMAINS[$domain]=$(made hosting.mail.domain.create "name=$domain" "account=${ACCOUNTS[$domain]}") \
+    || return 1
+  made hosting.mail.mailbox.create "domain=${DOMAINS[$domain]}" local=box \
+    "password=$(openssl rand -hex 16)" quota=64 || return 1
+  eventually 60 has_box "$domain" && eventually 60 getent passwd "$user"
+}
+owners() { owner site-a alpha.test && owner site-b beta.test; }
+selector_of() {
+  ctl hosting.mail.key.get "id=${DOMAINS[$1]}" | jq -er '.data.keys[0].selector'
+}
+no_problem_is_left() {
+  ctl notify.problem.list | jq -e \
+    '[.data.data[] | select((.key | startswith("hosting.mail.")) and .clearedAt == null)] == []'
+}
+in_the_table() {
+  local selector
+  selector=$(selector_of "$2") && grep -qxF "$(id -u "$1"):$2 $selector" "$TABLE" 2>/dev/null
+}
+are_both_in_the_table() { in_the_table site-a alpha.test && in_the_table site-b beta.test; }
+
+asks_bind() {
+  local known=/run/systemd/resolve/resolv.conf forwarder
+  run_fact apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends \
+    bind9-dnsutils python3-dkim openssl || return 1
+  [ -f "$known" ] || known=/etc/resolv.conf
+  forwarder=$(awk '$1 == "nameserver" { print $2; exit }' "$known")
+  cat >/etc/bind/named.conf.options <<EOF
+options {
+  directory "/var/cache/bind";
+  forward only;
+  forwarders { $forwarder; };
+  dnssec-validation no;
+  listen-on { 127.0.0.1; };
+  listen-on-v6 { none; };
+};
+EOF
+  run_fact systemctl restart named.service || return 1
+  rm -f /etc/resolv.conf
+  printf 'nameserver 127.0.0.1\n' >/etc/resolv.conf
+  run_fact systemctl restart postfix.service && getent hosts deb.debian.org
 }
 
 people() {

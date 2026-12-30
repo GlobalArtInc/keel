@@ -2,7 +2,7 @@ use std::any::Any;
 use std::collections::BTreeSet;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -274,6 +274,10 @@ impl AgentScope for Reading<'_> {
 
     fn caller_uid(&self) -> u32 {
         self.scope.caller_uid()
+    }
+
+    fn system_root(&self) -> &Path {
+        self.scope.system_root()
     }
 
     fn timeout(&self, tool: &str) -> Duration {
