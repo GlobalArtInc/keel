@@ -143,8 +143,10 @@ mod tests {
     use keel_containers_core::api::HostPort;
 
     use super::*;
+    use crate::manifest::{Backup, Category, Field, FieldKind, Memory, Publish, Skipped, Update};
     use crate::shipped::catalog;
 
+    const FROZEN: &str = include_str!("../tests/kept.json");
     const SITE: &str = "- site:/var/www/html\n";
     const PORT: &str = r#""127.0.0.1:${PORT}:80""#;
 
@@ -316,6 +318,94 @@ mod tests {
             assert!(refused.is_err(), "{other:?}");
         }
         assert!(agreed(wanted(), true, &[]).is_err());
+    }
+
+    #[test]
+    fn a_description_sealed_by_an_earlier_release_is_read_as_it_was() {
+        let text = |text: &str| text.to_owned();
+        let field = |name: &str, kind, max, default: Option<&str>| Field {
+            name: text(name),
+            kind,
+            max,
+            default: default.map(str::to_owned),
+        };
+        let variable = |name: &str, origin, setup_only| {
+            let variable = Variable { origin, setup_only };
+            (text(name), variable)
+        };
+        let secret = |length, shown_to_admin| Origin::Generated {
+            length,
+            shown_to_admin,
+        };
+        let login = Origin::Field {
+            field: text("adminLogin"),
+        };
+        let theme = Origin::Given {
+            value: text("dark"),
+        };
+        let file = |name: &str, setup_only, content: &str| AppFile {
+            name: text(name),
+            setup_only,
+            content: text(content),
+        };
+        let wanted = App {
+            id: text("example"),
+            revision: 3,
+            version: text("1.2.3"),
+            name: text("Example"),
+            category: Category::Site,
+            website: text("https://example.org"),
+            license: text("MIT"),
+            memory: Memory {
+                least: 900,
+                advised: 1800,
+            },
+            disk: 1024,
+            fields: vec![
+                field("title", FieldKind::Text, Some(80), Some("Example")),
+                field("adminLogin", FieldKind::Login, None, None),
+                field("adminEmail", FieldKind::Email, None, None),
+            ],
+            variables: BTreeMap::from([
+                variable("ADMIN_LOGIN", login, true),
+                variable("ADMIN_PASSWORD", secret(24, true), true),
+                variable("DOMAIN", Origin::Domain, false),
+                variable("PORT", Origin::Port, false),
+                variable("SECRET_KEY", secret(64, false), false),
+                variable("THEME", theme, false),
+            ]),
+            files: vec![
+                file("setup.sh", true, "exit 0\n"),
+                file("app.ini", false, "a = 1\n"),
+            ],
+            publish: Publish {
+                service: text("web"),
+                port: 3000,
+                sign_in: text("/login"),
+            },
+            copy: Backup {
+                volumes: vec![text("data")],
+                stop: true,
+                skip: vec![Skipped {
+                    name: text("cache"),
+                    reason: text("made again by the application"),
+                }],
+            },
+            update: Update {
+                from: 1,
+                major: false,
+            },
+            setup: text("services: {}\n"),
+            compose: text("services: { web: {} }\n"),
+        };
+        let read: App = serde_json::from_str(FROZEN).expect("the description");
+        assert_eq!(read, wanted);
+        let mut frozen: Value = serde_json::from_str(FROZEN).expect("the description");
+        for (category, wanted) in [("files", Category::Files), ("code", Category::Code)] {
+            frozen["category"] = json!(category);
+            let read: App = serde_json::from_value(frozen.clone()).expect("the description");
+            assert_eq!(read.category, wanted);
+        }
     }
 
     #[test]
