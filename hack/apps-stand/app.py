@@ -40,6 +40,8 @@ NOWHERE = "192.0.2.1"
 MIRROR = "mirror.gcr.io"
 RUSSIAN = "standru"
 CRON_WAIT = 1200
+BY_HAND = 2222
+OWN_PORT = '"127.0.0.1:${PORT}:3000"'
 UNITS = ("keel-containers.service", "keel-privileged.service", "keel-podman.service",
          "docker.service", "keel.service")
 ASK = """
@@ -526,6 +528,7 @@ class Wordpress:
     services = ("db", "web")
     number = "P1"
     setup_log = "successfully copied"
+    has_port_by_hand = False
     request = "/wp-login.php"
 
     def login(self, password, login=LOGIN):
@@ -618,6 +621,7 @@ class Nextcloud:
     services = ("cron", "db", "redis", "web")
     number = "P2"
     setup_log = "Initializing nextcloud"
+    has_port_by_hand = False
     request = "/ocs/v1.php/cloud/user"
 
     def ocs(self, path, password, login=LOGIN):
@@ -711,6 +715,7 @@ class Gitea:
     services = ("web",)
     number = "P0"
     setup_log = "successfully created"
+    has_port_by_hand = True
     request = "/api/v1/user"
 
     def signed_in(self):
@@ -1126,6 +1131,74 @@ def keep_and_bring_back(app, app_id, port, baseline, state):
     app.read(state, "after the removal and the return")
 
 
+def address_of_the_server():
+    return json.loads(run("ip", "-json", "route", "get", NOWHERE).stdout)[0]["prefsrc"]
+
+
+def open_to_others():
+    published = engine("port", container_of("web")).stdout.splitlines()
+    return sorted(line.strip() for line in published if " -> 127.0.0.1:" not in line)
+
+
+def save_by_hand(app_id, old, new):
+    stack = ask("containers.stack.get", {"id": ask("containers.app.get", {"id": app_id})["stack"]})
+    if old not in stack["file"]:
+        raise Stop(f"the text of the stack has no {old}")
+
+    def given(kind, value):
+        return [{"name": one["name"], value: one[value], "secret": one["secret"]}
+                for one in stack[kind]]
+
+    ask("containers.stack.save", {
+        "server": stack["server"], "name": stack["name"], "stack": stack["id"],
+        "revision": stack["revision"], "file": stack["file"].replace(old, new, 1),
+        "variables": given("variables", "value"), "files": given("files", "content"),
+    })
+    planned = ask("containers.stack.plan", {"id": stack["id"]})
+    if not planned["plan"]:
+        raise Stop(f"the stack changed by hand cannot be applied: {json.dumps(planned['checked'])}")
+    return {"id": stack["id"], "revision": planned["revision"], "plan": planned["plan"]}
+
+
+def apply_by_hand(number, order, wanted):
+    task = task_ends(ask("containers.stack.apply", {**order, "open": True})["task"]["id"], 900)
+    must(number, "containers.stack.apply of the text changed by hand", task["state"] == "done",
+         "done", json.dumps(task.get("error")))
+    found = open_to_others()
+    must(number, "the ports open to others after the apply", found == wanted, f"{found}",
+         f"{found}, not {wanted}")
+
+
+def goes_and_returns(number, app_id, baseline, wanted):
+    task = task_ends(ask("containers.app.remove", {"id": app_id, "data": False})["task"]["id"], 900)
+    must(number, "containers.app.remove of the application changed by hand",
+         task["state"] == "done", "done", json.dumps(task.get("error")))
+    gone(number, baseline, ("containers", "sites", "certificates", "publications"), {})
+    ask("containers.app.retry", {"id": app_id})
+    found = ended(app_id, 1800)
+    must(number, "containers.app.retry of the application changed by hand",
+         found["state"] == "running", "running", reason(found))
+    found = open_to_others()
+    check(number, "the ports open to others after the return", found == wanted, f"{found}",
+          f"{found}, not {wanted}")
+    certified(app_id)
+
+
+def port_by_hand(app, app_id, baseline, state):
+    address = address_of_the_server()
+    more = f'{OWN_PORT}, "{address}:{BY_HAND}:{BY_HAND}"'
+    wanted = [f"{BY_HAND}/tcp -> {address}:{BY_HAND}"]
+    order = save_by_hand(app_id, OWN_PORT, more)
+    refused("B2", "an apply that opens a port without a consent", "containers.stack.error.opens",
+            "containers.stack.apply", order)
+    apply_by_hand("B2", order, wanted)
+    goes_and_returns("B2", app_id, baseline, wanted)
+    apply_by_hand("B3", save_by_hand(app_id, more, OWN_PORT), [])
+    goes_and_returns("B3", app_id, baseline, [])
+    app.signed_in()
+    app.read(state, "after the returns with the ports changed by hand")
+
+
 def before():
     PRIVATE.mkdir(mode=0o700, exist_ok=True)
     app = APPS[APP]()
@@ -1155,6 +1228,8 @@ def before():
         app.files()
         running_logs = logs_of_containers("running")
         keep_and_bring_back(app, app_id, port, baseline, state)
+        if app.has_port_by_hand:
+            port_by_hand(app, app_id, baseline, state)
         state["hidden"] = HIDDEN
         STATE.write_text(json.dumps(state), encoding="utf-8")
         STATE.chmod(0o600)
