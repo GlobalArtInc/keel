@@ -26,6 +26,8 @@ on:
       - 'products/containers/crates/containers-engine/**'
       - 'products/containers/crates/containers-rules/**'
   workflow_dispatch:
+  schedule:
+    - cron: '41 3 * * 1'
 
 permissions:
   contents: read

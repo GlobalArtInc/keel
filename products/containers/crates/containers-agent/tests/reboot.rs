@@ -9,6 +9,10 @@ use keel_containers_rules::spec::Network;
 use serde_json::{Value, json};
 
 const IMAGE: &str = "mirror.gcr.io/library/alpine:3.20";
+const MARIADB: &str = "mirror.gcr.io/library/mariadb:11";
+const POSTGRES: &str = "mirror.gcr.io/library/postgres:16";
+const REDIS: &str = "mirror.gcr.io/library/redis:7";
+const WORKER: &str = "trap 'kill -TERM $worker' USR1; while :; do sleep 8000 & worker=$!; echo $worker >/tmp/worker; wait $worker; done";
 const PATIENCE: Duration = Duration::from_secs(180);
 
 fn given(name: &str) -> String {
@@ -26,9 +30,9 @@ fn said(args: &[&str]) -> String {
     String::from_utf8(answer.stdout).unwrap().trim().to_owned()
 }
 
-fn digest() -> String {
+fn digest_of(image: &str) -> String {
     let format = "{{range .RepoDigests}}{{println .}}{{end}}";
-    let said = said(&["image", "inspect", "--format", format, IMAGE]);
+    let said = said(&["image", "inspect", "--format", format, image]);
     let first = said.lines().next().unwrap();
     first.rsplit_once('@').unwrap().1.to_owned()
 }
@@ -54,7 +58,7 @@ fn a_name_server_without_a_port_of_its_own_is_told_with_its_address() {
     join(&server, 60, "refused");
     let spec = json!({
         "name": "refused",
-        "image": { "reference": IMAGE, "digest": digest() },
+        "image": { "reference": IMAGE, "digest": digest_of(IMAGE) },
         "command": ["sleep", "9000"],
         "networks": [{ "name": "refused", "aliases": [] }],
         "restart": "no",
@@ -77,7 +81,7 @@ fn a_name_server_without_a_port_of_its_own_is_told_with_its_address() {
 #[test]
 #[ignore = "needs a server set up by keel containers setup, see hack/containers-stand/reboot.sh"]
 fn the_containers_the_reboot_finds() {
-    let digest = digest();
+    let digest = digest_of(IMAGE);
     let server = server();
     join(&server, 50, "stand");
     let answering = "exec nc -lk -p 8080 -e echo answers";
@@ -134,7 +138,7 @@ fn the_containers_the_reboot_finds() {
 #[test]
 #[ignore = "needs the containers of the test above, see hack/containers-stand/reboot.sh"]
 fn the_neighbours_are_updated() {
-    let digest = digest();
+    let digest = digest_of(IMAGE);
     let server = server();
     let listed = server.list().unwrap().containers;
     let mut changes: Vec<(OperationId, Progress)> = ["wanted", "older"]
@@ -166,5 +170,38 @@ fn the_neighbours_are_updated() {
             Progress::Finished(Outcome::Failed(failure)) => panic!("{failure:?}"),
             Progress::Going { .. } | Progress::Waiting { .. } => true,
         });
+    }
+}
+
+#[test]
+#[ignore = "needs a server set up by keel containers setup, see hack/containers-stand/checks/85-signals.sh"]
+fn the_containers_that_signal_each_other() {
+    let server = server();
+    let worker = json!(["sh", "-c", WORKER]);
+    let variable = |name: &str, value: &str| json!([{ "name": name, "value": value }]);
+    let empty = variable("MARIADB_ALLOW_EMPTY_ROOT_PASSWORD", "1");
+    let trust = variable("POSTGRES_HOST_AUTH_METHOD", "trust");
+    for (place, (name, image, command, variables)) in [
+        ("signals-a", IMAGE, worker.clone(), json!([])),
+        ("signals-b", IMAGE, worker, json!([])),
+        ("signals-mariadb", MARIADB, json!([]), empty),
+        ("signals-postgres", POSTGRES, json!([]), trust),
+        ("signals-redis", REDIS, json!([]), json!([])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let spec = json!({
+            "name": name,
+            "image": { "reference": image, "digest": digest_of(image) },
+            "command": command,
+            "variables": variables,
+            "init": image == IMAGE,
+            "cpu_millis": 500,
+            "restart": "always",
+        });
+        let request = json!({ "op": op(80 + place), "stack": null, "spec": spec, "start": true });
+        let request: Create = serde_json::from_value(request).unwrap();
+        server.create(&request).unwrap();
     }
 }

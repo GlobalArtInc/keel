@@ -1,4 +1,4 @@
-use std::fs::{self, Permissions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -6,6 +6,8 @@ use keel_containers_agent::{Machine, System};
 use keel_containers_engine::Kind;
 use keel_containers_rules::policy::Policy;
 use keel_containers_rules::ports::{Port, Protocol, Published, Taken, closing, table};
+use nix::sys::stat::Mode;
+use nix::unistd::mkfifo;
 use serde_json::json;
 
 const HEAD: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt\n";
@@ -110,4 +112,59 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     assert_eq!(Vec::from_iter(busy), expected);
     put(base, "proc/net/udp6", &[HEAD, "nonsense\n"].concat());
     assert!(machine("").busy_ports().is_err());
+}
+
+#[test]
+fn a_profile_goes_to_the_parser_and_the_revision_of_the_policy_is_read_without_waiting() {
+    let temporary = tempfile::tempdir().unwrap();
+    let base = temporary.path();
+    let revision = "sys/kernel/security/apparmor/revision";
+    let parser = "#!/bin/sh\necho \"$*\" >\"${0%/*}/asked\"\ncat >\"${0%/*}/given\"\n";
+    let failing = "#!/bin/sh\necho 'AppArmor parser error at line 1' >&2\nexit 1\n";
+    for (place, script, text) in [
+        ("whole", parser, Some("17\n")),
+        ("failing", failing, Some("words\n")),
+        ("quiet", parser, None),
+        ("off", parser, None),
+    ] {
+        put(base, &format!("{place}/usr/sbin/apparmor_parser"), script);
+        if let Some(text) = text {
+            put(base, &format!("{place}/{revision}"), text);
+        }
+    }
+    put(base, &format!("without-parser/{revision}"), "17\n");
+    let quiet = base.join("quiet").join(revision);
+    fs::create_dir_all(quiet.parent().unwrap()).unwrap();
+    mkfifo(&quiet, Mode::S_IRWXU).unwrap();
+    let _kept_open = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&quiet)
+        .unwrap();
+    let policy = json!({ "site_users": { "from": 100_000, "to": 165_535 } });
+    let policy = Policy::parse(&policy).unwrap();
+    let machine = |place: &str| Machine::new(policy.clone(), base.join(place));
+
+    for (place, expected) in [
+        ("whole", Some(17)),
+        ("quiet", Some(0)),
+        ("off", None),
+        ("without-parser", None),
+    ] {
+        assert_eq!(
+            machine(place).policy_revision().unwrap(),
+            expected,
+            "{place}"
+        );
+    }
+    let refused = machine("failing").policy_revision().unwrap_err();
+    assert!(refused.contains("is no revision"), "{refused}");
+
+    machine("whole").load_profile("profile one {}\n").unwrap();
+    let read = |name: &str| fs::read_to_string(base.join("whole/usr/sbin").join(name)).unwrap();
+    assert_eq!(read("asked"), "-Kr\n");
+    assert_eq!(read("given"), "profile one {}\n");
+    let refused = machine("failing").load_profile("profile").unwrap_err();
+    assert!(refused.contains("parser error at line 1"), "{refused}");
+    assert!(machine("without-parser").load_profile("profile").is_err());
 }
