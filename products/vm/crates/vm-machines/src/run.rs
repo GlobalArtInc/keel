@@ -1,0 +1,164 @@
+use keel::prelude::*;
+use keel::sdk::sea_orm::EntityTrait;
+use keel::sdk::serde_json;
+use keel::sdk::system::{CallerOptions, TaskRunner, TaskSpec};
+use keel::types::{ErrorCode, TaskState, TaskTitle};
+use keel_system::cron::api::owner;
+
+use crate::drive::{Carried, Operations};
+use crate::machine;
+use crate::operation::{self, OperationKind, row};
+
+const RUN: &str = "vm.machine.run";
+const TEND: &str = "vm.machine.tend";
+const CLASS: &str = "vm";
+const CREATING: &str = "vm.machine.task.create";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Run {
+    operation: Id,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Tend {
+    node: Id,
+}
+
+pub(crate) struct Job<'a> {
+    pub(crate) operation: &'a str,
+    pub(crate) machine: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) node: &'a Id,
+}
+
+pub(crate) fn run(operations: Arc<Operations>) -> FunctionDef {
+    function::<Run, ()>(RUN)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .level(Level::Admin)
+        .unowned()
+        .internal()
+        .class(CLASS)
+        .resumable()
+        .handler(move |call: Call<Run>| {
+            let operations = Arc::clone(&operations);
+            async move { ran(&call, &operations).await }
+        })
+}
+
+async fn ran(call: &Call<Run>, operations: &Operations) -> Result<()> {
+    let task = call.task();
+    match (operations.carry(call.params().operation, task).await?, task) {
+        (Carried::Stopped(stop), Some(task)) => Err(task.stopped(stop)),
+        (Carried::Refused { error, detail }, _) => {
+            Err(KeelError::unavailable(error).param("detail", detail.unwrap_or_default()))
+        }
+        (Carried::Ended | Carried::Stopped(_), _) => Ok(()),
+    }
+}
+
+pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'_>) -> Result<()> {
+    let Job {
+        operation,
+        machine,
+        name,
+        node,
+    } = job;
+    let tx = call.tx()?;
+    let runner = call.require::<dyn TaskRunner>()?;
+    let spec = TaskSpec {
+        function: RUN.to_owned(),
+        params: json!({ "operation": operation }),
+        principal: owner(),
+        class: format!("{CLASS}:{node}"),
+        sequence: vec![format!("machine:{machine}")],
+        resumable: true,
+        request_id: Some(call.request_id().to_owned()),
+    };
+    let task = runner.enqueue(tx, spec).await?;
+    let title = TaskTitle::new(CREATING)?.with("name", name)?;
+    runner.title(tx, task, title).await?;
+    operation::give(tx, operation, &task).await?;
+    call.after_commit(move |_| async move { runner.wake(task).await });
+    Ok(())
+}
+
+pub(crate) async fn look(operations: &Operations, node: Id) -> Result<()> {
+    let links = operations.links()?;
+    for open in operation::begun_on(&links.db, &node, OperationKind::Create).await? {
+        if end_of_its_task(links.runner.as_ref(), &open)
+            .await?
+            .is_some()
+        {
+            let params = serde_json::to_value(Tend { node })?;
+            let options = CallerOptions::default();
+            links.caller.call(owner(), TEND, params, options).await?;
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn tend() -> FunctionDef {
+    function::<Tend, ()>(TEND)
+        .kind(Kind::Action)
+        .mode(Mode::Write)
+        .level(Level::Admin)
+        .unowned()
+        .internal()
+        .key("node")
+        .handler(|call: Call<Tend>| async move { tended(&call).await })
+}
+
+async fn tended(call: &Call<Tend>) -> Result<()> {
+    let tx = call.tx()?;
+    let runner = call.require::<dyn TaskRunner>()?;
+    let node = &call.params().node;
+    for seen in operation::begun_on(tx, node, OperationKind::Create).await? {
+        let Some(open) = operation::hold(tx, &seen.id).await? else {
+            continue;
+        };
+        if open.is_undone() {
+            continue;
+        }
+        let Some(end) = end_of_its_task(runner.as_ref(), &open).await? else {
+            continue;
+        };
+        if end == TaskState::Cancelled && !open.is_committed() {
+            let cancelled = row::Model {
+                cancel_requested: true,
+                ..open
+            };
+            operation::keep(tx, cancelled).await?;
+            continue;
+        }
+        let machine = machine::Entity::find_by_id(open.machine_id.as_str())
+            .one(tx)
+            .await?
+            .ok_or_else(|| open.unreadable("machine_id"))?;
+        let job = Job {
+            operation: &open.id,
+            machine: &machine.id,
+            name: &machine.name,
+            node,
+        };
+        enqueue(call, job).await?;
+    }
+    Ok(())
+}
+
+async fn end_of_its_task(runner: &dyn TaskRunner, open: &row::Model) -> Result<Option<TaskState>> {
+    let Some(task) = open.task_id.as_deref().and_then(|id| id.parse().ok()) else {
+        return Ok(Some(TaskState::Done));
+    };
+    match runner.state(task).await {
+        Ok(TaskState::Queued | TaskState::Running | TaskState::Interrupted) => Ok(None),
+        Ok(end) => Ok(Some(end)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(Some(TaskState::Done)),
+        Err(error) => Err(error),
+    }
+}

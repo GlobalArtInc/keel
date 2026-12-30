@@ -3,13 +3,17 @@ use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
+use keel::sdk::serde_json;
 
 use crate::machine;
+use crate::numbers::Numbers;
 use crate::view::{not_found, within_transaction};
 
 const BUSY: &str = "vm.machine.error.busy";
 const KIND: &str = "vm.machine.error.operation";
+const ROW: &str = "vm.machine.error.operation_row";
 const RUNNING: &str = "running";
+const DONE: &str = "done";
 
 pub(crate) mod row {
     use keel::sdk::sea_orm;
@@ -116,10 +120,83 @@ impl OperationKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "lowercase")]
+pub(crate) enum Stage {
+    Image,
+    Put,
+    Disk,
+    Seed,
+    Net,
+    Start,
+}
+
+impl Stage {
+    const ALL: [Stage; 6] = [
+        Stage::Image,
+        Stage::Put,
+        Stage::Disk,
+        Stage::Seed,
+        Stage::Net,
+        Stage::Start,
+    ];
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Stage::Image => "image",
+            Stage::Put => "put",
+            Stage::Disk => "disk",
+            Stage::Seed => "seed",
+            Stage::Net => "net",
+            Stage::Start => "start",
+        }
+    }
+}
+
 impl row::Model {
     pub(crate) fn kind(&self) -> Result<OperationKind> {
         OperationKind::from_name(&self.kind)
             .ok_or_else(|| KeelError::internal(KIND).param("id", self.id.as_str()))
+    }
+
+    pub(crate) fn stage(&self) -> Result<Option<Stage>> {
+        let Some(step) = self.step.as_deref() else {
+            return Ok(None);
+        };
+        let known = Stage::ALL.into_iter().find(|stage| stage.as_str() == step);
+        known.map(Some).ok_or_else(|| self.unreadable("step"))
+    }
+
+    pub(crate) fn is_committed(&self) -> bool {
+        self.step.as_deref() == Some(Stage::Start.as_str())
+    }
+
+    pub(crate) fn is_undone(&self) -> bool {
+        self.cancel_requested || self.error.is_some()
+    }
+
+    pub(crate) fn numbers(&self) -> Result<Numbers> {
+        serde_json::from_value(self.numbers.clone())
+            .map_err(|error| self.unreadable("numbers").source(error))
+    }
+
+    pub(crate) fn number(&self, member: &str, id: &str) -> Result<Id> {
+        id.parse().map_err(|_| self.unreadable(member))
+    }
+
+    pub(crate) fn unreadable(&self, member: &str) -> KeelError {
+        KeelError::internal(ROW)
+            .param("id", self.id.as_str())
+            .param("member", member)
+    }
+
+    pub(crate) fn done(self, at: DateTime<Utc>) -> Self {
+        Self {
+            state: DONE.to_owned(),
+            ended_at: Some(at),
+            ..self
+        }
     }
 }
 
@@ -173,6 +250,52 @@ pub(crate) async fn open(db: &Db, machine: &str) -> Result<Option<row::Model>> {
         .filter(row::Column::MachineId.eq(machine))
         .filter(row::Column::EndedAt.is_null())
         .one(db)
+        .await?)
+}
+
+pub(crate) async fn going(db: &Db, id: &Id) -> Result<Option<row::Model>> {
+    Ok(row::Entity::find_by_id(id.to_string())
+        .filter(row::Column::EndedAt.is_null())
+        .one(db)
+        .await?)
+}
+
+pub(crate) async fn hold(tx: &Db, id: &str) -> Result<Option<row::Model>> {
+    within_transaction(tx)?;
+    Ok(row::Entity::find_by_id(id)
+        .filter(row::Column::EndedAt.is_null())
+        .lock_exclusive()
+        .one(tx)
+        .await?)
+}
+
+pub(crate) async fn keep(tx: &Db, row: row::Model) -> Result<()> {
+    row::Entity::update(row::ActiveModel::from(row).reset_all())
+        .exec(tx)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn give(tx: &Db, id: &str, task: &Id) -> Result<()> {
+    row::ActiveModel {
+        id: Set(id.to_owned()),
+        task_id: Set(Some(task.to_string())),
+        ..Default::default()
+    }
+    .update(tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn begun_on(db: &Db, node: &Id, kind: OperationKind) -> Result<Vec<row::Model>> {
+    Ok(row::Entity::find()
+        .filter(row::Column::NodeId.eq(node.to_string()))
+        .filter(row::Column::Kind.eq(kind.as_str()))
+        .filter(row::Column::EndedAt.is_null())
+        .filter(row::Column::CancelRequested.eq(false))
+        .filter(row::Column::Error.is_null())
+        .order_by_asc(row::Column::Id)
+        .all(db)
         .await?)
 }
 
