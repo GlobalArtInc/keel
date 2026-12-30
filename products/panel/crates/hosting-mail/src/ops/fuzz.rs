@@ -34,6 +34,10 @@ fn uid() -> impl Strategy<Value = u32> {
     prop_oneof![any::<u32>(), Just(0), 990..1010u32, 65530..65540u32]
 }
 
+fn uids() -> impl Strategy<Value = Vec<u32>> {
+    prop::collection::vec(uid(), 0..3)
+}
+
 fn files(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder)
         .unwrap()
@@ -48,14 +52,14 @@ proptest! {
 
     #[test]
     fn no_arguments_panic_reach_past_the_folder_or_add_a_line(
-        rows in prop::collection::vec((uid(), text(), text()), 0..5),
+        rows in prop::collection::vec((uids(), text(), text()), 0..5),
         sealed in prop_oneof![any::<String>(), "[A-Za-z0-9+/]{0,80}={0,2}"],
     ) {
         let room = Room::new();
         room.hold("a.test", "one");
         let before = files(&room.path("/"));
         let mut signers = Vec::new();
-        for (uid, domain, selector) in rows {
+        for (uids, domain, selector) in rows {
             if let Ok(name) = Name::of(&domain, &selector) {
                 let file = name.file();
                 prop_assert_eq!(&file, &format!("{domain}_{selector}.key"));
@@ -64,17 +68,19 @@ proptest! {
             }
             let asked = SealedKey { domain: domain.clone(), selector: selector.clone(), sealed: sealed.clone() };
             prop_assert!(room.server().place(asked).is_err());
-            signers.push(Signer { uid, domain, selector });
+            signers.push(Signer { domain, selector, uids });
         }
         if let Ok(rows) = rows_of(signers.clone()) {
-            let written = write(&room.keys(), rows, None).unwrap();
+            let skipped = write(&room.keys(), &rows, true).unwrap();
             let table = fs::read_to_string(room.path(KEYS).join(TABLE)).unwrap();
-            prop_assert_eq!(table.lines().count() + written.skipped.len(), signers.len());
+            let is_kept = |signer: &&Signer| !skipped.iter().any(|name| name.domain == signer.domain);
+            let kept: usize = signers.iter().filter(is_kept).map(|signer| signer.uids.len()).sum();
+            prop_assert_eq!(table.lines().count(), kept);
             for line in table.lines() {
                 let (uid, name) = line.split_once(':').unwrap();
                 prop_assert_eq!(name, "a.test one");
                 let uid: u32 = uid.parse().unwrap();
-                prop_assert!(signers.iter().any(|signer| signer.uid == uid));
+                prop_assert!(signers.iter().any(|signer| signer.uids.contains(&uid)));
                 prop_assert!(uid == 0 || (uid >= 1000 && uid != 65534 && uid != 65535));
             }
         }

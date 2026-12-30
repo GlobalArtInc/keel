@@ -370,9 +370,9 @@ comes_back() {
 sets_the_table() {
   local rows
   rows=$(jq -cn --argjson owner "$(id -u site-a)" --argjson other "$(id -u site-b)" '{signers: [
-    {uid: $owner, domain: "alpha.test", selector: "three"},
-    {uid: $owner, domain: "gamma.test", selector: "one"},
-    {uid: $other, domain: "beta.test", selector: "one"}]}')
+    {domain: "alpha.test", selector: "three", uids: [$owner]},
+    {domain: "gamma.test", selector: "one", uids: [$owner]},
+    {domain: "beta.test", selector: "one", uids: [$other]}]}')
   ask hosting.mail.sign.set "$rows" && jq -e '.ok' <<<"$ANSWER"
 }
 fills_the_table() {
@@ -415,6 +415,21 @@ postfix_hides_the_sender() {
   verdict J6 "the table after that" "filled again" "it is not" fills_the_table
 }
 
+loses_the_table() {
+  local status=0
+  chattr +i "$KEYS"
+  { ask hosting.mail.sign.set '{"signers": []}' && refused_as host.error.io; } || status=1
+  chattr -i "$KEYS"
+  [ "$status" -eq 0 ] && [ -f "$TABLE" ] && [ ! -s "$TABLE" ]
+}
+folder_takes_no_file() {
+  verdict J8 "a new table in a folder that takes no new file" \
+    "refused, and the table of before is emptied" "it is not" loses_the_table
+  takes_effect J8 "the emptied table" becomes_unsigned
+  verdict J8 "the table after that" "filled again" "it is not" fills_the_table
+  takes_effect J8 "the table filled again" becomes_signed_by three
+}
+
 keeps_the_keys_secret() {
   local file
   journalctl --no-pager -b -o cat >work/journal
@@ -447,6 +462,7 @@ keys_of_the_agent() {
     "it does not say so" tells_the_state
   smtp_leads_to_the_signer
   postfix_hides_the_sender
+  folder_takes_no_file
   verdict J7 "the private keys" "in no line of the journal and in no answer" "they are there" \
     keeps_the_keys_secret
 }

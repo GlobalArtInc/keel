@@ -15,9 +15,10 @@ use rustix::io::Errno;
 use rustix::process::geteuid;
 use zeroize::Zeroizing;
 
-use crate::ops::{ERROR_ARGS, ERROR_IO, ERROR_NOT_FOUND};
+use crate::ops::{ERROR_ARGS, ERROR_IO, ERROR_NOT_FOUND, ERROR_UNSUPPORTED};
 use crate::wiring::KEYS;
 
+pub(crate) const KEYS_MAX: usize = 6_000;
 const STAGED: &str = ".new";
 const SUFFIX: &str = ".key";
 const BITS: usize = 2048;
@@ -158,7 +159,7 @@ impl Keys {
     pub(crate) fn key(&self, name: &Name) -> Result<Option<Key>, AgentOpError> {
         let file = name.file();
         let Some((meta, pem)) = self
-            .read(&file)
+            .read(&file, FILE_MAX)
             .map_err(|error| self.failed(&file, &error))?
         else {
             return Ok(None);
@@ -199,6 +200,19 @@ impl Keys {
         Ok(names)
     }
 
+    pub(crate) fn takes(&self, name: &Name) -> Result<(), AgentOpError> {
+        if self.has(name) || self.names()?.len() < KEYS_MAX {
+            return Ok(());
+        }
+        Err(AgentOpError::new(
+            ERROR_UNSUPPORTED,
+            format!(
+                "{} holds {KEYS_MAX} keys and takes no more",
+                self.path.display()
+            ),
+        ))
+    }
+
     pub(crate) fn keep(&self, name: &Name, key: &Key) -> Result<(), AgentOpError> {
         self.put(&name.file(), key.pem()?.as_bytes()).map(drop)
     }
@@ -218,6 +232,14 @@ impl Keys {
             .map_err(|error| self.failed(file, &error))
     }
 
+    pub(crate) fn empty(&self, file: &str) -> Result<bool, AgentOpError> {
+        self.cut(file).or_else(|error| {
+            let path = self.path.join(file);
+            tracing::warn!("{} is not emptied in place: {error}", path.display());
+            self.put(file, b"")
+        })
+    }
+
     pub(crate) fn remove(&self, name: &Name) -> Result<bool, AgentOpError> {
         let file = name.file();
         self.take_away(&file)
@@ -230,7 +252,8 @@ impl Keys {
     }
 
     fn holds(&self, file: &str, content: &[u8]) -> bool {
-        match self.read(file) {
+        let longest = FILE_MAX.max(content.len() as u64);
+        match self.read(file, longest) {
             Ok(Some((meta, found))) => {
                 meta.uid() == self.user
                     && meta.gid() == self.group
@@ -258,6 +281,27 @@ impl Keys {
         Ok(at::fsync(&self.folder)?)
     }
 
+    fn cut(&self, file: &str) -> io::Result<bool> {
+        let opened = match at::openat(&self.folder, file, writing(), Mode::empty()) {
+            Ok(opened) => File::from(opened),
+            Err(Errno::NOENT) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let meta = opened.metadata()?;
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "it is not a plain file",
+            ));
+        }
+        if meta.len() == 0 {
+            return Ok(false);
+        }
+        opened.set_len(0)?;
+        opened.sync_all()?;
+        Ok(true)
+    }
+
     fn take_away(&self, file: &str) -> io::Result<bool> {
         match at::unlinkat(&self.folder, file, AtFlags::empty()) {
             Ok(()) => Ok(true),
@@ -266,9 +310,9 @@ impl Keys {
         }
     }
 
-    fn read(&self, file: &str) -> io::Result<Option<(Metadata, Zeroizing<Vec<u8>>)>> {
+    fn read(&self, file: &str, longest: u64) -> io::Result<Option<(Metadata, Zeroizing<Vec<u8>>)>> {
         match at::openat(&self.folder, file, reading(), Mode::empty()) {
-            Ok(opened) => contents(File::from(opened)).map(Some),
+            Ok(opened) => contents(File::from(opened), longest).map(Some),
             Err(Errno::NOENT) => Ok(None),
             Err(error) => Err(error.into()),
         }
@@ -280,16 +324,19 @@ impl Keys {
 }
 
 pub(crate) fn own_file(path: &Path) -> io::Result<(Metadata, Zeroizing<Vec<u8>>)> {
-    contents(File::from(at::open(path, reading(), Mode::empty())?))
+    contents(
+        File::from(at::open(path, reading(), Mode::empty())?),
+        FILE_MAX,
+    )
 }
 
-fn contents(file: File) -> io::Result<(Metadata, Zeroizing<Vec<u8>>)> {
+fn contents(file: File, longest: u64) -> io::Result<(Metadata, Zeroizing<Vec<u8>>)> {
     let meta = file.metadata()?;
     let size = usize::try_from(meta.len()).unwrap_or(usize::MAX);
-    if !meta.is_file() || meta.len() > FILE_MAX {
+    if !meta.is_file() || meta.len() > longest {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "it is not a plain file of at most 4 MiB",
+            format!("it is not a plain file of at most {longest} bytes"),
         ));
     }
     let mut bytes = Zeroizing::new(Vec::with_capacity(size + 1));
@@ -320,6 +367,10 @@ fn directory() -> OFlags {
 
 fn reading() -> OFlags {
     OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
+}
+
+fn writing() -> OFlags {
+    OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
 }
 
 fn creating() -> OFlags {

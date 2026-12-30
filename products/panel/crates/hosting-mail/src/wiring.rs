@@ -18,6 +18,8 @@ pub const CLEANUP_NAME: &str = "cleanup_service_name";
 pub(crate) const MILTER: &str = "unix:/run/keel-mail-filter/milter.sock";
 const CLEANUP: &str = "cleanup";
 const LOCAL_MILTERS: &str = "non_smtpd_milters";
+const DAEMON_NAME: &str = "milter_macro_daemon_name";
+const DAEMON: &str = "keel-local";
 const HEADER_CHECKS: &str = "header_checks";
 const ORIGIN: &str = "regexp:/etc/keel-mail-filter/origin";
 const MIME_CHECKS: &str = "mime_header_checks";
@@ -113,7 +115,9 @@ impl Wiring {
         let mut ours = self.named(OURS).peekable();
         let asks_the_signer = |entry: &Entry| {
             let milters = entry.option(LOCAL_MILTERS).unwrap_or_default();
-            entry.option(HEADER_CHECKS) == Some(ORIGIN) && milters.contains(MILTER)
+            entry.option(HEADER_CHECKS) == Some(ORIGIN)
+                && entry.option(DAEMON_NAME) == Some(DAEMON)
+                && milters.contains(MILTER)
         };
         pickups.any(|entry| entry.option(CLEANUP_NAME) == Some(OURS))
             && ours.peek().is_some()
@@ -314,6 +318,7 @@ pickup/unix/cleanup_service_name = keel-cleanup
 keel-cleanup/unix/header_checks = regexp:/etc/keel-mail-filter/origin
 keel-cleanup/unix/mime_header_checks =
 keel-cleanup/unix/non_smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, default_action=accept }
+keel-cleanup/unix/milter_macro_daemon_name = keel-local
 submission/inet/syslog_name = postfix/submission
 ";
 
@@ -340,6 +345,7 @@ submission/inet/syslog_name = postfix/submission
                 Reason::NotWired,
                 with("keel-cleanup/inet/header_checks = regexp:/etc/other"),
             ),
+            (Reason::NotWired, SERVICES.replace("= keel-local", "= mail")),
             (
                 Reason::OtherService,
                 with("smtp/inet/cleanup_service_name = keel-cleanup"),

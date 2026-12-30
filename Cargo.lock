@@ -2949,6 +2949,7 @@ dependencies = [
  "rustix",
  "tempfile",
  "tracing",
+ "tracing-subscriber",
  "zeroize",
 ]
 

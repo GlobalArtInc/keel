@@ -2363,15 +2363,22 @@ the panel calls them yet.
 | `hosting.mail.key.make` | `domain`, `selector` | `publicKey`, the value of `p=` in the record, and `sealed`. The agent generates an RSA key of 2048 bits in its own process. When the key is there already, the same one is told again |
 | `hosting.mail.key.place` | `domain`, `selector`, `sealed` | `publicKey`. Writes the key out of its sealed copy after a restore; another key under that name is replaced |
 | `hosting.mail.key.remove` | `domain`, `selector` | `removed`, `false` when it was not there |
-| `hosting.mail.sign.set` | `signers`, the whole table as a list of `uid`, `domain`, `selector` | `skipped`, the rows left out because their key is not there, and `doubt` |
-| `hosting.mail.sign.state` | nothing | `running` and `listening`, whether the unit of the signer is active and its socket takes a connection; `hostname`, the `myhostname` of postfix; `keys`, each with its `publicKey` or `null` for a file that is no key; and `doubt` |
+| `hosting.mail.sign.set` | `signers`, the whole table as a list of `domain`, `selector`, `uids` | `skipped`, the `domain` and `selector` of the entries left out because their key is not there, and `doubt` |
+| `hosting.mail.sign.state` | nothing | `running` and `listening`, whether the unit of the signer is active and its socket takes a connection; `hostname`, the `myhostname` of postfix; `keys`, each with its `publicKey` or `null` for a file that is no key or was not read, which the journal names; and `doubt` |
 
 **What the agent checks itself.** A domain is two or more labels of lowercase letters, digits and inner
 hyphens, at most 253 bytes, and so is the name of the record made from it. A selector is one such label
 of at most 32 bytes. A user of the table is root or has a number from 1000 on, 65534 and 65535 aside, so
-neither `www-data` nor `keel` can be given a domain. The table has at most 10 000 rows and names a user
-and a domain once. Anything else is `host.error.args`, and nothing is written. The refusal repeats no
-domain, selector or sealed key of the call.
+neither `www-data` nor `keel` can be given a domain. The table names a domain once and a user once per
+domain. Anything else is `host.error.args`. The refusal repeats no domain, selector or sealed key of the
+call.
+
+**Bounds.** The directory holds at most 6 000 keys: `make` and `place` of a new name past that are
+`host.error.unsupported`, while a key that is there is still told, replaced and removed. So a panel that
+was taken over cannot fill the disk with keys, and the answer of `sign.state`, at most 676 bytes per key,
+stays under the 4 MiB the panel takes from a node. A table has at most 6 000 domains, 1 000 users per
+domain and 100 000 rows, which leaves every domain that can have a key about 16 users of its account; the
+request with it is one line of at most 1 MiB, as any other.
 
 **The private key stays with the agent.** It is in no answer, no journal line and no error. `sealed` is
 the key under ChaCha20-Poly1305 with a random nonce, bound to its domain and selector as additional
@@ -2390,17 +2397,24 @@ key in the place of a key fails `make`, which never replaces what it cannot read
 change something take one object, so they run one after another and never meet in the directory; none of
 them takes the lock of the host.
 
+**No table is better than an old one.** An old table may name a user who is gone and whose number the next
+user of another account gets. So when a new table is refused, or the directory takes no new file because
+the disk is full, `hosting.mail.sign.set` empties the table that is there, in place, which needs no space,
+and answers the error: no letter is signed until a table is written. The file is not deleted, because
+rspamd keeps in memory a map whose file is gone. When it cannot be emptied either, as on a disk that was
+made read-only, the error says that the old table stays in force.
+
 **The table is only as good as the wiring of postfix.** The signer believes the header that
 `keel-cleanup` puts on a letter. Root may change postfix at any time, so `hosting.mail.sign.set` asks
-`postconf` for the wiring in force before every write. When it is not safe, or postfix cannot be asked,
-the agent writes an empty table, which ends every signature, and says why in `doubt`: a `reason` for the
-panel and a `detail` for people.
+`postconf` for the wiring in force before it looks at the table it was given. When the wiring is not safe,
+or postfix cannot be asked, the agent empties the table, which ends every signature, and says why in
+`doubt`: a `reason` for the panel and a `detail` for people.
 
 | `reason` | When |
 |---|---|
 | `unread` | `postconf` is missing, fails or does not end |
 | `own_filter` | what the setup refuses with `own_milter`: a filter or checks of root for this mail, or `no_header_body_checks` |
-| `not_wired` | `pickup` does not lead to `keel-cleanup`, or a service of that name does not use the rules and the socket of keel |
+| `not_wired` | `pickup` does not lead to `keel-cleanup`, or a service of that name does not use the rules, the socket and the daemon name of keel, without which the signer signs nothing |
 | `other_service` | another service than `pickup` names `keel-cleanup`; a letter from the network would get there with a header of its own making |
 | `sender_line` | `mail_name` holds a control character, or `myhostname` is empty or holds a space or a control character: the rules would not know the line in which postfix names the sender, and a forged one would be the only one left |
 

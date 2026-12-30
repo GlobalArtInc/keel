@@ -851,6 +851,7 @@ if [ "$1" = -xP ]; then
   sed -n -e 's|^  -o cleanup_service_name=|pickup/unix/cleanup_service_name = |p' \
     -e 's|^  -vo \([a-z_]*\)=|pickup/unix/\1 = |p' \
     -e 's|^  -o header_checks=|keel-cleanup/unix/header_checks = |p' \
+    -e 's|^  -o milter_macro_daemon_name=|keel-cleanup/unix/milter_macro_daemon_name = |p' \
     -e 's|^  -o { non_smtpd_milters = |keel-cleanup/unix/non_smtpd_milters = |p' "$here/etc/postfix/master.cf"
   exit
 fi

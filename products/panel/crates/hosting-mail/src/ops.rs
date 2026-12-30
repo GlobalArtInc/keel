@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use keel::setup::{Asked, Setup};
 use rustix::io::{FdFlags, fcntl_setfd, ioctl_fionbio};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, connect, socket};
 
-use crate::keys::{Key, Keys, Name, under};
+use crate::keys::{KEYS_MAX, Key, Keys, Name, under};
 use crate::seal::Seal;
 use crate::wiring::{Doubt, MILTER, UNIT, Wiring};
 
@@ -21,11 +21,14 @@ pub(crate) const ERROR_ARGS: &str = "host.error.args";
 pub(crate) const ERROR_IO: &str = "host.error.io";
 pub(crate) const ERROR_NOT_FOUND: &str = "host.error.not_found";
 pub(crate) const ERROR_POLICY: &str = "host.error.policy";
+pub(crate) const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
 
 const CLASS: &str = "mail_signing";
 const SIGNING: &str = "signing";
 const TABLE: &str = "signers";
-const ROWS_MAX: usize = 10_000;
+pub(crate) const ENTRIES_MAX: usize = KEYS_MAX;
+pub(crate) const UIDS_MAX: usize = 1_000;
+pub(crate) const ROWS_MAX: usize = 100_000;
 const FIRST_PERSON: u32 = 1000;
 const NOBODIES: [u32; 2] = [65534, 65535];
 const SYSTEMCTL: &str = "systemctl";
@@ -52,9 +55,9 @@ pub(crate) struct SealedKey {
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct Signer {
-    pub(crate) uid: u32,
     pub(crate) domain: String,
     pub(crate) selector: String,
+    pub(crate) uids: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -95,7 +98,7 @@ pub(crate) struct Removed {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct Written {
-    pub(crate) skipped: Vec<Signer>,
+    pub(crate) skipped: Vec<KeyName>,
     pub(crate) doubt: Option<Doubt>,
 }
 
@@ -119,7 +122,7 @@ pub(crate) struct State {
     pub(crate) doubt: Option<Doubt>,
 }
 
-type Rows = BTreeMap<(u32, String), Name>;
+type Rows = BTreeMap<String, (Name, BTreeSet<u32>)>;
 
 #[derive(Clone)]
 struct Server {
@@ -160,6 +163,7 @@ impl Server {
     fn make(&self, args: KeyName) -> Result<Made, AgentOpError> {
         let name = Name::of(&args.domain, &args.selector)?;
         let keys = Keys::open(&self.base)?;
+        keys.takes(&name)?;
         let seal = Seal::read(&self.base)?;
         let key = match keys.key(&name)? {
             Some(key) => key,
@@ -175,6 +179,7 @@ impl Server {
     fn place(&self, args: SealedKey) -> Result<Placed, AgentOpError> {
         let name = Name::of(&args.domain, &args.selector)?;
         let keys = Keys::open(&self.base)?;
+        keys.takes(&name)?;
         let secret = Seal::read(&self.base)?.open(&name, &args.sealed)?;
         let key = Key::of_der(&secret).ok_or_else(|| {
             AgentOpError::new(ERROR_POLICY, "what the sealed key holds is not an RSA key")
@@ -192,13 +197,21 @@ impl Server {
     }
 
     fn set(&self, args: Signers) -> Result<Written, AgentOpError> {
-        let rows = rows_of(args.signers)?;
         let keys = Keys::open(&self.base)?;
         let doubt = match self.asking(Wiring::read) {
             Ok(wiring) => wiring.doubt(),
             Err(fault) => Some(Doubt::unread(&fault)),
         };
-        write(&keys, rows, doubt)
+        if let Some(Doubt { reason, detail }) = &doubt
+            && keys.empty(TABLE)?
+        {
+            tracing::warn!(?reason, ?detail, "no mail is signed any more");
+        }
+        let written = rows_of(args.signers).and_then(|rows| write(&keys, &rows, doubt.is_none()));
+        match written {
+            Ok(skipped) => Ok(Written { skipped, doubt }),
+            Err(fault) => Err(unsigned(&keys, fault)),
+        }
     }
 
     fn state(&self) -> Result<State, AgentOpError> {
@@ -223,12 +236,11 @@ impl Server {
             Err(error) if error.key() == ERROR_NOT_FOUND => return Ok(Vec::new()),
             keys => keys?,
         };
-        let held = |name: Name| HeldKey {
-            domain: name.domain().to_owned(),
-            selector: name.selector().to_owned(),
-            public_key: public(&keys, &name),
-        };
-        Ok(keys.names()?.into_iter().map(held).collect())
+        let names = keys.names()?;
+        Ok(names
+            .into_iter()
+            .filter_map(|name| held(&keys, &name))
+            .collect())
     }
 
     fn asking<T>(&self, ask: impl FnOnce(&Setup<'_>) -> T) -> T {
@@ -240,60 +252,99 @@ impl Server {
     }
 }
 
-fn public(keys: &Keys, name: &Name) -> Option<String> {
-    keys.key(name).ok()??.public().ok()
+fn held(keys: &Keys, name: &Name) -> Option<HeldKey> {
+    let public = match keys.key(name) {
+        Ok(None) => return None,
+        Ok(Some(key)) => key.public(),
+        Err(error) => Err(error),
+    };
+    let public_key = public.map_err(|error| {
+        tracing::warn!("the public half of a key is not told: {}", error.detail());
+    });
+    Some(HeldKey {
+        domain: name.domain().to_owned(),
+        selector: name.selector().to_owned(),
+        public_key: public_key.ok(),
+    })
 }
 
 fn rows_of(signers: Vec<Signer>) -> Result<Rows, AgentOpError> {
-    let refused = |why: String| AgentOpError::new(ERROR_ARGS, why);
-    if signers.len() > ROWS_MAX {
-        return Err(refused(format!("the table is over {ROWS_MAX} rows")));
+    let refused = |why: String| Err(AgentOpError::new(ERROR_ARGS, why));
+    if signers.len() > ENTRIES_MAX {
+        return refused(format!("the table is over {ENTRIES_MAX} domains"));
+    }
+    let named: usize = signers.iter().map(|signer| signer.uids.len()).sum();
+    if named > ROWS_MAX {
+        return refused(format!("the table is over {ROWS_MAX} rows"));
     }
     let mut rows = Rows::new();
     for Signer {
-        uid,
         domain,
         selector,
+        uids,
     } in signers
     {
-        if uid != 0 && (uid < FIRST_PERSON || NOBODIES.contains(&uid)) {
-            return Err(refused(format!(
-                "the user {uid} is neither root nor one that owns a site"
-            )));
+        if uids.len() > UIDS_MAX {
+            return refused(format!("one domain has over {UIDS_MAX} users"));
+        }
+        let mut users = BTreeSet::new();
+        for uid in uids {
+            if uid != 0 && (uid < FIRST_PERSON || NOBODIES.contains(&uid)) {
+                return refused(format!(
+                    "the user {uid} is neither root nor one that owns a site"
+                ));
+            }
+            if !users.insert(uid) {
+                return refused(format!("the user {uid} is named twice for one domain"));
+            }
         }
         let name = Name::of(&domain, &selector)?;
-        if rows.insert((uid, domain), name).is_some() {
-            return Err(refused(format!(
-                "the user {uid} has two keys for one domain"
-            )));
+        if rows.insert(domain, (name, users)).is_some() {
+            return refused("one domain is named twice".to_owned());
         }
     }
     Ok(rows)
 }
 
-fn write(keys: &Keys, rows: Rows, doubt: Option<Doubt>) -> Result<Written, AgentOpError> {
+fn write(keys: &Keys, rows: &Rows, is_safe: bool) -> Result<Vec<KeyName>, AgentOpError> {
     let (mut table, mut skipped) = (String::new(), Vec::new());
-    for ((uid, domain), name) in rows {
+    for (domain, (name, uids)) in rows {
         let selector = name.selector();
-        if keys.has(&name) {
-            table.push_str(&format!("{uid}:{domain} {selector}\n"));
+        if keys.has(name) {
+            for uid in uids {
+                table.push_str(&format!("{uid}:{domain} {selector}\n"));
+            }
         } else {
-            let selector = selector.to_owned();
-            skipped.push(Signer {
-                uid,
-                domain,
-                selector,
+            skipped.push(KeyName {
+                domain: domain.clone(),
+                selector: selector.to_owned(),
             });
         }
     }
-    if doubt.is_some() {
-        table.clear();
+    if is_safe {
+        keys.put(TABLE, table.as_bytes())?;
     }
-    let is_changed = keys.put(TABLE, table.as_bytes())?;
-    if is_changed && let Some(Doubt { reason, detail }) = &doubt {
-        tracing::warn!(?reason, ?detail, "no mail is signed any more");
+    Ok(skipped)
+}
+
+fn unsigned(keys: &Keys, fault: AgentOpError) -> AgentOpError {
+    match keys.empty(TABLE) {
+        Ok(was_filled) => {
+            if was_filled {
+                let why = fault.detail();
+                tracing::warn!("no mail is signed until the table is written: {why}");
+            }
+            fault
+        }
+        Err(stuck) => AgentOpError::new(
+            ERROR_IO,
+            format!(
+                "{}; the table of before stays in force: {}",
+                fault.detail(),
+                stuck.detail()
+            ),
+        ),
     }
-    Ok(Written { skipped, doubt })
 }
 
 fn listens(path: &Path) -> bool {
@@ -312,9 +363,10 @@ mod fuzz;
 #[cfg(test)]
 mod tests {
     use std::fs::{self, Permissions};
+    use std::io;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
-    use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+    use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
     use keel::sdk::serde_json;
     use tempfile::TempDir;
@@ -394,6 +446,32 @@ here=${0%/usr/sbin/*}
         }
     }
 
+    #[derive(Clone, Default)]
+    struct Journal(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Journal {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn journal(work: impl FnOnce()) -> String {
+        let journal = Journal::default();
+        let writer = journal.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, work);
+        let bytes = journal.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
     fn named(domain: &str, selector: &str) -> KeyName {
         KeyName {
             domain: domain.to_owned(),
@@ -409,11 +487,11 @@ here=${0%/usr/sbin/*}
         }
     }
 
-    fn signer(uid: u32, domain: &str, selector: &str) -> Signer {
+    fn signer(domain: &str, selector: &str, uids: &[u32]) -> Signer {
         Signer {
-            uid,
             domain: domain.to_owned(),
             selector: selector.to_owned(),
+            uids: uids.to_vec(),
         }
     }
 
@@ -551,9 +629,8 @@ here=${0%/usr/sbin/*}
             symlink(&own, room.key(file)).unwrap();
         }
         assert_eq!(key_of(server.make(named("alpha.test", "one"))), ERROR_IO);
-        let row = signer(0, "alpha.test", "one");
-        let written = server.set(signers(std::slice::from_ref(&row))).unwrap();
-        assert_eq!(written.skipped, [row]);
+        let written = server.set(signers(&[signer("alpha.test", "one", &[0])]));
+        assert_eq!(written.unwrap().skipped, [named("alpha.test", "one")]);
         assert!(fs::symlink_metadata(room.key(TABLE)).unwrap().is_file());
         server.remove(named("alpha.test", "one")).unwrap();
         assert_eq!(fs::read_to_string(&own).unwrap(), "own");
@@ -570,19 +647,18 @@ here=${0%/usr/sbin/*}
     }
 
     #[test]
-    fn the_table_names_every_row_that_has_a_key() {
+    fn the_table_names_every_user_of_a_domain_that_has_a_key() {
         let room = Room::new();
         let server = room.server();
         room.hold("alpha.test", "one");
         room.hold("beta.test", "two");
         let rows = [
-            signer(1001, "beta.test", "two"),
-            signer(1000, "alpha.test", "one"),
-            signer(1000, "beta.test", "one"),
-            signer(0, "alpha.test", "one"),
+            signer("beta.test", "two", &[1001]),
+            signer("alpha.test", "one", &[1000, 0]),
+            signer("gamma.test", "one", &[0, 1000]),
         ];
         let written = server.set(signers(&rows)).unwrap();
-        assert_eq!(written.skipped, [signer(1000, "beta.test", "one")]);
+        assert_eq!(written.skipped, [named("gamma.test", "one")]);
         assert_eq!(written.doubt, None);
         let table = "0:alpha.test one\n1000:alpha.test one\n1001:beta.test two\n";
         assert_eq!(room.table(), table);
@@ -590,25 +666,84 @@ here=${0%/usr/sbin/*}
         assert_eq!(meta.mode() & 0o7777, 0o640);
         server.set(signers(&rows)).unwrap();
         assert_eq!(fs::metadata(room.key(TABLE)).unwrap().ino(), meta.ino());
-
-        let twice = [signer(1000, "a.test", "one"), signer(1000, "a.test", "two")];
-        let many = vec![signer(1000, "a.test", "one"); ROWS_MAX + 1];
-        let system = [1, 999, 65534, 65535].map(|uid| vec![signer(uid, "a.test", "one")]);
-        for rows in system.into_iter().chain([
-            twice.to_vec(),
-            many,
-            vec![signer(1000, "a.test\n0:b.test", "one")],
-        ]) {
-            assert_eq!(
-                key_of(server.set(signers(&rows))),
-                ERROR_ARGS,
-                "{:?}",
-                rows[0]
-            );
-            assert_eq!(room.table(), table);
-        }
         server.set(signers(&[])).unwrap();
         assert_eq!(room.table(), "");
+    }
+
+    #[test]
+    fn a_table_that_is_refused_leaves_nobody_in_the_one_of_before() {
+        let room = Room::new();
+        let server = room.server();
+        room.hold("alpha.test", "one");
+        let good = signers(&[signer("alpha.test", "one", &[1000])]);
+        let users: Vec<u32> = (1000..).take(UIDS_MAX + 1).collect();
+        let entries = |count: usize, uids: &[u32]| -> Vec<Signer> {
+            let entry = |at| signer(&format!("d{at}.test"), "one", uids);
+            (0..count).map(entry).collect()
+        };
+        let system = [1, 999, 65534, 65535].map(|uid| vec![signer("a.test", "one", &[uid])]);
+        for rows in system.into_iter().chain([
+            vec![signer("a.test", "one", &[1000, 1000])],
+            vec![signer("a.test", "one", &[0]), signer("a.test", "two", &[])],
+            vec![signer("a.test\n0:b.test", "one", &[1000])],
+            vec![signer("a.test", "one", &users)],
+            entries(ENTRIES_MAX + 1, &[]),
+            entries(ROWS_MAX / UIDS_MAX + 1, &users[1..]),
+        ]) {
+            server.set(good.clone()).unwrap();
+            assert_eq!(room.table(), "1000:alpha.test one\n");
+            let refused = server.set(signers(&rows));
+            assert_eq!(key_of(refused), ERROR_ARGS, "{:?}", rows[0]);
+            assert_eq!(room.table(), "");
+        }
+        let most = signers(&entries(ROWS_MAX / UIDS_MAX, &users[1..]));
+        assert_eq!(rows_of(most.signers).unwrap().len(), ROWS_MAX / UIDS_MAX);
+    }
+
+    #[test]
+    fn a_table_that_cannot_be_replaced_is_emptied_where_it_stands() {
+        let room = Room::new();
+        let server = room.server();
+        room.hold("alpha.test", "one");
+        let rows = |uids: &[u32]| signers(&[signer("alpha.test", "one", uids)]);
+        server.set(rows(&[0, 1000])).unwrap();
+        let table = room.key(TABLE);
+        let before = fs::metadata(&table).unwrap().ino();
+        fs::create_dir(room.key(".new")).unwrap();
+        assert_eq!(key_of(server.set(rows(&[0]))), ERROR_IO);
+        assert_eq!(room.table(), "");
+        assert_eq!(fs::metadata(&table).unwrap().ino(), before);
+        fs::remove_dir(room.key(".new")).unwrap();
+        server.set(rows(&[0])).unwrap();
+        assert_eq!(room.table(), "0:alpha.test one\n");
+    }
+
+    #[test]
+    fn the_folder_takes_no_more_keys_than_the_state_can_name() {
+        let room = Room::new();
+        let server = room.server();
+        room.hold("alpha.test", "one");
+        let sealed_key = server.make(named("alpha.test", "one")).unwrap().sealed;
+        for at in 1..KEYS_MAX {
+            fs::write(room.key(&format!("d{at}.test_one.key")), "").unwrap();
+        }
+        assert_eq!(
+            key_of(server.make(named("beta.test", "one"))),
+            ERROR_UNSUPPORTED
+        );
+        let placed = server.place(sealed("beta.test", "one", &sealed_key));
+        assert_eq!(key_of(placed), ERROR_UNSUPPORTED);
+        assert!(server.make(named("alpha.test", "one")).is_ok());
+        server.remove(named("d1.test", "one")).unwrap();
+        assert!(server.make(named("beta.test", "one")).is_ok());
+
+        let longest = HeldKey {
+            domain: "d".repeat(253 - "._domainkey.".len() - 1),
+            selector: "s".to_owned(),
+            public_key: Some(SOME.public().unwrap()),
+        };
+        let told = serde_json::to_vec(&longest).unwrap().len() + 1;
+        assert!(told * KEYS_MAX < 4 * 1024 * 1024 - 16 * 1024, "{told}");
     }
 
     #[test]
@@ -617,7 +752,7 @@ here=${0%/usr/sbin/*}
         let server = room.server();
         room.hold("alpha.test", "one");
         fs::write(room.key("beta.test_one.key"), "no key").unwrap();
-        let rows = [signer(1000, "alpha.test", "one")];
+        let rows = [signer("alpha.test", "one", &[1000])];
         let elsewhere = format!("{SERVICES}smtp/inet/cleanup_service_name = keel-cleanup\n");
         type Change<'a> = &'a dyn Fn(&Room);
         let cases: [(Reason, Change<'_>); 2] = [
@@ -631,6 +766,9 @@ here=${0%/usr/sbin/*}
             assert_eq!(server.set(signers(&rows)).unwrap().doubt, None);
             assert_ne!(room.table(), "");
             change(&room);
+            let bad = signers(&[signer("alpha.test", "one", &[1])]);
+            assert_eq!(key_of(server.set(bad)), ERROR_ARGS);
+            assert_eq!(room.table(), "");
             let doubt = server.set(signers(&rows)).unwrap().doubt.unwrap();
             assert_eq!(doubt.reason, reason);
             assert_eq!(room.table(), "");
@@ -659,5 +797,20 @@ here=${0%/usr/sbin/*}
         fs::remove_dir_all(room.path(KEYS)).unwrap();
         assert!(server.state().unwrap().keys.is_empty());
         assert_eq!(key_of(server.set(signers(&rows))), ERROR_NOT_FOUND);
+    }
+    #[test]
+    fn a_key_that_is_not_read_is_told_without_its_half_and_named_in_the_journal() {
+        let room = Room::new();
+        room.hold("alpha.test", "one");
+        fs::write(room.key("beta.test_one.key"), "no key").unwrap();
+        let said = journal(|| {
+            let keys = room.server().state().unwrap().keys;
+            let told = |key: &HeldKey| (key.domain.clone(), key.public_key.is_some());
+            let told: Vec<_> = keys.iter().map(told).collect();
+            let expected = [("alpha.test", true), ("beta.test", false)];
+            assert_eq!(told, expected.map(|(domain, is)| (domain.to_owned(), is)));
+        });
+        assert!(said.contains("beta.test_one.key is not a key"), "{said}");
+        assert!(!said.contains("alpha.test"), "{said}");
     }
 }
