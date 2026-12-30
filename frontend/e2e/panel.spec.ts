@@ -1,7 +1,7 @@
 import type { Envelope } from '@globalart/keel/meta';
 import { API_PREFIX, E2E_SCRIPT, expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page, Response } from '@playwright/test';
-import { areaLink, openArea } from './system-menu';
+import { areaLink, openArea, openMenuItem } from './system-menu';
 
 const TAG = '@panel';
 const HOSTING_USER_VARIABLE = 'KEEL_E2E_HOSTING_USER';
@@ -73,6 +73,8 @@ keelTest.describe('panel beside dns', { tag: TAG }, () => {
         await expect(areaLink(page, area)).toBeVisible();
       }
       await openArea(areaLink(page, 'panel'));
+      await openMenuItem(page, 'hosting.site.list', 'panel/web');
+      await expect(page).toHaveURL(/\/f\/hosting\.site\.list$/);
       await expect(
         page.locator('phx-layout .phx-layout__content > .page > phx-tab-group'),
       ).toHaveCount(0);

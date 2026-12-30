@@ -7,7 +7,6 @@ keelTest.describe('report', () => {
   keelTest('the dns zones report opens from the menu and shows a chart', async ({ page, keel }) => {
     await keel.asUser();
     await openArea(areaLink(page, 'dns/zones'));
-    await expect(page.locator('phx-sidebar[data-menu="dns/zones"]')).toBeVisible();
     await menuItem(page, 'dns.report.zones').click();
     await expect(page).toHaveURL(new RegExp(`${REPORT.replace(/\./g, '\\.')}$`));
 

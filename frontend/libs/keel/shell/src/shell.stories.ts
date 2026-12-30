@@ -994,6 +994,12 @@ export const Workspace: Story = {
       canvasElement.querySelectorAll('phx-tab-bar .cluster_joined [role="tab"]'),
     ).toHaveLength(2);
     await userEvent.click(found(canvasElement, 'keel-areas a[data-area="system"]'));
+    await waitFor(() => expect(groupsOf(canvasElement)).toEqual(['system']));
+    await expect(openPages(canvasElement)).toHaveLength(3);
+    await userEvent.click(
+      found(canvasElement, 'phx-sidebar-item[data-branch="access/users"] > .row > button.item'),
+    );
+    await userEvent.click(found(menuItem(canvasElement, 'keel.principal.list'), 'a'));
     await waitFor(() => expect(openPages(canvasElement)).toHaveLength(4));
     await userEvent.click(found(canvasElement, 'keel-areas a[data-area="demo"]'));
     await waitFor(() => expect(groupsOf(canvasElement)).toEqual(['demo']));
@@ -1006,7 +1012,7 @@ export const Workspace: Story = {
     }
     await userEvent.click(another);
     await waitFor(() => expect(openPages(canvasElement)).toHaveLength(5));
-    await expect(openPages(canvasElement)[3]).toHaveAttribute('aria-selected', 'true');
+    await expect(openPages(canvasElement)[4]).toHaveAttribute('aria-selected', 'true');
     await expect(canvasElement.querySelector('[role="tab"] .tab__parent')).toBeNull();
   },
 };

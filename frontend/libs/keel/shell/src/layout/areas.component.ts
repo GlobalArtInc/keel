@@ -59,6 +59,7 @@ interface AreaRow {
           [href]="row.area.url"
           [attr.data-area]="row.area.id"
           [class.current]="row.area.current"
+          [class.shown]="row.area.shown"
           [attr.aria-current]="row.area.current ? 'true' : null"
           [title]="row.area.label"
           (click)="openArea.emit({ event: $event, area: row.area })"
@@ -155,12 +156,25 @@ interface AreaRow {
         background-color: var(--phx-surface-hover);
       }
     }
-    .area.current {
+    .area.shown {
       color: var(--phx-ink);
       background-color: var(--phx-selected);
     }
-    .area.current phx-icon {
+    .area.shown phx-icon {
       color: var(--phx-accent);
+    }
+    .area.current:not(.shown)::after {
+      position: absolute;
+      top: 7px;
+      left: calc(50% + 18px);
+      width: 8px;
+      height: 8px;
+      content: '';
+      background-color: var(--phx-accent);
+      border-radius: var(--phx-radius-full);
+    }
+    .area.current:not(.shown):has(.count)::after {
+      top: 22px;
     }
     .sign:focus-visible,
     .area:focus-visible {

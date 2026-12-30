@@ -81,6 +81,7 @@ keelTest.describe('dns', () => {
     async ({ page, keel }) => {
       await keel.asUser();
       await openArea(areaLink(page, MENU_AREA));
+      await menuItem(page, 'dns.zone.browse').click();
       await expect(page).toHaveURL(new RegExp(`${ZONE_LIST.replace(/\./g, '\\.')}$`));
       await expect(page.locator(`phx-sidebar[data-menu="${MENU_AREA}"]`)).toBeVisible();
       await expect(menuItem(page, 'dns.zone.browse')).toHaveAttribute('aria-current', 'page');

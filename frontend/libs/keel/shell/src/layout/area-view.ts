@@ -7,6 +7,7 @@ export interface AreaLink {
   url: string;
   badge: number | null;
   current: boolean;
+  shown: boolean;
   divided: boolean;
 }
 

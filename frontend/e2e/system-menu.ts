@@ -175,7 +175,8 @@ export function branchHeader(page: Page, branch: string): Locator {
 
 export async function openArea(area: Locator): Promise<void> {
   await area.click();
-  await expect(area).toHaveAttribute('aria-current', 'true');
+  const id = await area.getAttribute('data-area');
+  await expect(area.page().locator('phx-sidebar')).toHaveAttribute('data-menu', id ?? '');
 }
 
 export async function openMenuItem(page: Page, func: string, branch?: string): Promise<void> {

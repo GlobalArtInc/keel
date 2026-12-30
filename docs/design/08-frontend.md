@@ -1262,22 +1262,33 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
 - The open area is that of the function of the active workspace tab; else that of the nearest earlier
   tab of its block; else the one whose functions share the longest beginning of the name with the
   active one, so `hosting.site.edit` stands in the area of `hosting.site.list`. When nothing says so,
-  on the home screen above all, the area shown last stays, and after a reload it is the first. An area
+  on the home screen above all, the area shown last stays, and after a reload it is the first. The
+  menu shows the open area until the person asks for another. A plain click or Enter on an area shows
+  the menu of that area and changes nothing else: not the screen, the address or the active tab, no
+  tab is added and the focus stays on the area. Every arrival on a screen (a tab, an entry of the
+  menu, a link, the address bar, the history, and a click on the active tab too) puts the menu of the
+  open area back; `/boot` read again does not. An area whose whole menu is one entry, without a switcher, has nothing to show and
+  opens that entry at once, as a click on the entry does. A click on the area whose menu is shown
+  does nothing, and for an area of one entry that is so while the open screen belongs to it. An area
   is a link to its first screen, with the remembered value of its switcher, so Ctrl, Cmd, Shift and
-  the middle button open it in a browser tab, and an item keeps "Open in a new tab". A plain click
-  does nothing when the area is open and the screen belongs to it. Otherwise it goes to the workspace
-  tab of the area that was active last, a child such as the records of a zone included, as that tab
-  stands, and without one opens the first entry, with the value of the switcher. A tab counts as one of
-  the area when its function, or that of an earlier tab of its block, is in the menu of the area, so a
-  screen that was turned off is not returned to. The highlighted entry
-  is that of the active function, else of the nearest earlier tab of the block. The sign, or the name
-  in the header when there is no strip, is a link to `/`. On the home screen the sign has
-  `aria-current="page"`. The menu shows the area shown last, while the strip marks an area, by its
-  background and `aria-current`, only when the open screen belongs to it, so on the home screen none
-  is marked, and with a strip the menu is folded there. There, except on a phone, the menu that slides
-  out is that of the area under the pointer, and once it is out another area takes it only after the
-  pointer has rested 120 ms on it, so a slanted way to an entry changes nothing; pointing opens no
-  address and no tab, and the sign keeps the area shown last.
+  the middle button open it in a browser tab, and an item keeps "Open in a new tab". The highlighted
+  entry is that of the active function, else of the nearest earlier tab of the block, in the menu of
+  the open area only. The menu of another area highlights nothing; its switcher shows the remembered
+  value of the section, else the first choice, and the addresses of its entries are built from it,
+  while the address and the tabs of the open screen are not read. Picking a value there opens a
+  screen, as on the home screen, and the line "Shown only" above the open screen stays as it is, its
+  "Show all" bringing the menu of the screen back.
+- The strip marks the area whose menu is shown by its background and the colour of its icon. When the
+  open screen is of another area, that one has a dot of 8 px in the accent colour at the top right of
+  its icon, below the count when it has one, and `aria-current` stays with the open screen. The sign,
+  or the name in the header when there is no strip, is a link to `/`. On the home screen the sign has
+  `aria-current="page"`, the menu keeps the area shown last and no area is marked, and with a strip
+  the menu is folded there. A click on an area slides the folded menu out with that area, there and
+  when the pin folds it. On a phone the click shows the area in the open drawer, which stays open
+  unless an entry is opened. On the home screen, except on a phone, the menu that slides out is that
+  of the area under the pointer, and once it is out another area takes it only after the pointer has
+  rested 120 ms on it, so a slanted way to an entry changes nothing; pointing opens no address and
+  no tab.
 - A section without `own_menu` of which the caller sees two or more entries is a branch of the menu of
   its area, and so is a section of a section with `own_menu`; `/boot` serves a section without
   `own_menu` that has one visible entry as that entry. A branch header opens and closes the branch and
@@ -1325,7 +1336,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   While there is a query the found entries (`keel.shell.menu.found`) stand in place of the menu; Enter
   opens the first and the down arrow moves to it. An entry that needs a cluster is found and not
   disabled while none is chosen: following it takes the remembered cluster or the first, else goes to
-  `all` or `create`, by the same code that opens the area. What the chosen cluster lacks (`absent`) is
+  `all` or `create`. What the chosen cluster lacks (`absent`) is
   not found, and the lists of clusters are read when the first text is typed. Following a result
   clears the query, closes the sliding menu of a phone and, from the keyboard, puts the focus on the
   highlighted entry. The query is also cleared whenever the shown area changes.
