@@ -4,6 +4,7 @@ mod host;
 mod ports;
 mod refusal;
 mod rows;
+mod spans;
 #[cfg(test)]
 mod tests;
 mod words;

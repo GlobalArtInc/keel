@@ -132,7 +132,11 @@ impl Bench {
         let reply = reply.await;
         match reply.error() {
             None => Ok(reply.data().unwrap().clone()),
-            Some(error) => Err((error.key.clone(), json!(error.params))),
+            Some(error) => {
+                let field = error.fields.first().and_then(|field| field.key.as_ref());
+                let key = field.unwrap_or(&error.key).clone();
+                Err((key, json!(error.params)))
+            }
         }
     }
 
@@ -153,6 +157,15 @@ impl Bench {
         let mut rows = self.rows().await.into_iter();
         rows.find(|row| row["id"] == id).unwrap()
     }
+}
+
+fn add(world: &World, id: &str, rule: Value) {
+    let manage = json!({ "firewall": "manage" });
+    let seen = world.ask(&manage, LOOK, json!({})).unwrap();
+    let mut rules = seen["rules"].clone();
+    rules.as_array_mut().unwrap().push(rule);
+    let change = json!({ "id": id, "over": seen["current"], "rules": rules });
+    world.ask(&manage, CHANGE, change).unwrap();
 }
 
 fn answers(answers: &[(&str, &str)]) -> Value {
@@ -418,5 +431,166 @@ async fn the_screen_sees_what_listens_the_trial_and_the_way_back() {
     assert_eq!(shown["obstacle"]["key"], "guard.refused.watch_only");
     bench.call(OFF, json!({})).await.unwrap();
     assert_eq!(bench.call(GET, json!({})).await.unwrap()["isOn"], false);
+    bench.harness.finish().await;
+}
+
+#[tokio::test]
+async fn no_rule_is_put_over_another_and_a_row_tells_what_every_rule_opens() {
+    let bench = Bench::boot().await;
+    bench.server.with(|world| {
+        world.hear("0.0.0.0:80", "nginx", false);
+        world.hear("0.0.0.0:443", "docker-proxy", true);
+    });
+    let ids =
+        |rows: Vec<Value>| -> Vec<Value> { rows.iter().map(|row| row["id"].clone()).collect() };
+    let off = ["ssh", "panel", "nodes", "tcp-80", "container-tcp-443"];
+    assert_eq!(ids(bench.rows().await), off, "a site beside a container");
+    let usual = [
+        ("ssh", "everyone"),
+        ("panel", "everyone"),
+        ("nodes", "everyone"),
+        ("tcp-80", "everyone"),
+    ];
+    for (extra, expected) in [
+        (("panel", "server"), "guard.error.answered_twice"),
+        (("tcp-1500", "server"), "guard.error.overlaps"),
+    ] {
+        let ports = answers(&[&usual[..], &[extra]].concat());
+        let refused = bench.refused(ON, json!({ "ports": ports })).await;
+        assert_eq!(refused, expected);
+    }
+
+    bench.server.with(World::turn_on);
+    let open = |ports: &str| json!({ "protocol": "tcp", "ports": ports, "openTo": "everyone" });
+    bench.call(OPEN, open("5000-6000")).await.unwrap();
+    bench.call(OPEN, open("8080")).await.unwrap();
+    for inside in ["5432", "6000-6001", "8080-8090"] {
+        let refused = bench.refused(OPEN, open(inside)).await;
+        assert_eq!(refused, "guard.error.overlaps", "{inside}");
+    }
+    let web = json!({ "service": "web", "openTo": "everyone" });
+    bench.call(OPEN, web).await.unwrap();
+    let port = json!({ "protocol": "tcp", "ports": [{ "from": 80, "to": 80 }] });
+    let office = json!({
+        "id": "tcp-80",
+        "what": { "ports": port },
+        "from": { "only": ["198.51.100.7/32"] },
+    });
+    bench.server.with(|world| {
+        add(world, "office", office);
+        world.hear("0.0.0.0:5432", "postgres", false);
+        world.hear("0.0.0.0:8080", "docker-proxy", true);
+    });
+    let own = json!({ "openTo": "addresses", "addresses": ["198.51.100.7"] });
+    let everyone = json!({ "openTo": "everyone", "addresses": [] });
+    for (id, open_to, mark, own, overlaps, can) in [
+        (
+            "tcp-80",
+            "everyone",
+            json!(null),
+            own,
+            json!(["guard.service.web"]),
+            (false, true),
+        ),
+        (
+            "tcp-5432",
+            "everyone",
+            json!("database"),
+            json!(null),
+            json!(["guard.service.port"]),
+            (false, false),
+        ),
+        (
+            "tcp-5000-6000",
+            "everyone",
+            json!("database"),
+            everyone.clone(),
+            json!([]),
+            (true, true),
+        ),
+        (
+            "tcp-8080",
+            "container",
+            json!("container"),
+            everyone,
+            json!([]),
+            (false, true),
+        ),
+    ] {
+        let row = bench.row(id).await;
+        assert_eq!(
+            (&row["openTo"], &row["mark"]),
+            (&json!(open_to), &mark),
+            "{id}"
+        );
+        assert_eq!((&row["own"], &row["overlaps"]), (&own, &overlaps), "{id}");
+        assert_eq!(
+            (&row["canEdit"], &row["canClose"]),
+            (&json!(can.0), &json!(can.1)),
+            "{id}"
+        );
+        let edit = json!({ "id": id, "revision": row["revision"], "openTo": "everyone" });
+        if id == "tcp-80" || id == "tcp-5432" {
+            assert_eq!(
+                bench.refused(EDIT, edit).await,
+                "guard.error.overlaps",
+                "{id}"
+            );
+        }
+    }
+    let ids = ids(bench.rows().await);
+    assert!(!ids.contains(&json!("container-tcp-8080")), "{ids:?}");
+
+    bench.server.with(World::meet_another_firewall);
+    let rows = bench.rows().await;
+    let can = |row: &Value| row["canEdit"] == true || row["canClose"] == true;
+    assert!(!rows.iter().any(can));
+    bench.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_is_given_to_an_address_taken_away_and_closed() {
+    let bench = Bench::boot().await;
+    bench.server.with(|world| {
+        world.turn_on();
+        world.hear("0.0.0.0:6379", "redis-server", false);
+    });
+    let redis = bench.row("tcp-6379").await;
+    assert_eq!(
+        (&redis["openTo"], &redis["isRule"]),
+        (&json!("server"), &json!(false))
+    );
+    let mut edit = json!({
+        "id": "tcp-6379",
+        "revision": redis["revision"],
+        "openTo": "addresses",
+        "addresses": ["198.51.100.7"],
+    });
+    let given = bench.call(EDIT, edit.clone()).await.unwrap();
+    assert_eq!(given["state"], "applied");
+    let redis = bench.row("tcp-6379").await;
+    assert_eq!(
+        (&redis["openTo"], &redis["addresses"]),
+        (&json!("addresses"), &edit["addresses"])
+    );
+
+    edit = json!({ "id": "tcp-6379", "revision": redis["revision"], "openTo": "server" });
+    let taken = bench.call(EDIT, edit).await.unwrap();
+    assert_eq!(taken["state"], "trial");
+    let one = json!({ "id": taken["id"] });
+    bench.call(REVERT, one).await.unwrap();
+    assert_eq!(bench.row("tcp-6379").await["revision"], redis["revision"]);
+
+    let closing = json!({ "id": "tcp-6379", "revision": redis["revision"] });
+    let closed = bench.call(CLOSE, closing.clone()).await.unwrap();
+    bench.server.with(|world| world.enter(1500));
+    let one = json!({ "id": closed["id"] });
+    bench.from(NEW_ADMIN, KEEP, one).await.unwrap();
+    let redis = bench.row("tcp-6379").await;
+    assert_eq!(
+        (&redis["openTo"], &redis["isRule"]),
+        (&json!("server"), &json!(false))
+    );
+    assert_eq!(bench.refused(CLOSE, closing).await, "guard.refused.changed");
     bench.harness.finish().await;
 }

@@ -8,7 +8,7 @@ use super::access::{OpenTo, id_of, ranges, service, sources, what_of};
 use super::firewall::{ADDRESSES_MAX, IS_OFF, NOTE_MAX};
 use super::host::{Done, Loses, change, look};
 use super::refusal::{self, CHANGED, PENDING};
-use super::rows::{Row, Table, in_force, name, revision};
+use super::rows::{Row, Table, in_force, is_apart, name, revision};
 use super::words::Words;
 use super::{MANAGE, READ};
 use crate::ops::Seen;
@@ -22,7 +22,7 @@ const ALREADY_CLOSED: &str = "guard.error.closed";
 const NOBODY: &str = "guard.error.nobody";
 const SERVICE_OR_PORTS: &str = "guard.error.service_or_ports";
 const AT: &str = "addresses";
-const ROWS_MAX: u32 = 1000;
+pub(super) const ROWS_MAX: u32 = 1000;
 const ID_MAX: usize = 80;
 const PORTS_MAX: usize = 200;
 const SERVICE_MAX: usize = 8;
@@ -150,11 +150,13 @@ fn open() -> FunctionDef {
             let from = from.ok_or_else(|| KeelError::validation(NOBODY).field("openTo"))?;
             let seen = look(&call).await?;
             let mut rules = changeable(&seen)?;
+            let words = Words::of(&call)?;
             let id = id_of(&what);
             if rules.iter().any(|rule| rule.id == id || rule.what == what) {
-                let name = name(&Words::of(&call)?, &what);
+                let name = name(&words, &what);
                 return Err(KeelError::conflict(ALREADY_OPEN).param("name", name));
             }
+            is_apart(&seen, &words, &what, rules.iter().map(|rule| &rule.what))?;
             rules.push(Rule {
                 id,
                 what,
@@ -176,23 +178,23 @@ fn edit() -> FunctionDef {
             let seen = look(&call).await?;
             let mut rules = changeable(&seen)?;
             let known = known(&rules, &asked.id, &asked.revision)?;
-            let note = asked.note.trim().to_owned();
-            match (known, from) {
-                (Some(place), Some(from)) => {
-                    let rule = &mut rules[place];
-                    (rule.from, rule.note) = (from, note);
-                }
-                (Some(place), None) => drop(rules.remove(place)),
-                (None, Some(from)) => {
-                    let what = what_of(&asked.id, "id")?;
-                    rules.push(Rule {
-                        id: asked.id.clone(),
-                        what,
-                        from,
-                        note,
-                    });
-                }
-                (None, None) => return Err(KeelError::conflict(ALREADY_CLOSED)),
+            let former = known.map(|place| rules.remove(place));
+            if let Some(from) = from {
+                let what = match former {
+                    Some(former) => former.what,
+                    None => what_of(&asked.id, "id")?,
+                };
+                let others = rules.iter().map(|rule| &rule.what);
+                is_apart(&seen, &Words::of(&call)?, &what, others)?;
+                let rule = Rule {
+                    id: asked.id.clone(),
+                    what,
+                    from,
+                    note: asked.note.trim().to_owned(),
+                };
+                rules.insert(known.unwrap_or(rules.len()), rule);
+            } else if former.is_none() {
+                return Err(KeelError::conflict(ALREADY_CLOSED));
             }
             change(&call, seen.current.as_ref(), &rules, &asked.accept).await
         })

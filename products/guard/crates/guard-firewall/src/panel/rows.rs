@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ipnet::IpNet;
 use keel::prelude::*;
@@ -7,6 +7,9 @@ use keel_guard_rules::rules::{From as Sources, PortRange, Protocol, Rule, Servic
 
 use super::access::{digest, id_of, shown};
 use super::refusal;
+use super::spans::{
+    Ports, holds, is_published, is_within, meets, port_of, ports_of, published, text_of,
+};
 use super::words::Words;
 use crate::ops::Seen;
 
@@ -15,6 +18,7 @@ const OPEN_TO: &str = "guard.port.open_to";
 const MARKS: &str = "guard.port.mark";
 const BROKEN: &str = "guard.refused.broken";
 const CONTAINER: &str = "container-";
+const OVERLAPS: &str = "guard.error.overlaps";
 const KNOWN: [(u16, &str); 5] = [
     (3306, "mariadb"),
     (5432, "postgresql"),
@@ -22,8 +26,6 @@ const KNOWN: [(u16, &str); 5] = [
     (11211, "memcached"),
     (27017, "mongodb"),
 ];
-
-type Ports = Vec<(Protocol, PortRange)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
@@ -62,6 +64,8 @@ pub(super) struct Row {
     program: String,
     #[serde(flatten)]
     access: Access,
+    own: Option<Own>,
+    overlaps: Vec<String>,
     mark: Option<Mark>,
     mark_text: Option<String>,
     note: String,
@@ -91,6 +95,18 @@ pub(super) struct Access {
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 #[schemars(
     crate = "keel::sdk::schemars",
+    rename = "GuardOwn",
+    rename_all = "camelCase"
+)]
+struct Own {
+    open_to: Reach,
+    addresses: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
     rename = "GuardMove",
     rename_all = "camelCase"
 )]
@@ -102,19 +118,37 @@ pub(super) struct Move {
     after: Access,
 }
 
-pub(super) struct Line {
+pub(super) struct Line<'a> {
     pub(super) id: String,
     what: What,
-    rule: Option<Rule>,
-    listeners: Vec<Listener>,
+    ports: Ports,
+    rule: Option<&'a Rule>,
+    listeners: Vec<&'a Listener>,
     is_container: bool,
+}
+
+enum Source<'a> {
+    Rule(&'a Rule),
+    Always(&'a BTreeSet<IpNet>),
+    Container,
+}
+
+struct Opening<'a> {
+    ports: Ports,
+    source: Source<'a>,
+}
+
+struct Reached<'a> {
+    open_to: Reach,
+    addresses: BTreeSet<&'a IpNet>,
+    always_from: BTreeSet<&'a IpNet>,
 }
 
 pub(super) struct Table<'a> {
     seen: &'a Seen,
     words: &'a Words,
-    is_filtered: bool,
-    pub(super) lines: Vec<Line>,
+    openings: Option<Vec<Opening<'a>>>,
+    pub(super) lines: Vec<Line<'a>>,
 }
 
 pub(super) fn in_force(seen: &Seen) -> Result<Option<&[Rule]>> {
@@ -139,12 +173,28 @@ pub(super) fn revision(rule: Option<&Rule>) -> String {
     digest(&json!(rule))
 }
 
+pub(super) fn is_apart<'a>(
+    seen: &Seen,
+    words: &Words,
+    what: &What,
+    others: impl IntoIterator<Item = &'a What>,
+) -> Result<()> {
+    let own = ports_of(seen, what);
+    let mut others = others.into_iter();
+    match others.find(|other| meets(&own, &ports_of(seen, other))) {
+        None => Ok(()),
+        Some(other) => Err(KeelError::conflict(OVERLAPS)
+            .param("name", name(words, what))
+            .param("other", name(words, other))),
+    }
+}
+
 impl<'a> Table<'a> {
-    pub(super) fn new(seen: &'a Seen, words: &'a Words, rules: Option<&[Rule]>) -> Self {
+    pub(super) fn new(seen: &'a Seen, words: &'a Words, rules: Option<&'a [Rule]>) -> Self {
         Self {
             seen,
             words,
-            is_filtered: rules.is_some(),
+            openings: rules.map(|rules| openings(seen, rules)),
             lines: lines(seen, rules.unwrap_or_default()),
         }
     }
@@ -153,40 +203,32 @@ impl<'a> Table<'a> {
         self.lines.iter().map(|line| self.row(line)).collect()
     }
 
-    pub(super) fn offered(&self) -> impl Iterator<Item = &Line> {
+    pub(super) fn offered(&self) -> impl Iterator<Item = &Line<'a>> {
         self.lines.iter().filter(|line| self.is_offered(line))
     }
 
     pub(super) fn opened_by_turning_off(&self) -> Vec<String> {
+        let is_closed = |listener: &Listener| {
+            let is_heard = !listener.address.is_loopback() && !is_published(listener);
+            is_heard && !self.is_open(listener)
+        };
         let closed = self.lines.iter().filter(|line| {
-            let is_heard = !line.listeners.is_empty() && !line.is_loopback_only();
-            is_heard && !line.is_own_request() && self.reach(line) != Reach::Everyone
+            let mut listeners = line.listeners.iter();
+            !line.is_own_request() && listeners.any(|one| is_closed(one))
         });
-        closed
-            .filter(|line| !line.is_container)
-            .map(|line| self.name(line))
-            .collect()
+        closed.map(|line| self.name(line)).collect()
     }
 
     pub(super) fn moves_to(&self, after: &Table<'_>) -> Vec<Move> {
-        let by_id = |table: &Table<'_>| -> BTreeMap<String, Access> {
-            let lines = table.lines.iter().filter(|line| !line.is_own_request());
-            lines
-                .map(|line| (line.id.clone(), table.access(line)))
-                .collect()
-        };
-        let (old, new) = (by_id(self), by_id(after));
-        let mut seen = BTreeSet::new();
+        let mut told = BTreeSet::new();
         let every = after.lines.iter().chain(&self.lines);
         every
-            .filter(|line| !line.is_own_request() && seen.insert(line.id.clone()))
+            .filter(|line| !line.is_own_request() && told.insert(line.id.as_str()))
             .filter_map(|line| {
-                let side = |table: &Table<'_>, known: &BTreeMap<String, Access>| {
-                    let known = known.get(&line.id).cloned();
-                    known.unwrap_or_else(|| table.access(&line.without_rule()))
-                };
-                let (before, after) = (side(self, &old), side(after, &new));
-                (before != after).then(|| Move {
+                let (from, before) = self.side(line);
+                let (to, after) = after.side(line);
+                let is_changed = self.openings.is_some() && from != to;
+                (is_changed || before != after).then(|| Move {
                     id: line.id.clone(),
                     service: known(&line.what),
                     name: self.name(line),
@@ -197,101 +239,118 @@ impl<'a> Table<'a> {
             .collect()
     }
 
-    pub(super) fn name(&self, line: &Line) -> String {
+    fn side(&self, line: &Line<'_>) -> (Option<&Sources>, Access) {
+        match self.lines.iter().find(|one| one.id == line.id) {
+            Some(own) => (own.rule.map(|rule| &rule.from), self.access(own)),
+            None => (None, self.access(&line.without_rule())),
+        }
+    }
+
+    pub(super) fn name(&self, line: &Line<'_>) -> String {
         name(self.words, &line.what)
     }
 
-    fn row(&self, line: &Line) -> Row {
-        let every = ports_of(self.seen, &line.what);
+    fn row(&self, line: &Line<'_>) -> Row {
         let heard: Ports = line
             .listeners
             .iter()
-            .filter_map(|one| {
-                let port = one.port.get();
-                Some((one.protocol, PortRange::new(port, port).ok()?))
-            })
+            .filter_map(|one| port_of(one))
             .collect();
         let is_service = matches!(line.what, What::Service(_));
         let listed = if is_service && !heard.is_empty() {
             &heard
         } else {
-            &every
+            &line.ports
         };
-        let programs: BTreeSet<&str> = line
-            .listeners
-            .iter()
-            .filter_map(|one| one.program.as_deref())
-            .collect();
+        let programs = line.listeners.iter();
+        let programs: BTreeSet<&str> = programs.filter_map(|one| one.program.as_deref()).collect();
         let mark = self.mark(line);
-        let is_settled = self.seen.is_on && self.seen.trial.is_none();
+        let mark_text =
+            mark.map(|mark| self.words.say(&format!("{MARKS}.{}", mark.id()), json!({})));
+        let is_settled = self.seen.is_on && self.seen.trial.is_none() && is_changeable(self.seen);
+        let (is_overlapped, overlaps) = self.overlaps(line);
         Row {
             id: line.id.clone(),
             service: known(&line.what),
             name: self.name(line),
             ports: text_of(listed, !is_service),
-            opens: text_of(&every, !is_service),
+            opens: text_of(&line.ports, !is_service),
             program: Vec::from_iter(programs).join(", "),
             access: self.access(line),
+            own: line.rule.map(Own::from),
+            overlaps,
             mark,
-            mark_text: mark
-                .map(|mark| self.words.say(&format!("{MARKS}.{}", mark.id()), json!({}))),
-            note: line
-                .rule
-                .as_ref()
-                .map(|rule| rule.note.clone())
-                .unwrap_or_default(),
-            revision: revision(line.rule.as_ref()),
+            mark_text,
+            note: line.rule.map(|rule| rule.note.clone()).unwrap_or_default(),
+            revision: revision(line.rule),
             is_rule: line.rule.is_some(),
             is_loopback_only: line.is_loopback_only(),
             is_offered: self.is_offered(line),
-            can_edit: is_settled && !line.is_container,
+            can_edit: is_settled && !line.is_container && !is_overlapped,
             can_close: is_settled && line.rule.is_some(),
         }
     }
 
-    fn is_offered(&self, line: &Line) -> bool {
+    fn overlaps(&self, line: &Line<'_>) -> (bool, Vec<String>) {
+        let mut names = BTreeSet::new();
+        let mut is_overlapped = false;
+        for opening in self.openings.iter().flatten() {
+            if line.is_container || !meets(&opening.ports, &line.ports) {
+                continue;
+            }
+            match opening.source {
+                Source::Rule(rule) if line.rule != Some(rule) => {
+                    is_overlapped = true;
+                    names.insert(name(self.words, &rule.what));
+                }
+                Source::Container => {
+                    names.insert(named(self.words, &opening.ports));
+                }
+                Source::Rule(_) | Source::Always(_) => {}
+            }
+        }
+        (is_overlapped, Vec::from_iter(names))
+    }
+
+    fn is_offered(&self, line: &Line<'_>) -> bool {
         let is_reached = !line.is_loopback_only() && !line.is_container;
-        !self.is_filtered && is_reached && !line.is_own_request()
+        self.openings.is_none() && is_reached && !line.is_own_request()
     }
 
-    fn always_from(&self, line: &Line) -> Option<&BTreeSet<IpNet>> {
-        let is_way_in = matches!(line.what, What::Service(Service::Ssh | Service::Panel));
-        let always = &self.seen.always_from;
-        (self.is_filtered && is_way_in && !always.is_empty()).then_some(always)
+    fn is_open(&self, listener: &Listener) -> bool {
+        let openings = self.openings.as_deref();
+        openings.is_none_or(|openings| {
+            let port = port_of(listener).into_iter().collect::<Ports>();
+            Reached::at(openings, &port).open_to == Reach::Everyone
+        })
     }
 
-    fn reach(&self, line: &Line) -> Reach {
-        let rule = line.rule.as_ref().map(|rule| &rule.from);
-        match rule {
-            _ if line.is_container => Reach::Container,
-            Some(Sources::Everyone) => Reach::Everyone,
-            Some(Sources::Only(_)) => Reach::Addresses,
-            None if self.always_from(line).is_some() => Reach::Addresses,
-            None if self.is_filtered || line.is_loopback_only() => Reach::Server,
-            None => Reach::Everyone,
-        }
-    }
-
-    fn access(&self, line: &Line) -> Access {
-        let empty = BTreeSet::new();
-        let own = match line.rule.as_ref().map(|rule| &rule.from) {
-            Some(Sources::Only(networks)) => networks,
-            _ => &empty,
+    fn access(&self, line: &Line<'_>) -> Access {
+        let is_quiet = line.rule.is_none() && line.is_loopback_only();
+        let reached = match &self.openings {
+            _ if line.is_container => Reached::only(Reach::Container),
+            _ if is_quiet => Reached::only(Reach::Server),
+            None => Reached::only(Reach::Everyone),
+            Some(openings) => Reached::at(openings, &line.ports),
         };
-        let always = self.always_from(line).unwrap_or(&empty);
-        let open_to = self.reach(line);
-        let count = own.union(always).count();
-        let open_text = format!("{OPEN_TO}.{}", open_to.id());
-        let open_text = self.words.say(&open_text, json!({ "count": count }));
+        let count = reached.addresses.union(&reached.always_from).count();
+        let open_text = format!("{OPEN_TO}.{}", reached.open_to.id());
+        let text = |networks: BTreeSet<&IpNet>| -> Vec<String> {
+            networks.into_iter().map(shown).collect()
+        };
         Access {
-            open_to,
-            open_text,
-            addresses: own.iter().map(shown).collect(),
-            always_from: always.iter().map(shown).collect(),
+            open_to: reached.open_to,
+            open_text: self.words.say(&open_text, json!({ "count": count })),
+            addresses: text(reached.addresses),
+            always_from: text(reached.always_from),
         }
     }
 
-    fn mark(&self, line: &Line) -> Option<Mark> {
+    fn mark(&self, line: &Line<'_>) -> Option<Mark> {
+        let is_open_base = |one: &Listener| {
+            !one.address.is_loopback() && alone(one).is_some_and(|what| is_database(&what))
+        };
+        let mut listeners = line.listeners.iter();
         if line.is_container {
             Some(Mark::Container)
         } else if line.listeners.is_empty() {
@@ -300,7 +359,7 @@ impl<'a> Table<'a> {
             Some(Mark::Loopback)
         } else if line.is_own_request() {
             Some(Mark::OwnRequest)
-        } else if is_database(&line.what) && self.reach(line) == Reach::Everyone {
+        } else if listeners.any(|one| is_open_base(one) && self.is_open(one)) {
             Some(Mark::Database)
         } else {
             None
@@ -308,14 +367,68 @@ impl<'a> Table<'a> {
     }
 }
 
-impl Line {
-    pub(super) fn of(rule: &Rule) -> Self {
+impl<'a> Reached<'a> {
+    fn only(open_to: Reach) -> Self {
         Self {
-            id: rule.id.clone(),
-            what: rule.what.clone(),
-            rule: Some(rule.clone()),
-            listeners: Vec::new(),
-            is_container: false,
+            open_to,
+            addresses: BTreeSet::new(),
+            always_from: BTreeSet::new(),
+        }
+    }
+
+    fn at(openings: &[Opening<'a>], ports: &[(Protocol, PortRange)]) -> Self {
+        let mut reached = Self::only(Reach::Server);
+        let mut is_everyone = false;
+        for opening in openings.iter().filter(|one| meets(&one.ports, ports)) {
+            match opening.source {
+                Source::Container => is_everyone = true,
+                Source::Always(networks) => reached.always_from.extend(networks),
+                Source::Rule(rule) => match &rule.from {
+                    Sources::Everyone => is_everyone = true,
+                    Sources::Only(networks) => reached.addresses.extend(networks),
+                },
+            }
+        }
+        if is_everyone {
+            reached.open_to = Reach::Everyone;
+            reached.addresses.clear();
+        } else if !reached.addresses.is_empty() || !reached.always_from.is_empty() {
+            reached.open_to = Reach::Addresses;
+        }
+        reached
+    }
+}
+
+impl From<&Rule> for Own {
+    fn from(rule: &Rule) -> Self {
+        match &rule.from {
+            Sources::Everyone => Self {
+                open_to: Reach::Everyone,
+                addresses: Vec::new(),
+            },
+            Sources::Only(networks) => Self {
+                open_to: Reach::Addresses,
+                addresses: networks.iter().map(shown).collect(),
+            },
+        }
+    }
+}
+
+impl<'a> Line<'a> {
+    fn new(seen: &'a Seen, id: String, what: What, rule: Option<&'a Rule>) -> Self {
+        let ports = ports_of(seen, &what);
+        let is_container = rule.is_some() && is_within(&ports, &published(seen));
+        let listeners = seen.listeners.iter();
+        let listeners = listeners
+            .filter(|one| holds(&ports, one) && (is_container || !is_published(one)))
+            .collect();
+        Self {
+            id,
+            what,
+            ports,
+            rule,
+            listeners,
+            is_container,
         }
     }
 
@@ -323,6 +436,7 @@ impl Line {
         Self {
             id: self.id.clone(),
             what: self.what.clone(),
+            ports: self.ports.clone(),
             rule: None,
             listeners: self.listeners.clone(),
             is_container: self.is_container,
@@ -339,16 +453,16 @@ impl Line {
         self.rule.is_none() && !self.listeners.is_empty() && listeners.all(|one| one.is_own_request)
     }
 
-    fn place(&self, seen: &Seen) -> (usize, u16, Protocol) {
+    fn place(&self) -> (usize, u16, Protocol) {
         let rank = match &self.what {
             What::Service(service) => Service::EVERY.iter().position(|one| one == service),
             What::Ports { .. } => None,
         };
-        let first = ports_of(seen, &self.what).into_iter().next();
-        let first = first.map_or((0, Protocol::Tcp), |(protocol, range)| {
-            (range.from(), protocol)
+        let first = self.ports.first();
+        let (port, protocol) = first.map_or((0, Protocol::Tcp), |(protocol, range)| {
+            (range.from(), *protocol)
         });
-        (rank.unwrap_or(Service::EVERY.len()), first.0, first.1)
+        (rank.unwrap_or(Service::EVERY.len()), port, protocol)
     }
 }
 
@@ -376,17 +490,23 @@ impl Mark {
 }
 
 pub(super) fn name(words: &Words, what: &What) -> String {
-    match known(what) {
-        Some(service) => words.say(&format!("{NAMES}.{service}"), json!({})),
-        None => {
-            let ports = match what {
-                What::Service(_) => Vec::new(),
-                What::Ports { protocol, ports } => with(*protocol, ports),
-            };
-            let port = text_of(&ports, true);
-            words.say(&format!("{NAMES}.port"), json!({ "port": port }))
+    match (known(what), what) {
+        (Some(service), _) => words.say(&format!("{NAMES}.{service}"), json!({})),
+        (None, What::Service(service)) => service.as_str().to_owned(),
+        (None, What::Ports { protocol, ports }) => {
+            let ports: Ports = ports.iter().map(|range| (*protocol, *range)).collect();
+            named(words, &ports)
         }
     }
+}
+
+fn named(words: &Words, ports: &[(Protocol, PortRange)]) -> String {
+    let port = text_of(ports, true);
+    words.say(&format!("{NAMES}.port"), json!({ "port": port }))
+}
+
+fn is_changeable(seen: &Seen) -> bool {
+    seen.is_manageable && seen.is_proven && seen.conflict.is_empty()
 }
 
 fn known(what: &What) -> Option<&'static str> {
@@ -417,95 +537,70 @@ fn database(what: &What) -> Option<&'static str> {
         .map(|(_, name)| name)
 }
 
-fn lines(seen: &Seen, rules: &[Rule]) -> Vec<Line> {
-    let mut covered: Ports = Vec::new();
-    let mut lines: Vec<Line> = Vec::new();
-    for rule in rules {
-        let ports = ports_of(seen, &rule.what);
-        let listeners = seen.listeners.iter();
-        let listeners = listeners.filter(|one| !is_published(one) && holds(&ports, one));
-        lines.push(Line {
-            listeners: listeners.cloned().collect(),
-            ..Line::of(rule)
-        });
-        covered.extend(ports);
+fn alone(listener: &Listener) -> Option<What> {
+    let (protocol, range) = port_of(listener)?;
+    Some(What::Ports {
+        protocol,
+        ports: vec![range],
+    })
+}
+
+fn openings<'a>(seen: &'a Seen, rules: &'a [Rule]) -> Vec<Opening<'a>> {
+    let named = rules.iter().map(|rule| Opening {
+        ports: ports_of(seen, &rule.what),
+        source: Source::Rule(rule),
+    });
+    let ways_in = [Service::Ssh, Service::Panel].map(|service| Opening {
+        ports: ports_of(seen, &What::Service(service)),
+        source: Source::Always(&seen.always_from),
+    });
+    let containers = published(seen).into_iter().map(|port| Opening {
+        ports: vec![port],
+        source: Source::Container,
+    });
+    named.chain(ways_in).chain(containers).collect()
+}
+
+fn lines<'a>(seen: &'a Seen, rules: &'a [Rule]) -> Vec<Line<'a>> {
+    let ruled = rules
+        .iter()
+        .map(|rule| Line::new(seen, rule.id.clone(), rule.what.clone(), Some(rule)));
+    let mut lines: Vec<Line<'a>> = ruled.collect();
+    let published = published(seen);
+    for service in Service::EVERY.map(What::Service) {
+        let line = Line::new(seen, id_of(&service), service, None);
+        let is_taken = lines.iter().any(|one| meets(&one.ports, &line.ports));
+        if !line.listeners.is_empty() && !is_taken && !meets(&published, &line.ports) {
+            lines.push(line);
+        }
     }
-    let mut rest: BTreeMap<String, Line> = BTreeMap::new();
     for listener in &seen.listeners {
+        let Some(what) = alone(listener) else {
+            continue;
+        };
         let is_container = is_published(listener);
-        if !is_container && holds(&covered, listener) {
+        let is_plain = listener.address.is_loopback() || !is_database(&what);
+        let mut around = lines.iter().filter(|line| holds(&line.ports, listener));
+        let is_told = around.any(|line| {
+            if line.is_container != is_container {
+                return line.is_container && line.rule.is_some();
+            }
+            is_container || is_plain || line.what == what
+        });
+        if is_told {
             continue;
         }
-        let port = listener.port.get();
-        let Ok(range) = PortRange::new(port, port) else {
-            continue;
-        };
-        let alone = What::Ports {
-            protocol: listener.protocol,
-            ports: vec![range],
-        };
-        let service = Service::EVERY
-            .into_iter()
-            .map(What::Service)
-            .find(|service| holds(&ports_of(seen, service), listener));
-        let what = service.filter(|_| !is_container).unwrap_or(alone);
         let mut id = id_of(&what);
         if is_container {
             id.insert_str(0, CONTAINER);
         }
-        let line = rest.entry(id.clone()).or_insert_with(|| Line {
-            id,
-            what,
-            rule: None,
-            listeners: Vec::new(),
-            is_container,
-        });
-        line.listeners.push(listener.clone());
-    }
-    lines.extend(rest.into_values());
-    lines.sort_by_cached_key(|line| line.place(seen));
-    lines
-}
-
-fn is_published(listener: &Listener) -> bool {
-    listener.is_container && !listener.address.is_loopback()
-}
-
-fn holds(ports: &[(Protocol, PortRange)], listener: &Listener) -> bool {
-    ports.iter().any(|(protocol, range)| {
-        *protocol == listener.protocol && range.contains(listener.port.get())
-    })
-}
-
-fn ports_of(seen: &Seen, what: &What) -> Ports {
-    match what {
-        What::Ports { protocol, ports } => with(*protocol, ports),
-        What::Service(service) => {
-            let own = seen.services.iter().filter(|one| one.service == *service);
-            own.flat_map(|one| with(one.protocol, &one.ports)).collect()
+        let mut line = Line::new(seen, id, what, None);
+        if is_container {
+            line.is_container = true;
+            line.listeners = vec![listener];
         }
+        lines.push(line);
     }
-}
-
-fn with(protocol: Protocol, ports: &[PortRange]) -> Ports {
-    ports.iter().map(|range| (protocol, *range)).collect()
-}
-
-fn text_of(ports: &[(Protocol, PortRange)], names_protocol: bool) -> String {
-    let texts: BTreeMap<(u16, u16, Option<Protocol>), String> = ports
-        .iter()
-        .map(|(protocol, range)| {
-            let (from, to) = (range.from(), range.to());
-            let mut text = from.to_string();
-            if from != to {
-                text.push_str(&format!("-{to}"));
-            }
-            let told = Some(*protocol).filter(|one| names_protocol && *one == Protocol::Udp);
-            if told.is_some() {
-                text.push_str("/udp");
-            }
-            ((from, to, told), text)
-        })
-        .collect();
-    Vec::from_iter(texts.into_values()).join(", ")
+    lines.sort_by_cached_key(Line::place);
+    lines
 }

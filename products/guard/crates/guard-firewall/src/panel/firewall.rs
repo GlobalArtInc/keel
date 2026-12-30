@@ -4,12 +4,13 @@ use std::num::NonZeroU16;
 
 use keel::prelude::*;
 use keel_guard_agent::{Kept, RolledBack as Former, TrialLook, WayIn, Why};
-use keel_guard_rules::rules::{Rule, Rules};
+use keel_guard_rules::rules::{Rule, Rules, What};
 
 use super::access::{OpenTo, home, id_of, shown, sources, what_of};
 use super::host::{Done, Loses, arrival, ask, change, look};
+use super::ports::ROWS_MAX;
 use super::refusal::{self, Foreign};
-use super::rows::{Move, Table, in_force, unreadable};
+use super::rows::{Move, Table, in_force, is_apart, name, unreadable};
 use super::words::Words;
 use super::{MANAGE, READ};
 use crate::ops::{KEEP, OFF, REVERT, Seen, State};
@@ -22,11 +23,12 @@ const SYSTEM: &str = "guard.refused.system";
 const ALREADY_ON: &str = "guard.error.on";
 pub(super) const IS_OFF: &str = "guard.error.off";
 const UNANSWERED: &str = "guard.error.unanswered";
+const TWICE: &str = "guard.error.answered_twice";
 const ONE_WAY: &str = "guard.error.ports_or_again";
 const OPENS: &str = "guard.firewall.off.opens";
 const ID_MAX: usize = 32;
 const PORT_ID_MAX: usize = 64;
-const ANSWERS_MAX: usize = 200;
+const ANSWERS_MAX: usize = ROWS_MAX as usize;
 pub(super) const ADDRESSES_MAX: usize = 200;
 pub(super) const NOTE_MAX: usize = 200;
 
@@ -340,8 +342,16 @@ fn answered<P>(call: &Call<P>, seen: &Seen, answers: &[Answer]) -> Result<Vec<Ru
         return Err(KeelError::conflict(UNANSWERED).param("names", left.join(", ")));
     }
     let mut rules = Vec::new();
+    let mut told: Vec<What> = Vec::new();
     for (place, answer) in answers.iter().enumerate() {
-        let what = what_of(&answer.id, &format!("ports[{place}].id"))?;
+        let at = format!("ports[{place}].id");
+        let what = what_of(&answer.id, &at)?;
+        if told.contains(&what) {
+            let twice = KeelError::validation(TWICE).field(at);
+            return Err(twice.param("name", name(&words, &what)));
+        }
+        is_apart(seen, &words, &what, &told)?;
+        told.push(what.clone());
         let at = format!("ports[{place}].addresses");
         if let Some(from) = sources(answer.open_to, &answer.addresses, &at)? {
             rules.push(Rule {

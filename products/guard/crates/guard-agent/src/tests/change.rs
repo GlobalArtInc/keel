@@ -425,6 +425,28 @@ fn a_port_of_a_container_is_published_only_where_the_proxy_hears_the_outside() {
 }
 
 #[test]
+fn rules_whose_ports_moved_into_containers_stand_in_the_way_of_no_other_change() {
+    let room = Room::on();
+    let named = &["panel", "ssh", "nodes", "web"];
+    room.change("b", everyone(named, &[8080, 9090])).unwrap();
+    for port in [8080, 9090] {
+        room.facts(|facts| {
+            facts.listeners.push(Listener {
+                is_container: true,
+                ..listener(&format!("0.0.0.0:{port}"), Protocol::Tcp)
+            });
+        });
+    }
+    let more = &["panel", "ssh", "nodes", "web", "mail"];
+    room.change("c", everyone(more, &[8080, 9090])).unwrap();
+    let one_less = room.change("d", everyone(more, &[9090])).unwrap();
+    assert_eq!(one_less, Changed::Applied, "the engine keeps the port open");
+    let back = room.change("e", everyone(more, &[8080, 9090])).unwrap_err();
+    assert_eq!(back.key(), "guard.refused.published");
+    assert_eq!(back.params()["port"], "8080");
+}
+
+#[test]
 fn nothing_is_made_on_the_disk_of_a_server_where_only_the_look_was_asked() {
     let room = Room::new();
     let look = room.guard.look(None).unwrap();

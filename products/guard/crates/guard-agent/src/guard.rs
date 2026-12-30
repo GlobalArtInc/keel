@@ -315,7 +315,7 @@ impl<S: System> Guard<S> {
             return Err(Refused::SshUnknown);
         }
         let server = facts.server();
-        refuse_published(&change.rules, &server)?;
+        refuse_published(old.as_ref(), &change.rules, &server)?;
         let way = change.arrival.map(|arrival| Way::of(arrival, &facts));
         if way == Some(None) {
             return Err(Refused::PanelUnknown);
@@ -572,8 +572,12 @@ fn repeated(store: &Store, stand: &Stand, change: &Change) -> Result<Option<Chan
     }
 }
 
-fn refuse_published(rules: &Rules, server: &Server) -> Result<(), Refused> {
+fn refuse_published(old: Option<&Version>, rules: &Rules, server: &Server) -> Result<(), Refused> {
+    let former = old.map_or(&[][..], |old| old.rules().as_slice());
     for rule in rules.as_slice() {
+        if former.contains(rule) {
+            continue;
+        }
         let What::Ports { protocol, ports } = &rule.what else {
             continue;
         };

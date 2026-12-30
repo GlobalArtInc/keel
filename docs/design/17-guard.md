@@ -215,6 +215,15 @@ in `over` the version it was drawn from. The agent refuses a change drawn from a
 the version again under the lock it writes under. A row of the list carries a `revision`, the digest of its rule, and `edit`
 and `close` name it, so a rule that somebody changed after the list was read is not written over.
 
+**One port, one rule.** `on`, `open` and `edit` refuse a rule that shares a port of one protocol with
+another rule, and name that rule. The duty can still bring two together, when SSH moves to a port that
+is open already, and a container opens its ports past the rules. So who may reach a row is told by
+every rule, `always_from` and every published port that touches its ports, and is never told narrower
+than it is; `own` is what the rule of the row says, and `overlaps` names the others. A row whose ports
+all belong to containers is shown as opened by a container. A database inside a wider rule keeps a row
+of its own. A rule whose port moved into a container since stays and stands in the way of no other
+change: the agent refuses only a new or changed rule for such a port.
+
 **A refusal** of the agent keeps its key and gets a code and its parameters. `guard.refused.locks_out`
 is a conflict whose `losses` list everyone who would lose the way in, as `{ who, address }`; the same
 request with those of them in `accept` that the person agreed to lose is tried. Nothing accepts a loss
