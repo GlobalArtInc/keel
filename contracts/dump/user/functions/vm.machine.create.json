@@ -34,7 +34,7 @@
       "memoryMib": {
         "type": "integer",
         "format": "uint32",
-        "minimum": 1
+        "minimum": 512
       },
       "diskMib": {
         "type": "integer",
