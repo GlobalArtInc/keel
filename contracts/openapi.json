@@ -77227,6 +77227,73 @@
         }
       }
     },
+    "/api/v1/call/vm.machine.cancel": {
+      "post": {
+        "operationId": "vm.machine.cancel",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Cancel",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "null",
+                      "type": "null"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/vm.machine.create": {
       "post": {
         "operationId": "vm.machine.create",
@@ -77663,6 +77730,15 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "detail": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
                         },
                         "system": {
                           "type": [
@@ -93203,11 +93279,15 @@
           "since": {
             "type": "string",
             "format": "date-time"
+          },
+          "canCancel": {
+            "type": "boolean"
           }
         },
         "required": [
           "kind",
-          "since"
+          "since",
+          "canCancel"
         ]
       },
       "VmOperationKind": {

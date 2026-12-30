@@ -1,9 +1,11 @@
 pub mod api;
 mod card;
+mod close;
 mod config;
 mod create;
 mod disk;
 mod drive;
+mod falls;
 pub mod history;
 mod interface;
 mod interface_address;
@@ -73,6 +75,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(listing::node_options())
         .function(card::get())
         .function(create::create())
+        .function(close::cancel())
         .function(history::events())
         .function(record::change())
         .function(run::run(going))

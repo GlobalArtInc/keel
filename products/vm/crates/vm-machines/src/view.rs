@@ -7,19 +7,26 @@ use keel::sdk::system::{Caller, CallerOptions, Texts};
 use keel_system::cron::api::owner;
 use keel_vm_nodes::api::{NodeCard, NodeDirectory};
 
-use crate::{interface, interface_address, machine};
+use crate::close::ORDER;
+use crate::{interface, interface_address, machine, operation};
 
 const NOT_FOUND: &str = "keel.error.not_found";
 const NO_TRANSACTION: &str = "keel.error.read_call_has_no_transaction";
 const CLUSTERS: &str = "vm.node.cluster.options";
 const IMAGES: &str = "vm.image.options";
 const UNIT: &str = "vm.machine.unit";
+const OF_THE_HOST: &str = "host.error.";
+const OF_THE_STORAGE: [&str; 2] = ["vm.image.error.storage", "vm.image.error.room"];
+const OF_THE_OPERATION: [&str; 3] = [operation::KIND, operation::ROW, ORDER];
+const HOST: &str = "vm.machine.error.host";
+const UNTOLD: &str = "-";
 const MIB_IN_GIB: i64 = 1024;
 const MAX_OPTIONS: usize = 100;
 
 pub(crate) struct Words<'a> {
     texts: Arc<dyn Texts>,
     lang: &'a str,
+    is_admin: bool,
 }
 
 impl<'a> Words<'a> {
@@ -27,6 +34,7 @@ impl<'a> Words<'a> {
         Ok(Self {
             texts: call.require::<dyn Texts>()?,
             lang: call.principal().lang.as_str(),
+            is_admin: is_admin(call),
         })
     }
 
@@ -34,6 +42,21 @@ impl<'a> Words<'a> {
         self.texts
             .text(self.lang, key, params)
             .unwrap_or_else(|| key.to_owned())
+    }
+
+    pub(crate) fn reason(&self, key: &str, detail: Option<&str>, about: &About<'_>) -> String {
+        let is_inner = key.starts_with(OF_THE_HOST) || OF_THE_STORAGE.contains(&key);
+        if is_inner && !self.is_admin {
+            return self.say(HOST, &json!({}));
+        }
+        let id = if OF_THE_OPERATION.contains(&key) {
+            about.operation.unwrap_or(UNTOLD)
+        } else {
+            about.machine
+        };
+        let told = detail.filter(|_| self.is_admin).unwrap_or(UNTOLD);
+        let params = json!({ "id": id, "detail": told, "member": told });
+        self.say(key, &params)
     }
 
     pub(crate) fn size(&self, mib: i64) -> String {
@@ -44,6 +67,11 @@ impl<'a> Words<'a> {
         };
         self.say(&format!("{UNIT}.{unit}"), &json!({ "number": number }))
     }
+}
+
+pub(crate) struct About<'a> {
+    pub(crate) machine: &'a str,
+    pub(crate) operation: Option<&'a str>,
 }
 
 pub(crate) struct Card {
@@ -76,16 +104,16 @@ fn allowed<P>(call: &Call<P>) -> Select<machine::Entity> {
 }
 
 pub(crate) async fn reached<P: Send + Sync>(call: &Call<P>, id: &str) -> Result<machine::Model> {
-    let select = if is_admin(call) {
-        allowed(call)
+    let select = allowed(call).filter(machine::Column::Id.eq(id));
+    let machine = select.one(call.db()).await?.ok_or_else(not_found)?;
+    let is_open = is_admin(call)
+        || machine.deleted_at.is_none()
+        || operation::is_never_made(call.db(), &machine.id).await?;
+    if is_open {
+        Ok(machine)
     } else {
-        living(call)
-    };
-    select
-        .filter(machine::Column::Id.eq(id))
-        .one(call.db())
-        .await?
-        .ok_or_else(not_found)
+        Err(not_found())
+    }
 }
 
 pub(crate) async fn cards(db: &Db, machines: &[&str]) -> Result<HashMap<String, Vec<Card>>> {

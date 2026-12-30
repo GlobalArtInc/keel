@@ -10,7 +10,7 @@ use keel_vm_nodes::api::NodeDirectory;
 
 use crate::operation::{self, OperationKind};
 use crate::state::State;
-use crate::view::{Card, Words, cards, clusters, is_admin, reached, system_of, systems};
+use crate::view::{About, Card, Words, cards, clusters, is_admin, reached, system_of, systems};
 use crate::{disk, machine};
 
 pub(crate) const GET: &str = "vm.machine.get";
@@ -35,6 +35,7 @@ struct Running {
     kind: OperationKind,
     step: Option<String>,
     since: DateTime<Utc>,
+    can_cancel: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -51,6 +52,8 @@ struct MachineView {
     state_tone: &'static str,
     operation: Option<Running>,
     previous_error: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    detail: Option<String>,
     system: Option<String>,
     vcpu: i32,
     memory: String,
@@ -168,18 +171,28 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
         .remove(&machine.id)
         .unwrap_or_default();
     let interfaces = card_lines(call, &machine, &cards).await?;
-    let operation = match operation::open(db, &machine.id).await? {
+    let open = operation::open(db, &machine.id).await?;
+    let ended = operation::last_ended(db, &machine.id).await?;
+    let ended = ended.filter(|ended| ended.error.is_some());
+    let told = open.as_ref().or(ended.as_ref());
+    let detail = told.and_then(|told| told.detail.clone()).filter(|_| admin);
+    let previous_error = ended.and_then(|ended| {
+        let detail = ended.detail.as_deref();
+        let about = About {
+            machine: &machine.id,
+            operation: Some(&ended.id),
+        };
+        Some(words.reason(ended.error.as_deref()?, detail, &about))
+    });
+    let operation = match open {
         Some(open) => Some(Running {
             kind: open.kind()?,
+            can_cancel: open.can_be_cancelled(),
             step: open.step,
             since: open.created_at,
         }),
         None => None,
     };
-    let previous_error = operation::last_ended(db, &machine.id)
-        .await?
-        .and_then(|ended| ended.error)
-        .map(|key| words.say(&key, &json!({})));
     let clusters = clusters(call).await?;
     let cluster = if admin || clusters.len() > 1 {
         clusters
@@ -221,6 +234,7 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
         state_tone: tone_name(state.tone()),
         operation,
         previous_error,
+        detail,
         system: system_of(&machine, &systems),
         vcpu: machine.vcpu,
         memory: words.size(machine.memory_mib),

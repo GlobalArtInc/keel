@@ -1,19 +1,17 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ActiveModelTrait, EntityTrait, QuerySelect, Set};
+use keel::sdk::sea_orm::{ActiveModelTrait, Set};
 use keel::sdk::serde_json;
 use keel_vm_addresses::api::Addresses;
 
-use crate::create::SUBJECT;
-use crate::history::{self, Entry, EventKind};
-use crate::operation::{self, Stage, row};
+use crate::close::{announce, cancelled, disordered, held, noted, stuck, undone, unsure};
+use crate::falls::{Falls, fell};
+use crate::history::EventKind;
+use crate::operation::{self, DONE, Stage, row};
 use crate::state::State;
-use crate::view::not_found;
 use crate::{machine, secret};
 
 pub(crate) const CHANGE: &str = "vm.machine.operation.change";
 pub(crate) const IO: &str = "host.error.io";
-const CHANGED: &str = "vm.machine.changed";
-const ORDER: &str = "vm.machine.error.order";
 const ROUNDS: u8 = 3;
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -41,6 +39,18 @@ pub(crate) enum Change {
     Done {
         #[serde(rename = "machineType")]
         machine_type: Option<String>,
+    },
+    Fell {
+        error: String,
+        detail: Option<String>,
+    },
+    Undone,
+    Unsure {
+        detail: Option<String>,
+    },
+    Stuck {
+        error: String,
+        detail: Option<String>,
     },
 }
 
@@ -88,33 +98,59 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
     let Some(open) = operation::hold(tx, &operation.to_string()).await? else {
         return Ok(Verdict::Ended);
     };
-    if open.is_undone() {
-        return Ok(Verdict::Undo);
+    if let Change::Fell { error, detail } = change {
+        let now = call.require::<dyn Clock>()?.now();
+        return kept(tx, fell(open, error, detail.as_deref(), now)?).await;
     }
+    if open.is_undone() {
+        return changed_back(call, open, change).await;
+    }
+    let is_committed = open.is_committed();
     let next = match change {
         Change::Silent { is_silent } => {
-            if open.is_committed() {
+            if is_committed {
                 silent(call, &open, *is_silent).await?;
             }
             return Ok(Verdict::Forward);
         }
         Change::Done { machine_type } => return done(call, open, machine_type.as_deref()).await,
-        Change::Refuse { error, detail } => refused(open, error, detail.clone()),
-        Change::Cancel if open.is_committed() => return Ok(Verdict::Forward),
-        Change::Cancel => row::Model {
-            cancel_requested: true,
-            ..open
-        },
-        Change::Step { step: Stage::Start } if open.is_committed() => return Ok(Verdict::Forward),
-        Change::Step { .. } | Change::Digest { .. } | Change::Back { .. }
-            if open.is_committed() =>
-        {
-            return Err(disordered(&open));
+        Change::Refuse { error, detail } => open.refused(error, detail.clone()),
+        Change::Cancel if is_committed => return Ok(Verdict::Forward),
+        Change::Cancel => {
+            let left = cancelled(call, open).await?;
+            return Ok(left.map_or(Verdict::Ended, |_| Verdict::Undo));
         }
-        Change::Step { step } => at(open, *step),
-        Change::Digest { digest } => summed(open, digest)?,
-        Change::Back { detail } => back(open, detail.clone())?,
+        Change::Step { step: Stage::Start } if is_committed => return Ok(Verdict::Forward),
+        Change::Step { step } if !is_committed && !step.is_way_back() => at(open, *step)?,
+        Change::Digest { digest } if !is_committed => summed(open, digest)?,
+        Change::Back { detail } if !is_committed => back(open, detail.clone())?,
+        _ => return Err(disordered(&open)),
     };
+    kept(tx, next).await
+}
+
+async fn changed_back(
+    call: &Call<OperationChange>,
+    open: row::Model,
+    change: &Change,
+) -> Result<Verdict> {
+    match change {
+        Change::Step { step } if step.is_way_back() => {
+            let next = open.stage()?.and_then(Stage::next_back);
+            if ![open.way_back()?, next].contains(&Some(*step)) {
+                return Err(disordered(&open));
+            }
+            return kept(call.tx()?, at(open, *step)?).await;
+        }
+        Change::Undone => undone(call, open).await?,
+        Change::Unsure { detail } => unsure(call, open, detail.clone()).await?,
+        Change::Stuck { error, detail } => stuck(call, open, error, detail.clone()).await?,
+        _ => return Ok(Verdict::Undo),
+    }
+    Ok(Verdict::Ended)
+}
+
+async fn kept(tx: &Db, next: row::Model) -> Result<Verdict> {
     let verdict = if next.is_undone() {
         Verdict::Undo
     } else {
@@ -124,19 +160,13 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
     Ok(verdict)
 }
 
-fn at(open: row::Model, step: Stage) -> row::Model {
-    row::Model {
-        step: Some(step.as_str().to_owned()),
-        ..open
+fn at(open: row::Model, step: Stage) -> Result<row::Model> {
+    let step = Some(step.as_str().to_owned());
+    if open.step == step {
+        return Ok(open);
     }
-}
-
-fn refused(open: row::Model, error: &str, detail: Option<String>) -> row::Model {
-    row::Model {
-        error: Some(error.to_owned()),
-        detail,
-        ..open
-    }
+    let open = open.with_falls(Falls::default())?;
+    Ok(row::Model { step, ..open })
 }
 
 fn summed(open: row::Model, digest: &str) -> Result<row::Model> {
@@ -158,26 +188,14 @@ fn summed(open: row::Model, digest: &str) -> Result<row::Model> {
 fn back(open: row::Model, detail: Option<String>) -> Result<row::Model> {
     let mut numbers = open.numbers()?;
     if numbers.rounds >= ROUNDS {
-        return Ok(refused(open, IO, detail));
+        return Ok(open.refused(IO, detail));
     }
     numbers.rounds += 1;
     let open = row::Model {
         numbers: serde_json::to_value(numbers)?,
         ..open
     };
-    Ok(at(open, Stage::Image))
-}
-
-fn disordered(open: &row::Model) -> KeelError {
-    KeelError::internal(ORDER).param("id", open.id.as_str())
-}
-
-async fn held(tx: &Db, open: &row::Model) -> Result<machine::Model> {
-    machine::Entity::find_by_id(open.machine_id.as_str())
-        .lock_exclusive()
-        .one(tx)
-        .await?
-        .ok_or_else(not_found)
+    at(open, Stage::Image)
 }
 
 async fn silent(call: &Call<OperationChange>, open: &row::Model, is_silent: bool) -> Result<()> {
@@ -238,39 +256,15 @@ async fn done(
     }
     secret::forget(tx, &id).await?;
     if is_started {
-        let principal = open.principal.as_deref();
-        let principal = principal.map(|principal| open.number("principal", principal));
-        let principal = principal.transpose()?;
-        let node = open.number("node_id", &machine.node_id)?;
-        let entry = Entry {
-            machine: &id,
-            kind: EventKind::Started,
-            reason: None,
-            operation: Some(&call.params().operation),
-            principal: principal.as_ref(),
-            node: Some(&node),
-            at: now,
-        };
-        history::record(tx, entry).await?;
+        noted(tx, &open, &machine, (EventKind::Started, None), now).await?;
     }
     announce(call, &open, &machine)?;
-    operation::keep(tx, open.done(now)).await?;
-    Ok(Verdict::Ended)
-}
-
-fn announce(
-    call: &Call<OperationChange>,
-    open: &row::Model,
-    machine: &machine::Model,
-) -> Result<()> {
-    let id = open.number("machine_id", &machine.id)?;
-    let subject = EventSubject {
-        kind: SUBJECT.to_owned(),
-        id,
-        account_id: Some(open.number("account_id", &machine.account_id)?),
+    let open = row::Model {
+        detail: None,
+        ..open
     };
-    let told = json!({ "id": id, "name": machine.name, "state": machine.state });
-    call.emit_about(CHANGED, subject, &told)
+    operation::keep(tx, open.ended(DONE, now)).await?;
+    Ok(Verdict::Ended)
 }
 
 #[cfg(test)]
@@ -321,12 +315,12 @@ mod tests {
     fn a_disk_goes_back_for_its_image_three_times_and_the_fourth_is_a_refusal() {
         let mut row = open(Some("a"));
         for round in 1..=ROUNDS {
-            row = back(at(row, Stage::Disk), None).unwrap();
+            row = back(at(row, Stage::Disk).unwrap(), None).unwrap();
             assert_eq!(row.stage().unwrap(), Some(Stage::Image));
             assert_eq!(row.numbers().unwrap().rounds, round);
             assert!(!row.is_undone());
         }
-        let row = back(at(row, Stage::Disk), Some("gone".to_owned())).unwrap();
+        let row = back(at(row, Stage::Disk).unwrap(), Some("gone".to_owned())).unwrap();
         assert!(row.is_undone());
         assert_eq!(row.stage().unwrap(), Some(Stage::Disk));
         assert_eq!(

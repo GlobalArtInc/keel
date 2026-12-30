@@ -14,9 +14,10 @@ use keel::types::ErrorCode;
 use keel_system::cron::api::owner;
 use keel_vm_agent::errors::passing;
 use keel_vm_agent::names::{
-    DISK_CREATE, MACHINE_PUT, MACHINE_START, NET_APPLY, NET_CHECK, SEED_WRITE,
+    DISK_CREATE, DISK_TRASH, MACHINE_FORGET, MACHINE_PUT, MACHINE_START, MACHINE_STOP, NET_APPLY,
+    NET_CHECK, NET_DROP, SEED_WRITE,
 };
-use keel_vm_agent::ops::disk::{DiskCreateArgs, DiskSource};
+use keel_vm_agent::ops::disk::{DiskCreateArgs, DiskSource, DiskTrashArgs};
 use keel_vm_agent::ops::machine::{MachineArgs, MachineKept, MachinePutArgs};
 use keel_vm_agent::ops::net::NetCheckArgs;
 use keel_vm_agent::ops::power::MachineStarted;
@@ -26,6 +27,7 @@ use keel_vm_images::api::{Delivered, Delivery, Watch};
 use keel_vm_networks::api::Networks;
 use keel_vm_nodes::api::{Nodes, Remote};
 
+use crate::close::{ORDER, disordered};
 use crate::config::MachineConfig;
 use crate::numbers::Numbers;
 use crate::operation::{self, OperationKind, Stage, row};
@@ -42,9 +44,13 @@ const UNKNOWN: &str = "vm.machine.error.unknown";
 const WANTED: &str = "vm.machine.error.wanted";
 const WRITTEN: &str = "vm.machine.task.written";
 const BUSY: &str = "host.error.busy";
+const DAMAGED: &str = "vm.machine.error.damaged";
+const EXISTS: &str = "host.error.exists";
+const NOT_FOUND: &str = "host.error.not_found";
 const UNAVAILABLE: &str = "host.error.unavailable";
 const NO_STORAGE: &str = "vm.image.error.storage";
 const UNAVAILABLE_LIMIT: usize = 10;
+const DAMAGED_LIMIT: usize = 2;
 const OF_THE_PANEL: &str = "keel.";
 const SECOND: Duration = Duration::from_secs(1);
 const TOLD_EVERY: Duration = Duration::from_secs(10);
@@ -61,6 +67,7 @@ pub(crate) struct Links {
     pub(crate) db: Db,
     pub(crate) caller: Arc<dyn Caller>,
     pub(crate) runner: Arc<dyn TaskRunner>,
+    pub(crate) clock: Arc<dyn Clock>,
     nodes: Arc<dyn Nodes>,
     networks: Arc<dyn Networks>,
     delivery: Arc<dyn Delivery>,
@@ -78,7 +85,6 @@ pub(crate) enum Carried {
 }
 
 struct Script {
-    node: Id,
     storage: Id,
     image: Option<Id>,
     stage: Stage,
@@ -98,6 +104,7 @@ struct Attention<'a> {
     db: &'a Db,
     operation: Id,
     task: Option<&'a TaskHandle>,
+    is_ahead: bool,
     looked: Mutex<Option<Instant>>,
     told: Mutex<Option<Instant>>,
 }
@@ -106,14 +113,18 @@ struct Drive<'a> {
     links: &'a Links,
     remote: Remote,
     request: String,
-    script: Script,
+    node: Id,
+    machine: Id,
+    epoch: i64,
     watch: Attention<'a>,
 }
 
 #[derive(Default)]
 struct Tries {
+    is_back: bool,
     failures: usize,
     unavailable: usize,
+    damaged: usize,
 }
 
 enum Halt {
@@ -138,6 +149,7 @@ impl Operations {
             db: ctx.db(),
             caller: ctx.require::<dyn Caller>()?,
             runner: ctx.require::<dyn TaskRunner>()?,
+            clock: ctx.require::<dyn Clock>()?,
             nodes: ctx.require::<dyn Nodes>()?,
             networks: ctx.require::<dyn Networks>()?,
             delivery: ctx.require::<dyn Delivery>()?,
@@ -157,54 +169,31 @@ impl Operations {
 
     pub(crate) async fn carry(&self, operation: Id, task: Option<&TaskHandle>) -> Result<Carried> {
         let links = self.links()?;
-        let Some(open) = operation::going(&links.db, &operation).await? else {
-            return Ok(Carried::Ended);
-        };
-        if open.is_undone() {
-            return Ok(undone(open));
-        }
-        let script = links.script(&open).await?;
-        let node = script.node;
         let request = Id::generate().to_string();
-        let drive = Drive {
-            links,
-            remote: links.nodes.host(&node, &request)?,
-            request,
-            script,
-            watch: Attention {
-                db: &links.db,
-                operation,
-                task,
-                looked: Mutex::default(),
-                told: Mutex::default(),
-            },
-        };
-        match drive.run().await {
-            Ok(()) | Err(Halt::Ended) => Ok(Carried::Ended),
-            Err(Halt::Undone) => {
-                let open = operation::going(&links.db, &operation).await?;
-                Ok(open.map_or(Carried::Ended, undone))
+        let told = links.carried(operation, task, &request).await;
+        if let Err(error) = &told {
+            let fell = Change::Fell {
+                error: named(error.key()),
+                detail: detail_of(error),
+            };
+            if let Err(error) = links.change(operation, &request, fell).await {
+                tracing::error!(%operation, error = %error, "why the task of an operation failed is not written down, the next look at the node counts it");
             }
-            Err(Halt::Stopped(stop)) => {
-                if stop == TaskStop::Cancelled {
-                    drive.give_up().await;
-                    links.nodes.poke(&node);
-                }
-                Ok(Carried::Stopped(stop))
-            }
-            Err(Halt::Refused(error) | Halt::Broken(error)) => Err(error),
         }
+        told
     }
 }
 
-fn undone(open: row::Model) -> Carried {
-    let detail = open.detail;
-    open.error
-        .map_or(Carried::Ended, |error| Carried::Refused { error, detail })
-}
-
 impl Links {
-    async fn script(&self, open: &row::Model) -> Result<Script> {
+    async fn carried(
+        &self,
+        operation: Id,
+        task: Option<&TaskHandle>,
+        request: &str,
+    ) -> Result<Carried> {
+        let Some(open) = operation::going(&self.db, &operation).await? else {
+            return Ok(Carried::Ended);
+        };
         if open.kind()? != OperationKind::Create {
             return Err(open.unreadable("kind"));
         }
@@ -212,6 +201,75 @@ impl Links {
             .one(&self.db)
             .await?
             .ok_or_else(|| open.unreadable("machine_id"))?;
+        let own = |member: &str, id: &str| id.parse::<Id>().map_err(|_| machine.unreadable(member));
+        let node = own("node", &machine.node_id)?;
+        let mut drive = Drive {
+            links: self,
+            remote: self.nodes.host(&node, request)?,
+            request: request.to_owned(),
+            node,
+            machine: own("id", &machine.id)?,
+            epoch: machine.epoch,
+            watch: Attention {
+                db: &self.db,
+                operation,
+                task,
+                is_ahead: !open.is_undone(),
+                looked: Mutex::default(),
+                told: Mutex::default(),
+            },
+        };
+        let mut told = Err(Halt::Undone);
+        if drive.watch.is_ahead {
+            let script = match self.script(&open, &machine).await {
+                Err(_) if operation::going(&self.db, &operation).await?.is_none() => {
+                    return self.end_of(&operation).await;
+                }
+                script => script?,
+            };
+            told = drive.run(&script).await;
+        }
+        if matches!(told, Err(Halt::Undone)) {
+            drive.watch.is_ahead = false;
+            told = drive.back().await;
+        }
+        match told {
+            Ok(()) | Err(Halt::Ended) => self.end_of(&operation).await,
+            Err(Halt::Stopped(stop)) => {
+                if stop == TaskStop::Cancelled {
+                    drive.give_up().await;
+                    self.nodes.poke(&node);
+                }
+                Ok(Carried::Stopped(stop))
+            }
+            Err(Halt::Undone) => Err(disordered(&open)),
+            Err(Halt::Refused(error) | Halt::Broken(error)) => Err(error),
+        }
+    }
+
+    async fn end_of(&self, operation: &Id) -> Result<Carried> {
+        let ended = operation::by_id(&self.db, operation).await?;
+        let refused = ended.and_then(|row| Some((row.error?, row.detail)));
+        Ok(
+            refused.map_or(Carried::Ended, |(error, detail)| Carried::Refused {
+                error,
+                detail,
+            }),
+        )
+    }
+
+    async fn change(&self, operation: Id, request: &str, change: Change) -> Result<Verdict> {
+        let params = serde_json::to_value(OperationChange { operation, change })?;
+        let options = CallerOptions {
+            request_id: Some(request.to_owned()),
+            task: None,
+        };
+        let told = self.caller.call(owner(), CHANGE, params, options).await?;
+        let Answer { verdict } = serde_json::from_value(told)?;
+        Ok(verdict)
+    }
+
+    async fn script(&self, open: &row::Model, machine: &machine::Model) -> Result<Script> {
         let Numbers {
             put,
             seed,
@@ -234,14 +292,13 @@ impl Links {
             storage,
             size_mib: u64::try_from(row.size_mib).map_err(|_| machine.unreadable("disk"))?,
         };
-        let spec = self.spec(&machine, &disk).await?;
+        let spec = self.spec(machine, &disk).await?;
         let args = |operation| MachineArgs {
             operation,
             machine: id,
             epoch: machine.epoch,
         };
         Ok(Script {
-            node: own("node", &machine.node_id)?,
             storage: own("storage", &row.storage_id)?,
             image: machine
                 .image_id
@@ -318,7 +375,7 @@ impl Watch for Attention<'_> {
         if let Some(stop) = self.of_the_task() {
             return Ok(Some(stop));
         }
-        if !is_due(&self.looked, SECOND) {
+        if !self.is_ahead || !is_due(&self.looked, SECOND) {
             return Ok(None);
         }
         let open = operation::going(self.db, &self.operation).await?;
@@ -350,12 +407,12 @@ fn is_due(last: &Mutex<Option<Instant>>, every: Duration) -> bool {
 }
 
 impl Drive<'_> {
-    async fn run(&self) -> Step<()> {
-        match self.forward().await {
+    async fn run(&self, script: &Script) -> Step<()> {
+        match self.forward(script).await {
             Err(Halt::Refused(error)) => {
                 let (error, detail) = (named(error.key()), detail_of(&error));
                 let Attention { operation, .. } = self.watch;
-                tracing::warn!(%operation, node = %self.script.node, key = error, detail, "a machine is not created");
+                tracing::warn!(%operation, node = %self.node, key = error, detail, "a machine is not created");
                 self.change(Change::Refuse { error, detail }).await?;
                 Err(Halt::Undone)
             }
@@ -363,21 +420,21 @@ impl Drive<'_> {
         }
     }
 
-    async fn forward(&self) -> Step<()> {
-        let script = &self.script;
+    async fn forward(&self, script: &Script) -> Step<()> {
         let mut stage = script.stage;
         loop {
             self.heed().await?;
             self.change(Change::Step { step: stage }).await?;
             stage = match stage {
-                Stage::Image => self.image().await?,
+                Stage::Image => self.image(script).await?,
                 Stage::Put => {
                     self.ask::<_, MachineKept>(MACHINE_PUT, &script.put).await?;
                     Stage::Disk
                 }
-                Stage::Disk => self.disk().await?,
+                Stage::Disk => self.disk(script).await?,
                 Stage::Seed => {
-                    self.ask::<_, ()>(SEED_WRITE, &self.seed().await?).await?;
+                    let seed = self.seed(script).await?;
+                    self.ask::<_, ()>(SEED_WRITE, &seed).await?;
                     Stage::Net
                 }
                 Stage::Net => {
@@ -389,25 +446,83 @@ impl Drive<'_> {
                     }
                     Stage::Start
                 }
-                Stage::Start => return self.start().await,
+                Stage::Start => return self.start(script).await,
+                Stage::Stop | Stage::Trash | Stage::Forget | Stage::Drop => {
+                    return Err(Halt::Undone);
+                }
             };
         }
     }
 
-    async fn image(&self) -> Step<Stage> {
-        let Script {
-            image,
-            node,
-            storage,
-            ..
-        } = &self.script;
+    async fn back(&self) -> Step<()> {
+        let open = operation::going(&self.links.db, &self.watch.operation).await?;
+        let open = open.ok_or(Halt::Ended)?;
+        let mut next = open.way_back()?;
+        while let Some(stage) = next {
+            self.heed().await?;
+            self.change_back(Change::Step { step: stage }).await?;
+            match self.taken_back(stage, &open.numbers()?).await {
+                Err(Halt::Refused(error)) => return self.stay(stage, &error).await,
+                told => told?,
+            }
+            next = stage.next_back();
+        }
+        self.change_back(Change::Undone).await
+    }
+
+    async fn taken_back(&self, stage: Stage, numbers: &Numbers) -> Step<()> {
+        let (machine, epoch) = (self.machine, self.epoch);
+        let args = |operation| MachineArgs {
+            operation,
+            machine,
+            epoch,
+        };
+        match stage {
+            Stage::Stop => match self.ask(MACHINE_STOP, &args(numbers.stop)).await {
+                Err(Halt::Refused(error)) if error.key() == NOT_FOUND => Ok(()),
+                told => told,
+            },
+            Stage::Trash => {
+                let trash = DiskTrashArgs {
+                    operation: numbers.trash,
+                    machine,
+                    epoch,
+                    disk: None,
+                };
+                self.ask(DISK_TRASH, &trash).await
+            }
+            Stage::Forget => self.ask(MACHINE_FORGET, &args(numbers.forget)).await,
+            Stage::Drop => self.ask(NET_DROP, &args(numbers.drop)).await,
+            _ => Err(Halt::Undone),
+        }
+    }
+
+    async fn stay(&self, stage: Stage, error: &KeelError) -> Step<()> {
+        let detail = detail_of(error);
+        let key = named(error.key());
+        let Attention { operation, .. } = self.watch;
+        tracing::error!(%operation, node = %self.node, step = stage.as_str(), key, detail, "a machine that is not created stays on its node with everything it holds");
+        let may_run = stage == Stage::Stop || (stage == Stage::Trash && key == EXISTS);
+        self.change_back(if may_run {
+            Change::Unsure { detail }
+        } else {
+            Change::Stuck { error: key, detail }
+        })
+        .await
+    }
+
+    async fn image(&self, script: &Script) -> Step<Stage> {
+        let Script { image, storage, .. } = script;
         let gone = || Halt::Refused(KeelError::conflict(IMAGE_GONE));
         let image = image.as_ref().ok_or_else(gone)?;
         let mut silences = 0;
         loop {
             self.heed().await?;
             let delivery = &self.links.delivery;
-            match delivery.advance(image, node, storage, &self.watch).await {
+            match delivery
+                .advance(image, &self.node, storage, &self.watch)
+                .await
+            {
                 Ok(Delivered::Ready { digest }) => {
                     self.change(Change::Digest { digest }).await?;
                     return Ok(Stage::Put);
@@ -431,7 +546,7 @@ impl Drive<'_> {
         }
     }
 
-    async fn disk(&self) -> Step<Stage> {
+    async fn disk(&self, script: &Script) -> Step<Stage> {
         let Numbers {
             disk,
             digest,
@@ -439,11 +554,11 @@ impl Drive<'_> {
             ..
         } = self.numbers().await?;
         let digest = digest.ok_or_else(|| KeelError::internal(NO_DIGEST))?;
-        let DiskSpec { id, size_mib, .. } = self.script.disk;
+        let DiskSpec { id, size_mib, .. } = script.disk;
         let args = DiskCreateArgs {
             operation: disk,
-            machine: self.script.put.machine,
-            epoch: self.script.put.epoch,
+            machine: self.machine,
+            epoch: self.epoch,
             disk: id,
             from: DiskSource::Image { digest },
             size_mib,
@@ -459,36 +574,31 @@ impl Drive<'_> {
         }
     }
 
-    async fn seed(&self) -> Step<SeedWriteArgs> {
-        let MachinePutArgs {
-            machine,
-            epoch,
-            spec,
-            ..
-        } = &self.script.put;
+    async fn seed(&self, script: &Script) -> Step<SeedWriteArgs> {
+        let (machine, epoch) = (self.machine, self.epoch);
         let Links { db, cipher, .. } = self.links;
         let unreadable = || KeelError::internal(NO_SECRET).param("id", machine.to_string());
-        let secrets = secret::read(db, cipher.as_ref(), machine).await?;
+        let secrets = secret::read(db, cipher.as_ref(), &machine).await?;
         let secrets = secrets.ok_or_else(unreadable)?;
         let secrets: SeedSecrets =
             serde_json::from_str(secrets.expose()).map_err(|_| unreadable())?;
         Ok(SeedWriteArgs {
-            operation: self.script.seed,
-            machine: *machine,
-            epoch: *epoch,
+            operation: script.seed,
+            machine,
+            epoch,
             sources: SeedSources {
-                instance: self.script.instance,
-                hostname: spec.name.clone(),
-                addresses: self.script.addresses.clone(),
+                instance: script.instance,
+                hostname: script.put.spec.name.clone(),
+                addresses: script.addresses.clone(),
                 secrets: Some(secrets),
             },
             sealed: false,
         })
     }
 
-    async fn start(&self) -> Step<()> {
-        let Script { net, start, .. } = &self.script;
-        let mut is_unknown = self.script.is_unknown;
+    async fn start(&self, script: &Script) -> Step<()> {
+        let Script { net, start, .. } = script;
+        let mut is_unknown = script.is_unknown;
         let mut tries = Tries::default();
         loop {
             let ruled: Result<()> = self.attended(self.remote.op(NET_APPLY, net)).await?;
@@ -515,7 +625,7 @@ impl Drive<'_> {
         let machine_type = machine_type.filter(|name| {
             let is_known = is_a_word(name);
             if !is_known {
-                let machine = self.script.put.machine;
+                let Self { machine, .. } = self;
                 tracing::warn!(%machine, "the node named the type of a machine in a way the panel does not keep");
             }
             is_known
@@ -524,7 +634,7 @@ impl Drive<'_> {
             Verdict::Ended => Ok(()),
             Verdict::Undo => Err(Halt::Undone),
             Verdict::Forward => Err(Halt::Broken(
-                KeelError::internal(WANTED).param("id", self.script.put.machine.to_string()),
+                KeelError::internal(WANTED).param("id", self.machine.to_string()),
             )),
         }
     }
@@ -549,18 +659,21 @@ impl Drive<'_> {
         }
     }
 
+    async fn change_back(&self, change: Change) -> Step<()> {
+        match self.verdict(change).await? {
+            Verdict::Undo => Ok(()),
+            Verdict::Ended => Err(Halt::Ended),
+            Verdict::Forward => {
+                let operation = self.watch.operation.to_string();
+                let turned = KeelError::internal(ORDER).param("id", operation);
+                Err(Halt::Broken(turned))
+            }
+        }
+    }
+
     async fn verdict(&self, change: Change) -> Result<Verdict> {
-        let params = serde_json::to_value(OperationChange {
-            operation: self.watch.operation,
-            change,
-        })?;
-        let options = CallerOptions {
-            request_id: Some(self.request.clone()),
-            task: None,
-        };
-        let told = self.links.caller.call(owner(), CHANGE, params, options);
-        let Answer { verdict } = serde_json::from_value(told.await?)?;
-        Ok(verdict)
+        let Attention { operation, .. } = self.watch;
+        self.links.change(operation, &self.request, change).await
     }
 
     async fn ask<A, R>(&self, op: &str, args: &A) -> Step<R>
@@ -568,7 +681,10 @@ impl Drive<'_> {
         A: Serialize + Sync,
         R: DeserializeOwned,
     {
-        let mut tries = Tries::default();
+        let mut tries = Tries {
+            is_back: !self.watch.is_ahead,
+            ..Tries::default()
+        };
         loop {
             match self.attended(self.remote.op(op, args)).await? {
                 Ok(told) => return Ok(told),
@@ -622,7 +738,12 @@ impl Tries {
         } else {
             0
         };
-        if passing(key) || (1..=UNAVAILABLE_LIMIT).contains(&self.unavailable) {
+        let is_damaged = self.is_back && [IO, DAMAGED].contains(&key);
+        self.damaged += usize::from(is_damaged);
+        if passing(key)
+            || (1..=UNAVAILABLE_LIMIT).contains(&self.unavailable)
+            || (is_damaged && self.damaged <= DAMAGED_LIMIT)
+        {
             Ok(())
         } else if key.starts_with(OF_THE_PANEL) {
             Err(Halt::Broken(error))
@@ -666,7 +787,9 @@ fn named(key: &str) -> String {
 }
 
 fn detail_of(error: &KeelError) -> Option<String> {
-    let detail = error.params().get("detail").and_then(Value::as_str)?;
+    let params = error.params();
+    let detail = params.get("detail").or_else(|| params.get("member"));
+    let detail = detail.and_then(Value::as_str)?;
     let detail = detail.chars().filter(|letter| !letter.is_control());
     let detail: String = detail.take(DETAIL_LIMIT).collect();
     (!detail.is_empty() && !detail.contains(OF_AN_ADDRESS)).then_some(detail)

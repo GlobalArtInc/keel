@@ -1,6 +1,8 @@
 use keel::prelude::*;
 use keel_vm_agent::ops::seed::SeedAddress;
 
+use crate::falls::Falls;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 pub(crate) struct Numbers {
@@ -9,11 +11,15 @@ pub(crate) struct Numbers {
     pub(crate) seed: Id,
     pub(crate) net: Id,
     pub(crate) start: Id,
+    #[serde(default = "Id::generate")]
+    pub(crate) stop: Id,
     pub(crate) trash: Id,
     pub(crate) forget: Id,
     pub(crate) drop: Id,
     pub(crate) digest: Option<String>,
     pub(crate) rounds: u8,
+    #[serde(default)]
+    pub(crate) falls: Falls,
     pub(crate) storage: String,
     pub(crate) addresses: Vec<SeedAddress>,
 }
@@ -26,11 +32,13 @@ impl Numbers {
             seed: Id::generate(),
             net: Id::generate(),
             start: Id::generate(),
+            stop: Id::generate(),
             trash: Id::generate(),
             forget: Id::generate(),
             drop: Id::generate(),
             digest: None,
             rounds: 0,
+            falls: Falls::default(),
             storage: storage.to_owned(),
             addresses,
         }

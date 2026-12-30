@@ -251,7 +251,7 @@ async fn a_machine_is_written_whole_with_its_place_addresses_secrets_and_open_op
     assert_eq!(site.row(EVENT).await, format!("created t {MAIN} {who}"));
     let numbers: Value = serde_json::from_str(&site.row(NUMBERS).await).expect("the numbers");
     let calls = [
-        "put", "disk", "seed", "net", "start", "trash", "forget", "drop",
+        "put", "disk", "seed", "net", "start", "stop", "trash", "forget", "drop",
     ];
     let ids: BTreeSet<&str> = calls
         .iter()

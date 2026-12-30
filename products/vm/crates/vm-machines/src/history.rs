@@ -7,7 +7,7 @@ use keel::sdk::system::PrincipalSource;
 
 use crate::listing::NODE_OPTIONS;
 use crate::machine;
-use crate::view::{Words, is_admin, not_found, reached, within_transaction};
+use crate::view::{About, Words, is_admin, not_found, reached, within_transaction};
 
 pub(crate) const EVENTS: &str = "vm.machine.events";
 pub(crate) const MACHINE_SCOPE: &str = "machine_id";
@@ -202,10 +202,14 @@ impl ListSource for Events {
             .data
             .into_iter()
             .map(|row| {
+                let about = About {
+                    machine: &row.machine_id,
+                    operation: row.operation_id.as_deref(),
+                };
                 Ok(EventRow {
                     kind: EventKind::from_name(&row.kind)
                         .ok_or_else(|| KeelError::internal(KIND).param("id", row.id.as_str()))?,
-                    reason: row.reason.map(|key| words.say(&key, &json!({}))),
+                    reason: row.reason.map(|key| words.reason(&key, None, &about)),
                     node_id: row.node_id.filter(|_| admin),
                     principal: row
                         .principal

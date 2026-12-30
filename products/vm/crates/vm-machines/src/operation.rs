@@ -5,15 +5,19 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::serde_json;
 
+use crate::falls::Falls;
 use crate::machine;
 use crate::numbers::Numbers;
 use crate::view::{not_found, within_transaction};
 
 const BUSY: &str = "vm.machine.error.busy";
-const KIND: &str = "vm.machine.error.operation";
-const ROW: &str = "vm.machine.error.operation_row";
+pub(crate) const KIND: &str = "vm.machine.error.operation";
+pub(crate) const ROW: &str = "vm.machine.error.operation_row";
 const RUNNING: &str = "running";
-const DONE: &str = "done";
+pub(crate) const DONE: &str = "done";
+pub(crate) const FAILED: &str = "failed";
+pub(crate) const CANCELLED: &str = "cancelled";
+const FALLS: &str = "falls";
 
 pub(crate) mod row {
     use keel::sdk::sea_orm;
@@ -130,16 +134,24 @@ pub(crate) enum Stage {
     Seed,
     Net,
     Start,
+    Stop,
+    Trash,
+    Forget,
+    Drop,
 }
 
 impl Stage {
-    const ALL: [Stage; 6] = [
+    const ALL: [Stage; 10] = [
         Stage::Image,
         Stage::Put,
         Stage::Disk,
         Stage::Seed,
         Stage::Net,
         Stage::Start,
+        Stage::Stop,
+        Stage::Trash,
+        Stage::Forget,
+        Stage::Drop,
     ];
 
     pub(crate) const fn as_str(self) -> &'static str {
@@ -150,6 +162,26 @@ impl Stage {
             Stage::Seed => "seed",
             Stage::Net => "net",
             Stage::Start => "start",
+            Stage::Stop => "stop",
+            Stage::Trash => "trash",
+            Stage::Forget => "forget",
+            Stage::Drop => "drop",
+        }
+    }
+
+    pub(crate) const fn is_way_back(self) -> bool {
+        matches!(
+            self,
+            Stage::Stop | Stage::Trash | Stage::Forget | Stage::Drop
+        )
+    }
+
+    pub(crate) const fn next_back(self) -> Option<Self> {
+        match self {
+            Stage::Stop => Some(Stage::Trash),
+            Stage::Trash => Some(Stage::Forget),
+            Stage::Forget => Some(Stage::Drop),
+            _ => None,
         }
     }
 }
@@ -176,9 +208,68 @@ impl row::Model {
         self.cancel_requested || self.error.is_some()
     }
 
+    pub(crate) fn can_be_cancelled(&self) -> bool {
+        self.kind == OperationKind::Create.as_str() && !self.is_undone() && !self.is_committed()
+    }
+
+    pub(crate) fn way_back(&self) -> Result<Option<Stage>> {
+        Ok(match self.stage()? {
+            None => None,
+            Some(Stage::Image) if self.numbers()?.rounds == 0 => None,
+            Some(Stage::Start) => Some(Stage::Stop),
+            Some(stage) if stage.is_way_back() => Some(stage),
+            Some(_) => Some(Stage::Trash),
+        })
+    }
+
+    pub(crate) fn may_be_on_the_node(&self) -> bool {
+        !matches!(self.way_back(), Ok(None))
+    }
+
     pub(crate) fn numbers(&self) -> Result<Numbers> {
         serde_json::from_value(self.numbers.clone())
             .map_err(|error| self.unreadable("numbers").source(error))
+    }
+
+    pub(crate) fn falls(&self) -> Falls {
+        let kept = self.numbers.get(FALLS).cloned().map(serde_json::from_value);
+        kept.transpose()
+            .unwrap_or_else(|error| {
+                tracing::error!(operation = %self.id, %error, "how often the tasks of an operation failed cannot be read, and is counted anew");
+                None
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn with_falls(mut self, falls: Falls) -> Result<Self> {
+        let falls = serde_json::to_value(falls)?;
+        match self.numbers.as_object_mut() {
+            Some(numbers) => {
+                numbers.insert(FALLS.to_owned(), falls);
+                Ok(self)
+            }
+            None => Err(self.unreadable("numbers")),
+        }
+    }
+
+    pub(crate) fn first_told(&self) -> Option<&str> {
+        self.detail.as_deref()?.lines().next()
+    }
+
+    pub(crate) fn also_told(&self, told: Option<String>) -> Option<String> {
+        let first = self.first_told().filter(|_| self.error.is_some());
+        match (first, told) {
+            (Some(first), Some(told)) if first != told => Some(format!("{first}\n{told}")),
+            (first, told) => told.or_else(|| first.map(str::to_owned)),
+        }
+    }
+
+    pub(crate) fn refused(self, error: &str, detail: Option<String>) -> Self {
+        Self {
+            error: Some(error.to_owned()),
+            detail,
+            ..self
+        }
     }
 
     pub(crate) fn number(&self, member: &str, id: &str) -> Result<Id> {
@@ -191,9 +282,9 @@ impl row::Model {
             .param("member", member)
     }
 
-    pub(crate) fn done(self, at: DateTime<Utc>) -> Self {
+    pub(crate) fn ended(self, state: &str, at: DateTime<Utc>) -> Self {
         Self {
-            state: DONE.to_owned(),
+            state: state.to_owned(),
             ended_at: Some(at),
             ..self
         }
@@ -292,11 +383,23 @@ pub(crate) async fn begun_on(db: &Db, node: &Id, kind: OperationKind) -> Result<
         .filter(row::Column::NodeId.eq(node.to_string()))
         .filter(row::Column::Kind.eq(kind.as_str()))
         .filter(row::Column::EndedAt.is_null())
-        .filter(row::Column::CancelRequested.eq(false))
-        .filter(row::Column::Error.is_null())
         .order_by_asc(row::Column::Id)
         .all(db)
         .await?)
+}
+
+pub(crate) async fn by_id(db: &Db, id: &Id) -> Result<Option<row::Model>> {
+    Ok(row::Entity::find_by_id(id.to_string()).one(db).await?)
+}
+
+pub(crate) async fn is_never_made(db: &Db, machine: &str) -> Result<bool> {
+    let ended = row::Entity::find()
+        .filter(row::Column::MachineId.eq(machine))
+        .filter(row::Column::Kind.eq(OperationKind::Create.as_str()))
+        .filter(row::Column::State.is_in([FAILED, CANCELLED]))
+        .one(db)
+        .await?;
+    Ok(ended.is_some())
 }
 
 pub(crate) async fn last_ended(db: &Db, machine: &str) -> Result<Option<row::Model>> {
