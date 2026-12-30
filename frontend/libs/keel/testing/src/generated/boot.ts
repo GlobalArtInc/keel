@@ -220,6 +220,14 @@ export const BOOT_ONE: Boot = {
               order: 30,
             },
             {
+              path: 'access/users/assistants',
+              label: 'auth.assistant.list.title',
+              func: 'auth.assistant.list',
+              kind: 'list',
+              icon: 'bot',
+              order: 35,
+            },
+            {
               path: 'access/users/sessions',
               label: 'auth.session.list.title',
               func: 'auth.session.list',

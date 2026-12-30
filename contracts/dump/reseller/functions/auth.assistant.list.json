@@ -105,6 +105,12 @@
           "remove": {
             "type": "boolean"
           },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "ipAllow": {
             "type": "array",
             "items": {
@@ -137,6 +143,7 @@
           "accountId",
           "change",
           "remove",
+          "rights",
           "ipAllow",
           "createdAt"
         ]
@@ -281,6 +288,10 @@
         "type": "text"
       },
       {
+        "key": "rights",
+        "type": "tags"
+      },
+      {
         "key": "expiresAt",
         "type": "datetime",
         "sortable": true
@@ -288,22 +299,21 @@
       {
         "key": "lastUsedAt",
         "type": "datetime",
-        "sortable": true
-      },
-      {
-        "key": "ipAllow",
-        "type": "text"
+        "sortable": true,
+        "empty_text": "auth.assistant.never"
       }
     ],
     "actions": [
       {
         "id": "revoke",
-        "role": "button",
+        "role": "delete",
         "function": "auth.token.revoke",
+        "icon": "trash-2",
         "params": {
           "id": "$id"
         },
-        "confirm": true
+        "confirm": true,
+        "row_only": true
       }
     ],
     "row_actions": [
