@@ -99,6 +99,19 @@ impl World {
         held(&self.containers).push(one);
     }
 
+    pub(super) fn breaks_off_a_removal(&self, agent: &Agent) {
+        let world = self.clone();
+        agent.answers_next(
+            "containers.remove",
+            Answer::Talks(Arc::new(move |caller| {
+                held(&world.containers).clear();
+                let key = "containers.failed.engine_refused";
+                let failure = json!({ "key": key, "params": {}, "refusals": [] });
+                caller.told(&json!({ "state": "refused", "failure": failure }));
+            })),
+        );
+    }
+
     pub(super) fn has_image(&self, digest: &str, used_by: &[&str]) {
         held(&self.images).push(json!({
             "id": "sha256:5", "tags": [], "digests": [format!("gitea/gitea@{digest}")],

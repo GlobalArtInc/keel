@@ -48,6 +48,8 @@ pub(crate) struct Options {
     pub(crate) cut: bool,
     #[serde(default)]
     pub(crate) opens: Vec<Open>,
+    #[serde(default)]
+    pub(crate) kept_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +145,7 @@ pub(crate) mod app {
         pub admin_sealed: Option<String>,
         pub secrets_sealed: String,
         pub description_sealed: String,
+        pub kept_sealed: Option<String>,
         pub setup_done: bool,
         pub installed_at: Option<DateTimeUtc>,
         pub created_at: DateTimeUtc,

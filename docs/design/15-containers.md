@@ -1947,7 +1947,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
 | `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (always empty and not needed: a service is known by the name of its container, which stays when it is made again), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`, `leaving`), `reason`, `gone_at` (when the website of a `leaving` row was gone) |
 | `containers_publication_port` | `server_id`, `port` (of the server) and `site_id` (the three are the key), `container` (the name it is held for), `domain` it led from, `until` (when the port is free for others, unless the website still has to leave it) |
-| `containers_app` | `server_id`, `app` and `revision` (the description it was installed from), `name` (that of the stack) and `port` (each unique per server), `stack_id` and `stack_revision` (as the installation left it, so a change by hand is seen), `domain`, `state` (`installing`, `running`, `failed`, `removing`, `kept`), `step` (`prepare`, `setup`, `start`, `publish`, `done`), `error` (a key and its parameters), `options` (the fields and the choices of the form, the volumes and the task of the last apply), `admin_sealed` (the password of the administrator until it is shown), `secrets_sealed`, `description_sealed` (the whole description it was installed from), `setup_done`, `installed_at` |
+| `containers_app` | `server_id`, `app` and `revision` (the description it was installed from), `name` (that of the stack) and `port` (each unique per server), `stack_id` and `stack_revision` (as the installation left it, so a change by hand is seen), `domain`, `state` (`installing`, `running`, `failed`, `removing`, `kept`), `step` (`prepare`, `setup`, `start`, `publish`, `done`), `error` (a key and its parameters), `options` (the fields and the choices of the form, the volumes and the task of the last apply), `admin_sealed` (the password of the administrator until it is shown), `secrets_sealed`, `description_sealed` (the whole description it was installed from, never written again), `kept_sealed` (the same with the changes made by hand, written by a removal; empty when there are none to bring back), `setup_done`, `installed_at` |
 
 Permissions, all of level `admin`: `containers.server.read` and `.manage`,
 `containers.container.read`, `.operate`, `.manage`, `.terminal` and `.secrets`,
@@ -2110,8 +2110,7 @@ stack with its websites and waits for it, and then, one after another:
 
 * with `data: false` the row becomes `kept`: the sealed passwords and the text of the stack stay in
   it. The name and the port stay taken, and the domain is free. What was changed by hand is kept only
-  for an application whose installation came to its end; any other comes back with the text of the
-  catalogue;
+  for an application whose installation came to its end; any other comes back as it was installed;
 * with `data: true`, which needs `confirm` equal to the domain, it deletes the volumes of the
   installation, then the images nothing else uses, and at the end the row. An image that cannot be
   deleted does not stop the removal. An image nothing uses goes even when it was on the server before
@@ -2124,23 +2123,46 @@ installation asked for. A removal that fails leaves the row `failed`, and the ne
 there. The images are those of the catalogue: an image put into the stack by hand is neither deleted
 with the data nor named in `left`.
 
-The text that is kept with the changes made by hand is the compose file that was applied last, not a
-draft saved after it. The variables and the files are those of the row, with the ones of the draft
-over them: a value of the draft wins, and what the draft took away stays. When this cannot run, the
-text of the row stays as it was and the journal says why:
+The description the application was installed from (`description_sealed`) is written once, by the
+installation. A text changed by hand is kept beside it in `kept_sealed`, and the return, the retry and
+the card read that one when it is there. The removal of an installed application, whatever happens to
+the data, ends in one of three ways:
 
-* a value or a file was made a secret by hand, and nobody can read it back;
+| The stack | `kept_sealed` and the ports agreed to |
+|-----------|---------------------------------------|
+| its revision is the one the installation or the last return left, and nothing was applied by hand | both stay as they are |
+| it was changed by hand, and the text can come back | both are written anew |
+| it was changed by hand, and the text cannot come back | both are emptied: the application comes back as it was installed, and the journal says why |
+
+The text and the ports always change together, so an older consent never outlives its text.
+
+The text with the changes made by hand is the compose file that was applied last, not a draft saved
+after it. The variables and the files are those of the row, with the ones of the draft over them: a
+value of the draft wins, and what the draft took away stays. The text cannot come back when:
+
+* nothing was ever applied, or the row or the containers cannot be read;
+* a value or a file was made a secret by hand, and nobody can read it back. A secret the installation
+  generated is known from the row;
 * the applied file needs a variable or a file that is neither in the row nor in the draft;
-* with the values of the draft the applied file opens a port that no container of the stack held.
+* with the values of the draft the applied file opens a port that no container of the stack holds. So
+  it is after an apply that closed the port and failed later on.
 
 A port beyond the loopback needs consent (`open` of `containers.stack.apply`), and nobody is there to
 give it when an application comes back. So the row keeps, next to the text, the ports this text opens:
 the service, the address, the port on the server and in the container, and the protocol. Each of them
 was held by a container of the stack at the removal, which takes a consent. The return gives `open`
 only when every port the plan opens is among them; the task calls the function with the rights of the
-one who asked for the return, and they are checked as for any call. The text of the catalogue, a
-draft that was never applied and a stack changed by hand that a retry applies as it is get no
-consent, and are refused with `containers.stack.error.opens` when they open a port.
+one who asked for the return, and they are checked as for any call. The text the application was
+installed from and a stack changed by hand that a retry applies as it is get no consent, and are
+refused with `containers.stack.error.opens` when they open a port.
+
+A removal that failed may have deleted some of the containers, so the next one would not find their
+ports. The row remembers the revision of the stack the decision was made for (`keptAt` in `options`),
+and the next removal takes the decision as it is. An apply does not change the revision, so a text that
+was kept is taken again only while it is still the one applied last and while no container of its
+services stands without a port that was agreed to; otherwise the decision is made anew. A decision
+that nothing can be kept stands until the stack is saved again. What could not be read is not
+remembered. The next return forgets the revision, because a new stack counts from one.
 
 `containers.stack.remove` and `containers.stack.delete` refuse the stack of an application and name
 the application. The removal of the application passes, because it takes the stack from the row in

@@ -19,6 +19,7 @@ CREATE TABLE containers_app (
     admin_sealed       TEXT,
     secrets_sealed     TEXT NOT NULL,
     description_sealed TEXT NOT NULL,
+    kept_sealed        TEXT,
     setup_done         BOOLEAN NOT NULL DEFAULT FALSE,
     installed_at       TIMESTAMPTZ,
     created_at         TIMESTAMPTZ NOT NULL,

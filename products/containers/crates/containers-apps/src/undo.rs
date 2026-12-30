@@ -13,7 +13,7 @@ use crate::access::{
 };
 use crate::advance::{Accepted, Advanced, Asked, Stack, advanced, edited, read, unsaid};
 use crate::entity::{DONE, INSTALLING, KEPT, Open, Options, REMOVING, SETUP, app};
-use crate::kept::{as_it_ran, described, sealed};
+use crate::kept::{as_it_ran, described, sealed, still_stands};
 use crate::sweep::is_done;
 
 pub(crate) const VOLUME_LEFT: &str = "containers.app.error.volume_left";
@@ -42,6 +42,12 @@ struct Pulled {
 #[serde(crate = "keel::sdk::serde")]
 struct Rows<T> {
     data: Vec<T>,
+}
+
+enum Keepsake {
+    Same,
+    Kept(String, Vec<Open>),
+    Lost(String),
 }
 
 pub(crate) async fn unstack(
@@ -83,16 +89,7 @@ pub(crate) async fn unstack(
         next.stack_id = Set(row.stack_id.clone());
     }
     if row.setup_done && row.installed_at.is_some() {
-        match keepsake(call, row, options, stack).await {
-            Ok(Some((text, opens))) => {
-                next.description_sealed = Set(text);
-                options.opens = opens;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(app = row.id, %error, "the text of the application is not read, what was changed by hand is not kept");
-            }
-        }
+        keep(call, row, options, next, stack).await;
     }
     Ok(())
 }
@@ -176,29 +173,62 @@ fn image_left(image: &str) -> KeelError {
     KeelError::conflict(IMAGE_LEFT).param("image", image)
 }
 
+async fn keep(
+    call: &Call<Asked>,
+    row: &app::Model,
+    options: &mut Options,
+    next: &mut app::ActiveModel,
+    stack: Stack,
+) {
+    let lost = |why: &str| {
+        tracing::warn!(
+            app = row.id,
+            why,
+            "what was changed by hand cannot come back, the application will come back as it was installed"
+        );
+    };
+    let revision = stack.revision;
+    let (text, opens, kept_at) = match keepsake(call, row, options, stack).await {
+        Ok(Keepsake::Same) => return,
+        Ok(Keepsake::Kept(text, opens)) => (Some(text), opens, Some(revision)),
+        Ok(Keepsake::Lost(why)) => {
+            lost(&why);
+            (None, Vec::new(), Some(revision))
+        }
+        Err(error) => {
+            lost(&error.to_string());
+            (None, Vec::new(), None)
+        }
+    };
+    next.kept_sealed = Set(text);
+    options.opens = opens;
+    options.kept_at = kept_at;
+}
+
 async fn keepsake(
     call: &Call<Asked>,
     row: &app::Model,
     options: &Options,
     stack: Stack,
-) -> Result<Option<(String, Vec<Open>)>> {
-    if !options.by_hand && Some(stack.revision) == row.stack_revision {
-        return Ok(None);
+) -> Result<Keepsake> {
+    let is_untouched = !options.by_hand && Some(stack.revision) == row.stack_revision;
+    let is_decided = options.kept_at == Some(stack.revision);
+    if is_untouched || (is_decided && row.kept_sealed.is_none()) {
+        return Ok(Keepsake::Same);
     }
     let cipher = call.require::<dyn SecretCipher>()?;
     let app = described(row, cipher.as_ref())?;
     let mut members = known(call, &row.server_id).await?.containers;
     members.retain(|one| one.is_own && one.project.as_deref() == Some(row.name.as_str()));
+    if is_decided && still_stands(&app, &options.opens, &stack, &members) {
+        return Ok(Keepsake::Same);
+    }
     match as_it_ran(&app, row, options, stack, &members, cipher.as_ref()) {
-        Ok(kept) => Ok(Some((sealed(&kept.app, cipher.as_ref())?, kept.opens))),
-        Err(why) => {
-            tracing::warn!(
-                app = row.id,
-                why,
-                "what was changed by hand cannot come back, the text of the catalogue is kept"
-            );
-            Ok(None)
+        Ok(kept) => {
+            let text = sealed(&kept.app, cipher.as_ref())?;
+            Ok(Keepsake::Kept(text, kept.opens))
         }
+        Err(why) => Ok(Keepsake::Lost(why)),
     }
 }
 

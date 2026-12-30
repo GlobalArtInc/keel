@@ -136,7 +136,6 @@ struct Checked {
 pub(crate) struct Stack {
     pub(crate) revision: i64,
     pub(crate) error: Option<String>,
-    pub(crate) file: String,
     pub(crate) applied_file: Option<String>,
     pub(crate) operation: Option<Value>,
     pub(crate) can_delete: bool,
@@ -471,6 +470,7 @@ async fn begin(
     let revision = apply(call, &saved.id, Some(port), phase, &agreed, options).await?;
     options.started = phase == Phase::Work;
     options.by_hand = false;
+    options.kept_at = None;
     next.stack_id = Set(Some(saved.id));
     next.stack_revision = Set(Some(revision));
     Ok(())
@@ -643,6 +643,7 @@ mod tests {
             admin_sealed: None,
             secrets_sealed: String::new(),
             description_sealed: String::new(),
+            kept_sealed: None,
             setup_done,
             installed_at: None,
             created_at: at,
@@ -669,6 +670,7 @@ mod tests {
             removal: data.map(|data| Removal { data }),
             cut: false,
             opens: Vec::new(),
+            kept_at: None,
         }
     }
 

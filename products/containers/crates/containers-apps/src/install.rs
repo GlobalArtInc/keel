@@ -160,6 +160,7 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
         removal: None,
         cut: false,
         opens: Vec::new(),
+        kept_at: None,
     };
 
     let id = Id::generate().to_string();
@@ -188,6 +189,7 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
         admin_sealed: Set(made.admin),
         secrets_sealed: Set(made.secrets),
         description_sealed: Set(sealed(app, cipher.as_ref())?),
+        kept_sealed: Set(None),
         setup_done: Set(false),
         installed_at: Set(None),
         created_at: Set(now),

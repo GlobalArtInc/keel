@@ -29,6 +29,9 @@ const TOKEN: &str = "GITEA__security__INTERNAL_TOKEN: ${INTERNAL_TOKEN}";
 const TASKS: &str = "SELECT state FROM task_job WHERE function = 'containers.app.run'";
 const RUN_AGAIN: &str = "UPDATE task_job SET state = 'interrupted', finished_at = NULL WHERE function = 'containers.app.run'";
 const SCOPES: &str = "SELECT principal_json -> 'scope' #>> '{}' FROM task_job WHERE function = 'containers.app.run' ORDER BY id DESC LIMIT 1";
+const CONSENT: &str =
+    "SELECT concat_ws(' ', options -> 'opens', kept_sealed IS NOT NULL) FROM containers_app";
+const OUTSIDE: &str = "203.0.113.10 2222";
 const BOTH: [&str; 2] = ["gitea_data", "gitea_config"];
 
 pub(super) fn digest() -> String {
@@ -51,6 +54,20 @@ fn swap(draft: &mut Value, from: &str, to: &str) {
 
 fn with_ports(places: &str) -> String {
     format!("{PORTS}, {places}")
+}
+
+fn opens_a_port(draft: &mut Value) {
+    swap(draft, PORTS, &with_ports(r#""203.0.113.10:2222:2222""#));
+}
+
+fn closes_the_port(draft: &mut Value) {
+    swap(draft, &with_ports(r#""203.0.113.10:2222:2222""#), PORTS);
+}
+
+fn takes(draft: &mut Value, name: &str, value: &str, secret: bool) {
+    let variables = draft["variables"].as_array_mut().expect("a list");
+    variables.retain(|one| one["name"] != json!(name));
+    variables.push(json!({ "name": name, "value": value, "secret": secret }));
 }
 
 fn opened(args: &Value) -> Vec<String> {
@@ -91,11 +108,29 @@ impl Stand {
         draft["file"].as_str().expect("the text").to_owned()
     }
 
-    async fn applies(&self, change: impl FnOnce(&mut Value)) {
+    fn knows_its_address(&self) {
         let here = json!({ "addresses": ["203.0.113.10"] });
         self.agent
             .answers("containers.addresses", Answer::Gives(here));
+    }
+
+    async fn applies(&self, change: impl FnOnce(&mut Value)) {
+        self.knows_its_address();
         self.saves(change).await;
+        self.applies_what_is_saved().await;
+        assert_eq!(self.over().await["error"], Value::Null);
+    }
+
+    async fn over(&self) -> Value {
+        eventually("the stack is at rest", async || {
+            self.stack().await["operation"].is_null()
+        })
+        .await;
+        polled(&self.harness).await;
+        self.stack().await
+    }
+
+    async fn applies_what_is_saved(&self) {
         let pick = json!({ "id": rows(&self.harness, STACKS).await[0] });
         let plan = data(&self.harness, "containers.stack.plan", pick.clone()).await;
         assert!(plan["plan"].is_string(), "{plan}");
@@ -103,24 +138,39 @@ impl Stand {
             "id": pick["id"], "revision": plan["revision"], "plan": plan["plan"], "open": true,
         });
         data(&self.harness, "containers.stack.apply", order).await;
-        eventually("the stack is applied", async || {
-            let stack = self.stack().await;
-            stack["operation"].is_null() && stack["appliedFile"] == stack["file"]
-        })
-        .await;
-        polled(&self.harness).await;
     }
 
-    async fn leaves(&self) {
+    async fn begins_to_leave(&self) {
         self.remove(false).await;
         withdrawing(&self.harness).await;
         finished(&self.harness).await;
         self.harness.clock().advance(TimeDelta::seconds(60));
+    }
+
+    async fn leaves(&self) {
+        self.begins_to_leave().await;
+        self.stands("kept done").await;
+    }
+
+    async fn leaves_halfway(&self) {
+        self.world.breaks_off_a_removal(&self.agent);
+        self.begins_to_leave().await;
+        self.fails_with("failed done", "containers.app.error.removal")
+            .await;
+        polled(&self.harness).await;
+    }
+
+    async fn leaves_at_last(&self) {
+        self.remove(false).await;
         self.stands("kept done").await;
     }
 
     async fn comes_back(&self) -> Value {
         self.leaves().await;
+        self.returns().await
+    }
+
+    async fn returns(&self) -> Value {
         self.retry().await;
         self.stands("running done").await;
         self.agent.asked(MAKE).pop().expect("the website")
@@ -386,58 +436,122 @@ async fn a_stack_changed_by_hand_after_the_first_phase_is_applied_as_it_is() {
 async fn a_port_opened_by_hand_is_open_again_only_where_the_applied_text_held_it() {
     let stand = Stand::new().await;
     stand.running().await;
-    let agreed = with_ports(r#""203.0.113.10:2222:2222""#);
-    stand.applies(|draft| swap(draft, PORTS, &agreed)).await;
+    stand.applies(opens_a_port).await;
     stand
         .saves(|draft| swap(draft, ":2222:2222", ":3333:3333"))
         .await;
-    assert_eq!(opened(&stand.comes_back().await), ["203.0.113.10 2222"]);
-    assert_eq!(opened(&stand.comes_back().await), ["203.0.113.10 2222"]);
+    assert_eq!(opened(&stand.comes_back().await), [OUTSIDE]);
+    assert_eq!(opened(&stand.comes_back().await), [OUTSIDE]);
 
     let journal = Journal::of_the_process();
     let id = stand.id().await;
     let why = "what was changed by hand cannot come back";
     let told = || journal.about(&id).contains(why);
-    let ssh = |port: &'static str| json!({ "name": "SSH", "value": port, "secret": false });
     let named = |draft: &mut Value| {
         swap(draft, ":2222:2222", ":${SSH}:2222");
-        let variables = draft["variables"].as_array_mut().expect("a list");
-        variables.push(ssh("2222"));
+        takes(draft, "SSH", "2222", false);
     };
     stand.applies(named).await;
-    assert_eq!(opened(&stand.comes_back().await), ["203.0.113.10 2222"]);
+    assert_eq!(opened(&stand.comes_back().await), [OUTSIDE]);
     assert!(!told());
-    let moved = |draft: &mut Value| {
-        let variables = draft["variables"].as_array_mut().expect("a list");
-        variables.retain(|one| one["name"] != json!("SSH"));
-        variables.push(ssh("4444"));
-    };
-    stand.saves(moved).await;
-    assert_eq!(opened(&stand.comes_back().await), ["203.0.113.10 2222"]);
+    stand
+        .saves(|draft| takes(draft, "SSH", "4444", false))
+        .await;
+    assert!(opened(&stand.comes_back().await).is_empty());
     assert!(told());
     stand.harness.finish().await;
 }
 
 #[tokio::test]
-async fn a_port_of_a_draft_nobody_applied_is_not_opened_by_a_return() {
+async fn a_port_closed_by_hand_stays_closed_when_the_change_cannot_be_kept() {
     let stand = Stand::new().await;
     stand.running().await;
-    let here = json!({ "addresses": ["203.0.113.10"] });
-    let here = Answer::Gives(here);
-    stand.agent.answers("containers.addresses", here);
-    let wanted = with_ports(r#""203.0.113.10:2222:2222""#);
-    stand.saves(|draft| swap(draft, PORTS, &wanted)).await;
+    let opens = |draft: &mut Value| {
+        opens_a_port(draft);
+        swap(draft, PLAIN, CHANGED);
+    };
+    stand.applies(opens).await;
+    let back = stand.comes_back().await;
+    assert_eq!(opened(&back), [OUTSIDE]);
+    assert!(has_the_change(&back));
+    stand
+        .applies(|draft| {
+            closes_the_port(draft);
+            takes(draft, "TOKEN", "a word nobody reads back", true);
+        })
+        .await;
+    stand.leaves().await;
+    assert_eq!(rows(&stand.harness, CONSENT).await, ["[] f"]);
+    let back = stand.returns().await;
+    assert!(opened(&back).is_empty());
+    assert!(!has_the_change(&back));
+
+    stand.applies(opens).await;
+    assert_eq!(opened(&stand.comes_back().await), [OUTSIDE]);
+    let mut ill = healthy();
+    ill["health"] = json!("unhealthy");
+    stand.agent.answers(DETAIL, detail(ended_with(0), ill));
+    stand.saves(closes_the_port).await;
+    stand.applies_what_is_saved().await;
+    let halfway = stand.over().await;
+    assert!(halfway["error"].is_string(), "{halfway}");
+    assert_ne!(halfway["appliedFile"], halfway["file"]);
+    let well = detail(ended_with(0), healthy());
+    stand.agent.answers(DETAIL, well);
+    stand.leaves().await;
+    assert_eq!(rows(&stand.harness, CONSENT).await, ["[] f"]);
+    let back = stand.returns().await;
+    assert!(opened(&back).is_empty());
+    assert!(!has_the_change(&back));
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_removal_that_goes_on_after_a_failure_keeps_what_the_first_one_kept() {
+    let stand = Stand::new().await;
+    stand.running().await;
+    stand
+        .applies(|draft| {
+            opens_a_port(draft);
+            swap(draft, PLAIN, CHANGED);
+        })
+        .await;
+    stand.leaves_halfway().await;
+    let kept = rows(&stand.harness, CONSENT).await;
+    stand.leaves_at_last().await;
+    assert_eq!(rows(&stand.harness, CONSENT).await, kept);
+    let back = stand.returns().await;
+    assert_eq!(opened(&back), [OUTSIDE]);
+    assert!(has_the_change(&back));
+
+    stand.saves(closes_the_port).await;
+    stand.leaves_halfway().await;
+    assert_eq!(rows(&stand.harness, CONSENT).await, kept);
+    stand.applies_what_is_saved().await;
+    assert_eq!(stand.over().await["error"], Value::Null);
+    stand.leaves_at_last().await;
+    assert_eq!(rows(&stand.harness, CONSENT).await, ["[] t"]);
+    let back = stand.returns().await;
+    assert!(opened(&back).is_empty());
+    assert!(has_the_change(&back));
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_draft_nobody_applied_comes_back_as_it_was_installed() {
+    let stand = Stand::new().await;
+    stand.running().await;
+    stand.knows_its_address();
+    let draft = |draft: &mut Value| {
+        opens_a_port(draft);
+        swap(draft, PLAIN, CHANGED);
+    };
+    stand.saves(draft).await;
     let forgotten = "UPDATE containers_stack SET applied_sealed = NULL";
     run(stand.harness.db(), forgotten).await;
-    stand.leaves().await;
-    let made = stand.made().len();
-    for _ in 0..2 {
-        stand.retry().await;
-        stand
-            .fails_with("failed setup", "containers.stack.error.opens")
-            .await;
-    }
-    assert_eq!(stand.made().len(), made);
+    let back = stand.comes_back().await;
+    assert!(opened(&back).is_empty());
+    assert!(!has_the_change(&back));
     stand.harness.finish().await;
 }
 
@@ -468,8 +582,7 @@ async fn a_draft_that_took_away_what_the_applied_text_needs_does_not_stop_the_re
     stand
         .applies(|draft| {
             swap(draft, "THEME: dark", named);
-            let variables = draft["variables"].as_array_mut().expect("a list");
-            variables.push(json!({ "name": "COLOR", "value": "red", "secret": false }));
+            takes(draft, "COLOR", "red", false);
         })
         .await;
     stand
@@ -479,9 +592,30 @@ async fn a_draft_that_took_away_what_the_applied_text_needs_does_not_stop_the_re
         })
         .await;
     let back = stand.comes_back().await;
-    assert!(has_the_change(&back));
+    assert_eq!(environment(&back), environment(&before));
     let told = journal.about(&stand.id().await);
     assert!(told.contains("containers.compose.unknown_variable"));
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_variable_that_became_a_secret_does_not_come_back_with_its_old_value() {
+    let stand = Stand::new().await;
+    stand.running().await;
+    let before = stand.agent.asked(MAKE).pop().expect("the website");
+    let named = format!("{PLAIN}\n      THEME: ${{COLOR}}");
+    stand
+        .applies(|draft| {
+            swap(draft, PLAIN, &named);
+            takes(draft, "COLOR", "dark", false);
+        })
+        .await;
+    assert!(has_the_change(&stand.comes_back().await));
+    stand
+        .applies(|draft| takes(draft, "COLOR", "a word nobody reads back", true))
+        .await;
+    let back = stand.comes_back().await;
+    assert_eq!(environment(&back), environment(&before));
     stand.harness.finish().await;
 }
 

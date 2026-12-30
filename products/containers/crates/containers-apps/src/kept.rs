@@ -13,9 +13,11 @@ use crate::entity::{Open, Options, app};
 use crate::manifest::{App, AppFile, Origin, Variable};
 
 const UNREADABLE: &str = "containers.app.error.answer";
+const NEVER_APPLIED: &str = "nothing was applied to the stack";
 
 pub(crate) fn described(row: &app::Model, cipher: &dyn SecretCipher) -> Result<App> {
-    let plain = cipher.open(&row.description_sealed)?;
+    let sealed = row.kept_sealed.as_ref();
+    let plain = cipher.open(sealed.unwrap_or(&row.description_sealed))?;
     serde_json::from_slice(&plain).map_err(|_| KeelError::internal(UNREADABLE))
 }
 
@@ -36,23 +38,26 @@ pub(crate) fn as_it_ran(
     members: &[Present],
     cipher: &dyn SecretCipher,
 ) -> std::result::Result<Kept, String> {
-    let is_applied = stack.applied_file.is_some();
     let app = changed(app, &options.fields, stack)?;
     let given = variables(cipher, &app, row, options, Phase::Work);
     let given = given.map_err(|error| error.to_string())?;
     let wanted = opens(&app, &row.name, &given)?;
-    let opens = agreed(wanted, is_applied, members)?;
+    let opens = agreed(wanted, members)?;
     Ok(Kept { app, opens })
 }
 
-fn agreed(
-    wanted: Vec<Open>,
-    is_applied: bool,
-    members: &[Present],
-) -> std::result::Result<Vec<Open>, String> {
-    if !is_applied {
-        return Ok(Vec::new());
-    }
+pub(crate) fn still_stands(kept: &App, opens: &[Open], stack: &Stack, members: &[Present]) -> bool {
+    stack.applied_file.as_deref() == Some(kept.compose.as_str())
+        && opens.iter().all(|one| {
+            let mut own = members.iter().filter(|member| {
+                member.engine_id.is_some()
+                    && member.service.as_deref() == Some(one.service.as_str())
+            });
+            own.all(|member| one.is_held_by(member))
+        })
+}
+
+fn agreed(wanted: Vec<Open>, members: &[Present]) -> std::result::Result<Vec<Open>, String> {
     let is_new = |one: &&Open| !members.iter().any(|member| one.is_held_by(member));
     match wanted.iter().find(is_new) {
         Some(one) => Err(format!(
@@ -69,12 +74,13 @@ fn changed(
     fields: &BTreeMap<String, String>,
     stack: Stack,
 ) -> std::result::Result<App, String> {
+    let compose = stack.applied_file.ok_or_else(|| NEVER_APPLIED.to_owned())?;
     let unread = |name: &str| format!("{name} is a secret");
     let mut variables = app.variables.clone();
     for one in stack.variables {
         let known = app.variables.get(&one.name);
         let origin = match (known, one.value) {
-            (Some(known), None) if !known.setup_only => known.origin.clone(),
+            (Some(known), None) if !known.setup_only && known.is_secret() => known.origin.clone(),
             (_, None) => return Err(unread(&one.name)),
             (Some(known), Some(value)) if is_as_told(known, &value, fields) => known.origin.clone(),
             (_, Some(value)) => Origin::Given { value },
@@ -98,7 +104,7 @@ fn changed(
     Ok(App {
         variables,
         files,
-        compose: stack.applied_file.unwrap_or(stack.file),
+        compose,
         ..app.clone()
     })
 }
@@ -199,7 +205,7 @@ mod tests {
             name: "gitea-web".to_owned(),
             project: Some("gitea".to_owned()),
             service: Some(service.to_owned()),
-            engine_id: None,
+            engine_id: Some("new".to_owned()),
             number: None,
             is_own: true,
             is_running: false,
@@ -242,9 +248,17 @@ mod tests {
         let variables = json!([{ "name": "TOKEN", "value": null }]);
         let refused = changed(&app, &BTreeMap::new(), stack(variables, json!([])));
         assert_eq!(refused.err().as_deref(), Some("TOKEN is a secret"));
-        let only_of_the_setup = json!([{ "name": "ADMIN_PASSWORD", "value": null }]);
-        let refused = changed(&app, &BTreeMap::new(), stack(only_of_the_setup, json!([])));
-        assert!(refused.is_err());
+        for no_secret_of_this_phase in ["ADMIN_PASSWORD", "DOMAIN", "PORT"] {
+            assert!(app.variables.contains_key(no_secret_of_this_phase));
+            let hidden = json!([{ "name": no_secret_of_this_phase, "value": null }]);
+            let refused = changed(&app, &BTreeMap::new(), stack(hidden, json!([])));
+            let told = format!("{no_secret_of_this_phase} is a secret");
+            assert_eq!(refused.err(), Some(told));
+        }
+        let mut draft = stack(json!([]), json!([]));
+        draft.applied_file = None;
+        let refused = changed(&app, &BTreeMap::new(), draft);
+        assert_eq!(refused.err().as_deref(), Some(NEVER_APPLIED));
     }
 
     #[test]
@@ -304,9 +318,8 @@ mod tests {
     fn only_a_port_the_applied_text_held_is_agreed_to() {
         let wanted = || vec![open("203.0.113.10", 2222)];
         let held = [member("web", "203.0.113.10", 2222, "22/tcp")];
-        assert_eq!(agreed(wanted(), true, &held), Ok(wanted()));
-        assert_eq!(agreed(wanted(), false, &held), Ok(Vec::new()));
-        assert_eq!(agreed(Vec::new(), true, &[]), Ok(Vec::new()));
+        assert_eq!(agreed(wanted(), &held), Ok(wanted()));
+        assert_eq!(agreed(Vec::new(), &[]), Ok(Vec::new()));
         for other in [
             member("db", "203.0.113.10", 2222, "22/tcp"),
             member("web", "127.0.0.1", 2222, "22/tcp"),
@@ -314,10 +327,38 @@ mod tests {
             member("web", "203.0.113.10", 2222, "22/udp"),
             member("web", "", 2222, "22/tcp"),
         ] {
-            let refused = agreed(wanted(), true, slice::from_ref(&other));
+            let refused = agreed(wanted(), slice::from_ref(&other));
             assert!(refused.is_err(), "{other:?}");
         }
-        assert!(agreed(wanted(), true, &[]).is_err());
+        assert!(agreed(wanted(), &[]).is_err());
+    }
+
+    #[test]
+    fn what_was_decided_stands_until_something_else_is_applied() {
+        let kept = App {
+            compose: "what ran".to_owned(),
+            ..gitea()
+        };
+        let opens = [open("203.0.113.10", 2222)];
+        let ran = |applied: &str| stack_of(applied, json!([]), json!([]));
+        let stands = |applied: &str, members: &[Present]| {
+            still_stands(&kept, &opens, &ran(applied), members)
+        };
+        let closed = Present {
+            ports: Vec::new(),
+            ..member("web", "", 0, "")
+        };
+        let gone = Present {
+            engine_id: None,
+            ..closed.clone()
+        };
+        let other = member("db", "127.0.0.1", 5432, "5432/tcp");
+        let held = member("web", "203.0.113.10", 2222, "22/tcp");
+        for left in [vec![], vec![gone], vec![other.clone()], vec![other, held]] {
+            assert!(stands("what ran", &left), "{left:?}");
+        }
+        assert!(!stands("what ran", &[closed]));
+        assert!(!stands("what runs now", &[]));
     }
 
     #[test]
