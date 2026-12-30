@@ -129,6 +129,12 @@
               "string",
               "null"
             ]
+          },
+          "canRefresh": {
+            "type": "boolean"
+          },
+          "canRetry": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -138,7 +144,9 @@
           "arch",
           "login",
           "firmware",
-          "minDisk"
+          "minDisk",
+          "canRefresh",
+          "canRetry"
         ]
       },
       "Notice": {
@@ -376,6 +384,31 @@
         "default": true
       },
       {
+        "id": "refresh",
+        "role": "button",
+        "function": "vm.image.refresh",
+        "icon": "rotate-cw",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "not": {
+            "truthy": "canRefresh"
+          }
+        }
+      },
+      {
+        "id": "retry",
+        "role": "group",
+        "function": "vm.image.retry",
+        "icon": "play",
+        "hidden_if": {
+          "not": {
+            "truthy": "canRetry"
+          }
+        }
+      },
+      {
         "id": "delete",
         "role": "delete",
         "function": "vm.image.delete",
@@ -388,6 +421,8 @@
     ],
     "row_actions": [
       "edit",
+      "refresh",
+      "retry",
       "delete"
     ],
     "empty": {

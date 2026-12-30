@@ -129,6 +129,12 @@
               "string",
               "null"
             ]
+          },
+          "canRefresh": {
+            "type": "boolean"
+          },
+          "canRetry": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -138,7 +144,9 @@
           "arch",
           "login",
           "firmware",
-          "minDisk"
+          "minDisk",
+          "canRefresh",
+          "canRetry"
         ]
       },
       "Notice": {

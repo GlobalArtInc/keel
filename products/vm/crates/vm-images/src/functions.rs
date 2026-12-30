@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::sdk::referenced;
+use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, Statement,
@@ -28,7 +29,7 @@ const REQUIRED: &str = "vm.image.error.required";
 const BAD_URL: &str = "vm.image.error.url";
 const BAD_TEXT: &str = "vm.image.error.characters";
 const NAME_TAKEN: &str = "vm.image.error.name";
-const BEING_DELETED: &str = "vm.image.error.deleting";
+pub(crate) const BEING_DELETED: &str = "vm.image.error.deleting";
 const ROW: &str = "vm.image.error.row";
 const NAME: &str = r"^[^\x00-\x20\x7f]([^\x00-\x1f\x7f]*[^\x00-\x20\x7f])?$";
 const LOGIN: &str = r"^[a-z_][a-z0-9_-]{0,31}$";
@@ -61,8 +62,8 @@ const fn uefi() -> Firmware {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Pick {
-    id: Id,
+pub(crate) struct Pick {
+    pub(crate) id: Id,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -124,9 +125,9 @@ struct ImageEdit {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Batch {
+pub(crate) struct Batch {
     #[schemars(length(min = 1))]
-    ids: Vec<Id>,
+    pub(crate) ids: Vec<Id>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -446,8 +447,11 @@ pub(crate) fn delete() -> FunctionDef {
                 copy::Entity::update_many()
                     .set(copy::ActiveModel {
                         state: Set(CopyState::Dropping.as_str().to_owned()),
+                        error: Set(None),
+                        error_detail: Set(None),
                         ..Default::default()
                     })
+                    .col_expr(copy::Column::Numbers, Expr::cust(copy::ANEW))
                     .filter(copy::Column::ImageId.is_in(held))
                     .exec(tx)
                     .await?;
@@ -466,7 +470,7 @@ pub(crate) fn delete() -> FunctionDef {
         })
 }
 
-fn poke<P>(call: &Call<P>, touched: BTreeSet<Id>) -> Result<()> {
+pub(crate) fn poke<P>(call: &Call<P>, touched: BTreeSet<Id>) -> Result<()> {
     let nodes = call.require::<dyn Nodes>()?;
     call.after_commit(move |_| async move {
         for node in &touched {

@@ -3158,13 +3158,40 @@ answers that come meanwhile are told as one, the last, and a miss is not told. A
 panics or is late goes to the journal. `Nodes::host` is the only place that chooses a node, and today it
 knows the local one alone. `NodeDirectory` answers from the last answer and never asks: the nodes of a
 cluster with their architecture, the memory left for machines and every reason a node takes none, the
-room on its storages, its bridges. `Room::faults` and `Room::closed` take what is promised to disks that
+room on its storages, its bridges, and whether a storage is being deleted. `Room::faults` and `Room::closed` take what is promised to disks that
 do not exist yet, since the node cannot know it, and close a storage to disks that is full or that the
-node has not prepared. A node whose libvirt is older than `keel_vm_agent::policy::OLDEST_LIBVIRT`, or
+node has not prepared. A storage the policy of the node names and the node cannot use, because its directory is
+missing or open to others, stays among the rooms without any space, and `Room::is_away` tells it from one the
+policy names no more, which has no room at all: what waits for the first may come back, the second is given up.
+A node whose libvirt is older than `keel_vm_agent::policy::OLDEST_LIBVIRT`, or
 names a version nobody can read, takes no machines, since the agent would start none there.
 
-An administrator adds a storage to a cluster by a name its nodes gave; the panel makes no directory. The
-problems of a node are `vm.node.unreachable`, `vm.node.hypervisor` for a libvirt that is silent or too
+An administrator adds a storage to a cluster by a name its nodes gave; the panel makes no directory. After the
+commit `vm.node.storage.create` has the storage prepared, `vm.storage.prepare`, on every node that offers it, and
+asks these nodes again, so it takes disks without waiting for the next poll. After every answer of a node the
+module asks the same for each storage of the panel that is not prepared there, once for a storage and a start of
+the node: `vm_node_storage_state` keeps the boot id of the try and the refusal, which the list of storages shows
+as the reason. A try that breaks off or finds the node busy is none and is repeated after the next poll.
+
+A storage that was prepared once and is not any more has most likely lost its volume, and whatever volume lies at that
+directory now is not the one it was. So the module never prepares such a storage by itself: every answer of a node
+puts the names it calls prepared into `vm_node_storage_prepared`, which outlives the state of a storage, its removal
+from the policy and its deletion, and goes with the node alone. The list of storages gives the reason. The way on is
+`vm.node.storage.prepare`, the button "Prepare" of an administrator: it asks every node that offers the storage and
+has it unprepared, also one that was prepared before or was refused, and answers
+`vm.node.error.storage_refused` with what each node said when one does not prepare it.
+
+`vm.node.storage.delete` refuses a storage something of value lies on and lets go of one that holds only what the
+panel can bring again. A module whose table refers to `vm_node_storage` and that can give its rows up contributes
+`StorageHold::new(table, holder)`; a reference from any other table, as from the disks of machines, is the refusal
+`vm.node.error.storage_used`, and then none of the chosen storages is touched. A storage with such rows gets
+`deleting`, takes nothing new, and every holder is told to let go in the same transaction. After each poll of a node
+of its cluster the module looks whether its rows are gone, and only then, or when a new one came meanwhile, calls
+`vm.node.storage.finish`, which looks again under the lock of the row: the storage goes when nothing refers to it, a
+new row of a holder is let go too, and a disk that got there keeps the storage and takes the mark off. A storage whose volume is away waits for it in
+`deleting`, and so does one that is not prepared, until the policy of the node names it no more.
+
+The problems of a node are `vm.node.unreachable`, `vm.node.hypervisor` for a libvirt that is silent or too
 old and for a node without KVM, `vm.node.isolation` for a libvirt without AppArmor and SELinux,
 `vm.node.storage.space` from 80 percent, `vm.node.storage.full` in its place from 90,
 `vm.node.storage.clones` and `vm.node.storage.missing`; `vm.network.missing` names a network whose
@@ -3173,8 +3200,8 @@ the nodes of a cluster at once and sorts them: ready, silent, without the bridge
 does not filter VLANs, with a bridge whose ports begin in a VLAN the machine would keep, with a policy
 that does not allow the VLAN; it sums them up and says what to do.
 The list of networks gives the same summary from the last answers and asks nobody. The list of storages
-says for each storage the worst of the following: a node that answered does not offer it, a node has not
-prepared it, it takes no new disks, it is almost full.
+says for each storage that it is being deleted or the worst of the following: a node that answered does not offer
+it, a node has not prepared it, it takes no new disks, it is almost full.
 
 A storage at the edge of 80 or 90 percent does not change its mind with every poll: the warning goes
 below 78 percent, and a full storage takes disks again below 88. `vm_node_storage_state` keeps both as
@@ -3215,19 +3242,23 @@ digest of their file and an `https` address: the name of a host and a path, on p
 login, an address literal, spaces or quotes, which is what the download of the node accepts. A name or a
 version takes no control or invisible character and no space at its ends. A catalogue image has no
 digest until the delivery reads the list of sums of the distribution, and the entry names the algorithm
-of that list, SHA-256 or SHA-512. An entry and an image made from it carry the architecture in their
+of that list, SHA-256 or SHA-512. The list is read by the rules of the image itself, with the same redirects and
+the same check of every address, and may take 1 MiB. Its lines are `<sum>  <name>`, `<sum> *<name>` or
+`SHA256 (<name>) = <sum>`; the name is the end of the address of the image and has to match exactly, the length of
+the sum is that of the algorithm, and any other line is skipped. A list with no sum of the file or with two
+different ones is `vm.image.error.sums`. An entry and an image made from it carry the architecture in their
 name unless it is `x86_64`, and an entry for an architecture no node has is offered last and says so.
 The digest of an image and of a copy is either: 64 hexadecimal digits or 128, told apart by the length.
 Who sees an image follows the rule of networks. A customer and a reseller see in the list and the
 options only the images they may use that are ready on some node, without the address, the digest and
 the audience; the operator sees all, with the number of nodes that have the image ready in at least one
-storage, and is told when no node has the architecture of an image; a node that has not told its own yet
-keeps the mark away. `Images` in the `api` tells the images an account may use, ready or not, with all
-its copies, and takes a shared lock on the image inside a transaction. A copy belongs to an image, a
-node and a storage of that node, since a clone cannot cross a file system. An image no node holds is
-deleted at once; one with a copy goes to `deleting` and its copies to `dropping`, hidden from every
-account and leaving its name free, so that the delivery can remove the files once the nodes answer.
-Deleting an image machines were created from is allowed, since their disks are clones of their own.
+storage out of those that have its architecture or have not told their own yet, and is told when there
+is none. `Images` in the `api` tells the images an account may use, ready or not, with all its copies,
+and takes a shared lock on the image inside a transaction. A copy belongs to an image, a node and a
+storage of that node, since a clone cannot cross a file system. An image no node holds is deleted at
+once; one with a copy goes to `deleting` and its copies to `dropping`, hidden from every account and
+leaving its name free, so that the delivery can remove the files once the nodes answer. Deleting an
+image machines were created from is allowed, since their disks are clones of their own.
 
 What happens to a copy is written by one internal function, `vm.image.copy.change`, under the lock of the
 image, then the advisory lock of the node and the storage, then the row of the copy. An attempt is named by
@@ -3252,6 +3283,23 @@ the storage already is taken without a download, and one the node calls broken f
 `vm.image.error.damaged` before any download. A copy is ready only with the sum its attempt was made for;
 an answer with another sum is a failure of the copy.
 
+A distribution puts a new file under the address of the old one. So every attempt at a catalogue image reads the
+list anew before it takes a target: `digest` of the image is the last sum the panel knows, `digest` of a copy is what
+lies in the storage. When the list cannot be read, a delivery that is about to begin fails with the reason, and one
+that has its target already goes on with it, so a mirror that is down for a moment ends no delivery that was
+interrupted or waits for a place. A new sum changes the digest of the image and its version, the day in UTC the panel saw it on,
+through the internal function `vm.image.sum.learn`, and touches no ready copy. A file of another sum than the list
+gave may have been replaced between the list and the download, so it is worth one more attempt with a new list; the
+second one is the failure.
+
+`vm.image.refresh` of an administrator reads the list, outside any transaction, and gives every ready copy with
+another sum a delivery, unless it has one; its answer is how many copies are being brought up to date, and none
+means the image is. Such a copy stays `ready` with the old sum and file, so the image is there for the customers at
+every moment, and the new sum is the target in its `numbers`. Once the new file lies there the copy takes its sum and
+puts the old one with the number of its removal into `numbers.old`, unless another image needs that file, in the
+same write; whoever goes on with the copy removes it. A refresh that fails leaves the copy ready with its old
+file and the reason beside it. An image by a link has no list, `vm.image.error.no_catalog`.
+
 A call that breaks off is repeated with the same arguments. A node that is silent for longer than the patience
 of the caller ends `advance` with `Silent`, and nothing is changed; so does the wait for a file of the same sum
 that is being removed with another image. A node that is busy is waited for: a download it has no place for
@@ -3272,11 +3320,11 @@ call, and the row stays.
 Nobody asks for a delivery. After every answer of a node to its poll the module looks at the copies of that node
 and at the images it could take, and that look is the only place where a copy and a task begin; `vm.image.add`
 and `vm.image.delete` only poke the nodes after the commit, so that it comes within a second. An active image
-with a digest gets one copy in every cluster, in the storage with the most free room of the node that answered,
-if the node takes machines, has the architecture of the image and the storage makes clones and is not closed.
-The look only reads; when there is something to do it calls the internal function `vm.image.copy.tend`, which
-locks the rows of the images, reads all of it again and writes, so a poll that finds nothing leaves no line in the
-audit.
+that has a digest or comes from the catalogue gets one copy in every cluster, in the storage with the most free
+room of the node that answered, if the node takes machines, has the architecture of the image and the storage makes
+clones and is not closed. The look only reads; when there is something to do it calls the internal function
+`vm.image.copy.tend`, which locks the rows of the images, reads all of it again and writes, so a poll that finds
+nothing leaves no line in the audit.
 
 The task of a copy is `vm.image.distribute`, one at a time for an image, a node and a storage, of the class
 `vm.image` of its own, since a download may take hours and must not hold the places of the tasks of machines. It
@@ -3285,29 +3333,41 @@ interrupts leaves the work as it is, and the next panel goes on with it. A task 
 than the patience ends as done, and the first answer of the node gets the copy another one. A copy that is on
 its way, is being removed or still has a work on the node never stays without a task: the look gives it another
 when its own has ended, however it ended, and a removal the node refused is tried again that way, once a poll.
-The exception is a storage the node offers and that is not prepared, as when its volume is not mounted: nothing
-there can be cancelled or removed, so its copies get no task until it is prepared again, and the work stays in
-the row.
+There are two exceptions. In a storage the policy names and that is away or not prepared, as when its volume is not
+mounted, nothing can be cancelled or removed, so its copies get no task until it is prepared again, and the work stays
+in the row. And ten tasks in a row that ended with an error are enough. `numbers` of the copy counts them and keeps the
+reason of the last one. A copy on its way fails with that reason, one that is refreshed stays ready with its old file
+and the reason beside it, and what is left of its work on the node has ten tasks more. A file ten tasks did not erase
+stays, its copy keeps the state `dropping`, its image or its storage waits, and the problem `vm.image.copy.stuck` says
+why.
 
 A task somebody cancelled fails the copy with `vm.image.error.cancelled`, cancels the work on the node and takes
 its files away; when the node is silent or slow then, the failure keeps the work and the next look has it
 cancelled. A failed copy is not tried again by itself and holds the image in its cluster, also while its storage is
-away, and it keeps its reason. The exception is `vm.image.error.storage`, which a copy on its way gets when the node
-offers its storage no more or the storage is not prepared: such a copy holds nothing, and neither does a ready one
-there, so the image goes to another storage or comes back to the same one once that is prepared again.
+away, and it keeps its reason. `vm.image.retry` of an administrator puts the failed copies of the chosen images
+back to `waiting`, begins a failed refresh again and has the files erased that ten tasks did not erase; a work the
+node still has is cancelled first. Until then each failed copy is the problem `vm.image.copy.failed` with the image, the node, the storage and the reason.
+`vm.image.error.storage` is different: a copy on its way gets it when the node offers its storage no more or the
+storage is away or not prepared, it is no problem of the image, since the storage is one of its own, and such a
+copy holds nothing, and neither does a ready one there, so the image goes to another storage or comes back to the
+same one once that is prepared again. A ready copy that is being refreshed there keeps its old file: it waits while
+the storage is away or not prepared, and when the node offers the storage no more, the refresh ends with this reason.
 
-A deleted image lets go of a storage that is away, and the volume may come back with the file. So after a poll
-the module asks each prepared storage of the node for its images, `vm.image.list`, at most once in five minutes
-for a storage. A sum is nobody's when no image of the panel has it and no copy in that storage was made or is
-being made for it. The first time it is seen the journal names the node, the storage and the sum. When the same
-panel has seen it as nobody's for a day, with no more than 30 minutes between two looks, the internal function
-`vm.image.stray.change` checks that once more under the advisory lock of the storage and writes a row of
-`vm_image_stray` with the number of the removal, which is the line in the audit, and only then `vm.image.drop`
-is called with that number; the end of it is a second line. A call that breaks off is repeated with the same
-number after the next poll. While the row is there, a copy of that sum waits as it does for a file removed with
-another image, so a file that is brought anew is never the one that is removed. A sum that finds an owner, a
-storage that goes away, a longer time without a look, as when the node is silent, and a start of the panel begin
-the day again.
+The copies of images do not keep a storage from being deleted: the module is the `StorageHold` of `vm_image_copy`.
+Asked to let go it locks the images and turns their copies there to `dropping`, their tasks remove the files, and the
+last one asks the node again, which ends the storage. A cluster left without the image gets it in another storage.
+
+A deleted image lets go of a storage the policy names no more, and the storage may come back with the file. So
+after a poll the module asks each prepared storage of the node for its images, `vm.image.list`, at most once in
+five minutes for a storage. A sum is nobody's when no image of the panel has it and no copy in that storage was
+made or is being made for it. The first time it is seen the journal names the node, the storage and the sum. When
+the same panel has seen it as nobody's for a day, with no more than 30 minutes between two looks, the internal
+function `vm.image.stray.change` checks that once more under the advisory lock of the storage and writes a row of
+`vm_image_stray` with the number of the removal, which is the line in the audit, and only then `vm.image.drop` is
+called with that number; the end of it is a second line. A call that breaks off is repeated with the same number
+after the next poll. While the row is there, a copy of that sum waits as it does for a file removed with another
+image, so a file that is brought anew is never the one that is removed. A sum that finds an owner, a storage that
+goes away, a longer time without a look, as when the node is silent, and a start of the panel begin the day again.
 
 A panel restored from an older copy does not know the images that were added after the copy was made. Their files are
 nobody's then, and they are erased after a day. The disks of machines do not suffer, since a disk is a clone of its
@@ -3429,7 +3489,7 @@ of addresses a machine refers to are not deleted, and their own functions say so
 
 | Crate | Module | What it keeps |
 |-------|--------|---------------|
-| `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding and deleting a storage; `Clusters`, `Nodes`, `NodeDirectory` and `AfterPoll` in its `api` |
+| `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding, preparing and deleting a storage; `vm_node_storage_prepared` remembers which storages a node has had prepared; `Clusters`, `Nodes`, `NodeDirectory`, `AfterPoll` and `StorageHold` in its `api` |
 | `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
 | `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
 | `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; `vm_image_stray`, the files of nobody that are being removed from the nodes; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |

@@ -19,16 +19,32 @@ const ENTRIES: &str = include_str!("../catalog.json");
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "lowercase")]
-enum Algorithm {
+pub(crate) enum Algorithm {
     Sha256,
     Sha512,
 }
 
+impl Algorithm {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Algorithm::Sha256 => "SHA256",
+            Algorithm::Sha512 => "SHA512",
+        }
+    }
+
+    pub(crate) const fn digits(self) -> usize {
+        match self {
+            Algorithm::Sha256 => 64,
+            Algorithm::Sha512 => 128,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
-struct Sums {
-    url: String,
-    algorithm: Algorithm,
+pub(crate) struct Sums {
+    pub url: String,
+    pub algorithm: Algorithm,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,7 +62,7 @@ pub(crate) struct Entry {
     pub firmware: Firmware,
     pub min_disk_mib: u32,
     pub url: String,
-    sums: Sums,
+    pub sums: Sums,
 }
 
 impl Entry {

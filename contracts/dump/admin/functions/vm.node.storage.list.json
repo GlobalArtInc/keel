@@ -125,6 +125,15 @@
               "boolean",
               "null"
             ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canPrepare": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -135,7 +144,8 @@
           "clusterName",
           "nodes",
           "totalMib",
-          "freeMib"
+          "freeMib",
+          "canPrepare"
         ]
       },
       "Notice": {
@@ -274,6 +284,7 @@
         "key": "state",
         "type": "status",
         "map": {
+          "deleting": "warning",
           "filled": "danger",
           "low": "warning",
           "missing": "danger",
@@ -302,6 +313,11 @@
         "key": "createdAt",
         "type": "datetime",
         "sortable": true
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "message": true
       }
     ],
     "actions": [
@@ -310,6 +326,21 @@
         "role": "new",
         "screen": "vm.node.storage.create",
         "icon": "plus"
+      },
+      {
+        "id": "prepare",
+        "role": "button",
+        "function": "vm.node.storage.prepare",
+        "icon": "wrench",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "not": {
+            "truthy": "canPrepare"
+          }
+        }
       },
       {
         "id": "delete",
@@ -323,6 +354,7 @@
       }
     ],
     "row_actions": [
+      "prepare",
       "delete"
     ],
     "empty": {

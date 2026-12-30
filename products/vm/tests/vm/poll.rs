@@ -254,12 +254,17 @@ async fn a_storage_that_copies_slowly_is_named_and_one_missing_or_open_to_others
         });
         assert!(answered(&harness).await);
         let room = directory.room(&db, &main_id()).await.expect("the room");
-        assert!(room.is_empty(), "{room:?}");
+        assert_eq!(room.len(), 1);
+        assert_eq!(room[0].faults(0), [RoomFault::Away]);
         assert_eq!(
             problems(&harness).await,
             ["vm.node.storage.missing critical node-1"]
         );
     }
+    node.change_policy(|policy| policy["storages"] = json!({}));
+    assert!(answered(&harness).await);
+    let room = directory.room(&db, &main_id()).await.expect("the room");
+    assert!(room.is_empty(), "{room:?}");
 }
 
 #[tokio::test]

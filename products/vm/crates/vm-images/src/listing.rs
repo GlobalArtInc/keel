@@ -14,6 +14,7 @@ use crate::api::{Arch, CopyState};
 use crate::audience::{ACCOUNTS, ADMINS, EVERYONE};
 use crate::catalog::titled;
 use crate::functions::{ADD, DELETE, EDIT};
+use crate::refresh::{REFRESH, RETRY};
 use crate::{copy, image};
 
 const LIST: &str = "vm.image.list";
@@ -50,6 +51,8 @@ struct ImageRow {
     audience: Option<String>,
     on_nodes: Option<String>,
     delivery: Option<String>,
+    can_refresh: bool,
+    can_retry: bool,
 }
 
 pub(crate) struct Words<'a> {
@@ -82,6 +85,11 @@ impl<'a> Words<'a> {
 
     pub(crate) fn no_node(&self) -> String {
         self.say(NO_NODE, &json!({}))
+    }
+
+    pub(crate) fn refreshed(&self, copies: u64) -> String {
+        let name = if copies == 0 { "fresh" } else { "refreshed" };
+        self.say(&format!("{TEXT}.{name}"), &json!({ "copies": copies }))
     }
 
     fn nodes(&self, ready: usize, total: usize) -> String {
@@ -127,6 +135,8 @@ impl ListSource for Images {
                     .collect::<BTreeSet<_>>()
                     .len();
                 let delivery = delivery(&image, &copies, &nodes);
+                let is_kept = admin && image.state == image::ACTIVE;
+                let suited = nodes.iter().filter(|arch| fits(arch, &image.arch)).count();
                 let origin = match image.catalog {
                     Some(_) => FROM_CATALOG,
                     None => FROM_LINK,
@@ -135,8 +145,12 @@ impl ListSource for Images {
                     min_disk: words.size(image.min_disk_mib),
                     origin: admin.then(|| origin.to_owned()),
                     audience: admin.then_some(image.audience),
-                    on_nodes: admin.then(|| words.nodes(ready, nodes.len())),
+                    on_nodes: admin.then(|| words.nodes(ready, suited)),
                     delivery: admin.then(|| delivery.to_owned()),
+                    can_refresh: is_kept && image.catalog.is_some(),
+                    can_retry: copies
+                        .iter()
+                        .any(|copy| copy.has_failed() || copy.is_stuck()),
                     id: image.id,
                     name: image.name,
                     family: image.family,
@@ -152,10 +166,12 @@ impl ListSource for Images {
     }
 }
 
+fn fits(node: &Option<String>, arch: &str) -> bool {
+    node.as_deref().is_none_or(|told| told == arch)
+}
+
 pub(crate) fn lacking(nodes: &[Option<String>], arch: &str) -> bool {
-    nodes
-        .iter()
-        .all(|node| node.as_deref().is_some_and(|told| told != arch))
+    !nodes.iter().any(|node| fits(node, arch))
 }
 
 fn delivery(
@@ -257,6 +273,19 @@ pub(crate) fn list(images: Arc<StoredImages>) -> FunctionDef {
             .action(Action::new("add", ActionRole::New).screen(ADD).icon("plus"))
             .action(Action::new("edit", ActionRole::Edit).screen(EDIT).default())
             .action(
+                Action::new("refresh", ActionRole::Button)
+                    .function(REFRESH)
+                    .params([("id", "$id")])
+                    .icon("rotate-cw")
+                    .hidden_if("!canRefresh"),
+            )
+            .action(
+                Action::new("retry", ActionRole::Group)
+                    .function(RETRY)
+                    .icon("play")
+                    .hidden_if("!canRetry"),
+            )
+            .action(
                 Action::new("delete", ActionRole::Delete)
                     .function(DELETE)
                     .confirm_with(ConfirmDetails {
@@ -266,7 +295,7 @@ pub(crate) fn list(images: Arc<StoredImages>) -> FunctionDef {
                         from: None,
                     }),
             )
-            .row_actions(["edit", "delete"])
+            .row_actions(["edit", "refresh", "retry", "delete"])
             .empty("vm.image.empty", Some("add"))
             .invalidate_on(["vm.image.*", "vm.node.*"]))
         .default_sort("name", SortDir::Asc)

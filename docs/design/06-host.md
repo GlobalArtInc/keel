@@ -3497,7 +3497,10 @@ record, and `vm.disk.trash` before the folder goes to the trash.
 #### The storage and the disks
 
 A storage is a volume of XFS mounted at the directory the policy names. The administrator mounts it, and
-the panel asks once for `vm.storage.prepare`:
+the panel asks for `vm.storage.prepare` when the storage is added to a cluster, and once more after each start of
+the node while it is not prepared. It never asks by itself for a storage that was prepared before: its volume is
+probably not mounted, another one may lie there, and only the administrator can tell
+([05-modules.md](05-modules.md#keelvm)):
 
 | In the storage | Mode | Holds |
 |----------------|------|-------|

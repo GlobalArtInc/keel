@@ -367,9 +367,10 @@ async fn owned(db: &Db, place: &Place) -> Result<BTreeSet<String>> {
         .filter(copy::Column::StorageId.eq(place.storage.to_string()))
         .all(db)
         .await?;
-    let of_copies = copies
-        .into_iter()
-        .flat_map(|copy| [copy.digest, copy.numbers.target]);
+    let of_copies = copies.into_iter().flat_map(|copy| {
+        let old = copy.numbers.old.map(|old| old.digest);
+        [copy.digest, copy.numbers.target, old]
+    });
     Ok(images.into_iter().chain(of_copies).flatten().collect())
 }
 

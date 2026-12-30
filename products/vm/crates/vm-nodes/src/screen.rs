@@ -14,6 +14,9 @@ const CHECK: &str = "vm.node.check";
 const TEXT: &str = "vm.node.text";
 const UNIT: &str = "vm.node.unit";
 const REFUSAL: &str = "vm.node.refusal";
+const REASON: &str = "vm.node.storage.reason";
+const CLONES: &str = "vm.disk.error.clones";
+const EXISTS: &str = "host.error.exists";
 const UNITS: [&str; 4] = ["mib", "gib", "tib", "pib"];
 const STEP: f64 = 1024.0;
 
@@ -95,6 +98,20 @@ impl<'a> Words<'a> {
     pub(crate) fn size(&self, mib: i64) -> String {
         let (number, unit) = self.measure(mib);
         self.say(&format!("{UNIT}.{unit}"), &json!({ "number": number }))
+    }
+
+    pub(crate) fn refusal(&self, node: &str, error: &str, detail: &str) -> String {
+        let reason = match error {
+            CLONES => "clones",
+            EXISTS => "exists",
+            _ => "refused",
+        };
+        let params = json!({ "name": node, "detail": detail });
+        self.say(&format!("{REASON}.{reason}"), &params)
+    }
+
+    pub(crate) fn lost(&self, node: &str) -> String {
+        self.say(&format!("{REASON}.lost"), &json!({ "name": node }))
     }
 
     fn measure(&self, mib: i64) -> (String, &'static str) {

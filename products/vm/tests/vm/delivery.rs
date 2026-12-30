@@ -294,12 +294,17 @@ async fn a_neighbour_on_its_way_keeps_the_shared_file_and_a_failed_one_does_not(
 }
 
 #[tokio::test]
-async fn a_storage_the_node_does_not_have_gets_no_copy() {
+async fn a_storage_the_node_does_not_have_or_the_panel_deletes_gets_no_copy() {
     let stand = Stand::new().await;
     let image = stand.image("base").await;
     let refused = stand.ask(image, FOREIGN, json!("claim")).await;
     assert_eq!(refused.unwrap_err().key(), "keel.error.not_found");
     assert_eq!(stand.copy(image).await, None);
+    execute(&stand.0, "UPDATE vm_node_storage SET deleting = TRUE").await;
+    let refused = stand.ask(image, STORAGE, json!("claim")).await;
+    assert_eq!(refused.unwrap_err().key(), "keel.error.not_found");
+    assert_eq!(stand.copy(image).await, None);
+    execute(&stand.0, "UPDATE vm_node_storage SET deleting = FALSE").await;
     execute(
         &stand.0,
         "UPDATE vm_image SET digest = NULL, catalog = 'debian-13'",

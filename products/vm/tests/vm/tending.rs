@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use keel::prelude::*;
 use keel_host::api::{HostExecutor, Origin};
@@ -15,7 +16,7 @@ use crate::advance::{
 use crate::images::{image, offered, sees};
 use crate::support::{MAIN, data, eventually, online, rows};
 
-const STATES: &str = "SELECT storage.name || ' ' || copy.state || ' ' || coalesce(copy.error, '-') \
+pub const STATES: &str = "SELECT storage.name || ' ' || copy.state || ' ' || coalesce(copy.error, '-') \
     FROM vm_image_copy copy JOIN vm_node_storage storage ON storage.id = copy.storage_id ORDER BY 1";
 pub const TASKS: &str =
     "SELECT state FROM task_job WHERE function = 'vm.image.distribute' ORDER BY id";
@@ -42,7 +43,7 @@ impl Stand {
         stand
     }
 
-    async fn add_storage(&self, name: &str) {
+    pub async fn add_storage(&self, name: &str) {
         let params = json!({ "cluster": MAIN, "name": name });
         let reply = self
             .panel
@@ -65,7 +66,7 @@ impl Stand {
         }
     }
 
-    fn offers(&self, names: &[&str]) {
+    pub fn offers(&self, names: &[&str]) {
         let path = |name: &&str| {
             let path = self.node.storage().with_file_name(name);
             ((*name).to_owned(), json!(path))
@@ -75,11 +76,13 @@ impl Stand {
             .change_policy(|policy| policy["storages"] = storages);
     }
 
-    async fn offers_a_spare_one(&self) {
-        let spare = self.node.storage().with_file_name("spare");
-        fs::create_dir(&spare).expect("a volume");
-        fs::set_permissions(&spare, Permissions::from_mode(0o755)).expect("its mode");
+    pub fn mounts_a_spare_one(&self) {
+        empty(&self.node.storage().with_file_name("spare"));
         self.offers(&["local", "spare"]);
+    }
+
+    async fn offers_a_spare_one(&self) {
+        self.mounts_a_spare_one();
         let host = self.panel.registry().services().get::<dyn HostExecutor>();
         host.expect("a host module")
             .on(Origin::installation("vm", "test"))
@@ -89,10 +92,10 @@ impl Stand {
         self.poll().await;
     }
 
-    fn unmount(&self) {
+    pub fn unmount(&self) {
         let mounted = self.node.storage();
         fs::rename(&mounted, mounted.with_extension("absent")).expect("a volume that goes");
-        fs::create_dir(&mounted).expect("the directory it was mounted at");
+        empty(&mounted);
     }
 
     fn mount(&self) {
@@ -128,6 +131,11 @@ impl Stand {
         let is_so = async || rows(&self.panel, TASKS).await == states;
         eventually(&format!("{states:?} of the tasks"), is_so).await;
     }
+}
+
+fn empty(place: &Path) {
+    fs::create_dir(place).expect("a directory with nothing in it");
+    fs::set_permissions(place, Permissions::from_mode(0o755)).expect("its mode");
 }
 
 #[tokio::test]

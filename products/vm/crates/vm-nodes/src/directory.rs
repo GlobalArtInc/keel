@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
@@ -41,7 +41,13 @@ impl NodeDirectory for StoredNodes {
 
     async fn room(&self, db: &Db, node: &Id) -> Result<Vec<Room>> {
         let node = found(db, node).await?;
-        let storages: HashMap<String, storage::Model> = storage::Entity::find()
+        let named: HashSet<String> = node
+            .facts()?
+            .into_iter()
+            .flat_map(|facts| facts.storages)
+            .map(|storage| storage.name)
+            .collect();
+        let mut storages: HashMap<String, storage::Model> = storage::Entity::find()
             .filter(storage::Column::ClusterId.eq(node.cluster_id))
             .all(db)
             .await?
@@ -53,19 +59,24 @@ impl NodeDirectory for StoredNodes {
             .all(db)
             .await?
             .into_iter()
-            .filter_map(|state| Some((storages.get(&state.storage_id)?, state)))
+            .filter_map(|state| Some((storages.remove(&state.storage_id)?, state)))
             .map(|(storage, state)| {
                 Ok(Room {
                     storage: parsed(&storage.id, "id", &storage.id)?,
-                    name: storage.name.clone(),
+                    name: storage.name,
                     total_mib: state.total_mib,
                     free_mib: state.free_mib,
                     clones: state.clones,
                     prepared: state.prepared,
-                    filled: state.filled,
+                    filled: state.filled || storage.deleting,
                 })
             })
             .collect::<Result<Vec<Room>>>()?;
+        for storage in storages.into_values() {
+            if named.contains(&storage.name) {
+                rooms.push(away(storage)?);
+            }
+        }
         rooms.sort_by(|one, other| one.name.cmp(&other.name));
         Ok(rooms)
     }
@@ -96,6 +107,25 @@ impl NodeDirectory for StoredNodes {
             })
             .collect()
     }
+
+    async fn is_being_deleted(&self, db: &Db, storage: &Id) -> Result<bool> {
+        let storage = storage::Entity::find_by_id(storage.to_string())
+            .one(db)
+            .await?;
+        Ok(storage.is_some_and(|storage| storage.deleting))
+    }
+}
+
+fn away(storage: storage::Model) -> Result<Room> {
+    Ok(Room {
+        storage: parsed(&storage.id, "id", &storage.id)?,
+        name: storage.name,
+        total_mib: 0,
+        free_mib: 0,
+        clones: false,
+        prepared: false,
+        filled: false,
+    })
 }
 
 async fn found(db: &Db, node: &Id) -> Result<node::Model> {

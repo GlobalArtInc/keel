@@ -18,9 +18,9 @@ use keel_vm_agent::names::HOST_PROBE;
 use keel_vm_agent::ops::host::ProbeArgs;
 
 use crate::answer::Answer;
-use crate::api::{AfterPoll, Checked, Nodes, Polled, Remote};
-use crate::node;
+use crate::api::{AfterPoll, Checked, Nodes, Polled, Remote, StorageHold};
 use crate::record::{self, Miss, OBSERVE, Observation, Observed, Verdict};
+use crate::{deletion, node, preparation};
 
 const PRODUCT: &str = "vm";
 const LOCAL: &str = "00000000000000000000000001";
@@ -37,13 +37,14 @@ pub(crate) struct Station {
     links: OnceLock<Links>,
     lines: Mutex<HashMap<Id, Arc<Line>>>,
     roster: Notify,
+    holds: OnceLock<Vec<StorageHold>>,
 }
 
-struct Links {
+pub(crate) struct Links {
     host: Arc<dyn HostExecutor>,
     clock: Arc<dyn Clock>,
-    caller: Arc<dyn Caller>,
-    db: Db,
+    pub(crate) caller: Arc<dyn Caller>,
+    pub(crate) db: Db,
 }
 
 struct Line {
@@ -70,10 +71,27 @@ impl Station {
             .map_err(|_| KeelError::internal(DETACHED))
     }
 
-    fn links(&self) -> Result<&Links> {
+    pub(crate) fn links(&self) -> Result<&Links> {
         self.links
             .get()
             .ok_or_else(|| KeelError::unavailable(DETACHED))
+    }
+
+    pub(crate) fn hold_with(&self, holds: Vec<StorageHold>) -> Result<()> {
+        self.holds
+            .set(holds)
+            .map_err(|_| KeelError::internal(DETACHED))
+    }
+
+    pub(crate) fn holds(&self) -> &[StorageHold] {
+        self.holds.get().map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) async fn tend(&self, node: &Id) -> Result<()> {
+        if preparation::prepare(self, node).await? {
+            self.poke(node);
+        }
+        deletion::go_on(self, node).await
     }
 
     fn lines(&self) -> MutexGuard<'_, HashMap<Id, Arc<Line>>> {

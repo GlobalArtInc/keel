@@ -17,6 +17,8 @@ pub struct Model {
     pub cluster_id: String,
     pub name: String,
     pub created_at: DateTimeUtc,
+    #[serde(skip)]
+    pub deleting: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

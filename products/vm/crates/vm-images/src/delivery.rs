@@ -21,19 +21,22 @@ use keel_vm_agent::ops::job::{ImageJob, JobCancelArgs, JobStartArgs, JobStatusAr
 use keel_vm_nodes::api::{NodeDirectory, Nodes, Remote};
 
 use crate::api::{CopyState, Delivered, Delivery, Outside, Watch};
+use crate::catalog::Catalog;
 use crate::config::ImageConfig;
-use crate::copy::Attempt;
-use crate::outside::{Internet, Place, place_of};
+use crate::copy::{Attempt, Old};
+use crate::outside::{Astray, Internet, Place, place_of};
 use crate::record::{
     Answer, CANCELLED, CHANGE, Change, CopyChange, INTERRUPTED, NO_STORAGE, Spot, Stage, Verdict,
     at, is_being_dropped,
 };
+use crate::refresh::LEARN;
+use crate::sums::{SUMS, latest};
 use crate::{copy, image};
 
 const DAMAGED: &str = "vm.image.error.damaged";
 const DETACHED: &str = "vm.image.error.detached";
 const DIGEST: &str = "vm.image.error.digest";
-const UNKNOWN: &str = "vm.image.error.unknown";
+pub(crate) const UNKNOWN: &str = "vm.image.error.unknown";
 const BUSY: &str = "host.error.busy";
 const EXISTS: &str = "host.error.exists";
 const NOT_FOUND: &str = "host.error.not_found";
@@ -60,6 +63,7 @@ pub(crate) struct Links {
     pub(crate) directory: Arc<dyn NodeDirectory>,
     pub(crate) nodes: Arc<dyn Nodes>,
     outside: Arc<dyn Outside>,
+    catalog: Arc<Catalog>,
     pub(crate) config: Arc<ImageConfig>,
 }
 
@@ -93,8 +97,28 @@ impl From<KeelError> for Halt {
     }
 }
 
+impl Links {
+    pub(crate) async fn latest(&self, image: &image::Model) -> Result<String, Astray> {
+        let known = image.catalog.as_deref();
+        let entry = known
+            .and_then(|id| self.catalog.entry(id))
+            .ok_or_else(|| Astray {
+                key: SUMS,
+                detail: "the catalogue has no such image any more".to_owned(),
+                passes: false,
+            })?;
+        latest(
+            self.outside.as_ref(),
+            &self.config.networks,
+            entry,
+            &image.url,
+        )
+        .await
+    }
+}
+
 impl StoredDelivery {
-    pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
+    pub(crate) fn attach(&self, ctx: &Context, catalog: Arc<Catalog>) -> Result<()> {
         let outside = ctx.require::<dyn Outside>().ok();
         let links = Links {
             db: ctx.db(),
@@ -103,6 +127,7 @@ impl StoredDelivery {
             directory: ctx.require::<dyn NodeDirectory>()?,
             nodes: ctx.require::<dyn Nodes>()?,
             outside: outside.unwrap_or_else(|| Arc::new(Internet)),
+            catalog,
             config: ctx.config::<ImageConfig>()?,
         };
         self.links
@@ -126,6 +151,16 @@ impl StoredDelivery {
             Ok(()) | Err(Halt::Ended(_)) => Ok(()),
             Err(Halt::Refused(error) | Halt::Broken(error)) => Err(error),
         }
+    }
+
+    pub(crate) async fn stumbled(&self, spot: Spot, error: &KeelError) -> Result<()> {
+        let watch = Farewell(Instant::now() + FAREWELL);
+        let reason = Change::Stumbled {
+            error: named(error.key()),
+            detail: detail_of(error),
+        };
+        self.drive(spot, &watch)?.change(reason).await?;
+        Ok(())
     }
 
     fn drive<'a>(&'a self, spot: Spot, watch: &'a dyn Watch) -> Result<Drive<'a>> {
@@ -185,7 +220,7 @@ impl Drive<'_> {
         self.heed().await?;
         match self.copy().await? {
             None => self.claim().await?,
-            Some(copy) if copy.is(CopyState::Failed) => {
+            Some(copy) if copy.has_failed() && !(is_repeated && copy.is(CopyState::Ready)) => {
                 self.let_go(&copy).await?;
                 if !is_repeated {
                     return Ok(Delivered::Gone);
@@ -198,19 +233,28 @@ impl Drive<'_> {
             let Some(copy) = self.copy().await? else {
                 return Ok(Delivered::Gone);
             };
-            if copy.is(CopyState::Failed) {
+            let is_enough = is_repeated && copy.is(CopyState::Ready);
+            if copy.has_failed() && !is_enough {
                 return Ok(failure(copy));
             }
-            if copy.is(CopyState::Dropping) {
+            if let Some(old) = copy.numbers.old.as_ref().filter(|_| !is_enough) {
+                self.shed(old).await?;
+            } else if copy.is(CopyState::Dropping) {
                 self.erase(&copy).await?;
-            } else if copy.is(CopyState::Ready) {
+            } else if is_enough || copy.is(CopyState::Ready) && copy.rests() {
                 if let Some(ready) = self.confirm(&copy).await? {
                     return Ok(ready);
                 }
             } else if let Some(attempt) = &copy.numbers.attempt {
+                if copy.numbers.void {
+                    self.cancel(&copy, attempt).await?;
+                    let work = attempt.work;
+                    self.change(Change::Void { work }).await?;
+                    continue;
+                }
                 match self.push(&copy, attempt).await {
-                    Ok(Some(ready)) => return Ok(ready),
-                    Ok(None) => {}
+                    Ok(Some(ready)) if is_repeated || copy.digest.is_none() => return Ok(ready),
+                    Ok(_) => {}
                     Err(Halt::Refused(error)) => self.refused(&copy, attempt, &error).await?,
                     Err(halt) => return Err(halt),
                 }
@@ -233,12 +277,15 @@ impl Drive<'_> {
         })
         .await?;
         match self.copy().await? {
-            Some(copy) if copy.is(CopyState::Failed) => self.let_go(&copy).await,
+            Some(copy) if copy.has_failed() => self.let_go(&copy).await,
             _ => Ok(()),
         }
     }
 
     async fn let_go(&self, copy: &copy::Model) -> Step<()> {
+        if let Some(old) = &copy.numbers.old {
+            self.shed(old).await?;
+        }
         if let Some(attempt) = &copy.numbers.attempt {
             self.cancel(copy, attempt).await?;
             self.change(Change::Failed {
@@ -253,6 +300,13 @@ impl Drive<'_> {
     }
 
     async fn claim(&self) -> Step<()> {
+        let is_begun = |copy: copy::Model| copy.is_going() && copy.numbers.target.is_some();
+        let is_begun = self.copy().await?.is_some_and(is_begun);
+        if let Some(refused) = self.unlearnt().await?
+            && !is_begun
+        {
+            return self.fail(&refused).await;
+        }
         let since = Instant::now();
         while self.change(Change::Claim).await? == Verdict::Wait {
             while self.waits_for_a_neighbour().await? {
@@ -261,6 +315,47 @@ impl Drive<'_> {
             }
         }
         Ok(())
+    }
+
+    async fn fail(&self, error: &KeelError) -> Step<()> {
+        let (error, detail) = (named(error.key()), detail_of(error));
+        let failed = Change::Failed {
+            work: None,
+            error: error.clone(),
+            detail: detail.clone(),
+            held: false,
+        };
+        let is_kept = self.change(failed).await? == Verdict::Kept;
+        if is_kept && self.copy().await?.is_none() {
+            return Err(Halt::Ended(Delivered::Failed { error, detail }));
+        }
+        Ok(())
+    }
+
+    async fn unlearnt(&self) -> Step<Option<KeelError>> {
+        let image = self.image().await?;
+        let of_the_catalogue =
+            |image: &image::Model| image.catalog.is_some() && image.state == image::ACTIVE;
+        let Some(image) = image.filter(of_the_catalogue) else {
+            return Ok(None);
+        };
+        let digest = match self.persisted(|| self.links.latest(&image)).await {
+            Ok(digest) => digest,
+            Err(Halt::Refused(error)) => {
+                let (key, detail) = (named(error.key()), detail_of(&error));
+                tracing::warn!(
+                    image = image.id,
+                    key,
+                    detail,
+                    "the list of the sums of an image is not known"
+                );
+                return Ok(Some(error));
+            }
+            Err(halt) => return Err(halt),
+        };
+        let params = json!({ "image": image.id, "digest": digest, "refresh": false });
+        self.call(LEARN, params).await?;
+        Ok(None)
     }
 
     async fn waits_for_a_neighbour(&self) -> Step<bool> {
@@ -303,7 +398,7 @@ impl Drive<'_> {
             None => {}
         }
         let state = stage_of(told.step);
-        if !copy.is(state.state()) {
+        if copy.digest.is_none() && !copy.is(state.state()) {
             self.change(Change::Step { work, state }).await?;
         }
         if told.job.is_some_and(|job| job.phase == JobPhase::Running) {
@@ -332,7 +427,7 @@ impl Drive<'_> {
             return Ok(None);
         }
         let storage = self.storage().await?;
-        let digest = copy.sum().unwrap_or_default().to_owned();
+        let digest = copy.numbers.target.clone().unwrap_or_default();
         let found = self.lying(&storage).await?;
         if found.broken.contains(&digest) {
             return Err(Halt::Refused(refusal(
@@ -435,7 +530,8 @@ impl Drive<'_> {
         let (key, detail) = (named(error.key()), detail_of(error));
         let Spot { image, node, .. } = self.spot;
         tracing::warn!(%image, %node, %work, key, detail, "an attempt to deliver an image ended");
-        let is_again = [BUSY, INTERRUPTED, EXISTS, NOT_FOUND].contains(&key.as_str());
+        let is_stale = key == DIGEST && !copy.numbers.mismatched && self.is_catalogued().await?;
+        let is_again = is_stale || [BUSY, INTERRUPTED, EXISTS, NOT_FOUND].contains(&key.as_str());
         let is_cancelled = match self.cancel(copy, attempt).await {
             Err(Halt::Refused(error)) if !is_again => {
                 let (key, detail) = (named(error.key()), detail_of(&error));
@@ -447,10 +543,14 @@ impl Drive<'_> {
                 true
             }
         };
+        if is_again {
+            self.unlearnt().await?;
+        }
         self.change(if is_again {
             Change::Renew {
                 work,
                 queued: key == BUSY,
+                mismatched: is_stale,
             }
         } else {
             Change::Failed {
@@ -472,6 +572,18 @@ impl Drive<'_> {
             self.change(Change::Drop).await?;
             return Ok(());
         };
+        self.remove(drop, sum).await?;
+        self.change(Change::Gone { drop }).await?;
+        Ok(())
+    }
+
+    async fn shed(&self, Old { digest, drop }: &Old) -> Step<()> {
+        self.remove(*drop, digest).await?;
+        self.change(Change::Shed { drop: *drop }).await?;
+        Ok(())
+    }
+
+    async fn remove(&self, drop: Id, sum: &str) -> Step<()> {
         let erased = match self.storage().await {
             Ok(storage) => {
                 let args = ImageDropArgs {
@@ -490,12 +602,11 @@ impl Drive<'_> {
                     node,
                     storage,
                 } = self.spot;
-                tracing::warn!(%image, %node, %storage, digest = sum, key = error.key(), "the node does not offer the storage of a deleted image any more, its file stays there");
+                tracing::warn!(%image, %node, %storage, digest = sum, key = error.key(), "the node does not offer the storage of a file to remove any more, so it stays there");
+                Ok(())
             }
-            told => told?,
+            told => told,
         }
-        self.change(Change::Gone { drop }).await?;
-        Ok(())
     }
 
     async fn cancel(&self, copy: &copy::Model, attempt: &Attempt) -> Step<()> {
@@ -521,13 +632,20 @@ impl Drive<'_> {
         let Links {
             outside, config, ..
         } = self.links;
+        self.persisted(|| place_of(outside.as_ref(), &config.networks, url))
+            .await
+    }
+
+    async fn persisted<T, F>(&self, look: impl Fn() -> F) -> Step<T>
+    where
+        F: Future<Output = Result<T, Astray>>,
+    {
         let mut looks = 1;
         loop {
-            let found = place_of(outside.as_ref(), &config.networks, url);
-            match self.attended(found).await? {
-                Ok(place) => return Ok(place),
+            match self.attended(look()).await? {
+                Ok(found) => return Ok(found),
                 Err(astray) if astray.passes && looks < LOOKS => {
-                    self.pause(config.rung(looks - 1)).await?;
+                    self.pause(self.links.config.rung(looks - 1)).await?;
                     looks += 1;
                 }
                 Err(astray) => return Err(Halt::Refused(refusal(astray.key, &astray.detail))),
@@ -573,6 +691,11 @@ impl Drive<'_> {
         Ok(image.map_err(KeelError::from)?)
     }
 
+    async fn is_catalogued(&self) -> Step<bool> {
+        let image = self.image().await?;
+        Ok(image.is_some_and(|image| image.catalog.is_some()))
+    }
+
     async fn change(&self, change: Change) -> Result<Verdict> {
         let Spot {
             image,
@@ -585,13 +708,17 @@ impl Drive<'_> {
             storage,
             change,
         })?;
+        let Answer { verdict } = serde_json::from_value(self.call(CHANGE, params).await?)?;
+        Ok(verdict)
+    }
+
+    async fn call(&self, function: &str, params: Value) -> Result<Value> {
         let options = CallerOptions {
             request_id: Some(self.request.clone()),
             task: None,
         };
-        let told = self.links.caller.call(owner(), CHANGE, params, options);
-        let Answer { verdict } = serde_json::from_value(told.await?)?;
-        Ok(verdict)
+        let caller = &self.links.caller;
+        caller.call(owner(), function, params, options).await
     }
 
     async fn ask<A, R>(&self, op: &str, args: &A) -> Step<R>

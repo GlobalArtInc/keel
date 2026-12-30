@@ -9,8 +9,12 @@ mod functions;
 mod image;
 mod listing;
 mod outside;
+mod problems;
 mod record;
+mod refresh;
+mod shelf;
 mod stray;
+mod sums;
 mod sweep;
 mod task;
 mod viewer;
@@ -32,7 +36,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "vm_image",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["vm_node", "cron", "task"],
+    requires: &["vm_node", "cron", "notify", "task"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -44,9 +48,12 @@ fn init(r: &mut Registrar) -> Result<()> {
     let attached = (Arc::clone(&images), Arc::clone(&delivery));
     let tended = Arc::clone(&delivery);
     let catalog = Arc::new(Catalog::load()?);
+    let shipped = Arc::clone(&catalog);
     r.provide::<dyn Images>(Arc::clone(&images) as Arc<dyn Images>)
         .provide::<dyn Delivery>(Arc::clone(&delivery) as Arc<dyn Delivery>)
         .contribute(ConfigSection::new::<ImageConfig>(config::SECTION))
+        .contribute(shelf::hold())
+        .contribute(problems::source(Arc::clone(&delivery)))
         .contribute(AfterPoll::new("vm.image", move |polled| {
             let delivery = Arc::clone(&tended);
             async move { task::look(&delivery, polled.node).await }
@@ -61,6 +68,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::add(Arc::clone(&catalog)))
         .function(functions::edit())
         .function(functions::delete())
+        .function(refresh::refresh(Arc::clone(&delivery)))
+        .function(refresh::retry())
+        .function(refresh::learn())
         .function(record::change())
         .function(sweep::change())
         .function(task::distribute(delivery))
@@ -83,7 +93,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .attach(move |ctx| async move {
             let (images, delivery) = attached;
             images.attach(&ctx)?;
-            delivery.attach(&ctx)
+            delivery.attach(&ctx, shipped)
         });
     Ok(())
 }
