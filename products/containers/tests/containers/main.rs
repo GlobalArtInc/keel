@@ -1,5 +1,6 @@
 mod apps;
 mod apps_again;
+mod apps_shown;
 mod connect;
 mod create;
 mod files;

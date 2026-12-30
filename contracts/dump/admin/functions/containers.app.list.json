@@ -112,6 +112,16 @@
           },
           "canRemove": {
             "type": "boolean"
+          },
+          "removal": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ContainersAppTaking"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -124,6 +134,13 @@
           "version",
           "canRetry",
           "canRemove"
+        ]
+      },
+      "ContainersAppTaking": {
+        "type": "string",
+        "enum": [
+          "keep",
+          "data"
         ]
       },
       "Notice": {

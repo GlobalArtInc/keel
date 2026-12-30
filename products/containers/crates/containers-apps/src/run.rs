@@ -367,7 +367,7 @@ impl Work<'_> {
             return Err(KeelError::conflict(STOPPED));
         };
         let generic = KeelError::conflict(failed).param("why", why);
-        Err(match self.not_pulled(composed).await {
+        Err(match not_pulled(self.call, composed).await {
             Ok(Some(image)) => KeelError::conflict(IMAGE_UNAVAILABLE).param("image", image),
             Ok(None) => generic,
             Err(error) => {
@@ -375,17 +375,6 @@ impl Work<'_> {
                 generic
             }
         })
-    }
-
-    async fn not_pulled(&self, composed: &str) -> Result<Option<String>> {
-        let wanted =
-            images_of(composed).map_err(|error| KeelError::internal(UNKNOWN_APP).source(error))?;
-        let seen = images(self.call).await?;
-        Ok(wanted.into_iter().find_map(|reference| {
-            let (name, digest) = reference.split_once('@')?;
-            let is_there = seen.iter().any(|one| one.is_of(digest));
-            (!is_there).then(|| name.to_owned())
-        }))
     }
 
     async fn healthy(&self, app: &App, row: &app::Model) -> Result<()> {
@@ -398,6 +387,17 @@ impl Work<'_> {
         }
         Ok(())
     }
+}
+
+pub(crate) async fn not_pulled<P>(call: &Call<P>, composed: &str) -> Result<Option<String>> {
+    let wanted =
+        images_of(composed).map_err(|error| KeelError::internal(UNKNOWN_APP).source(error))?;
+    let seen = images(call).await?;
+    Ok(wanted.into_iter().find_map(|reference| {
+        let (name, digest) = reference.split_once('@')?;
+        let is_there = seen.iter().any(|one| one.is_of(digest));
+        (!is_there).then(|| name.to_owned())
+    }))
 }
 
 fn about(key: &str, volume: &str) -> KeelError {
