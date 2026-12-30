@@ -421,6 +421,7 @@ mod tests {
                 sources: Vec::new(),
                 omitted: Vec::new(),
                 config: Vec::new(),
+                left_out: Vec::new(),
                 data: Vec::new(),
                 secret_key: false,
             },

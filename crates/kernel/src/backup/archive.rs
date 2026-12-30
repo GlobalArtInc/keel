@@ -274,6 +274,7 @@ mod tests {
             sources: Vec::new(),
             omitted: Vec::new(),
             config: Vec::new(),
+            left_out: Vec::new(),
             data: vec!["tls/key.pem".into()],
             secret_key: false,
         }
@@ -318,11 +319,28 @@ mod tests {
     fn the_manifest_of_an_earlier_version_names_nothing_as_left_out() {
         let mut manifest = serde_json::to_value(sample_manifest()).unwrap();
         assert!(manifest.get("omitted").is_none());
+        assert!(manifest.get("leftOut").is_none());
         let earlier: BackupManifest = serde_json::from_value(manifest.clone()).unwrap();
         assert!(earlier.omitted.is_empty());
+        assert!(earlier.left_out.is_empty());
         manifest["omitted"] = serde_json::json!(["mail.letters"]);
+        manifest["leftOut"] = serde_json::json!([
+            { "file": "mail.key", "without": "its values are made anew" },
+            { "file": "node.yaml" }
+        ]);
         let later: BackupManifest = serde_json::from_value(manifest).unwrap();
         assert_eq!(later.omitted, ["mail.letters"]);
+        assert_eq!(
+            later
+                .left_out
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            [
+                "mail.key of the configuration directory is not in the backup, since it is for root alone: its values are made anew",
+                "node.yaml of the configuration directory is not in the backup, since it is for root alone: as root, keep a copy of it yourself"
+            ]
+        );
     }
 
     #[test]

@@ -496,6 +496,7 @@ mod tests {
             sources: vec!["dns.zonefiles".into()],
             omitted: Vec::new(),
             config: Vec::new(),
+            left_out: Vec::new(),
             data: Vec::new(),
             secret_key: true,
         }

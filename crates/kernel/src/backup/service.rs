@@ -10,8 +10,9 @@ use keel_sdk::sea_orm::DatabaseConnection;
 use keel_sdk::system::{
     BackupCreated, BackupManifest, BackupModule, BackupPlan, BackupProduct, Backups,
 };
-use keel_sdk::{KeelError, Result as SdkResult};
+use keel_sdk::{BackupSource, KeelError, Result as SdkResult};
 use keel_types::Id;
+use nix::unistd::Uid;
 use zeroize::Zeroizing;
 
 use super::files::PRIVATE_MODE;
@@ -182,13 +183,22 @@ impl Site {
         let at = self.clock.now();
         let dumped = dump::write(db, &staging.join(archive::DB_DIR)).await?;
         let config = match self.config_file.parent() {
-            Some(config_dir) if !config_dir.as_os_str().is_empty() => files::snapshot(
+            Some(config_dir) if !config_dir.as_os_str().is_empty() => files::snapshot_without(
                 config_dir,
                 &staging.join(archive::ETC_DIR),
                 &[self.data_dir.clone(), staging.to_owned(), out.to_owned()],
+                &files::RootFiles {
+                    owner: files::ROOT,
+                    is_read_by_owner: Uid::effective().is_root(),
+                    known: &self.root_files(),
+                    needed: &self.config_file,
+                },
             )?,
-            _ => Vec::new(),
+            _ => files::Snapshot::default(),
         };
+        for left in &config.left_out {
+            tracing::warn!("{left}");
+        }
         let data_staging = staging.join(archive::DATA_DIR);
         let mut data = files::snapshot(
             &self.data_dir.join(TLS_DIR),
@@ -240,7 +250,8 @@ impl Site {
             tables: dumped.tables,
             sources: written.written,
             omitted: written.omitted,
-            config,
+            config: config.copied,
+            left_out: config.left_out,
             data,
             secret_key,
         };
@@ -256,6 +267,13 @@ impl Site {
             bytes,
             manifest,
         })
+    }
+
+    fn root_files(&self) -> Vec<(String, String)> {
+        self.contributions
+            .of::<BackupSource>()
+            .flat_map(|source| source.root_files().iter().cloned())
+            .collect()
     }
 
     fn copy_instance(
@@ -446,6 +464,7 @@ mod tests {
             sources: Vec::new(),
             omitted: Vec::new(),
             config: Vec::new(),
+            left_out: Vec::new(),
             data: Vec::new(),
             secret_key: false,
         };

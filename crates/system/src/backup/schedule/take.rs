@@ -259,6 +259,9 @@ async fn taken<P>(
         .await?;
     let key = key_of(call, task, plan).await?;
     let made = made(call, backups.as_ref(), key, plan, now).await?;
+    for left in &made.manifest.left_out {
+        task.log(&format!("warning: {left}")).await?;
+    }
     unstopped(task)?;
     task.progress(1, Some(STEPS), Some(PROGRESS_PLACE)).await?;
     let row = placed(call.db(), copies.as_ref(), &directory, made, plan, now).await?;

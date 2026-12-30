@@ -18,6 +18,7 @@ pub struct BackupSource {
     restore: Option<SourceHook>,
     forget: Vec<(String, String)>,
     has_customer_data: bool,
+    root_files: Vec<(String, String)>,
 }
 
 impl BackupSource {
@@ -32,6 +33,7 @@ impl BackupSource {
             restore: None,
             forget: Vec::new(),
             has_customer_data: false,
+            root_files: Vec::new(),
         }
     }
 
@@ -58,12 +60,21 @@ impl BackupSource {
         self
     }
 
+    pub fn root_file(mut self, file: &str, without: &str) -> Self {
+        self.root_files.push((file.to_owned(), without.to_owned()));
+        self
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
 
     pub fn forgotten(&self) -> &[(String, String)] {
         &self.forget
+    }
+
+    pub fn root_files(&self) -> &[(String, String)] {
+        &self.root_files
     }
 
     pub fn module(&self) -> &str {
@@ -94,6 +105,7 @@ impl fmt::Debug for BackupSource {
             .field("restores", &self.restores())
             .field("forgets", &self.forget)
             .field("customer_data", &self.has_customer_data)
+            .field("root_files", &self.root_files)
             .finish()
     }
 }
@@ -201,7 +213,7 @@ mod tests {
         assert!(source.restore_hook().is_none());
         assert_eq!(
             format!("{source:?}"),
-            "BackupSource { name: \"dns.zonefiles\", restores: false, forgets: [], customer_data: false }"
+            "BackupSource { name: \"dns.zonefiles\", restores: false, forgets: [], customer_data: false, root_files: [] }"
         );
         assert!(source.forgotten().is_empty());
         let source = source.restore(move |dir: BackupDir| {
@@ -256,6 +268,12 @@ mod tests {
             BackupSource::new("bare", |_| async { Ok(()) })
                 .customer_data()
                 .has_customer_data()
+        );
+        assert_eq!(
+            BackupSource::new("bare", |_| async { Ok(()) })
+                .root_file("seal.key", "its values are made anew")
+                .root_files(),
+            [("seal.key".to_owned(), "its values are made anew".to_owned())]
         );
     }
 

@@ -37,6 +37,8 @@ const MAILBOX_LIMIT: &str = "hosting.mail.mailbox.max";
 const DOMAIN_LIMIT_DEFAULT: u64 = 10;
 const MAILBOX_LIMIT_DEFAULT: u64 = 50;
 const BACKUP: &str = "hosting_mail.maildirs";
+const SEALING_KEY: &str = "mail-keys.key";
+const WITHOUT_SEALING_KEY: &str = "without it a restore on another server makes the domain keys of the mail anew and their DNS records change; to keep them, copy it there as root, before or after the restore";
 const STATE_PENDING: &str = "pending";
 const STATE_ACTIVE: &str = "active";
 const STATE_ERROR: &str = "error";
@@ -131,7 +133,8 @@ fn init(r: &mut Registrar) -> Result<()> {
                 let archived = Arc::clone(&archived);
                 async move { archived.archive(&dir).await }
             })
-            .customer_data(),
+            .customer_data()
+            .root_file(SEALING_KEY, WITHOUT_SEALING_KEY),
         )
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))

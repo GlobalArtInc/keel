@@ -1805,7 +1805,9 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   this host: the restore sets it to its default from the schema (`SET column = DEFAULT`, so `NULL`
   for a column without one) in its own transaction, after every table is loaded and before the
   commit, for the sources of the modules the restore loads; a table missing from the schema is
-  skipped, and a `NOT NULL` column without a default fails and rolls back the whole restore. The
+  skipped, and a `NOT NULL` column without a default fails and rolls back the whole restore.
+  `.root_file(file, without)`, repeatable, names a file of `/etc/keel` for root alone that no archive may
+  hold and says what a restore without it means; the manifest and the warnings of the backup carry both. The
   freeze refuses a name without its module's prefix, one claimed by two modules, a forgotten table
   or column whose name is not lowercase ascii letters, digits and underscores, and a forgotten
   table that does not carry the module's prefix (`dns_zone` for `dns`). The kernel

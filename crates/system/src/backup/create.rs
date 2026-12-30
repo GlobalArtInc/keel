@@ -70,6 +70,9 @@ pub(super) fn create() -> FunctionDef {
                 created.bytes
             ))
             .await?;
+            for left in &manifest.left_out {
+                task.log(&format!("warning: {left}")).await?;
+            }
             task.progress(1, Some(STEPS), Some(PROGRESS_LINK)).await?;
             link_output(&created.archive, task.output()?.path())?;
             task.stored(DownloadFile::new(file.clone(), CONTENT_TYPE));

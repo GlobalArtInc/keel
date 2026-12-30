@@ -16,6 +16,7 @@ on:
       - 'crates/keel/src/privileged/**'
       - 'crates/host-agent/src/policy.rs'
       - 'crates/host-agent/src/software/**'
+      - 'crates/kernel/src/backup/**'
       - 'crates/kernel/src/keel/components/**'
       - 'products/panel/src/setup/**'
       - 'products/panel/crates/hosting-mail/src/**'
