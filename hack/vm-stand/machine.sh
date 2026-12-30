@@ -1,0 +1,277 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2154
+
+SUBNET=10.88.0
+SERVER_KEEPS_MIB=1024
+MEASURED_MIB=(512 768 1024)
+FOR_AN_IMAGE=1500
+FOR_A_START=300
+FOR_A_BOOT=600
+SECRETS='ssh-(ed25519|rsa|dss)|ecdsa-|SHA256:|SSH HOST KEY|Fingerprint'
+TOLD=
+NODE=
+CLUSTER=
+NETWORK=
+POOL=
+IMAGE=
+MACHINE=
+LOGIN=
+ADDRESS=
+CONSOLES=()
+
+call() {
+  TOLD=$(ctl "$@") || true
+  log "$1: $TOLD"
+  jq -e '.ok == true' <<<"$TOLD" >/dev/null
+}
+told() { jq -r "$1" <<<"$TOLD"; }
+only_row() { ctl "$1" | jq -e "(.data.data | length) == 1 and (.data.data[0] | $2)" >/dev/null; }
+of_the_catalogue() { jq -r --arg id "$1" ".[] | select(.id == \$id) | $2" catalog.json; }
+count_of() {
+  (cd / && runuser -u postgres -- psql -qtAX -v ON_ERROR_STOP=1 -d keel \
+    -c "SELECT count(*) FROM keel.$1 WHERE $2")
+}
+
+knows_the_server() {
+  call vm.node.list || return 1
+  NODE=$(told '.data.data[0].id')
+  CLUSTER=$(told '.data.data[0].clusterId')
+  call vm.node.check "id=$NODE" && [ "$(told .data.answered)" = true ] \
+    && only_row vm.node.list '.state == "online" and .takesMachines'
+}
+leaves_memory_to_the_server() {
+  call vm.node.cluster.edit "id=$CLUSTER" name=stand cpuLevel=x86-64-v2 \
+    "reserveMemoryMib=$SERVER_KEEPS_MIB"
+}
+adds_the_storage() {
+  call vm.node.storage.create "cluster=$CLUSTER" name=local \
+    && eventually 90 only_row vm.node.storage.list \
+      '.clones and .totalMib > 0 and .reason == null and (.canPrepare | not)' \
+    && [ -f "$VOLUME/.keel-storage" ]
+}
+makes_the_network() {
+  call vm.network.create "cluster=$CLUSTER" name=lan bridge=br0 audience=everyone || return 1
+  NETWORK=$(told .data.id)
+  call vm.network.check "id=$NETWORK" && [ "$(told .data.state)" = ready ]
+}
+makes_the_pool() {
+  call vm.address.pool.create "network=$NETWORK" "subnet=$SUBNET.0/24" "gateway=$SUBNET.1" \
+    "resolvers=[\"$SUBNET.1\"]" audience=everyone || return 1
+  POOL=$(told .data.id)
+}
+
+delivery() {
+  ctl vm.image.list | jq -r --arg id "$IMAGE" '.data.data[] | select(.id == $id) | .delivery'
+}
+is_settled() { case "$(delivery)" in ready|failed|unsupported) ;; *) return 1 ;; esac; }
+brings() {
+  IMAGE=
+  call vm.image.add from=catalog "catalog=$1" audience=everyone || return 1
+  IMAGE=$(told .data.id)
+  eventually "$FOR_AN_IMAGE" is_settled || true
+  log "the delivery of $1: $(delivery)"
+  [ "$(delivery)" = ready ]
+}
+is_the_file_of_the_list() {
+  local file digest
+  call vm.image.get "id=$IMAGE" || return 1
+  file=$(basename "$(told .data.url)")
+  digest=$(told .data.digest)
+  [ -f "$VOLUME/images/$digest.qcow2" ] || return 1
+  curl -fsSL "$(of_the_catalogue "$1" .sums.url)" | grep -F -- "$digest" | tee -a "$STAND_LOG" \
+    | grep -qF -- "$file"
+}
+
+creates() {
+  local source
+  MACHINE=
+  source=$(jq -nc --arg image "$IMAGE" '{kind: "image", image: $image}')
+  call vm.machine.create "source=$source" "name=$1" vcpu=1 "memoryMib=$2" "diskMib=$3" \
+    "network=$NETWORK" "pool4=$POOL" "keys=$(cat guest-key.pub)" password=false || return 1
+  MACHINE=$(told .data.id)
+  LOGIN=$(told .data.login)
+  ADDRESS=$(ctl vm.machine.list \
+    | jq -r --arg id "$MACHINE" '.data.data[] | select(.id == $id) | .address')
+  log "$1 is $MACHINE at $ADDRESS"
+}
+card() { ctl vm.machine.get "id=$1"; }
+is_told() { card "$1" | jq -e "$2" >/dev/null; }
+runs() {
+  eventually "$FOR_A_START" is_told "$MACHINE" '.data.operation == null' || true
+  call vm.machine.get "id=$MACHINE" && [ "$(told .data.state)" = running ] \
+    && [ "$(virsh domstate "keel-$MACHINE" | xargs)" = running ]
+}
+keeps_the_console() {
+  local terminal
+  terminal=$(virsh ttyconsole "keel-$MACHINE") || return 0
+  timeout 3600 cat "$terminal" 2>/dev/null </dev/null \
+    | grep --line-buffered -avE "$SECRETS" >"out/logs/console-$1.log" 2>/dev/null &
+  CONSOLES+=("$!")
+}
+guest() {
+  ssh -n -i guest-key -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$LOGIN@$ADDRESS" "$@"
+}
+lets_us_in() { eventually "$FOR_A_BOOT" guest true 2>/dev/null; }
+has_its_name_and_address() {
+  [ "$(guest hostname)" = "$1" ] \
+    && guest ip -4 -o address show dev eth0 | tee -a "$STAND_LOG" | grep -qF " $ADDRESS/24 "
+}
+is_set_up() {
+  local said
+  said=$(guest cloud-init status --wait --long) || true
+  log "$said"
+  grep -qx 'status: done' <<<"$said"
+}
+reaches_the_gateway() { guest ping -c 3 -W 2 "$SUBNET.1"; }
+has_its_rules() { nft list table bridge keel_vm | grep -F "$MACHINE"; }
+keeps_no_secret() {
+  [ "$(count_of vm_machine_secret "machine_id = '$MACHINE'")" = 0 ] \
+    && [ "$(state_of "$ADDRESS")" = bound ]
+}
+state_of() {
+  ctl vm.address.list | jq -r --arg ip "$1" '.data.data[] | select(.ip == $ip) | .state'
+}
+
+has_a_disk() { compgen -G "$VOLUME/machines/$MACHINE/*/*.qcow2"; }
+agent_is() { systemctl kill --signal="$1" keel-privileged.service; }
+is_cancelled_with_its_disk_there() {
+  local deadline status=0
+  creates second 512 "$1" || return 1
+  deadline=$((SECONDS + 120))
+  until has_a_disk; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.02
+  done
+  agent_is STOP
+  call vm.machine.get "id=$MACHINE" || true
+  call vm.machine.cancel "id=$MACHINE" || status=1
+  agent_is CONT
+  return "$status"
+}
+is_taken_back() {
+  eventually 180 is_told "$MACHINE" '.data.deletedAt != null' || true
+  call vm.machine.get "id=$MACHINE" \
+    && jq -e '.data | .deletedAt != null and .state == "stopped" and .operation == null
+      and .previousError == null' <<<"$TOLD"
+}
+left_nothing_on_the_server() {
+  local left
+  left=$(
+    virsh list --all --name | grep -F "$MACHINE"
+    find "$VOLUME/machines" "$VOLUME/work" /var/lib/keel-agent/vm/machines -iname "*$MACHINE*"
+    find "$VOLUME/work" -mindepth 1
+    nft list table bridge keel_vm | grep -F "$MACHINE"
+  ) || true
+  log "left on the server: $left"
+  log "in the trash: $(ls "$VOLUME/trash")"
+  [ -z "$left" ] && [ -d "$VOLUME/machines" ] && [ -d "$VOLUME/work" ] \
+    && [ -d /var/lib/keel-agent/vm/machines ]
+}
+left_nothing_in_the_panel() {
+  local table
+  for table in vm_disk vm_interface vm_machine_secret; do
+    [ "$(count_of "$table" "machine_id = '$MACHINE'")" = 0 ] || return 1
+  done
+  [ "$(state_of "$ADDRESS")" = resting ]
+}
+
+measures() {
+  local number=$1 entry=$2 name=$3 what disk memory began
+  what=$(of_the_catalogue "$entry" .name)
+  call vm.image.get "id=$IMAGE" || true
+  disk=$(told .data.minDiskMib)
+  for memory in "${MEASURED_MIB[@]}"; do
+    began=$SECONDS
+    if ! creates "$name-$memory" "$memory" "$disk" || ! runs; then
+      note "$number" "$what with $memory MiB" "it was not made: $(told '.data.state // .error.key')"
+      continue
+    fi
+    keeps_the_console "$name-$memory"
+    if lets_us_in; then
+      began=$((SECONDS - began))
+      is_set_up || true
+      guest cat /proc/meminfo >"out/logs/memory-$name-$memory.log" || true
+      note "$number" "$what with $memory MiB" "SSH after $began seconds, $(guest free -m \
+        | awk '$1 == "Mem:" { print $7 " of " $2 " MiB available" }')"
+      return 0
+    fi
+    note "$number" "$what with $memory MiB" \
+      "no SSH within $FOR_A_BOOT seconds, libvirt says $(virsh domstate "keel-$MACHINE" --reason | xargs)"
+  done
+  return 1
+}
+measured() {
+  if measures "$@"; then
+    ok "$1" "the least memory it starts with" "measured"
+  else
+    fail "$1" "the least memory it starts with" "it starts with none of ${MEASURED_MIB[*]} MiB"
+  fi
+}
+
+first_answers() {
+  LOGIN=$1 ADDRESS=$2 guest true
+}
+
+phase_machine() {
+  local first_login first_address least pid
+  runs_machines
+  tools
+  run_fact apt-get install -y -q --no-install-recommends curl openssh-client
+  verdict K3 "install.sh with the product vm" "the panel answers" "it does not" install_keel
+  make_the_volume
+  verdict N1 "a bridge br0 without a port, through netplan" "it is there" "it is not" make_the_bridge
+  verdict Q1 "keel vm setup with the volume and the bridge" "it ends well" "it does not" \
+    ends_well "${FLAGS[@]}"
+  expect_ready Q
+  ssh-keygen -q -t ed25519 -N '' -C guest -f guest-key
+
+  verdict D1 "the server in the panel" "online, and it takes machines" "it is not" \
+    eventually 90 knows_the_server
+  verdict D2 "the memory kept for the server" "set" "refused" leaves_memory_to_the_server
+  verdict D3 "the storage in the panel" "added and prepared" "it is not" adds_the_storage
+  verdict D4 "a network on br0" "made, and the server is ready for it" "it is not" makes_the_network
+  verdict D5 "a pool of addresses" "made" "refused" makes_the_pool
+
+  verdict E1 "an image of the catalogue, Debian 13" "downloaded and converted" "it is not" \
+    brings debian-13-x86_64
+  verdict E2 "its digest" "the one in the list of Debian, and the file is in the storage" \
+    "it is not so" is_the_file_of_the_list debian-13-x86_64
+  least=$(of_the_catalogue debian-13-x86_64 .minDiskMib)
+
+  verdict M1 "vm.machine.create" "accepted" "refused" creates first 1024 "$least"
+  verdict M2 "the machine" "running, in the panel and in libvirt" "it is not" runs
+  keeps_the_console first
+  first_login=$LOGIN first_address=$ADDRESS
+  verdict M3 "its process" "of the user libvirt-qemu, confined by AppArmor" "it is not" \
+    is_guarded "keel-$MACHINE"
+  verdict M4 "SSH from the server into the guest with the key of the settings" "it lets us in" \
+    "it does not" lets_us_in
+  verdict M5 "the name and the address inside the guest" "those of the panel" "others" \
+    has_its_name_and_address first
+  verdict M6 "cloud-init in the guest" "done, without an error" "it is not" is_set_up
+  verdict M7 "the gateway from the guest" "it answers" "it does not" reaches_the_gateway
+  verdict M8 "the rules of the network for the machine" "there" "they are not" has_its_rules
+  verdict M9 "the panel after the start" "the address is bound, the secrets are deleted" \
+    "it is not so" keeps_no_secret
+
+  verdict X1 "vm.machine.cancel of a second machine whose disk is made" "accepted" "refused" \
+    is_cancelled_with_its_disk_there "$least"
+  verdict X2 "the second machine" "deleted, without an error" "it is not" is_taken_back
+  verdict X3 "the server after it" "no machine, no files, no record and no rules of it" \
+    "something is left" left_nothing_on_the_server
+  verdict X4 "the panel after it" "no disk, no card and no secrets, the address rests" \
+    "something is left" left_nothing_in_the_panel
+  verdict X5 "the first machine" "it answers still" "it does not" \
+    first_answers "$first_login" "$first_address"
+
+  measured Y1 debian-13-x86_64 debian
+  verdict E3 "an image of the catalogue, AlmaLinux 10" "downloaded and converted" "it is not" \
+    brings almalinux-10-x86_64
+  verdict E4 "its digest" "the one in the list of AlmaLinux, and the file is in the storage" \
+    "it is not so" is_the_file_of_the_list almalinux-10-x86_64
+  measured Y2 almalinux-10-x86_64 almalinux
+
+  for pid in "${CONSOLES[@]}"; do kill "$pid" 2>/dev/null || true; done
+}
+is_guarded() { belongs_to_the_user_of_qemu "$1" && is_confined "$1"; }
