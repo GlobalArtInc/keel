@@ -133,6 +133,12 @@
       },
       {
         "id": "password",
+        "show_if": {
+          "ne": [
+            "$principal.level",
+            "user"
+          ]
+        },
         "note_after": [
           {
             "text": "hosting.user.hint.passwordChange",
@@ -142,6 +148,12 @@
       },
       {
         "id": "limits",
+        "show_if": {
+          "ne": [
+            "$principal.level",
+            "user"
+          ]
+        },
         "hint": "hosting.user.hint.limits"
       },
       {
