@@ -92,9 +92,6 @@ jobs:
 
       - name: Set up the frontend toolchain
         uses: ./.github/actions/frontend-setup
-        with:
-          username: ${{ secrets.ASTRUM_NPM_USERNAME }}
-          password: ${{ secrets.ASTRUM_NPM_PASSWORD }}
 
       - name: Build the shell the binary embeds
         working-directory: frontend

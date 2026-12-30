@@ -1,14 +1,6 @@
 name: Build the shell the binary embeds
 description: Restore frontend/dist/shell for these sources, or install node and pnpm, build it and keep it
 
-inputs:
-  username:
-    description: The Astrum user that reads the npm registry
-    required: true
-  password:
-    description: The password of that user
-    required: true
-
 runs:
   using: composite
   steps:
@@ -22,9 +14,6 @@ runs:
     - name: Set up the frontend toolchain
       if: steps.shell.outputs.cache-hit != 'true'
       uses: ./.github/actions/frontend-setup
-      with:
-        username: ${{ inputs.username }}
-        password: ${{ inputs.password }}
 
     - name: Install the frontend dependencies
       if: steps.shell.outputs.cache-hit != 'true'

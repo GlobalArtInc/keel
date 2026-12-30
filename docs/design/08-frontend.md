@@ -13,7 +13,8 @@ consumes are specified in [10-contracts.md](10-contracts.md); descriptors, field
 The frontend is layer L6 of the dependency graph described in [01-overview.md](01-overview.md). It
 consists of the npm library `@globalart/keel` with its entry points and of one shell application,
 `frontend/apps/shell`, whose build the `keel` binary embeds. Both are built on Angular 21 and
-phoenix-ui, with zone.js change detection, which `keelProviders` provides. `@globalart/keel` is published to Astrum next to phoenix-ui; the shell application is
+phoenix-ui, with zone.js change detection, which `keelProviders` provides. phoenix-ui comes from the
+public npm registry and `@globalart/keel` is published to Astrum; the shell application is
 not published, it is built in the repository and embedded (see "Embedding").
 
 Two things are explicitly outside this layer:
