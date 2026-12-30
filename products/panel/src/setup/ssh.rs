@@ -19,6 +19,7 @@ use people::People;
 
 const DROP_IN: &str = "/etc/ssh/sshd_config.d/keel-panel-access.conf";
 const TEXT: &str = include_str!("ssh/keel-panel-access.conf");
+const EARLIER_TEXTS: [&str; 0] = [];
 const CLIENTS: &str = "keel-panel-clients";
 const SHELL: &str = "keel-panel-shell";
 const CHANGES_OTHERS: &str = "ssh_changes_others";
@@ -102,11 +103,12 @@ pub(super) fn steps(setup: &mut Setup<'_>, kept: Option<&Kept>) -> Result<(), Fa
     let allowed = Allowed::read(setup)?;
     let people = People::read(setup, &allowed.policy, allowed.range)?;
     let shells = shells_of(setup, &people, &allowed, kept)?;
+    let found = setup.file(DROP_IN)?;
+    is_of_keel(&found)?;
     let is_new = !setup.install(&PACKAGES)?.is_empty();
     if is_new && !door::is_active(setup, door::SOCKET)? {
         setup.service(&SSH)?;
     }
-    let found = setup.file(DROP_IN)?;
     let proof = match is_new && setup.is_check() {
         true => None,
         false => Some(proven(setup, &people, &shells)?),
@@ -117,6 +119,7 @@ pub(super) fn steps(setup: &mut Setup<'_>, kept: Option<&Kept>) -> Result<(), Fa
         setup.own_folder(folder, PASSABLE)?;
     }
     let is_written = setup.write(&found, TEXT.as_bytes(), PLAIN, Some(&SSH))?;
+    setup.own_file(DROP_IN, PLAIN)?;
     match &proof {
         None => setup.refresh(&SSH)?,
         Some((door, before)) => {
@@ -141,6 +144,22 @@ pub(super) fn steps(setup: &mut Setup<'_>, kept: Option<&Kept>) -> Result<(), Fa
         setup.write(found, after.as_bytes(), PLAIN, Some(&AGENT))?;
     }
     setup.refresh(&AGENT)
+}
+
+fn is_of_keel(found: &Found) -> Result<(), Fault> {
+    let is_ours = |content: &[u8]| {
+        let mut texts = [TEXT].into_iter().chain(EARLIER_TEXTS);
+        texts.any(|text| text.as_bytes() == content)
+    };
+    match found.content().is_none_or(is_ours) {
+        true => Ok(()),
+        false => Err(Fault::refused(
+            "own_drop_in",
+            format!(
+                "somebody has changed {DROP_IN}, and the setup does not write over the lines of somebody else. Move them to another file of /etc/ssh/sshd_config.d, remove {DROP_IN} and run the setup again, which writes it anew"
+            ),
+        )),
+    }
 }
 
 fn proven(

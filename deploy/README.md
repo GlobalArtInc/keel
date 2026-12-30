@@ -1041,7 +1041,9 @@ After `keel panel setup ssh` the rules in `/etc/ssh/sshd_config.d/keel-panel-acc
 `keel-panel-clients` and `keel-panel-shell` stay without `--purge`: with the rules gone the accounts of the
 sites could log in by the keys in their own directories again. `--purge` removes them with
 `/var/lib/keel-access/keys`, warns of that, and makes sshd read its files again the way the setup does, when
-`sshd -t` passes; if no sshd answers afterwards, it is started again. A directory of
+`sshd -t` passes and the files name every address sshd listens on; if it does not run afterwards, it is started
+again. When they do not name one of them, sshd goes on by the rules it has read, and the script names the address
+and the command to run once the files are right. A directory of
 `/var/lib/keel-access/roots` is removed only when it is empty, since the files of a site may be mounted there.
 
 The firewall of keel is turned off by both: the agent is stopped first, as it puts the rules back every

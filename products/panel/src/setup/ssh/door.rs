@@ -1,5 +1,6 @@
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader, Read};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use super::{DROP_IN, FOR_A_CHANGE, FOR_A_QUESTION, SSH, SYSTEMCTL, config};
 pub(super) const SOCKET: &str = "ssh.socket";
 const SS: &str = "ss";
 const OF_SSHD: &str = "(\"sshd\",";
+const OF_SYSTEMD: &str = "pid=1,";
 const ALONE: &str = "process";
 const GREETING: &[u8] = b"SSH-";
 const LONGEST: u64 = 255;
@@ -21,7 +23,13 @@ const FOR_AN_ANSWER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 1
 #[derive(Debug)]
 pub(super) struct Door {
     refresh: Refresh,
-    addresses: Vec<SocketAddr>,
+    addresses: BTreeSet<SocketAddr>,
+}
+
+#[derive(Debug)]
+struct Listeners {
+    ours: Vec<String>,
+    others: Vec<String>,
 }
 
 impl Door {
@@ -29,17 +37,18 @@ impl Door {
         is_started_plainly(setup)?;
         let mut door = Self {
             refresh: Refresh::Reload,
-            addresses: Vec::new(),
+            addresses: BTreeSet::new(),
         };
         if is_active(setup, SOCKET)? {
             door.refresh = Refresh::Stop;
             door.addresses = addresses(property(setup, SOCKET, "Listen")?.lines());
             door.is_known(SOCKET)?;
             if !is_active(setup, SSH.unit)? {
-                door.answers(setup)?;
+                answering(setup, &door.addresses)?;
             }
         } else if !is_active(setup, SSH.unit)? {
-            if listening(setup)?.iter().any(|line| line.contains(OF_SSHD)) {
+            let mut listens = listening(setup)?.into_iter().flatten();
+            if listens.any(|line| line.contains(OF_SSHD)) {
                 return Err(unknown_to_its_unit());
             }
             return Err(Fault::refused(
@@ -59,23 +68,31 @@ impl Door {
     }
 
     pub(super) fn listens(&mut self, setup: &Setup<'_>, answer: &str) -> Result<(), Fault> {
+        let named = answer.lines();
+        let named = named.filter_map(|line| line.strip_prefix("listenaddress "));
+        let named: Vec<&str> = named.collect();
+        let listeners = Listeners::read(setup)?;
+        match &listeners {
+            Some(listeners) => listeners.are_kept(self.refresh, &named)?,
+            None if self.refresh == Refresh::Restart => return Err(unseen()),
+            None => {}
+        }
         if self.refresh != Refresh::Stop {
-            let lines = answer.lines();
-            self.addresses =
-                addresses(lines.filter_map(|line| line.strip_prefix("listenaddress ")));
+            self.addresses = match &listeners {
+                Some(listeners) => addresses(listeners.ours.iter().map(|line| address_in(line))),
+                None => addresses(named.into_iter()),
+            };
         }
         self.is_known(config::CONFIG)?;
-        if self.refresh == Refresh::Restart {
-            return Ok(());
-        }
-        self.answers(setup).map_err(|fault| {
+        self.addresses = answering(setup, &self.addresses).map_err(|fault| {
             Fault::refused(
                 "ssh_silent",
                 format!(
                     "{fault}, though it runs, so the setup could not tell whether it still lets anybody in afterwards; see that sshd listens where its files say and run the setup again"
                 ),
             )
-        })
+        })?;
+        Ok(())
     }
 
     pub(super) fn reread(&self, setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -83,6 +100,9 @@ impl Door {
             refresh: self.refresh,
             ..SSH
         };
+        if setup.is_stale(&service)? {
+            setup.say("note: sshd reads all of its files again, so what somebody has changed there since it read them last takes effect too");
+        }
         let turned = setup.refresh_with(&service, |setup| self.answers_again(setup));
         let Err(fault) = turned else {
             return Ok(());
@@ -147,23 +167,10 @@ impl Door {
     }
 
     fn answers(&self, setup: &Setup<'_>) -> Result<(), Fault> {
-        let until = Instant::now() + FOR_AN_ANSWER;
-        loop {
-            let mut why = String::new();
-            for address in &self.addresses {
-                match greeted(address) {
-                    Ok(()) if is_active(setup, SSH.unit)? => return Ok(()),
-                    Ok(()) => why = format!("{address} answers and {} does not run", SSH.unit),
-                    Err(error) => why = format!("{address}: {error}"),
-                }
-            }
-            if Instant::now() >= until {
-                return Err(Fault::refused(
-                    "ssh_silent",
-                    format!("sshd does not answer ({why})"),
-                ));
-            }
-            thread::sleep(LOOK_EVERY);
+        let (_, silent) = heard(setup, &self.addresses, |_| true)?;
+        match silent.is_empty() {
+            true => Ok(()),
+            false => Err(no_answer(&silent)),
         }
     }
 
@@ -180,6 +187,149 @@ impl Door {
     }
 }
 
+impl Listeners {
+    fn read(setup: &Setup<'_>) -> Result<Option<Self>, Fault> {
+        let Some(lines) = listening(setup)? else {
+            return Ok(None);
+        };
+        let main = format!("pid={},", property(setup, SSH.unit, "MainPID")?);
+        let (ours, others) = lines.into_iter().partition(|line| line.contains(&main));
+        Ok(Some(Self { ours, others }))
+    }
+
+    fn are_kept(&self, refresh: Refresh, named: &[&str]) -> Result<(), Fault> {
+        let refused = |detail: String| Err(Fault::refused("ssh_ports", detail));
+        let unit = SSH.unit;
+        if self.ours.is_empty() {
+            return Err(unseen());
+        }
+        let verb = match refresh {
+            Refresh::Reload => "reload",
+            Refresh::Restart => "restart",
+            Refresh::Stop => {
+                let mut ours = self.ours.iter();
+                let Some(line) = ours.find(|line| !line.contains(OF_SYSTEMD)) else {
+                    return Ok(());
+                };
+                return refused(format!(
+                    "sshd listens on {} and {SOCKET} does not, so nobody could log in there after systemctl stop {unit}, by which the setup makes sshd read its files again. Name the address in {SOCKET} if somebody needs it, run systemctl stop {unit} yourself with another way in open and run the setup again",
+                    address_in(line)
+                ));
+            }
+        };
+        let (mut opened, mut shut) = (Vec::new(), Vec::new());
+        for text in named {
+            match self.place_for(text) {
+                Ok(address) => opened.extend(address),
+                Err(why) => shut.push(why),
+            }
+        }
+        let stays = |address: &SocketAddr| opened.iter().any(|opened| covers(opened, address));
+        let is_lost = |text: &&str| !addresses_of(text).is_some_and(|held| held.iter().all(stays));
+        let lost = self.ours.iter().map(|line| address_in(line)).find(is_lost);
+        if !shut.is_empty() && (lost.is_some() || refresh == Refresh::Restart) {
+            shut.extend(lost.map(|lost| {
+                format!("{lost}, where it listens now, is not among those it could open")
+            }));
+            return refused(format!(
+                "sshd might not open its addresses again after systemctl {verb} {unit}, by which the setup makes it read its files: {}. Do not run that yourself; put the addresses in {} right, or take away what stands in the way, and run the setup again",
+                shut.join("; "),
+                config::CONFIG
+            ));
+        }
+        match lost {
+            None => Ok(()),
+            Some(lost) => refused(format!(
+                "sshd listens on {lost} now and its files name {}, so nobody could log in at {lost} after systemctl {verb} {unit}, by which the setup makes sshd read them again. Name every address that is in use in {} with Port or ListenAddress, or, when nobody needs {lost}, run systemctl {verb} {unit} yourself with another way in open; then run the setup again",
+                match named.is_empty() {
+                    true => "no address".to_owned(),
+                    false => named.join(", "),
+                },
+                config::CONFIG
+            )),
+        }
+    }
+
+    fn place_for(&self, text: &str) -> Result<Option<SocketAddr>, String> {
+        let address: SocketAddr = text
+            .parse()
+            .map_err(|_| format!("the setup cannot tell whether {text} is free on this server"))?;
+        let mut others = self.others.iter();
+        if let Some(line) = others.find(|line| is_in_the_way(line, &address)) {
+            return Err(match line.split('"').nth(1) {
+                Some(holder) => format!("{text} is held by {holder:?}"),
+                None => format!("{text} is held by another program"),
+            });
+        }
+        match UdpSocket::bind((address.ip(), 0)) {
+            Ok(_) => Ok(Some(address)),
+            Err(_) if address.ip().is_unspecified() => Ok(None),
+            Err(error) => Err(format!("{text} is not an address of this server ({error})")),
+        }
+    }
+}
+
+fn answering(
+    setup: &Setup<'_>,
+    addresses: &BTreeSet<SocketAddr>,
+) -> Result<BTreeSet<SocketAddr>, Fault> {
+    let (answered, silent) = heard(setup, addresses, may_answer_yet)?;
+    match answered.is_empty() {
+        false => Ok(answered),
+        true => Err(no_answer(&silent)),
+    }
+}
+
+fn heard(
+    setup: &Setup<'_>,
+    addresses: &BTreeSet<SocketAddr>,
+    is_worth_waiting: fn(&io::Error) -> bool,
+) -> Result<(BTreeSet<SocketAddr>, Vec<String>), Fault> {
+    let until = Instant::now() + FOR_AN_ANSWER;
+    let mut answered = BTreeSet::new();
+    loop {
+        let (mut silent, mut is_over) = (Vec::new(), true);
+        for address in addresses {
+            if answered.contains(address) {
+                continue;
+            }
+            match greeted(address) {
+                Ok(()) => {
+                    answered.insert(*address);
+                }
+                Err(error) => {
+                    is_over &= !is_worth_waiting(&error);
+                    silent.push(format!("{address}: {error}"));
+                }
+            }
+        }
+        if !is_active(setup, SSH.unit)? {
+            is_over = false;
+            answered.clear();
+            silent.push(format!("{} does not run", SSH.unit));
+        }
+        if is_over || Instant::now() >= until {
+            return Ok((answered, silent));
+        }
+        thread::sleep(LOOK_EVERY);
+    }
+}
+
+fn may_answer_yet(error: &io::Error) -> bool {
+    use io::ErrorKind::{ConnectionReset, Other, TimedOut, WouldBlock};
+    matches!(
+        error.kind(),
+        ConnectionReset | Other | TimedOut | WouldBlock
+    )
+}
+
+fn no_answer(silent: &[String]) -> Fault {
+    Fault::refused(
+        "ssh_silent",
+        format!("sshd does not answer ({})", silent.join(", ")),
+    )
+}
+
 fn greeted(address: &SocketAddr) -> io::Result<()> {
     let stream = TcpStream::connect_timeout(address, FOR_A_CONNECTION)?;
     stream.set_read_timeout(Some(FOR_A_CONNECTION))?;
@@ -191,9 +341,42 @@ fn greeted(address: &SocketAddr) -> io::Result<()> {
     }
 }
 
-fn addresses<'a>(listens: impl Iterator<Item = &'a str>) -> Vec<SocketAddr> {
-    let known = listens.filter_map(|text| text.split_whitespace().next()?.parse().ok());
-    known.flat_map(within_reach).collect()
+fn addresses<'a>(listens: impl Iterator<Item = &'a str>) -> BTreeSet<SocketAddr> {
+    let known = listens.filter_map(|text| addresses_of(text.split_whitespace().next()?));
+    known.flatten().flat_map(within_reach).collect()
+}
+
+fn addresses_of(text: &str) -> Option<Vec<SocketAddr>> {
+    let Some(port) = text.strip_prefix("*:") else {
+        let address: SocketAddr = text.parse().ok()?;
+        let ip = address.ip().to_canonical();
+        return Some(vec![SocketAddr::new(ip, address.port())]);
+    };
+    let port = port.parse().ok()?;
+    let any = |ip| SocketAddr::new(ip, port);
+    Some(vec![
+        any(Ipv4Addr::UNSPECIFIED.into()),
+        any(Ipv6Addr::UNSPECIFIED.into()),
+    ])
+}
+
+fn address_in(line: &str) -> &str {
+    let mut words = line.split_whitespace();
+    words.find(|word| word.contains(':')).unwrap_or(line)
+}
+
+fn covers(open: &SocketAddr, address: &SocketAddr) -> bool {
+    let is_any = open.ip().is_unspecified() && open.is_ipv4() == address.is_ipv4();
+    open.port() == address.port() && (is_any || open.ip() == address.ip())
+}
+
+fn is_in_the_way(line: &str, address: &SocketAddr) -> bool {
+    let text = address_in(line);
+    let Some(others) = addresses_of(text) else {
+        return text.ends_with(&format!(":{}", address.port()));
+    };
+    let mut others = others.iter();
+    others.any(|other| covers(other, address) || covers(address, other))
 }
 
 fn within_reach(address: SocketAddr) -> Vec<SocketAddr> {
@@ -208,6 +391,16 @@ fn within_reach(address: SocketAddr) -> Vec<SocketAddr> {
     }
 }
 
+fn unseen() -> Fault {
+    Fault::refused(
+        "ssh_ports",
+        format!(
+            "ss does not show where sshd of {} listens, so the setup cannot tell whether it would listen there after it has read its files again; see that ss -ltnp names it and run the setup again",
+            SSH.unit
+        ),
+    )
+}
+
 fn unknown_to_its_unit() -> Fault {
     Fault::refused(
         "ssh_stopped",
@@ -218,22 +411,20 @@ fn unknown_to_its_unit() -> Fault {
     )
 }
 
-fn listening(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
+fn listening(setup: &Setup<'_>) -> Result<Option<Vec<String>>, Fault> {
     if !setup.has(SS) {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let args = ["-H", "-l", "-t", "-n", "-p", "--cgroup"];
     let answer = setup.ask(SS, &args, FOR_A_QUESTION)?.whole()?;
-    Ok(answer.out.lines().map(str::to_owned).collect())
+    Ok(Some(answer.out.lines().map(str::to_owned).collect()))
 }
 
 fn is_left_of_a_socket(setup: &Setup<'_>) -> Result<bool, Fault> {
-    let main = format!("pid={},", property(setup, SSH.unit, "MainPID")?);
     let own = format!("cgroup:{}", property(setup, SSH.unit, "ControlGroup")?);
-    let is_own = |line: &str| line.split_whitespace().any(|word| word == own);
-    let listens = listening(setup)?;
-    let mut listens = listens.iter().filter(|line| line.contains(&main));
-    Ok(listens.any(|line| !is_own(line)))
+    let is_own = |line: &String| line.split_whitespace().any(|word| word == own);
+    let listeners = Listeners::read(setup)?;
+    Ok(listeners.is_some_and(|listeners| !listeners.ours.iter().all(is_own)))
 }
 
 fn ends_alone(setup: &Setup<'_>) -> Result<(), Fault> {

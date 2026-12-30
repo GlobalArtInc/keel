@@ -740,18 +740,29 @@ with a `Match` for each group. Nobody else's login may change, and this is what 
    for each `Match` by an address, a host or a port, with a connection that `Match` takes. The answers have to
    be the same byte for byte, and an account of the sites has to get every value of the file, whatever stands
    before it. A check asks the same.
+
+   Then come the addresses. sshd closes all of them when it reads its files again and opens those the files
+   name, so each address `ss` shows the process of `ssh.service` listen on has to be there: the same one, or
+   `0.0.0.0` or `[::]` with its port. For a restart (step 4) every address of the files must also be free, by
+   `ss`, and one of this server, for sshd would not come up otherwise. Whoever has changed the port in the files
+   and has not made sshd read them is told so, also when the setup has nothing to change. Without `ss` only the
+   greetings of step 4 are left, asked of the addresses in the files: a port that sshd holds beside them would
+   close unnoticed. A server of Debian has `ss`, it is of the package `iproute2`.
 2. The groups, their members and the directories `/var/lib/keel-access`, `keys` and `roots` are made; sshd
    does not know of them yet.
 3. The file is put in place, and `sshd -t` and the questions of step 1 are asked once more, of the files
    themselves now. If the answers differ, the file is put back as it was.
-4. sshd reads its files again, and then has to run and to greet at an address it listens on. If it does not,
-   the rules are taken away and it is started without them, but never while an sshd still answers there: the
-   start would fail on the port and take `/run/sshd` away from the one that works. How it reads them depends on what started it:
+4. sshd reads its files again, all of them: what an administrator has changed there and has not put in force
+   takes effect with it, and the command says so. Then it has to run and to greet at every address where it
+   greeted before. `0.0.0.0` and `[::]` are asked over the loopback, and `::1` of a server without IPv6 is silent
+   before and is not waited for. If one is silent now, the rules are taken away and sshd reads its files without
+   them or is started, but never while an sshd still answers there: the start would fail on the port and take
+   `/run/sshd` away from the one that works. How it reads them depends on what started it:
 
    | sshd was started by | The setup runs | Because |
    |---------------------|----------------|---------|
    | `ssh.service` | `systemctl reload ssh.service` | the open sessions are processes of their own |
-   | `ssh.socket`, which is active | `systemctl stop ssh.service` | such an sshd ends at a reload; the next connection starts a new one |
+   | `ssh.socket`, which is active | `systemctl stop ssh.service` | such an sshd ends at a reload; the next connection starts a new one. The addresses are those systemd holds, and sshd may hold no other |
    | `ssh.socket`, which has been switched off since | `systemctl restart ssh.service` | the same, and nothing else would start it |
 
    The last two are done with `KillMode=process` alone, which leaves the sessions open. While nobody has come
@@ -763,7 +774,11 @@ with a `Match` for each group. Nobody else's login may change, and this is what 
    or with the mark that sshd has yet to read it, is of a setup that was cut short, and a repeat ends it.
 
 A repeat that is refused leaves the rules that are in place, unless they are what is wrong: when they change
-how sshd treats somebody else, or sshd does not accept them, they are taken away and the refusal says so.
+how sshd treats somebody else, or sshd does not accept them, they are taken away and the refusal says so. The
+file is of keel to the last byte: with a line of somebody else in it the setup refuses and leaves it, and with
+another owner or mode it goes back to root and `0644`. A release that words the rules differently names the old
+text in `EARLIER_TEXTS` of `setup/ssh.rs`, or the setup would take the file of the release before it for a
+changed one.
 
 An account of the sites with a shell is not decided about without an answer: `--keep-shell all`, `none` or
 the names, which join those that have kept theirs already. The command names who gets, keeps and loses a
@@ -783,7 +798,9 @@ but that it may not run sudo, stops the setup.
 | `odd_name` | an account sshd would have to be asked about has a comma, a space or a leading dash in its name |
 | `sshd_check` | `sshd` refuses its files, before the setup or with the file of keel |
 | `ssh_stopped` | neither `ssh.service` nor `ssh.socket` runs, and the setup does not start what root has stopped; or sshd runs and `ssh.service` does not know of it, and then the refusal warns against a start |
-| `ssh_silent` | sshd does not greet at its address after it was made to read its files; the refusal says whether it does without the rules |
+| `ssh_ports` | sshd would not listen everywhere it does now after it has read its files, or `ss` does not show where it listens; before a restart also: an address of the files is held by another program or is not of this server. The refusal names the address and what to do |
+| `ssh_silent` | sshd greets nowhere before the setup, or is silent at an address where it greeted before it was made to read its files; the refusal says whether it does without the rules |
+| `own_drop_in` | the file of the rules has other content than keel gave it |
 | `sshd_options`, `sshd_unread` | the command line of `ssh.service`, or a variable it takes from `Environment` or `EnvironmentFile`, has `-f` or `-o`; an `Include` or a `Match` is worded so that the setup cannot tell what it takes. The refusal names the line |
 | `no_include` | `sshd_config` does not include `sshd_config.d/*.conf` outside every `Match` |
 | `ssh_socket` | `ssh.socket` has started sshd and `KillMode` of `ssh.service` is not `process`, so a stop would end the open sessions |

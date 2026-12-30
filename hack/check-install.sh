@@ -1516,19 +1516,30 @@ systemctl() {
   esac
 }
 ss() {
-  printf "LISTEN 0 128 *:22 *:* users:((\"sshd\",pid=$$,fd=3)) cgroup:%s\n" \
-    "$(if [ -e "$dir/left" ]; then echo /init.scope; else echo /system.slice/ssh.service; fi)"
+  local made_by=/system.slice/ssh.service others= address=127.0.0.1:2223
+  if [ -e "$dir/left" ] || [ -e "$dir/taken" ]; then made_by=/init.scope; fi
+  if [ -e "$dir/socket" ]; then others=",(\"systemd\",pid=1,fd=40)"; fi
+  printf "LISTEN 0 128 *:22 *:* users:((\"sshd\",pid=$$,fd=3)%s) cgroup:%s\n" "$others" "$made_by"
+  if [ -e "$dir/uncovered" ]; then
+    printf "LISTEN 0 128 %s 0.0.0.0:* users:((\"sshd\",pid=$$,fd=4)) cgroup:%s\n" "$address" "$made_by"
+  fi
+  printf "LISTEN 0 128 0.0.0.0:2224 0.0.0.0:* users:((\"other\",pid=7,fd=4)) cgroup:/\n"
 }
 sshd() {
   [ ! -e "$dir/broken" ] || return 255
-  if [ "$1" = -T ]; then printf "port 22\nlistenaddress [::]:22\n"; fi
+  if [ "$1" != -T ]; then return; fi
+  printf "port 22\nlistenaddress [::]:22\nlistenaddress 0.0.0.0:22\n"
+  if [ -e "$dir/taken" ]; then echo "listenaddress 127.0.0.1:2224"; fi
 }
 sshd_answers() {
   printf "asked %s\n" "$1" >>"$dir/calls"
   [ ! -e "$dir/lost" ] || return 1
   [ ! -e "$dir/dies" ] || grep -q "^start ssh.service$" "$dir/calls"
 }
-sshd_greets() { [ -e "$dir/lost" ]; }
+sshd_greets() {
+  [ "$1" != ::1 ] || return 1
+  [ ! -e "$dir/dies" ] || ! grep -q "^reload ssh.service$" "$dir/calls"
+}
 getent() { [ "$2" = keel-panel-clients ]; }
 groupdel() { echo "groupdel $*" >>"$dir/calls"; }
 remove_access
@@ -1536,25 +1547,29 @@ remove_access
 }
 access_left() {
   printf '%s %s\n' "$(cd "$1" && find rules.conf lib 2>/dev/null | sort | tr '\n' ',')" \
-    "$(grep -E '^(reload|restart|stop|start|asked|groupdel) |^127' "$1/calls" | tr '\n' ',')"
+    "$(grep -E '^(reload|restart|stop|start|asked|groupdel) ' "$1/calls" | tr '\n' ',')"
 }
-for state in ready stopped broken socket left kills dies lost; do
+for state in ready stopped broken socket left kills dies lost uncovered taken; do
   ssh_dir=$(mktemp -d)
   mkdir -p "$ssh_dir/lib/keys" "$ssh_dir/lib/roots/shop/files"
   touch "$ssh_dir/rules.conf" "$ssh_dir/lib/keys/shop" "$ssh_dir/calls" "$ssh_dir/$state"
   remove_access_under "$ssh_dir"
   still=0
   case $state in
-    lost) turned='reload ssh.service,asked ::1 22,127.0.0.1 22,asked ::1 22,127.0.0.1 22,' ;;
-    ready) turned='reload ssh.service,asked ::1 22,127.0.0.1 22,' ;;
-    socket) turned='stop ssh.service,asked ::1 2222,127.0.0.1 2222,' ;;
-    left) turned='restart ssh.service,asked ::1 22,127.0.0.1 22,' ;;
-    dies) turned='reload ssh.service,asked ::1 22,127.0.0.1 22,start ssh.service,asked ::1 22,127.0.0.1 22,' ;;
+    lost) turned='reload ssh.service,asked 127.0.0.1 22,asked 127.0.0.1 22,' ;;
+    ready) turned='reload ssh.service,asked 127.0.0.1 22,' ;;
+    socket) turned='stop ssh.service,asked 127.0.0.1 2222,' ;;
+    left) turned='restart ssh.service,asked 127.0.0.1 22,' ;;
+    dies) turned='reload ssh.service,asked 127.0.0.1 22,start ssh.service,asked 127.0.0.1 22,' ;;
     *) turned='' still=1 ;;
   esac
   check "uninstall.sh --purge takes the rules of SSH back ($state) and never empties the directory of a site" test "$(access_left "$ssh_dir")" = "lib,lib/roots,lib/roots/shop,lib/roots/shop/files, ${turned}groupdel keel-panel-clients,"
   check "and warns about the entry the sites get back ($state)" grep -qF 'log in over SSH the way the rest of sshd_config allows again' "$ssh_dir/said"
   check "and says when sshd still works by the rules ($state)" test "$(grep -c 'works by the rules of keel' "$ssh_dir/said")" = "$still"
+  case $state in
+    uncovered) check "and names the address sshd would close" grep -qF 'it listens on 127.0.0.1:2223, which' "$ssh_dir/said" ;;
+    taken) check "and names the address sshd could not open" grep -qF 'its files name 127.0.0.1:2224, and' "$ssh_dir/said" ;;
+  esac
   rm -rf "$ssh_dir"
 done
 check "uninstall.sh removes the rules of SSH with --purge alone" test "$(grep -c '^ *remove_access$' deploy/uninstall.sh) $(uninstall_line '    remove_access')" = "1 $(($(uninstall_line '    remove_mail_keys') + 1))"

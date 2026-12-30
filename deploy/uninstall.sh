@@ -545,50 +545,133 @@ remove_mail_keys() {
   fi
 }
 
+listeners_of_sshd() {
+  ss -H -l -t -n -p --cgroup | grep -F "pid=$(systemctl show --property=MainPID --value ssh.service)," || true
+}
+
+addresses_in() {
+  awk '{ for (i = 1; i <= NF; i++) if ($i ~ /:/) { print $i; break } }' | sed 's/^\*:\(.*\)$/0.0.0.0:\1\n[::]:\1/'
+}
+
+addresses_in_the_files_of_sshd() {
+  sshd -T -C user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.2,lport=22 | sed -n 's/^listenaddress //p'
+}
+
 way_to_reread_sshd() {
-  local pid own
+  local own
   if systemctl is-active --quiet ssh.socket; then
     echo stop
     return
   fi
-  pid=$(systemctl show --property=MainPID --value ssh.service)
   own=cgroup:$(systemctl show --property=ControlGroup --value ssh.service)
-  if command -v ss >/dev/null && [ -n "$(ss -H -l -t -n -p --cgroup | grep -F "pid=$pid," | grep -vF "$own")" ]; then
+  if command -v ss >/dev/null && [ -n "$(listeners_of_sshd | grep -vF "$own")" ]; then
     echo restart
   else
     echo reload
   fi
 }
 
+is_free_for_sshd() {
+  local host=${1%:*} port=${1##*:} other
+  case $1 in
+    *[%\ ]*) return 1 ;;
+  esac
+  while read -r other; do
+    if [ "${other##*:}" != "$port" ]; then
+      continue
+    fi
+    other=${other%:*}
+    case "$host ${other%%\%*}" in
+      "0.0.0.0 "*|"[::] "*|*" 0.0.0.0"|*" [::]"|"$host $host") return 1 ;;
+    esac
+  done <<<"$2"
+  host=${host#\[}
+  host=${host%\]}
+  case $host in
+    0.0.0.0|::) return 0 ;;
+    *) [[ $(ip -o route get "$host" 2>/dev/null) == local* ]] ;;
+  esac
+}
+
+what_sshd_would_lose() {
+  local all pid own others named address any opened=
+  if ! command -v ss >/dev/null; then
+    return
+  fi
+  if ! all=$(ss -H -l -t -n -p --cgroup) || ! pid=$(systemctl show --property=MainPID --value ssh.service); then
+    echo "ss or systemctl does not say where it listens"
+    return
+  fi
+  own=$(grep -F "pid=$pid," <<<"$all" || true)
+  others=$(grep -vF "pid=$pid," <<<"$all" | addresses_in || true)
+  if [ -z "$own" ]; then
+    echo "ss does not show where it listens"
+    return
+  fi
+  if [ "$1" = stop ]; then
+    address=$(grep -vF 'pid=1,' <<<"$own" | addresses_in | sed -n 1p || true)
+    if [ -n "$address" ]; then
+      echo "it listens on $address and ssh.socket does not"
+    fi
+    return
+  fi
+  if ! named=$(addresses_in_the_files_of_sshd) || [ -z "$named" ]; then
+    echo "its files name no address to listen on"
+    return
+  fi
+  while read -r address; do
+    if is_free_for_sshd "$address" "$others"; then
+      opened+=$address$'\n'
+    elif [ "$1" = restart ]; then
+      echo "its files name $address, and that address is taken or is not of this server"
+      return
+    fi
+  done <<<"$named"
+  while read -r address; do
+    case $address in
+      *%*) any=$address ;;
+      \[*) any="[::]:${address##*:}" ;;
+      *) any="0.0.0.0:${address##*:}" ;;
+    esac
+    if ! grep -qxF -e "$address" -e "$any" <<<"$opened"; then
+      echo "it listens on $address, which its files do not name or could not open again"
+      return
+    fi
+  done <<<"$(addresses_in <<<"$own")"
+}
+
 addresses_of_sshd() {
   if [ "$1" = stop ]; then
     systemctl show --property=Listen --value ssh.socket
+  elif command -v ss >/dev/null; then
+    listeners_of_sshd | addresses_in
   else
-    sshd -T -C user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.2,lport=22 | sed -n 's/^listenaddress //p'
-  fi | sed -nE 's/^\[?([^] ]+)\]?:([0-9]+)( .*)?$/\1 \2/p' | sed -e 's/^0\.0\.0\.0 /127.0.0.1 /' -e 's/^:: \(.*\)/::1 \1\n127.0.0.1 \1/'
+    addresses_in_the_files_of_sshd
+  fi | sed -nE 's/^\[?([^] ]+)\]?:([0-9]+)( .*)?$/\1 \2/p' | sed -e 's/^0\.0\.0\.0 /127.0.0.1 /' -e 's/^:: \(.*\)/::1 \1\n127.0.0.1 \1/' | sort -u
 }
 
 sshd_greets() {
-  local address port line
+  timeout 4 bash -c 'read -r line <"/dev/tcp/$1/$2" && [[ $line == SSH-* ]]' bash "$1" "$2" 2>/dev/null
+}
+
+those_that_greet() {
+  local address port
   while read -r address port; do
-    line=
-    if { read -r -t 2 line <"/dev/tcp/$address/$port"; } 2>/dev/null && [[ $line == SSH-* ]]; then
-      return 0
+    if sshd_greets "$address" "$port"; then
+      echo "$address $port"
     fi
   done <<<"$1"
-  return 1
 }
 
 sshd_answers() {
   local deadline=$((SECONDS + 10))
   sleep 0.5
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    if sshd_greets "$1" && systemctl is-active --quiet ssh.service; then
-      return 0
+  until [ "$(those_that_greet "$1")" = "$1" ] && systemctl is-active --quiet ssh.service; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      return 1
     fi
     sleep 1
   done
-  return 1
 }
 
 start_sshd_again() {
@@ -596,14 +679,14 @@ start_sshd_again() {
     systemctl stop ssh.service || true
     systemctl reset-failed ssh.service ssh.socket || true
     systemctl restart ssh.socket
-  elif ! systemctl is-active --quiet ssh.service && ! sshd_greets "$2"; then
+  elif ! systemctl is-active --quiet ssh.service && [ -z "$(those_that_greet "$2")" ]; then
     systemctl reset-failed ssh.service || true
     systemctl start ssh.service
   fi
 }
 
 reread_sshd() {
-  local way addresses
+  local way lost addresses
   if ! has_systemd; then
     return
   fi
@@ -611,18 +694,26 @@ reread_sshd() {
     say "warning: ssh.service does not run. An sshd that runs without it works by the rules of keel until it ends" >&2
     return
   fi
-  if ! sshd -t || ! way=$(way_to_reread_sshd) || ! addresses=$(addresses_of_sshd "$way"); then
-    say "warning: sshd still works by the rules of keel. See that sshd -t ends well and run systemctl reload ssh.service" >&2
+  if ! way=$(way_to_reread_sshd) || ! sshd -t; then
+    say "warning: sshd still works by the rules of keel. See that sshd -t ends well and run systemctl ${way:-reload} ssh.service with this session open" >&2
     return
   fi
   if [ "$way" != reload ] && [ "$(systemctl show --property=KillMode --value ssh.service)" != process ]; then
     say "warning: sshd still works by the rules of keel: ssh.socket has started it, and a stop of ssh.service would end the open sessions. Run systemctl $way ssh.service when there are none" >&2
     return
   fi
+  if ! lost=$(what_sshd_would_lose "$way") || [ -n "$lost" ]; then
+    say "warning: sshd still works by the rules of keel until it reads its files again, and it has not been made to, for that could close SSH: ${lost:-it is not known where it listens}. Name every address in use in /etc/ssh/sshd_config with Port or ListenAddress, or in ssh.socket when that one starts sshd, then run systemctl $way ssh.service with this session open and see that you can log in" >&2
+    return
+  fi
+  if ! addresses=$(addresses_of_sshd "$way") || ! addresses=$(those_that_greet "$addresses") || [ -z "$addresses" ]; then
+    say "warning: sshd still works by the rules of keel until it reads its files again, and it has not been made to, for it does not answer where it listens. Run systemctl $way ssh.service with this session open and see that you can log in" >&2
+    return
+  fi
   if systemctl "$way" ssh.service && sshd_answers "$addresses"; then
     return
   fi
-  say "warning: sshd does not answer after systemctl $way ssh.service, or ssh.service has ended" >&2
+  say "warning: sshd does not answer after systemctl $way ssh.service at every address where it did, or ssh.service has ended" >&2
   if ! start_sshd_again "$way" "$addresses" || ! sshd_answers "$addresses"; then
     say "warning: ssh.service does not run sshd the way it should. Keep this session open, do not start ssh.service while ss -ltnp shows an sshd, and see journalctl -u ssh.service" >&2
   fi

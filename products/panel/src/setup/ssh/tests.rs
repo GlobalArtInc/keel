@@ -85,6 +85,8 @@ const CHECK: Asked = Asked {
     json: false,
     turn_on: false,
 };
+const OF_THE_SERVICE: &str = "/system.slice/ssh.service";
+const OF_THE_SOCKET: &str = "/init.scope";
 const APPLY: Asked = Asked {
     check: false,
     ..CHECK
@@ -127,7 +129,7 @@ impl Room {
         room.put("etc/group", &groups);
         room.put(config::CONFIG, "Include /etc/ssh/sshd_config.d/*.conf\n");
         room.put(POLICY, SHIPPED);
-        let address = greeting(room.temporary.path());
+        let address = greeting(room.temporary.path(), "dies");
         room.put(
             "answer",
             &format!("listenaddress {address}\npermitrootlogin without-password\n"),
@@ -142,7 +144,7 @@ impl Room {
                 "ssh.service.ExecStart",
                 "{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D $SSHD_OPTS ; ignore_errors=no }",
             ),
-            ("ssh.service.ControlGroup", "/system.slice/ssh.service"),
+            ("ssh.service.ControlGroup", OF_THE_SERVICE),
             ("ssh.service.KillMode", "process"),
             ("ssh.service.MainPID", "77"),
         ] {
@@ -150,7 +152,7 @@ impl Room {
         }
         let listens = format!("{address} (Stream)");
         room.put("properties/ssh.socket.Listen", &listens);
-        room.put("listens", "");
+        room.put("listens", &listener(&address.to_string(), OF_THE_SERVICE));
         for unit in [SSH.unit, AGENT.unit] {
             room.put(unit, "active\n");
         }
@@ -213,9 +215,14 @@ impl Room {
     }
 }
 
-fn greeting(room: &Path) -> SocketAddr {
+fn listener(address: &str, made_by: &str) -> String {
+    let users = "users:((\"sshd\",pid=77,fd=3),(\"systemd\",pid=1,fd=40))";
+    format!("LISTEN 0 128 {address} *:* {users} cgroup:{made_by}\n")
+}
+
+fn greeting(room: &Path, dies: &str) -> SocketAddr {
     let path = |path: &str| room.join(path.trim_start_matches('/'));
-    let (dies, rules) = (path("dies"), path(DROP_IN));
+    let (dies, rules) = (path(dies), path(DROP_IN));
     let (socket, service) = (path(SOCKET), path(SSH.unit));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -289,6 +296,7 @@ fn a_server_the_setup_is_not_sure_about_is_left_as_it_is() {
         }),
         ("ssh_stopped", "start ssh.service and run", |room| {
             room.put(SSH.unit, "inactive\n");
+            room.put("listens", "");
         }),
         ("ssh_stopped", "ssh.service does not know of it", |room| {
             room.put(SSH.unit, "inactive\n");
@@ -300,10 +308,12 @@ fn a_server_the_setup_is_not_sure_about_is_left_as_it_is() {
             room.put("properties/ssh.service.KillMode", "control-group");
         }),
         ("ssh_silent", "names no address", |room| {
+            fs::remove_file(room.path("usr/bin/ss")).unwrap();
             room.put("answer", "port 22\n");
         }),
         ("ssh_silent", "does not answer (127.0.0.1:1", |room| {
             room.put("answer", "listenaddress 127.0.0.1:1\n");
+            room.put("listens", &listener("127.0.0.1:1", OF_THE_SERVICE));
         }),
         ("sshd_options", "/etc/default/ssh", |room| {
             let text = "#SSHD_OPTS=\nSSHD_OPTS=\"-4 \\\n -f /etc/ssh/other\"\n";
@@ -360,6 +370,85 @@ fn a_server_the_setup_is_not_sure_about_is_left_as_it_is() {
         assert!(!room.has(DROP_IN) && !room.has("log"), "{key}");
         assert_eq!(room.read("etc/group"), groups, "{key}");
     }
+}
+
+#[test]
+fn a_setup_that_would_close_an_address_of_sshd_or_leave_it_without_one_does_not_begin() {
+    let here = "127.0.0.1:2222";
+    let other = "LISTEN 0 128 0.0.0.0:2222 0.0.0.0:* users:((\"other\",pid=5,fd=3)) cgroup:/\n";
+    let of_sshd = |address| listener(address, OF_THE_SERVICE);
+    let (service, socket) = (OF_THE_SERVICE, OF_THE_SOCKET);
+    let (own, none) = (of_sshd(here), String::new());
+    for (made_by, files, listens, named) in [
+        (service, "", own.clone(), "on 127.0.0.1:2222"),
+        (socket, "", own.clone(), "on 127.0.0.1:2222"),
+        (service, "0.0.0.0:2222", of_sshd("*:2222"), "on *:2222"),
+        (service, "[::]:2222", own.clone(), "on 127.0.0.1:2222"),
+        (service, "0.0.0.0:2222", own + other, "2222, where"),
+        (service, here, of_sshd("[fe80::1]%eth0:2222"), "%eth0"),
+        (socket, here, other.to_owned(), "held by \"other\""),
+        (socket, "192.0.2.1:22", none.clone(), "22 is not an address"),
+        (socket, "0.0.0.0:22 rdomain a", none, "rdomain a is free"),
+    ] {
+        let room = Room::new();
+        let own = room.read("listens").replace(OF_THE_SERVICE, made_by);
+        room.put("listens", &(own + &listens));
+        if !files.is_empty() {
+            room.add("answer", &format!("listenaddress {files}\n"));
+        }
+        let (key, detail) = room.refusal(None);
+        assert_eq!(key, "ssh_ports", "{detail}");
+        assert!(detail.contains(named), "{detail}");
+        assert!(!room.has(DROP_IN) && !room.has("log"), "{detail}");
+        assert_eq!(room.members(CLIENTS), None, "{detail}");
+    }
+    let room = Room::new();
+    room.put("listens", other);
+    assert_eq!(room.refusal(None).0, "ssh_ports");
+    room.put(SOCKET, "active\n");
+    let kept = listener(here, OF_THE_SOCKET);
+    room.put(
+        "listens",
+        &(kept.clone() + &kept.replace("pid=1,", "pid=9,")),
+    );
+    let (key, detail) = room.refusal(None);
+    assert_eq!(key, "ssh_ports", "{detail}");
+    assert!(detail.contains("ssh.socket does not"), "{detail}");
+    assert!(!room.has(DROP_IN) && !room.has("log"));
+}
+
+#[test]
+fn every_address_that_answered_before_has_to_answer_afterwards() {
+    let room = Room::new();
+    let other = greeting(room.temporary.path(), "narrows").to_string();
+    room.add("answer", &format!("listenaddress {other}\n"));
+    room.add("listens", &listener(&other, OF_THE_SERVICE));
+    room.put("narrows", "");
+    let (key, detail) = room.refusal(None);
+    assert_eq!(key, "ssh_silent", "{detail}");
+    assert!(detail.contains(&other), "{detail}");
+    assert!(detail.contains("runs without them now"), "{detail}");
+    assert!(!room.has(DROP_IN) && !room.has(MARK));
+    fs::remove_file(room.path("narrows")).unwrap();
+    room.run(None).unwrap();
+}
+
+#[test]
+fn the_file_of_keel_is_not_written_over_the_lines_of_somebody_else_and_belongs_to_root() {
+    let room = Room::new();
+    let changed = format!("{TEXT}PermitRootLogin yes\n");
+    room.put(DROP_IN, &changed);
+    let (key, detail) = room.refusal(None);
+    assert_eq!(key, "own_drop_in", "{detail}");
+    assert!(detail.contains(DROP_IN), "{detail}");
+    assert_eq!(room.read(DROP_IN), changed);
+    assert!(!room.has("log") && room.members(CLIENTS).is_none());
+
+    room.put(DROP_IN, TEXT);
+    fs::set_permissions(room.path(DROP_IN), Permissions::from_mode(0o666)).unwrap();
+    room.run(None).unwrap();
+    let mode = fs::metadata(room.path(DROP_IN)).unwrap().mode();
+    assert_eq!(mode & 0o7777, 0o644);
 }
 
 #[test]
@@ -483,19 +572,19 @@ fn sshd_reads_its_files_again_the_way_it_was_started_and_comes_back_without_the_
     for (socket, made_by, turn, back) in [
         (
             "inactive",
-            "/system.slice/ssh.service",
+            OF_THE_SERVICE,
             "reload ssh.service\n",
             "reset-failed ssh.service\nstart ssh.service\n",
         ),
         (
             "inactive",
-            "/init.scope",
+            OF_THE_SOCKET,
             "restart ssh.service\n",
             "reload ssh.service\n",
         ),
         (
             "active",
-            "/init.scope",
+            OF_THE_SOCKET,
             "stop ssh.service\n",
             "stop ssh.service\nreset-failed ssh.service\nrestart ssh.socket\n",
         ),
@@ -503,9 +592,11 @@ fn sshd_reads_its_files_again_the_way_it_was_started_and_comes_back_without_the_
         for dies in [false, true] {
             let room = Room::new();
             room.put(SOCKET, &format!("{socket}\n"));
-            let users = "users:((\"sshd\",pid=77,fd=3))";
-            let listens = format!("LISTEN 0 128 *:22 *:* {users} cgroup:{made_by}\n");
-            room.put("listens", &listens);
+            let answer = room.read("answer");
+            let port = answer.lines().next().unwrap().rsplit(':').next().unwrap();
+            room.put("listens", &listener(&format!("*:{port}"), made_by));
+            let named = format!("listenaddress 0.0.0.0:{port}\nlistenaddress [::]:{port}\n");
+            room.put("answer", &named);
             if socket == "active" {
                 room.put(SSH.unit, "inactive\n");
             }
