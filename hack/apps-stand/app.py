@@ -1229,12 +1229,13 @@ def pulls_are_blocked(turn):
              f"exit {found.returncode}: {answer}")
 
 
-def the_card_in_russian(app_id, english):
+def the_card_in_russian(app_id, english, image):
     ask("keel.principal.create", {"login": RUSSIAN, "level": "admin", "lang": "ru"})
     error = ask("containers.app.get", {"id": app_id}, login=RUSSIAN)["error"] or {}
     text = error.get("text", "")
     check("G2", "the text of the error for a user who reads Russian",
-          re.search("[\u0400-\u04ff]", text) and text != english, text, json.dumps(error))
+          re.search("[\u0400-\u04ff]", text) and text != english and image in text, text,
+          json.dumps(error))
 
 
 def fails_without_the_registry(baseline, turn):
@@ -1249,7 +1250,8 @@ def fails_without_the_registry(baseline, turn):
              for service in compose(file)["services"]}
     must("G2", f"the installation without the registry, {turn}",
          found["state"] == "failed" and error.get("key") == "containers.app.error.image_unavailable"
-         and error.get("params", {}).get("image") in named and error.get("text"),
+         and error.get("params", {}).get("image") in named
+         and error["params"]["image"] in error.get("text", ""),
          f"failed at step {found['step']}, {error.get('key')}: {error.get('text')}",
          reason(found))
     emit("note", "G2", f"the error of containers.app.get, {turn}",
@@ -1309,7 +1311,7 @@ def registry():
     with Blocked():
         pulls_are_blocked(turn)
         app_id, error = fails_without_the_registry(baseline, turn)
-        the_card_in_russian(app_id, error["text"])
+        the_card_in_russian(app_id, error["text"], error["params"]["image"])
     ask("containers.app.retry", {"id": app_id})
     found = ended(app_id, 2400)
     must("G5", "containers.app.retry once the registry answers again", found["state"] == "running",
