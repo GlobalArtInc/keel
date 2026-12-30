@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
 
 use keel_containers_compose::{
-    Input, Protocol, Service, Source, Stack, StoredFile, Variable as Given, read as read_compose,
+    Input, Protocol, Refusal, Service, Source, Stack, StoredFile, Variable as Given,
+    read as read_compose,
 };
 use serde_yaml_ng::Value;
 use sha2::{Digest, Sha256};
@@ -176,22 +177,14 @@ fn example_name(app: &App) -> String {
     format!("{}-2", app.id)
 }
 
-fn stack(app: &App, file: &'static str, faults: &mut Vec<Fault>) -> Option<Stack> {
-    let first = file == SETUP;
-    let variables: Vec<Given> = app
-        .variables
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, variable))| first || !variable.setup_only)
-        .map(|(index, (name, variable))| Given {
-            name: name.clone(),
-            value: example(app, index, variable),
-            secret: variable.is_secret(),
-        })
-        .collect();
-    let shipped: Vec<_> = app
-        .files
-        .iter()
+pub(crate) fn composed(
+    app: &App,
+    name: &str,
+    first: bool,
+    variables: &[Given],
+) -> Result<Stack, Vec<Refusal>> {
+    let files = app.files.iter();
+    let shipped: Vec<_> = files
         .filter(|shipped| first || !shipped.setup_only)
         .map(|shipped| {
             let mut hash = Sha256::new();
@@ -213,14 +206,29 @@ fn stack(app: &App, file: &'static str, faults: &mut Vec<Fault>) -> Option<Stack
             secret: false,
         })
         .collect();
-    let input = Input {
+    read_compose(&Input {
         text: if first { &app.setup } else { &app.compose },
-        name: &example_name(app),
-        variables: &variables,
+        name,
+        variables,
         files: &files,
         adopting: false,
-    };
-    match read_compose(&input) {
+    })
+}
+
+fn stack(app: &App, file: &'static str, faults: &mut Vec<Fault>) -> Option<Stack> {
+    let first = file == SETUP;
+    let variables: Vec<Given> = app
+        .variables
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, variable))| first || !variable.setup_only)
+        .map(|(index, (name, variable))| Given {
+            name: name.clone(),
+            value: example(app, index, variable),
+            secret: variable.is_secret(),
+        })
+        .collect();
+    match composed(app, &example_name(app), first, &variables) {
         Ok(stack) => {
             faults.extend(stack.notes.iter().map(|note| Fault::Refused {
                 file,

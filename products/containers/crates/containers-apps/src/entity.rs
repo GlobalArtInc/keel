@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
+use keel_containers_core::api::Present;
 
 use crate::machine::Volume;
 
@@ -44,6 +46,18 @@ pub(crate) struct Options {
     pub(crate) removal: Option<Removal>,
     #[serde(default)]
     pub(crate) cut: bool,
+    #[serde(default)]
+    pub(crate) opens: Vec<Open>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde")]
+pub(crate) struct Open {
+    pub(crate) service: String,
+    pub(crate) address: IpAddr,
+    pub(crate) port: u16,
+    pub(crate) target: u16,
+    pub(crate) protocol: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +72,20 @@ pub(crate) struct Own {
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct Removal {
     pub(crate) data: bool,
+}
+
+impl Open {
+    pub(crate) fn is_held_by(&self, one: &Present) -> bool {
+        let address = self.address.to_canonical();
+        let target = format!("{}/{}", self.target, self.protocol);
+        one.service.as_deref() == Some(self.service.as_str())
+            && one.ports.iter().any(|held| {
+                let stands = held.address.parse::<IpAddr>();
+                stands.is_ok_and(|stands| stands.to_canonical() == address)
+                    && held.server_port == self.port
+                    && held.container_port == target
+            })
+    }
 }
 
 impl Own {

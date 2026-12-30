@@ -159,6 +159,7 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
         clearing: false,
         removal: None,
         cut: false,
+        opens: Vec::new(),
     };
 
     let id = Id::generate().to_string();

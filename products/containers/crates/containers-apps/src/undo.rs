@@ -5,13 +5,14 @@ use keel::sdk::sea_orm::{ActiveModelTrait, ModelTrait, Set};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel::sdk::system::{SecretCipher, TaskRunner};
+use keel_containers_core::api::known;
 
 use crate::CHANGED;
 use crate::access::{
     IMAGE_LIST, IMAGE_REMOVE, STACK_DELETE, STACK_GET, STACK_REMOVE, VOLUME_LIST, VOLUME_REMOVE,
 };
 use crate::advance::{Accepted, Advanced, Asked, Stack, advanced, edited, read, unsaid};
-use crate::entity::{DONE, INSTALLING, KEPT, Options, REMOVING, SETUP, app};
+use crate::entity::{DONE, INSTALLING, KEPT, Open, Options, REMOVING, SETUP, app};
 use crate::kept::{as_it_ran, described, sealed};
 use crate::sweep::is_done;
 
@@ -82,8 +83,12 @@ pub(crate) async fn unstack(
         next.stack_id = Set(row.stack_id.clone());
     }
     if row.setup_done && row.installed_at.is_some() {
-        match keepsake(call, row, options, stack) {
-            Ok(text) => next.description_sealed = Set(text),
+        match keepsake(call, row, options, stack).await {
+            Ok(Some((text, opens))) => {
+                next.description_sealed = Set(text);
+                options.opens = opens;
+            }
+            Ok(None) => {}
             Err(error) => {
                 tracing::warn!(app = row.id, %error, "the text of the application is not read, what was changed by hand is not kept");
             }
@@ -171,15 +176,30 @@ fn image_left(image: &str) -> KeelError {
     KeelError::conflict(IMAGE_LEFT).param("image", image)
 }
 
-fn keepsake(
+async fn keepsake(
     call: &Call<Asked>,
     row: &app::Model,
     options: &Options,
     stack: Stack,
-) -> Result<String> {
+) -> Result<Option<(String, Vec<Open>)>> {
+    if !options.by_hand && Some(stack.revision) == row.stack_revision {
+        return Ok(None);
+    }
     let cipher = call.require::<dyn SecretCipher>()?;
     let app = described(row, cipher.as_ref())?;
-    sealed(&as_it_ran(app, row, options, stack), cipher.as_ref())
+    let mut members = known(call, &row.server_id).await?.containers;
+    members.retain(|one| one.is_own && one.project.as_deref() == Some(row.name.as_str()));
+    match as_it_ran(&app, row, options, stack, &members, cipher.as_ref()) {
+        Ok(kept) => Ok(Some((sealed(&kept.app, cipher.as_ref())?, kept.opens))),
+        Err(why) => {
+            tracing::warn!(
+                app = row.id,
+                why,
+                "what was changed by hand cannot come back, the text of the catalogue is kept"
+            );
+            Ok(None)
+        }
+    }
 }
 
 async fn found<T: DeserializeOwned>(call: &Call<Asked>, list: &str, name: &str) -> Result<Vec<T>> {

@@ -2109,9 +2109,9 @@ visitor.
 stack with its websites and waits for it, and then, one after another:
 
 * with `data: false` the row becomes `kept`: the sealed passwords and the text of the stack stay in
-  it. The text is the one that ran, with the changes made by hand; when a secret was added by hand,
-  nobody can read it back, and the text of the catalogue is kept instead. The name and the port stay
-  taken, and the domain is free;
+  it. The name and the port stay taken, and the domain is free. What was changed by hand is kept only
+  for an application whose installation came to its end; any other comes back with the text of the
+  catalogue;
 * with `data: true`, which needs `confirm` equal to the domain, it deletes the volumes of the
   installation, then the images nothing else uses, and at the end the row. An image that cannot be
   deleted does not stop the removal. An image nothing uses goes even when it was on the server before
@@ -2121,7 +2121,26 @@ stack with its websites and waits for it, and then, one after another:
 
 The answer names in `left` what stays: `volume`, `image` and `dns_record`, the record the
 installation asked for. A removal that fails leaves the row `failed`, and the next one goes on from
-there.
+there. The images are those of the catalogue: an image put into the stack by hand is neither deleted
+with the data nor named in `left`.
+
+The text that is kept with the changes made by hand is the compose file that was applied last, not a
+draft saved after it. The variables and the files are those of the row, with the ones of the draft
+over them: a value of the draft wins, and what the draft took away stays. When this cannot run, the
+text of the row stays as it was and the journal says why:
+
+* a value or a file was made a secret by hand, and nobody can read it back;
+* the applied file needs a variable or a file that is neither in the row nor in the draft;
+* with the values of the draft the applied file opens a port that no container of the stack held.
+
+A port beyond the loopback needs consent (`open` of `containers.stack.apply`), and nobody is there to
+give it when an application comes back. So the row keeps, next to the text, the ports this text opens:
+the service, the address, the port on the server and in the container, and the protocol. Each of them
+was held by a container of the stack at the removal, which takes a consent. The return gives `open`
+only when every port the plan opens is among them; the task calls the function with the rights of the
+one who asked for the return, and they are checked as for any call. The text of the catalogue, a
+draft that was never applied and a stack changed by hand that a retry applies as it is get no
+consent, and are refused with `containers.stack.error.opens` when they open a port.
 
 `containers.stack.remove` and `containers.stack.delete` refuse the stack of an application and name
 the application. The removal of the application passes, because it takes the stack from the row in

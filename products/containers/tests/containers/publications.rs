@@ -344,11 +344,15 @@ async fn confirmed(harness: &Harness, name: &str) -> Value {
     wanted
 }
 
-pub(super) async fn waits(harness: &Harness, agent: &Agent) {
+pub(super) async fn withdrawing(harness: &Harness) {
     eventually("the removal waits for the websites", async || {
         rows(harness, WAITS).await == ["running"]
     })
     .await;
+}
+
+pub(super) async fn waits(harness: &Harness, agent: &Agent) {
+    withdrawing(harness).await;
     tokio::time::sleep(LONGER_THAN_A_LOOK).await;
     assert!(agent.order(&[OP_STOP, OP_REMOVE]).is_empty());
 }

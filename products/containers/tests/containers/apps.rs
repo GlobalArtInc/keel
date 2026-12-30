@@ -210,8 +210,7 @@ impl World {
         agent.answers(
             REMAKE,
             Answer::Talks(Arc::new(move |caller| {
-                let port = &caller.args()["spec"]["ports"][0]["server_port"];
-                *held(&world.containers) = vec![placed(port)];
+                *held(&world.containers) = vec![placed(&caller.args()["spec"])];
                 caller.told(&json!({ "state": "done", "answer": remade }));
             })),
         );
@@ -227,7 +226,7 @@ impl World {
                     false => '4',
                 };
                 if digit == '4' {
-                    *held(&world.containers) = vec![placed(port)];
+                    *held(&world.containers) = vec![placed(spec)];
                 }
                 let made = json!({ "container": 4, "id": hex(digit), "image": new_digest() });
                 caller.told(&json!({ "state": "done", "answer": made }));
@@ -267,15 +266,21 @@ fn made_for(record: &str, digit: char, number: u32) -> Value {
     one
 }
 
-fn placed(port: &Value) -> Value {
+fn placed(spec: &Value) -> Value {
     let mut web = made_for("gitea-web", '4', 4);
     web["health"] = json!("healthy");
     web["record"] = record(4, "gitea-web", "running");
     web["record"]["stack"] = json!("gitea");
     web["record"]["service"] = json!("web");
-    web["ports"] = json!([{
-        "address": "127.0.0.1", "server_port": port, "container_port": "3000/tcp",
-    }]);
+    let ports = spec["ports"].as_array().into_iter().flatten();
+    let ports = ports.map(|port| {
+        let protocol = port["protocol"].as_str().expect("a protocol");
+        json!({
+            "address": port["address"], "server_port": port["server_port"],
+            "container_port": format!("{}/{protocol}", port["container_port"]),
+        })
+    });
+    web["ports"] = ports.collect();
     web
 }
 

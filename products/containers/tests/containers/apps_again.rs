@@ -12,8 +12,8 @@ use crate::apps::{
     NETWORK_REMOVE, PULL, REMAKE, SITES, STANDING, SWEEP, Stand, TOKEN_SCOPE, VOLUME_CREATE,
     VOLUME_REMOVE, WAIT, detail, ended_with, engine, environment, healthy, site,
 };
-use crate::publications::{error, finished, on_field, waits};
-use crate::support::{Answer, eventually, polled, ran, rows, running};
+use crate::publications::{error, finished, on_field, waits, withdrawing};
+use crate::support::{Answer, Journal, eventually, polled, ran, rows, running};
 use crate::{data, run};
 
 const RETRY: &str = "containers.app.retry";
@@ -24,6 +24,8 @@ const STACKS: &str = "SELECT id FROM containers_stack";
 const FILES: &str = "SELECT file FROM containers_stack";
 const PLAIN: &str = "GITEA__server__DISABLE_SSH: \"true\"";
 const CHANGED: &str = "GITEA__server__DISABLE_SSH: \"true\"\n      THEME: dark";
+const PORTS: &str = r#"ports: ["127.0.0.1:${PORT}:3000""#;
+const TOKEN: &str = "GITEA__security__INTERNAL_TOKEN: ${INTERNAL_TOKEN}";
 const TASKS: &str = "SELECT state FROM task_job WHERE function = 'containers.app.run'";
 const RUN_AGAIN: &str = "UPDATE task_job SET state = 'interrupted', finished_at = NULL WHERE function = 'containers.app.run'";
 const SCOPES: &str = "SELECT principal_json -> 'scope' #>> '{}' FROM task_job WHERE function = 'containers.app.run' ORDER BY id DESC LIMIT 1";
@@ -41,13 +43,36 @@ fn has_the_change(args: &Value) -> bool {
     environment(args).contains(&("THEME".to_owned(), "dark".to_owned()))
 }
 
+fn swap(draft: &mut Value, from: &str, to: &str) {
+    let file = draft["file"].as_str().expect("the text");
+    assert!(file.contains(from), "{from} is not in {file}");
+    draft["file"] = json!(file.replacen(from, to, 1));
+}
+
+fn with_ports(places: &str) -> String {
+    format!("{PORTS}, {places}")
+}
+
+fn opened(args: &Value) -> Vec<String> {
+    let ports = args["spec"]["ports"].as_array().into_iter().flatten();
+    let outside = ports.filter(|port| port["address"] != json!("127.0.0.1"));
+    outside
+        .map(|port| format!("{} {}", port["address"], port["server_port"]).replace('"', ""))
+        .collect()
+}
+
 impl Stand {
-    async fn changes_the_stack(&self) -> String {
+    async fn stack(&self) -> Value {
         let pick = json!({ "id": rows(&self.harness, STACKS).await[0] });
-        let stack = data(&self.harness, "containers.stack.get", pick).await;
-        let file = stack["file"].as_str().expect("the text");
-        let file = file.replacen(PLAIN, CHANGED, 1);
-        assert!(file.contains(CHANGED));
+        data(&self.harness, "containers.stack.get", pick).await
+    }
+
+    async fn changes_the_stack(&self) -> String {
+        self.saves(|draft| swap(draft, PLAIN, CHANGED)).await
+    }
+
+    async fn saves(&self, change: impl FnOnce(&mut Value)) -> String {
+        let stack = self.stack().await;
         let given = |list: &str, value: &str| -> Vec<Value> {
             let given = stack[list].as_array().expect("a list").iter();
             given
@@ -56,13 +81,49 @@ impl Stand {
                 })
                 .collect()
         };
-        let draft = json!({
-            "server": stack["server"], "name": stack["name"], "file": file,
+        let mut draft = json!({
+            "server": stack["server"], "name": stack["name"], "file": stack["file"],
             "variables": given("variables", "value"), "files": given("files", "content"),
             "stack": stack["id"], "revision": stack["revision"],
         });
-        data(&self.harness, "containers.stack.save", draft).await;
-        file
+        change(&mut draft);
+        data(&self.harness, "containers.stack.save", draft.clone()).await;
+        draft["file"].as_str().expect("the text").to_owned()
+    }
+
+    async fn applies(&self, change: impl FnOnce(&mut Value)) {
+        let here = json!({ "addresses": ["203.0.113.10"] });
+        self.agent
+            .answers("containers.addresses", Answer::Gives(here));
+        self.saves(change).await;
+        let pick = json!({ "id": rows(&self.harness, STACKS).await[0] });
+        let plan = data(&self.harness, "containers.stack.plan", pick.clone()).await;
+        assert!(plan["plan"].is_string(), "{plan}");
+        let order = json!({
+            "id": pick["id"], "revision": plan["revision"], "plan": plan["plan"], "open": true,
+        });
+        data(&self.harness, "containers.stack.apply", order).await;
+        eventually("the stack is applied", async || {
+            let stack = self.stack().await;
+            stack["operation"].is_null() && stack["appliedFile"] == stack["file"]
+        })
+        .await;
+        polled(&self.harness).await;
+    }
+
+    async fn leaves(&self) {
+        self.remove(false).await;
+        withdrawing(&self.harness).await;
+        finished(&self.harness).await;
+        self.harness.clock().advance(TimeDelta::seconds(60));
+        self.stands("kept done").await;
+    }
+
+    async fn comes_back(&self) -> Value {
+        self.leaves().await;
+        self.retry().await;
+        self.stands("running done").await;
+        self.agent.asked(MAKE).pop().expect("the website")
     }
 
     async fn comes_from_an_older_catalogue(&self) {
@@ -318,6 +379,109 @@ async fn a_stack_changed_by_hand_after_the_first_phase_is_applied_as_it_is() {
     let back = stand.agent.asked(MAKE).pop().expect("the website");
     assert!(has_the_change(&back));
     assert!(stand.asked_for(VOLUME_REMOVE).is_empty());
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_opened_by_hand_is_open_again_only_where_the_applied_text_held_it() {
+    let stand = Stand::new().await;
+    stand.running().await;
+    let agreed = with_ports(r#""203.0.113.10:2222:2222""#);
+    stand.applies(|draft| swap(draft, PORTS, &agreed)).await;
+    stand
+        .saves(|draft| swap(draft, ":2222:2222", ":3333:3333"))
+        .await;
+    assert_eq!(opened(&stand.comes_back().await), ["203.0.113.10 2222"]);
+    assert_eq!(opened(&stand.comes_back().await), ["203.0.113.10 2222"]);
+
+    let journal = Journal::of_the_process();
+    let id = stand.id().await;
+    let why = "what was changed by hand cannot come back";
+    let told = || journal.about(&id).contains(why);
+    let ssh = |port: &'static str| json!({ "name": "SSH", "value": port, "secret": false });
+    let named = |draft: &mut Value| {
+        swap(draft, ":2222:2222", ":${SSH}:2222");
+        let variables = draft["variables"].as_array_mut().expect("a list");
+        variables.push(ssh("2222"));
+    };
+    stand.applies(named).await;
+    assert_eq!(opened(&stand.comes_back().await), ["203.0.113.10 2222"]);
+    assert!(!told());
+    let moved = |draft: &mut Value| {
+        let variables = draft["variables"].as_array_mut().expect("a list");
+        variables.retain(|one| one["name"] != json!("SSH"));
+        variables.push(ssh("4444"));
+    };
+    stand.saves(moved).await;
+    assert_eq!(opened(&stand.comes_back().await), ["203.0.113.10 2222"]);
+    assert!(told());
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_of_a_draft_nobody_applied_is_not_opened_by_a_return() {
+    let stand = Stand::new().await;
+    stand.running().await;
+    let here = json!({ "addresses": ["203.0.113.10"] });
+    let here = Answer::Gives(here);
+    stand.agent.answers("containers.addresses", here);
+    let wanted = with_ports(r#""203.0.113.10:2222:2222""#);
+    stand.saves(|draft| swap(draft, PORTS, &wanted)).await;
+    let forgotten = "UPDATE containers_stack SET applied_sealed = NULL";
+    run(stand.harness.db(), forgotten).await;
+    stand.leaves().await;
+    let made = stand.made().len();
+    for _ in 0..2 {
+        stand.retry().await;
+        stand
+            .fails_with("failed setup", "containers.stack.error.opens")
+            .await;
+    }
+    assert_eq!(stand.made().len(), made);
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_draft_that_took_away_what_the_applied_text_needs_does_not_stop_the_return() {
+    let stand = Stand::new().await;
+    stand.running().await;
+    let before = stand.agent.asked(MAKE).pop().expect("the website");
+    let without = |draft: &mut Value, name: &str| {
+        let variables = draft["variables"].as_array_mut().expect("a list");
+        variables.retain(|one| one["name"] != json!(name));
+    };
+    stand.applies(|draft| swap(draft, PLAIN, CHANGED)).await;
+    stand
+        .saves(|draft| {
+            swap(draft, TOKEN, "OTHER: light");
+            without(draft, "INTERNAL_TOKEN");
+        })
+        .await;
+    let back = stand.comes_back().await;
+    assert!(has_the_change(&back));
+    let mut same = environment(&back);
+    same.retain(|(name, _)| name != "THEME");
+    assert_eq!(same, environment(&before));
+
+    let journal = Journal::of_the_process();
+    let named = "THEME: ${COLOR}";
+    stand
+        .applies(|draft| {
+            swap(draft, "THEME: dark", named);
+            let variables = draft["variables"].as_array_mut().expect("a list");
+            variables.push(json!({ "name": "COLOR", "value": "red", "secret": false }));
+        })
+        .await;
+    stand
+        .saves(|draft| {
+            swap(draft, named, "THEME: light");
+            without(draft, "COLOR");
+        })
+        .await;
+    let back = stand.comes_back().await;
+    assert!(has_the_change(&back));
+    let told = journal.about(&stand.id().await);
+    assert!(told.contains("containers.compose.unknown_variable"));
     stand.harness.finish().await;
 }
 

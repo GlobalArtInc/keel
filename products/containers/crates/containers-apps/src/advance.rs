@@ -6,6 +6,7 @@ use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel::sdk::system::{SecretCipher, TaskRunner};
 use keel::types::{ErrorCode, TaskLink};
+use keel_containers_compose::Variable as Given;
 use keel_containers_core::api::{Present, Reason, known};
 use keel_containers_servers::api::Servers;
 
@@ -14,7 +15,8 @@ use crate::access::{
     VOLUME_CREATE,
 };
 use crate::entity::{
-    DONE, FAILED, INSTALLING, Options, Own, PREPARE, PUBLISH, REMOVING, RUNNING, SETUP, START, app,
+    DONE, FAILED, INSTALLING, Open, Options, Own, PREPARE, PUBLISH, REMOVING, RUNNING, SETUP,
+    START, app,
 };
 use crate::kept::described;
 use crate::machine::{NOT_READY, Volume};
@@ -126,6 +128,7 @@ struct Planned {
 struct Checked {
     blocked: Vec<Reason>,
     refusals: Vec<Reason>,
+    opens: Vec<Open>,
 }
 
 #[derive(Deserialize)]
@@ -157,7 +160,7 @@ pub(crate) struct StackFile {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub(crate) enum Phase {
     Setup,
     Work,
 }
@@ -426,7 +429,7 @@ async fn start(
     }
     let stack = row.stack_id.as_deref().filter(|_| options.started);
     let stack = stack.ok_or_else(|| edited(row))?;
-    let revision = apply(call, stack, None, Phase::Work, options).await?;
+    let revision = apply(call, stack, None, Phase::Work, &[], options).await?;
     options.by_hand = true;
     next.stack_revision = Set(Some(revision));
     Ok(())
@@ -449,17 +452,23 @@ async fn begin(
     let files: Vec<Value> = files
         .map(|file| json!({ "name": file.name, "content": file.content, "secret": false }))
         .collect();
+    let cipher = call.require::<dyn SecretCipher>()?;
+    let variables = variables(cipher.as_ref(), app, row, options, phase)?;
+    let variables = variables
+        .iter()
+        .map(|one| json!({ "name": one.name, "value": one.value, "secret": one.secret }));
     let draft = json!({
         "server": row.server_id,
         "name": row.name,
         "file": if phase == Phase::Setup { &app.setup } else { &app.compose },
-        "variables": variables(call, app, row, options, phase)?,
+        "variables": variables.collect::<Vec<Value>>(),
         "files": files,
         "stack": row.stack_id,
         "revision": row.stack_revision,
     });
     let saved: Saved = read(call.invoke(STACK_SAVE, draft).await?)?;
-    let revision = apply(call, &saved.id, Some(port), phase, options).await?;
+    let agreed = options.opens.clone();
+    let revision = apply(call, &saved.id, Some(port), phase, &agreed, options).await?;
     options.started = phase == Phase::Work;
     options.by_hand = false;
     next.stack_id = Set(Some(saved.id));
@@ -472,6 +481,7 @@ async fn apply(
     stack: &str,
     port: Option<u16>,
     phase: Phase,
+    agreed: &[Open],
     options: &mut Options,
 ) -> Result<i64> {
     let pick = json!({ "id": stack });
@@ -483,7 +493,13 @@ async fn apply(
     let Some(plan) = plan else {
         return Err(refused(checked, port));
     };
-    let order = json!({ "id": stack, "revision": revision, "plan": plan });
+    let is_agreed = checked.opens.iter().all(|one| agreed.contains(one));
+    let order = json!({
+        "id": stack,
+        "revision": revision,
+        "plan": plan,
+        "open": is_agreed && !checked.opens.is_empty(),
+    });
     let accepted = match call.invoke(STACK_APPLY, order).await {
         Err(error) if phase == Phase::Work && error.key() == NOTHING_TO_DO => {
             call.invoke(STACK_RESTART, pick).await?
@@ -519,19 +535,18 @@ pub(crate) fn port_of(row: &app::Model) -> Result<u16> {
     u16::try_from(row.port).map_err(|error| KeelError::internal(ANSWER).source(error))
 }
 
-fn variables(
-    call: &Call<Asked>,
+pub(crate) fn variables(
+    cipher: &dyn SecretCipher,
     app: &App,
     row: &app::Model,
     options: &Options,
     phase: Phase,
-) -> Result<Vec<Value>> {
-    let cipher = call.require::<dyn SecretCipher>()?;
-    let mut made = secrets::opened(&row.secrets_sealed, cipher.as_ref())?;
+) -> Result<Vec<Given>> {
+    let mut made = secrets::opened(&row.secrets_sealed, cipher)?;
     if phase == Phase::Setup
         && let Some(sealed) = &row.admin_sealed
     {
-        made.extend(secrets::opened(sealed, cipher.as_ref())?);
+        made.extend(secrets::opened(sealed, cipher)?);
     }
     let port = row.port.to_string();
     let missing = |name: &str| KeelError::internal(NO_VALUE).param("name", name);
@@ -549,7 +564,11 @@ fn variables(
                 Origin::Generated { .. } => of(&made, name)?,
                 Origin::Given { value } => value.clone(),
             };
-            Ok(json!({ "name": name, "value": value, "secret": variable.is_secret() }))
+            Ok(Given {
+                name: name.clone(),
+                value,
+                secret: variable.is_secret(),
+            })
         })
         .collect()
 }
@@ -649,6 +668,7 @@ mod tests {
             clearing,
             removal: data.map(|data| Removal { data }),
             cut: false,
+            opens: Vec::new(),
         }
     }
 
