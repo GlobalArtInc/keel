@@ -1267,7 +1267,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   the menu of that area and changes nothing else: not the screen, the address or the active tab, no
   tab is added and the focus stays on the area. Every arrival on a screen (a tab, an entry of the
   menu, a link, the address bar, the history, and a click on the active tab too) puts the menu of the
-  open area back. An area whose whole menu is one entry, without a switcher, has nothing to show and
+  open area back; `/boot` read again does not. An area whose whole menu is one entry, without a switcher, has nothing to show and
   opens that entry at once, as a click on the entry does. A click on the area whose menu is shown
   does nothing, and for an area of one entry that is so while the open screen belongs to it. An area
   is a link to its first screen, with the remembered value of its switcher, so Ctrl, Cmd, Shift and

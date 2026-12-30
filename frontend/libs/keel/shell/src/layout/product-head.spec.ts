@@ -407,6 +407,17 @@ describe('the menu of a product', () => {
     expect(find(fixture, '[aria-current="page"]')).toBeNull();
   });
 
+  it('keeps the menu of a clicked area when the boot is read again', async () => {
+    const { fixture, client, boot } = await render();
+    await go(fixture, '/f/hosting.site.list');
+    await click(fixture, areaLink(fixture, KUBE));
+    const next: Boot = { ...boot, meta: 'next' };
+    jest.spyOn(client, 'boot').mockReturnValue(of({ body: next, etag: '"next"' }));
+    await TestBed.inject(KeelBoot).refresh();
+    await settle(fixture);
+    expect(menuShown(fixture)).toBe(KUBE);
+  });
+
   it('opens the only entry of an area at once', async () => {
     const { fixture } = await render();
     await go(fixture, '/f/kube.node.list');
@@ -417,6 +428,7 @@ describe('the menu of a product', () => {
 
   it('puts the menu of the screen back on a click on the active tab, a link and the history', async () => {
     const { fixture } = await render();
+    TestBed.inject(Router).setUpLocationChangeListener();
     await go(fixture, '/f/kube.pod.list?cluster=c1');
     await go(fixture, '/f/hosting.site.list');
 
@@ -656,7 +668,8 @@ describe('the menu of a product', () => {
       errorEnvelope({ code: 'not_found', key: 'keel.error.function_not_found' }),
     );
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, areaLink(fixture, KUBE));
+    await type(fixture, 'pods');
+    await click(fixture, hit(fixture, 'kube.pod.list'));
     expect(TestBed.inject(Router).url).toBe('/f/kube.cluster.list');
   });
 
@@ -666,8 +679,9 @@ describe('the menu of a product', () => {
     const { fixture, client } = await render();
     holdOptions(client, NEVER);
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, areaLink(fixture, KUBE));
-    expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c2');
+    await type(fixture, 'pods');
+    await click(fixture, hit(fixture, 'kube.pod.list'));
+    expect(TestBed.inject(Router).url).toBe('/f/kube.pod.list?cluster=c2');
   });
 
   it('stays where the person went while the choices were being read', async () => {
@@ -675,7 +689,8 @@ describe('the menu of a product', () => {
     const slow = new Subject<Envelope<unknown>>();
     holdOptions(client, slow);
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, areaLink(fixture, KUBE));
+    await type(fixture, 'pods');
+    await click(fixture, hit(fixture, 'kube.pod.list'));
     await go(fixture, '/f/dns.zone.list');
     slow.next(okEnvelope({ data: CLUSTERS, more: false }));
     await settle(fixture);

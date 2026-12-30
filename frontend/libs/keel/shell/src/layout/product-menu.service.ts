@@ -189,11 +189,15 @@ export class KeelProductMenu {
   private readonly ownArea = computed(() => areaOfTrail(this.areas(), this.trail()));
   private readonly area = linkedSignal<ShownSource, MenuArea | null>({
     source: () => ({ areas: this.areas(), trail: this.trail(), arrivals: this.arrivals() }),
-    computation: ({ areas, trail }, previous) =>
-      areaOfTrail(areas, trail) ??
-      areas.find((area) => area.id === previous?.value?.id) ??
-      areas[0] ??
-      null,
+    computation: ({ areas, trail, arrivals }, previous) => {
+      const before = previous?.source;
+      const kept = areas.find((area) => area.id === previous?.value?.id);
+      const picked =
+        before?.trail === trail &&
+        before.arrivals === arrivals &&
+        areaOfTrail(before.areas, trail)?.id !== previous?.value?.id;
+      return (picked ? kept : undefined) ?? areaOfTrail(areas, trail) ?? kept ?? areas[0] ?? null;
+    },
   });
   private readonly shownId = computed(() => this.area()?.id ?? null);
   private readonly belongs = computed(() => this.ownArea()?.id === this.shownId());
