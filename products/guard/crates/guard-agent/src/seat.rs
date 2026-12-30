@@ -62,7 +62,12 @@ fn console(base: &Path, programs: &Programs, line: &[Step]) -> Result<Seat, Stri
         .and_then(|unit| unit.strip_prefix("session-")?.strip_suffix(".scope"))
         .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
         .ok_or("the process is in no login session")?;
-    let args = ["show-session", session, "--property=Remote,TTY"];
+    let args = [
+        "show-session",
+        session,
+        "--property=Remote",
+        "--property=TTY",
+    ];
     let answer = programs.run(Program::Loginctl, &args, "")?.whole()?;
     let field = |name: &str| {
         answer

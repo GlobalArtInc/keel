@@ -512,7 +512,7 @@ loses() {
 }
 
 locks_out() {
-  local closed
+  local closed started
   stage "closing the panel, kept over SSH"
   open_session old
   through old tmux new-session -d -s old
@@ -542,13 +542,17 @@ locks_out() {
   check G5 "turning on closed to the neighbour without accept" "refused, the panel and SSH named" \
     "taken, or refused for something else" loses '["panel", "ssh"]'
   check G5 "the same with accept" "a trial" "no trial" trial_begins on "$closed" '["panel", "ssh"]'
+  started=$SECONDS
   check G5 "a new SSH connection from the neighbour" "not answered" "answered" \
     shut "$NEAR" "$SERVER" 22
-  check G5 "keel guard keep on the serial console, no and then yes" "kept on yes alone" \
+  check G5 "keel guard keep on the serial console, no under sudo and then yes" "kept on yes alone" \
     "not so" python3 console.py "$WORK/console.sock" "$ROOT_PASSWORD"
   check G5 "the firewall after the console" "on" "not on" on_server says_on
-  check G5 "SSH from the neighbour" "silent" "it answers" shut "$NEAR" "$SERVER" 22
-  check G5 "the panel from the neighbour" "silent" "it answers" shut "$NEAR" "$SERVER" 1500
+  sleep_until $((started + TRIAL + 15))
+  check G5 "the firewall once the trial would have ended" "on" "not on" on_server says_on
+  check G5 "SSH from the neighbour by then" "silent" "it answers" shut "$NEAR" "$SERVER" 22
+  check G5 "the panel from the neighbour by then" "silent" "it answers" \
+    shut "$NEAR" "$SERVER" 1500
 }
 
 off_and_removal() {

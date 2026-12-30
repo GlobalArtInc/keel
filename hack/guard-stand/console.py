@@ -40,10 +40,7 @@ def main(path, password):
     console.hear("assword:")
     console.say(password)
     console.hear(":~# ")
-    for label, asked in (("as one list", "--property=Remote,TTY"), ("one by one", "-p Remote -p TTY")):
-        console.say(f'echo "{label}: $(loginctl show-session $XDG_SESSION_ID {asked} | tr \\\\n " ")"')
-        console.hear(":~# ")
-    console.say("keel guard keep")
+    console.say("sudo keel guard keep")
     console.hear("[yes/No]")
     console.say("no")
     console.hear("the console did not say yes")
