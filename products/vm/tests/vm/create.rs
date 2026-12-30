@@ -411,12 +411,16 @@ async fn only_an_administrator_names_a_node_and_learns_why_none_fits() {
         );
         assert!(refusal.params.is_empty(), "{refusal:?}");
     }
+    let maintained = async |is_maintained: bool| {
+        let sql = format!("UPDATE vm_node SET maintenance = {is_maintained}");
+        execute(&site.stand.panel, &sql).await;
+    };
+    maintained(true).await;
     let reply = site.create(Who::Admin, huge).await;
+    maintained(false).await;
     assert_eq!(error(&reply).key, NO_ROOM);
-    let nodes = &error(&reply).params["nodes"];
-    assert_eq!(nodes[0]["name"], json!("node-1"));
-    let reason = nodes[0]["reason"].as_str().expect("a reason");
-    assert!(!reason.is_empty() && !reason.starts_with("vm."), "{reason}");
+    let told = json!({ "id": MAIN, "name": "node-1", "reason": "The node is in maintenance" });
+    assert_eq!(error(&reply).params["nodes"], json!([told]));
 
     let own = |word: &str| format!("vm.machine.{word}");
     for (changes, field, key) in [
