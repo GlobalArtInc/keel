@@ -96,7 +96,7 @@ pub(crate) fn advice(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
         return Ok(vec![IN_WORDS.to_owned()]);
     };
     if !uplink.left.is_empty() {
-        return Ok(vec![uplink.in_words()]);
+        return Ok(vec![uplink.in_words("routes", &uplink.left)]);
     }
     let mut names = (0..=u8::MAX).map(|number| format!("br{number}"));
     let is_free = |name: &String| matches!(is_there(setup, name, ""), Ok(false));
@@ -110,6 +110,10 @@ pub(crate) fn advice(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
     } else if setup.ask("systemctl", &networkd, FOR_AN_ANSWER)?.out.trim() == "active" {
         uplink.for_networkd(&bridge)
     } else if setup.look("/etc/network/interfaces")?.is_some() {
+        let lost = uplink.lost_by_ifupdown();
+        if !lost.is_empty() {
+            return Ok(vec![uplink.in_words("settings", &lost)]);
+        }
         uplink.for_ifupdown(&bridge)
     } else {
         IN_WORDS.to_owned()
@@ -239,12 +243,12 @@ impl Uplink {
         Some(uplink)
     }
 
-    fn in_words(&self) -> String {
-        let Self { port, left, .. } = self;
-        let named: Vec<&str> = left.iter().take(NAMED).map(String::as_str).collect();
+    fn in_words(&self, what: &str, lost: &[String]) -> String {
+        let Self { port, .. } = self;
+        let named: Vec<&str> = lost.iter().take(NAMED).map(String::as_str).collect();
         format!(
-            "{port} has routes that ready lines would lose, {} in all, such as {}, so there are no ready lines for this server: {IN_WORDS}, and move these routes to the bridge as well",
-            left.len(),
+            "{port} has {what} that ready lines would lose, {} in all, such as {}, so there are no ready lines for this server: {IN_WORDS}, and move these {what} to the bridge as well",
+            lost.len(),
             named.join(", ")
         )
     }
@@ -325,6 +329,20 @@ the DNS servers of {port}, when it named any, go to {bridge}",
   DHCP={dhcp}
 {addresses}{routes}the lines DNS= of {port}, when it had any, go to [Network] of {bridge}"
         )
+    }
+
+    fn lost_by_ifupdown(&self) -> Vec<String> {
+        let mut lost = Vec::new();
+        for (is_v6, kept) in [(false, usize::from(!self.is_dynamic)), (true, 1)] {
+            let of_it = |text: &&String| text.contains(':') == is_v6;
+            let addresses = self.addresses.iter().filter(of_it);
+            lost.extend(addresses.skip(kept).map(|at| format!("the address {at}")));
+            if !self.addresses.iter().any(|text| of_it(&text)) {
+                let gateways = self.gateways.iter().filter(of_it);
+                lost.extend(gateways.map(|via| format!("the gateway {via}")));
+            }
+        }
+        lost
     }
 
     fn for_ifupdown(&self, bridge: &str) -> String {

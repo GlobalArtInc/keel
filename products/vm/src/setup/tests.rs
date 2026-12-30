@@ -81,7 +81,8 @@ esac
         "ip",
         r#"case "$*" in
   *"-4 route"*) echo "[{ \"dst\": \"default\", \"gateway\": \"192.0.2.1\", \"dev\": \"eth0\" }$(cat "$system/routes")]" ;;
-  *address*) echo '[{ "address": "02:00:00:00:00:01", "addr_info": [{ "family": "inet", "local": "192.0.2.10", "prefixlen": 24, "scope": "global" }] }]' ;;
+  *"-6 route"*) echo "[$(cat "$system/routes-v6")]" ;;
+  *address*) echo "[{ \"address\": \"02:00:00:00:00:01\", \"addr_info\": [$(cat "$system/addresses")] }]" ;;
   *) exit 2 ;;
 esac
 "#,
@@ -90,6 +91,8 @@ esac
 const DEBIAN: &str = "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nVERSION_ID=\"13\"\nID=debian\n";
 const SHIPPED: &str = include_str!("../../../../deploy/agent.yaml");
 const NODE: &str = "policy:\n  uid_range: { from: 100000, to: 165535 }\n";
+const ADDRESS: &str =
+    r#"{ "family": "inet", "local": "192.0.2.10", "prefixlen": 24, "scope": "global" }"#;
 const MACHINE: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const HOLD: &str = "apt-mark hold libvirt-clients libvirt-daemon libvirt-daemon-driver-qemu qemu-system-x86 qemu-utils";
 const RESTART: &str = "systemctl restart keel-privileged.service";
@@ -135,6 +138,7 @@ impl Room {
         room.put("etc/network/interfaces", "");
         room.put("system/candidate", "12.9.0-1~bpo13+1");
         room.put("system/routes", "");
+        room.put("system/addresses", ADDRESS);
         room.put("system/packages", "bash bash install installed 5.2.37-2\n");
         room.put("system/broken", "");
         room.put("system/on/keel-privileged.service", "");
@@ -649,6 +653,44 @@ fn over_a_card_with_a_static_route_a_bridge_is_told_in_words_that_name_the_route
         for line in ["bridge_ports", "bridges:", "netplan apply"] {
             assert!(!has(&said, line), "{said:?}");
         }
+    }
+}
+
+#[test]
+fn what_the_lines_of_ifupdown_would_lose_is_named_in_words_instead_of_them() {
+    const SECOND: &str =
+        r#"{ "family": "inet", "local": "192.0.2.11", "prefixlen": 24, "scope": "global" }"#;
+    const LEASE: &str = r#"{ "family": "inet", "local": "192.0.2.12", "prefixlen": 24, "scope": "global", "dynamic": true }"#;
+    const V6: &str =
+        r#"{ "family": "inet6", "local": "2001:db8::10", "prefixlen": 64, "scope": "global" }"#;
+    const SECOND_V6: &str =
+        r#"{ "family": "inet6", "local": "2001:db8::11", "prefixlen": 64, "scope": "global" }"#;
+    const VIA_V6: &str =
+        r#"{ "dst": "default", "gateway": "fe80::1", "dev": "eth0", "protocol": "static" }"#;
+    for (addresses, routes, lost) in [
+        (vec![ADDRESS, V6], VIA_V6, None),
+        (vec![ADDRESS, SECOND], "", Some("the address 192.0.2.11/24")),
+        (
+            vec![ADDRESS, V6, SECOND_V6],
+            "",
+            Some("the address 2001:db8::11/64"),
+        ),
+        (vec![LEASE, ADDRESS], "", Some("the address 192.0.2.10/24")),
+        (vec![ADDRESS], VIA_V6, Some("the gateway fe80::1")),
+    ] {
+        let room = Room::new(SHIPPED);
+        fs::create_dir_all(room.path("sys/class/net/eth0/device")).unwrap();
+        room.put("proc/net/if_inet6", "");
+        room.put("system/addresses", &addresses.join(", "));
+        room.put("system/routes-v6", routes);
+        let said = room.perform(true).unwrap();
+        assert_eq!(has(&said, "bridge_ports"), lost.is_none(), "{said:?}");
+        if let Some(lost) = lost {
+            assert!(has(&said, &format!("such as {lost}, so")), "{said:?}");
+        }
+        room.put("etc/netplan/50.yaml", "");
+        let said = room.perform(true).unwrap();
+        assert!(has(&said, "run netplan apply"), "{said:?}");
     }
 }
 
