@@ -9,6 +9,7 @@ SSH_PORT=${STAND_SSH_PORT:-2222}
 OUTER_PORT=${STAND_OUTER_PORT:-2280}
 SITE_PORT=18080
 MEM=${STAND_MEM:-4096}
+PROFILE=../../products/containers/crates/containers-agent/src/containers-default.profile
 KEEL_FILES=(keel reboot agent.yaml uninstall.sh keel-privileged.service)
 TURN_ON_FILES=(keel deploy/install.sh deploy/uninstall.sh deploy/agent.yaml
   deploy/config-sample.yaml deploy/systemd/keel.service)
@@ -28,10 +29,11 @@ Podman behaves as planned. It boots a Debian 13 cloud image
 $CACHE) inside QEMU with KVM, $CPUS cores and $MEM MiB, reachable only over a
 one-time SSH key created for this run and forwarded to 127.0.0.1:$SSH_PORT. It
 copies this directory in, installs the named engine, runs every file under
-checks/ as root, and collects their logs and inspect snapshots.
+checks/ as root, and collects their logs and inspect snapshots. The AppArmor profile Keel
+loads for Podman goes along, and check 35 compares it with the one of Podman.
 
 setup-podman, setup-podman-bind (the same beside BIND of Debian) and setup-docker
-run only the checks of checks/ that need keel itself, 80 and 90. They need \$STAND_KEEL, a
+run only the checks of checks/ that need keel itself, 80, 85 and 90. They need \$STAND_KEEL, a
 directory with the binaries keel and reboot, agent.yaml, uninstall.sh and
 keel-privileged.service, prepare the machine with keel containers setup, make
 containers, open terminals in them, reboot the machine and look at what came up: see
@@ -117,6 +119,12 @@ reboot_inside() {
   die "the machine is not back within ${BOOT_WAIT}s after the reboot"
 }
 
+send_profile() {
+  if [ -f "$PROFILE" ]; then
+    inside "cat >/root/stand/${PROFILE##*/}" <"$PROFILE"
+  fi
+}
+
 phase_inside() {
   inside "bash /root/stand/reboot.sh $1 ${engine#setup-}" </dev/null 2>&1 \
     | tee -a "$OUT/transcript.log"
@@ -157,6 +165,7 @@ run_setup() {
   tar -C "$PWD" -cf - . | inside \
     'rm -rf /root/stand && mkdir -p /root/stand/bin && tar -C /root/stand -xf -'
   tar -C "$STAND_KEEL" -cf - "${KEEL_FILES[@]}" | inside 'tar -C /root/stand/bin -xf -'
+  send_profile
   { phase_inside before && terminal_inside; } || failed=1
   if [ "$failed" -eq 0 ]; then
     reboot_inside
@@ -199,6 +208,7 @@ run_turn_on() {
 run_inside() {
   tar -C "$PWD" -cf - . | inside \
     'rm -rf /root/stand && mkdir -p /root/stand && tar -C /root/stand -xf -'
+  send_profile
   inside "bash /root/stand/inside.sh $engine" 2>&1 | tee "$OUT/transcript.log"
   inside 'tar -C /root/stand/out -cf - .' | tar -C "$OUT" -xf -
 }
