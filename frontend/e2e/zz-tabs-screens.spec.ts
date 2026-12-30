@@ -52,27 +52,31 @@ function zoneUrl(zone: Zone): string {
   return `/f/dns.record.list?zone_id=${zone.id}`;
 }
 
+function sectionSeed(path: string, label: string, func: string, order: number): Seed {
+  return { id: path, label, data: { url: `/f/${func}`, func, lastActive: order } };
+}
+
 function twelve(zone: Zone): Seed[] {
-  const lead = '/f/dns.zone.browse';
+  const lead = '/dns/zones';
   return [
     home(),
     seedOf('audit.list', 2, { pinned: true }),
     seedOf('notify.problem.list', 3, { pinned: true }),
-    seedOf('dns.zone.browse', 4, { group: lead }),
+    { ...sectionSeed(lead, 'dns.zone.menu.dns', 'dns.zone.browse', 4), group: lead },
     {
       id: zoneUrl(zone),
       label: zone.name,
       group: lead,
       data: { url: zoneUrl(zone), func: 'dns.record.list', lastActive: 5, opener: lead },
     },
-    seedOf('keel.principal.list', 6),
-    seedOf('auth.token.list', 7),
-    seedOf('settings.list', 8),
-    seedOf('settings.brand.list', 9),
-    seedOf('cron.job.list', 10),
-    seedOf('task.list', 11),
-    seedOf('keel.component.list', 12),
-    seedOf('keel.logs.stream', 13),
+    sectionSeed('/access/users', 'keel.menu.access', 'keel.principal.list', 6),
+    sectionSeed('/system/settings', 'keel.menu.settings', 'settings.list', 7),
+    seedOf('cron.job.list', 8),
+    seedOf('task.list', 9),
+    seedOf('keel.logs.stream', 10),
+    sectionSeed('/system/install', 'keel.menu.install', 'keel.component.list', 11),
+    seedOf('backup.list', 12),
+    seedOf('note.list', 13),
   ];
 }
 
