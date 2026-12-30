@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bridges;
+mod checks;
 pub mod errors;
 pub mod facts;
 pub mod fetch;
@@ -45,6 +46,7 @@ use hypervisor::Connect;
 use ledger::AtWork;
 use ops::{disk, image, machine, net, seed};
 
+pub use checks::checks;
 pub use held::hold;
 pub use id::{MachineId, job_id};
 pub use mac::Mac;

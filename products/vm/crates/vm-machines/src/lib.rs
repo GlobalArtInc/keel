@@ -14,7 +14,7 @@ mod trash;
 mod view;
 
 use keel::prelude::*;
-use keel_vm_agent::{Parts, hold, operations};
+use keel_vm_agent::{Parts, checks, hold, operations};
 
 const READ: &str = "vm.machine.read";
 
@@ -43,6 +43,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     }
     limits::register(r);
     r.contribute(hold());
+    r.contribute(checks());
     r.permission(READ, &[Level::User, Level::Reseller])
         .function(listing::list())
         .function(listing::options())
