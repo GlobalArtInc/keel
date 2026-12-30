@@ -23,7 +23,20 @@ const FOR_AN_ANSWER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 1
 #[derive(Debug)]
 pub(super) struct Door {
     refresh: Refresh,
+    of_the_socket: BTreeSet<SocketAddr>,
+}
+
+#[derive(Debug)]
+pub(super) struct Open {
+    refresh: Refresh,
     addresses: BTreeSet<SocketAddr>,
+}
+
+#[derive(Debug)]
+pub(super) struct Gap {
+    what: String,
+    harm: String,
+    remedy: String,
 }
 
 #[derive(Debug)]
@@ -37,17 +50,24 @@ impl Door {
         is_started_plainly(setup)?;
         let mut door = Self {
             refresh: Refresh::Reload,
-            addresses: BTreeSet::new(),
+            of_the_socket: BTreeSet::new(),
         };
         if is_active(setup, SOCKET)? {
             door.refresh = Refresh::Stop;
-            door.addresses = addresses(property(setup, SOCKET, "Listen")?.lines());
-            door.is_known(SOCKET)?;
+            door.of_the_socket = addresses(property(setup, SOCKET, "Listen")?.lines());
+            if door.of_the_socket.is_empty() {
+                return Err(Fault::refused(
+                    "ssh_silent",
+                    format!(
+                        "{SOCKET} names no address where the setup could ask whether sshd answers; name an address with a port there and run the setup again"
+                    ),
+                ));
+            }
             if !is_active(setup, SSH.unit)? {
-                answering(setup, &door.addresses)?;
+                answering(setup, &door.of_the_socket)?;
             }
         } else if !is_active(setup, SSH.unit)? {
-            let mut listens = listening(setup)?.into_iter().flatten();
+            let mut listens = listening(setup)?.into_iter();
             if listens.any(|line| line.contains(OF_SSHD)) {
                 return Err(unknown_to_its_unit());
             }
@@ -67,24 +87,24 @@ impl Door {
         Ok(door)
     }
 
-    pub(super) fn listens(&mut self, setup: &Setup<'_>, answer: &str) -> Result<(), Fault> {
-        let named = answer.lines();
-        let named = named.filter_map(|line| line.strip_prefix("listenaddress "));
-        let named: Vec<&str> = named.collect();
+    pub(super) fn turn(&self) -> String {
+        format!("systemctl {} {}", self.refresh.verb(), SSH.unit)
+    }
+
+    pub(super) fn gap(&self, setup: &Setup<'_>, answer: &str) -> Result<Option<Gap>, Fault> {
+        Ok(Listeners::read(setup)?.gap(self, answer))
+    }
+
+    pub(super) fn open(&self, setup: &Setup<'_>, answer: &str) -> Result<Open, Fault> {
         let listeners = Listeners::read(setup)?;
-        match &listeners {
-            Some(listeners) => listeners.are_kept(self.refresh, &named)?,
-            None if self.refresh == Refresh::Restart => return Err(unseen()),
-            None => {}
+        if let Some(gap) = listeners.gap(self, answer) {
+            return Err(gap.refusal(self));
         }
-        if self.refresh != Refresh::Stop {
-            self.addresses = match &listeners {
-                Some(listeners) => addresses(listeners.ours.iter().map(|line| address_in(line))),
-                None => addresses(named.into_iter()),
-            };
-        }
-        self.is_known(config::CONFIG)?;
-        self.addresses = answering(setup, &self.addresses).map_err(|fault| {
+        let addresses = match self.refresh {
+            Refresh::Stop => self.of_the_socket.clone(),
+            _ => addresses(listeners.ours.iter().map(|line| address_in(line))),
+        };
+        let addresses = answering(setup, &addresses).map_err(|fault| {
             Fault::refused(
                 "ssh_silent",
                 format!(
@@ -92,16 +112,43 @@ impl Door {
                 ),
             )
         })?;
-        Ok(())
+        Ok(Open {
+            refresh: self.refresh,
+            addresses,
+        })
+    }
+}
+
+impl Gap {
+    fn refusal(&self, door: &Door) -> Fault {
+        Fault::refused(
+            "ssh_ports",
+            format!(
+                "{}, so {} after {}, by which the setup makes sshd read its files again. {}; then run the setup again",
+                self.what,
+                self.harm,
+                door.turn(),
+                self.remedy
+            ),
+        )
     }
 
-    pub(super) fn reread(&self, setup: &mut Setup<'_>) -> Result<(), Fault> {
+    pub(super) fn note(&self) -> String {
+        format!(
+            "note: {}, so {} once sshd starts anew or reads its files. {}",
+            self.what, self.harm, self.remedy
+        )
+    }
+}
+
+impl Open {
+    pub(super) fn reread(&self, setup: &mut Setup<'_>, of_root: &str) -> Result<(), Fault> {
         let service = Service {
             refresh: self.refresh,
             ..SSH
         };
         if setup.is_stale(&service)? {
-            setup.say("note: sshd reads all of its files again, so what somebody has changed there since it read them last takes effect too");
+            setup.say(&format!("note: sshd reads all of its files again, so what somebody has changed there since it read them last takes effect too; for root they say {of_root}"));
         }
         let turned = setup.refresh_with(&service, |setup| self.answers_again(setup));
         let Err(fault) = turned else {
@@ -173,52 +220,41 @@ impl Door {
             false => Err(no_answer(&silent)),
         }
     }
-
-    fn is_known(&self, place: &str) -> Result<(), Fault> {
-        match self.addresses.is_empty() {
-            false => Ok(()),
-            true => Err(Fault::refused(
-                "ssh_silent",
-                format!(
-                    "{place} names no address where the setup could ask whether sshd still answers, so the setup does not make it read its files again; name an address with a port there and run the setup again"
-                ),
-            )),
-        }
-    }
 }
 
 impl Listeners {
-    fn read(setup: &Setup<'_>) -> Result<Option<Self>, Fault> {
-        let Some(lines) = listening(setup)? else {
-            return Ok(None);
-        };
+    fn read(setup: &Setup<'_>) -> Result<Self, Fault> {
+        let lines = listening(setup)?;
         let main = format!("pid={},", property(setup, SSH.unit, "MainPID")?);
         let (ours, others) = lines.into_iter().partition(|line| line.contains(&main));
-        Ok(Some(Self { ours, others }))
+        Ok(Self { ours, others })
     }
 
-    fn are_kept(&self, refresh: Refresh, named: &[&str]) -> Result<(), Fault> {
-        let refused = |detail: String| Err(Fault::refused("ssh_ports", detail));
-        let unit = SSH.unit;
+    fn gap(&self, door: &Door, answer: &str) -> Option<Gap> {
+        let (unit, turn) = (SSH.unit, door.turn());
         if self.ours.is_empty() {
-            return Err(unseen());
+            return Some(Gap {
+                what: format!("{SS} does not show where sshd of {unit} listens"),
+                harm: "nobody knows whether it would still listen there".to_owned(),
+                remedy: "See that ss -ltnp names it".to_owned(),
+            });
         }
-        let verb = match refresh {
-            Refresh::Reload => "reload",
-            Refresh::Restart => "restart",
-            Refresh::Stop => {
-                let mut ours = self.ours.iter();
-                let Some(line) = ours.find(|line| !line.contains(OF_SYSTEMD)) else {
-                    return Ok(());
-                };
-                return refused(format!(
-                    "sshd listens on {} and {SOCKET} does not, so nobody could log in there after systemctl stop {unit}, by which the setup makes sshd read its files again. Name the address in {SOCKET} if somebody needs it, run systemctl stop {unit} yourself with another way in open and run the setup again",
-                    address_in(line)
-                ));
-            }
-        };
+        if door.refresh == Refresh::Stop {
+            let mut ours = self.ours.iter();
+            let line = ours.find(|line| !line.contains(OF_SYSTEMD))?;
+            return Some(Gap {
+                what: format!("sshd listens on {} and {SOCKET} does not", address_in(line)),
+                harm: "nobody could log in there".to_owned(),
+                remedy: format!(
+                    "Name the address in {SOCKET} if somebody needs it, and run {turn} yourself with another way in open"
+                ),
+            });
+        }
+        let named = answer.lines();
+        let named = named.filter_map(|line| line.strip_prefix("listenaddress "));
+        let named: Vec<&str> = named.collect();
         let (mut opened, mut shut) = (Vec::new(), Vec::new());
-        for text in named {
+        for text in &named {
             match self.place_for(text) {
                 Ok(address) => opened.extend(address),
                 Err(why) => shut.push(why),
@@ -227,27 +263,35 @@ impl Listeners {
         let stays = |address: &SocketAddr| opened.iter().any(|opened| covers(opened, address));
         let is_lost = |text: &&str| !addresses_of(text).is_some_and(|held| held.iter().all(stays));
         let lost = self.ours.iter().map(|line| address_in(line)).find(is_lost);
-        if !shut.is_empty() && (lost.is_some() || refresh == Refresh::Restart) {
+        if !shut.is_empty() && (lost.is_some() || door.refresh == Refresh::Restart) {
             shut.extend(lost.map(|lost| {
                 format!("{lost}, where it listens now, is not among those it could open")
             }));
-            return refused(format!(
-                "sshd might not open its addresses again after systemctl {verb} {unit}, by which the setup makes it read its files: {}. Do not run that yourself; put the addresses in {} right, or take away what stands in the way, and run the setup again",
-                shut.join("; "),
-                config::CONFIG
-            ));
+            return Some(Gap {
+                what: format!(
+                    "sshd could not open what its files name: {}",
+                    shut.join("; ")
+                ),
+                harm: "it might listen nowhere".to_owned(),
+                remedy: format!(
+                    "Do not run {turn} before you have put the addresses in {} right or taken away what stands in the way",
+                    config::CONFIG
+                ),
+            });
         }
-        match lost {
-            None => Ok(()),
-            Some(lost) => refused(format!(
-                "sshd listens on {lost} now and its files name {}, so nobody could log in at {lost} after systemctl {verb} {unit}, by which the setup makes sshd read them again. Name every address that is in use in {} with Port or ListenAddress, or, when nobody needs {lost}, run systemctl {verb} {unit} yourself with another way in open; then run the setup again",
-                match named.is_empty() {
-                    true => "no address".to_owned(),
-                    false => named.join(", "),
-                },
+        let lost = lost?;
+        let named = match named.is_empty() {
+            true => "no address".to_owned(),
+            false => named.join(", "),
+        };
+        Some(Gap {
+            what: format!("sshd listens on {lost} now and its files name {named}"),
+            harm: format!("nobody could log in at {lost}"),
+            remedy: format!(
+                "Name every address that is in use in {} with Port or ListenAddress, or, when nobody needs {lost}, run {turn} yourself with another way in open",
                 config::CONFIG
-            )),
-        }
+            ),
+        })
     }
 
     fn place_for(&self, text: &str) -> Result<Option<SocketAddr>, String> {
@@ -391,16 +435,6 @@ fn within_reach(address: SocketAddr) -> Vec<SocketAddr> {
     }
 }
 
-fn unseen() -> Fault {
-    Fault::refused(
-        "ssh_ports",
-        format!(
-            "ss does not show where sshd of {} listens, so the setup cannot tell whether it would listen there after it has read its files again; see that ss -ltnp names it and run the setup again",
-            SSH.unit
-        ),
-    )
-}
-
 fn unknown_to_its_unit() -> Fault {
     Fault::refused(
         "ssh_stopped",
@@ -411,20 +445,29 @@ fn unknown_to_its_unit() -> Fault {
     )
 }
 
-fn listening(setup: &Setup<'_>) -> Result<Option<Vec<String>>, Fault> {
-    if !setup.has(SS) {
-        return Ok(None);
+pub(super) fn is_seen(setup: &Setup<'_>) -> Result<(), Fault> {
+    match setup.has(SS) {
+        true => Ok(()),
+        false => Err(Fault::refused(
+            "ssh_ports",
+            format!(
+                "{SS} is not on this server, and without it the setup cannot tell whether the files of sshd name every address where it listens; run apt-get install iproute2 and then the setup again"
+            ),
+        )),
     }
+}
+
+fn listening(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
+    is_seen(setup)?;
     let args = ["-H", "-l", "-t", "-n", "-p", "--cgroup"];
     let answer = setup.ask(SS, &args, FOR_A_QUESTION)?.whole()?;
-    Ok(Some(answer.out.lines().map(str::to_owned).collect()))
+    Ok(answer.out.lines().map(str::to_owned).collect())
 }
 
 fn is_left_of_a_socket(setup: &Setup<'_>) -> Result<bool, Fault> {
     let own = format!("cgroup:{}", property(setup, SSH.unit, "ControlGroup")?);
     let is_own = |line: &String| line.split_whitespace().any(|word| word == own);
-    let listeners = Listeners::read(setup)?;
-    Ok(listeners.is_some_and(|listeners| !listeners.ours.iter().all(is_own)))
+    Ok(!Listeners::read(setup)?.ours.iter().all(is_own))
 }
 
 fn ends_alone(setup: &Setup<'_>) -> Result<(), Fault> {
@@ -446,7 +489,7 @@ fn is_started_plainly(setup: &Setup<'_>) -> Result<(), Fault> {
         Fault::refused(
             "sshd_options",
             format!(
-                "{place} may start sshd with -f or -o, so its files alone do not say how it works and the setup cannot check them; put these settings into {} and run the setup again",
+                "{place} may start sshd with -f, -o or -p, so its files alone do not say how it works and the setup cannot check them; put these settings into {} and run the setup again",
                 config::CONFIG
             ),
         )
@@ -491,7 +534,7 @@ fn is_started_plainly(setup: &Setup<'_>) -> Result<(), Fault> {
 
 fn has_a_setting(text: &str) -> bool {
     let mut words = text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\''));
-    words.any(|word| word.starts_with('-') && word.contains(['f', 'o']))
+    words.any(|word| word.starts_with('-') && word.contains(['f', 'o', 'p']))
 }
 
 pub(super) fn is_active(setup: &Setup<'_>, unit: &str) -> Result<bool, Fault> {

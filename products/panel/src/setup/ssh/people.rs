@@ -32,6 +32,7 @@ const OF_ADMINISTRATORS: [&str; 11] = [
 pub(super) struct Account {
     pub(super) name: String,
     pub(super) has_shell: bool,
+    pub(super) number: u32,
     home: PathBuf,
     group: u32,
     is_client: bool,
@@ -239,6 +240,7 @@ fn accounts_of(text: &str, (from, to): (u32, u32)) -> Vec<Account> {
         accounts.push(Account {
             name: name.to_owned(),
             has_shell: !NO_SHELLS.iter().any(|none| program == *none),
+            number,
             home: PathBuf::from(home),
             group,
             is_client: (from..=to).contains(&number),

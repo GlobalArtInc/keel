@@ -167,6 +167,19 @@ impl Connection {
         }
     }
 
+    pub(super) fn between(text: &str) -> Option<Self> {
+        let mut words = text.split(' ');
+        let address: IpAddr = words.next()?.parse().ok()?;
+        let _: u16 = words.next()?.parse().ok()?;
+        let local_address: IpAddr = words.next()?.parse().ok()?;
+        Some(Self {
+            host: address.to_string(),
+            address: address.to_string(),
+            local_address: local_address.to_string(),
+            local_port: words.next()?.parse().ok()?,
+        })
+    }
+
     pub(super) fn of(&self, user: &str) -> String {
         format!(
             "user={user},host={},addr={},laddr={},lport={}",

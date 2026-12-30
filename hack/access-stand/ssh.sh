@@ -12,7 +12,11 @@ KEY=$WORK/key
 SAID=$WORK/said
 PASSWORD=of-the-stand
 PORT=2200
+PORT_BACK=2201
+PORT_OF_BLOG=2202
 DOOR=22
+SS=/usr/bin/ss
+FROM=()
 SERVICE_OF_THE_STAND=/etc/systemd/system/ssh.service.d/stand.conf
 LOOPBACK_WITHOUT_IPV6=/proc/sys/net/ipv6/conf/lo/disable_ipv6
 SOCKET_OF_THE_STAND=/etc/systemd/system/ssh.socket.d/stand.conf
@@ -54,12 +58,16 @@ by_password() { "${SSH[@]}" -p "$DOOR" "${PASSWORD_ALONE[@]}" "$1@127.0.0.1" "${
 runs_commands() { by_key "$1" echo ran | grep -qx ran; }
 
 tunnels() {
-  local pid line='' deadline=$((SECONDS + 6)) way=("${KEY_ALONE[@]}")
-  [ "${2:-}" != by-password ] || way=("${PASSWORD_ALONE[@]}")
-  "${SSH[@]}" -p "$DOOR" "${way[@]}" -N -L "127.0.0.1:$PORT:127.0.0.1:$DOOR" "$1@127.0.0.1" </dev/null &
+  local pid line='' deadline=$((SECONDS + 6)) way=("${KEY_ALONE[@]}") side=-L port=$PORT
+  case ${2:-} in
+    by-password) way=("${PASSWORD_ALONE[@]}") ;;
+    back) side=-R port=$PORT_BACK ;;
+  esac
+  "${SSH[@]}" -p "$DOOR" "${way[@]}" -o ExitOnForwardFailure=yes -N "$side" "127.0.0.1:$port:127.0.0.1:$DOOR" \
+    "$1@127.0.0.1" </dev/null &
   pid=$!
   while [ "$SECONDS" -lt "$deadline" ] && kill -0 "$pid" 2>/dev/null; do
-    if { read -r -t 2 line <"/dev/tcp/127.0.0.1/$PORT"; } 2>/dev/null && [[ $line == SSH-* ]]; then
+    if { read -r -t 2 line <"/dev/tcp/127.0.0.1/$port"; } 2>/dev/null && [[ $line == SSH-* ]]; then
       break
     fi
     sleep 0.2
@@ -69,18 +77,32 @@ tunnels() {
   [[ $line == SSH-* ]]
 }
 
+lends_an_agent() {
+  SSH_AUTH_SOCK=$WORK/agent "${SSH[@]}" -p "$DOOR" "${KEY_ALONE[@]}" -A "$1@127.0.0.1" \
+    'test -S "$SSH_AUTH_SOCK"' </dev/null
+}
+
 lists_files() {
   printf 'ls\n' | sftp "${SSH[@]:1}" -P "$DOOR" -b - "$1@127.0.0.1" | grep -q a-file
 }
 
 open_session() {
   touch "$WORK/$1.in"
-  tail -n +1 -f "$WORK/$1.in" | "${SSH[@]}" -p "$DOOR" "${KEY_ALONE[@]}" root@127.0.0.1 cat >"$WORK/$1.out" &
+  tail -n +1 -f "$WORK/$1.in" | "${SSH[@]}" -p "$DOOR" "${KEY_ALONE[@]}" "${@:3}" "${2:-root}@127.0.0.1" cat \
+    >"$WORK/$1.out" &
 }
 
-has_the_loopback_of_ipv6() {
-  timeout 5 bash -c 'read -r line <"/dev/tcp/::1/$1" && [[ $line == SSH-* ]]' bash "$DOOR"
+greets() { timeout 5 bash -c 'read -r line <"/dev/tcp/$1/$2" && [[ $line == SSH-* ]]' bash "$1" "$2"; }
+
+falls_silent() {
+  local deadline=$((SECONDS + 10))
+  while greets "$1" "$2" 2>/dev/null; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 0.5
+  done
 }
+
+ends_the_sessions_it_named() { bash -c "$(sed -n 's/^note: .* sessions of these accounts: //p' "$SAID")"; }
 
 session_answers() {
   local deadline=$((SECONDS + 10))
@@ -97,7 +119,15 @@ rereads() { journalctl --no-pager -u ssh.service | grep -c 'Received SIGHUP' || 
 
 standing() { printf '%s %s\n' "$(systemctl show -p MainPID --value ssh.service)" "$(rereads)"; }
 
-setup() { keel panel setup ssh "$@" >"$SAID" 2>&1 </dev/null; }
+setup() { "${FROM[@]}" /usr/local/bin/keel panel setup ssh "$@" >"$SAID" 2>&1 </dev/null; }
+
+says() { grep -qF -- "$1" "$SAID"; }
+
+changes_nothing() {
+  local words=$1 before
+  before=$(standing)
+  setup && cat "$SAID" && says "$words" && grep -qx 'nothing to change' "$SAID" && [ "$(standing)" = "$before" ]
+}
 
 refuses() {
   local words=$1 before after code=0
@@ -128,9 +158,9 @@ give_keys() {
 
 purge() {
   local code=0
-  bash -c 'eval "$(sed "\$d" /deploy/uninstall.sh)"; set -Eeuo pipefail; remove_access' >"$SAID" 2>&1 || code=$?
+  "${FROM[@]}" bash "$WORK/purge" >"$SAID" 2>&1 || code=$?
   cat "$SAID"
-  [ "$code" = 0 ] && not grep -qE 'warning: sshd|does not run' "$SAID"
+  [ "$code" = 0 ] && not grep -qE 'sshd has not been made|warning: sshd|does not run' "$SAID"
 }
 
 begin_again() {
@@ -152,15 +182,22 @@ is_refused_and_leaves_the_rules() {
     && cmp "$WORK/rules" "$RULES" && [ -e "$STALE" ]
 }
 
-purge_leaves_the_port_of_sshd() {
+purge_does_not_touch_sshd() {
   local before
   before=$(standing)
   not purge && [ ! -e "$RULES" ] && [ "$(standing)" = "$before" ] \
-    && grep -qF "warning: sshd still works by the rules of keel" "$SAID" && grep -qF "listens on $1," "$SAID"
+    && says "sshd has not been made to read its files again" && says "$1"
+}
+
+is_refused_while_the_rules_are_unread() {
+  local before
+  before=$(standing)
+  touch "$STALE"
+  not setup && says "$1" && [ "$(standing)" = "$before" ] && [ -e "$STALE" ] && rm "$STALE"
 }
 
 purge_leaves_sshd_alone() {
-  not purge && [ ! -e "$RULES" ] && grep -qF 'warning: ssh.service does not run' "$SAID"
+  not purge && [ ! -e "$RULES" ] && says 'warning: ssh.service does not run'
 }
 
 is_refused_and_takes_the_rules_away() {
@@ -187,6 +224,8 @@ own_key() {
 }
 
 part "accounts: root, anna who administers, shop without a shell and blog with one"
+printf '%s\n' 'eval "$(sed "\$d" /deploy/uninstall.sh)"' 'set -Eeuo pipefail' remove_access >"$WORK/purge"
+ssh-agent -D -a "$WORK/agent" >/dev/null &
 ssh-keygen -q -t ed25519 -N '' -f "$KEY"
 printf '#!/bin/sh\necho %s\n' "$PASSWORD" >"$WORK/askpass"
 chmod 0755 "$WORK" "$WORK/askpass"
@@ -206,15 +245,20 @@ fi
 wait_for_sshd
 cp "$CONFIG" "$WORK/sshd_config"
 echo 0 >"$LOOPBACK_WITHOUT_IPV6"
-check "sshd answers over IPv6 too" has_the_loopback_of_ipv6
+check "sshd answers over IPv6 too" greets ::1 "$DOOR"
 
 part "13 before the setup: a site without a shell reaches the ports of the server"
 check "shop forwards a port with a key in its own directory" tunnels shop
 check "shop forwards a port with its password" tunnels shop by-password
+check "shop opens a port of the server for itself" tunnels shop back
+check "blog lends its agent to the server" lends_an_agent blog
 check "blog runs a command with a key in its own directory" runs_commands blog
 check "blog runs a command with its password" by_password blog true
 
 part "15 a server the setup is not sure about keeps its sshd"
+mv "$SS" "$WORK/ss"
+check "no ss" refuses_and_leaves_nothing 'run apt-get install iproute2' --keep-shell blog
+mv "$WORK/ss" "$SS"
 check "a check passes" setup --check --keep-shell blog
 check "and changes nothing" test ! -e "$RULES" -a -z "$(getent group keel-panel-clients keel-panel-shell)"
 echo 'NoSuchWord yes' >"$OWN"
@@ -252,13 +296,22 @@ for account in root anna; do
 done
 open_session early
 check "the session answers before" session_answers early one
+open_session former blog -L "127.0.0.1:$PORT_OF_BLOG:127.0.0.1:$DOOR"
+check "a session of blog answers too" session_answers former one
 before=$(standing)
 check "the setup passes" setup --keep-shell blog
 cat "$SAID"
-check "and says that earlier changes of the files take effect too" grep -q '^note: sshd reads all of its files again' "$SAID"
+check "and says that earlier changes of the files take effect too" says 'note: sshd reads all of its files again'
+check "and what they say of root" grep -qE 'for root they say permitrootlogin [a-z-]+, passwordauthentication yes$' "$SAID"
 check "sshd is the same process and has read its files once more" \
   test "$(standing)" = "${before% *} $((${before#* } + 1))"
 check "the session answers after" session_answers early two
+check "the setup names the account with an open session" says 'have sessions of SSH open: blog.'
+check "and does not end it" session_answers former two
+check "and its port works on" greets 127.0.0.1 "$PORT_OF_BLOG"
+check "the command it gives ends the session" ends_the_sessions_it_named
+check "and the port with it" falls_silent 127.0.0.1 "$PORT_OF_BLOG"
+check "and leaves the session of root alone" session_answers early three
 for account in root anna; do
   snapshot "$account" >"$WORK/$account.after"
   check "sshd treats $account as before, byte for byte" cmp "$WORK/$account.before" "$WORK/$account.after"
@@ -270,6 +323,7 @@ check "anna logs in by a password" by_password anna true
 part "13 after the setup"
 check "shop does not forward a port any more" not tunnels shop
 check "shop does not log in by a password" not tunnels shop by-password
+check "shop opens no port of the server" not tunnels shop back
 check "blog does not log in with the key in its own directory" not by_key blog true
 check "blog does not log in by a password" not by_password blog true
 give_keys
@@ -280,6 +334,9 @@ check "shop runs no command by it" not runs_commands shop
 check "shop forwards no port by it" not tunnels shop
 check "blog keeps its shell by a key of keel" runs_commands blog
 check "blog forwards no port by it" not tunnels blog
+check "shop opens no port of the server by it" not tunnels shop back
+check "blog opens no port of the server by it" not tunnels blog back
+check "blog does not lend its agent by it" not lends_an_agent blog
 
 part "17 a repeat and an upgrade of the server of SSH"
 sums() { sha256sum "$RULES" "$POLICY" /etc/group /etc/gshadow "$CONFIG"; }
@@ -316,9 +373,36 @@ install -m 0666 -o shop -g shop "$WORK/rules" "$RULES"
 check "a repeat takes a file with other rights back" setup
 check "for root alone" test "$(stat -c '%U:%G %a' "$RULES")" = 'root:root 644'
 
+part "what uninstall.sh --purge leaves to the administrator"
+echo 'PermitRootLogin yes' >>"$RULES"
+echo kept >"${RULES%.conf}.changed"
+check "lines of somebody else are kept beside" purge_does_not_touch_sshd "kept as ${RULES%.conf}.changed.2,"
+check "to the last byte" cmp <(cat "$WORK/rules"; echo 'PermitRootLogin yes') "${RULES%.conf}.changed.2"
+check "and over no other file" grep -qx kept "${RULES%.conf}.changed"
+rm "${RULES%.conf}.changed" "${RULES%.conf}.changed.2"
+check "shop is let in by the general rules at once, though sshd still has those of keel" tunnels shop
+check "and by its password" tunnels shop by-password
+install -m 0644 "$WORK/rules" "$RULES"
+mv "$SS" "$WORK/ss"
+check "without ss sshd is left alone" purge_does_not_touch_sshd 'Run apt-get install iproute2'
+mv "$WORK/ss" "$SS"
+echo 'PermitRootLogin no' >"$OWN"
+check "from elsewhere the setup says what the files say of root" setup --check --keep-shell blog
+check "word for word" says 'for root they say permitrootlogin no, passwordauthentication yes'
+FROM=(by_key root)
+check "a session of root that could not come back is refused" \
+  refuses_and_leaves_nothing 'the files of sshd say permitrootlogin no, and this session of root' --keep-shell blog
+install -m 0644 "$WORK/rules" "$RULES"
+check "and uninstall.sh leaves sshd alone in it" purge_does_not_touch_sshd 'its files say permitrootlogin no'
+FROM=()
+check "root logs in" by_key root true
+rm "$OWN"
+systemctl reload ssh.service
+wait_for_sshd
+
 part "an interrupted setup, on a server without IPv6"
 echo 1 >"$LOOPBACK_WITHOUT_IPV6"
-check "sshd does not answer over IPv6" not has_the_loopback_of_ipv6
+check "sshd does not answer over IPv6" not greets ::1 "$DOOR"
 rm "$LIB/roots/shop/a-file"
 begin_again
 cut_short
@@ -403,7 +487,8 @@ check "a restart would close the port, so the setup does not begin" \
   refuses_and_leaves_nothing 'listens on 127.0.0.1:2222 now' --keep-shell blog
 check "root logs in at the port" by_key root true
 install -m 0644 "$WORK/rules" "$RULES"
-check "uninstall.sh --purge warns and does not close the port" purge_leaves_the_port_of_sshd 127.0.0.1:2222
+check "uninstall.sh --purge warns and does not close the port" \
+  purge_does_not_touch_sshd 'listens on 127.0.0.1:2222,'
 check "root logs in at the port" by_key root true
 printf 'ListenAddress %s\n' 127.0.0.1:2222 192.0.2.9:22 >"$OWN"
 check "an address of another server in the files" \
@@ -418,10 +503,35 @@ check "anna logs in by a password" by_password anna true
 check "shop forwards no port" not tunnels shop
 no_settings_of "$SOCKET_OF_THE_STAND"
 rm "$OWN"
-check "a port that has left the files since is not closed by a reload" refuses 'listens on 127.0.0.1:2222 now'
+check "a repeat warns of a port that has left the files since" \
+  changes_nothing 'note: sshd listens on 127.0.0.1:2222 now and its files name '
+check "and does not close it when sshd has rules to read" is_refused_while_the_rules_are_unread 'listens on 127.0.0.1:2222 now'
+check "shop forwards no port yet" not tunnels shop
+check "uninstall.sh --purge does not close it either" purge_does_not_touch_sshd 'listens on 127.0.0.1:2222,'
+check "shop is let in by the general rules at once" tunnels shop
 check "root logs in at the port" by_key root true
-systemctl restart ssh.service
+
+part "a socket at the port of the package, for IPv4 and IPv6 at once"
+begin_again
+echo 0 >"$LOOPBACK_WITHOUT_IPV6"
+systemctl stop ssh.service
+systemctl enable --now ssh.socket 2>/dev/null
 DOOR=22
+listens() { ss -H -l -t -n | awk '{ print $4 }' | sort -u; }
+check "it is one socket for both" grep -qx '\*:22' <(listens)
+check "root logs in" by_key root true
+open_session both
+check "a session answers" session_answers both one
+check "the setup passes" setup --keep-shell blog
+cat "$SAID"
+check "with a stop of the service" grep -qx '==> stop ssh.service' "$SAID"
+check "the session answers after" session_answers both two
+check "root logs in by a key" by_key root true
+check "and sshd answers over IPv6" greets ::1 "$DOOR"
+check "shop forwards no port" not tunnels shop
+check "a repeat has nothing to do" changes_nothing 'nothing to change'
+systemctl disable --now ssh.socket 2>/dev/null
+systemctl restart ssh.service
 wait_for_sshd
 
 part "the way back"

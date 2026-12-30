@@ -906,7 +906,7 @@ impl<'a> Setup<'a> {
 }
 
 impl Refresh {
-    fn verb(self) -> &'static str {
+    pub fn verb(self) -> &'static str {
         match self {
             Self::Reload => "reload",
             Self::Restart => RESTART,

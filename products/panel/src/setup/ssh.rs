@@ -1,6 +1,7 @@
 mod config;
 mod door;
 mod people;
+mod sessions;
 #[cfg(test)]
 mod tests;
 
@@ -14,8 +15,9 @@ use keel::sdk::serde_json::Value;
 use keel::setup::{Fault, Found, Package, Refresh, Rights, Service, Setup};
 
 use config::{Config, Connection, Trial, fits};
-use door::Door;
+use door::{Door, Open};
 use people::People;
+use sessions::Session;
 
 const DROP_IN: &str = "/etc/ssh/sshd_config.d/keel-panel-access.conf";
 const TEXT: &str = include_str!("ssh/keel-panel-access.conf");
@@ -55,6 +57,8 @@ const FOLDERS: [&str; 3] = [
     "/var/lib/keel-access/roots",
 ];
 const SSHD: &str = "sshd";
+const OF_ROOT: [&str; 2] = ["permitrootlogin", "passwordauthentication"];
+const ROOT_SHUT_OUT: &str = "permitrootlogin no";
 const SYSTEMCTL: &str = "systemctl";
 const GROUPADD: &str = "groupadd";
 const GPASSWD: &str = "gpasswd";
@@ -76,9 +80,17 @@ struct Allowed {
     added: Option<(Found, String)>,
 }
 
+struct Proof {
+    door: Door,
+    before: Before,
+    open: Option<Open>,
+}
+
 struct Before {
     config: Config,
     listens: String,
+    root: Vec<String>,
+    is_root_in: bool,
     others: Vec<(String, String)>,
 }
 
@@ -105,13 +117,14 @@ pub(super) fn steps(setup: &mut Setup<'_>, kept: Option<&Kept>) -> Result<(), Fa
     let shells = shells_of(setup, &people, &allowed, kept)?;
     let found = setup.file(DROP_IN)?;
     is_of_keel(&found)?;
+    door::is_seen(setup)?;
     let is_new = !setup.install(&PACKAGES)?.is_empty();
     if is_new && !door::is_active(setup, door::SOCKET)? {
         setup.service(&SSH)?;
     }
     let proof = match is_new && setup.is_check() {
         true => None,
-        false => Some(proven(setup, &people, &shells)?),
+        false => Some(proven(setup, &found, &people, &shells)?),
     };
     setup.go_on()?;
     groups(setup, &people, &shells)?;
@@ -122,16 +135,18 @@ pub(super) fn steps(setup: &mut Setup<'_>, kept: Option<&Kept>) -> Result<(), Fa
     setup.own_file(DROP_IN, PLAIN)?;
     match &proof {
         None => setup.refresh(&SSH)?,
-        Some((door, before)) => {
+        Some(Proof { door, before, open }) => {
             if !setup.is_check()
                 && let Err(fault) = before.is_kept(setup, &people, &shells, true)
             {
                 if is_written {
                     setup.restore(&found, TEXT.as_bytes())?;
                 }
-                return Err(withdrawn(setup, door, fault)?);
+                return Err(withdrawn(setup, door, before, fault)?);
             }
-            door.reread(setup)?;
+            if let Some(open) = open {
+                open.reread(setup, &before.root.join(", "))?;
+            }
         }
     }
     if let Some((found, after)) = &allowed.added {
@@ -143,7 +158,11 @@ pub(super) fn steps(setup: &mut Setup<'_>, kept: Option<&Kept>) -> Result<(), Fa
         }
         setup.write(found, after.as_bytes(), PLAIN, Some(&AGENT))?;
     }
-    setup.refresh(&AGENT)
+    setup.refresh(&AGENT)?;
+    match setup.is_check() {
+        true => Ok(()),
+        false => tell_of_sessions(setup, &people),
+    }
 }
 
 fn is_of_keel(found: &Found) -> Result<(), Fault> {
@@ -164,19 +183,32 @@ fn is_of_keel(found: &Found) -> Result<(), Fault> {
 
 fn proven(
     setup: &mut Setup<'_>,
+    found: &Found,
     people: &People,
     shells: &BTreeSet<String>,
-) -> Result<(Door, Before), Fault> {
-    let mut door = Door::find(setup)?;
+) -> Result<Proof, Fault> {
+    let door = Door::find(setup)?;
     let before = Before::read(setup, people)?;
-    door.listens(setup, &before.listens)?;
-    match before.is_kept(setup, people, shells, false) {
-        Ok(()) => Ok((door, before)),
-        Err(fault) => Err(withdrawn(setup, &door, fault)?),
+    if let Err(fault) = before.is_kept(setup, people, shells, false) {
+        return Err(withdrawn(setup, &door, &before, fault)?);
     }
+    let is_read = found.content() == Some(TEXT.as_bytes()) && !setup.is_stale(&SSH)?;
+    let open = match is_read {
+        true => None,
+        false => Some(before.open(setup, &door)?),
+    };
+    if is_read && let Some(gap) = door.gap(setup, &before.listens)? {
+        setup.say(&gap.note());
+    }
+    Ok(Proof { door, before, open })
 }
 
-fn withdrawn(setup: &mut Setup<'_>, door: &Door, fault: Fault) -> Result<Fault, Fault> {
+fn withdrawn(
+    setup: &mut Setup<'_>,
+    door: &Door,
+    before: &Before,
+    fault: Fault,
+) -> Result<Fault, Fault> {
     let found = setup.file(DROP_IN)?;
     let (key, detail) = match fault {
         Fault::Refused { key, detail }
@@ -186,9 +218,10 @@ fn withdrawn(setup: &mut Setup<'_>, door: &Door, fault: Fault) -> Result<Fault, 
         }
         _ => return Ok(fault),
     };
+    let open = before.open(setup, door)?;
     setup.give_way();
     setup.withdraw(&found, &SSH)?;
-    door.reread(setup)?;
+    open.reread(setup, &before.root.join(", "))?;
     let end = match setup.is_check() {
         true => "are still there, and the setup takes them away",
         false => {
@@ -375,6 +408,24 @@ fn tell(setup: &mut Setup<'_>, before: &BTreeSet<String>, wanted: &BTreeSet<Stri
     }
 }
 
+fn tell_of_sessions(setup: &mut Setup<'_>, people: &People) -> Result<(), Fault> {
+    let open = sessions::open_of(setup, people)?;
+    if open.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = open.iter().map(|client| client.name.as_str()).collect();
+    let numbers: Vec<String> = open
+        .iter()
+        .map(|client| client.number.to_string())
+        .collect();
+    setup.say(&format!(
+        "note: these accounts of the panel have sessions of SSH open: {}. A session that began before the rules keeps its former access, the ports it forwards too, until it ends. This ends all sessions of these accounts: pkill -x -u {} 'sshd|sshd-session'",
+        names.join(", "),
+        numbers.join(",")
+    ));
+    Ok(())
+}
+
 fn listed(names: &[&str]) -> String {
     let shown = names[..names.len().min(NAMED)].join(", ");
     match names.len().saturating_sub(NAMED) {
@@ -425,6 +476,15 @@ impl Before {
         }
         let usual = Connection::usual().of(CLIENTS);
         let listens = answer_of(setup, Some(&without), &usual)?;
+        let session = Session::own(setup)?;
+        let is_root_in = session.as_ref().is_some_and(|session| session.is_of_root);
+        let connection = session.map_or_else(Connection::usual, |session| session.connection);
+        let root = answer_of(setup, Some(&without), &connection.of("root"))?;
+        let root = root.lines().filter(|line| {
+            let keyword = line.split(' ').next();
+            keyword.is_some_and(|keyword| OF_ROOT.contains(&keyword))
+        });
+        let root = root.map(str::to_owned).collect();
         is_open(setup, &config, &without, people)?;
         let mut others = Vec::new();
         for connection in &config.connections {
@@ -437,8 +497,23 @@ impl Before {
         Ok(Self {
             config,
             listens,
+            root,
+            is_root_in,
             others,
         })
+    }
+
+    fn open(&self, setup: &Setup<'_>, door: &Door) -> Result<Open, Fault> {
+        if self.is_root_in && self.root.iter().any(|line| line == ROOT_SHUT_OUT) {
+            let (turn, place) = (door.turn(), config::CONFIG);
+            return Err(Fault::refused(
+                "ssh_root",
+                format!(
+                    "the files of sshd say {ROOT_SHUT_OUT}, and this session of root over SSH shows that the sshd that runs has not read that: root could not log in any more after {turn}, by which the setup makes sshd read its files again. If root needs to log in, put PermitRootLogin right in {place} and the files it includes. If root is to stay out, run {turn} yourself with this session open and see that you can log in another way. Then run the setup from a new session"
+                ),
+            ));
+        }
+        door.open(setup, &self.listens)
     }
 
     fn is_kept(

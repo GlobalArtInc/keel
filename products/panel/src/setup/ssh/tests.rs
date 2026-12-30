@@ -187,6 +187,17 @@ impl Room {
         fs::read_to_string(self.path(path)).unwrap_or_default()
     }
 
+    fn runs(&self, number: u32, program: &str, user: u32) {
+        let status = format!("Name:\t{program}\nPid:\t{number}\nUid:\t0\t{user}\t0\t0\n");
+        self.put(&format!("proc/{number}/status"), &status);
+    }
+
+    fn comes_from(&self, login: &str, connection: &str) {
+        self.put("proc/self/loginuid", login);
+        let environment = format!("TERM=vt\0SSH_CONNECTION={connection}\0");
+        self.put("proc/self/environ", &environment);
+    }
+
     fn members(&self, group: &str) -> Option<String> {
         let groups = self.read("etc/group");
         let line = groups.lines().find(|line| line.starts_with(group))?;
@@ -280,7 +291,7 @@ fn a_server_without_sshd_gets_its_package_first() {
 #[test]
 fn a_server_the_setup_is_not_sure_about_is_left_as_it_is() {
     type Prepare = fn(&Room);
-    let cases: [(&str, &str, Prepare); 22] = [
+    let cases: [(&str, &str, Prepare); 23] = [
         ("no_include", "Include", |room| {
             room.put(config::CONFIG, "PermitRootLogin yes\n");
         }),
@@ -308,8 +319,8 @@ fn a_server_the_setup_is_not_sure_about_is_left_as_it_is() {
             room.put("properties/ssh.service.KillMode", "control-group");
         }),
         ("ssh_silent", "names no address", |room| {
-            fs::remove_file(room.path("usr/bin/ss")).unwrap();
-            room.put("answer", "port 22\n");
+            room.put(SOCKET, "active\n");
+            room.put("properties/ssh.socket.Listen", "/run/ssh.sock (Stream)");
         }),
         ("ssh_silent", "does not answer (127.0.0.1:1", |room| {
             room.put("answer", "listenaddress 127.0.0.1:1\n");
@@ -322,6 +333,9 @@ fn a_server_the_setup_is_not_sure_about_is_left_as_it_is() {
         ("sshd_options", "ssh.service may", |room| {
             let given = "OTHER=1 \"SSHD_OPTS=-4 -oPort=1\"";
             room.put("properties/ssh.service.Environment", given);
+        }),
+        ("sshd_options", "/etc/default/ssh", |room| {
+            room.put("etc/default/ssh", "SSHD_OPTS=\"-4 -p 2222\"\n");
         }),
         ("ssh_closed", "line 2 of /etc/ssh/sshd_config", |room| {
             room.add(config::CONFIG, "AllowGroups staff sudo\n");
@@ -415,6 +429,91 @@ fn a_setup_that_would_close_an_address_of_sshd_or_leave_it_without_one_does_not_
     assert_eq!(key, "ssh_ports", "{detail}");
     assert!(detail.contains("ssh.socket does not"), "{detail}");
     assert!(!room.has(DROP_IN) && !room.has("log"));
+}
+
+#[test]
+fn a_repeat_warns_of_an_address_and_refuses_only_when_sshd_would_read_its_files() {
+    let room = Room::new();
+    room.run(None).unwrap();
+    let log = room.read("log");
+    room.add("listens", &listener("127.0.0.1:2222", OF_THE_SERVICE));
+    let said = room.run(None).unwrap();
+    assert_eq!(said.last().unwrap(), "nothing to change");
+    assert!(said[0].contains("on 127.0.0.1:2222 now"), "{said:?}");
+    assert!(!said[0].contains("the setup makes"), "{said:?}");
+    room.put(MARK, "");
+    assert_eq!(room.refusal(None).0, "ssh_ports");
+    fs::remove_file(room.path(MARK)).unwrap();
+    room.put("leaks", "");
+    assert_eq!(room.refusal(None).0, "ssh_ports");
+    assert!(room.has(DROP_IN) && room.read("log") == log);
+}
+
+#[test]
+fn without_ss_nothing_is_begun_however_sshd_was_started() {
+    for (package, service, socket) in [
+        ("installed\n", "active\n", "inactive\n"),
+        ("installed\n", "inactive\n", "active\n"),
+        ("", "inactive\n", "inactive\n"),
+    ] {
+        let room = Room::new();
+        fs::remove_file(room.path("usr/bin/ss")).unwrap();
+        room.put("package", package);
+        room.put(SSH.unit, service);
+        room.put(SOCKET, socket);
+        let (key, detail) = room.refusal(None);
+        assert_eq!(key, "ssh_ports", "{detail}");
+        assert!(detail.contains("apt-get install iproute2"), "{detail}");
+        assert_eq!(room.read(SSH.unit), service);
+        assert!(!room.has(DROP_IN) && !room.has("log"));
+    }
+}
+
+#[test]
+fn a_session_of_root_is_not_followed_by_files_that_shut_root_out() {
+    let of_ssh = "10.0.0.1 40000 10.0.0.2 22";
+    for (login, connection, is_refused) in [
+        ("0", of_ssh, true),
+        ("0", "UNKNOWN 65535 UNKNOWN 65535", true),
+        ("1000", of_ssh, false),
+    ] {
+        let room = Room::new();
+        room.comes_from(login, connection);
+        let shut = "permitrootlogin no\npasswordauthentication yes\n";
+        let answer = room.read("answer");
+        room.put(
+            "answer",
+            &answer.replace("permitrootlogin without-password\n", shut),
+        );
+        if is_refused {
+            let (key, detail) = room.refusal(None);
+            assert_eq!(key, "ssh_root", "{detail}");
+            assert!(detail.contains("systemctl reload ssh.service"), "{detail}");
+            assert!(!room.has(DROP_IN) && !room.has("log"), "{detail}");
+            continue;
+        }
+        let said = room.run(None).unwrap();
+        let note = "for root they say permitrootlogin no, passwordauthentication yes";
+        assert!(said.iter().any(|line| line.ends_with(note)), "{said:?}");
+        room.comes_from("0", connection);
+        assert_eq!(room.run(None).unwrap(), ["nothing to change"]);
+    }
+}
+
+#[test]
+fn the_accounts_with_open_sessions_are_named_with_what_ends_them() {
+    let room = Room::with_a_shell();
+    room.runs(11, "sshd", 0);
+    room.runs(12, "sshd", 1000);
+    room.runs(13, "sshd", 100_000);
+    room.runs(14, "sshd-session", 100_001);
+    room.runs(15, "bash", 100_001);
+    room.put("proc/version", "");
+    let said = room.run(Some(&Kept::All)).unwrap();
+    let note = &said[said.len() - 2];
+    assert!(note.contains("open: shop, blog."), "{note}");
+    let ends = "pkill -x -u 100000,100001 'sshd|sshd-session'";
+    assert!(note.ends_with(ends), "{note}");
 }
 
 #[test]
