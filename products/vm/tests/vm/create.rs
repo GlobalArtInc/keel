@@ -20,9 +20,9 @@ use crate::support::{MAIN, data, eventually, execute, rows};
 const CREATE: &str = "vm.machine.create";
 const NOT_FOUND: &str = "keel.error.not_found";
 const NO_ROOM: &str = "vm.machine.error.no_room";
-const KEY: &str =
+pub const KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f laptop";
-const USER_DATA: &str = "#cloud-config\npackages: [the-hidden-package]\n";
+pub const USER_DATA: &str = "#cloud-config\npackages: [the-hidden-package]\n";
 const MIB: u64 = 1024 * 1024;
 const WRITTEN: &str = "SELECT concat_ws(' ', (SELECT count(*) FROM vm_machine), \
     (SELECT count(*) FROM vm_disk), (SELECT count(*) FROM vm_interface), \
@@ -39,23 +39,39 @@ const CARD: &str = "SELECT concat_ws(' ', disk.size_mib, storage.name, network.n
 const ADDRESSES: &str = "SELECT concat_ws(' ', held.position, held.ip, address.state, address.account_id, lease.holder) \
     FROM vm_interface_address held JOIN vm_address address ON address.id = held.address_id \
     JOIN vm_address_lease lease ON lease.address_id = address.id ORDER BY held.position";
-const OPERATION: &str = "SELECT concat_ws(' ', kind, state, step IS NULL, task_id IS NULL, principal) FROM vm_operation";
+const OPERATION: &str = "SELECT concat_ws(' ', operation.kind, operation.state, operation.step IS NULL, \
+    task.function, task.class = 'vm:' || operation.node_id, task.params_json ->> 'operation' = operation.id, \
+    operation.principal) FROM vm_operation operation JOIN task_job task ON task.id = operation.task_id";
 const NUMBERS: &str = "SELECT numbers::text FROM vm_operation";
 const EVENT: &str = "SELECT concat_ws(' ', event.kind, event.operation_id = operation.id, event.node_id, event.principal) \
     FROM vm_machine_event event JOIN vm_operation operation ON operation.machine_id = event.machine_id";
+const NO_WORK: &str = "CREATE FUNCTION vm_test_hold() RETURNS trigger LANGUAGE plpgsql AS \
+        $$ BEGIN NEW.state := 'interrupted'; RETURN NEW; END $$; \
+    CREATE TRIGGER vm_test_hold BEFORE INSERT ON task_job FOR EACH ROW \
+        WHEN (NEW.function = 'vm.machine.run') EXECUTE FUNCTION vm_test_hold()";
 const WAITING: &str = "SELECT count(*)::text FROM pg_stat_activity \
     WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%vm:cluster:%'";
 
-struct Site {
-    stand: Stand,
-    image: Id,
-    network: Id,
-    pool: Id,
-    pool6: Id,
+pub struct Site {
+    pub stand: Stand,
+    pub image: Id,
+    pub network: Id,
+    pub pool: Id,
+    pub pool6: Id,
 }
 
 impl Site {
     async fn new() -> Self {
+        let site = Self::at_work().await;
+        site.without_work().await;
+        site
+    }
+
+    pub async fn without_work(&self) {
+        execute(&self.stand.panel, NO_WORK).await;
+    }
+
+    pub async fn at_work() -> Self {
         let stand = Stand::tended().await;
         let file = FakeImage::new("base", DISK_MIB);
         let image = stand.image("base", &file).await;
@@ -76,7 +92,7 @@ impl Site {
         }
     }
 
-    async fn create(&self, who: Who, changes: Value) -> Reply {
+    pub async fn create(&self, who: Who, changes: Value) -> Reply {
         self.stand
             .panel
             .call(who, CREATE, self.asked(changes))
@@ -104,7 +120,7 @@ impl Site {
         rows(&self.stand.panel, WRITTEN).await.remove(0)
     }
 
-    async fn row(&self, sql: &str) -> String {
+    pub async fn row(&self, sql: &str) -> String {
         let mut found = rows(&self.stand.panel, sql).await;
         assert_eq!(found.len(), 1, "{sql}");
         found.remove(0)
@@ -133,11 +149,11 @@ async fn pool(stand: &Stand, network: Id, subnet: &str, changes: Value) -> Id {
     made(stand, "vm.address.pool.create", params, changes).await
 }
 
-async fn pool_of(stand: &Stand, network: Id, subnet: &str) -> Id {
+pub async fn pool_of(stand: &Stand, network: Id, subnet: &str) -> Id {
     pool(stand, network, subnet, json!({})).await
 }
 
-fn error(reply: &Reply) -> &CallError {
+pub fn error(reply: &Reply) -> &CallError {
     reply.error().expect("a refusal")
 }
 
@@ -230,7 +246,7 @@ async fn a_machine_is_written_whole_with_its_place_addresses_secrets_and_open_op
     let who = panel.principal(Who::A1).id;
     assert_eq!(
         site.row(OPERATION).await,
-        format!("create running t t {who}")
+        format!("create running t vm.machine.run t t {who}")
     );
     assert_eq!(site.row(EVENT).await, format!("created t {MAIN} {who}"));
     let numbers: Value = serde_json::from_str(&site.row(NUMBERS).await).expect("the numbers");
@@ -412,13 +428,25 @@ async fn of_two_machines_asked_for_at_once_the_last_memory_of_a_node_goes_to_one
 }
 
 #[tokio::test]
-async fn a_machine_still_being_created_is_not_yet_in_what_the_node_says_is_taken() {
+async fn a_machine_the_node_did_not_run_at_its_last_answer_is_not_in_what_it_says_is_taken() {
     let site = Site::new().await;
     data(&site.create(Who::A1, json!({ "memoryMib": 32_000 })).await);
     let next = json!({ "name": "mail", "memoryMib": 28_000 });
     let reply = site.create(Who::A1, next.clone()).await;
     assert_eq!(error(&reply).key, NO_ROOM);
-    execute(&site.stand.panel, "UPDATE vm_machine SET state = 'running'").await;
+    for state in [
+        "state = 'unknown'",
+        "state = 'running', started_at = seen_at FROM vm_node",
+    ] {
+        execute(&site.stand.panel, &format!("UPDATE vm_machine SET {state}")).await;
+        let reply = site.create(Who::A1, next.clone()).await;
+        assert_eq!(error(&reply).key, NO_ROOM, "{state}");
+    }
+    site.stand
+        .panel
+        .clock()
+        .advance(chrono::Duration::seconds(1));
+    site.stand.poll().await;
     data(&site.create(Who::A1, next).await);
 }
 

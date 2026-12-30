@@ -1,7 +1,9 @@
 pub mod api;
 mod card;
+mod config;
 mod create;
 mod disk;
+mod drive;
 pub mod history;
 mod interface;
 mod interface_address;
@@ -11,6 +13,8 @@ mod machine;
 mod numbers;
 pub mod operation;
 mod placement;
+mod record;
+mod run;
 pub mod secret;
 mod seed;
 mod state;
@@ -19,6 +23,10 @@ mod view;
 
 use keel::prelude::*;
 use keel_vm_agent::{Parts, checks, hold, operations};
+use keel_vm_nodes::api::AfterPoll;
+
+use config::MachineConfig;
+use drive::Operations;
 
 const READ: &str = "vm.machine.read";
 const MANAGE: &str = "vm.machine.manage";
@@ -33,6 +41,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     requires: &[
         "host",
         "cron",
+        "task",
         "vm_node",
         "vm_network",
         "vm_address",
@@ -43,6 +52,8 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
+    let going = Arc::new(Operations::default());
+    let (tended, attached) = (Arc::clone(&going), Arc::clone(&going));
     for op in operations(Parts::of_host()) {
         r.contribute(op);
     }
@@ -50,6 +61,11 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.contribute(hold());
     r.contribute(checks());
     r.before(create::CREATE, create::prepare);
+    r.contribute(ConfigSection::new::<MachineConfig>(config::SECTION));
+    r.contribute(AfterPoll::new("vm.machine", move |polled| {
+        let operations = Arc::clone(&tended);
+        async move { run::look(&operations, polled.node).await }
+    }));
     r.permission(READ, &[Level::User, Level::Reseller])
         .permission(MANAGE, &[Level::User, Level::Reseller])
         .function(listing::list())
@@ -58,12 +74,16 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(card::get())
         .function(create::create())
         .function(history::events())
+        .function(record::change())
+        .function(run::run(going))
+        .function(run::tend())
         .menu(
             MenuNode::new("vm/machines/machines", "vm.machine.list")
                 .icon("monitor")
                 .order(10),
         )
         .i18n("en", include_str!("../i18n/en.json"))
-        .i18n("ru", include_str!("../i18n/ru.json"));
+        .i18n("ru", include_str!("../i18n/ru.json"))
+        .attach(move |ctx| async move { attached.attach(&ctx) });
     Ok(())
 }

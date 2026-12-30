@@ -3539,6 +3539,7 @@ dependencies = [
  "keel-vm-nodes",
  "rand 0.10.2",
  "sha-crypt",
+ "tracing",
 ]
 
 [[package]]

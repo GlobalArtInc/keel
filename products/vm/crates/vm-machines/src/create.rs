@@ -8,7 +8,7 @@ use keel::sdk::system::{AccountSource, LimitSource, SecretCipher};
 use keel::types::{AccountState, ErrorCode};
 use keel_vm_addresses::api::{AddressRef, Addresses};
 use keel_vm_agent::Mac;
-use keel_vm_agent::ops::seed::hostname;
+use keel_vm_agent::ops::seed::{SeedAddress, hostname};
 use keel_vm_images::api::{CopyState, Firmware, ImageRef, Images};
 use keel_vm_networks::api::{NetworkRef, Networks};
 use keel_vm_nodes::api::NodeDirectory;
@@ -19,6 +19,7 @@ use crate::limits::{Amounts, Quota};
 use crate::numbers::Numbers;
 use crate::operation::{self, Begin, OperationKind};
 use crate::placement::{self, Choice, Demand, Place, Reason, Unfit};
+use crate::run::{self, Job};
 use crate::seed::{Access, Prepared, random};
 use crate::state::State;
 use crate::view::{Words, is_admin, not_found};
@@ -27,7 +28,7 @@ use crate::{disk, interface, interface_address, machine, secret};
 pub(crate) const CREATE: &str = "vm.machine.create";
 const PREPARED: &str = "prepared";
 const CREATED: &str = "vm.machine.created";
-const SUBJECT: &str = "vm.machine";
+pub(crate) const SUBJECT: &str = "vm.machine";
 const NAME: &str = "vm.machine.error.name";
 const NAME_TAKEN: &str = "vm.machine.error.name_taken";
 const SUSPENDED: &str = "vm.machine.error.suspended";
@@ -206,7 +207,7 @@ async fn made(call: &Call<MachineCreate>) -> Result<Created> {
     }
     draft.furnish(tx, params, &held).await?;
     secret::keep(tx, cipher.as_ref(), &draft.id, &secrets, draft.now).await?;
-    draft.begin(call, tx).await?;
+    draft.begin(call, tx, held).await?;
     let subject = EventSubject {
         kind: SUBJECT.to_owned(),
         id: draft.id,
@@ -358,13 +359,25 @@ impl Draft<'_> {
         Ok(())
     }
 
-    async fn begin(&self, call: &Call<MachineCreate>, tx: &Db) -> Result<()> {
+    async fn begin(
+        &self,
+        call: &Call<MachineCreate>,
+        tx: &Db,
+        held: Vec<AddressRef>,
+    ) -> Result<()> {
         let principal = Some(&call.principal().id);
+        let addresses = held.into_iter().map(|held| SeedAddress {
+            ip: held.ip,
+            prefix: held.prefix,
+            gateway: held.gateway,
+            resolvers: held.resolvers,
+        });
+        let numbers = Numbers::fresh(&self.place.storage_name, addresses.collect());
         let begin = Begin {
             machine: &self.id,
             kind: OperationKind::Create,
             principal,
-            numbers: serde_json::to_value(Numbers::fresh())?,
+            numbers: serde_json::to_value(numbers)?,
             at: self.now,
         };
         let operation = operation::begin(tx, begin).await?;
@@ -378,7 +391,13 @@ impl Draft<'_> {
             at: self.now,
         };
         history::record(tx, entry).await?;
-        Ok(())
+        let job = Job {
+            operation: &operation.to_string(),
+            machine: &self.id.to_string(),
+            name: &call.params().name,
+            node: &self.place.node,
+        };
+        run::enqueue(call, job).await
     }
 }
 

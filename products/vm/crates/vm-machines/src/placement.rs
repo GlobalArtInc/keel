@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_vm_images::api::ImageRef;
 use keel_vm_nodes::api::{BridgeCard, NodeCard, NodeDirectory, Refusal, Room};
@@ -13,7 +14,8 @@ const REFUSAL: &str = "vm.node.refusal";
 const OVERHEAD_MIB: i64 = 128;
 const HOLD: &str = "SELECT pg_advisory_xact_lock(hashtextextended('vm:cluster:' || $1, 0))";
 const HELD: &str = "SELECT CAST(COALESCE(SUM(memory_mib + $2), 0) AS BIGINT) AS held, \
-    CAST(COALESCE(SUM(memory_mib + $2) FILTER (WHERE state = $3), 0) AS BIGINT) AS unborn \
+    CAST(COALESCE(SUM(memory_mib + $2) FILTER (WHERE state = $3 \
+        OR (state = $4 AND started_at IS NULL) OR started_at >= $5), 0) AS BIGINT) AS unborn \
     FROM vm_machine WHERE node_id = $1 AND deleted_at IS NULL";
 
 pub(crate) struct Demand<'a> {
@@ -32,6 +34,7 @@ pub(crate) struct Demand<'a> {
 pub(crate) struct Place {
     pub(crate) node: Id,
     pub(crate) storage: Id,
+    pub(crate) storage_name: String,
     pub(crate) cpu_level: String,
 }
 
@@ -159,7 +162,7 @@ pub(crate) async fn choose(
             candidates.push(Candidate {
                 bridges: directory.bridges(db, &card.id).await?,
                 rooms: directory.room(db, &card.id).await?,
-                held: held(db, &card.id).await?,
+                held: held(db, &card.id, card.seen_at).await?,
                 card,
             });
         }
@@ -211,12 +214,13 @@ fn among(candidates: &[Candidate], demand: &Demand<'_>) -> Choice {
             Choice::Found(Place {
                 node: one.card.id,
                 storage: room.storage,
+                storage_name: room.name.clone(),
                 cpu_level: one.card.cpu_level.clone(),
             })
         })
 }
 
-async fn held(db: &Db, node: &Id) -> Result<Held> {
+async fn held(db: &Db, node: &Id, seen_at: Option<DateTime<Utc>>) -> Result<Held> {
     let row = db
         .query_one(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -225,6 +229,8 @@ async fn held(db: &Db, node: &Id) -> Result<Held> {
                 node.to_string().into(),
                 OVERHEAD_MIB.into(),
                 State::Creating.as_str().into(),
+                State::Unknown.as_str().into(),
+                seen_at.into(),
             ],
         ))
         .await?
@@ -410,6 +416,7 @@ mod tests {
             Choice::Found(Place {
                 node: id(number),
                 storage: id(1),
+                storage_name: "local".to_owned(),
                 cpu_level: "x86-64-v2".to_owned(),
             })
         };

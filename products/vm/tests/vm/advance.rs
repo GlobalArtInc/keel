@@ -9,7 +9,7 @@ use keel::prelude::*;
 use keel::sdk::TaskStop;
 use keel::sdk::serde_json;
 use keel_host::api::{HostExecutor, Origin};
-use keel_testkit::{Harness, Who, tokio};
+use keel_testkit::{Builder, Harness, Who, tokio};
 use keel_vm_agent::images::{WorkEnd, WorkState, WorksFound};
 use keel_vm_agent::names::{
     IMAGE_DROP, IMAGE_LIST, IMAGE_PUBLISH, JOB_CANCEL, JOB_LIST, JOB_START, JOB_STATUS,
@@ -152,9 +152,15 @@ impl Stand {
     }
 
     pub async fn restarted(self) -> Self {
+        self.handed_over(|panel| panel).await
+    }
+
+    pub async fn handed_over(self, change: impl FnOnce(Builder) -> Builder) -> Self {
         let Self { node, panel } = self;
+        let key = panel.key().clone();
         let database = panel.stop().await;
-        let panel = configured(&node).database(database).boot().await;
+        let next = configured(&node).database(database).key(key);
+        let panel = change(next).boot().await;
         Self { node, panel }
     }
 
@@ -248,13 +254,14 @@ impl Stand {
     }
 }
 
-pub fn configured(node: &Arc<FakeNode>) -> keel_testkit::Builder {
+pub fn configured(node: &Arc<FakeNode>) -> Builder {
     let quick = json!({ "retry_ms": [10, 20], "poll_ms": 10, "patience_seconds": 1 });
     panel(node)
         .module(&keel_system::audit::MODULE)
         .module(&MIRRORS)
         .module(&LOOKS)
         .section("vm_image", quick)
+        .section("vm", json!({ "retry_ms": [10, 20] }))
 }
 
 pub fn cancels(node: &FakeNode) -> usize {
