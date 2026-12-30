@@ -7,6 +7,8 @@ cd "$(dirname "$0")"
 SSH_PORT=${STAND_SSH_PORT:-2222}
 MEM=${STAND_MEM:-4096}
 BEFORE=${STAND_BEFORE:-0.8.0-rc.75}
+CHANNEL=${STAND_CHANNEL:-https://dl.globalart.hu/keel}
+CHANNEL_WAIT=${STAND_CHANNEL_WAIT:-300}
 ROOT=../..
 SCENARIO=
 KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/agent.yaml
@@ -29,7 +31,9 @@ and the table when a user, a key or a domain goes: see panel.sh.
 
 update installs keel $BEFORE, a release without the signer, or the one \$STAND_BEFORE names, updates
 it to keel of this tree and finishes the row Mail of the components, with letters on their way all
-the time, and says that the domains made before it are signed then: see update.sh.
+the time, and says that the domains made before it are signed then: see update.sh. The signed manifest
+and the archive of that release are downloaded here first, for up to $CHANNEL_WAIT s, and the machine
+gets them from itself; its installer verifies the signature and the checksum as always.
 
 It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the products dns and
 panel, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
@@ -54,6 +58,9 @@ KEY=$WORK/id_ed25519
 SEED=$WORK/seed.img
 SERIAL=$WORK/serial.log
 PIDFILE=$WORK/qemu.pid
+RELEASE=$WORK/before
+CHANNEL_DEADLINE=0
+MISSED=
 mkdir -p "$OUT" "$CACHE"
 
 cleanup() {
@@ -63,6 +70,32 @@ cleanup() {
 trap cleanup EXIT
 
 inside() { machine_ssh "$SSH_PORT" "$@"; }
+
+download_before() {
+  local file=$1 url=$CHANNEL/versions/$BEFORE/$1 left status
+  MISSED="the channel is not reachable: $url"
+  while left=$((CHANNEL_DEADLINE - SECONDS)) && [ "$left" -gt 0 ]; do
+    status=$(curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+      --max-time "$left" -w '%{http_code}' -o "$RELEASE/versions/$BEFORE/$file" "$url") && return 0
+    case $status in
+      [45]??) MISSED="the channel answers $status for $url" ;;
+      2??) MISSED="the download broke off: $url" ;;
+      *) MISSED="the channel is not reachable: $url" ;;
+    esac
+    [[ $status != 4?? ]] || return 1
+    sleep 5
+  done
+  return 1
+}
+release_before() {
+  CHANNEL_DEADLINE=$((SECONDS + CHANNEL_WAIT))
+  mkdir -p "$RELEASE/versions/$BEFORE"
+  say "downloading keel $BEFORE from $CHANNEL"
+  download_before manifest.json && download_before "keel-$BEFORE-x86_64-linux-musl.tar.zst" && return 0
+  fail P0 "the files of keel $BEFORE" "$MISSED" | tee "$OUT/results.txt"
+  render_results "Mail stand: $SCENARIO" "What broke"
+  die "$MISSED"
+}
 
 installer_of_the_release() {
   local tag=refs/tags/keel-v$BEFORE
@@ -79,12 +112,14 @@ copy_stand() {
     part=channel
     cp "$STAND_KEEL/release.pub" "$kit/"
     installer_of_the_release >"$kit/install-before.sh"
+    mv "$RELEASE" "$kit/before"
   fi
   tar -C "$kit" -cf - . | inside 'mkdir -p /root/stand && tar -C /root/stand --no-same-owner -xf -'
   tar -C "$STAND_KEEL" -cf - "$part" | inside 'tar -C /root/stand --no-same-owner -xf -'
 }
 
 require_virtualisation
+[ "$SCENARIO" != update ] || release_before
 fetch_image
 make_key
 make_seed stand "$SEED"

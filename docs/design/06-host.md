@@ -2538,6 +2538,23 @@ and answers the error: no letter is signed until a table is written. The file is
 rspamd keeps in memory a map whose file is gone. When it cannot be emptied either, as on a disk that was
 made read-only, the error says that the old table stays in force.
 
+**A number that is given again.** The table holds numbers of users, and the lowest free one goes to the
+next account. The panel takes a closed user out of the table before it asks for the removal of the
+account, but a table can still name a number nobody has, after a `userdel` by hand for instance. So
+`hosting-mail` contributes an `AgentLeaving` ([above](#leaving-accounts)): before an account is removed and
+before a new one is made, the agent takes the rows of its uid out of the table and leaves the others. An
+account that is not in `passwd` any more has no uid to look for; its rows go when the uid is given again. A
+line that is not a row as the agent writes it goes as well, and a table that is not read or not replaced
+is emptied, since the panel writes it anew within a minute. Only when it cannot even be emptied, or when the
+directory is open to other writers, is the account neither removed nor made. A server without the directory
+has nothing to remove. An `agent.yaml` without the class `mail_signing` does not stop the accounts: the
+same is done then under `/`. The signer notices a changed table within seconds, by itself.
+
+One short window stays after a `userdel` by hand. The panel still has the row of the old user as active, so
+a table it writes between `useradd` and the record of the new user names the uid for the domains of the old
+account again. Once the new user is recorded two accounts hold the uid, and the next table gives it to
+neither. Closing the user in the panel, instead of `userdel`, leaves no such window.
+
 **Beside a filter of the server** ([09-operations.md](09-operations.md)) the setup makes neither the
 directory nor the sealing key, and nothing leads to the signer. There `hosting.mail.sign.set` checks the
 table it was given, writes nothing and answers with the reason `own_filter` and every entry in `skipped`,
@@ -2579,7 +2596,10 @@ away, and it cannot make the signer believe a letter that came from the network.
 
 Every mail domain is signed without anyone asking for it, whether it was made today or before the panel
 could sign. `hosting_mail_key` holds a row per key: the domain and its account, the `selector`
-`keelYYYYMMDD`, the public key, `sealed`, the state and its dates. A domain has at most one key in the
+`keelYYYYMMDDxxx`, the public key, `sealed`, the state and its dates. The three signs after the day are
+random: a domain that is deleted and added again the same day has a new key, and resolvers elsewhere may
+still hold the record of the old one, so the new key needs a name of its own. A key made before with
+`keelYYYYMMDD` or `keelYYYYMMDD-2` keeps its name. A domain has at most one key in the
 state `new` and one that is `signing`; one that is `retired` signs nothing. No function, log line or
 error carries `sealed`: `hosting.mail.key.get` answers the selector, the kind, the state and the dates of
 the keys of a domain, to its account.
@@ -2634,11 +2654,11 @@ left alone.
 **After a restore.** The keys are not in the archive of the panel, `sealed` is. A key that signs and is
 not on the server comes back from its sealed copy by itself, with the same selector, and nobody has to
 change DNS. On a server with another sealing key the copy does not open: the key is retired with the
-reason, the domain gets another one under a new selector, `keelYYYYMMDD-2` when it is the same day, and
-until that one signs the problem `hosting.mail.key.lost` names the domain. The retired row keeps `sealed`,
-but the panel does not go back to it, so the sealing key of the old server has to be in place before the
-panel starts with the restored database. One refusal is not enough to retire a key: the agent is asked for
-`hosting.mail.sign.state` first, and while it refuses the whole class no key is given up.
+reason, the domain gets another one under a new selector, and until that one signs the problem
+`hosting.mail.key.lost` names the domain. The retired row keeps `sealed`, but the panel does not go back
+to it, so the sealing key of the old server has to be in place before the panel starts with the restored
+database. One refusal is not enough to retire a key: the agent is asked for `hosting.mail.sign.state`
+first, and while it refuses the whole class no key is given up.
 
 **What does not fit.** A request to the agent is kept under 900 000 bytes, and the bounds of the table
 above are kept too. Domains that do not fit, those that signed last, and domains with more than 999 users

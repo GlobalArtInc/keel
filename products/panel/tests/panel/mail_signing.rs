@@ -113,18 +113,20 @@ async fn every_mail_domain_gets_a_key_and_its_record_once_and_signs_for_its_own_
     let one = domain_of(&harness, Who::A1, "one.example").await;
     let two = domain_of(&harness, Who::A2, "two.example").await;
     let [selector, state, public, sealed] = key_of(&harness, &one).await;
-    key_of(&harness, &two).await;
+    let [before, ..] = key_of(&harness, &two).await;
     assert_eq!(state, "new");
     assert!(
-        selector.starts_with("keel2") && selector.len() == 12,
+        selector.starts_with("keel2") && selector.len() == 15,
         "{selector}"
     );
 
     let forgotten = format!("DELETE FROM hosting_mail_key WHERE domain_id = '{two}' RETURNING id");
     assert_eq!(rows(&harness, &forgotten).await.len(), 1);
     run_job(&harness, JOB).await;
-    key_of(&harness, &two).await;
-    let placed = ["one.example", "two.example"].map(|zone| format!("{zone} {selector}._domainkey"));
+    let [second, ..] = key_of(&harness, &two).await;
+    assert_ne!(second, before, "resolvers may still know the key of before");
+    let placed = [("one.example", &selector), ("two.example", &second)]
+        .map(|(zone, selector)| format!("{zone} {selector}._domainkey"));
     assert_eq!(rows(&harness, RECORDS).await, placed);
     assert_eq!(table(&site), "");
     let value = format!(
@@ -167,7 +169,7 @@ async fn every_mail_domain_gets_a_key_and_its_record_once_and_signs_for_its_own_
     let uid = format!("SELECT uid::text FROM hosting_user WHERE id = '{user}'");
     let uid = rows(&harness, &uid).await.concat();
     let own = |uid: &str| format!("{uid}:one.example {selector}\n");
-    let other = format!("0:two.example {selector}\n");
+    let other = format!("0:two.example {second}\n");
     let seeded = (FIRST_UID + 5).to_string();
     assert_eq!(
         table(&site),
@@ -255,10 +257,10 @@ async fn a_domain_or_an_account_that_goes_takes_its_key_its_record_and_its_rows_
     let one = domain_of(&harness, Who::A1, "one.example").await;
     let two = domain_of(&harness, Who::A1, "two.example").await;
     let kept = domain_of(&harness, Who::A2, "kept.example").await;
-    let [selector, ..] = key_of(&harness, &one).await;
-    for domain in [&two, &kept] {
+    for domain in [&one, &two] {
         key_of(&harness, domain).await;
     }
+    let [selector, ..] = key_of(&harness, &kept).await;
     run_job(&harness, JOB).await;
     signs(&harness).await;
     assert_eq!(table(&site).lines().count(), 3);
@@ -281,6 +283,56 @@ async fn a_domain_or_an_account_that_goes_takes_its_key_its_record_and_its_rows_
     })
     .await;
     assert_eq!(table(&site), format!("0:kept.example {selector}\n"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_next_owner_of_a_uid_never_signs_for_the_domain_of_the_last_one() {
+    let site = Site::new();
+    site.set_up_signer();
+    let harness = mail(&site, with_dns(&site)).boot().await;
+    let domain = domain_of(&harness, Who::A1, "one.example").await;
+    let [selector, ..] = key_of(&harness, &domain).await;
+    let user = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &user, "active").await;
+    signs(&harness).await;
+    let uid_of = async |user: &str| {
+        let sql = format!("SELECT uid::text FROM hosting_user WHERE id = '{user}'");
+        rows(&harness, &sql).await.concat()
+    };
+    let uid = uid_of(&user).await;
+    let row = |uid: &str| format!("{uid}:one.example {selector}\n");
+    let old = format!("{}{}", row("0"), row(&uid));
+    assert_eq!(table(&site), old);
+
+    for (function, id) in [(DOMAIN_DELETE, &domain), ("hosting.user.delete", &user)] {
+        let gone = harness
+            .call(Who::A1, function, json!({ "ids": [id] }))
+            .await;
+        data(&gone);
+    }
+    eventually("the account of the first user goes", async || {
+        table(&site).is_empty() && site.passwd_line("hp_alice").is_none()
+    })
+    .await;
+
+    let left_behind = || fs::write(keys(&site).join("signers"), &old).expect("an old table");
+    left_behind();
+    let next = create(&harness, Who::A2, "bob").await;
+    state_becomes(&harness, &next, "active").await;
+    assert_eq!(uid_of(&next).await, uid);
+    assert_eq!(table(&site), row("0"));
+
+    left_behind();
+    let gone = harness
+        .call(Who::A2, "hosting.user.delete", json!({ "ids": [next] }))
+        .await;
+    data(&gone);
+    eventually("the account of the next user goes", async || {
+        site.passwd_line("hp_bob").is_none()
+    })
+    .await;
+    assert_eq!(table(&site), row("0"));
     harness.finish().await;
 }
 
@@ -313,8 +365,8 @@ async fn a_key_the_server_lost_comes_back_from_its_sealed_copy_or_is_replaced_an
     let retired = "SELECT sealed FROM hosting_mail_key WHERE state = 'retired'";
     assert_eq!(rows(&harness, retired).await, [before[3].clone()]);
     let after = key_of(&harness, &domain).await;
-    assert_eq!(after[..2], [format!("{}-2", before[0]), "new".to_owned()]);
-    assert_ne!(after[2], before[2]);
+    assert_eq!(after[1], "new");
+    assert!(after[0] != before[0] && after[2] != before[2]);
     assert_eq!(table(&site), "");
     let lost = json!({ "key": "hosting.mail.key.lost", "params": { "domain": "one.example" } });
     assert_eq!(problems(&harness).await, [lost]);

@@ -9,7 +9,8 @@ use keel::setup::{Asked, Setup};
 use rustix::io::{FdFlags, fcntl_setfd, ioctl_fionbio};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, connect, socket};
 
-use crate::keys::{KEYS_MAX, Key, Keys, Name, under};
+use crate::PRODUCT;
+use crate::keys::{KEYS_MAX, Key, Keys, NAME_MAX, Name, SELECTOR_MAX, under};
 use crate::seal::Seal;
 use crate::wiring::{Doubt, MILTER, OWN_FILTER, Reason, UNIT, Wiring};
 
@@ -29,6 +30,8 @@ const TABLE: &str = "signers";
 pub(crate) const ENTRIES_MAX: usize = KEYS_MAX;
 pub(crate) const UIDS_MAX: usize = 1_000;
 pub(crate) const ROWS_MAX: usize = 100_000;
+const ROW_MAX: usize = "4294967295:".len() + NAME_MAX + " ".len() + SELECTOR_MAX + "\n".len();
+const TABLE_MAX: u64 = (ROWS_MAX * ROW_MAX) as u64;
 const FIRST_PERSON: u32 = 1000;
 const NOBODIES: [u32; 2] = [65534, 65535];
 const SYSTEMCTL: &str = "systemctl";
@@ -148,6 +151,14 @@ pub(crate) fn all() -> Vec<AgentOp> {
     ]
 }
 
+pub(crate) fn leaving() -> AgentLeaving {
+    AgentLeaving::new(PRODUCT, |scope, account| {
+        Server::at(scope.system_root()).forget(account)
+    })
+    .policy(CLASS)
+    .without_section(|account| Server::at("/").forget(account))
+}
+
 fn change<A, R>(name: &str, act: fn(&Server, A) -> Result<R, AgentOpError>) -> AgentOp
 where
     A: DeserializeOwned + JsonSchema + 'static,
@@ -225,6 +236,16 @@ impl Server {
         match written {
             Ok(skipped) => Ok(Written { skipped, doubt }),
             Err(fault) => Err(unsigned(&keys, fault)),
+        }
+    }
+
+    fn forget(&self, account: &AgentAccount) -> Result<(), AgentOpError> {
+        let Some(uid) = account.uid() else {
+            return Ok(());
+        };
+        match Keys::open(&self.base) {
+            Err(error) if error.key() == ERROR_NOT_FOUND => Ok(()),
+            keys => without(&keys?, uid),
         }
     }
 
@@ -357,6 +378,45 @@ fn write(keys: &Keys, rows: &Rows, is_safe: bool) -> Result<Vec<KeyName>, AgentO
         keys.put(TABLE, table.as_bytes())?;
     }
     Ok(skipped)
+}
+
+fn without(keys: &Keys, uid: u32) -> Result<(), AgentOpError> {
+    let written = match keys.text(TABLE, TABLE_MAX) {
+        Ok(None) => return Ok(()),
+        Ok(Some(table)) => {
+            let is_kept = |row: &&str| user_of(row).is_some_and(|user| user != uid);
+            let kept: String = table.split_inclusive('\n').filter(is_kept).collect();
+            if kept == table {
+                return Ok(());
+            }
+            keys.put(TABLE, kept.as_bytes()).map(drop)
+        }
+        Err(fault) => Err(fault),
+    };
+    let Err(fault) = written else {
+        return Ok(());
+    };
+    keys.empty(TABLE).map_err(|stuck| {
+        AgentOpError::new(
+            ERROR_IO,
+            format!(
+                "{}; the table stays in force and may name the user {uid}: {}",
+                fault.detail(),
+                stuck.detail()
+            ),
+        )
+    })?;
+    let why = fault.detail();
+    tracing::warn!("no mail is signed until the panel writes the table: {why}");
+    Ok(())
+}
+
+fn user_of(row: &str) -> Option<u32> {
+    let (user, named) = row.strip_suffix('\n')?.split_once(':')?;
+    let (domain, selector) = named.split_once(' ')?;
+    Name::of(domain, selector).ok()?;
+    let uid: u32 = user.parse().ok()?;
+    (uid.to_string() == user).then_some(uid)
 }
 
 fn unsigned(keys: &Keys, fault: AgentOpError) -> AgentOpError {
@@ -747,6 +807,92 @@ here=${0%/usr/sbin/*}
         fs::remove_dir(room.key(".new")).unwrap();
         server.set(rows(&[0])).unwrap();
         assert_eq!(room.table(), "0:alpha.test one\n");
+    }
+
+    fn leaves(room: &Room, account: &AgentAccount) {
+        assert_eq!(room.server().forget(account), Ok(()), "{account:?}");
+    }
+
+    #[test]
+    fn the_rows_of_a_uid_go_with_its_account_and_before_the_next_one_gets_it() {
+        let room = Room::new();
+        let server = room.server();
+        room.hold("alpha.test", "one");
+        room.hold("beta.test", "one");
+        let rows = [
+            signer("alpha.test", "one", &[0, 1000, 10000]),
+            signer("beta.test", "one", &[0, 1000, 1001]),
+        ];
+        let without_it =
+            "0:alpha.test one\n10000:alpha.test one\n0:beta.test one\n1001:beta.test one\n";
+        for account in [
+            AgentAccount::new("site-a", 1000, "/var/www/site-a"),
+            AgentAccount::upcoming("site-b", 1000),
+        ] {
+            server.set(signers(&rows)).unwrap();
+            let before = room.table();
+            leaves(&room, &AgentAccount::absent("site-a"));
+            leaves(&room, &AgentAccount::upcoming("site-c", 1002));
+            assert_eq!(room.table(), before);
+            leaves(&room, &account);
+            assert_eq!(room.table(), without_it);
+            let written = fs::metadata(room.key(TABLE)).unwrap();
+            assert_eq!(written.mode() & 0o7777, 0o640);
+            leaves(&room, &account);
+            assert_eq!(fs::metadata(room.key(TABLE)).unwrap().ino(), written.ino());
+        }
+        fs::remove_file(room.key(TABLE)).unwrap();
+        leaves(&room, &AgentAccount::upcoming("site-b", 1000));
+        assert!(!room.key(TABLE).exists());
+        fs::remove_dir_all(room.path(KEYS)).unwrap();
+        leaves(&room, &AgentAccount::upcoming("site-b", 1000));
+        assert!(!room.path(KEYS).exists());
+    }
+
+    #[test]
+    fn a_table_nobody_can_vouch_for_never_names_the_next_owner_of_a_uid() {
+        let room = Room::new();
+        let next = AgentAccount::upcoming("site-b", 1000);
+        room.hold("alpha.test", "one");
+        fs::write(
+            room.key(TABLE),
+            "0:alpha.test one\n 1000:alpha.test one\n\"1000:alpha.test\" one\n01000:alpha.test one\n1001:alpha.test one\n1000:alpha.test one",
+        )
+        .unwrap();
+        leaves(&room, &next);
+        assert_eq!(room.table(), "0:alpha.test one\n1001:alpha.test one\n");
+
+        fs::write(room.key(TABLE), b"1000:alpha.test one\n\xff\n").unwrap();
+        leaves(&room, &next);
+        assert_eq!(room.table(), "");
+        let own = room.path("own");
+        fs::write(&own, "1000:alpha.test one\n").unwrap();
+        fs::remove_file(room.key(TABLE)).unwrap();
+        symlink(&own, room.key(TABLE)).unwrap();
+        leaves(&room, &next);
+        assert_eq!(room.table(), "");
+        assert_eq!(fs::read_to_string(&own).unwrap(), "1000:alpha.test one\n");
+
+        fs::write(
+            room.key(TABLE),
+            "1000:alpha.test one\n1001:alpha.test one\n",
+        )
+        .unwrap();
+        fs::create_dir(room.key(".new")).unwrap();
+        leaves(&room, &next);
+        assert_eq!(room.table(), "");
+        fs::remove_file(room.key(TABLE)).unwrap();
+        fs::create_dir(room.key(TABLE)).unwrap();
+        assert_eq!(key_of(room.server().forget(&next)), ERROR_IO);
+        fs::set_permissions(room.path(KEYS), Permissions::from_mode(0o770)).unwrap();
+        assert_eq!(key_of(room.server().forget(&next)), ERROR_IO);
+    }
+
+    #[test]
+    fn accounts_come_and_go_on_a_server_whose_policy_has_no_class_for_the_mail() {
+        let leaving = leaving();
+        assert_eq!((leaving.product(), leaving.class()), (PRODUCT, CLASS));
+        assert!(leaving.left_without_section().is_some());
     }
 
     #[test]
