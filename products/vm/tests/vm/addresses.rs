@@ -32,10 +32,7 @@ struct Stand {
 
 impl Stand {
     async fn new() -> Self {
-        let harness = without_agent()
-            .module(&keel_system::tasks::MODULE)
-            .boot()
-            .await;
+        let harness = without_agent().boot().await;
         let network = network(&harness, "public", "everyone").await;
         Self { harness, network }
     }

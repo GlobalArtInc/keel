@@ -3572,6 +3572,10 @@ The changes to images are done one after another on a node. Two works on the sam
 second finds it there, stops its own conversion if that still runs, and tidies up. An image may be dropped while
 a disk is made from it, since the clone has the file open.
 
+The node keeps an image until it is dropped and does not judge whether anybody needs it. A volume that was away
+while its image was deleted comes back with the file; the panel finds it in `vm.image.list` and drops it a day later
+([05-modules.md](05-modules.md)).
+
 ## Audit
 
 Every operation — accepted or refused — is written to journald with the `actor` and the

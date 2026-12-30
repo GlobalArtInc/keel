@@ -82,6 +82,14 @@ impl Model {
         .any(|state| self.is(state))
     }
 
+    pub(crate) fn rests(&self) -> bool {
+        !self.is_going() && !self.is(CopyState::Dropping) && self.numbers.attempt.is_none()
+    }
+
+    pub(crate) fn failed_with(&self, error: &str) -> bool {
+        self.is(CopyState::Failed) && self.error.as_deref() == Some(error)
+    }
+
     pub(crate) fn work(&self) -> Option<Id> {
         self.numbers.attempt.map(|attempt| attempt.work)
     }

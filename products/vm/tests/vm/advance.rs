@@ -25,9 +25,10 @@ const SPARE: &str = "0000000000000000000000000A";
 const FOREIGN: &str = "0000000000000000000000000B";
 const LINK: &str = "https://images.example.org/";
 const SIGNED: &str = "signature=hunter2";
-const DISK_MIB: u64 = 10_240;
+pub const DISK_MIB: u64 = 10_240;
 const PAUSE: Duration = Duration::from_millis(5);
-const IMAGES: &str = "SELECT name || ' ' || state || ' ' || min_disk_mib FROM vm_image ORDER BY 1";
+pub const IMAGES: &str =
+    "SELECT name || ' ' || state || ' ' || min_disk_mib FROM vm_image ORDER BY 1";
 const COPIES: &str = "SELECT to_json(copy)::text FROM vm_image_copy copy";
 const INTERRUPTED: &str = "vm.image.error.interrupted";
 
@@ -103,14 +104,15 @@ impl<F: Fn() -> bool + Send + Sync> Watch for Until<F> {
     }
 }
 
-struct Stand {
-    node: Arc<FakeNode>,
-    panel: Harness,
+pub struct Stand {
+    pub node: Arc<FakeNode>,
+    pub panel: Harness,
 }
 
 impl Stand {
     async fn new() -> Self {
         let node = FakeNode::new();
+        reboot(&node, 0);
         let panel = configured(&node).boot().await;
         let sql = format!(
             "INSERT INTO vm_node_cluster (id, name, created_at, updated_at) \
@@ -124,14 +126,14 @@ impl Stand {
         Self { node, panel }
     }
 
-    async fn restarted(self) -> Self {
+    pub async fn restarted(self) -> Self {
         let Self { node, panel } = self;
         let database = panel.stop().await;
         let panel = configured(&node).database(database).boot().await;
         Self { node, panel }
     }
 
-    async fn image(&self, name: &str, image: &FakeImage) -> Id {
+    pub async fn image(&self, name: &str, image: &FakeImage) -> Id {
         let params = json!({
             "from": "link", "name": name, "url": format!("{LINK}{name}.qcow2"), "digest": image.digest(),
             "arch": "x86_64", "login": "debian", "minDiskMib": 4096, "audience": "everyone",
@@ -141,7 +143,7 @@ impl Stand {
         id.parse().expect("an id")
     }
 
-    async fn delete(&self, image: Id) {
+    pub async fn delete(&self, image: Id) {
         let ids = json!({ "ids": [image] });
         let reply = self.panel.call(Who::Admin, "vm.image.delete", ids).await;
         assert_eq!(data(&reply)["deleted"], json!(1));
@@ -189,7 +191,7 @@ impl Stand {
         end_the_jobs(&self.node);
     }
 
-    async fn works(&self) -> Vec<WorkState> {
+    pub async fn works(&self) -> Vec<WorkState> {
         let host = self.panel.registry().services().get::<dyn HostExecutor>();
         let found: WorksFound = host
             .expect("a host module")
@@ -200,13 +202,13 @@ impl Stand {
         found.works
     }
 
-    async fn copies(&self) -> Vec<Value> {
+    pub async fn copies(&self) -> Vec<Value> {
         let found = rows(&self.panel, COPIES).await;
         let read = |copy: &String| serde_json::from_str(copy).expect("a row");
         found.iter().map(read).collect()
     }
 
-    fn files(&self, folder: &str) -> BTreeSet<String> {
+    pub fn files(&self, folder: &str) -> BTreeSet<String> {
         fs::read_dir(self.node.storage().join(folder))
             .expect("a folder of the storage")
             .map(|entry| entry.expect("an entry").file_name())
@@ -215,20 +217,23 @@ impl Stand {
     }
 }
 
-fn configured(node: &Arc<FakeNode>) -> keel_testkit::Builder {
-    let quick = json!({ "retry_ms": [10, 20], "poll_ms": 10 });
-    panel(node).module(&MIRRORS).section("vm_image", quick)
+pub fn configured(node: &Arc<FakeNode>) -> keel_testkit::Builder {
+    let quick = json!({ "retry_ms": [10, 20], "poll_ms": 10, "patience_seconds": 1 });
+    panel(node)
+        .module(&keel_system::audit::MODULE)
+        .module(&MIRRORS)
+        .section("vm_image", quick)
 }
 
-fn cancels(node: &FakeNode) -> usize {
+pub fn cancels(node: &FakeNode) -> usize {
     calls(node, JOB_CANCEL)
 }
 
-fn calls(node: &FakeNode, op: &str) -> usize {
+pub fn calls(node: &FakeNode, op: &str) -> usize {
     node.calls().iter().filter(|call| *call == op).count()
 }
 
-fn running(node: &FakeNode) -> Vec<AgentJob> {
+pub fn running(node: &FakeNode) -> Vec<AgentJob> {
     let runs = |job: &AgentJob| {
         let state = node.jobs().state(&job.id);
         state.is_ok_and(|state| state.phase == JobPhase::Running)
@@ -236,7 +241,7 @@ fn running(node: &FakeNode) -> Vec<AgentJob> {
     node.jobs().started().into_iter().filter(runs).collect()
 }
 
-fn end_the_jobs(node: &FakeNode) {
+pub fn end_the_jobs(node: &FakeNode) {
     for AgentJob { id, .. } in running(node) {
         node.jobs().cancel(&id).expect("a job that runs");
         node.jobs().finish(&id, JobPhase::Cancelled);
@@ -245,11 +250,11 @@ fn end_the_jobs(node: &FakeNode) {
 
 fn reboot(node: &FakeNode, round: usize) {
     node.facts()
-        .change(|facts| facts.boot_id = Some(format!("boot-{round}")));
+        .change(|facts| facts.boot_id = Some(format!("unreadable {round}")));
     end_the_jobs(node);
 }
 
-fn file_of(image: &FakeImage) -> String {
+pub fn file_of(image: &FakeImage) -> String {
     format!("{}.qcow2", image.digest())
 }
 
@@ -259,7 +264,7 @@ fn ready(image: &FakeImage) -> Delivered {
     }
 }
 
-fn published(works: &[WorkState], image: &FakeImage) -> usize {
+pub fn published(works: &[WorkState], image: &FakeImage) -> usize {
     let of_the_image = works.iter().filter(|work| work.digest == image.digest());
     let ends: Vec<_> = of_the_image.map(|work| work.end.clone()).collect();
     assert!(

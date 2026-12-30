@@ -7,10 +7,12 @@ use keel::sdk::sea_orm::{
     QueryOrder, QuerySelect, Set, Statement,
 };
 use keel::sdk::serde::Deserializer;
+use keel_vm_nodes::api::Nodes;
 
 use crate::api::{Arch, CopyState, Family, Firmware};
 use crate::audience::Audience;
 use crate::catalog::{Catalog, MAX_URL, OPTIONS as CATALOG_OPTIONS, https_url};
+use crate::listing::nodes;
 use crate::{copy, image, viewer};
 
 pub(crate) const GET: &str = "vm.image.get";
@@ -344,6 +346,8 @@ pub(crate) fn add(catalog: Arc<Catalog>) -> FunctionDef {
                 .await?;
                 show_to(tx, &row.id, viewers).await?;
                 announce(&call, "vm.image.created", &row)?;
+                let nodes = nodes(&call).await?;
+                poke(&call, nodes.into_iter().map(|node| node.id).collect())?;
                 Ok(row)
             }
         })
@@ -414,15 +418,15 @@ pub(crate) fn delete() -> FunctionDef {
                 .lock_exclusive()
                 .all(tx)
                 .await?;
-            let delivered: BTreeSet<String> = copy::Entity::find()
+            let copies = copy::Entity::find()
                 .filter(copy::Column::ImageId.is_in(rows.iter().map(|row| row.id.as_str())))
                 .all(tx)
-                .await?
-                .into_iter()
-                .map(|copy| copy.image_id)
-                .collect();
-            let (held, gone): (Vec<_>, Vec<_>) =
-                rows.iter().partition(|row| delivered.contains(&row.id));
+                .await?;
+            let delivered: BTreeSet<&str> =
+                copies.iter().map(|copy| copy.image_id.as_str()).collect();
+            let (held, gone): (Vec<_>, Vec<_>) = rows
+                .iter()
+                .partition(|row| delivered.contains(row.id.as_str()));
             image::Entity::delete_many()
                 .filter(image::Column::Id.is_in(gone.iter().map(|row| row.id.as_str())))
                 .exec(tx)
@@ -451,10 +455,26 @@ pub(crate) fn delete() -> FunctionDef {
             for row in &rows {
                 announce(&call, "vm.image.deleted", row)?;
             }
+            let nodes = copies
+                .iter()
+                .map(|copy| parsed(&copy.image_id, "node", &copy.node_id))
+                .collect::<Result<_>>()?;
+            poke(&call, nodes)?;
             Ok(Deleted {
                 deleted: rows.len() as u64,
             })
         })
+}
+
+fn poke<P>(call: &Call<P>, touched: BTreeSet<Id>) -> Result<()> {
+    let nodes = call.require::<dyn Nodes>()?;
+    call.after_commit(move |_| async move {
+        for node in &touched {
+            nodes.poke(node);
+        }
+        Ok(())
+    });
+    Ok(())
 }
 
 fn viewers(audience: Audience, accounts: &[Id]) -> Result<BTreeSet<String>> {
@@ -550,7 +570,7 @@ pub(crate) fn announce<P>(call: &Call<P>, kind: &str, row: &image::Model) -> Res
     )
 }
 
-fn parsed(image: &str, member: &str, id: &str) -> Result<Id> {
+pub(crate) fn parsed(image: &str, member: &str, id: &str) -> Result<Id> {
     id.parse().map_err(|_| {
         KeelError::internal(ROW)
             .param("id", image)

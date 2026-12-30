@@ -114,6 +114,7 @@ pub fn without_agent() -> Builder {
     Harness::new()
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)
+        .module(&keel_system::tasks::MODULE)
         .product(&keel_vm::MANIFEST)
         .section(keel_host::MODULE.id, json!({ "socket": socket }))
 }
@@ -126,6 +127,7 @@ pub fn panel(node: &Arc<FakeNode>) -> Builder {
     Harness::new()
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)
+        .module(&keel_system::tasks::MODULE)
         .product(on_fake_host())
         .section(testing::HOST.id, json!({ "node": node.register() }))
 }

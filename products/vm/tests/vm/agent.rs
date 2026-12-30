@@ -69,6 +69,7 @@ async fn with_policy(policy: &str) -> Harness {
     Harness::new()
         .module(&keel_system::cron::MODULE)
         .module(&keel_system::notify::MODULE)
+        .module(&keel_system::tasks::MODULE)
         .product(&keel_vm::MANIFEST)
         .module(&JOBS)
         .agent(&format!("policy:\n{policy}\n"))

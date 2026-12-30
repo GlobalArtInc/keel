@@ -17,6 +17,8 @@ pub(crate) struct ImageConfig {
     retry_ms: Vec<u64>,
     #[schemars(range(min = 1, max = 60_000))]
     poll_ms: u64,
+    #[schemars(range(min = 1, max = 86_400))]
+    patience_seconds: u64,
 }
 
 impl Default for ImageConfig {
@@ -25,6 +27,7 @@ impl Default for ImageConfig {
             networks: Vec::new(),
             retry_ms: vec![1000, 2000, 4000, 8000, 15_000],
             poll_ms: 2000,
+            patience_seconds: 300,
         }
     }
 }
@@ -37,6 +40,10 @@ impl ImageConfig {
 
     pub(crate) fn poll(&self) -> Duration {
         Duration::from_millis(self.poll_ms)
+    }
+
+    pub(crate) fn patience(&self) -> Duration {
+        Duration::from_secs(self.patience_seconds)
     }
 }
 
@@ -74,6 +81,7 @@ mod tests {
         let rungs = [0, 1, 4, 5, usize::MAX].map(|failures| config.rung(failures).as_secs());
         assert_eq!(rungs, [1, 2, 15, 15, 15]);
         assert_eq!(config.poll(), Duration::from_secs(2));
+        assert_eq!(config.patience(), Duration::from_secs(300));
     }
 
     #[test]

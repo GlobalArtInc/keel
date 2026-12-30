@@ -48,7 +48,7 @@ async fn add(harness: &Harness, changes: Value) -> Reply {
     harness.call(Who::Admin, "vm.image.add", params).await
 }
 
-async fn image(harness: &Harness, changes: Value) -> Id {
+pub async fn image(harness: &Harness, changes: Value) -> Id {
     data(&add(harness, changes).await)["id"]
         .as_str()
         .and_then(|id| id.parse().ok())
@@ -91,7 +91,7 @@ async fn listed(harness: &Harness, who: Who) -> Vec<Value> {
     data(&reply)["data"].as_array().expect("rows").clone()
 }
 
-async fn offered(harness: &Harness, who: Who) -> Vec<String> {
+pub async fn offered(harness: &Harness, who: Who) -> Vec<String> {
     let reply = harness.call(who, "vm.image.options", json!({})).await;
     data(&reply)["data"]
         .as_array()
@@ -101,7 +101,7 @@ async fn offered(harness: &Harness, who: Who) -> Vec<String> {
         .collect()
 }
 
-async fn sees(harness: &Harness, who: Who, account: Id, image: Id) -> bool {
+pub async fn sees(harness: &Harness, who: Who, account: Id, image: Id) -> bool {
     let db = Db::from_connection(harness.db().clone());
     let images = images(harness);
     let usable = images

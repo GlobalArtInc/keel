@@ -3262,10 +3262,46 @@ unless another image needs it, and ends with `Gone`; a node that does not offer 
 file, and the journal names the storage and the sum. Any other refusal of the node there is the error of the
 call, and the row stays.
 
-Nobody calls `advance` by itself yet. The section `vm_image` of `config.yaml` has `networks`, the networks an image
-may come from although they are not public (none by default, and the node has its own list, `images.networks`),
-`retry_ms`, the pauses between the repeats of a call, of which the last one goes on
-(`[1000, 2000, 4000, 8000, 15000]`), and `poll_ms`, the pause between two looks at a work (2000).
+Nobody asks for a delivery. After every answer of a node to its poll the module looks at the copies of that node
+and at the images it could take, and that look is the only place where a copy and a task begin; `vm.image.add`
+and `vm.image.delete` only poke the nodes after the commit, so that it comes within a second. An active image
+with a digest gets one copy in every cluster, in the storage with the most free room of the node that answered,
+if the node takes machines, has the architecture of the image and the storage makes clones and is not closed.
+The look only reads; when there is something to do it calls the internal function `vm.image.copy.tend`, which
+locks the rows of the images, reads all of it again and writes, so a poll that finds nothing leaves no line in the
+audit.
+
+The task of a copy is `vm.image.distribute`, one at a time for an image, a node and a storage, of the class
+`vm.image` of its own, since a download may take hours and must not hold the places of the tasks of machines. It
+calls the same driver as `advance`, except that it begins no failed copy anew. A task that a stop of the panel
+interrupts leaves the work as it is, and the next panel goes on with it. A task whose node is silent for longer
+than the patience ends as done, and the first answer of the node gets the copy another one. A copy that is on its
+way, is being removed or still has a work on the node never stays without a task: the look gives it another when
+its own has ended, however it ended, and a removal the node refused is tried again that way, once a poll.
+
+A task somebody cancelled fails the copy with `vm.image.error.cancelled`, cancels the work on the node and takes
+its files away; when the node is silent or slow then, the failure keeps the work and the next look has it
+cancelled. A failed copy is not tried again by itself, whatever the reason, and still holds the image in its
+cluster. The exception is a storage the node offers no more or that lost its mark: a copy there, ready or not,
+holds nothing, one on its way fails with `vm.image.error.storage`, and the image goes to another storage or comes
+back to the same one once the node offers it again. A copy that is being removed from a storage that is there but
+not prepared waits for it.
+
+A deleted image lets go of a storage that is away, and the volume may come back with the file. So after every poll
+the module asks each prepared storage of the node for its images, `vm.image.list`. A sum is nobody's when no
+image of the panel has it and no copy in that storage was made or is being made for it. The first time it is seen
+the journal names the node, the storage and the sum. When the same panel has seen it as nobody's for a day, the
+internal function `vm.image.stray.change` checks that once more under the advisory lock of the storage and writes
+a row of `vm_image_stray` with the number of the removal, which is the line in the audit, and only then
+`vm.image.drop` is called with that number; the end of it is a second line. A call that breaks off is repeated
+with the same number after the next poll. While the row is there, a copy of that sum waits as it does for a file
+removed with another image, so a file that is brought anew is never the one that is removed. A sum that finds an
+owner, a storage that goes away and a start of the panel begin the day again.
+
+The section `vm_image` of `config.yaml` has `networks`, the networks an image may come from although they are not
+public (none by default, and the node has its own list, `images.networks`), `retry_ms`, the pauses between the
+repeats of a call, of which the last one goes on (`[1000, 2000, 4000, 8000, 15000]`), `poll_ms`, the pause between
+two looks at a work (2000), and `patience_seconds`, how long the task waits for a silent node (300).
 
 `vm-machines` keeps the machines, and nothing creates one yet. A customer and a reseller reach the
 machines of their accounts and nobody else's; a machine of another account, a deleted one and one that
@@ -3300,7 +3336,7 @@ of addresses a machine refers to are not deleted, and their own functions say so
 | `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding and deleting a storage; `Clusters`, `Nodes`, `NodeDirectory` and `AfterPoll` in its `api` |
 | `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
 | `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
-| `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |
+| `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; `vm_image_stray`, the files of nobody that are being removed from the nodes; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |
 | `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.` |
 
 `vm-agent` is a library and no module: what the agent does on a node, the arguments and answers both
