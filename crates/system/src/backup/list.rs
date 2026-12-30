@@ -187,12 +187,11 @@ impl ArchiveRow {
         self
     }
 
-    fn noted(mut self, words: &Words) -> Self {
+    fn noted(mut self, say: impl FnOnce(&str) -> String) -> Self {
         if self.left_out.is_empty() {
             return self;
         }
-        let files = self.left_out.join(", ");
-        let note = words.say(LEFT_OUT, json!({ "files": files }));
+        let note = say(&self.left_out.join(", "));
         self.reason = Some(match self.reason.take() {
             Some(why) => format!("{}. {note}", why.trim_end_matches('.')),
             None => note,
@@ -354,7 +353,7 @@ pub(super) async fn rows(backups: &dyn Backups, db: &Db, words: &Words) -> Resul
             }
             None => row,
         };
-        rows.push(row.noted(words));
+        rows.push(row.noted(|files| words.say(LEFT_OUT, json!({ "files": files }))));
     }
     let elsewhere = scheduled
         .iter()
@@ -443,11 +442,11 @@ pub(super) fn list() -> FunctionDef {
                 (ArchiveState::Sending.as_str(), Tone::Info),
                 (ArchiveState::Unsent.as_str(), Tone::Warning),
             ]))
-            .column(Column::new("reason", ColumnType::Text).message())
             .column(Column::new("customerData", ColumnType::Boolean))
             .column(Column::new("secretKey", ColumnType::Boolean))
             .column(Column::new(SORT_BYTES, ColumnType::Bytes).sortable())
             .column(Column::new("places", ColumnType::Tags))
+            .column(Column::new("reason", ColumnType::Text).message())
             .column(Column::new(SORT_FILE, ColumnType::Text).sortable())
             .column(Column::new("keel", ColumnType::Text))
             .action(
@@ -554,12 +553,24 @@ mod tests {
         assert_eq!(row.sources, 1);
         assert!(row.secret_key);
         let mut left = manifest("2026-09-21T10:15:30Z", &["demo"]);
-        left.left_out = vec![keel_sdk::system::BackupLeftOut {
-            file: "a.key".into(),
-            without: None,
-        }];
-        let left = ArchiveRow::of("keel-0.1.0-b.tar.zst".into(), 1, &left, "Server");
-        assert_eq!(left.left_out, ["a.key"]);
+        left.left_out = ["a.key", "b.yaml"]
+            .map(|file| keel_sdk::system::BackupLeftOut {
+                file: file.into(),
+                without: None,
+            })
+            .into();
+        let mut left = ArchiveRow::of("keel-0.1.0-b.tar.zst".into(), 1, &left, "Server");
+        let say = |files: &str| format!("Without {files}");
+        assert_eq!(
+            left.clone().noted(say).reason.as_deref(),
+            Some("Without a.key, b.yaml")
+        );
+        left.reason = Some("The storage does not answer.".to_owned());
+        assert_eq!(
+            left.noted(say).reason.as_deref(),
+            Some("The storage does not answer. Without a.key, b.yaml")
+        );
+        assert_eq!(row.clone().noted(say).reason, None);
         let json = serde_json::to_value(&row).unwrap();
         assert_eq!(json["secretKey"], json!(true));
         assert_eq!(json["bytes"], json!(2048));
@@ -653,11 +664,11 @@ mod tests {
             [
                 "at",
                 "state",
-                "reason",
                 "customerData",
                 "secretKey",
                 "bytes",
                 "places",
+                "reason",
                 "file",
                 "keel"
             ]

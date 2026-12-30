@@ -327,11 +327,6 @@
         }
       },
       {
-        "key": "reason",
-        "type": "text",
-        "message": true
-      },
-      {
         "key": "customerData",
         "type": "boolean"
       },
@@ -347,6 +342,11 @@
       {
         "key": "places",
         "type": "tags"
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "message": true
       },
       {
         "key": "file",
