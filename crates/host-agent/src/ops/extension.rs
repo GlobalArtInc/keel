@@ -6,12 +6,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use keel_types::AgentAccount;
 use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::Value;
 
 use super::locks::{Claim, Locks};
 use super::turns::Object;
-use super::{Call, Context, Dest, Jobs};
+use super::{Call, Context, Dest, Jobs, jobs};
 use crate::attest::{self, Message};
 use crate::contact::Contact;
 use crate::peer::{Caller, Peer};
@@ -235,6 +236,14 @@ impl OperationCall<'_> {
             root: root.to_owned(),
             name: name.to_owned(),
         })
+    }
+
+    pub fn account(&self, name: &str) -> Result<AgentAccount, Failure> {
+        jobs::account_of(self.call, name)
+    }
+
+    pub fn has_account(&self, name: &str) -> Result<bool, Failure> {
+        jobs::has_account(self.call, name)
     }
 
     pub fn jobs(&self) -> Jobs<'_> {

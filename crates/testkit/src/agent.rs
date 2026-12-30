@@ -10,8 +10,8 @@ use keel_host_agent::{
 };
 use keel_sdk::registrar::Contributions;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentContact, AgentJob, AgentJobs, AgentLeaving, AgentOp,
-    AgentOpError, AgentScope, ConfigTemplate, JobState,
+    AgentAccess, AgentAccount, AgentCaller, AgentContact, AgentJob, AgentJobs, AgentLeaving,
+    AgentOp, AgentOpError, AgentScope, ConfigTemplate, JobState,
 };
 use keel_types::Id;
 use serde_json::Value;
@@ -163,6 +163,14 @@ impl AgentScope for Scope<'_, '_> {
 
     fn system_root(&self) -> &Path {
         self.0.system_root()
+    }
+
+    fn account(&self, name: &str) -> Result<AgentAccount, AgentOpError> {
+        self.0.account(name).map_err(failed)
+    }
+
+    fn has_account(&self, name: &str) -> Result<bool, AgentOpError> {
+        self.0.has_account(name).map_err(failed)
     }
 
     fn timeout(&self, tool: &str) -> Duration {

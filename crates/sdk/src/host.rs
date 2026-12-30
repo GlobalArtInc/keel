@@ -85,6 +85,20 @@ pub trait AgentScope {
         Path::new("/")
     }
 
+    fn account(&self, name: &str) -> Result<AgentAccount, AgentOpError> {
+        Err(AgentOpError::new(
+            ERROR_UNSUPPORTED,
+            format!("this agent does not tell who {name} is"),
+        ))
+    }
+
+    fn has_account(&self, name: &str) -> Result<bool, AgentOpError> {
+        Err(AgentOpError::new(
+            ERROR_UNSUPPORTED,
+            format!("this agent does not tell whether {name} is an account of the product"),
+        ))
+    }
+
     fn timeout(&self, _tool: &str) -> Duration {
         DEFAULT_TIMEOUT
     }
@@ -1241,6 +1255,9 @@ mod tests {
         let scope = Scope(json!({}));
         assert_eq!(scope.caller(), AgentCaller::Kernel);
         assert_eq!(scope.contact(), None);
+        let unknown = scope.account("alice").unwrap_err();
+        assert_eq!(unknown.key(), "host.error.unsupported");
+        assert!(scope.has_account("alice").is_err());
     }
 
     #[test]

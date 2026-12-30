@@ -8,9 +8,9 @@ use keel_host_agent::{
 use keel_kernel::loader::BootError;
 use keel_sdk::serde_json::Value;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentChecks, AgentCommand, AgentContact, AgentDuty, AgentHold,
-    AgentJob, AgentJobs, AgentLeaving, AgentOp, AgentOpError, AgentScope, AgentSelf, AgentTool,
-    ConfigTemplate, JobState,
+    AgentAccess, AgentAccount, AgentCaller, AgentChecks, AgentCommand, AgentContact, AgentDuty,
+    AgentHold, AgentJob, AgentJobs, AgentLeaving, AgentOp, AgentOpError, AgentScope, AgentSelf,
+    AgentTool, ConfigTemplate, JobState,
 };
 
 use crate::backup::throwaway_key;
@@ -89,6 +89,14 @@ impl AgentScope for Scope<'_, '_> {
 
     fn system_root(&self) -> &Path {
         self.0.system_root()
+    }
+
+    fn account(&self, name: &str) -> Result<AgentAccount, AgentOpError> {
+        self.0.account(name).map_err(failed)
+    }
+
+    fn has_account(&self, name: &str) -> Result<bool, AgentOpError> {
+        self.0.has_account(name).map_err(failed)
     }
 
     fn timeout(&self, tool: &str) -> Duration {
@@ -276,7 +284,7 @@ mod tests {
     use keel_host_agent::{Agent, Policy};
     use keel_sdk::chrono::{TimeDelta, Utc};
     use keel_sdk::serde_json::{self, json};
-    use keel_sdk::{AgentAccount, AgentHome, JobLimits};
+    use keel_sdk::{AgentHome, JobLimits};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tokio::net::UnixStream;
     use tokio::sync::oneshot;

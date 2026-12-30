@@ -1322,6 +1322,12 @@ policy:
             Some(&serde_json::json!({}))
         );
         assert_eq!(
+            policy.class("panel", "schedule"),
+            Some(
+                &serde_json::json!({ "memory_mb": 512, "tasks": 64, "run_minutes": 360, "account_memory_mb": 1024, "account_tasks": 100 })
+            )
+        );
+        assert_eq!(
             policy.check("vsftpd.check"),
             Some(
                 [

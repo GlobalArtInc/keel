@@ -2979,6 +2979,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-hosting-schedule"
+version = "0.8.0-rc.83"
+dependencies = [
+ "croner",
+ "keel",
+ "rustix",
+ "sha2 0.11.0",
+ "tempfile",
+ "thiserror",
+ "url",
+]
+
+[[package]]
 name = "keel-hosting-services"
 version = "0.8.0-rc.83"
 dependencies = [
@@ -3237,6 +3250,7 @@ dependencies = [
  "keel-hosting-db",
  "keel-hosting-ftp",
  "keel-hosting-mail",
+ "keel-hosting-schedule",
  "keel-hosting-services",
  "keel-hosting-ssl",
  "keel-hosting-users",

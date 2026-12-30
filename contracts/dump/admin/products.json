@@ -57,6 +57,7 @@
       "hosting_ftp",
       "hosting_backup",
       "hosting_service",
+      "hosting_schedule",
       "import"
     ]
   },

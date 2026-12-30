@@ -541,7 +541,7 @@ three keys `names: bare`, `home_roots: [www]` and `home_group: www-data` to the 
 before, so that the section reads
 
 ```
-    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
+    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps }, schedule: { memory_mb: 512, tasks: 64, run_minutes: 360, account_memory_mb: 1024, account_tasks: 100 } }, drop_in_prefix: keel-panel- }
 ```
 
 and restart the privileged unit, which reads the policy at start:
@@ -1007,7 +1007,7 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*)
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, /var/lib/keel-panel-dkim, the users keel and keel-mail-filter, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-schedule, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, /var/lib/keel-panel-dkim, the users keel and keel-mail-filter, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 

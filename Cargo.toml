@@ -43,6 +43,7 @@ keel-hosting-backup = { path = "products/panel/crates/hosting-backup" }
 keel-hosting-db = { path = "products/panel/crates/hosting-db" }
 keel-hosting-ftp = { path = "products/panel/crates/hosting-ftp" }
 keel-hosting-mail = { path = "products/panel/crates/hosting-mail" }
+keel-hosting-schedule = { path = "products/panel/crates/hosting-schedule" }
 keel-hosting-services = { path = "products/panel/crates/hosting-services" }
 keel-hosting-ssl = { path = "products/panel/crates/hosting-ssl" }
 keel-hosting-users = { path = "products/panel/crates/hosting-users" }
@@ -56,7 +57,7 @@ keel-kube-client = { path = "products/kube/crates/kube-client" }
 keel-kube-clusters = { path = "products/kube/crates/kube-clusters" }
 keel-kube-releases = { path = "products/kube/crates/kube-releases" }
 keel-link = { path = "crates/link" }
-keel-panel = { path = "products/panel" }
+keel-panel = { path = "products/panel", default-features = false }
 keel-registry = { path = "crates/registry" }
 keel-release = { path = "crates/release" }
 keel-sdk = { path = "crates/sdk" }
@@ -243,6 +244,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-hosting-mail]
+opt-level = "s"
+
+[profile.release.package.keel-hosting-schedule]
 opt-level = "s"
 
 [profile.release.package.keel-hosting-services]

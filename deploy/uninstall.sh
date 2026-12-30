@@ -5,6 +5,7 @@ OPT=/opt/keel
 ETC=/etc/keel
 LIB=/var/lib/keel
 SOFTWARE=/var/lib/keel-software
+SCHEDULE=/var/lib/keel-schedule
 AGENT=/var/lib/keel-agent
 NODE_STATE=/var/lib/keel-link
 NODE_CONFIG=$ETC/node.yaml
@@ -61,6 +62,7 @@ the jobs, the sockets $RUN/agent.sock and $RUN/core.sock they left
 behind, $LINK and $OPT.
 The configuration in $ETC (config.yaml and the host agent policy agent.yaml),
 the data in $LIB, the records of the software jobs in $SOFTWARE,
+the tasks the accounts run by the clock in $SCHEDULE,
 the key of the host agent and the records of its other jobs in
 $AGENT, the key of a node in $NODE_STATE, the unix user keel and the
 Postgres database keel stay in place.
@@ -84,7 +86,7 @@ and ${MAIL_FILTER_FILES[*]}. The mail goes on
 unsigned. The packages, rspamd among them, stay, rspamd.service stays masked when
 keel masked it, and the keys in $MAIL_KEYS go with --purge alone.
 
-With --purge: also removes $ETC, $LIB, $SOFTWARE, $GUARD_LIB,
+With --purge: also removes $ETC, $LIB, $SOFTWARE, $SCHEDULE, $GUARD_LIB,
 $AGENT, $NODE_STATE, $RUN, $AGENT_RUN, $MAIL_KEYS,
 the unix users and groups keel and $MAIL_FILTER_USER, and drops the
 database keel and the role keel from the Postgres server on $PG_SOCKET_DIR.
@@ -219,7 +221,7 @@ confirm() {
   say ""
   if [ "$purge" -eq 1 ]; then
     say "This removes keel from $(hostname) together with its data:"
-    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $GUARD_LIB, $AGENT, $NODE_STATE, $RUN, $AGENT_RUN,"
+    say "  ${UNITS[*]}, $LINK, $OPT, $ETC, $LIB, $SOFTWARE, $SCHEDULE, $GUARD_LIB, $AGENT, $NODE_STATE, $RUN, $AGENT_RUN,"
     say "  the unix user and group keel, the database keel and the role keel."
     if [ "$keep_backups" -eq 1 ]; then
       say "  $LIB/backups is kept."
@@ -229,7 +231,7 @@ confirm() {
   else
     say "This removes the keel units and binary from $(hostname):"
     say "  ${UNITS[*]}, $LINK, $OPT."
-    say "  $ETC, $LIB, $SOFTWARE, $AGENT, the unix user keel and the database keel stay in place."
+    say "  $ETC, $LIB, $SOFTWARE, $SCHEDULE, $AGENT, the unix user keel and the database keel stay in place."
   fi
   if has_containers_setup; then
     say "  The containers keel runs are stopped; they, their images and volumes stay."
@@ -644,9 +646,9 @@ drop_database() {
 }
 
 remove_data() {
-  begin "removing $ETC, $LIB, $SOFTWARE, $GUARD_LIB, $AGENT, $RUN and $AGENT_RUN"
+  begin "removing $ETC, $LIB, $SOFTWARE, $SCHEDULE, $GUARD_LIB, $AGENT, $RUN and $AGENT_RUN"
   local path entry
-  for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB"; do
+  for path in "$ETC" "$RUN" "$SOFTWARE" "$SCHEDULE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB"; do
     if [ -e "$path" ]; then
       rm -rf "$path"
       say "removed $path"
@@ -693,7 +695,7 @@ report() {
   elif [ "$purge" -eq 1 ]; then
     say "keel is removed from $(hostname) together with its data. The Postgres server stays installed."
   else
-    say "keel is removed from $(hostname). Kept: $ETC, $LIB, $SOFTWARE, $AGENT, the unix user keel and the database keel."
+    say "keel is removed from $(hostname). Kept: $ETC, $LIB, $SOFTWARE, $SCHEDULE, $AGENT, the unix user keel and the database keel."
     say "Run uninstall.sh --purge to remove them as well."
   fi
   if [ "$is_node" -eq 1 ]; then
