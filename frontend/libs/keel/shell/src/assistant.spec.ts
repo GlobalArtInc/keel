@@ -17,6 +17,7 @@ import {
   configurationOf,
   expiryAfter,
   expiryOf,
+  onlyAddresses,
   provideKeelShellViews,
 } from '@globalart/keel/shell';
 import { KEEL_PRINCIPALS, KeelMockClient, type CannedAnswer } from '@globalart/keel/testing';
@@ -199,6 +200,35 @@ describe('assistant access', () => {
     expect(view.find<HTMLButtonElement>('button[data-action="create"]').disabled).toBe(false);
   });
 
+  it('says nothing about the switch in the empty list while its state is unknown', async () => {
+    const view = await render(ASSISTANT_LIST, {
+      [ASSISTANT_LIST]: ok({ data: [], total: 0 }),
+      [ASSISTANT_STATE]: {
+        ok: false,
+        error: { code: 'unavailable', key: 'keel.error.unavailable' },
+        meta: { requestId: 'req-refused' },
+      },
+    });
+    const empty = view.find('phx-empty').textContent;
+
+    expect(empty).toContain('auth.assistant.emptyText');
+    expect(empty).not.toContain('auth.assistant.emptyOff');
+    expect(empty).not.toContain('auth.assistant.emptyIssue');
+  });
+
+  it('shows the caller chosen as the user by their login', async () => {
+    const view = await render(ASSISTANT_CREATE, {
+      [ASSISTANT_OPTIONS]: ok({
+        data: [{ value: BOOT.principal?.id, label: 'owner' }],
+        more: false,
+      }),
+    });
+
+    expect(view.find('keel-field[data-field="principalId"] .trigger').textContent).toContain(
+      'owner',
+    );
+  });
+
   it('shortens the lifetime with write rights until a lifetime is chosen by hand', async () => {
     const view = await render(ASSISTANT_CREATE, {
       [ASSISTANT_OPTIONS]: ok({ data: [], more: false }),
@@ -245,6 +275,12 @@ describe('assistant access', () => {
     expect(view.find('[data-certificate]').textContent).toContain(
       'auth.assistant.once.certificate',
     );
+  });
+
+  it('calls a network one address only when its prefix covers one', () => {
+    expect(onlyAddresses(['192.0.2.7', '192.0.2.8/32', '2001:db8::1/128'])).toBe(true);
+    expect(onlyAddresses(['192.0.2.0/24'])).toBe(false);
+    expect(onlyAddresses(['2001:db8::/32'])).toBe(false);
   });
 
   it('counts the lifetime against the clock', () => {

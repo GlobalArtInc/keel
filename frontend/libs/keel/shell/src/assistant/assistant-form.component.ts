@@ -491,8 +491,10 @@ export class KeelAssistantFormComponent {
     };
     const principal = shown('principalId');
     const expires = shown('expiresAt');
-    principal?.control.addValidators(Validators.required);
-    expires?.control.addValidators(Validators.required);
+    for (const field of [principal, expires]) {
+      field?.control.addValidators(Validators.required);
+      field?.control.updateValueAndValidity();
+    }
     const sheet: AssistantSheet = {
       form,
       name: shown('name'),
@@ -577,6 +579,7 @@ export class KeelAssistantFormComponent {
     const control = sheet.principal?.control;
     if (own !== undefined && control !== undefined && !control.value) {
       control.setValue(own.value);
+      sheet.principal?.options?.keep(own.value);
     }
     this.single.set(own !== undefined && data.length === 1 && !more);
   }

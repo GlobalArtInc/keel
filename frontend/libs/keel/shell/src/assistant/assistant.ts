@@ -17,7 +17,8 @@ export const SOON_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 const CLOCK_MARGIN_MS = 300_000;
-const HOST_PREFIXES: readonly string[] = ['/32', '/128'];
+const HOST_PREFIX_V4 = '/32';
+const HOST_PREFIX_V6 = '/128';
 
 export type AssistantRight = 'read' | 'change' | 'remove';
 export type RightColor = 'default' | 'warning' | 'danger';
@@ -66,9 +67,10 @@ export function netsOf(value: unknown): string[] {
 }
 
 export function onlyAddresses(nets: readonly string[]): boolean {
-  return nets.every(
-    (net) => !net.includes('/') || HOST_PREFIXES.some((prefix) => net.endsWith(prefix)),
-  );
+  return nets.every((net) => {
+    const host = net.includes(':') ? HOST_PREFIX_V6 : HOST_PREFIX_V4;
+    return !net.includes('/') || net.endsWith(host);
+  });
 }
 
 export function expiryAfter(now: Date, days: number): string {

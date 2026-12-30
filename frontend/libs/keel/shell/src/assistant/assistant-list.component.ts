@@ -306,7 +306,7 @@ export class KeelAssistantListComponent {
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));
   protected readonly emptyText = computed(() => {
     const all = this.word('emptyText');
-    if (!this.creates()) {
+    if (!this.creates() || this.state().phase !== 'ready') {
       return all;
     }
     return `${this.word(this.enabled() ? 'emptyIssue' : 'emptyOff')} ${all}`;

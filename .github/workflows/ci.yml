@@ -600,6 +600,7 @@ jobs:
           name: e2e-screens
           path: frontend/e2e/screens
           if-no-files-found: ignore
+          retention-days: 3
 
       - name: No test database remains
         run: hack/check-test-databases.sh

@@ -65,11 +65,24 @@ The token travels in a header. Signing in through a browser (OAuth) is not suppo
 
 | Right    | What the assistant may do |
 |----------|---------------------------|
-| Read     | Look at DNS zones and records, sites, databases, mailboxes, containers, tasks and problems, as far as the user can see them. |
+| Read     | Look at what is listed below, as far as the user can see it. |
 | Change   | Create and edit DNS zones and records; start, stop and restart containers; restart hosting services; make a backup of the panel. |
 | Delete   | Delete DNS records, one per call. |
 
-Passwords, keys, files and logs are closed to assistants. No right lets an assistant change users,
+Reading covers, where the product is installed and the user has access:
+
+- accounts and users of the panel, with their names and e-mails, and the limits of accounts;
+- DNS zones and records, zone templates, DNSSEC, primary and secondary servers, replicas and the
+  report on zones;
+- hosting users, sites, databases with their servers and database users, mail domains and
+  mailboxes, FTP accounts, certificates, services and their software, site backups and their
+  schedules;
+- containers, images, networks, volumes, stacks, publications and container servers;
+- the server itself: its addresses and system summary, health checks, products and components,
+  statistics;
+- tasks, problems, and the backups of the panel with their schedule.
+
+Passwords, keys, files and logs are closed to assistants, and so is the audit log. No right lets an assistant change users,
 accounts, settings, tokens or updates.
 
 A backup made by an assistant is limited: not within an hour of the previous one, not more than a
