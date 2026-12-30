@@ -782,8 +782,9 @@ gives the parameters as a JSON Schema and, for a list, its columns, filter and s
 `keel_read { function, params? }` calls a function whose right is `read`,
 `keel_change { function, params?, idempotencyKey }` one whose right is `change` and `keel_remove`,
 with the same arguments, one whose right is `remove`. `tools/list` and the instructions name the
-last two only to a token that holds the right, and their annotations say that both are idempotent
-and that `keel_remove` alone destroys.
+last two only to a token that holds the right. Their annotations mark both as idempotent and as
+destructive, because a change replaces an object whole or interrupts work; only the right and the
+name, with its title and description, tell the two apart.
 
 A key that takes an array carries `maxItems: 1` in a description, and a function that changes an
 object names in `read` the function its form reads the object with, when that one is open to the

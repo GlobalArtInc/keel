@@ -211,8 +211,7 @@ impl Tool {
             ("openWorldHint", json!(false)),
         ]);
         if self.right() != AssistantRight::Read {
-            let destroys = self.right() == AssistantRight::Remove;
-            annotations.insert("destructiveHint".to_owned(), json!(destroys));
+            annotations.insert("destructiveHint".to_owned(), json!(true));
             annotations.insert("idempotentHint".to_owned(), json!(true));
         }
         Value::Object(annotations)

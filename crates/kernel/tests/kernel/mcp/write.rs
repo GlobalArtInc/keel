@@ -301,8 +301,7 @@ async fn each_right_brings_its_own_tool_and_functions_and_the_rest_is_refused_an
         for tool in listed {
             let hints = &tool["annotations"];
             let destroys = match tool["name"].as_str() {
-                Some(CHANGE) => json!(false),
-                Some(REMOVE) => json!(true),
+                Some(CHANGE | REMOVE) => json!(true),
                 _ => Value::Null,
             };
             assert_eq!(hints["destructiveHint"], destroys, "{tool}");
