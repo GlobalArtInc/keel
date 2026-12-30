@@ -17,7 +17,7 @@ import { MailValueComponent } from './mail-value.component';
         <span class="record__label">{{ t(keys.name) }}</span>
         <span class="record__row">
           <span class="record__text"
-            >{{ name().head }}<span class="record__tail">{{ name().tail }}</span></span
+            >{{ name().head }}<wbr /><span class="record__tail">{{ name().tail }}</span></span
           >
           <phx-clipboard [text]="record().name" />
         </span>

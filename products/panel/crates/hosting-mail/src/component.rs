@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{EntityTrait, PaginatorTrait};
-use keel::sdk::tokio;
+use keel::sdk::system::call_with;
+use keel::sdk::{ProgramPresence, ProgramSetup, tokio};
 use keel_host::api::{HostExecutor, Origin, component_programs, component_services, package_fact};
 use keel_system::notify::api::Channels;
 
@@ -14,7 +15,9 @@ use crate::{PRODUCT, domain, mailbox};
 
 pub(crate) const COMPONENT: &str = "hosting.mail";
 pub(crate) const PACKAGES: [&str; 2] = ["postfix", "dovecot-core"];
+const PROGRAM: &str = "mail";
 const RESOLVE: Duration = Duration::from_secs(1);
+const SURVEY: Duration = Duration::from_secs(3);
 
 pub(crate) fn definition() -> ComponentDef {
     ComponentDef::new(COMPONENT, "hosting.mail.component.title")
@@ -27,7 +30,29 @@ pub(crate) fn definition() -> ComponentDef {
             component_services(PRODUCT, [POSTFIX, DOVECOT]),
         )
         .programs(component_programs(PRODUCT, ["postfix", "dovecot"]))
-        .installs(&["mail"])
+        .installs(&[PROGRAM])
+}
+
+pub(crate) async fn is_unfinished<P: Send + Sync>(call: &Call<P>) -> bool {
+    let asking = call_with(call, ());
+    let asked = async {
+        let programs = asking.require::<dyn ProgramSetup>()?;
+        programs.presence(&asking, PROGRAM).await
+    };
+    let answered = tokio::time::timeout(SURVEY, asked).await;
+    match answered {
+        Ok(Ok(found)) => matches!(found, ProgramPresence::Absent | ProgramPresence::Partial),
+        Ok(Err(error)) => {
+            tracing::warn!(error = %error, "it is not known whether the setup of the mail is finished, so nothing is said about it");
+            false
+        }
+        Err(_) => {
+            tracing::warn!(
+                "the setup of the mail was not looked at in time, so nothing is said about it"
+            );
+            false
+        }
+    }
 }
 
 async fn facts(call: Call<()>) -> Result<ComponentFacts> {

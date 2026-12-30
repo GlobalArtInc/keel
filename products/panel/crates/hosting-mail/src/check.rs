@@ -14,7 +14,7 @@ use crate::ops::State;
 use crate::records::{self, MX_PRIORITY, Pick, SigningKey};
 use crate::signing::Signing;
 use crate::wiring::Reason;
-use crate::{READ, domain, domains};
+use crate::{READ, component, domain, domains};
 
 pub(crate) const CHECK: &str = "hosting.mail.domain.check";
 const BUSY: &str = "hosting.mail.domain.error.checking";
@@ -23,6 +23,7 @@ const UNANSWERED: &str = "hosting.mail.check.unanswered";
 const ASKED_ITSELF: &str = "hosting.mail.check.asked_itself";
 const PTR: &str = "ptr";
 const DKIM: &str = "dkim";
+const SETUP: &str = "hosting.mail.check.dkim.setup";
 const LIMIT: Duration = Duration::from_secs(10);
 const SPF_LOOKUPS_MAX: u32 = 10;
 const SPF_VOIDS_MAX: u32 = 2;
@@ -166,6 +167,7 @@ struct Expected<'a> {
     signs: Signs,
     zone_is_here: bool,
     hostname: Option<&'a str>,
+    setup: Option<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -218,10 +220,15 @@ pub(crate) fn definition(running: Running, signing: Arc<Signing>) -> FunctionDef
                 let key = own.map(records::of);
                 let state = signing.state().await;
                 let state = state.as_deref();
+                let signs = Signs::of(state, signing.seen().signs_for(&row.id), &row.name, key);
+                let is_unsigned = key.is_none() || signs == Signs::No;
+                let is_unfinished = is_unsigned && component::is_unfinished(&call).await;
+                let setup = is_unfinished.then_some(SETUP);
                 let expected = Expected {
                     key,
                     is_signing: own.is_some_and(|key| key.state == STATE_SIGNING),
-                    signs: Signs::of(state, signing.seen().signs_for(&row.id), &row.name, key),
+                    signs,
+                    setup,
                     zone_is_here: domains::holds_zone(&call, &row).await,
                     hostname: state
                         .and_then(|state| state.hostname.as_deref())
@@ -738,6 +745,14 @@ async fn verdict(
 async fn dkim(dns: &dyn Dns, domain: &str, expected: &Expected<'_>) -> Finding {
     if expected.signs == Signs::Filtered {
         return Finding::new(DKIM, Status::Unknown, "hosting.mail.check.dkim.own_filter");
+    }
+    if let Some(setup) = expected.setup {
+        let status = if expected.is_signing {
+            Status::Error
+        } else {
+            Status::Warning
+        };
+        return Finding::new(DKIM, status, setup);
     }
     let Some((selector, public)) = expected.key else {
         return Finding::new(DKIM, Status::Warning, "hosting.mail.check.dkim.no_key");
@@ -1315,7 +1330,13 @@ mod tests {
         let left_out = but(|expected| expected.signs = Signs::LeftOut);
         let filtered = but(|expected| expected.signs = Signs::Filtered);
         let unknown = but(|expected| expected.signs = Signs::Unknown);
+        let unfinished = but(|expected| {
+            expected.is_signing = false;
+            expected.signs = Signs::No;
+            expected.setup = Some(SETUP);
+        });
         for (expected, records, status, key, policy) in [
+            (unfinished, vec![], Warning, "dkim.setup", Warning),
             (signed(), vec![OWN], Ok, "dkim.ok", Ok),
             (signed(), vec![], Error, "dkim.missing", Warning),
             (own_zone, vec![], Error, "dkim.missing_here", Warning),

@@ -7,16 +7,22 @@ use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     Statement,
 };
+use keel::sdk::system::Texts;
 use keel_hosting_web::api::{DnsProvider, ZoneRecord};
 
 use crate::key::{self, STATE_NEW, STATE_RETIRED, STATE_SIGNING};
 use crate::ops::KeyName;
 use crate::records::{self, Pick};
 use crate::signing::{Seen, Signing};
-use crate::{READ, domain, domains};
+use crate::{READ, component, domain, domains};
 
 const GET: &str = "hosting.mail.key.get";
 const KIND: &str = "RSA 2048";
+const COMPONENTS: &str = "keel.component.list";
+const UNFINISHED: &str = "hosting.mail.domain.notice.unfinished";
+const UNFINISHED_TEXT: &str = "hosting.mail.domain.notice.unfinished_text";
+const UNFINISHED_ASK: &str = "hosting.mail.domain.notice.unfinished_ask";
+const UNFINISHED_OPEN: &str = "hosting.mail.domain.notice.open_components";
 const SAVEPOINT: &str = "SAVEPOINT hosting_mail_withdrawal";
 const RELEASE: &str = "RELEASE SAVEPOINT hosting_mail_withdrawal";
 const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT hosting_mail_withdrawal";
@@ -105,11 +111,10 @@ impl ListSource for Rows {
                 states.entry(domain).or_default().insert(state);
             }
         }
-        let seen = self.0.seen();
-        let nothing = BTreeSet::new();
-        Ok(Page {
-            data: page
-                .data
+        let data: Vec<DomainRow> = {
+            let seen = self.0.seen();
+            let nothing = BTreeSet::new();
+            page.data
                 .into_iter()
                 .map(|domain| {
                     let held = states.get(&domain.id).unwrap_or(&nothing);
@@ -118,16 +123,42 @@ impl ListSource for Rows {
                         domain,
                     }
                 })
-                .collect(),
+                .collect()
+        };
+        let has_keyless = data.iter().any(|row| row.signing.as_deref() == Some(NONE));
+        let notice = if has_keyless && component::is_unfinished(call).await {
+            Some(Box::new(unfinished(call)?))
+        } else {
+            page.notice
+        };
+        Ok(Page {
+            data,
             total: page.total,
             totals: page.totals,
             heading: page.heading,
             notes: page.notes,
             footer: page.footer,
-            notice: page.notice,
+            notice,
             columns: page.columns,
         })
     }
+}
+
+fn unfinished<P>(call: &Call<P>) -> Result<Notice> {
+    let texts = call.require::<dyn Texts>()?;
+    let say = |key: &str| {
+        texts
+            .text(&call.principal().lang, key, &Value::Null)
+            .unwrap_or_else(|| key.to_owned())
+    };
+    let notice = Notice::new(say(UNFINISHED)).tone(NoticeTone::Warning);
+    Ok(if call.principal().level >= Level::Admin {
+        notice
+            .text(say(UNFINISHED_TEXT))
+            .open(say(UNFINISHED_OPEN), COMPONENTS, [])
+    } else {
+        notice.text(say(UNFINISHED_ASK))
+    })
 }
 
 fn signing(domain: &str, held: &BTreeSet<String>, seen: &Seen) -> Option<&'static str> {
