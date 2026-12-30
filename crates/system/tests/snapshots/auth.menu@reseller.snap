@@ -1,5 +1,5 @@
 ---
-source: crates/system/tests/auth_grants.rs
+source: crates/system/tests/system/auth_grants.rs
 ---
 [
   {
@@ -9,6 +9,14 @@ source: crates/system/tests/auth_grants.rs
     "kind": "list",
     "icon": "key",
     "order": 30
+  },
+  {
+    "path": "access/users/assistants",
+    "label": "auth.assistant.list.title",
+    "func": "auth.assistant.list",
+    "kind": "list",
+    "icon": "bot",
+    "order": 35
   },
   {
     "path": "access/users/sessions",

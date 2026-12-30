@@ -1,0 +1,27 @@
+{
+  "keel": 1,
+  "name": "auth.assistant.state",
+  "module": "auth",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "auth.assistant.manage"
+  },
+  "params": {
+    "title": "Nothing",
+    "type": "object"
+  },
+  "result": {
+    "title": "AssistantState",
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "enabled"
+    ]
+  }
+}

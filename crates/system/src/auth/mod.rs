@@ -49,7 +49,8 @@ pub use address::functions::SET as ADDRESS_SET;
 pub use assistant::{
     CREATE as ASSISTANT_CREATE, DEFAULT_DAYS as ASSISTANT_DEFAULT_DAYS,
     DEFAULT_DAYS_WITH_RIGHTS as ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS, LIST as ASSISTANT_LIST,
-    MAX_DAYS as ASSISTANT_MAX_DAYS, PERMISSION_MANAGE as ASSISTANT_MANAGE,
+    MAX_DAYS as ASSISTANT_MAX_DAYS, OPTIONS as ASSISTANT_OPTIONS,
+    PERMISSION_MANAGE as ASSISTANT_MANAGE, STATE as ASSISTANT_STATE,
 };
 pub use key::functions::{
     ERROR_HANDOVER as KEY_HANDOVER_REFUSED, HANDOVER as KEY_HANDOVER, PERMISSION_ISSUE as KEY_ISSUE,
@@ -193,6 +194,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(token::functions::revoke_function())
         .function(assistant::list())
         .function(assistant::create())
+        .function(assistant::options())
+        .function(assistant::state())
         .function(totp::functions::enroll())
         .function(totp::functions::confirm())
         .function(totp::functions::disable(lockout.clone()))
@@ -285,6 +288,12 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .label("auth.token.list.title"),
         )
         .menu(
+            MenuNode::new("access/users/assistants", "auth.assistant.list")
+                .icon("bot")
+                .order(35)
+                .label("auth.assistant.list.title"),
+        )
+        .menu(
             MenuNode::new("access/users/methods", "auth.method.list")
                 .icon("log-in")
                 .order(45)
@@ -336,7 +345,7 @@ mod tests {
 
     use super::*;
 
-    const FUNCTIONS: [&str; 54] = [
+    const FUNCTIONS: [&str; 56] = [
         "auth.password.set",
         "auth.login",
         "auth.logout",
@@ -346,6 +355,8 @@ mod tests {
         "auth.token.revoke",
         ASSISTANT_LIST,
         ASSISTANT_CREATE,
+        ASSISTANT_OPTIONS,
+        ASSISTANT_STATE,
         "auth.totp.enroll",
         "auth.totp.confirm",
         "auth.totp.disable",
@@ -417,6 +428,8 @@ mod tests {
                 ("auth.token.revoke", Kind::Action, Mode::Write, Level::User),
                 (ASSISTANT_LIST, Kind::List, Mode::Read, Level::User),
                 (ASSISTANT_CREATE, Kind::Form, Mode::Write, Level::User),
+                (ASSISTANT_OPTIONS, Kind::Options, Mode::Read, Level::User),
+                (ASSISTANT_STATE, Kind::Get, Mode::Read, Level::User),
                 ("auth.totp.enroll", Kind::Action, Mode::Write, Level::User),
                 ("auth.totp.confirm", Kind::Form, Mode::Write, Level::User),
                 ("auth.totp.disable", Kind::Form, Mode::Write, Level::User),
@@ -579,6 +592,12 @@ mod tests {
                     "auth.token.list",
                     Some("key"),
                     Some("auth.token.list.title")
+                ),
+                (
+                    "access/users/assistants",
+                    "auth.assistant.list",
+                    Some("bot"),
+                    Some("auth.assistant.list.title")
                 ),
                 (
                     "access/users/methods",

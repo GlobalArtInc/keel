@@ -342,4 +342,20 @@ export { KeelMethodCardsComponent } from './method/method-cards.component';
 export { KeelMethodFormComponent } from './method/method-form.component';
 export type { MethodState } from './method/method-form.component';
 
+export {
+  ASSISTANT_CREATE,
+  ASSISTANT_LIST,
+  ASSISTANT_OPTIONS,
+  ASSISTANT_STATE,
+  ASSISTANT_SWITCH,
+  addressOf,
+  auditSearchOf,
+  configurationOf,
+  expiryAfter,
+  expiryOf,
+  onlyAddresses,
+} from './assistant/assistant';
+export { KeelAssistantFormComponent } from './assistant/assistant-form.component';
+export { KeelAssistantListComponent } from './assistant/assistant-list.component';
+
 export const KEEL_SHELL_VERSION = '0.8.0-rc.79';

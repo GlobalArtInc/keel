@@ -593,6 +593,15 @@ jobs:
           path: frontend/e2e/test-results
           if-no-files-found: ignore
 
+      - name: Keep the pictures of the screens
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screens
+          path: frontend/e2e/screens
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: No test database remains
         run: hack/check-test-databases.sh
 

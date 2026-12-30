@@ -1505,7 +1505,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   that exists as a descriptor is rendered generically, reached from the menu nodes the modules
   register — the kernel's `access/users/principals`, `access/users/accounts`,
   `system/install/components`, `system/install/products`, `monitor/health` and `monitor/server-log`, the `auth` tabs `access/users/sessions`,
-  `access/users/tokens`, `access/users/ip-rules` and `access/users/grants`,
+  `access/users/tokens`, `access/users/assistants`, `access/users/ip-rules` and
+  `access/users/grants`,
   `system/settings/general` and `system/settings/brand` of `settings`, `monitor/audit` of
   `audit`, `monitor/tasks` of `tasks`, `monitor/schedule` of `cron`, `monitor/problems`
   and `system/settings/channels` of `notify`, `system/settings/webhooks` of `webhooks`,
@@ -1522,7 +1523,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   registered for `auth.method.create` and `auth.method.update`, which draws the service as cards,
   shows the return address with a copy button before the method is saved, asks what happens to the
   existing links only when the client id changes and checks the connection with
-  `auth.method.check`; and the security page registered for `auth.totp.enroll` — the ways to sign
+  `auth.method.check`; the screen of assistant tokens, registered for `auth.assistant.list` and
+  `auth.assistant.create` ([03-access.md](03-access.md), "Assistant tokens"); and the security page
+  registered for `auth.totp.enroll` — the ways to sign
   in of `auth.identity.overview` (the password, the passkeys, each linked service, with dialogs
   that ask for the password and, if enrolled, a code), the second factor with the `otpauth://` URI
   as a QR drawn inline, the secret, the confirmation code and the recovery codes shown the one time

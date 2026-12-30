@@ -21,7 +21,10 @@ info:
       "name": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 64
+        "maxLength": 64,
+        "x-ui": {
+          "help": "auth.assistant.help.name"
+        }
       },
       "principalId": {
         "anyOf": [
@@ -33,7 +36,11 @@ info:
           }
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "options": "auth.assistant.options"
+        },
+        "x-ui": {
+          "help": "auth.assistant.help.principalId"
         }
       },
       "ipAllow": {
@@ -46,6 +53,10 @@ info:
         },
         "x-keel": {
           "check": "cidr"
+        },
+        "x-ui": {
+          "help": "auth.assistant.help.ipAllow",
+          "placeholder": "auth.assistant.placeholder.ipAllow"
         }
       },
       "change": {
@@ -119,13 +130,24 @@ info:
         "id": "main",
         "fields": [
           "name",
-          "principalId",
-          "ipAllow",
+          "principalId"
+        ]
+      },
+      {
+        "id": "rights",
+        "fields": [
           "change",
-          "remove",
-          "expiresAt"
+          "remove"
+        ]
+      },
+      {
+        "id": "lifetime",
+        "fields": [
+          "expiresAt",
+          "ipAllow"
         ]
       }
-    ]
+    ],
+    "submit": "auth.assistant.create.submit"
   }
 }

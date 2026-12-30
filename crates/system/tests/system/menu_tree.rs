@@ -91,6 +91,7 @@ async fn the_platform_menu_is_three_groups_cut_by_level_and_a_section_with_one_t
                         "access/users/principals",
                         "access/users/accounts",
                         "access/users/tokens",
+                        "access/users/assistants",
                         "access/users/sessions",
                         "access/users/methods",
                         "access/users/ip-rules",
@@ -148,6 +149,7 @@ async fn the_platform_menu_is_three_groups_cut_by_level_and_a_section_with_one_t
                         "access/users/principals",
                         "access/users/accounts",
                         "access/users/tokens",
+                        "access/users/assistants",
                         "access/users/sessions",
                         "access/users/grants",
                     ]
@@ -180,6 +182,7 @@ async fn the_platform_menu_is_three_groups_cut_by_level_and_a_section_with_one_t
                     &[
                         "access/users/principals",
                         "access/users/tokens",
+                        "access/users/assistants",
                         "access/users/sessions",
                     ]
                 )]

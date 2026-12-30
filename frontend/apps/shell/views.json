@@ -1,1 +1,8 @@
-["settings.set", "auth.totp.enroll", "auth.method.create", "auth.method.update"]
+[
+  "settings.set",
+  "auth.totp.enroll",
+  "auth.method.create",
+  "auth.method.update",
+  "auth.assistant.list",
+  "auth.assistant.create"
+]

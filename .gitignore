@@ -5,6 +5,7 @@
 /frontend/coverage
 /frontend/storybook-static
 /frontend/e2e/test-results
+/frontend/e2e/screens
 *.log
 *.snap.new
 .DS_Store

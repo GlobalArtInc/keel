@@ -10,6 +10,8 @@ import {
   afterNextRender,
   afterRenderEffect,
   computed,
+  contentChild,
+  contentChildren,
   effect,
   inject,
   input,
@@ -206,6 +208,12 @@ import {
   type PageChoice,
 } from './page-columns';
 import { pickRows } from './pick';
+import {
+  KeelListCellDirective,
+  KeelListEmptyDirective,
+  withRowItems,
+  type KeelRowItem,
+} from './slots';
 import { pillsOf, type PinnedPill } from './pinned';
 import { dateOf, isRelative, relativeClock, relativeText } from './relative';
 import { offeredFilter, scopeOf, searchOf } from './scope';
@@ -398,6 +406,7 @@ function selectingClick(event: Event): MouseEvent | null {
         (menuSelect)="runMenu($event)"
       >
         <div phxToolbar class="header-tools">
+          <ng-content select="[keelListLead]" />
           @if (searchable()) {
             <phx-searchbar
               [collapsible]="!scrolls()"
@@ -551,6 +560,7 @@ function selectingClick(event: Event): MouseEvent | null {
           />
         }
       </phx-dropdown>
+      <ng-content select="[keelListAbove]" />
       @for (fetch of [fetch()]; track fetch) {
         @if (noteLines().length > 0 && !emptyNotes()) {
           <phx-banner class="notes" status="info" role="note">
@@ -612,7 +622,20 @@ function selectingClick(event: Event): MouseEvent | null {
             </ng-template>
           } @else if (bareEmptyShown()) {
             <ng-template phxTableEmpty>
-              <ng-container *ngTemplateOutlet="bareEmpty; context: { $implicit: emptyButton() }" />
+              @if (ownEmpty(); as own) {
+                <ng-container *ngTemplateOutlet="own.template" />
+              } @else {
+                <ng-container
+                  *ngTemplateOutlet="bareEmpty; context: { $implicit: emptyButton() }"
+                />
+              }
+            </ng-template>
+          }
+          @for (cell of ownCells(); track cell.key()) {
+            <ng-template [phxTableCell]="cell.key()" let-value let-row="row">
+              <ng-container
+                *ngTemplateOutlet="cell.template; context: { $implicit: value, row: row }"
+              />
             </ng-template>
           }
           @for (key of remoteKeys(); track key) {
@@ -1340,6 +1363,10 @@ export class KeelListComponent {
   readonly compactDot = input(false, { transform: booleanAttribute });
   readonly compactData = input<CompactData | null>(null);
   readonly picking = input(false, { transform: booleanAttribute });
+  readonly blockedActions = input<readonly string[]>([]);
+  readonly rowItems = input<readonly KeelRowItem[]>([]);
+  protected readonly ownCells = contentChildren(KeelListCellDirective);
+  protected readonly ownEmpty = contentChild(KeelListEmptyDirective);
 
   readonly picked = output<string>();
   readonly compactFailure = output<CallError | null>();
@@ -1375,6 +1402,7 @@ export class KeelListComponent {
   private readonly refreshes = new Subject<void>();
   private readonly known = new Map<RowKey, Row>();
   private readonly shownRows = signal<readonly Row[]>([]);
+  readonly rowsShown = computed(() => this.shownRows().length);
   private readonly shownPage = signal(1);
   private readonly arrivals = new Subject<number>();
   private scrolledTo: string | null = null;
@@ -1913,7 +1941,7 @@ export class KeelListComponent {
   });
   readonly rowActions = computed<PhxRowAction<Row>[]>(() => {
     const scope = this.rowScope();
-    return rowActionsOf(this.descriptor()).map((action) => ({
+    const offered = rowActionsOf(this.descriptor()).map((action): PhxRowAction<Row> => ({
       id: action.id,
       label: this.labelOf(action),
       appearance: action.role === 'delete' ? 'danger' : 'default',
@@ -1922,6 +1950,7 @@ export class KeelListComponent {
         isHidden(action, row, scope) ||
         (action.row_only !== true && this.fixedRow(row)),
     }));
+    return withRowItems(offered, this.rowItems());
   });
   private readonly hidesActions = computed(() =>
     rowActionsOf(this.descriptor()).some((action) => (action.hidden_if ?? null) !== null),
@@ -2671,7 +2700,7 @@ export class KeelListComponent {
   }
 
   protected unresolved(action: Action): boolean {
-    return lacksScreenParams(action, this.params());
+    return this.blockedActions().includes(action.id) || lacksScreenParams(action, this.params());
   }
 
   protected takesSelected(action: Action): boolean {
@@ -3200,6 +3229,11 @@ export class KeelListComponent {
   }
 
   protected onRowAction(event: PhxRowActionEvent<Row>): void {
+    const own = this.rowItems().find((item) => item.id === event.action.id);
+    if (own !== undefined) {
+      own.run(event.row);
+      return;
+    }
     const action = actionOf(this.descriptor(), event.action.id);
     if (action !== null) {
       this.run(action, [event.row]);

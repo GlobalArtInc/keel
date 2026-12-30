@@ -90,6 +90,12 @@
           "principalId": {
             "type": "string"
           },
+          "principalLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "accountId": {
             "type": "string"
           },
@@ -98,6 +104,12 @@
           },
           "remove": {
             "type": "boolean"
+          },
+          "rights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "ipAllow": {
             "type": "array",
@@ -131,6 +143,7 @@
           "accountId",
           "change",
           "remove",
+          "rights",
           "ipAllow",
           "createdAt"
         ]
@@ -271,8 +284,12 @@
         "primary": true
       },
       {
-        "key": "principalId",
+        "key": "principalLogin",
         "type": "text"
+      },
+      {
+        "key": "rights",
+        "type": "tags"
       },
       {
         "key": "expiresAt",
@@ -282,22 +299,21 @@
       {
         "key": "lastUsedAt",
         "type": "datetime",
-        "sortable": true
-      },
-      {
-        "key": "ipAllow",
-        "type": "text"
+        "sortable": true,
+        "empty_text": "auth.assistant.never"
       }
     ],
     "actions": [
       {
         "id": "revoke",
-        "role": "button",
+        "role": "delete",
         "function": "auth.token.revoke",
+        "icon": "trash-2",
         "params": {
           "id": "$id"
         },
-        "confirm": true
+        "confirm": true,
+        "row_only": true
       }
     ],
     "row_actions": [

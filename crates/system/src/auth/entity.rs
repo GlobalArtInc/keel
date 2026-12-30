@@ -481,6 +481,7 @@ pub mod principal {
         #[sea_orm(primary_key, auto_increment = false)]
         pub id: String,
         pub account_id: String,
+        pub login: String,
         pub level: String,
     }
 

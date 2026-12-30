@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::sea_query::LockType;
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+use keel_sdk::sea_orm::sea_query::{Condition, LockType};
+use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel_sdk::system::{
     PasswordMoment, PermissionCatalogue, PrincipalSource, Reach, ReachCaller, SignInReach,
 };
@@ -49,26 +49,84 @@ pub(super) async fn standings(
         .all(db)
         .await?;
     for row in rows {
-        let id: Id = row.id.parse().map_err(|_| {
-            KeelError::internal("keel.principal.error.id_unknown").param("id", row.id.as_str())
-        })?;
-        let level: Level = row
-            .level
-            .parse()
-            .map_err(|_| KeelError::internal("keel.principal.error.level_unknown"))?;
-        let standing = if level >= caller.level {
-            Standing::NotBelow(level)
-        } else {
-            let account: Id = row.account_id.parse().map_err(|_| {
-                KeelError::internal("keel.principal.error.account_unknown")
-                    .param("id", row.id.as_str())
-                    .param("account", row.account_id.as_str())
-            })?;
-            Standing::Below(account)
-        };
+        let (id, standing) = standing_of(&row, caller)?;
         seen.insert(id, standing);
     }
     Ok(Standings::Seen(seen))
+}
+
+fn standing_of(row: &principal::Model, caller: &Principal) -> Result<(Id, Standing)> {
+    let id: Id = row.id.parse().map_err(|_| {
+        KeelError::internal("keel.principal.error.id_unknown").param("id", row.id.as_str())
+    })?;
+    let level: Level = row
+        .level
+        .parse()
+        .map_err(|_| KeelError::internal("keel.principal.error.level_unknown"))?;
+    if strictly_below(level, caller).is_err() {
+        return Ok((id, Standing::NotBelow(level)));
+    }
+    let account: Id = row.account_id.parse().map_err(|_| {
+        KeelError::internal("keel.principal.error.account_unknown")
+            .param("id", row.id.as_str())
+            .param("account", row.account_id.as_str())
+    })?;
+    Ok((id, Standing::Below(account)))
+}
+
+pub(super) async fn page_below(
+    db: &Db,
+    caller: &Principal,
+    scope: &AccountScope,
+    permissions: &dyn PermissionCatalogue,
+    narrow: Condition,
+    limit: u64,
+) -> Result<Vec<principal::Model>> {
+    if read_refusal(caller, permissions).is_some() {
+        return Ok(Vec::new());
+    }
+    let levels: Vec<&str> = Level::ALL
+        .into_iter()
+        .filter(|level| strictly_below(*level, caller).is_ok())
+        .map(Level::as_str)
+        .collect();
+    let rows = scope
+        .apply(principal::Entity::find())
+        .filter(principal::Column::Level.is_in(levels))
+        .filter(narrow)
+        .order_by_asc(principal::Column::Id)
+        .limit(limit)
+        .all(db)
+        .await?;
+    let mut below = Vec::with_capacity(rows.len());
+    for row in rows {
+        if matches!(standing_of(&row, caller)?.1, Standing::Below(_)) {
+            below.push(row);
+        }
+    }
+    Ok(below)
+}
+
+pub(super) async fn logins(
+    db: &Db,
+    caller: &Principal,
+    scope: &AccountScope,
+    permissions: &dyn PermissionCatalogue,
+    ids: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, String>> {
+    let own = caller.id.to_string();
+    let others: Vec<&str> = ids.iter().copied().filter(|id| *id != own).collect();
+    let mut known = BTreeMap::from([(own, caller.login.clone())]);
+    if others.is_empty() || read_refusal(caller, permissions).is_some() {
+        return Ok(known);
+    }
+    let rows = scope
+        .apply(principal::Entity::find())
+        .filter(principal::Column::Id.is_in(others))
+        .all(db)
+        .await?;
+    known.extend(rows.into_iter().map(|row| (row.id, row.login)));
+    Ok(known)
 }
 
 fn read_refusal(caller: &Principal, permissions: &dyn PermissionCatalogue) -> Option<KeelError> {
