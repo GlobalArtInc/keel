@@ -692,9 +692,10 @@ ensure_tools() {
 
 download() {
   local url=$1 out=$2
+  local -a options=(-fsSL --connect-timeout 15 --retry 3 --retry-delay 2)
   case $url in
-    https://*) curl -fsSL --proto '=https' --proto-redir '=https' -o "$out" "$url" ;;
-    *) curl -fsSL -o "$out" "$url" ;;
+    https://*) curl "${options[@]}" --proto '=https' --proto-redir '=https' -o "$out" "$url" ;;
+    *) curl "${options[@]}" -o "$out" "$url" ;;
   esac
 }
 

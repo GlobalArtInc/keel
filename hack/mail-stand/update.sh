@@ -56,6 +56,11 @@ installs_the_release_before() {
   install_keel install-before.sh --channel beta --version "$BEFORE" && runs "$BEFORE"
 }
 
+shows_the_end_of_the_installer() {
+  echo "the last lines of the installer of keel $BEFORE:"
+  tail -n 40 work/install.log
+}
+
 is_updated() {
   local pid
   pid=$(systemctl show --value --property MainPID keel.service)
@@ -244,7 +249,7 @@ scenario() {
   AFTER=$(cat channel/version)
   PRODUCTS=dns,panel
   must P1 "keel $BEFORE with the products dns and panel" "installed" "it is not" installs_the_release_before \
-    || return 0
+    || { shows_the_end_of_the_installer >&2; return 0; }
   must P2 "the BIND of the panel" "it is the resolver of the server" "it is not" asks_bind || return 0
   must P2 "two accounts, each with a zone, a user, a mail domain and a mailbox" "made by the panel" \
     "they are not" owners || return 0
