@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot } from '@globalart/keel/meta';
 import { KeelNavigation } from '@globalart/keel/renderer';
 import { KeelLayoutComponent, KeelWorkspace, keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient } from '@globalart/keel/testing';
-import { PhxTabsService } from '@globalart/phoenix-ui';
+import { PhxTabBarComponent, PhxTabsService, type PhxTab } from '@globalart/phoenix-ui';
 
 const BOOT = resolve(__dirname, '../../../../../contracts/fixtures/boot.json');
 const PARENT = '/f/dns.zone.list';
@@ -120,18 +121,11 @@ function parentGone(): void {
 }
 
 describe('what the strip asks for goes through the rules of the workspace', () => {
-  beforeEach(() => {
-    localStorage.clear();
-    Object.defineProperty(globalThis, 'CSS', {
-      configurable: true,
-      value: { escape: (value: string) => value.replace(/[^\w-]/g, '\\$&') },
-    });
-  });
+  beforeEach(() => localStorage.clear());
 
   afterEach(() => {
     TestBed.resetTestingModule();
     jest.restoreAllMocks();
-    Reflect.deleteProperty(globalThis, 'CSS');
     localStorage.clear();
   });
 
@@ -186,9 +180,15 @@ describe('what the strip asks for goes through the rules of the workspace', () =
     everythingGone();
   });
 
-  it.each(['Move left', 'Pin'])('%s in the menu takes the block to the front', async (item) => {
+  it.each<[string, (bar: PhxTabBarComponent, parent: PhxTab, other: PhxTab) => void]>([
+    ['a move', (bar, parent, other) => bar.move.emit({ tab: parent, before: other })],
+    ['a pin', (bar, parent) => bar.pin.emit({ tab: parent, pinned: true })],
+  ])('%s asked for by the strip takes the block to the front', async (_what, act) => {
     const fixture = await open(CHILD);
-    await fromMenu(fixture, 1, item);
+    const bar = fixture.debugElement.query(By.directive(PhxTabBarComponent))
+      .componentInstance as PhxTabBarComponent;
+    const [other, parent] = TestBed.inject(PhxTabsService).tabs();
+    act(bar, parent as PhxTab, other as PhxTab);
     await settle(fixture);
     expect(ids()).toEqual([PARENT, CHILD, OTHER_ID]);
   });
