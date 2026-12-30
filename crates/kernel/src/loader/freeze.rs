@@ -1151,6 +1151,7 @@ fn widget_name(kind: WidgetKind) -> &'static str {
         WidgetKind::Stat => "stat",
         WidgetKind::Props => "props",
         WidgetKind::Chart => "chart",
+        WidgetKind::Offer => "offer",
     }
 }
 
@@ -2013,7 +2014,7 @@ impl Freezer {
                     }
                 }
             }
-            WidgetKind::Stat | WidgetKind::Props => {
+            WidgetKind::Stat | WidgetKind::Props | WidgetKind::Offer => {
                 if query.is_some() {
                     faults.push("is set on a widget that takes none".to_owned());
                 }
@@ -2283,9 +2284,10 @@ impl Freezer {
                 (None, _) => Some("not registered"),
                 (Some(_), _) if !placed.insert(widget.func()) => Some("already on the dashboard"),
                 (Some(Kind::List), WidgetKind::List)
-                | (Some(Kind::Get), WidgetKind::Stat | WidgetKind::Props | WidgetKind::Chart) => {
-                    None
-                }
+                | (
+                    Some(Kind::Get),
+                    WidgetKind::Stat | WidgetKind::Props | WidgetKind::Chart | WidgetKind::Offer,
+                ) => None,
                 (Some(_), WidgetKind::List) => Some("not a list function"),
                 (Some(_), _) => Some("not a get function"),
             };

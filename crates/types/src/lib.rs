@@ -43,7 +43,8 @@ pub use event::{
 };
 pub use expr::{Context, Expr};
 pub use home::{
-    HomeBody, HomeCard, HomeLine, HomePayload, HomePoint, HomeQuery, HomeRange, HomeState,
+    HomeBody, HomeCard, HomeLine, HomeOffer, HomeOfferItem, HomePayload, HomePoint, HomeQuery,
+    HomeRange, HomeState,
 };
 pub use id::Id;
 pub use instance::{

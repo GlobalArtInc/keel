@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::boot::StatValue;
 use crate::descriptor::Descriptor;
@@ -86,6 +86,32 @@ pub enum HomeBody {
         range: HomeRange,
         lines: Vec<HomeLine>,
     },
+    Offer {
+        offer: HomeOffer,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct HomeOffer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub items: Vec<HomeOfferItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct HomeOfferItem {
+    pub id: String,
+    pub name: String,
+    pub note: String,
+    pub icon: String,
+    pub hue: u16,
+    pub action: String,
+    pub screen: String,
+    pub params: Map<String, Value>,
+    pub main: bool,
+    pub disabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -144,7 +170,13 @@ mod tests {
                   "labels": { "a.options": [{ "value": "1", "label": "One" }] } } } },
                 { "func": "a.chart", "title": "a", "target": "a", "state": { "phase": "ready", "body": {
                   "kind": "chart", "range": "today", "lines": [{ "key": "a.load", "label": "a.load",
-                  "unit": "percent", "points": [{ "at": "2026-12-24T10:00:00Z", "value": 7.5 }] }] } } }
+                  "unit": "percent", "points": [{ "at": "2026-12-24T10:00:00Z", "value": 7.5 }] }] } } },
+                { "func": "a.offer", "title": "a", "target": "b", "state": { "phase": "ready", "body": {
+                  "kind": "offer", "offer": { "text": "Pick one", "more": "All", "items": [{ "id": "one",
+                  "name": "One", "note": "Files", "icon": "cloud", "hue": 200, "action": "Install",
+                  "screen": "a.install", "params": { "app": "one" }, "main": true, "disabled": false }] } } } },
+                { "func": "a.empty", "title": "a", "target": "a", "state": { "phase": "ready", "body": {
+                  "kind": "offer", "offer": { "items": [] } } } }
             ],
             "badges": { "a.open": "2" },
             "descriptors": []

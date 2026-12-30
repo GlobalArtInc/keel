@@ -20,7 +20,13 @@ import { BreakpointObserver } from '@angular/cdk/layout';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { KeelBoot, KeelI18n, PROBLEM_LIST } from '@globalart/keel/client';
-import type { BootShortcut, BootWidget, CallError, HomeQuery } from '@globalart/keel/meta';
+import type {
+  BootShortcut,
+  BootWidget,
+  CallError,
+  HomeOffer,
+  HomeQuery,
+} from '@globalart/keel/meta';
 import { lookup } from '@globalart/keel/meta';
 import {
   RETRY_KEY,
@@ -64,6 +70,7 @@ import {
   withTileHidden,
 } from './layout';
 import { KeelHomeListComponent, DEFAULT_WIDGET_LIMIT, limitOf } from './list.component';
+import { KeelHomeOfferComponent } from './offer.component';
 import { KeelHomePropsComponent } from './props.component';
 import { startRefresh } from './refresh';
 import { KeelHomeSettingsComponent, type ToggleChoice } from './settings.component';
@@ -74,6 +81,7 @@ export const HOME_OPEN_KEY = 'keel.shell.home.open';
 export const HOME_TITLE_KEY = 'keel.shell.home.title';
 const HOME_EMPTY_KEY = 'keel.shell.home.empty';
 const HOME_TILES_EMPTY_KEY = 'keel.shell.home.tiles_empty';
+const HOME_HIDE_KEY = 'keel.shell.home.hide';
 const HOME_DRAG_KEY = 'keel.shell.home.drag';
 const HOME_SPARKLINE_KEY = 'keel.shell.home.sparkline';
 const HOME_UNIT_PREFIX = 'keel.shell.home.unit.';
@@ -89,6 +97,11 @@ const BADGE_KEY = 'badge:';
 const LOADING: WidgetState = { phase: 'loading' };
 
 export { DEFAULT_WIDGET_LIMIT, limitOf };
+
+export interface OfferCard {
+  widget: BootWidget;
+  offer: HomeOffer;
+}
 
 export interface LayoutPatch {
   widgets?: readonly BootWidget[];
@@ -109,6 +122,7 @@ export interface LayoutPatch {
     PhxTextButtonComponent,
     PhxSkeletonComponent,
     KeelNotFoundComponent,
+    KeelHomeOfferComponent,
     KeelHomeTilesComponent,
     KeelHomeStatComponent,
     KeelHomePropsComponent,
@@ -132,6 +146,20 @@ export interface LayoutPatch {
           (restoreCards)="restoreCards()"
         />
       </phx-page-header>
+      @for (card of offers(); track card.widget.func) {
+        @defer (on immediate) {
+          <keel-home-offer
+            [attr.data-widget-func]="card.widget.func"
+            data-widget-kind="offer"
+            [title]="titleOf(card.widget)"
+            [offer]="card.offer"
+            [moreUrl]="urlOf(card.widget)"
+            [hideLabel]="hideLabel()"
+            (more)="open($event, card.widget)"
+            (hide)="toggleCard(card.widget.func)"
+          />
+        }
+      }
       @if (tiles().length > 0) {
         @if (shownTiles().length > 0) {
           <keel-home-tiles class="tiles" [tiles]="shownTiles()" [badges]="badges()" />
@@ -240,7 +268,7 @@ export interface LayoutPatch {
             </phx-widget-grid>
           }
         </div>
-      } @else if (failure() === null && stats().length === 0 && widgets().length > 0) {
+      } @else if (failure() === null && stats().length === 0 && offers().length === 0 && carded()) {
         <p class="empty" data-empty="cards">{{ emptyLabel() }}</p>
       }
     }
@@ -353,7 +381,22 @@ export class KeelHomeComponent {
     this.visible().filter((widget) => widget.kind === 'stat'),
   );
   protected readonly cards = computed(() =>
-    this.visible().filter((widget) => widget.kind !== 'stat' && !this.vacant(widget)),
+    this.visible().filter(
+      (widget) => widget.kind !== 'stat' && widget.kind !== 'offer' && !this.vacant(widget),
+    ),
+  );
+  protected readonly offers = computed<OfferCard[]>(() =>
+    this.visible().flatMap((widget) => {
+      const state = this.stateOf(widget);
+      return state.phase === 'ready' &&
+        state.body.kind === 'offer' &&
+        state.body.offer.items.length > 0
+        ? [{ widget, offer: state.body.offer }]
+        : [];
+    }),
+  );
+  protected readonly carded = computed(() =>
+    this.widgets().some((widget) => widget.kind !== 'offer'),
   );
   protected readonly order = computed(() => this.cards().map((widget) => widget.func));
   private readonly narrow = toSignal(
@@ -392,6 +435,7 @@ export class KeelHomeComponent {
   protected readonly dragLabel = computed(() => this.i18n.t(HOME_DRAG_KEY));
   protected readonly sparklineLabel = computed(() => this.i18n.t(HOME_SPARKLINE_KEY));
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));
+  protected readonly hideLabel = computed(() => this.i18n.t(HOME_HIDE_KEY));
   protected readonly locale = computed(() => this.i18n.lang() ?? undefined);
   protected readonly failureText = computed(() => {
     const error = this.failure();

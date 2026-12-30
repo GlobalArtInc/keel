@@ -2232,6 +2232,22 @@
             "range",
             "lines"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "offer": {
+              "$ref": "#/$defs/HomeOffer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "offer"
+            }
+          },
+          "required": [
+            "kind",
+            "offer"
+          ]
         }
       ]
     },
@@ -2282,6 +2298,83 @@
         "label",
         "unit",
         "points"
+      ]
+    },
+    "HomeOffer": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HomeOfferItem"
+          }
+        },
+        "more": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "HomeOfferItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "hue": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "action": {
+          "type": "string"
+        },
+        "screen": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "main": {
+          "type": "boolean"
+        },
+        "disabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "note",
+        "icon",
+        "hue",
+        "action",
+        "screen",
+        "params",
+        "main",
+        "disabled"
       ]
     },
     "HomePayload": {
@@ -3897,7 +3990,8 @@
         "stat",
         "list",
         "props",
-        "chart"
+        "chart",
+        "offer"
       ]
     },
     "WidgetQuery": {
