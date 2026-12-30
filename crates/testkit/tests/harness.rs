@@ -1,7 +1,7 @@
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
@@ -676,6 +676,16 @@ async fn a_test_pool_closes_the_connections_a_burst_opened_once_they_idle() {
     assert!(connections(&test, &storage).await <= 2);
     storage.close().await.expect("the pool closes");
     test.finish().await;
+}
+
+#[tokio::test]
+async fn a_finished_harness_keeps_no_composition_in_memory() {
+    for _ in 0..2 {
+        let harness = Harness::new().module(&SAMPLE).boot().await;
+        let registry = Arc::downgrade(harness.registry());
+        harness.finish().await;
+        assert_eq!(registry.strong_count(), 0);
+    }
 }
 
 #[tokio::test]
