@@ -97,11 +97,15 @@ jobs:
       - name: Unpack keel
         run: mkdir -p "$STAND_KEEL" && tar -C "$STAND_KEEL" -xzf stand-keel.tar.gz
 
+      - name: Name the week, since the image of Debian is the latest one
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >>"$GITHUB_OUTPUT"
+
       - name: Cache the Debian 13 cloud image
         uses: actions/cache@v4
         with:
           path: .image-cache
-          key: debian-trixie-genericcloud-amd64-v1
+          key: debian-trixie-genericcloud-amd64-${{ steps.week.outputs.week }}
 
       - name: Install QEMU and cloud-image-utils, and open /dev/kvm
         run: |

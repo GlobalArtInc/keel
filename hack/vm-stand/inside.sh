@@ -285,7 +285,7 @@ has_no_system_package() {
 has_the_parts() {
   [ -x /usr/sbin/libvirtd ] && [ -x /usr/sbin/virtlogd ] && [ -f /etc/libvirt/qemu.conf ] \
     && getent passwd libvirt-qemu && getent group kvm && systemctl is-enabled libvirtd.service \
-    && systemctl is-active libvirtd.socket virtlogd.socket
+    && systemctl is-active libvirtd.socket && systemctl is-active virtlogd.socket
 }
 agent_is_new() {
   local pid
@@ -445,6 +445,11 @@ fetch() {
     job: {"image-fetch": {storage: "local", url: "https://cloud.debian.org/stand.qcow2",
       addresses: ["194.71.11.173"], digest: $digest, format: "qcow2"}}}'
 }
+leaves_the_disk_of_the_system_alone() {
+  [ "$STATUS" = 0 ] \
+    && says "the storage local at $VOLUME: it lies on the volume of the system, which the disks of machines would fill" \
+    && says "the server is not ready for machines yet: storages"
+}
 phase_volume_gone() {
   note W2 "the state of the system without the disk" "$(timeout 180 systemctl is-system-running --wait || true)"
   verdict W3 "the volume" "not mounted, its directory on the disk of the system is there" \
@@ -459,7 +464,9 @@ phase_volume_gone() {
   verdict W7 "an image to be fetched into the storage" "refused" "it is not" \
     agent_refuses vm.job.start "$(fetch)"
   keel_vm
-  verdict W8 "keel vm setup without the disk" "it names the storage" "it does not" says "storage"
+  verdict W8 "keel vm setup without the disk" \
+    "it does not take the storage on the disk of the system, and ends with 0 since all else is ready" \
+    "it does not say so, or ended with $STATUS" leaves_the_disk_of_the_system_alone
   verdict W9 "the directory on the disk of the system" "empty" "$(under_the_volume | xargs)" \
     stays_empty
 }
