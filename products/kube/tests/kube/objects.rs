@@ -1,4 +1,6 @@
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -115,6 +117,30 @@ pub(crate) fn paths(fake: &Fake) -> Vec<String> {
     let mut paths: Vec<String> = fake.seen().into_iter().map(|seen| seen.path).collect();
     paths.sort();
     paths
+}
+
+#[derive(Default)]
+struct PauseReads {
+    begun: Mutex<BTreeSet<String>>,
+    news: Condvar,
+}
+
+impl PauseReads {
+    fn begin(&self, seen: &Seen) {
+        let mut begun = self.begun.lock().expect("the reads");
+        begun.insert(plural(seen).to_owned());
+        self.news.notify_all();
+    }
+
+    fn wait_for(&self, seen: &Seen) {
+        let begun = self.begun.lock().expect("the reads");
+        let is_missing = |begun: &mut BTreeSet<String>| !begun.contains(plural(seen));
+        drop(self.news.wait_while(begun, is_missing).expect("the reads"));
+    }
+}
+
+fn plural(seen: &Seen) -> &str {
+    seen.path.rsplit('/').next().unwrap_or_default()
 }
 
 const SNAPSHOT_LASTS: Duration = Duration::from_secs(5);
@@ -414,16 +440,28 @@ async fn ingresses_show_their_own_columns_and_a_hostile_row_leads_nowhere() {
 
 #[tokio::test]
 async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_of_it() {
-    let fake = Fake::start(|seen| match seen.path.as_str() {
-        _ if !seen.query.contains("includeObject") => Answer::Json(200, json!({ "items": [] })),
+    let pauses = PauseReads::default();
+    let fake = Fake::start(move |seen| match seen.path.as_str() {
+        _ if !seen.query.contains("includeObject") => {
+            pauses.begin(seen);
+            Answer::Json(200, json!({ "items": [] }))
+        }
         "/apis/source.toolkit.fluxcd.io/v1/gitrepositories" => {
             table(&["Name"], &[row("shop", "apps", json!(["apps"]))], "")
         }
         "/apis/source.toolkit.fluxcd.io/v1/helmcharts" => {
             table(&["Name"], &[row("shop", "web", json!(["web"]))], "")
         }
-        "/apis/source.toolkit.fluxcd.io/v1/buckets" => Answer::Json(403, json!({})),
-        _ => Answer::Json(404, json!({ "message": "not found" })),
+        "/apis/source.toolkit.fluxcd.io/v1/buckets" => {
+            pauses.wait_for(seen);
+            Answer::Json(403, json!({}))
+        }
+        path => {
+            if path.starts_with("/apis/source.toolkit.fluxcd.io/") {
+                pauses.wait_for(seen);
+            }
+            Answer::Json(404, json!({ "message": "not found" }))
+        }
     });
     let harness = seeded().await;
     attach(&harness, &fake, "view", "null").await;
@@ -439,6 +477,8 @@ async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_
     assert_ne!(whole["notes"], Value::Null, "the buckets were refused");
     assert_eq!(whole["heading"], Value::Null);
     let read = paths(&fake);
+    let of_buckets = read.iter().filter(|path| path.ends_with("/buckets"));
+    assert_eq!(of_buckets.count(), 2, "the rows and what is suspended");
     for (plural, kind, expected, is_refused) in [
         ("gitrepositories", "GitRepository", vec!["apps"], false),
         ("buckets", "Bucket", vec![], true),

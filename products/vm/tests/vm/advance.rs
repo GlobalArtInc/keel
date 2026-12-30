@@ -34,7 +34,8 @@ pub const IMAGES: &str =
     "SELECT name || ' ' || state || ' ' || min_disk_mib FROM vm_image ORDER BY 1";
 const COPIES: &str = "SELECT to_json(copy)::text FROM vm_image_copy copy";
 const INTERRUPTED: &str = "vm.image.error.interrupted";
-const NO_LOOK_AFTER_A_POLL: &str = "UPDATE vm_node SET answered = asked + 1000000";
+pub const NO_LOOK_AFTER_A_POLL: &str = "UPDATE vm_node SET answered = asked + 1000000";
+pub const LOOK_AFTER_A_POLL: &str = "UPDATE vm_node SET answered = asked";
 
 static MIRRORS: ModuleDef = ModuleDef {
     id: "vm_test_mirrors",
