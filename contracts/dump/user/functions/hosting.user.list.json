@@ -114,8 +114,13 @@
               "null"
             ]
           },
-          "shell": {
-            "type": "boolean"
+          "databaseCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
           },
           "state": {
             "type": "string"
@@ -163,20 +168,11 @@
             ],
             "format": "uint64",
             "minimum": 0
-          },
-          "databaseCount": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0
           }
         },
         "required": [
           "id",
           "name",
-          "shell",
           "state",
           "signIn",
           "canSetPassword",

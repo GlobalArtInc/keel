@@ -18,6 +18,10 @@
       },
       "shell": {
         "type": "boolean",
+        "default": null,
+        "x-keel": {
+          "level": "admin"
+        },
         "x-ui": {
           "control": "checkbox",
           "caption": "hosting.user.caption.shell",
@@ -277,8 +281,7 @@
       }
     },
     "required": [
-      "id",
-      "shell"
+      "id"
     ],
     "$defs": {
       "Id": {
@@ -418,7 +421,35 @@
           "shell",
           "certificates",
           "apiTokens"
-        ]
+        ],
+        "show_if": {
+          "and": [
+            {
+              "ne": [
+                "$principal.level",
+                "user"
+              ]
+            },
+            {
+              "or": [
+                {
+                  "ne": [
+                    "$principal.level",
+                    "reseller"
+                  ]
+                },
+                {
+                  "not": {
+                    "truthy": "owner"
+                  }
+                },
+                {
+                  "empty": "ownerLogin"
+                }
+              ]
+            }
+          ]
+        }
       }
     ],
     "fields": {

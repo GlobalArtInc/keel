@@ -235,7 +235,7 @@ async fn a_row_not_compared_yet_locks_and_changes_its_own_account_and_no_other()
     for id in [&moved, &own] {
         let edited = harness
             .call(
-                Who::A1,
+                Who::Admin,
                 "hosting.user.edit",
                 json!({ "id": id, "shell": true }),
             )

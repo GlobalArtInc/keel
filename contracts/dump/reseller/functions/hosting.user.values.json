@@ -51,8 +51,15 @@
           "null"
         ]
       },
-      "shell": {
-        "type": "boolean"
+      "dnsZonesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller",
+          "component": "dns"
+        }
       },
       "state": {
         "type": "string"
@@ -108,14 +115,14 @@
           "level": "reseller"
         }
       },
-      "dnsZonesHint": {
+      "mailboxesHint": {
         "type": [
           "string",
           "null"
         ],
         "x-keel": {
           "level": "reseller",
-          "component": "dns"
+          "component": "hosting.mail"
         }
       },
       "certificates": {
@@ -137,7 +144,7 @@
           "level": "reseller"
         }
       },
-      "mailboxesHint": {
+      "mailDomainsHint": {
         "type": [
           "string",
           "null"
@@ -297,22 +304,11 @@
           "level": "reseller",
           "component": "hosting.ftp"
         }
-      },
-      "mailDomainsHint": {
-        "type": [
-          "string",
-          "null"
-        ],
-        "x-keel": {
-          "level": "reseller",
-          "component": "hosting.mail"
-        }
       }
     },
     "required": [
       "id",
       "name",
-      "shell",
       "state",
       "signIn",
       "owner"

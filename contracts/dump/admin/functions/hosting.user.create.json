@@ -24,7 +24,10 @@
       },
       "shell": {
         "type": "boolean",
-        "default": false
+        "default": false,
+        "x-keel": {
+          "level": "admin"
+        }
       },
       "account": {
         "anyOf": [

@@ -187,15 +187,6 @@
           "helpFrom": "dnsZonesHint"
         }
       },
-      "shell": {
-        "type": "boolean",
-        "default": false,
-        "x-ui": {
-          "control": "checkbox",
-          "caption": "hosting.user.caption.shell",
-          "help": "hosting.user.hint.shell"
-        }
-      },
       "certificates": {
         "type": "boolean",
         "default": null,
@@ -337,7 +328,6 @@
       {
         "id": "access",
         "fields": [
-          "shell",
           "certificates",
           "apiTokens"
         ]

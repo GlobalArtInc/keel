@@ -121,8 +121,9 @@
               "null"
             ]
           },
-          "shell": {
-            "type": "boolean"
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
           },
           "state": {
             "type": "string"
@@ -182,17 +183,12 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
           }
         },
         "required": [
           "id",
           "accountId",
           "name",
-          "shell",
           "state",
           "signIn",
           "canSetPassword",

@@ -16,8 +16,15 @@
     "title": "HostingUserDefaults",
     "type": "object",
     "properties": {
-      "shell": {
-        "type": "boolean"
+      "dnsZonesHint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller",
+          "component": "dns"
+        }
       },
       "mailLink": {
         "type": "boolean"
@@ -186,20 +193,9 @@
           "level": "reseller",
           "component": "hosting.mail"
         }
-      },
-      "dnsZonesHint": {
-        "type": [
-          "string",
-          "null"
-        ],
-        "x-keel": {
-          "level": "reseller",
-          "component": "dns"
-        }
       }
     },
     "required": [
-      "shell",
       "mailLink",
       "certificates",
       "apiTokens"

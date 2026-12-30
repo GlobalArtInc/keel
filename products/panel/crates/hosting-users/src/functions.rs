@@ -59,6 +59,7 @@ struct UserCreate {
     #[schemars(length(min = 1, max = 32), pattern(NAME), extend("x-ui" = json!({ "help": "hosting.user.hint.name" })))]
     name: String,
     #[serde(default)]
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     shell: bool,
     #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": "keel.account.options" })))]
     account: Option<Id>,
@@ -148,6 +149,11 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                 (crate::rows::PROBLEM_MISSING, Tone::Danger),
                 (crate::rows::PROBLEM_UNCONFIRMED, Tone::Warning),
             ]))
+            .column(
+                Column::new("shell", ColumnType::Boolean)
+                    .level(Level::Admin)
+                    .sortable(),
+            )
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)

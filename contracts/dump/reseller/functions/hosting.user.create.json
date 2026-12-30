@@ -22,9 +22,15 @@
           "help": "hosting.user.hint.name"
         }
       },
-      "shell": {
-        "type": "boolean",
-        "default": false
+      "comment": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 2000,
+        "x-keel": {
+          "level": "reseller"
+        }
       },
       "account": {
         "anyOf": [
@@ -59,16 +65,6 @@
           "null"
         ],
         "maxLength": 200
-      },
-      "comment": {
-        "type": [
-          "string",
-          "null"
-        ],
-        "maxLength": 2000,
-        "x-keel": {
-          "level": "reseller"
-        }
       }
     },
     "required": [
@@ -167,8 +163,7 @@
       {
         "id": "main",
         "fields": [
-          "name",
-          "shell"
+          "name"
         ]
       },
       {

@@ -16,22 +16,6 @@
       "id": {
         "$ref": "#/$defs/Id"
       },
-      "shell": {
-        "type": "boolean",
-        "x-ui": {
-          "control": "checkbox",
-          "caption": "hosting.user.caption.shell",
-          "help": "hosting.user.hint.shell"
-        }
-      },
-      "fullName": {
-        "type": [
-          "string",
-          "null"
-        ],
-        "maxLength": 200,
-        "default": null
-      },
       "home": {
         "type": [
           "string",
@@ -41,11 +25,18 @@
         "x-ui": {
           "helpFrom": "homeHint"
         }
+      },
+      "fullName": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200,
+        "default": null
       }
     },
     "required": [
-      "id",
-      "shell"
+      "id"
     ],
     "$defs": {
       "Id": {
@@ -155,9 +146,34 @@
       },
       {
         "id": "access",
-        "fields": [
-          "shell"
-        ]
+        "show_if": {
+          "and": [
+            {
+              "ne": [
+                "$principal.level",
+                "user"
+              ]
+            },
+            {
+              "or": [
+                {
+                  "ne": [
+                    "$principal.level",
+                    "reseller"
+                  ]
+                },
+                {
+                  "not": {
+                    "truthy": "owner"
+                  }
+                },
+                {
+                  "empty": "ownerLogin"
+                }
+              ]
+            }
+          ]
+        }
       }
     ],
     "fields": {
