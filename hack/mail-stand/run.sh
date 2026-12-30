@@ -20,7 +20,8 @@ Boots a clean Debian 13 cloud image in QEMU as the containers stand does and pro
 the mail that the programs of a server send, as the product panel sets it up.
 
 fresh installs keel of this tree: which letters are signed, that every letter arrives whatever
-happens to the signer, and who may reach its socket and keys: see fresh.sh.
+happens to the signer, who may reach its socket and keys, and what the agent does with the keys and
+the table when the panel user asks it: see fresh.sh.
 
 update installs keel $BEFORE, a release without the signer, or the one \$STAND_BEFORE names, updates
 it to keel of this tree and finishes the row Mail of the components, with letters on their way all
@@ -69,7 +70,7 @@ installer_of_the_release() {
 copy_stand() {
   local kit=$WORK/kit part=bin
   mkdir -p "$kit"
-  cp fresh.sh update.sh mail.sh ../containers-stand/lib.sh "$kit/"
+  cp fresh.sh update.sh mail.sh ask-agent.py ../containers-stand/lib.sh "$kit/"
   if [ "$SCENARIO" = update ]; then
     part=channel
     cp "$STAND_KEEL/release.pub" "$kit/"

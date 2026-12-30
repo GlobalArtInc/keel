@@ -117,6 +117,7 @@ regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
 ring = "0.17"
 roxmltree = "0.21"
+rsa = "0.9"
 rust-embed = { version = "8", features = ["debug-embed"] }
 rustix = { version = "1", features = ["event", "fs", "process"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

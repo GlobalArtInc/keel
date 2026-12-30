@@ -1497,7 +1497,7 @@ typed:
 | `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=<home>`, so a tenant never serves another tenant's files through a link, the document root and the directories above it included (see below), and a suspended site answers `403` inside `location /`, after the challenge location; a site with a `target` forwards `location /` to an application of a near address, which the template checks itself (see below); the document root and its first page are made as the hosting user before the server block; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
 | `hosting-ssl` | `certs` (`keel-panel-<id>.crt` `0644` and `.key` `0600`, a fresh id per installation so the previous pair stays valid until `nginx -t` accepts the new block), `acme` (`keel-panel-<token>`, served by a regex location through `alias` and removed when the order ends) | the server block again with `listen 443 ssl` |
 | `hosting-db` | `dumps` | `mariadb.exec`; the `exec_allow` entries `mariadb` and `mariadb-dump` |
-| `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest` |
+| `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest`; the contributed operations `hosting.mail.key.*` and `hosting.mail.sign.*` of the class `mail_signing` (see "The keys that sign the mail") |
 | `hosting-ftp` | `ftp` (`keel-panel-passwd`, one `login:hash` line per active account, SHA-512 crypt with 5000 rounds, as `pam_pwdfile` reads through crypt(3)), `ftp-users` (an account root: one file per login, whose `guest_username` maps the session onto the site's hosting user and `local_root` sets the chroot) | `panel/vsftpd-passwd.j2` and `panel/vsftpd-user.conf.j2`, both root's with mode `0600` and checked by `vsftpd.check`, which parses the configuration and exits at the version flag before binding; vsftpd reads both at each login, so nothing is reloaded |
 | `hosting-backup` | `backups` (`keel-panel-<backup id>.tar.zst` with `manifest.json`, `files/`, `databases/<name>.sql`, `postgresql/<name>.dump` and `mail/<address>/`), `dumps` | the contributed operations `hosting.backup.pack`, `hosting.backup.unpack` and `hosting.backup.vouch` of the class `backup`, which the section grants with the roots it may reach (`archives`, `homes`, `maildirs`, `dumps` and, for an archive that comes back, `transfer`, the root of that name when the key is missing) |
 | `hosting-services` | none | `host.service.*` over the policy's one `services` list, shared by every product |
@@ -2348,6 +2348,71 @@ the aliases of a site and the aliases and forwards of a mailbox, an empty text c
 empty `directory` of an FTP login is the document root of its site, and `php` sent as `null` turns PHP
 off. `hosting.site.config.set` answers the fields the call named and no other; what is saved is read
 with `hosting.site.config.get`.
+
+### The keys that sign the mail
+
+The signer of the mail of local programs ([09-operations.md](09-operations.md)) reads two things in
+`/var/lib/keel-panel-dkim`: the private keys, `<domain>_<selector>.key`, and the table `signers`, which
+says which user may sign for which domain. Both are written by five operations that `hosting-mail`
+contributes under the class `mail_signing` of `panel`. The class has no keys of its own and the
+operations take no path: the directory, the files and the sealing key are fixed in the agent. Nothing in
+the panel calls them yet.
+
+| Operation | Takes | Answers |
+|---|---|---|
+| `hosting.mail.key.make` | `domain`, `selector` | `publicKey`, the value of `p=` in the record, and `sealed`. The agent generates an RSA key of 2048 bits in its own process. When the key is there already, the same one is told again |
+| `hosting.mail.key.place` | `domain`, `selector`, `sealed` | `publicKey`. Writes the key out of its sealed copy after a restore; another key under that name is replaced |
+| `hosting.mail.key.remove` | `domain`, `selector` | `removed`, `false` when it was not there |
+| `hosting.mail.sign.set` | `signers`, the whole table as a list of `uid`, `domain`, `selector` | `skipped`, the rows left out because their key is not there, and `doubt` |
+| `hosting.mail.sign.state` | nothing | `running` and `listening`, whether the unit of the signer is active and its socket takes a connection; `hostname`, the `myhostname` of postfix; `keys`, each with its `publicKey` or `null` for a file that is no key; and `doubt` |
+
+**What the agent checks itself.** A domain is two or more labels of lowercase letters, digits and inner
+hyphens, at most 253 bytes, and so is the name of the record made from it. A selector is one such label
+of at most 32 bytes. A user of the table is root or has a number from 1000 on, 65534 and 65535 aside, so
+neither `www-data` nor `keel` can be given a domain. The table has at most 10 000 rows and names a user
+and a domain once. Anything else is `host.error.args`, and nothing is written. The refusal repeats no
+domain, selector or sealed key of the call.
+
+**The private key stays with the agent.** It is in no answer, no journal line and no error. `sealed` is
+the key under ChaCha20-Poly1305 with a random nonce, bound to its domain and selector as additional
+data. The sealing key is `/etc/keel/mail-keys.key`, which the panel cannot read, so the panel can keep
+`sealed` in its database and its backups and never open it. The agent takes the sealing key only from a
+plain file of root with no rights for others. A copy that is damaged, sealed for another name or sealed
+on a server with another key is refused with `host.error.policy`, and nothing is written.
+
+**Files.** The directory is opened once without following a link and has to be root's and closed to
+writers. A file is written beside its target with `O_EXCL` and `O_NOFOLLOW`, gets the group of the
+directory, `keel-mail-filter`, and `0640`, and is renamed over the target. So the signer never sees half
+a table, a link in the place of a file is not followed, and a write that was cut off leaves one file
+`.new`, which only root and the signer can read and the next write removes. A link or a file that is no
+key in the place of a key fails `make`, which never replaces what it cannot read, while `place` and
+`remove` take it away. A file that is right already is not written again. The four operations that
+change something take one object, so they run one after another and never meet in the directory; none of
+them takes the lock of the host.
+
+**The table is only as good as the wiring of postfix.** The signer believes the header that
+`keel-cleanup` puts on a letter. Root may change postfix at any time, so `hosting.mail.sign.set` asks
+`postconf` for the wiring in force before every write. When it is not safe, or postfix cannot be asked,
+the agent writes an empty table, which ends every signature, and says why in `doubt`: a `reason` for the
+panel and a `detail` for people.
+
+| `reason` | When |
+|---|---|
+| `unread` | `postconf` is missing, fails or does not end |
+| `own_filter` | what the setup refuses with `own_milter`: a filter or checks of root for this mail, or `no_header_body_checks` |
+| `not_wired` | `pickup` does not lead to `keel-cleanup`, or a service of that name does not use the rules and the socket of keel |
+| `other_service` | another service than `pickup` names `keel-cleanup`; a letter from the network would get there with a header of its own making |
+| `sender_line` | `mail_name` holds a control character, or `myhostname` is empty or holds a space or a control character: the rules would not know the line in which postfix names the sender, and a forged one would be the only one left |
+
+The rules live in the module `wiring` of `hosting-mail`. The setup of the bundle uses the same ones, and
+the last two reasons are the ones the operation adds. The check reads the files of postfix: a service
+that root has taken out of `master.cf` stays in force until postfix is reloaded. Between two writes the
+table stays as it is, so a wiring that root makes unsafe later is noticed by the next call and not
+before it.
+
+A panel that was taken over can bind any user the table takes to any domain that has a key here, and so
+have a site of its own send signed letters of that domain, and it can remove keys. It cannot carry a key
+away, and it cannot make the signer believe a letter that came from the network.
 
 ### PostgreSQL for clients
 

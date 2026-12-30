@@ -213,6 +213,8 @@ scenario() {
   verdict F4 "agent.yaml" "the class of the signer is added and nothing else, the old file is kept" \
     "other changes" adds_the_class_alone
   verdict F4 "the host agent" "it has read the new policy" "it has not" agent_is_new
+  verdict F4 "hosting.mail.sign.state as the panel user" "the signer listens, there are no keys" \
+    "it does not say so" state_is '.running and .listening and .doubt == null and .keys == []'
   verdict F5 "a second Turn on" "no task, and nothing changes" "it changes something" repeats_quietly
   verdict F5 "a second setup" "it changes no file, no package and restarts nothing" \
     "it changes something" changes_nothing

@@ -1,113 +1,14 @@
 use std::ops::Range;
 
 use keel::setup::Fault;
+use keel_hosting_mail::wiring::{
+    CLEANUP_NAME, Entry, MAIN_CF, MASTER_CF, OURS, PICKUP, names_ours,
+};
 
-use super::super::{Line, MAIN_CF, value_of};
-
-pub(super) const FILE: &str = "/etc/postfix/master.cf";
-pub(super) const CLEANUP: &str = "cleanup";
-pub(super) const CLEANUP_NAME: &str = "cleanup_service_name";
-pub(super) const PICKUP: &str = "pickup";
-pub(super) const OURS: &str = "keel-cleanup";
 const PICKED_UP: &str = "  -o cleanup_service_name=keel-cleanup\n";
 const LEADS_TO_OURS: &str = "cleanup_service_name=keel-cleanup";
 pub(super) const SERVICE: &str = include_str!("master.cf");
-pub(super) const LOCAL_MILTERS: &str = "non_smtpd_milters";
-pub(super) const MILTER: &str = "unix:/run/keel-mail-filter/milter.sock";
-pub(super) const HEADER_CHECKS: &str = "header_checks";
-pub(super) const ORIGIN: &str = "regexp:/etc/keel-mail-filter/origin";
-const MIME_CHECKS: &str = "mime_header_checks";
-const NESTED_CHECKS: &str = "nested_header_checks";
-const OVERRIDES: &str = "receive_override_options";
-pub(super) const FILTERS: [&str; 6] = [
-    LOCAL_MILTERS,
-    CLEANUP_NAME,
-    HEADER_CHECKS,
-    MIME_CHECKS,
-    NESTED_CHECKS,
-    OVERRIDES,
-];
 const FIELDS: usize = 8;
-
-pub(super) struct Entry {
-    pub(super) name: String,
-    kind: String,
-    options: Vec<(String, String)>,
-    place: Range<usize>,
-}
-
-impl Entry {
-    pub(super) fn option(&self, name: &str) -> Option<&str> {
-        let mut options = self.options.iter().rev();
-        let found = options.find(|(known, _)| known == name)?;
-        Some(&found.1)
-    }
-}
-
-fn is_free(name: &str, value: &str) -> bool {
-    match name {
-        LOCAL_MILTERS => matches!(value, "" | MILTER),
-        CLEANUP_NAME => matches!(value, "" | CLEANUP),
-        MIME_CHECKS | NESTED_CHECKS => matches!(
-            value,
-            "" | "$header_checks" | "${header_checks}" | "$(header_checks)"
-        ),
-        OVERRIDES => value
-            .split(|c: char| c == ',' || c.is_whitespace())
-            .all(|option| {
-                matches!(
-                    option,
-                    "" | "no_unknown_recipient_checks" | "no_address_mappings" | "no_milters"
-                )
-            }),
-        _ => value.is_empty(),
-    }
-}
-
-fn reason(found: &str, name: &str) -> String {
-    let why = match name {
-        OVERRIDES => "postfix skips the rules that tell the signer who has sent a letter",
-        _ => "the mail of the programs of this server goes through a filter of its own already",
-    };
-    format!("{found}, so {why}")
-}
-
-pub(super) fn other_filter(main: &[Line<'_>], entries: &[Entry]) -> Option<String> {
-    let named =
-        |name: &str| -> Vec<&Entry> { entries.iter().filter(|entry| entry.name == name).collect() };
-    let pickups = named(PICKUP);
-    let sets_its_own = |pickup: &&Entry| pickup.option(OVERRIDES).is_some();
-    let is_overridden = !pickups.is_empty() && pickups.iter().all(sets_its_own);
-    for name in FILTERS {
-        let value = value_of(main, name);
-        if !is_free(name, &value) && !(name == OVERRIDES && is_overridden) {
-            return Some(reason(&format!("{MAIN_CF} sets {name} = {value}"), name));
-        }
-    }
-    let cleanups = named(CLEANUP);
-    if let Some((name, _)) = cleanups.iter().find_map(|entry| entry.options.first()) {
-        let found = format!("{FILE} gives the service {CLEANUP} its own {name}");
-        return Some(reason(&found, name));
-    }
-    for pickup in pickups {
-        for name in FILTERS.into_iter().filter(|name| *name != LOCAL_MILTERS) {
-            let is_fine = |value: &str| match name {
-                CLEANUP_NAME => value == OURS,
-                _ => is_free(name, value),
-            };
-            if let Some(value) = pickup.option(name)
-                && !is_fine(value)
-            {
-                let found = format!(
-                    "{FILE} gives the service {PICKUP}/{} {name}={value}",
-                    pickup.kind
-                );
-                return Some(reason(&found, name));
-            }
-        }
-    }
-    None
-}
 
 pub(super) fn wired(before: &[u8]) -> Result<(Vec<u8>, bool), Fault> {
     let entries = entries_of(before);
@@ -118,7 +19,7 @@ pub(super) fn wired(before: &[u8]) -> Result<(Vec<u8>, bool), Fault> {
         return Err(Fault::refused(
             "own_master_cf",
             format!(
-                "{FILE} has {} services named {PICKUP} instead of one, so it is not known how the programs of this server send their mail; the setup changes nothing",
+                "{MASTER_CF} has {} services named {PICKUP} instead of one, so it is not known how the programs of this server send their mail; the setup changes nothing",
                 pickups.len()
             ),
         ));
@@ -181,7 +82,7 @@ pub(super) fn unwired(before: &[u8], main: &[u8]) -> Result<Vec<u8>, Fault> {
         return Err(Fault::refused(
             "own_master_cf",
             format!(
-                "the setup cannot take the signer of keel out of {FILE} by itself; take {CLEANUP_NAME}={OURS} of the service {PICKUP} and the service {OURS} out of the file, run postfix reload and the setup again"
+                "the setup cannot take the signer of keel out of {MASTER_CF} by itself; take {CLEANUP_NAME}={OURS} of the service {PICKUP} and the service {OURS} out of the file, run postfix reload and the setup again"
             ),
         ));
     }
@@ -189,25 +90,17 @@ pub(super) fn unwired(before: &[u8], main: &[u8]) -> Result<Vec<u8>, Fault> {
     let namer = entries
         .iter()
         .find(|entry| names_ours(&after[entry.place.clone()]))
-        .map(|entry| format!("the service {}/{} of {FILE}", entry.name, entry.kind))
+        .map(|entry| format!("the service {}/{} of {MASTER_CF}", entry.name, entry.kind))
         .or_else(|| names_ours(main).then(|| MAIN_CF.to_owned()));
     match namer {
         None => Ok(after),
         Some(namer) => Err(Fault::refused(
             "own_master_cf",
             format!(
-                "{namer} names {OURS} as well, and its mail would be stuck without that service, so the setup does not take the signer of keel out of {FILE} and changes nothing; take {OURS} out of {namer}, run postfix reload and the setup again"
+                "{namer} names {OURS} as well, and its mail would be stuck without that service, so the setup does not take the signer of keel out of {MASTER_CF} and changes nothing; take {OURS} out of {namer}, run postfix reload and the setup again"
             ),
         )),
     }
-}
-
-fn names_ours(text: &[u8]) -> bool {
-    let is_between = |c: char| !c.is_ascii_alphanumeric() && !"-_./".contains(c);
-    String::from_utf8_lossy(text)
-        .lines()
-        .filter(|line| !line.trim_ascii_start().starts_with('#'))
-        .any(|line| line.split(is_between).any(|word| word == OURS))
 }
 
 fn without_ours(entry: &[u8]) -> Vec<u8> {
@@ -225,27 +118,6 @@ fn without_ours(entry: &[u8]) -> Vec<u8> {
         }
     }
     left
-}
-
-pub(super) fn entries_read(services: &str) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = Vec::new();
-    for line in services.lines() {
-        let (path, value) = line.split_once('=').unwrap_or((line, ""));
-        let mut parts = path.trim().splitn(3, '/').map(str::to_owned);
-        let mut part = || parts.next().unwrap_or_default();
-        let (name, kind) = (part(), part());
-        let option = (part(), value.trim().to_owned());
-        match entries.last_mut() {
-            Some(last) if last.name == name && last.kind == kind => last.options.push(option),
-            _ => entries.push(Entry {
-                name,
-                kind,
-                options: vec![option],
-                place: 0..0,
-            }),
-        }
-    }
-    entries
 }
 
 pub(super) fn entries_of(text: &[u8]) -> Vec<Entry> {
@@ -334,7 +206,8 @@ fn options_of(words: &[&str]) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::lines_of;
+    use keel_hosting_mail::wiring::{lines_of, other_filter};
+
     use super::*;
 
     const STOCK: &str = "\

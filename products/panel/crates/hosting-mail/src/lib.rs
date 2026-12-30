@@ -5,6 +5,7 @@ mod config;
 mod domain;
 mod domains;
 mod host;
+mod keys;
 mod lifecycle;
 mod limit;
 mod lookup;
@@ -12,7 +13,10 @@ mod lookup_dns;
 mod mailbox;
 mod mailboxes;
 mod names;
+mod ops;
 mod records;
+mod seal;
+pub mod wiring;
 
 use keel::prelude::*;
 use keel::sdk::ServerAddresses;
@@ -136,5 +140,8 @@ fn init(r: &mut Registrar) -> Result<()> {
             ctx.spawn(catching_up.follow(ctx.require::<dyn Components>()?, ctx.db()));
             Ok(())
         });
+    for op in ops::all() {
+        r.contribute(op);
+    }
     Ok(())
 }

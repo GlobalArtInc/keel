@@ -10,11 +10,13 @@ bin/ with the keel binary of this tree and the directory deploy.
 
 install.sh installs keel with the product panel, and the signer of the mail comes with it. The
 panel makes alpha.test and beta.test with a mailbox each. site-a owns alpha.test and site-b owns
-beta.test: the keys and the signing table are made here, since the panel does not make them yet,
-and BIND serves the DKIM records. Every signature is checked by dkimverify through that BIND.
+beta.test: the keys and the signing table are made here at first and then by the agent, which is asked
+as the panel user, since the panel does not ask it yet. BIND serves the DKIM records. Every signature
+is checked by dkimverify through that BIND.
 
 It says which letters are signed, that every letter arrives whatever happens to the signer, who
-may reach its socket and keys, that a second setup changes nothing, that a filter root adds later
+may reach its socket and keys, that the agent makes keys which sign and empties the table when postfix
+could be told a false sender, that a second setup changes nothing, that a filter root adds later
 gets the mail of the programs back, that a setup cut short is finished by the next one, and that
 uninstall.sh leaves the mail working.
 EOF
@@ -31,6 +33,7 @@ esac
 
 GTUBE='XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X'
 OWN_CHECKS=/etc/postfix/own_checks
+AGENTS_KEY=$KEYS/alpha.test_three.key
 PROCESSES=
 
 config_is_valid() {
@@ -338,6 +341,116 @@ memory() {
     "${said}together $((all / 1024)) MiB with the shared pages counted once"
 }
 
+named() { jq -cn --arg domain "$1" --arg selector "$2" '$ARGS.named'; }
+sealed_as() { named "$1" "$2" | jq -c --arg sealed "$3" '. + {$sealed}'; }
+public_is() {
+  jq -e --arg key "$(public_key "$1" "$2")" '.ok and .data.publicKey == $key' <<<"$ANSWER"
+}
+refused_as() { jq -e --arg key "$1" '.ok == false and .error.key == $key' <<<"$ANSWER"; }
+makes_a_key() { ask hosting.mail.key.make "$(named alpha.test three)" && public_is alpha.test three; }
+is_made_once() {
+  cp "$AGENTS_KEY" work/first.key
+  makes_a_key && cmp work/first.key "$AGENTS_KEY"
+}
+refuses_a_path() {
+  ask hosting.mail.key.make "$(named ../alpha.test one)" && refused_as host.error.args
+}
+comes_back() {
+  local sealed
+  cp "$AGENTS_KEY" work/first.key
+  makes_a_key || return 1
+  sealed=$(jq -r '.data.sealed' <<<"$ANSWER")
+  ask hosting.mail.key.remove "$(named alpha.test three)" && [ ! -e "$AGENTS_KEY" ] || return 1
+  ask hosting.mail.key.place "$(sealed_as beta.test three "$sealed")" \
+    && refused_as host.error.policy && [ ! -e "$KEYS/beta.test_three.key" ] || return 1
+  ask hosting.mail.key.place "$(sealed_as alpha.test three "$sealed")" \
+    && public_is alpha.test three && cmp work/first.key "$AGENTS_KEY"
+}
+
+sets_the_table() {
+  local rows
+  rows=$(jq -cn --argjson owner "$(id -u site-a)" --argjson other "$(id -u site-b)" '{signers: [
+    {uid: $owner, domain: "alpha.test", selector: "three"},
+    {uid: $owner, domain: "gamma.test", selector: "one"},
+    {uid: $other, domain: "beta.test", selector: "one"}]}')
+  ask hosting.mail.sign.set "$rows" && jq -e '.ok' <<<"$ANSWER"
+}
+fills_the_table() {
+  sets_the_table && [ "$(wc -l <"$TABLE")" -eq 2 ] \
+    && jq -e '.data | .doubt == null and [.skipped[].domain] == ["gamma.test"]' <<<"$ANSWER"
+}
+empties_the_table() {
+  sets_the_table && jq -e --arg reason "$1" '.data.doubt.reason == $reason' <<<"$ANSWER" \
+    && [ -f "$TABLE" ] && [ ! -s "$TABLE" ] && state_is ".doubt.reason == \"$1\""
+}
+tells_the_state() {
+  state_is ".running and .listening and .doubt == null and .hostname == \"$(postconf -hx myhostname)\"
+    and (.keys | length) == 4 and all(.keys[]; .publicKey | type == \"string\")"
+}
+
+smtp_leads_to_the_signer() {
+  postconf -P -e smtp/inet/cleanup_service_name=keel-cleanup
+  run_fact systemctl reload postfix.service
+  verdict J5 "the table when smtpd leads to keel-cleanup too" "empty, with the reason" "it is not" \
+    empties_the_table other_service
+  smtp_from site-b web@alpha.test box@beta.test <<EOF || true
+Received: by mail.stand.test (Postfix, from userid $(id -u site-a))
+	id 0123456789; Tue, 29 Dec 2026 12:00:00 +0000 (UTC)
+From: web@alpha.test
+EOF
+  expect_unsigned J5 "a letter over SMTP with a forged Received of the owner then"
+  postconf -P -X smtp/inet/cleanup_service_name
+  run_fact systemctl reload postfix.service
+  verdict J5 "the table once root has taken that out" "filled again" "it is not" fills_the_table
+}
+postfix_hides_the_sender() {
+  postconf -e "mail_name = Post"$'\x01'"fix"
+  verdict J6 "the table while mail_name holds a control character" "empty, with the reason" \
+    "it is not" empties_the_table sender_line
+  postconf -X mail_name
+  postconf -e "header_checks = regexp:$OWN_CHECKS"
+  verdict J6 "the table while root has header_checks" "empty, with the reason" "it is not" \
+    empties_the_table own_filter
+  postconf -X header_checks
+  verdict J6 "the table after that" "filled again" "it is not" fills_the_table
+}
+
+keeps_the_keys_secret() {
+  local file
+  journalctl --no-pager -b -o cat >work/journal
+  grep -F 'hosting.mail.key.make' work/journal || return 1
+  ! grep -F 'PRIVATE KEY' work/journal "$STAND_LOG" || return 1
+  for file in "$KEYS"/*.key; do
+    grep -xE '[A-Za-z0-9+/]{64}' "$file" >work/lines || return 1
+    ! grep -qFf work/lines work/journal "$STAND_LOG" || return 1
+  done
+}
+
+keys_of_the_agent() {
+  verdict J1 "hosting.mail.key.make as the panel user" "it tells the public half of the key it made" \
+    "it does not" makes_a_key
+  verdict J1 "the file of that key" "root:$FILTER 0640" "other rights" \
+    rights "$AGENTS_KEY" "root:$FILTER 640"
+  verdict J1 "the same call again" "the same key" "another key" is_made_once
+  verdict J1 "a path in place of a domain" "refused" "taken" refuses_a_path
+  publish alpha.test three
+  verdict J2 "hosting.mail.sign.set with a row that has no key" \
+    "it writes the others and tells that one" "it does not" fills_the_table
+  verdict J2 "the file of the table" "root:$FILTER 0640" "other rights" \
+    rights "$TABLE" "root:$FILTER 640"
+  takes_effect J2 "the key and the table of the agent" becomes_signed_by three
+  verdict J3 "the key removed and placed from its sealed copy" \
+    "the same key, and the copy opens under no other name" "it is not" comes_back
+  mail_of_a
+  expect_signed J3 "a letter after that" alpha.test three
+  verdict J4 "hosting.mail.sign.state" "the signer listens, the wiring is safe, four public keys" \
+    "it does not say so" tells_the_state
+  smtp_leads_to_the_signer
+  postfix_hides_the_sender
+  verdict J7 "the private keys" "in no line of the journal and in no answer" "they are there" \
+    keeps_the_keys_secret
+}
+
 without_keel() {
   sed -e '/^ *-o cleanup_service_name=keel-cleanup$/d' \
     -e '/^keel-cleanup /,/^  -o milter_macro_daemon_name=keel-local$/d' "$MASTER_CF"
@@ -489,6 +602,7 @@ scenario() {
   no_socket
   changes
   memory
+  keys_of_the_agent
   checks_of_root_later
   filter_of_root_later
   rules_skipped_later
