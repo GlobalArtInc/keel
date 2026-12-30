@@ -11,9 +11,19 @@ repository.workspace = true
 
 [dependencies]
 argon2 = { workspace = true }
+base64 = { workspace = true }
 hickory-resolver = { workspace = true }
 keel = { workspace = true }
 keel-host = { workspace = true }
 keel-hosting-web = { workspace = true }
 keel-system = { workspace = true, features = ["notify"] }
+ring = { workspace = true }
+rsa = { workspace = true }
+rustix = { workspace = true, features = ["net"] }
 tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = { workspace = true }
+tracing-subscriber = { workspace = true }

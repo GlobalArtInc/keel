@@ -269,7 +269,7 @@ mod privileged {
             + if cfg!(feature = "dns") { 5 } else { 0 }
             + if cfg!(feature = "panel") { 6 } else { 0 };
         let operations = 1
-            + if cfg!(feature = "panel") { 3 } else { 0 }
+            + if cfg!(feature = "panel") { 8 } else { 0 }
             + if cfg!(feature = "containers") { 38 } else { 0 }
             + if cfg!(feature = "guard") { 5 } else { 0 }
             + if cfg!(feature = "vm") { 30 } else { 0 };

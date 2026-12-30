@@ -3,6 +3,7 @@ mod signer;
 use std::time::Duration;
 
 use keel::setup::{BY_NAME_ALONE, Fault, Found, Package, Refresh, Rights, Service, Setup};
+use keel_hosting_mail::wiring::{Line, MAIN_CF, POSTCONF, lines_of, value_of};
 
 use self::signer::{RSPAMD, Signer};
 
@@ -50,7 +51,6 @@ const MAPS: &str = "/etc/postfix/keel";
 const PASSWORDS: &str = "/etc/dovecot/keel";
 const MAILDIRS: &str = "/var/lib/keel-panel-mail";
 const PASSWORD_FILE: &str = "/etc/dovecot/keel/keel-panel-passwd";
-const MAIN_CF: &str = "/etc/postfix/main.cf";
 const DOVECOT_CONF: &str = "/etc/dovecot/dovecot.conf";
 const DOVECOT_FOLDER: &str = "/etc/dovecot";
 const DROP_INS: &str = "/etc/dovecot/conf.d";
@@ -110,7 +110,6 @@ const UCFQ: &str = "ucfq";
 const DEBCONF: &str = "debconf-set-selections";
 const USERADD: &str = "useradd";
 const POSTMAP: &str = "postmap";
-const POSTCONF: &str = "postconf";
 const DOVECONF: &str = "doveconf";
 const FOR_A_QUESTION: Duration = Duration::from_secs(20);
 const FOR_A_CHANGE: Duration = Duration::from_secs(60);
@@ -128,8 +127,6 @@ struct Change {
     after: Vec<u8>,
     service: &'static Service,
 }
-
-type Line<'a> = (&'a [u8], &'a [u8]);
 
 struct Map {
     file: &'static str,
@@ -745,35 +742,6 @@ fn pointed(lines: &[Line<'_>]) -> Result<Vec<u8>, Fault> {
     Ok(after)
 }
 
-fn lines_of(text: &[u8]) -> Vec<Line<'_>> {
-    let mut lines = Vec::new();
-    let mut name: &[u8] = b"";
-    for line in text.split_inclusive(|byte| *byte == b'\n') {
-        let is_kept = matches!(line.trim_ascii_start().first(), None | Some(b'#'));
-        if !is_kept && !line[0].is_ascii_whitespace() {
-            let mut sides = line.splitn(2, |byte| *byte == b'=');
-            name = sides.next().unwrap_or_default().trim_ascii();
-        }
-        lines.push((if is_kept { b"".as_slice() } else { name }, line));
-    }
-    lines
-}
-
-fn value_of(lines: &[Line<'_>], name: &str) -> String {
-    let mut value = String::new();
-    for (_, line) in lines.iter().filter(|(of, _)| *of == name.as_bytes()) {
-        let line = String::from_utf8_lossy(line);
-        let mut part = &*line;
-        if !line.starts_with(|c: char| c.is_ascii_whitespace()) {
-            value.clear();
-            part = line.split_once('=').map_or("", |(_, value)| value);
-        }
-        value.push(' ');
-        value.push_str(part.trim());
-    }
-    value.trim().to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -883,6 +851,7 @@ if [ "$1" = -xP ]; then
   sed -n -e 's|^  -o cleanup_service_name=|pickup/unix/cleanup_service_name = |p' \
     -e 's|^  -vo \([a-z_]*\)=|pickup/unix/\1 = |p' \
     -e 's|^  -o header_checks=|keel-cleanup/unix/header_checks = |p' \
+    -e 's|^  -o milter_macro_daemon_name=|keel-cleanup/unix/milter_macro_daemon_name = |p' \
     -e 's|^  -o { non_smtpd_milters = |keel-cleanup/unix/non_smtpd_milters = |p' "$here/etc/postfix/master.cf"
   exit
 fi

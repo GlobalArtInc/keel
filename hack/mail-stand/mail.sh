@@ -36,6 +36,7 @@ LETTER=
 STARTED=0
 SPENT=0
 SERIAL=0
+ANSWER=
 
 must() {
   local number=$1 what=$2 hold=$3 broke=$4
@@ -71,6 +72,11 @@ made() {
   log "keel ctl $1: $answer"
   jq -er '.data.id' <<<"$answer"
 }
+ask() {
+  ANSWER=$(python3 -I ask-agent.py "$1" "$2" 2>>"$STAND_LOG") || return 1
+  log "$1 $2: $ANSWER"
+}
+state_is() { ask hosting.mail.sign.state '{}' && jq -e ".ok and (.data | $1)" <<<"$ANSWER"; }
 has_box() {
   postmap -q "box@$1" hash:/etc/postfix/keel/keel-panel-mailboxes \
     && grep -q "^box@$1:" /etc/dovecot/keel/keel-panel-passwd

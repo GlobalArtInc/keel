@@ -7,18 +7,17 @@ use keel::agent::{POLICY, Policy};
 use keel::policy_text::{Unfit, with_class};
 use keel::sdk::serde_json::json;
 use keel::setup::{Fault, Found, Refresh, Rights, Service, Setup};
+use keel_hosting_mail::wiring::{
+    self, KEYS, MAIN_CF, MASTER_CF, POSTCONF, SEAL, SEAL_LENGTH, Wiring, lines_of,
+};
 use rand::TryRng;
 use rand::rngs::SysRng;
 
-use self::master_cf::Entry;
-use super::{
-    Change, FOR_A_CHANGE, FOR_A_QUESTION, MAIN_CF, Owner, PLAIN, POSTCONF, POSTFIX_UNIT, accepts,
-    lines_of,
-};
+use super::{Change, FOR_A_CHANGE, Owner, PLAIN, POSTFIX_UNIT, accepts};
 
 pub(super) const RSPAMD: &str = "rspamd";
 pub(super) const UNIT: Service = Service {
-    unit: "keel-mail-filter.service",
+    unit: wiring::UNIT,
     refresh: Refresh::Restart,
 };
 const AGENT: Service = Service {
@@ -30,8 +29,6 @@ const USER: &str = "keel-mail-filter";
 const CONF: &str = "/etc/keel-mail-filter/rspamd.conf";
 const READY: &str = "/etc/keel-mail-filter/ready";
 const STATE: &str = "/var/lib/keel-mail-filter";
-const SEAL: &str = "/etc/keel/mail-keys.key";
-const SEAL_LENGTH: usize = 32;
 const KEPT_POLICY: &str = "/etc/keel/agent.yaml.before-mail";
 const PRODUCT: &str = "panel";
 const CLASS: &str = "mail_signing";
@@ -59,7 +56,7 @@ const FOLDERS: [(&str, Rights); 3] = [
         },
     ),
     (
-        "/var/lib/keel-panel-dkim",
+        KEYS,
         Rights {
             user: "root",
             group: USER,
@@ -124,7 +121,7 @@ pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let Some(other) = other_filter(setup)? else {
         return Ok(());
     };
-    let (main, master) = (setup.file(MAIN_CF)?, setup.file(master_cf::FILE)?);
+    let (main, master) = (setup.file(MAIN_CF)?, setup.file(MASTER_CF)?);
     let before = master.content().unwrap_or_default();
     let after = master_cf::unwired(before, main.content().unwrap_or_default())?;
     if after == before && !setup.is_stale(&POSTFIX_UNIT)? {
@@ -137,20 +134,18 @@ pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
     setup.refresh(&POSTFIX_UNIT)?;
     let done = match setup.is_check() {
         true => format!(
-            "keel panel setup mail, run by root, takes the signer of keel out of {}, and then that mail goes on as root has set it",
-            master_cf::FILE
+            "keel panel setup mail, run by root, takes the signer of keel out of {MASTER_CF}, and then that mail goes on as root has set it"
         ),
         false => format!(
-            "The setup has taken the signer of keel out of {}, so that mail goes on as root has set it",
-            master_cf::FILE
+            "The setup has taken the signer of keel out of {MASTER_CF}, so that mail goes on as root has set it"
         ),
     };
     Err(own_milter(&other, &done))
 }
 
 fn other_filter(setup: &Setup<'_>) -> Result<Option<String>, Fault> {
-    let (main, master) = (setup.file(MAIN_CF)?, setup.file(master_cf::FILE)?);
-    let written = master_cf::other_filter(
+    let (main, master) = (setup.file(MAIN_CF)?, setup.file(MASTER_CF)?);
+    let written = wiring::other_filter(
         &lines_of(main.content().unwrap_or_default()),
         &master_cf::entries_of(master.content().unwrap_or_default()),
     );
@@ -159,24 +154,7 @@ fn other_filter(setup: &Setup<'_>) -> Result<Option<String>, Fault> {
         return Ok(written);
     }
     accepts(setup, POSTCONF, &["-n"], "postfix_check")?;
-    let (main, services) = read_by_postfix(setup)?;
-    Ok(master_cf::other_filter(
-        &lines_of(main.as_bytes()),
-        &services,
-    ))
-}
-
-fn read_by_postfix(setup: &Setup<'_>) -> Result<(String, Vec<Entry>), Fault> {
-    let args = [&["-x"][..], &master_cf::FILTERS[..]].concat();
-    let main = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
-    let args = [
-        "-xP",
-        master_cf::PICKUP,
-        master_cf::CLEANUP,
-        master_cf::OURS,
-    ];
-    let services = setup.ask(POSTCONF, &args, FOR_A_QUESTION)?.whole()?.out;
-    Ok((main, master_cf::entries_read(&services)))
+    Ok(Wiring::read(setup)?.other_filter())
 }
 
 impl Signer {
@@ -184,15 +162,14 @@ impl Signer {
         if let Some(other) = other_filter(setup)? {
             return Err(own_milter(&other, LEFT_ALONE));
         }
-        let master = setup.file(master_cf::FILE)?;
+        let master = setup.file(MASTER_CF)?;
         let (wired, is_wired) = match master.content() {
             Some(before) => master_cf::wired(before)?,
             None if has_postfix => {
                 return Err(Fault::refused(
                     "own_master_cf",
                     format!(
-                        "postfix is installed and {} is not there; put it back, for example with apt-get install --reinstall -o Dpkg::Options::=--force-confmiss postfix, and run the setup again",
-                        master_cf::FILE
+                        "postfix is installed and {MASTER_CF} is not there; put it back, for example with apt-get install --reinstall -o Dpkg::Options::=--force-confmiss postfix, and run the setup again"
                     ),
                 ));
             }
@@ -208,7 +185,7 @@ impl Signer {
             });
         }
         files.push(Change {
-            file: master_cf::FILE,
+            file: MASTER_CF,
             found: master,
             after: wired,
             service: &POSTFIX_UNIT,
@@ -272,26 +249,15 @@ fn say_ready(setup: &mut Setup<'_>) -> Result<(), Fault> {
 
 pub(super) fn accepted(setup: &Setup<'_>) -> Result<(), Fault> {
     accepts(setup, RUNUSER, &CONFIGTEST, "mail_filter_check")?;
-    let (main, services) = read_by_postfix(setup)?;
-    if let Some(other) = master_cf::other_filter(&lines_of(main.as_bytes()), &services) {
+    let wiring = Wiring::read(setup)?;
+    if let Some(other) = wiring.other_filter() {
         return Err(own_milter(&other, LEFT_ALONE));
     }
-    let value = |service: &str, name: &str| {
-        let entry = services.iter().find(|entry| entry.name == service)?;
-        entry.option(name)
-    };
-    let is_ours = value(master_cf::PICKUP, master_cf::CLEANUP_NAME) == Some(master_cf::OURS)
-        && value(master_cf::OURS, master_cf::HEADER_CHECKS) == Some(master_cf::ORIGIN)
-        && value(master_cf::OURS, master_cf::LOCAL_MILTERS)
-            .is_some_and(|milters| milters.contains(master_cf::MILTER));
-    match is_ours {
+    match wiring.leads_to_the_signer() {
         true => Ok(()),
         false => Err(Fault::refused(
             "postfix_check",
-            format!(
-                "postfix does not read the services of keel from {}",
-                master_cf::FILE
-            ),
+            format!("postfix does not read the services of keel from {MASTER_CF}"),
         )),
     }
 }

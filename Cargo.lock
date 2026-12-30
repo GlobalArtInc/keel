@@ -2939,12 +2939,20 @@ name = "keel-hosting-mail"
 version = "0.8.0-rc.81"
 dependencies = [
  "argon2",
+ "base64 0.22.1",
  "hickory-resolver",
  "keel",
  "keel-host",
  "keel-hosting-web",
  "keel-system",
+ "proptest",
+ "ring",
+ "rsa",
+ "rustix",
+ "tempfile",
  "tracing",
+ "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
