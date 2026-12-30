@@ -11,13 +11,14 @@ use keel_containers_agent::{
     Clock, Entry, Keeper, Moment, Outcome, Pending, Progress, Recreate, Refused, Server, Step,
     Store, UpdateStart,
 };
+use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::Name;
 use keel_containers_rules::policy::Span;
 use nix::unistd::geteuid;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::fake::{Cut, DIGESTS, REMAP, set_running};
-use super::{Room, asked, create, key, op, own, plain, shop, spec};
+use super::{Room, asked, create, key, op, own, plain, shop, shop_on_podman, spec};
 
 const FIRST: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
 const SECOND: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy002";
@@ -553,4 +554,89 @@ fn a_removal_cut_after_the_stop_does_not_bring_the_container_back() {
     boot(&room, "one");
     begin(&room, &Time::default()).unwrap().pass();
     assert!(room.fake.world().running().is_empty());
+}
+
+#[test]
+fn the_profile_is_loaded_before_the_first_container_and_again_when_the_policy_has_changed() {
+    let room = shop_on_podman();
+    own(&room);
+    fall(&room, FIRST, 137);
+    boot(&room, "one");
+    room.fake.calls();
+    let revision = |now: u64| *room.ports.revision.lock().unwrap() = Some(now);
+    let loaded = || room.ports.loaded.lock().unwrap().len();
+    revision(7);
+    let time = Time::default();
+    let mut keeper = begin(&room, &time).unwrap();
+    assert_eq!(loaded(), 1);
+    assert!(room.fake.calls().is_empty());
+    keeper.pass();
+    keeper.pass();
+    assert_eq!(loaded(), 1);
+    assert_eq!(room.fake.world().running(), [FIRST]);
+
+    revision(20);
+    room.ports.is_meddled_with.store(true, Ordering::SeqCst);
+    keeper.pass();
+    assert_eq!(loaded(), 2);
+    room.ports.is_meddled_with.store(false, Ordering::SeqCst);
+    keeper.pass();
+    keeper.pass();
+    assert_eq!(loaded(), 3);
+}
+
+#[test]
+fn no_profile_is_loaded_for_docker_or_where_apparmor_is_off() {
+    for (room, revision) in [(shop(), Some(7)), (shop_on_podman(), None)] {
+        *room.ports.revision.lock().unwrap() = revision;
+        begin(&room, &Time::default()).unwrap().pass();
+        assert!(room.ports.loaded.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_profile_that_is_not_loaded_holds_no_container_and_is_tried_again() {
+    let room = shop_on_podman();
+    own(&room);
+    fall(&room, FIRST, 137);
+    boot(&room, "one");
+    *room.ports.revision.lock().unwrap() = Some(7);
+    room.ports.is_unloadable.store(true, Ordering::SeqCst);
+    let mut keeper = begin(&room, &Time::default()).unwrap();
+    keeper.pass();
+    assert_eq!(room.fake.world().running(), [FIRST]);
+    assert_eq!(room.server().problems().unwrap(), []);
+    room.ports.is_unloadable.store(false, Ordering::SeqCst);
+    keeper.pass();
+    assert_eq!(room.ports.loaded.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_name_in_the_profile_is_one_a_container_of_podman_may_run_under() {
+    let room = shop_on_podman();
+    own(&room);
+    *room.ports.revision.lock().unwrap() = Some(7);
+    begin(&room, &Time::default()).unwrap();
+    let text = room.ports.loaded.lock().unwrap()[0].clone();
+    let named = text.lines().find_map(|line| line.strip_prefix("profile "));
+    let (name, _) = named.unwrap().split_once(' ').unwrap();
+    for (name, expected) in [
+        (name, Kind::Own),
+        ("containers-default-mine", Kind::Violator),
+    ] {
+        let config = {
+            let mut world = room.fake.world();
+            let id = world.id_of(FIRST);
+            let inspect = world.containers.get_mut(&id).unwrap();
+            inspect["AppArmorProfile"] = json!(name);
+            let path = inspect["OCIConfigPath"].as_str().unwrap();
+            room.base().join(path.trim_start_matches('/'))
+        };
+        let read = fs::read_to_string(&config).unwrap();
+        let mut runtime: Value = serde_json::from_str(&read).unwrap();
+        runtime["process"]["apparmorProfile"] = json!(name);
+        fs::write(&config, runtime.to_string()).unwrap();
+        let listed = room.server().list().unwrap().containers;
+        assert_eq!(listed[0].kind, expected, "{name}: {:?}", listed[0].reasons);
+    }
 }

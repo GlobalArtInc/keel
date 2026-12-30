@@ -20,6 +20,7 @@ use crate::look::{Look, Watched};
 use crate::operations::Failure;
 use crate::refused::Refused;
 use crate::server::{ENGINE_STOPPED, Held, Server};
+use crate::signals::Signals;
 use crate::store::Entry;
 use crate::stored;
 
@@ -82,6 +83,7 @@ pub struct Keeper {
     lives: BTreeMap<Number, Life>,
     rules_failure: Option<Failure>,
     strangers: Vec<Stranger>,
+    signals: Signals,
 }
 
 impl fmt::Debug for Keeper {
@@ -140,8 +142,10 @@ impl Keeper {
             lives: BTreeMap::new(),
             rules_failure: None,
             strangers: Vec::new(),
+            signals: Signals::default(),
         };
         keeper.heed(laid);
+        keeper.signals.keep(&keeper.server);
         if let Some(failure) = keeper.recover() {
             keeper.watch.problems.push(of_the_server(failure));
         }
@@ -186,6 +190,7 @@ impl Keeper {
     pub fn pass(&mut self) -> Duration {
         let unrecovered = self.recover();
         self.put_rules_back();
+        self.signals.keep(&self.server);
         let mut next = PASS;
         let raised = match self.server.engine_is_on() {
             Ok(()) => self.raise_the_fallen(),

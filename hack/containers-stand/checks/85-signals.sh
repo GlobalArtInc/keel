@@ -11,8 +11,8 @@ Runs inside the throwaway machine as root, at the end of "reboot.sh before", whi
 \$KEEL_TEST_POLICY, and at the end of "reboot.sh after". Before the reboot the test binary makes five
 containers through Keel: signals-a and signals-b, whose processes signal each other, MariaDB,
 PostgreSQL and Redis. Both times it asks that a signal inside a container arrives and that one
-to another container or to a process of the server does not: by its number, by the user numbers
-alone and by AppArmor alone. With Podman and before the reboot the text of Podman takes the
+to another container or to a process of the server does not: by its number and by the user numbers
+alone, and to a process of the server by AppArmor alone. With Podman and before the reboot the text of Podman takes the
 place of the one Keel loads: first with the service stopped, and the containers start under it as
 on a server that had them before, then under the running service.
 EOT

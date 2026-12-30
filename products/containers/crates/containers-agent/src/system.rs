@@ -51,4 +51,12 @@ pub trait System: Send + Sync {
     fn is_going_down(&self, _engine: Kind) -> Result<bool, String> {
         Ok(false)
     }
+
+    fn policy_revision(&self) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+
+    fn load_profile(&self, _text: &str) -> Result<(), String> {
+        Err("nobody loads the profiles of AppArmor".to_owned())
+    }
 }
