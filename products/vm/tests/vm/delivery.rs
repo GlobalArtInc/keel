@@ -47,17 +47,24 @@ impl Stand {
     }
 
     async fn ask(&self, image: Id, storage: &str, change: Value) -> Result<Value> {
-        let caller = self.0.registry().services().get::<dyn Caller>();
         let params = json!({ "image": image, "node": MAIN, "storage": storage, "change": change });
+        self.call("vm.image.copy.change", params).await
+    }
+
+    async fn call(&self, func: &str, params: Value) -> Result<Value> {
+        let caller = self.0.registry().services().get::<dyn Caller>();
         caller
             .expect("the kernel provides the caller")
-            .call(
-                owner(),
-                "vm.image.copy.change",
-                params,
-                CallerOptions::default(),
-            )
+            .call(owner(), func, params, CallerOptions::default())
             .await
+    }
+
+    async fn told_of_a_stray(&self, digest: &str, change: Value) -> String {
+        let params =
+            json!({ "node": MAIN, "storage": STORAGE, "digest": digest, "change": change });
+        let answer = self.call("vm.image.stray.change", params).await;
+        let answer = answer.expect("a verdict");
+        answer["verdict"].as_str().expect("a word").to_owned()
     }
 
     async fn told(&self, image: Id, change: Value) -> String {
@@ -300,4 +307,35 @@ async fn a_storage_the_node_does_not_have_gets_no_copy() {
     .await;
     let refused = stand.ask(image, STORAGE, json!("claim")).await;
     assert_eq!(refused.unwrap_err().key(), "vm.image.error.no_digest");
+}
+
+#[tokio::test]
+async fn only_a_file_of_nobody_is_given_up_and_an_image_that_needs_it_waits_until_it_is_gone() {
+    let stand = Stand::new().await;
+    let [sum, other] = ["a", "b"].map(|digit| digit.repeat(64));
+    let image = stand.image("base").await;
+    assert_eq!(stand.told_of_a_stray(&sum, json!("erase")).await, "kept");
+    let sql = format!("UPDATE vm_image SET digest = '{other}'");
+    stand.claimed(image).await;
+    execute(&stand.0, &sql).await;
+    for sum in [&sum, &other] {
+        let told = stand.told_of_a_stray(sum, json!("erase")).await;
+        assert_eq!(told, "kept", "{sum}");
+    }
+
+    let sql = format!(
+        "DELETE FROM vm_image_copy; UPDATE vm_image SET digest = '{}'",
+        "c".repeat(64)
+    );
+    execute(&stand.0, &sql).await;
+    assert_eq!(stand.told_of_a_stray(&sum, json!("erase")).await, "changed");
+    assert_eq!(stand.told_of_a_stray(&sum, json!("erase")).await, "kept");
+    execute(&stand.0, &format!("UPDATE vm_image SET digest = '{sum}'")).await;
+    assert_eq!(stand.told(image, json!("claim")).await, "wait");
+    let foreign = json!({ "erased": { "operation": Id::generate() } });
+    assert_eq!(stand.told_of_a_stray(&sum, foreign).await, "kept");
+    let operation = rows(&stand.0, "SELECT operation FROM vm_image_stray").await;
+    let erased = json!({ "erased": { "operation": operation[0] } });
+    assert_eq!(stand.told_of_a_stray(&sum, erased).await, "changed");
+    assert_eq!(stand.told(image, json!("claim")).await, "changed");
 }

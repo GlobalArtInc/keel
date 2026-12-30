@@ -7,7 +7,7 @@ use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use keel::sdk::serde_json;
 use keel::sdk::system::Texts;
-use keel_vm_nodes::api::NodeDirectory;
+use keel_vm_nodes::api::{NodeCard, NodeDirectory};
 
 use crate::access::{StoredImages, copies_of};
 use crate::api::{Arch, CopyState};
@@ -180,8 +180,13 @@ fn delivery(
 }
 
 pub(crate) async fn arches<P: Send + Sync>(call: &Call<P>) -> Result<Vec<Option<String>>> {
+    let nodes = nodes(call).await?;
+    Ok(nodes.into_iter().map(|node| node.arch).collect())
+}
+
+pub(crate) async fn nodes<P: Send + Sync>(call: &Call<P>) -> Result<Vec<NodeCard>> {
     let directory = call.require::<dyn NodeDirectory>()?;
-    let mut arches = Vec::new();
+    let mut nodes = Vec::new();
     let mut query = json!({ "limit": MAX_OPTIONS });
     loop {
         let answer = call.invoke(CLUSTERS, query.clone()).await?;
@@ -192,12 +197,11 @@ pub(crate) async fn arches<P: Send + Sync>(call: &Call<P>) -> Result<Vec<Option<
                     .param("id", cluster.value.as_str())
                     .param("member", "cluster")
             })?;
-            let nodes = directory.nodes(call.db(), &id).await?;
-            arches.extend(nodes.into_iter().map(|node| node.arch));
+            nodes.extend(directory.nodes(call.db(), &id).await?);
         }
         match clusters.data.last() {
             Some(last) if clusters.more => query["cursor"] = json!(last.value),
-            _ => return Ok(arches),
+            _ => return Ok(nodes),
         }
     }
 }

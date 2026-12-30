@@ -7,9 +7,9 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
-use keel::sdk::system::{Caller, CallerOptions, ContextExt};
-use keel::sdk::tokio;
+use keel::sdk::system::{Caller, CallerOptions, ContextExt, TaskRunner};
 use keel::sdk::tokio::time::{Instant, sleep};
+use keel::sdk::{TaskStop, tokio};
 use keel_system::cron::api::owner;
 use keel_vm_agent::errors::passing;
 use keel_vm_agent::images::{ImageFormat, ImageInfo, ImagesFound, JobKind, WorkEnd, WorkState};
@@ -25,14 +25,14 @@ use crate::config::ImageConfig;
 use crate::copy::Attempt;
 use crate::outside::{Internet, Place, place_of};
 use crate::record::{
-    Answer, CHANGE, Change, CopyChange, INTERRUPTED, Spot, Stage, Verdict, at, is_being_dropped,
+    Answer, CANCELLED, CHANGE, Change, CopyChange, INTERRUPTED, NO_STORAGE, Spot, Stage, Verdict,
+    at, is_being_dropped,
 };
 use crate::{copy, image};
 
 const DAMAGED: &str = "vm.image.error.damaged";
 const DETACHED: &str = "vm.image.error.detached";
 const DIGEST: &str = "vm.image.error.digest";
-const NO_STORAGE: &str = "vm.image.error.storage";
 const UNKNOWN: &str = "vm.image.error.unknown";
 const BUSY: &str = "host.error.busy";
 const EXISTS: &str = "host.error.exists";
@@ -40,6 +40,8 @@ const NOT_FOUND: &str = "host.error.not_found";
 const POLICY: &str = "host.error.policy";
 const SECOND: Duration = Duration::from_secs(1);
 const QUEUE: Duration = Duration::from_secs(5 * 60);
+const FAREWELL: Duration = Duration::from_secs(10);
+const FAREWELL_PATIENCE: Duration = Duration::from_secs(3);
 const LOOKS: usize = 3;
 const KEY_LIMIT: usize = 128;
 const DETAIL_LIMIT: usize = 512;
@@ -51,13 +53,14 @@ pub(crate) struct StoredDelivery {
     starting: Mutex<HashSet<Id>>,
 }
 
-struct Links {
-    db: Db,
-    caller: Arc<dyn Caller>,
-    directory: Arc<dyn NodeDirectory>,
-    nodes: Arc<dyn Nodes>,
+pub(crate) struct Links {
+    pub(crate) db: Db,
+    pub(crate) caller: Arc<dyn Caller>,
+    pub(crate) runner: Arc<dyn TaskRunner>,
+    pub(crate) directory: Arc<dyn NodeDirectory>,
+    pub(crate) nodes: Arc<dyn Nodes>,
     outside: Arc<dyn Outside>,
-    config: Arc<ImageConfig>,
+    pub(crate) config: Arc<ImageConfig>,
 }
 
 struct Drive<'a> {
@@ -73,6 +76,8 @@ struct Turn<'a> {
     starting: &'a Mutex<HashSet<Id>>,
     work: Id,
 }
+
+struct Farewell(Instant);
 
 enum Halt {
     Ended(Delivered),
@@ -94,6 +99,7 @@ impl StoredDelivery {
         let links = Links {
             db: ctx.db(),
             caller: ctx.require::<dyn Caller>()?,
+            runner: ctx.require::<dyn TaskRunner>()?,
             directory: ctx.require::<dyn NodeDirectory>()?,
             nodes: ctx.require::<dyn Nodes>()?,
             outside: outside.unwrap_or_else(|| Arc::new(Internet)),
@@ -103,6 +109,50 @@ impl StoredDelivery {
             .set(links)
             .map_err(|_| KeelError::internal(DETACHED))
     }
+
+    pub(crate) fn links(&self) -> Result<&Links> {
+        self.links
+            .get()
+            .ok_or_else(|| KeelError::unavailable(DETACHED))
+    }
+
+    pub(crate) async fn go_on(&self, spot: Spot, watch: &dyn Watch) -> Result<Delivered> {
+        ended(self.drive(spot, watch)?.run(false).await)
+    }
+
+    pub(crate) async fn give_up(&self, spot: Spot) -> Result<()> {
+        let watch = Farewell(Instant::now() + FAREWELL);
+        match self.drive(spot, &watch)?.give_up().await {
+            Ok(()) | Err(Halt::Ended(_)) => Ok(()),
+            Err(Halt::Refused(error) | Halt::Broken(error)) => Err(error),
+        }
+    }
+
+    fn drive<'a>(&'a self, spot: Spot, watch: &'a dyn Watch) -> Result<Drive<'a>> {
+        let links = self.links()?;
+        let request = Id::generate().to_string();
+        Ok(Drive {
+            links,
+            starting: &self.starting,
+            spot,
+            remote: links.nodes.host(&spot.node, &request)?,
+            request,
+            watch,
+        })
+    }
+}
+
+#[async_trait]
+impl Watch for Farewell {
+    async fn stop(&self) -> Result<Option<TaskStop>> {
+        Ok((Instant::now() >= self.0).then_some(TaskStop::Cancelled))
+    }
+
+    fn patience(&self) -> Option<Duration> {
+        Some(FAREWELL_PATIENCE)
+    }
+
+    async fn written(&self, _: u64) {}
 }
 
 #[async_trait]
@@ -114,37 +164,32 @@ impl Delivery for StoredDelivery {
         storage: &Id,
         watch: &dyn Watch,
     ) -> Result<Delivered> {
-        let links = self
-            .links
-            .get()
-            .ok_or_else(|| KeelError::unavailable(DETACHED))?;
-        let request = Id::generate().to_string();
-        let drive = Drive {
-            links,
-            starting: &self.starting,
-            spot: Spot {
-                image: *image,
-                node: *node,
-                storage: *storage,
-            },
-            remote: links.nodes.host(node, &request)?,
-            request,
-            watch,
+        let spot = Spot {
+            image: *image,
+            node: *node,
+            storage: *storage,
         };
-        match drive.run().await {
-            Ok(delivered) | Err(Halt::Ended(delivered)) => Ok(delivered),
-            Err(Halt::Refused(error) | Halt::Broken(error)) => Err(error),
-        }
+        ended(self.drive(spot, watch)?.run(true).await)
+    }
+}
+
+fn ended(driven: Step<Delivered>) -> Result<Delivered> {
+    match driven {
+        Ok(delivered) | Err(Halt::Ended(delivered)) => Ok(delivered),
+        Err(Halt::Refused(error) | Halt::Broken(error)) => Err(error),
     }
 }
 
 impl Drive<'_> {
-    async fn run(&self) -> Step<Delivered> {
+    async fn run(&self, is_repeated: bool) -> Step<Delivered> {
         self.heed().await?;
         match self.copy().await? {
             None => self.claim().await?,
             Some(copy) if copy.is(CopyState::Failed) => {
                 self.let_go(&copy).await?;
+                if !is_repeated {
+                    return Ok(Delivered::Gone);
+                }
                 self.claim().await?;
             }
             Some(_) => {}
@@ -154,10 +199,7 @@ impl Drive<'_> {
                 return Ok(Delivered::Gone);
             };
             if copy.is(CopyState::Failed) {
-                return Ok(Delivered::Failed {
-                    error: copy.error.unwrap_or_else(|| UNKNOWN.to_owned()),
-                    detail: copy.error_detail,
-                });
+                return Ok(failure(copy));
             }
             if copy.is(CopyState::Dropping) {
                 self.erase(&copy).await?;
@@ -176,6 +218,23 @@ impl Drive<'_> {
                 self.claim().await?;
             }
             self.pause(self.links.config.poll()).await?;
+        }
+    }
+
+    async fn give_up(&self) -> Step<()> {
+        let Some(going) = self.copy().await?.filter(copy::Model::is_going) else {
+            return Ok(());
+        };
+        self.change(Change::Failed {
+            work: going.work(),
+            error: CANCELLED.to_owned(),
+            detail: None,
+            held: true,
+        })
+        .await?;
+        match self.copy().await? {
+            Some(copy) if copy.is(CopyState::Failed) => self.let_go(&copy).await,
+            _ => Ok(()),
         }
     }
 
@@ -625,6 +684,13 @@ fn held(starting: &Mutex<HashSet<Id>>) -> MutexGuard<'_, HashSet<Id>> {
     starting.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn failure(copy: copy::Model) -> Delivered {
+    Delivered::Failed {
+        error: copy.error.unwrap_or_else(|| UNKNOWN.to_owned()),
+        detail: copy.error_detail,
+    }
+}
+
 const fn stage_of(step: JobKind) -> Stage {
     match step {
         JobKind::ImageFetch => Stage::Fetching,
@@ -649,7 +715,7 @@ fn refusal(key: &str, detail: &str) -> KeelError {
     KeelError::unavailable(key).param("detail", detail)
 }
 
-fn named(key: &str) -> String {
+pub(crate) fn named(key: &str) -> String {
     let is_a_key = (1..=KEY_LIMIT).contains(&key.len())
         && key
             .bytes()

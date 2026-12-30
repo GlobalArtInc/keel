@@ -12,6 +12,7 @@ use keel_vm_agent::names::HOST_PROBE;
 use keel_vm_agent::testing::FakeNode;
 use keel_vm_nodes::api::{AfterPoll, NodeDirectory, Nodes, Refusal, RoomFault};
 
+use crate::advance::calls;
 use crate::support::{MAIN, data, eventually, online, panel, problems, rows, vm};
 
 const STATE: &str = "SELECT state || ' ' || failures FROM vm_node";
@@ -68,11 +69,12 @@ fn hold(node: &Arc<FakeNode>) -> (mpsc::Sender<()>, JoinHandle<()>) {
     (release, holder)
 }
 
-async fn asked_again(node: &Arc<FakeNode>, calls: usize) {
-    eventually("a question to the node", async || {
-        node.calls().len() > calls
-    })
-    .await;
+fn probes(node: &FakeNode) -> usize {
+    calls(node, HOST_PROBE)
+}
+
+async fn asked_again(node: &FakeNode, before: usize) {
+    eventually("a question to the node", async || probes(node) > before).await;
 }
 
 #[tokio::test]
@@ -375,10 +377,10 @@ async fn a_node_or_a_storage_deleted_while_the_node_thinks_does_not_come_back() 
     online(&harness).await;
     let storage = add_local(&harness).await;
     let (release, holder) = hold(&node);
-    let calls = node.calls().len();
+    let before = probes(&node);
     let nodes = service::<dyn Nodes>(&harness);
     let checking = tokio::spawn(async move { nodes.check(&main_id()).await });
-    asked_again(&node, calls).await;
+    asked_again(&node, before).await;
     let gone = harness
         .call(
             Who::Admin,
@@ -393,10 +395,10 @@ async fn a_node_or_a_storage_deleted_while_the_node_thinks_does_not_come_back() 
     assert!(rows(&harness, FREE).await.is_empty());
 
     let (release, holder) = hold(&node);
-    let calls = node.calls().len();
+    let before = probes(&node);
     let nodes = service::<dyn Nodes>(&harness);
     let checking = tokio::spawn(async move { nodes.check(&main_id()).await });
-    asked_again(&node, calls).await;
+    asked_again(&node, before).await;
     let db = harness.db();
     db.execute_unprepared("DELETE FROM vm_node")
         .await
@@ -413,9 +415,9 @@ async fn the_panel_stops_in_the_middle_of_a_poll() {
     let harness = vm(&node).await;
     online(&harness).await;
     let (release, holder) = hold(&node);
-    let calls = node.calls().len();
+    let before = probes(&node);
     service::<dyn Nodes>(&harness).poke(&main_id());
-    asked_again(&node, calls).await;
+    asked_again(&node, before).await;
     let database = tokio::time::timeout(SOON, harness.stop())
         .await
         .expect("the panel stops while the node thinks");
@@ -452,9 +454,9 @@ async fn a_poke_asks_before_the_time_and_a_handler_that_hangs_holds_no_poll() {
     .await;
     let nodes = service::<dyn Nodes>(&harness);
     for _ in 0..2 {
-        let calls = node.calls().len();
+        let before = probes(&node);
         nodes.poke(&main_id());
-        tokio::time::timeout(SOON, asked_again(&node, calls))
+        tokio::time::timeout(SOON, asked_again(&node, before))
             .await
             .expect("a poke is heard long before thirty seconds pass");
     }

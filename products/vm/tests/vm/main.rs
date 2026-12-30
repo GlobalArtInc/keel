@@ -7,4 +7,6 @@ mod machines;
 mod networks;
 mod nodes;
 mod poll;
+mod strays;
 mod support;
+mod tending;

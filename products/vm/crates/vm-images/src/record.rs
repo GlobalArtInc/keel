@@ -8,11 +8,13 @@ use keel_vm_nodes::api::NodeDirectory;
 use crate::api::CopyState;
 use crate::copy::{Attempt, Numbers};
 use crate::functions::{announce, not_found};
-use crate::{copy, image};
+use crate::{copy, image, stray};
 
 pub(crate) const CHANGE: &str = "vm.image.copy.change";
 pub(crate) const CHANGED: &str = "vm.image.copy.changed";
 pub(crate) const INTERRUPTED: &str = "vm.image.error.interrupted";
+pub(crate) const CANCELLED: &str = "vm.image.error.cancelled";
+pub(crate) const NO_STORAGE: &str = "vm.image.error.storage";
 const NO_DIGEST: &str = "vm.image.error.no_digest";
 const ATTEMPTS_AGAIN: u32 = 5;
 const HOLD: &str =
@@ -146,12 +148,7 @@ async fn changed(call: &Call<CopyChange>) -> Result<Verdict> {
     else {
         return Ok(Verdict::Kept);
     };
-    tx.execute(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        HOLD,
-        [node.to_string().into(), storage.to_string().into()],
-    ))
-    .await?;
+    hold(tx, node, storage).await?;
     let known = at(&spot).lock_exclusive().one(tx).await?;
     let is_known = known.is_some();
     match next(call, &spot, change, &image, known).await? {
@@ -178,6 +175,16 @@ async fn changed(call: &Call<CopyChange>) -> Result<Verdict> {
     }
     announce(call, CHANGED, &image)?;
     Ok(Verdict::Changed)
+}
+
+pub(crate) async fn hold(tx: &Db, node: &Id, storage: &Id) -> Result<()> {
+    tx.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        HOLD,
+        [node.to_string().into(), storage.to_string().into()],
+    ))
+    .await?;
+    Ok(())
 }
 
 async fn next(
@@ -378,7 +385,15 @@ async fn dropped(tx: &Db, spot: &Spot, copy: copy::Model) -> Result<Next> {
 
 pub(crate) async fn is_being_dropped(db: &Db, spot: &Spot, sum: &str) -> Result<bool> {
     let copies = same_file(db, spot, sum).await?;
-    Ok(copies.iter().any(|copy| copy.is(CopyState::Dropping)))
+    if copies.iter().any(|copy| copy.is(CopyState::Dropping)) {
+        return Ok(true);
+    }
+    let stray = (
+        spot.node.to_string(),
+        spot.storage.to_string(),
+        sum.to_owned(),
+    );
+    Ok(stray::Entity::find_by_id(stray).one(db).await?.is_some())
 }
 
 async fn same_file(db: &Db, spot: &Spot, sum: &str) -> Result<Vec<copy::Model>> {

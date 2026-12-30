@@ -10,15 +10,20 @@ mod image;
 mod listing;
 mod outside;
 mod record;
+mod stray;
+mod sweep;
+mod task;
 mod viewer;
 
 use keel::prelude::*;
+use keel_vm_nodes::api::AfterPoll;
 
 use access::StoredImages;
 use api::{Delivery, Images};
 use catalog::Catalog;
 use config::ImageConfig;
 use delivery::StoredDelivery;
+use sweep::Sweeper;
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_vm_image");
@@ -27,7 +32,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "vm_image",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["vm_node", "cron"],
+    requires: &["vm_node", "cron", "task"],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -35,11 +40,21 @@ pub static MODULE: ModuleDef = ModuleDef {
 fn init(r: &mut Registrar) -> Result<()> {
     let images = Arc::new(StoredImages::default());
     let delivery = Arc::new(StoredDelivery::default());
+    let sweeper = Arc::new(Sweeper::new(Arc::clone(&delivery)));
     let attached = (Arc::clone(&images), Arc::clone(&delivery));
+    let tended = Arc::clone(&delivery);
     let catalog = Arc::new(Catalog::load()?);
     r.provide::<dyn Images>(Arc::clone(&images) as Arc<dyn Images>)
-        .provide::<dyn Delivery>(delivery)
+        .provide::<dyn Delivery>(Arc::clone(&delivery) as Arc<dyn Delivery>)
         .contribute(ConfigSection::new::<ImageConfig>(config::SECTION))
+        .contribute(AfterPoll::new("vm.image", move |polled| {
+            let delivery = Arc::clone(&tended);
+            async move { task::look(&delivery, polled.node).await }
+        }))
+        .contribute(AfterPoll::new("vm.image.stray", move |polled| {
+            let sweeper = Arc::clone(&sweeper);
+            async move { sweeper.look(&polled).await }
+        }))
         .function(listing::list(Arc::clone(&images)))
         .function(listing::options(images))
         .function(functions::get())
@@ -47,6 +62,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::edit())
         .function(functions::delete())
         .function(record::change())
+        .function(sweep::change())
+        .function(task::distribute(delivery))
+        .function(task::tend())
         .function(catalog::list(Arc::clone(&catalog)))
         .function(catalog::options(catalog))
         .section(MenuSection::new("vm/machines/images", "vm.image.menu.images", "layers").order(30))
