@@ -1,4 +1,3 @@
-use std::fs::{self, DirEntry};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,16 +7,16 @@ use std::time::{Duration, Instant};
 
 use keel::prelude::*;
 
-use crate::errors::{CLONES, EXISTS, IO};
+use crate::errors::{CLONES, IO};
 use crate::facts::StorageFacts;
-use crate::files::{temporary, top};
+use crate::files::top;
 use crate::hypervisor::{
     Confinement, Domain, Hypervisor, HypervisorError, HypervisorVersion, Sent,
 };
 use crate::ops::host::keeps_vlans_apart;
 use crate::policy::{BridgePolicy, NodePolicy, OLDEST_LIBVIRT};
 use crate::records::Machines;
-use crate::volumes::{Storage, WORK, failed};
+use crate::volumes::{Storage, failed, mark, vacant};
 use crate::{Parts, programs};
 
 pub const NO_KVM: &str = "/dev/kvm is not there: turn the virtualization of the processor (VT-x or AMD-V) on in the BIOS; on a virtual server ask its provider for nested virtualization";
@@ -36,10 +35,9 @@ const LEFT_TO_ANSWER: Duration = Duration::from_millis(500);
 const SLOW: Duration = Duration::from_secs(1);
 const HELD_SOURCES: [&str; 2] = ["libvirt", "qemu"];
 const DAEMON: &str = "libvirt-daemon";
-const MARK: &str = ".keel-storage";
-const BESIDE_THE_MARK: [&str; 2] = ["lost+found", ".keel-reserve"];
-const FOLDERS: [&str; 4] = ["machines", "images", "trash", WORK];
-const PROBES: [&str; 2] = [".probe-source", ".probe-target"];
+const DRIVER: &str = "libvirt-daemon-driver-qemu";
+const AGENT_OF_A_GUEST: &str = "qemu-guest-agent";
+const OTHER_PROCESSORS: &str = "qemu-user";
 
 type Said<T> = Result<T, HypervisorError>;
 type Fault = (CheckStatus, String);
@@ -331,7 +329,7 @@ fn hold(installed: Result<Installed, AgentOpError>) -> AgentCheck {
             ),
         ),
         Ok(found) if found.libvirt.is_none() => {
-            AgentCheck::warn(id, "the package libvirt-daemon is not installed")
+            AgentCheck::warn(id, "libvirt is not installed from the packages of Debian")
         }
         Ok(found) if found.loose.is_empty() => {
             AgentCheck::ok(id, "the packages of libvirt and QEMU are held")
@@ -354,10 +352,12 @@ impl Installed {
             let [package, source, wanted, "installed", version] = fields[..] else {
                 continue;
             };
-            if package == DAEMON {
+            if package == DAEMON || package == DRIVER && found.libvirt.is_none() {
                 found.libvirt = Some(version.to_owned());
             }
-            if HELD_SOURCES.contains(&source) && wanted != "hold" {
+            let runs_no_machine =
+                package == AGENT_OF_A_GUEST || package.starts_with(OTHER_PROCESSORS);
+            if HELD_SOURCES.contains(&source) && !runs_no_machine && wanted != "hold" {
                 found.loose.push(package.to_owned());
             }
         }
@@ -429,37 +429,10 @@ pub fn fits(parts: &Parts, policy: &NodePolicy, storage: &str) -> Result<(), Age
     let Err(unprepared) = Storage::open(policy, storage) else {
         return Ok(());
     };
-    for entry in fs::read_dir(path).map_err(unknown)? {
-        let entry = entry.map_err(unknown)?;
-        let name = entry.file_name();
-        if name == MARK {
-            return Err(unprepared);
-        }
-        if !is_left_by_us(&entry).map_err(unknown)? {
-            return Err(AgentOpError::new(
-                EXISTS,
-                format!("it is not empty, {name:?} is there"),
-            ));
-        }
+    match mark(&top)? {
+        Some(_) => Err(unprepared),
+        None => vacant(&top),
     }
-    Ok(())
-}
-
-fn is_left_by_us(entry: &DirEntry) -> io::Result<bool> {
-    let name = entry.file_name();
-    if name == temporary(MARK).as_str() || BESIDE_THE_MARK.iter().any(|own| name == *own) {
-        return Ok(true);
-    }
-    if !FOLDERS.iter().any(|own| name == *own) || !entry.file_type()?.is_dir() {
-        return Ok(false);
-    }
-    for inner in fs::read_dir(entry.path())? {
-        let inner = inner?.file_name();
-        if name != WORK || !PROBES.iter().any(|probe| inner == *probe) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 pub fn prepare(parts: &Parts, policy: &NodePolicy, storage: &str) -> Result<(), AgentOpError> {
@@ -468,14 +441,19 @@ pub fn prepare(parts: &Parts, policy: &NodePolicy, storage: &str) -> Result<(), 
 
 #[cfg(all(test, feature = "testing"))]
 mod tests {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
     use super::*;
     use crate::MachineId;
+    use crate::errors::EXISTS;
+    use crate::files::temporary;
     use crate::hypervisor::{DomainReason, DomainState};
     use crate::ops::disk;
     use crate::scope::{Scope, Site};
     use crate::testing::{Break, FakeFacts, FakeHypervisor, FakeVolumes, HypervisorCall};
+    use crate::volumes::{MARK, PROBES, WORK};
 
     const LIMIT: Duration = Duration::from_secs(20);
     const HELD: &str = "libvirt-daemon libvirt hold installed 12.9.0-1~bpo13+1\nqemu-utils qemu hold installed 1:11.1.4+ds-1~bpo13+2\n";
@@ -708,11 +686,16 @@ mod tests {
     #[test]
     fn packages_an_upgrade_would_take_along_are_named() {
         let listing = format!(
-            "{HELD}libvirt0 libvirt install installed 12.9.0-1~bpo13+1\nqemu-guest-agent qemu install config-files 1:10.0.13\nbash bash install installed 5.2.37-2\n"
+            "{HELD}libvirt0 libvirt install installed 12.9.0-1~bpo13+1\nqemu-block-extra qemu install config-files 1:10.0.13\nqemu-guest-agent qemu install installed 1:10.0.13\nqemu-user-static qemu install installed 1:10.0.13\nbash bash install installed 5.2.37-2\n"
         );
         let installed = Installed::of(&listing);
         assert_eq!(installed.libvirt.as_deref(), Some("12.9.0-1~bpo13+1"));
         assert_eq!(installed.loose, ["libvirt0"]);
+        let driver = "libvirt-daemon-driver-qemu libvirt hold installed 11.3.0-3+deb13u3\n";
+        let without_the_daemon = Installed::of(driver).libvirt;
+        assert_eq!(without_the_daemon.as_deref(), Some("11.3.0-3+deb13u3"));
+        let both = Installed::of(&format!("{driver}{HELD}")).libvirt;
+        assert_eq!(both, installed.libvirt);
         for listing in [listing.as_str(), ""] {
             let site = Site::new();
             let rows = Node::new().told(CheckStage::Running, Some(&site.scope()), listing);
@@ -740,6 +723,11 @@ mod tests {
             assert_eq!(fitting().unwrap_err().key(), EXISTS, "{foreign}");
             fs::remove_file(path.join(foreign)).unwrap();
         }
+        let rights = |mode| fs::set_permissions(path.join("images"), Permissions::from_mode(mode));
+        rights(0o777).unwrap();
+        assert_eq!(fitting().unwrap_err().key(), IO);
+        rights(0o711).unwrap();
+        assert_eq!(fitting(), Ok(()));
         node.volumes.are_of_the_system(true);
         assert_eq!(fitting().unwrap_err().key(), IO);
         node.volumes.are_of_the_system(false);

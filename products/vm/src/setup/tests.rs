@@ -18,6 +18,10 @@ const PROGRAMS: [(&str, &str); 6] = [
     (
         "apt-get",
         r#"echo "apt-get $1" >>"$here/log"
+if [ -e "$system/conflict" ] && [ -e "$here/etc/apt/sources.list.d/keel-vm.sources" ]; then
+  echo "E: Conflicting values set for option Signed-By" >&2
+  exit 100
+fi
 [ "$1" = install ] || exit 0
 for word; do
   case $word in
@@ -34,7 +38,11 @@ done
     ),
     (
         "apt-cache",
-        r#"echo "$2:"
+        r#"if [ -e "$system/conflict" ] && [ -e "$here/etc/apt/sources.list.d/keel-vm.sources" ]; then
+  echo "E: Conflicting values set for option Signed-By" >&2
+  exit 100
+fi
+echo "$2:"
 echo "  Candidate: $(cat "$system/candidate")"
 "#,
     ),
@@ -210,6 +218,10 @@ impl Room {
         log.lines().map(str::to_owned).collect()
     }
 
+    fn times(&self, line: &str) -> usize {
+        self.log().iter().filter(|logged| *logged == line).count()
+    }
+
     fn tree(&self, folder: &str) -> Tree {
         let mut found = Tree::new();
         let mut folders = vec![self.path(folder)];
@@ -341,9 +353,16 @@ fn a_check_tells_the_whole_way_and_changes_nothing_and_neither_does_a_repeat() {
 #[test]
 fn whatever_is_refused_is_refused_before_anything_changes() {
     type Arrange = fn(&mut Room);
-    let cases: [(&str, Arrange); 14] = [
+    let cases: [(&str, Arrange); 17] = [
         ("not_debian", |room| {
             room.put(OS_RELEASE, "ID=debian\nVERSION_ID=\"12\"\n");
+        }),
+        ("not_debian", |room| {
+            room.put("etc/pve/storage.cfg", "");
+        }),
+        ("not_debian", |room| {
+            let manager = "pve-manager pve-manager install installed 9.1.2\n";
+            room.put("system/packages", manager);
         }),
         ("no_virtualization", |room| {
             room.facts.change(|facts| facts.kvm = false);
@@ -366,6 +385,11 @@ fn whatever_is_refused_is_refused_before_anything_changes() {
         }),
         ("libvirt_silent", |room| {
             room.installed();
+            room.hypervisor.disconnect();
+        }),
+        ("libvirt_silent", |room| {
+            let driver = "libvirt-daemon-driver-qemu libvirt install installed 12.9.0-1~bpo13+1\n";
+            room.put("system/packages", driver);
             room.hypervisor.disconnect();
         }),
         ("storage", |room| room.want_storage("fast", "srv/missing")),
@@ -424,6 +448,32 @@ fn machines_and_networks_of_others_stay_as_they_are_and_run_on() {
     assert_eq!((room.tree("system"), room.tree("sys")), before);
     assert_eq!(room.hypervisor.domain(stranger.id).unwrap(), stranger);
     assert_eq!(room.json()["bridges"][0]["name"], "br0");
+    assert_eq!(room.run().last().unwrap(), "nothing to change");
+    room.put(CLOSED, "");
+    assert!(has(&room.run(), "still listens at it"));
+    assert_eq!(room.log(), [RESTART]);
+}
+
+#[test]
+fn beside_machines_of_others_the_missing_packages_are_installed_and_nothing_else_is_done() {
+    let room = Room::ready();
+    room.installed();
+    let packages: String = room
+        .read("system/packages")
+        .lines()
+        .filter(|line| !line.starts_with("libvirt-clients ") && !line.starts_with("ovmf "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    room.put("system/packages", &packages);
+    let stranger = room.machine(DomainState::Running);
+    let units = || (room.tree("system/on"), room.tree("system/up"));
+    let before = units();
+    let said = room.run();
+    assert!(has(&said, "==> install libvirt-clients ovmf"), "{said:?}");
+    assert!(has(&said, "1 in all, such as \"somebody\""), "{said:?}");
+    assert_eq!(room.log(), ["apt-get update", "apt-get install", RESTART]);
+    assert_eq!(units(), before);
+    assert_eq!(room.hypervisor.domain(stranger.id).unwrap(), stranger);
     assert_eq!(room.run().last().unwrap(), "nothing to change");
 }
 
@@ -484,6 +534,11 @@ fn a_new_storage_goes_beside_the_known_one_which_is_prepared_as_well() {
     assert_eq!(room.read(agent::POLICY), after);
     assert_eq!(room.read("srv/one/.keel-storage"), "local");
     assert_eq!(room.read("srv/two/.keel-storage"), "fast");
+    room.volume("srv/three");
+    room.want_storage("slow", "srv/three");
+    room.run();
+    assert_ne!(room.read(agent::POLICY), after);
+    assert_eq!(room.read(KEPT), before);
 }
 
 #[test]
@@ -547,6 +602,34 @@ fn a_server_without_a_volume_and_a_bridge_is_a_success_that_says_what_is_missing
 }
 
 #[test]
+fn a_server_that_lacks_more_than_a_volume_and_a_bridge_is_a_failure_when_all_is_done() {
+    let room = Room::ready();
+    room.hypervisor.confine(None);
+    match room.perform(false) {
+        Err(Fault::Refused {
+            key: "not_ready",
+            detail,
+        }) => assert!(detail.ends_with(": isolation"), "{detail}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(room.log().last().unwrap(), RESTART);
+}
+
+#[test]
+fn over_a_bond_a_bridge_is_told_in_words_without_lines_that_would_break_it() {
+    for file in ["etc/network/interfaces", "etc/netplan/50.yaml"] {
+        let room = Room::new(SHIPPED);
+        room.put(file, "");
+        for folder in ["eth0/bonding", "eth0/lower_eno1", "eno1/device"] {
+            fs::create_dir_all(room.path(&format!("sys/class/net/{folder}"))).unwrap();
+        }
+        let said = room.perform(true).unwrap();
+        assert!(has(&said, "a network card, a bond or a VLAN"), "{said:?}");
+        assert!(!has(&said, "eth0"), "{said:?}");
+    }
+}
+
+#[test]
 fn a_check_misses_the_bridge_of_the_policy_and_prints_the_lines_that_make_it() {
     let known = SHIPPED.replace("bridges: {}", "bridges: { br0: { untagged: true } }");
     let room = Room::new(&known);
@@ -585,6 +668,31 @@ fn the_source_is_added_unless_the_server_has_it_and_goes_alone_when_asked_so() {
 }
 
 #[test]
+fn a_source_apt_does_not_work_with_is_taken_away_again() {
+    for (is_alone, is_left) in [(false, false), (false, true), (true, false)] {
+        let mut room = Room::ready();
+        room.wanted.source = is_alone;
+        let before = room.tree("etc");
+        room.put("system/conflict", "");
+        if is_left {
+            room.put(SOURCE, SOURCE_TEXT);
+        }
+        match room.perform(false) {
+            Err(Fault::Refused {
+                key: "source",
+                detail,
+            }) => assert!(detail.contains("E: Conflicting values"), "{detail}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(room.tree("etc"), before);
+        assert!(!room.path(INSTALLED).exists());
+        fs::remove_file(room.path("system/conflict")).unwrap();
+        room.run();
+        assert_eq!(room.read(SOURCE), SOURCE_TEXT);
+    }
+}
+
+#[test]
 fn a_libvirt_too_old_for_machines_is_not_installed() {
     let room = Room::ready();
     room.put("system/candidate", "11.3.0-3+deb13u3");
@@ -603,7 +711,7 @@ fn a_libvirt_too_old_for_machines_is_not_installed() {
 
 #[test]
 fn a_setup_cut_off_in_the_middle_is_finished_by_the_next_one() {
-    for (unit, is_written) in [(DAEMON, false), (AGENT.unit, true)] {
+    for (unit, is_written, restarts) in [(DAEMON, false, 2), (AGENT.unit, true, 1)] {
         let room = Room::ready();
         room.put("system/broken", unit);
         let failed = room.perform(false);
@@ -614,8 +722,27 @@ fn a_setup_cut_off_in_the_middle_is_finished_by_the_next_one() {
         assert_ne!(room.read(agent::POLICY), SHIPPED);
         assert_eq!(room.log().last().unwrap(), RESTART);
         assert!(room.log().iter().any(|line| line == HOLD));
+        assert_eq!(room.times("systemctl restart libvirtd.service"), restarts);
         assert_eq!(room.run(), ["nothing to change"]);
     }
+}
+
+#[test]
+fn a_socket_closed_before_the_cut_is_let_go_by_the_daemon_after_it() {
+    let again = "systemctl try-restart libvirtd.service";
+    let room = Room::ready();
+    room.installed();
+    room.put("system/broken", DAEMON);
+    let failed = room.perform(false);
+    assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
+    let socket = format!("system/up/{}", FROM_THE_NETWORK[0]);
+    assert!(!room.path(&socket).exists());
+    let changes = room.json()["changes"].clone();
+    assert!(changes.as_array().unwrap().contains(&json!(RESTARTED)));
+    room.put("system/broken", "");
+    room.run();
+    assert_eq!(room.times(again), 2);
+    assert_eq!(room.run(), ["nothing to change"]);
 }
 
 #[test]

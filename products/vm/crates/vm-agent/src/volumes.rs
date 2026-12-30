@@ -31,9 +31,9 @@ pub use trash::{MachineUsage, StorageUsage};
 pub(crate) const WORK: &str = "work";
 const IMAGES: &str = "images";
 const TRASH: &str = "trash";
-const MARK: &str = ".keel-storage";
+pub(crate) const MARK: &str = ".keel-storage";
 const RECOVERED: &str = "lost+found";
-const PROBES: [&str; 2] = [".probe-source", ".probe-target"];
+pub(crate) const PROBES: [&str; 2] = [".probe-source", ".probe-target"];
 const PROBE: [u8; 4096] = [0x6b; 4096];
 const NAMED: usize = 8;
 
@@ -230,7 +230,7 @@ fn unready() -> AgentOpError {
     AgentOpError::new(IO, "the storage is not mounted or not prepared")
 }
 
-fn mark(top: &File) -> Result<Option<Vec<u8>>, AgentOpError> {
+pub(crate) fn mark(top: &File) -> Result<Option<Vec<u8>>, AgentOpError> {
     content(top, MARK).map_err(|error| failed(&error))
 }
 
@@ -241,7 +241,7 @@ fn laid_out(top: &File) -> io::Result<File> {
     kept(top, WORK, Mode::RWXU)
 }
 
-fn vacant(top: &File) -> Result<(), AgentOpError> {
+pub(crate) fn vacant(top: &File) -> Result<(), AgentOpError> {
     let found = in_the_way(top).map_err(|error| failed(&error))?;
     if found.is_empty() {
         return Ok(());

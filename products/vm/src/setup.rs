@@ -1,5 +1,6 @@
 use std::fmt::Display;
-use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -33,6 +34,7 @@ const AGENT: Service = Service {
     refresh: Refresh::Restart,
 };
 const DAEMON: &str = "libvirtd.service";
+const RESTARTED: &str = "restart libvirtd.service";
 const GUESTS: &str = "libvirt-guests.service";
 const FROM_THE_NETWORK: [&str; 2] = ["libvirtd-tcp.socket", "libvirtd-tls.socket"];
 const KEPT: &str = "/etc/keel/agent.yaml.before-vm";
@@ -40,6 +42,10 @@ const OS_RELEASE: &str = "/etc/os-release";
 const MOUNTS: &str = "/proc/self/mountinfo";
 const VOLUMES: &str = "var/lib/keel-vm";
 const LOCKS: &str = "run/keel-setup";
+const INSTALLED: &str = "run/keel-setup/libvirtd.service.installed";
+const CLOSED: &str = "run/keel-setup/libvirtd.service.closed";
+const OF_PROXMOX: [&str; 2] = ["pve-manager", "proxmox-ve"];
+const SETTINGS_OF_PROXMOX: &str = "/etc/pve";
 const SUITE: &str = "trixie-backports";
 const LISTS: &str = "/etc/apt/sources.list.d";
 const SOURCE: &str = "/etc/apt/sources.list.d/keel-vm.sources";
@@ -69,7 +75,9 @@ const PASSED_THROUGH: Rights = Rights {
     ..PRIVATE
 };
 const SYSTEMCTL: &str = "systemctl";
+const APT_GET: &str = "apt-get";
 const FOR_A_PROGRAM: Duration = Duration::from_secs(120);
+const FOR_THE_LISTS: Duration = Duration::from_secs(10 * 60);
 const FOR_THE_CHECKS: Duration = Duration::from_secs(20);
 const ASK_AGAIN: Duration = Duration::from_secs(1);
 const NAMED: usize = 5;
@@ -120,7 +128,22 @@ impl Work<'_> {
             (false, true) => "nothing is changed: this was a check",
             (false, false) => "what this command does is done",
         });
-        Ok(())
+        let broken: Vec<&str> = outcome
+            .failing
+            .iter()
+            .map(String::as_str)
+            .filter(|id| ![STORAGES, BRIDGES].contains(id))
+            .collect();
+        match broken.is_empty() {
+            true => Ok(()),
+            false => Err(Fault::refused(
+                "not_ready",
+                format!(
+                    "the server does not run machines, and neither a volume nor a bridge would change that: {}",
+                    broken.join(", ")
+                ),
+            )),
+        }
     }
 
     pub(crate) fn answer(&self, say: Say<'_>) -> Result<String, Fault> {
@@ -193,13 +216,17 @@ impl Work<'_> {
         let policy = policy.map_err(|error| Fault::refused("section", error.detail()))?;
         if self.wanted.source {
             source(setup)?;
+            if !setup.is_check() {
+                accepted(setup, "apt-cache", &["policy", LIBVIRT], FOR_A_PROGRAM)?;
+            }
             return Ok(Outcome::default());
         }
         let found = installed(setup)?;
         if let Some(old) = found.libvirt.as_ref().filter(|old| !checks::is_recent(old)) {
             return Err(old_libvirt(old));
         }
-        if found.libvirt.is_some() {
+        let is_new = found.libvirt.is_none() || setup.look(INSTALLED)?.is_some();
+        if !is_new {
             self.residents(&policy)?;
         }
         let mut after = policy.clone();
@@ -220,11 +247,12 @@ impl Work<'_> {
         }
 
         source(setup)?;
-        setup.install_after(&PACKAGES, |setup, _| offered(setup))?;
-        if found.libvirt.is_some() || !setup.is_check() {
-            if found.libvirt.is_none() {
-                setup.done(SYSTEMCTL, &["restart", DAEMON], FOR_A_PROGRAM)?;
-            }
+        self.packages(setup, is_new)?;
+        if is_new && setup.plan(RESTARTED) {
+            setup.done(SYSTEMCTL, &["restart", DAEMON], FOR_A_PROGRAM)?;
+            self.unmark(INSTALLED)?;
+        }
+        if !is_new || !setup.is_check() {
             let residents = self.residents(&policy)?;
             self.services(setup, &policy, &residents)?;
         } else {
@@ -234,11 +262,45 @@ impl Work<'_> {
         self.prepared(setup, &after)?;
         if text != before {
             let kept = setup.file(KEPT)?;
-            setup.write(&kept, before.as_bytes(), PRIVATE, None)?;
+            if kept.content().is_none() {
+                setup.write(&kept, before.as_bytes(), PRIVATE, None)?;
+            }
             setup.write(&file, text.as_bytes(), PRIVATE, Some(&AGENT))?;
         }
         setup.refresh(&AGENT)?;
         self.left(setup, after)
+    }
+
+    fn packages(&self, setup: &mut Setup<'_>, is_new: bool) -> Result<(), Fault> {
+        if is_new && !setup.is_check() {
+            self.mark(INSTALLED)?;
+        }
+        let Err(fault) = setup.install_after(&PACKAGES, |setup, _| offered(setup)) else {
+            return Ok(());
+        };
+        if setup.is_check() {
+            return Err(fault);
+        }
+        if installed(setup).is_ok_and(|now| now.libvirt.is_none()) {
+            self.unmark(INSTALLED)?;
+        }
+        if matches!(fault, Fault::Failed { program, .. } if program == APT_GET) {
+            accepted(setup, APT_GET, &["update", "--quiet"], FOR_THE_LISTS)?;
+        }
+        Err(fault)
+    }
+
+    fn mark(&self, name: &str) -> Result<(), Fault> {
+        let mark = self.base.join(name);
+        File::create(&mark).map(drop).map_err(at(&mark))
+    }
+
+    fn unmark(&self, name: &str) -> Result<(), Fault> {
+        let mark = self.base.join(name);
+        match fs::remove_file(&mark) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(at(&mark)(error)),
+            _ => Ok(()),
+        }
     }
 
     fn residents(&self, policy: &NodePolicy) -> Result<Residents, Fault> {
@@ -251,8 +313,9 @@ impl Work<'_> {
                     return Err(Fault::refused(
                         "libvirt_silent",
                         format!(
-                            "libvirt is installed, and whose machines it keeps is not known: {}; look at systemctl status {DAEMON}, run systemctl restart {DAEMON}, which leaves the machines running, and this command again",
-                            error.detail()
+                            "libvirt is installed, and whose machines it keeps is not known: {}; KeelVM asks it at {}: look at systemctl status {DAEMON}, run systemctl restart {DAEMON}, which leaves the machines running, and this command again",
+                            error.detail(),
+                            policy.hypervisor.display()
                         ),
                     ));
                 }
@@ -361,6 +424,11 @@ impl Work<'_> {
                 strangers.len(),
                 names.join(", ")
             ));
+            if setup.look(CLOSED)?.is_some() {
+                setup.say(&format!(
+                    "a socket of libvirt for the network was closed, and {DAEMON} still listens at it until it is restarted: systemctl restart {DAEMON} leaves the machines running"
+                ));
+            }
             return Ok(());
         }
         let runs = residents.own.iter().any(|domain| domain.state.active());
@@ -380,12 +448,18 @@ impl Work<'_> {
             };
             setup.done(SYSTEMCTL, args, FOR_A_PROGRAM)?;
         }
+        let mut is_held = setup.look(CLOSED)?.is_some();
         for socket in FROM_THE_NETWORK {
             let is_open = is_on(setup, "is-enabled", socket)? || is_on(setup, "is-active", socket)?;
+            is_held |= is_open;
             if is_open && setup.plan(&format!("close {socket}")) {
+                self.mark(CLOSED)?;
                 setup.done(SYSTEMCTL, &["disable", "--now", socket], FOR_A_PROGRAM)?;
-                setup.done(SYSTEMCTL, &["try-restart", DAEMON], FOR_A_PROGRAM)?;
             }
+        }
+        if is_held && setup.plan(RESTARTED) {
+            setup.done(SYSTEMCTL, &["try-restart", DAEMON], FOR_A_PROGRAM)?;
+            self.unmark(CLOSED)?;
         }
         for domain in residents.own.iter().filter(|domain| domain.autostart) {
             if setup.plan(&format!(
@@ -479,17 +553,29 @@ fn is_proven(setup: &Setup<'_>) -> Result<(), Fault> {
             .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
             .map_or("", |value| value.trim_matches(['"', '\'']))
     };
-    if (field("ID"), field("VERSION_ID")) == ("debian", "13") {
-        return Ok(());
-    }
-    let name = match field("PRETTY_NAME") {
-        "" => "a system that does not name itself",
-        name => name,
+    let name = match (field("ID"), field("VERSION_ID"), field("PRETTY_NAME")) {
+        ("debian", "13", _) if is_of_proxmox(setup)? => {
+            "Proxmox VE, which keeps machines and packages of its own"
+        }
+        ("debian", "13", _) => return Ok(()),
+        (_, _, "") => "a system that does not name itself",
+        (_, _, name) => name,
     };
     Err(Fault::refused(
         "not_debian",
         format!("KeelVM is proven on Debian 13 alone, and this server runs {name}"),
     ))
+}
+
+fn is_of_proxmox(setup: &Setup<'_>) -> Result<bool, Fault> {
+    for package in OF_PROXMOX {
+        let status = ["-W", "-f=${db:Status-Status}", package];
+        let answer = setup.ask(checks::PACKAGES, &status, FOR_A_PROGRAM)?;
+        if answer.out.trim() == "installed" {
+            return Ok(true);
+        }
+    }
+    Ok(setup.look(SETTINGS_OF_PROXMOX)?.is_some())
 }
 
 fn source(setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -500,6 +586,33 @@ fn source(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let pin = setup.file(PIN)?;
     setup.write(&pin, PIN_TEXT.as_bytes(), PUBLIC, None)?;
     Ok(())
+}
+
+fn accepted(
+    setup: &mut Setup<'_>,
+    program: &'static str,
+    args: &[&str],
+    patience: Duration,
+) -> Result<(), Fault> {
+    let Err(fault) = setup.done(program, args, patience) else {
+        return Ok(());
+    };
+    let own = setup.file(SOURCE)?;
+    let is_ours = own.content() == Some(SOURCE_TEXT.as_bytes());
+    if !is_ours || !matches!(fault, Fault::Failed { .. }) {
+        return Err(fault);
+    }
+    setup.remove(&own)?;
+    let pin = setup.file(PIN)?;
+    if pin.content() == Some(PIN_TEXT.as_bytes()) {
+        setup.remove(&pin)?;
+    }
+    Err(Fault::refused(
+        "source",
+        format!(
+            "apt does not work with the source of {SUITE} this command adds, so {SOURCE} and {PIN} are taken away again: {fault}; when it names two values of Signed-By, another entry of this server has {SUITE} with a key of its own: make that entry offer the packages (Types: deb, Components: main) or remove it, and run this command again"
+        ),
+    ))
 }
 
 fn has_backports(setup: &Setup<'_>) -> Result<bool, Fault> {
@@ -637,29 +750,30 @@ fn loaded(setup: &Setup<'_>, text: &str) -> Result<Result<HostPolicy, agent::Pol
     Ok(HostPolicy::load(trial.path()))
 }
 
+fn at(path: &Path) -> impl FnOnce(io::Error) -> Fault {
+    let path = path.to_owned();
+    move |source| Fault::Io { path, source }
+}
+
 fn told(setup: &mut Setup<'_>) -> Result<Value, Fault> {
     let answer = setup.answer(|_| Ok(()))?;
     serde_json::from_str(&answer).map_err(refused("answer"))
 }
 
 fn locked(marks: &Path) -> Result<File, Fault> {
-    let failed = |source| Fault::Io {
-        path: marks.to_owned(),
-        source,
-    };
     let mut folder = DirBuilder::new();
     folder
         .recursive(true)
         .mode(0o700)
         .create(marks)
-        .map_err(failed)?;
+        .map_err(at(marks))?;
     let mut options = OpenOptions::new();
     options.create(true).write(true).truncate(false).mode(0o600);
-    let lock = options.open(marks.join("lock")).map_err(failed)?;
+    let lock = options.open(marks.join("lock")).map_err(at(marks))?;
     match lock.try_lock() {
         Ok(()) => Ok(lock),
         Err(TryLockError::WouldBlock) => Err(Fault::Busy),
-        Err(TryLockError::Error(source)) => Err(failed(source)),
+        Err(TryLockError::Error(source)) => Err(at(marks)(source)),
     }
 }
 

@@ -1587,28 +1587,38 @@ before anything else happens.
 
 | Step | What it does | What it leaves alone |
 |------|--------------|----------------------|
-| source | writes `/etc/apt/sources.list.d/keel-vm.sources` with `trixie-backports`, signed by the keyring of Debian, and a pin in `/etc/apt/preferences.d/keel-vm` for the packages of libvirt, QEMU and SeaBIOS, the one QEMU needs from there | the source, when the server has that suite already; every other package stays with the stable release |
-| packages | installs libvirt with its QEMU driver and its clients, QEMU for x86, `qemu-utils`, `ovmf`, `apparmor`, `nftables` and `xfsprogs`, without what they recommend, so libvirt gets no network of its own; restarts `libvirtd` once after it was installed | a libvirt that is there is not upgraded |
-| services | turns `libvirt-guests` off, closes the sockets libvirt has for the network and restarts `libvirtd` when one was open, which leaves the machines running, takes the autostart of libvirt off the machines of KeelVM, holds the packages of libvirt and QEMU | all of it, when libvirt keeps a machine the agent has no record of |
+| source | writes `/etc/apt/sources.list.d/keel-vm.sources` with `trixie-backports`, signed by the keyring of Debian, and a pin in `/etc/apt/preferences.d/keel-vm` for the packages of libvirt, QEMU and SeaBIOS, the one QEMU needs from there | the source, when the server has that suite already; every other package stays with the stable release. When `apt-get update` fails, or with `--source` apt cannot read its sources, both files are taken away again |
+| packages | installs libvirt with its QEMU driver and its clients, QEMU for x86, `qemu-utils`, `ovmf`, `apparmor`, `nftables` and `xfsprogs`, without what they recommend, so libvirt gets no network of its own; restarts `libvirtd` once after it was installed | a libvirt that is there is not upgraded; it is told by `libvirt-daemon` or `libvirt-daemon-driver-qemu` |
+| services | turns `libvirt-guests` off, closes the sockets libvirt has for the network and restarts `libvirtd` when one was open, which leaves the machines running, takes the autostart of libvirt off the machines of KeelVM, holds the packages of libvirt and QEMU but `qemu-guest-agent` and `qemu-user`, which run no machine here | all of it, when libvirt keeps a machine the agent has no record of |
 | storages | gives the directory to root with the mode 0711 and [prepares](06-host.md#the-storage-and-the-disks) it | a volume is neither made nor formatted; one that holds files of others is refused |
-| policy | adds the storages and the bridges to the section `vm` of `agent.yaml`, every other byte as it was, keeps the former file as `agent.yaml.before-vm` and restarts the agent | a name that is described already |
+| policy | adds the storages and the bridges to the section `vm` of `agent.yaml`, every other byte as it was, keeps the file as it was before the first change as `agent.yaml.before-vm` and restarts the agent | a name that is described already |
 
 Without `--storage` it takes the XFS volumes mounted right under `/var/lib/keel-vm`, by the name of the
 directory. Without `--bridge`, and while the policy names none, it takes the only bridge with a network card
 in it, for untagged traffic; a bridge of Docker, Podman or libvirt does not count, and of two it takes none
 and names both. It makes no bridge. Where there is none, it prints the lines that make one out of the
 addresses, the routes and the MAC of the card, for netplan, systemd-networkd or ifupdown, whichever the
-server uses, with `--check` as well.
+server uses, with `--check` as well. When a bond, a VLAN or anything else that is not a card itself carries
+the default route, it says the same in words: ready lines would replace those that make the bond.
+
+A restart of `libvirtd` that is due is marked in `/run/keel-setup` before what makes it due, the installation
+or the closing of a socket, and the mark goes after the restart. So a run cut off between the two leaves the
+next one something to do, and a daemon that still listens at a closed socket does not pass for a finished
+setup. When machines of others have come in between, the daemon is not restarted for the socket, and the
+command says that it still listens.
 
 A server without a volume or a bridge is a success: the section is there, and the last lines say what is
-missing and which command adds it. After a run these lines are the rows of the stage `running`.
+missing and which command adds it. After a run these lines are the rows of the stage `running`. When any
+other row of it is a `fail`, `libvirt` or `isolation` for one, all the work is done and the command ends with
+an error (`not_ready`).
 
-What stops it, stops it before the first change, with a key in `refusal`:
+What else stops it, stops it before the first change, with a key in `refusal`:
 
 | Key | When |
 |-----|------|
-| `not_debian`, `no_virtualization` | the server does not run Debian 13, has no `/dev/kvm` |
+| `not_debian`, `no_virtualization` | the server does not run Debian 13 or runs Proxmox VE, told by its packages or by `/etc/pve`; has no `/dev/kvm` |
 | `policy`, `section`, `policy_layout`, `new_policy` | `agent.yaml` is not read, its section `vm` breaks a rule, is written in a way nothing can be added to, or would break a rule with what was asked for |
+| `source` | only after the source was added: apt does not work with it, as when the server names `trixie-backports` with another `Signed-By`; the source and the pin are taken away again, and nothing is installed |
 | `old_libvirt` | a libvirt older than 12.8.0 is installed; the text has the commands that upgrade it. The same key comes after `apt-get update` when apt offers no newer one: then the source is there, and nothing is installed |
 | `libvirt_silent` | libvirt is installed and does not answer in 30 seconds, so nobody knows whose machines it keeps. The same key comes when the one just installed does not answer |
 | `storage` | the directory is not there, lies on the volume of the system, is not on XFS that clones files, is open to others, holds something or belongs to another storage |

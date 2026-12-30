@@ -11,7 +11,7 @@ const OF_OTHERS: [&str; 4] = ["docker", "podman", "cni-podman", OF_LIBVIRT];
 const OF_DOCKER: &str = "br-";
 const DIGITS_OF_DOCKER: usize = 12;
 const FOR_AN_ANSWER: Duration = Duration::from_secs(10);
-const IN_WORDS: &str = "make a bridge over the network card that carries the address of this server, move the address and the default route from the card to it, give it the MAC address of the card and turn STP off";
+const IN_WORDS: &str = "make a bridge over the interface that carries the address of this server, be it a network card, a bond or a VLAN, leave the settings of that interface as they are, move the address and the default route from it to the bridge, give the bridge its MAC address and turn STP off";
 
 #[derive(Debug, Default)]
 struct Uplink {
@@ -122,7 +122,7 @@ fn uplink(setup: &Setup<'_>) -> Result<Option<Uplink>, Fault> {
     let Some(port) = routes.iter().find_map(|found| found[0]["dev"].as_str()) else {
         return Ok(None);
     };
-    if !is_there(setup, port, "")? || !is_physical(setup, port, MOST_LAYERS)? {
+    if !is_there(setup, port, "device")? {
         return Ok(None);
     }
     let link = asked(&["-json", "address", "show", "dev", port])?;
