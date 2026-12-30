@@ -1605,7 +1605,12 @@ go with `netplan apply`. On some clouds cloud-init writes its settings of the ne
 over the ones a person made: when a file of cloud-init is among the settings, the command that keeps
 cloud-init from the network comes before the lines. When a bond, a VLAN or anything else that is not a card
 itself carries the default route, it says the same in words: ready lines would replace those that make the
-bond.
+bond. It does so as well, and names them, when the card has routes the lines would lose: any in any table
+that is neither the first default route nor one the kernel, a router advertisement or the DHCP the bridge
+asks brings back. An IPv6 address with a lease and a prefix of 128 is one of DHCPv6, so the bridge asks for
+it. A bridge that asks DHCP does so under a new identifier, and the lines warn that some servers give it
+another address. An entry of netplan may describe the card under another name, by `match` and `set-name`;
+the text says that this entry is the one to change then.
 
 A restart of `libvirtd` that is due is marked in `/run/keel-setup` before what makes it due, the installation
 or the closing of a socket, and the mark goes after the restart. So a run cut off between the two leaves the

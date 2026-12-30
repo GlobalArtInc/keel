@@ -80,7 +80,7 @@ esac
     (
         "ip",
         r#"case "$*" in
-  *"-4 route"*) echo '[{ "gateway": "192.0.2.1", "dev": "eth0" }]' ;;
+  *"-4 route"*) echo "[{ \"dst\": \"default\", \"gateway\": \"192.0.2.1\", \"dev\": \"eth0\" }$(cat "$system/routes")]" ;;
   *address*) echo '[{ "address": "02:00:00:00:00:01", "addr_info": [{ "family": "inet", "local": "192.0.2.10", "prefixlen": 24, "scope": "global" }] }]' ;;
   *) exit 2 ;;
 esac
@@ -134,6 +134,7 @@ impl Room {
         room.put(OS_RELEASE, DEBIAN);
         room.put("etc/network/interfaces", "");
         room.put("system/candidate", "12.9.0-1~bpo13+1");
+        room.put("system/routes", "");
         room.put("system/packages", "bash bash install installed 5.2.37-2\n");
         room.put("system/broken", "");
         room.put("system/on/keel-privileged.service", "");
@@ -626,6 +627,28 @@ fn over_a_bond_a_bridge_is_told_in_words_without_lines_that_would_break_it() {
         let said = room.perform(true).unwrap();
         assert!(has(&said, "a network card, a bond or a VLAN"), "{said:?}");
         assert!(!has(&said, "eth0"), "{said:?}");
+    }
+}
+
+#[test]
+fn over_a_card_with_a_static_route_a_bridge_is_told_in_words_that_name_the_route() {
+    for file in ["etc/network/interfaces", "etc/netplan/50.yaml"] {
+        let room = Room::new(SHIPPED);
+        room.put(file, "");
+        room.put(
+            "system/routes",
+            r#", { "dst": "198.51.100.0/24", "gateway": "192.0.2.254", "dev": "eth0", "protocol": "static" }"#,
+        );
+        fs::create_dir_all(room.path("sys/class/net/eth0/device")).unwrap();
+        let said = room.perform(true).unwrap();
+        assert!(has(
+            &said,
+            "1 in all, such as 198.51.100.0/24 via 192.0.2.254"
+        ));
+        assert!(has(&said, "make a bridge over the interface"), "{said:?}");
+        for line in ["bridge_ports", "bridges:", "netplan apply"] {
+            assert!(!has(&said, line), "{said:?}");
+        }
     }
 }
 
