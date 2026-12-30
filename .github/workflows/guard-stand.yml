@@ -1,17 +1,6 @@
 name: guard stand
 
 on:
-  push:
-    branches: ['feat/guard-*']
-    paths:
-      - 'hack/guard-stand/**'
-      - 'hack/containers-stand/lib.sh'
-      - 'hack/containers-stand/two.sh'
-      - '.github/workflows/guard-stand.yml'
-      - 'products/guard/**'
-      - 'deploy/systemd/keel-guard.service'
-      - 'deploy/uninstall.sh'
-      - 'crates/kernel/src/http/proxy.rs'
   pull_request:
     paths:
       - 'hack/guard-stand/**'
@@ -20,7 +9,13 @@ on:
       - '.github/workflows/guard-stand.yml'
       - 'products/guard/**'
       - 'deploy/systemd/keel-guard.service'
+      - 'deploy/systemd/keel.service'
+      - 'deploy/systemd/keel-privileged.service'
+      - 'deploy/agent.yaml'
+      - 'deploy/install.sh'
       - 'deploy/uninstall.sh'
+      - 'crates/keel/**'
+      - 'crates/kernel/src/http/auth.rs'
       - 'crates/kernel/src/http/proxy.rs'
   workflow_dispatch:
 

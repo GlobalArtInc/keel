@@ -294,7 +294,8 @@ trust_proxy() {
 }
 
 console() {
-  printf 'root:%s\n' "$1" | chpasswd
+  useradd --create-home --shell /bin/bash --groups sudo person
+  printf '%s:%s\n' root "$1" person "$1" | chpasswd
   systemctl start serial-getty@ttyS1.service
 }
 

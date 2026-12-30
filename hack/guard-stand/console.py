@@ -32,24 +32,32 @@ class Console:
         print(before[-400:].decode(errors="replace"), wanted, flush=True)
 
 
+def log_in(console, name, password, prompt):
+    console.hear("login: ")
+    console.say(name)
+    console.hear("assword:")
+    console.say(password)
+    console.hear(prompt)
+
+
 def main(path, password):
     console = Console(path)
     console.say("")
-    console.hear("login: ")
-    console.say("root")
-    console.hear("assword:")
-    console.say(password)
-    console.hear(":~# ")
-    console.say("sudo keel guard keep")
+    log_in(console, "root", password, ":~# ")
+    console.say("keel guard keep")
     console.hear("[yes/No]")
     console.say("no")
     console.hear("the console did not say yes")
     console.hear(":~# ")
-    console.say("keel guard keep")
+    console.say("exit")
+    log_in(console, "person", password, ":~$ ")
+    console.say("sudo keel guard keep")
+    console.hear("password for person:")
+    console.say(password)
     console.hear("[yes/No]")
     console.say("yes")
     console.hear("the change is kept")
-    console.hear(":~# ")
+    console.hear(":~$ ")
     console.say("exit")
 
 

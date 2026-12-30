@@ -29,11 +29,11 @@ QEMU with KVM: server, which carries keel built with the products demo, containe
 and outside, which looks at it over a second card joined by a QEMU socket, over IPv4 and IPv6.
 The harness itself reaches both by SSH over the first card.
 
-The checks are G1 to G12 of the design of the firewall: nothing changes at installation, a
-closed port is silent, an unconfirmed change goes back by itself, only a new connection
-confirms, in the panel, through a proxy, over SSH and on the console, reboots, containers,
-name, mail and file servers, other firewalls, a flushed rule set, open SSH sessions, turning
-off without the panel and removal.
+The checks carry the numbers G1 to G12: nothing changes at installation, a closed port is
+silent, an unconfirmed change goes back by itself, only a new connection confirms, in the
+panel, through a proxy, over SSH and on the console, reboots, containers, name, mail and file
+servers, other firewalls, a flushed rule set, open SSH sessions, turning off without the panel
+and removal.
 
 It needs \$STAND_KEEL, a directory with the binary keel and the directory deploy. Output goes
 to \$STAND_OUT: results.md and logs/. --fetch only downloads and verifies the image.
@@ -300,6 +300,8 @@ turn_on() {
     opens "$FAR" "$SERVER" 8101
   check G2 "the port of the neighbour from another IPv4 address" "silent" "it answers" \
     shut "$FAR" "$SERVER" 8102
+  check G2 "the open port from the other IPv6 address of the neighbour" "open" "not open" \
+    opens "$FAR6" "$SERVER6" 8101
   check G2 "the port of the neighbour from another IPv6 address" "silent" "it answers" \
     shut "$FAR6" "$SERVER6" 8102
   check G2 "a closed port over IPv4 and IPv6" "silent" "it answers" shut_both 8103
@@ -339,10 +341,12 @@ containers() {
     opens "$NEAR" "$SERVER" 8201
   check G7 "new containers and a new network with the firewall on" "they start" "they do not" \
     on_server container_network
+  check G7 "a closed port after they start" "silent" "it answers" shut_both 8103
   check G7 "a name of the new network from inside it" "resolved and answered at once" \
     "not answered" eventually 5 on_server resolves
   check G7 "the port a container published after turning on" "open" "not open" \
     eventually 20 opens "$NEAR" "$SERVER" 8202
+  check G7 "a closed port beside that one" "silent" "it answers" shut_both 8103
   check G7 "a container asks a port of the server that is closed outside" "answered" "not answered" \
     on_server reaches_server
   ask row container-tcp-8202
@@ -388,10 +392,12 @@ flush_and_ports() {
   server 'nft flush ruleset' </dev/null
   check G10 "the rules after nft flush ruleset" "back within 20 s" "not back" \
     eventually 20 shut_both 8103
+  check G10 "an open port after that" "open" "not open" opens_both 8101
   server 'podman network reload --all' </dev/null >>"$STAND_LOG" 2>&1 || log "podman did not reload its networks"
   step other_port
   check G10 "a new port of sshd" "open by itself" "not opened" \
     eventually 45 greets "$NEAR" "$SERVER" 2200 SSH-2.0
+  check G10 "a closed port beside the new one" "silent" "it answers" shut_both 8103
   step own_port
 }
 
@@ -652,7 +658,7 @@ through_a_proxy() {
   stage "through a trusted proxy"
   step trust_proxy
   check G4 "the way in through a proxy of trusted_proxies" "the address of the neighbour" \
-    "told otherwise" way_is proxied
+    "told otherwise" enters proxied "$NEAR"
   ask held-edit tcp-8101 server
   check G4 "a held HTTP/2 connection to the proxy with no change" "serves a request after 6 s" \
     "it does not" replied '.idle.ok'
@@ -738,8 +744,8 @@ locks_out() {
   started=$SECONDS
   check G5 "a new SSH connection from the neighbour" "not answered" "answered" \
     shut "$NEAR" "$SERVER" 22
-  check G5 "keel guard keep on the serial console, no under sudo and then yes" "kept on yes alone" \
-    "not so" python3 console.py "$WORK/console.sock" "$ROOT_PASSWORD"
+  check G5 "keel guard keep on the serial console, no from root and yes from a user of sudo" \
+    "kept on yes alone" "not so" python3 console.py "$WORK/console.sock" "$ROOT_PASSWORD"
   check G5 "the firewall after the console" "on" "not on" on_server says_on
   sleep_until $((started + TRIAL + 15))
   check G5 "the firewall once the trial would have ended" "on" "not on" on_server says_on
@@ -787,12 +793,14 @@ other_engine() {
   check G9 "turning on beside Docker and fail2ban" "a trial" "refused" \
     trial_begins on '{"tcp-8103":"server"}' '[]'
   check G9 "keep" "kept" "refused" keeps "$(got .data.id)"
+  check G9 "the table of fail2ban after that" "still loaded" "gone" on_server ban_list_is_loaded
   check G9 "a closed port beside them" "silent" "it answers" shut_both 8103
   check G7 "Docker publishes a port with the firewall on" "the container runs" "it does not" \
     on_server publish_late
   check G7 "that port over IPv4" "open" "not open" eventually 30 opens "$NEAR" "$SERVER" 8301
   check G7 "that port over IPv6, served by the proxy of the engine" "open within a round of the watch" \
     "not open" eventually 45 opens "$NEAR6" "$SERVER6" 8301
+  check G7 "a closed port beside the one of Docker" "silent" "it answers" shut_both 8103
   ask row container-tcp-8301
   check G7 "the port of Docker in the list of the panel" "opened by a container" "told otherwise" \
     replied '.openTo == "container"'

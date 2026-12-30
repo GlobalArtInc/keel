@@ -25,6 +25,10 @@ binary=$(realpath "$1")
 [ -x "$binary" ] || { echo "seat.sh: $1 is not a program" >&2; exit 1; }
 [ -c "/dev/$TERMINAL" ] || { echo "seat.sh: this machine has no /dev/$TERMINAL" >&2; exit 1; }
 
+started=()
+clean() { [ "${#started[@]}" -eq 0 ] || docker rm -f "${started[@]}" >/dev/null || true; }
+trap clean EXIT
+
 answers() {
   local name=$1 deadline=$((SECONDS + 60))
   until docker exec "$name" loginctl list-sessions >/dev/null 2>&1; do
@@ -61,6 +65,7 @@ CMD ["/sbin/init"]
 EOF
   docker run -d --name "$name" --privileged --cgroupns=private --tmpfs /run \
     --volume "$binary:/seat:ro" "$name" || return 1
+  started+=("$name")
   if proves "$name"; then
     echo "ok: the console of Debian $version is known"
   else
@@ -70,7 +75,6 @@ EOF
     docker exec "$name" journalctl --no-pager -n 80 || true
     docker logs --tail 40 "$name" || true
   fi
-  docker rm -f "$name" >/dev/null || true
   return "$status"
 }
 

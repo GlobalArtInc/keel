@@ -8,6 +8,7 @@ use rustix::io::Errno;
 
 const DELETED: &str = " (deleted)";
 const ROOT: [u32; 2] = [0, 0];
+const SUDO: &str = "/usr/bin/sudo";
 const TERMINAL_FIELD: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +25,11 @@ pub(crate) struct Process {
 impl Process {
     pub(crate) fn is_root(&self) -> bool {
         self.users == ROOT
+    }
+
+    pub(crate) fn is_sudo(&self) -> bool {
+        let [_, effective] = self.users;
+        effective == 0 && self.exe.as_deref() == Some(Path::new(SUDO))
     }
 
     pub(crate) fn runs(&self, base: &Path, program: &str, unit: &str) -> bool {

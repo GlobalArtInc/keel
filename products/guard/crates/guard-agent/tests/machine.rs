@@ -662,13 +662,29 @@ fn a_seat_is_a_connection_of_ssh_or_the_console_itself() {
 #[test]
 fn a_window_of_a_multiplexer_is_no_console_and_the_one_of_sudo_is() {
     let _turn = turn();
-    for (between, is_console) in [("/usr/bin/tmux", false), ("/usr/bin/sudo", true)] {
+    for (between, users, is_console) in [
+        ("/usr/bin/tmux", "0 0 0 0", false),
+        ("/usr/bin/sudo", "0 0 0 0", true),
+        ("/usr/bin/sudo", "1000 0 0 0", true),
+        ("/usr/bin/sudo", "1000 1000 1000 1000", false),
+        ("/usr/bin/sudo", "0 1000 0 1000", false),
+        ("/home/person/sudo", "1000 0 0 0", false),
+        ("/usr/bin/su", "1000 0 0 0", false),
+    ] {
         let tree = logged_in(LOCAL);
         tree.terminal(103, WINDOW);
         fs::remove_dir_all(tree.at("proc/102")).unwrap();
         let session = "/user.slice/user-0.slice/session-3.scope";
         tree.process(102, 101, 0, session, between, &[]);
+        tree.put(
+            "proc/102/status",
+            &format!("Name:\tbetween\nPPid:\t101\nUid:\t{users}\n"),
+        );
         tree.terminal(102, CONSOLE);
-        assert_eq!(tree.machine().seat(103).is_ok(), is_console, "{between}");
+        assert_eq!(
+            tree.machine().seat(103).is_ok(),
+            is_console,
+            "{between} {users}"
+        );
     }
 }
