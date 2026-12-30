@@ -14,7 +14,7 @@ use keel_vm_networks::api::{NetworkRef, Networks};
 use keel_vm_nodes::api::NodeDirectory;
 
 use crate::api::Source;
-use crate::choices::{NETWORKS, POOLS, is_ready};
+use crate::choices::{NETWORKS, POOLS, STORAGES, is_ready};
 use crate::form::FORM;
 use crate::history::{self, Entry, EventKind};
 use crate::limits::{Amounts, Quota};
@@ -76,13 +76,13 @@ struct MachineCreate {
     #[schemars(extend("x-keel" = json!({ "options": NETWORKS })))]
     network: Id,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "options": POOLS })))]
+    #[schemars(extend("x-keel" = json!({ "options": POOLS }), "x-ui" = json!({ "clearable": true })))]
     pool4: Option<Id>,
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "help": "vm.machine.hint.ip" })))]
     ip4: Option<Ipv4Addr>,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "options": POOLS })))]
+    #[schemars(extend("x-keel" = json!({ "options": POOLS }), "x-ui" = json!({ "clearable": true })))]
     pool6: Option<Id>,
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "help": "vm.machine.hint.ip" })))]
@@ -101,10 +101,10 @@ struct MachineCreate {
     #[serde(default = "at_once")]
     start: bool,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "admin", "options": NODE_OPTIONS }), "x-ui" = json!({ "help": "vm.machine.hint.node" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "admin", "options": NODE_OPTIONS }), "x-ui" = json!({ "help": "vm.machine.hint.node", "clearable": true })))]
     node: Option<Id>,
     #[serde(default)]
-    #[schemars(extend("x-keel" = json!({ "level": "admin" }), "x-ui" = json!({ "control": "select", "help": "vm.machine.hint.storage" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "admin", "options": STORAGES }), "x-ui" = json!({ "help": "vm.machine.hint.storage", "clearable": true })))]
     storage: Option<Id>,
     #[serde(default)]
     #[schemars(skip)]

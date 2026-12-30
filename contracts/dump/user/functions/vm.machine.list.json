@@ -353,12 +353,6 @@
     ],
     "actions": [
       {
-        "id": "create",
-        "role": "new",
-        "screen": "vm.machine.create",
-        "icon": "plus"
-      },
-      {
         "id": "history",
         "role": "child",
         "screen": "vm.machine.events",
@@ -372,8 +366,7 @@
       "history"
     ],
     "empty": {
-      "title": "vm.machine.empty",
-      "action": "create"
+      "title": "vm.machine.empty"
     },
     "invalidate_on": [
       "vm.machine.*"

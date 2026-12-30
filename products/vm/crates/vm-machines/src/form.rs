@@ -12,7 +12,7 @@ use keel_vm_nodes::api::NodeDirectory;
 
 use crate::api::Source;
 use crate::choices::{is_ready, network_choices, pool_choice};
-use crate::limits::{Left, Quota};
+use crate::limits::{IPV4_WORD, Left, Quota};
 use crate::placement::{self, Demand, Place};
 use crate::view::{Words, is_admin, not_found};
 
@@ -120,17 +120,26 @@ impl Told {
     }
 
     fn offer_pools(&mut self, filled: &Filled, offers: Vec<PoolOffer>, words: &Words<'_>) {
-        let is_afresh = [NETWORK, ACCOUNT].contains(&filled.changed.as_str());
+        let is_offered = |given: Id| offers.iter().any(|offer| offer.pool == given);
+        let is_afresh = filled.changed == NETWORK
+            && !FAMILIES
+                .iter()
+                .any(|(_, field, _)| filled.read(field).is_some_and(is_offered));
+        let is_spent = self
+            .limits
+            .get(IPV4_WORD)
+            .is_some_and(|left| left.free == 0);
         for (is_v4, field, ip) in FAMILIES {
             let family: Vec<&PoolOffer> = offers
                 .iter()
                 .filter(|offer| offer.subnet.contains(':') != is_v4)
                 .collect();
             let given: Option<Id> = filled.read(field);
+            let is_filled_in = is_afresh && !(is_v4 && is_spent);
             let first = family.iter().find(|offer| offer.next.is_some());
             let kept = given
                 .filter(|given| family.iter().any(|offer| offer.pool == *given))
-                .or_else(|| first.filter(|_| is_afresh).map(|offer| offer.pool));
+                .or_else(|| first.filter(|_| is_filled_in).map(|offer| offer.pool));
             if self.keep(field, given, kept) {
                 self.values.insert(ip.to_owned(), Value::Null);
             }

@@ -65,6 +65,9 @@
         "default": null,
         "x-keel": {
           "options": "vm.machine.pool.options"
+        },
+        "x-ui": {
+          "clearable": true
         }
       },
       "ip4": {
@@ -90,6 +93,9 @@
         "default": null,
         "x-keel": {
           "options": "vm.machine.pool.options"
+        },
+        "x-ui": {
+          "clearable": true
         }
       },
       "ip6": {

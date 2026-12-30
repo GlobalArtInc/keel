@@ -79,6 +79,9 @@
         "default": null,
         "x-keel": {
           "options": "vm.machine.pool.options"
+        },
+        "x-ui": {
+          "clearable": true
         }
       },
       "ip4": {
@@ -104,6 +107,9 @@
         "default": null,
         "x-keel": {
           "options": "vm.machine.pool.options"
+        },
+        "x-ui": {
+          "clearable": true
         }
       },
       "ip6": {
@@ -190,7 +196,8 @@
           "options": "vm.machine.node.options"
         },
         "x-ui": {
-          "help": "vm.machine.hint.node"
+          "help": "vm.machine.hint.node",
+          "clearable": true
         }
       },
       "storage": {
@@ -204,11 +211,12 @@
         ],
         "default": null,
         "x-keel": {
-          "level": "admin"
+          "level": "admin",
+          "options": "vm.machine.storage.options"
         },
         "x-ui": {
-          "control": "select",
-          "help": "vm.machine.hint.storage"
+          "help": "vm.machine.hint.storage",
+          "clearable": true
         }
       }
     },

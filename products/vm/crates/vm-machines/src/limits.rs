@@ -16,6 +16,7 @@ pub const VCPU: &str = "vm.vcpu";
 pub const MEMORY: &str = "vm.memory";
 pub const DISK: &str = "vm.disk";
 pub const IPV4: &str = "vm.ipv4";
+pub(crate) const IPV4_WORD: &str = "ipv4";
 const EXCEEDED: &str = "vm.machine.error.limit";
 const TRASH: &str = "vm.disk.error.trash";
 const TRASH_SIZE: &str = "vm.disk.error.trash_size";
@@ -88,7 +89,7 @@ const MEASURES: [Measure; 5] = [
     },
     Measure {
         limit: IPV4,
-        word: "ipv4",
+        word: IPV4_WORD,
         of: |amounts| amounts.ipv4,
         bytes: false,
     },

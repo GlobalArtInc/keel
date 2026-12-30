@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel_testkit::{Reply, Who, tokio};
-use keel_vm_machines::limits::{MEMORY, VCPU};
+use keel_vm_machines::limits::{IPV4, MEMORY, VCPU};
 
 use crate::addresses::merge;
 use crate::advance::DISK_MIB;
@@ -11,11 +11,32 @@ use crate::support::{MAIN, data, execute};
 
 const FORM: &str = "vm.machine.form";
 const MIB: u64 = 1024 * 1024;
+const SECOND: &str = "00000000000000000000000002";
+const SPARE: &str = "0000000000000000000000000A";
+const UNASKED: &str = "CREATE FUNCTION vm_test_unasked() RETURNS trigger LANGUAGE plpgsql AS \
+        $$ BEGIN RETURN NULL; END $$; \
+    CREATE TRIGGER vm_test_unasked BEFORE UPDATE ON vm_node FOR EACH ROW \
+        WHEN (OLD.name = 'node-2') EXECUTE FUNCTION vm_test_unasked()";
 
 impl Site {
     async fn fill(&self, who: Who, changed: &str, changes: Value) -> Reply {
         let params = json!({ "values": self.asked(changes), "changed": changed });
         self.stand.panel.call(who, FORM, params).await
+    }
+
+    async fn add_a_node_with_a_spare_storage(&self) {
+        let sql = format!(
+            "{UNASKED}; \
+             INSERT INTO vm_node (id, cluster_id, name, state, boot_id, probe, measured, seen_at, created_at, updated_at) \
+                 SELECT '{SECOND}', cluster_id, 'node-2', state, boot_id, probe, measured, seen_at, now(), now() \
+                 FROM vm_node WHERE id = '{MAIN}'; \
+             INSERT INTO vm_node_storage (id, cluster_id, name, created_at) \
+                 VALUES ('{SPARE}', '{MAIN}', 'spare', now()); \
+             INSERT INTO vm_node_storage_state (storage_id, node_id, total_mib, free_mib, clones, prepared, seen_at) \
+                 SELECT id, '{SECOND}', 2000000, CASE name WHEN 'spare' THEN 2000000 ELSE 1900000 END, TRUE, TRUE, now() \
+                 FROM vm_node_storage WHERE name IN ('local', 'spare')"
+        );
+        execute(&self.stand.panel, &sql).await;
     }
 
     async fn choices(&self, who: Who, of: &str, query: Value) -> Vec<Value> {
@@ -103,11 +124,75 @@ async fn an_administrator_sees_the_place_a_creation_takes_and_nobody_else_sees_a
     let why = json!("The node has not enough memory left");
     assert_eq!(answer["nodes"][0]["reason"], why);
     assert_eq!(answer["options"]["node"][0]["hint"], why);
+    assert_eq!(
+        site.choices(Who::Admin, "storage", json!({})).await,
+        [json!(storage)]
+    );
+    for who in [Who::A1, Who::Reseller] {
+        let reply = panel
+            .call(who, "vm.machine.storage.options", json!({}))
+            .await;
+        assert!(reply.data().is_none(), "{who:?}");
+    }
+}
 
-    data(&site.create(Who::A1, json!({})).await);
-    let taken = "SELECT concat_ws(' ', machine.node_id, disk.storage_id) \
-        FROM vm_machine machine JOIN vm_disk disk ON disk.machine_id = machine.id";
-    assert_eq!(site.row(taken).await, format!("{MAIN} {storage}"));
+#[tokio::test]
+async fn the_place_the_form_tells_is_the_one_the_next_creation_takes_wherever_it_moves() {
+    let site = Site::new().await;
+    let local = site.row("SELECT id FROM vm_node_storage").await;
+    site.add_a_node_with_a_spare_storage().await;
+    let table = [
+        ("one", json!({}), MAIN, local.as_str()),
+        ("two", json!({}), SECOND, SPARE),
+        ("three", json!({ "node": MAIN }), MAIN, local.as_str()),
+        ("four", json!({ "storage": SPARE }), SECOND, SPARE),
+        (
+            "five",
+            json!({ "node": SECOND, "storage": local }),
+            SECOND,
+            local.as_str(),
+        ),
+    ];
+    for (name, mut asked, node, storage) in table {
+        merge(&mut asked, json!({ "name": name }));
+        let reply = site.fill(Who::Admin, "vcpu", asked.clone()).await;
+        let place = json!({ "node": node, "storage": storage });
+        assert_eq!(data(&reply)["place"], place, "{name}");
+        data(&site.create(Who::Admin, asked).await);
+        let taken = format!(
+            "SELECT concat_ws(' ', machine.node_id, disk.storage_id) FROM vm_machine machine \
+             JOIN vm_disk disk ON disk.machine_id = machine.id WHERE machine.name = '{name}'"
+        );
+        assert_eq!(site.row(&taken).await, format!("{node} {storage}"));
+    }
+}
+
+#[tokio::test]
+async fn pools_come_with_a_newly_chosen_network_alone_and_a_cleared_one_stays_cleared() {
+    let site = Site::new().await;
+    let panel = &site.stand.panel;
+    let a1 = panel.fixtures().accounts.a1;
+    let (pool4, pool6) = (site.pool, site.pool6);
+    let both = json!({ "pool4": pool4, "ip4": null, "pool6": pool6, "ip6": null });
+    let nothing = json!({ "pool4": null, "pool6": null });
+    let table = [
+        ("network", nothing.clone(), both),
+        ("network", json!({ "pool4": null }), json!({})),
+        ("network", json!({ "pool6": null }), json!({})),
+        ("account", nothing.clone(), json!({})),
+        ("source", nothing.clone(), json!({})),
+    ];
+    for (changed, mut given, expected) in table {
+        merge(&mut given, json!({ "account": a1 }));
+        let reply = site.fill(Who::Reseller, changed, given.clone()).await;
+        assert_eq!(data(&reply)["values"], expected, "{changed} {given}");
+    }
+
+    limit(panel, a1, IPV4, 0).await;
+    let reply = site.fill(Who::A1, "network", nothing).await;
+    let answer = data(&reply);
+    assert_eq!(answer["values"], json!({ "pool6": pool6, "ip6": null }));
+    assert_eq!(values(&answer["options"]["pool4"]), [&json!(pool4)]);
 }
 
 #[tokio::test]

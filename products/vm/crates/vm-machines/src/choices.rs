@@ -1,14 +1,18 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 use keel::types::ErrorCode;
 use keel_vm_addresses::api::{Addresses, PoolOffer};
 use keel_vm_images::api::{CopyState, ImageRef, Images};
 use keel_vm_networks::api::{NetworkRef, Networks};
+use keel_vm_nodes::api::NodeDirectory;
 
 use crate::listing::MAX_OPTIONS;
-use crate::view::{Words, clusters};
+use crate::view::{Words, clusters, nodes};
 
 pub(crate) const NETWORKS: &str = "vm.machine.network.options";
 pub(crate) const POOLS: &str = "vm.machine.pool.options";
+pub(crate) const STORAGES: &str = "vm.machine.storage.options";
 const IMAGES: &str = "vm.machine.image.options";
 const ACCOUNT: &str = "account";
 const NETWORK: &str = "network";
@@ -137,6 +141,26 @@ pub(crate) fn pools() -> FunctionDef {
                 Some(account) => pools_of(&call, &account).await?,
                 None => Vec::new(),
             };
+            Ok(offered(call.params(), choices))
+        })
+}
+
+pub(crate) fn storages() -> FunctionDef {
+    function::<OptionsQuery, Choices>(STORAGES)
+        .kind(Kind::Options)
+        .level(Level::Admin)
+        .unowned()
+        .handler(|call: Call<OptionsQuery>| async move {
+            let directory = call.require::<dyn NodeDirectory>()?;
+            let mut storages = BTreeMap::new();
+            for node in nodes(&call).await? {
+                let rooms = directory.room(call.db(), &node.id).await?;
+                storages.extend(rooms.into_iter().map(|room| (room.storage, room.name)));
+            }
+            let choices = storages
+                .into_iter()
+                .map(|(id, name)| Choice::new(id.to_string(), name))
+                .collect();
             Ok(offered(call.params(), choices))
         })
 }

@@ -81,6 +81,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(choices::networks())
         .function(choices::pools())
         .function(choices::images())
+        .function(choices::storages())
         .function(close::cancel())
         .function(history::events())
         .function(record::change())
