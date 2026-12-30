@@ -3224,9 +3224,9 @@ image, then the advisory lock of the node and the storage, then the row of the c
 its work and has the numbers of all its calls to the node before the first of them, so whoever goes on with
 it after a break repeats the same calls; a change that names another work than the one that goes on writes
 nothing. An attempt that was interrupted gets new numbers five times in a row, and the sixth interruption is
-a failure; waiting for a place in the queue of the node is none. A failure keeps its reason, and the work
-too while the node has not cancelled it: until then nobody begins anew. A ready copy raises the smallest disk of its image to the size of the disk
-inside. The file of a sum is shared by the images of that sum in a storage: it goes with the last of
+a failure; waiting for a place in the queue of the node is none, nor is taking that wait over. A failure keeps
+its reason, and the work too while the node has not cancelled it: until then nobody begins anew. A ready copy
+raises the smallest disk of its image to the size of the disk inside. The file of a sum is shared by the images of that sum in a storage: it goes with the last of
 them, and a copy that begins while the file is being removed waits until it is gone. The last copy of an
 image in `deleting` takes the image with it. An image is `ready` in the list when a copy is and none is on
 its way, whatever became of the others.
@@ -3238,7 +3238,8 @@ redirects to another mirror, and the node takes one number with one set of argum
 caller at a time begins the download and the rest wait for it; a download another panel began and lost under
 another address is cancelled and begins anew. The driver asks the node for the state of the work and sends the
 step after the one that ended, however it ended, since the node judges it. A file of the wanted sum that lies in
-the storage already is taken without a download. A copy is ready only with the sum its attempt was made for;
+the storage already is taken without a download, and one the node calls broken fails the copy with
+`vm.image.error.damaged` before any download. A copy is ready only with the sum its attempt was made for;
 an answer with another sum is a failure of the copy.
 
 A call that breaks off is repeated with the same arguments. A node that is silent for longer than the patience
@@ -3248,13 +3249,15 @@ keeps its address for five minutes, then it is cancelled and gets new numbers an
 which the node was started anew, or one the node calls cancelled while the copy is still on its way, is an
 interruption and begins anew. Any other refusal cancels the work and fails the copy with the key and the detail
 of the node; a detail that holds an address is left out, since the last address of a link may be signed. While
-the node cannot cancel the work, the failure keeps it, and the next `advance` cancels it before it begins anew.
+the node cannot cancel the work, the failure keeps it, and the next `advance` cancels it before it begins anew;
+an interruption changes nothing then, `advance` ends with the error of the cancel, and the next one tries again.
 A caller that is told to stop leaves everything as it is.
 
 `advance` on a ready copy looks whether the file is there and brings it again when it is not. On a copy of a
 deleted image it cancels the work on the node first and only then lets go of its numbers, removes the file
 unless another image needs it, and ends with `Gone`; a node that does not offer the storage any more keeps the
-file, which the journal says. Any other refusal of the node there is the error of the call, and the row stays.
+file, and the journal names the storage and the sum. Any other refusal of the node there is the error of the
+call, and the row stays.
 
 Nobody calls `advance` by itself yet. The section `vm_image` of `config.yaml` has `networks`, the networks an image
 may come from although they are not public (none by default, and the node has its own list, `images.networks`),

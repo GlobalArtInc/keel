@@ -29,6 +29,7 @@ use crate::record::{
 };
 use crate::{copy, image};
 
+const DAMAGED: &str = "vm.image.error.damaged";
 const DETACHED: &str = "vm.image.error.detached";
 const DIGEST: &str = "vm.image.error.digest";
 const NO_STORAGE: &str = "vm.image.error.storage";
@@ -168,7 +169,7 @@ impl Drive<'_> {
                 match self.push(&copy, attempt).await {
                     Ok(Some(ready)) => return Ok(ready),
                     Ok(None) => {}
-                    Err(Halt::Refused(error)) => self.refused(attempt, &error).await?,
+                    Err(Halt::Refused(error)) => self.refused(&copy, attempt, &error).await?,
                     Err(halt) => return Err(halt),
                 }
             } else {
@@ -180,7 +181,7 @@ impl Drive<'_> {
 
     async fn let_go(&self, copy: &copy::Model) -> Step<()> {
         if let Some(attempt) = &copy.numbers.attempt {
-            self.cancel(attempt).await?;
+            self.cancel(copy, attempt).await?;
             self.change(Change::Failed {
                 work: Some(attempt.work),
                 error: copy.error.clone().unwrap_or_else(|| UNKNOWN.to_owned()),
@@ -274,8 +275,14 @@ impl Drive<'_> {
         let storage = self.storage().await?;
         let digest = copy.sum().unwrap_or_default().to_owned();
         let found = self.lying(&storage).await?;
+        if found.broken.contains(&digest) {
+            return Err(Halt::Refused(refusal(
+                DAMAGED,
+                "the storage has a file of this sum already and the node cannot use it",
+            )));
+        }
         if let Some(info) = of_digest(found, &digest) {
-            self.cancel(attempt).await?;
+            self.cancel(copy, attempt).await?;
             return self.finish(copy, work, info).await;
         }
         let Some(image) = self.image().await? else {
@@ -292,12 +299,19 @@ impl Drive<'_> {
                 format: ImageFormat::Qcow2,
             },
         };
-        match self.enqueue(work, &args).await {
-            Err(Halt::Refused(error)) if error.key() == EXISTS => {}
-            told => told?,
-        }
+        let is_taken_over = match self.enqueue(work, &args).await {
+            Err(Halt::Refused(error)) if error.key() == EXISTS => true,
+            told => {
+                told?;
+                false
+            }
+        };
         match self.status(work).await? {
             Some(_) => Ok(None),
+            None if is_taken_over => Err(Halt::Refused(refusal(
+                BUSY,
+                "the work waited for a place under another address and did not begin",
+            ))),
             None => Err(Halt::Refused(refusal(
                 INTERRUPTED,
                 "the node does not know the work it was asked for",
@@ -357,13 +371,14 @@ impl Drive<'_> {
         Ok(is_kept.then_some(Delivered::Ready { digest }))
     }
 
-    async fn refused(&self, attempt: &Attempt, error: &KeelError) -> Step<()> {
+    async fn refused(&self, copy: &copy::Model, attempt: &Attempt, error: &KeelError) -> Step<()> {
         let Attempt { work, .. } = *attempt;
         let (key, detail) = (named(error.key()), detail_of(error));
         let Spot { image, node, .. } = self.spot;
         tracing::warn!(%image, %node, %work, key, detail, "an attempt to deliver an image ended");
-        let is_cancelled = match self.cancel(attempt).await {
-            Err(Halt::Refused(error)) => {
+        let is_again = [BUSY, INTERRUPTED, EXISTS, NOT_FOUND].contains(&key.as_str());
+        let is_cancelled = match self.cancel(copy, attempt).await {
+            Err(Halt::Refused(error)) if !is_again => {
                 let (key, detail) = (named(error.key()), detail_of(&error));
                 tracing::warn!(%image, %node, %work, key, detail, "the node does not cancel a work on an image yet");
                 false
@@ -373,8 +388,7 @@ impl Drive<'_> {
                 true
             }
         };
-        let is_again = [BUSY, INTERRUPTED, EXISTS, NOT_FOUND].contains(&key.as_str());
-        self.change(if is_again && is_cancelled {
+        self.change(if is_again {
             Change::Renew {
                 work,
                 queued: key == BUSY,
@@ -393,7 +407,7 @@ impl Drive<'_> {
 
     async fn erase(&self, copy: &copy::Model) -> Step<()> {
         if let Some(attempt) = &copy.numbers.attempt {
-            self.cancel(attempt).await?;
+            self.cancel(copy, attempt).await?;
         }
         let (Some(drop), Some(sum)) = (copy.numbers.drop, copy.sum()) else {
             self.change(Change::Drop).await?;
@@ -412,8 +426,12 @@ impl Drive<'_> {
         };
         match erased {
             Err(Halt::Refused(error)) if [POLICY, NO_STORAGE].contains(&error.key()) => {
-                let Spot { image, node, .. } = self.spot;
-                tracing::warn!(%image, %node, key = error.key(), "the node does not offer the storage of a deleted image any more, its file stays there");
+                let Spot {
+                    image,
+                    node,
+                    storage,
+                } = self.spot;
+                tracing::warn!(%image, %node, %storage, digest = sum, key = error.key(), "the node does not offer the storage of a deleted image any more, its file stays there");
             }
             told => told?,
         }
@@ -421,15 +439,19 @@ impl Drive<'_> {
         Ok(())
     }
 
-    async fn cancel(&self, attempt: &Attempt) -> Step<()> {
+    async fn cancel(&self, copy: &copy::Model, attempt: &Attempt) -> Step<()> {
         let args = JobCancelArgs {
             operation: attempt.cancel,
             work: attempt.work,
         };
         match self.ask(JOB_CANCEL, &args).await {
             Err(Halt::Refused(error)) if error.key() == POLICY => {
-                let Spot { image, node, .. } = self.spot;
-                tracing::warn!(%image, %node, work = %attempt.work, "the node does not offer the storage of a cancelled work any more, its files stay there");
+                let Spot {
+                    image,
+                    node,
+                    storage,
+                } = self.spot;
+                tracing::warn!(%image, %node, %storage, digest = copy.sum(), work = %attempt.work, "the node does not offer the storage of a cancelled work any more, its files stay there");
                 Ok(())
             }
             told => told,

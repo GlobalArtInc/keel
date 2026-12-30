@@ -428,6 +428,33 @@ async fn a_work_that_was_interrupted_begins_anew_by_itself_until_the_sixth_time_
 }
 
 #[tokio::test]
+async fn an_interruption_the_node_cannot_clear_yet_changes_nothing_and_begins_anew_once_it_can() {
+    let stand = Stand::new().await;
+    let file = FakeImage::new("base", DISK_MIB);
+    let image = stand.image("base", &file).await;
+    stand.leave_at_a_job(image, TaskStop::Interrupted).await;
+    let known = stand.copies().await.pop().expect("a copy");
+    let mounted = stand.node.storage();
+    let absent = mounted.with_extension("absent");
+    fs::rename(&mounted, &absent).expect("a volume that is not mounted yet");
+    reboot(&stand.node, 1);
+    for _ in 0..2 {
+        let refused = stand.advance_on(image, STORAGE, &to_the_end()).await;
+        assert_eq!(refused.unwrap_err().key(), "host.error.io");
+        let copy = stand.copies().await.pop().expect("a copy");
+        assert_eq!(
+            (&copy["state"], &copy["numbers"], &copy["error"]),
+            (&json!("fetching"), &known["numbers"], &Value::Null)
+        );
+    }
+    fs::rename(&absent, &mounted).expect("the volume is mounted");
+    stand.leave_at_a_job(image, TaskStop::Interrupted).await;
+    let copy = stand.copies().await.pop().expect("a copy");
+    assert_eq!(copy["numbers"]["attempts"], json!(1), "{copy}");
+    assert_eq!(stand.deliver(image, &file).await, ready(&file));
+}
+
+#[tokio::test]
 async fn the_fifth_image_at_once_waits_for_a_place_and_one_who_takes_the_wait_over_begins_anew() {
     let stand = Stand::new().await;
     let file = FakeImage::new("base", DISK_MIB);
@@ -451,7 +478,10 @@ async fn the_fifth_image_at_once_waits_for_a_place_and_one_who_takes_the_wait_ov
         let is_turned_away = async || calls(&stand.node, JOB_START) >= began + 5;
         eventually("the queue", is_turned_away).await;
         let waits = format!("{COPIES} WHERE image_id = '{last}' AND state = 'waiting'");
-        assert_eq!(rows(&stand.panel, &waits).await.len(), 1);
+        let waiting = rows(&stand.panel, &waits).await;
+        assert_eq!(waiting.len(), 1);
+        let copy: Value = serde_json::from_str(&waiting[0]).expect("a row");
+        assert_eq!(copy["numbers"]["attempts"], json!(0), "{copy}");
         for image in &images {
             assert_eq!(stand.advance(*image, &to_the_end()).await, ready(&file));
         }
@@ -601,6 +631,48 @@ async fn a_ready_copy_whose_file_is_gone_is_brought_again_and_one_that_is_there_
     assert_eq!(stand.deliver(image, &file).await, ready(&file));
     assert_eq!(published(&stand.works().await, &file), 2);
     assert_eq!(stand.files("images"), BTreeSet::from([file_of(&file)]));
+}
+
+#[tokio::test]
+async fn a_damaged_file_of_the_sum_fails_the_copy_each_time_before_anything_is_fetched() {
+    let stand = Stand::new().await;
+    let file = FakeImage::new("base", DISK_MIB);
+    let image = stand.image("base", &file).await;
+    assert_eq!(stand.deliver(image, &file).await, ready(&file));
+    let path = stand.node.storage().join("images").join(file_of(&file));
+    fs::remove_file(&path).expect("the file of the image");
+    fs::write(&path, "damaged").expect("a damaged file in its place");
+    let began = calls(&stand.node, JOB_START);
+    for _ in 0..2 {
+        let watch = until(TaskStop::Interrupted, || {
+            calls(&stand.node, JOB_START) > began
+        });
+        let refused = stand.advance(image, &watch).await;
+        let is_refused = matches!(&refused, Delivered::Failed { error, .. } if error == "vm.image.error.damaged");
+        assert!(is_refused, "{refused:?}");
+    }
+    assert_eq!(calls(&stand.node, JOB_START), began);
+}
+
+#[tokio::test]
+async fn a_deleted_image_lets_go_of_a_storage_the_node_offers_no_more_and_its_file_stays_there() {
+    for is_known_to_the_panel in [true, false] {
+        let stand = Stand::new().await;
+        let file = FakeImage::new("base", DISK_MIB);
+        let image = stand.image("base", &file).await;
+        assert_eq!(stand.deliver(image, &file).await, ready(&file));
+        stand
+            .node
+            .change_policy(|policy| policy["storages"] = json!({}));
+        if !is_known_to_the_panel {
+            execute(&stand.panel, "DELETE FROM vm_node_storage_state").await;
+        }
+        stand.delete(image).await;
+        assert_eq!(stand.advance(image, &to_the_end()).await, Delivered::Gone);
+        assert_eq!(stand.copies().await, Vec::<Value>::new());
+        assert_eq!(rows(&stand.panel, IMAGES).await, Vec::<String>::new());
+        assert_eq!(stand.files("images"), BTreeSet::from([file_of(&file)]));
+    }
 }
 
 #[tokio::test]
