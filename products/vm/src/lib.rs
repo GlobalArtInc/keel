@@ -1,4 +1,11 @@
+mod bridges;
+mod command;
+mod section;
+mod setup;
+
 use keel::prelude::*;
+
+pub use command::COMMAND;
 
 pub const LOGO: &str = "product.vm.logo";
 pub const MARK: &str = "product.vm.mark";

@@ -10,13 +10,17 @@ repository.workspace = true
 [lib]
 
 [dependencies]
+clap = { workspace = true }
 keel = { workspace = true }
 keel-host = { workspace = true }
 keel-vm-addresses = { workspace = true }
+keel-vm-agent = { workspace = true }
 keel-vm-images = { workspace = true }
 keel-vm-machines = { workspace = true }
 keel-vm-networks = { workspace = true }
 keel-vm-nodes = { workspace = true }
+rustix = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "stats", "peers", "svc"] }

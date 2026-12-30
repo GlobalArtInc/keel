@@ -40,6 +40,8 @@ fn main() -> keel::ExitCode {
         .product(&keel_guard::MANIFEST)
         .command(&keel_guard::COMMAND);
     #[cfg(feature = "vm")]
-    let runtime = runtime.product(&keel_vm::MANIFEST);
+    let runtime = runtime
+        .product(&keel_vm::MANIFEST)
+        .command(&keel_vm::COMMAND);
     runtime.run()
 }

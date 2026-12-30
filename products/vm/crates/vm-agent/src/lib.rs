@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bridges;
-mod checks;
+pub mod checks;
 pub mod errors;
 pub mod facts;
 pub mod fetch;

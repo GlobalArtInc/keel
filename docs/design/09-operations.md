@@ -496,6 +496,8 @@ that sees both products ([../plan.md](../plan.md)).
 The programs a product drives are prepared on the server by a command of the product. Root runs it, or
 a job of the agent does when somebody turns the component on ([06-host.md](06-host.md)):
 `keel dns setup`, and `keel panel setup <part>` with the parts `web`, `mail` and `ftp`.
+`keel vm setup` ([13-cluster.md](13-cluster.md#how-a-server-is-prepared-for-machines)) has flags of its own
+and no `--turn-on`, and shares the lock, the rehearsal and the JSON.
 `keel containers setup` ([15-containers.md](15-containers.md)) is older and has code of its own. What
 such commands share is `keel::setup` (`crates/keel/src/setup.rs`), in the facade that every product
 bundle depends on. A product gives it one function of steps; the module runs them.
