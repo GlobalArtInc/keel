@@ -78,7 +78,7 @@ check "install.sh --help prints the usage and exits 0" prints_usage deploy/insta
 check "uninstall.sh --help prints the usage and exits 0" prints_usage deploy/uninstall.sh
 check "the sample config carries every key of the kernel" test "$(grep -cE '^(listen|socket|data_dir|database|tls|trusted_proxies|log):' deploy/config-sample.yaml)" = "7"
 check "install.sh needs curl" grep -qE '^\s+need .*\bcurl\b' deploy/install.sh
-check "install.sh tries a download again" grep -qF -- '--connect-timeout 15 --retry 3 --retry-delay 2' deploy/install.sh
+check "install.sh tries a download again" grep -qF -- '--connect-timeout 15 --retry 3 --retry-delay 2 --retry-connrefused' deploy/install.sh
 check "install.sh installs curl when it is absent" grep -qE 'packages\+=\(curl ca-certificates\)' deploy/install.sh
 check "install.sh installs openssl when it is absent" grep -qE 'packages\+=\(openssl\)' deploy/install.sh
 check "install.sh runs its main when executed or piped, not when sourced" grep -qF 'if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" = "$0" ]; then' deploy/install.sh
