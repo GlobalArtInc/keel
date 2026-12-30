@@ -126,6 +126,7 @@ describe('KeelMockClient', () => {
       'kube',
       'panel',
       'containers',
+      'vm',
     ]);
 
     const names = readdirSync(join(DUMP, 'admin', 'functions'))

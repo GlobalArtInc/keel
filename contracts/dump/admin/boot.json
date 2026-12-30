@@ -58,6 +58,17 @@
         "hue": 264,
         "chroma": 0.18
       }
+    },
+    {
+      "id": "vm",
+      "name": "product.vm.brand",
+      "brand": {
+        "name": "product.vm.brand",
+        "logo": "/brand/vm/logo.svg",
+        "mark": "/brand/vm/mark.svg",
+        "hue": 264,
+        "chroma": 0.18
+      }
     }
   ],
   "brand": {
@@ -287,6 +298,135 @@
               "func": "dns.settings.edit",
               "kind": "form",
               "icon": "sliders-horizontal",
+              "order": 50
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vm",
+      "product": "vm",
+      "label": "menu.vm",
+      "icon": "monitor",
+      "items": [
+        {
+          "path": "vm/machines",
+          "label": "vm.node.menu.machines",
+          "func": "vm.machine.list",
+          "kind": "list",
+          "icon": "monitor",
+          "order": 10,
+          "own_menu": true,
+          "children": [
+            {
+              "path": "vm/machines/machines",
+              "label": "vm.machine.list.title",
+              "func": "vm.machine.list",
+              "kind": "list",
+              "icon": "monitor",
+              "order": 10
+            },
+            {
+              "path": "vm/machines/cluster",
+              "label": "vm.node.menu.cluster",
+              "func": "vm.node.list",
+              "kind": "list",
+              "icon": "server",
+              "order": 20,
+              "children": [
+                {
+                  "path": "vm/machines/cluster/nodes",
+                  "label": "vm.node.list.title",
+                  "func": "vm.node.list",
+                  "kind": "list",
+                  "icon": "server",
+                  "order": 10
+                },
+                {
+                  "path": "vm/machines/cluster/clusters",
+                  "label": "vm.node.cluster.list.title",
+                  "func": "vm.node.cluster.list",
+                  "kind": "list",
+                  "icon": "boxes",
+                  "order": 20
+                }
+              ]
+            },
+            {
+              "path": "vm/machines/images",
+              "label": "vm.image.menu.images",
+              "func": "vm.image.list",
+              "kind": "list",
+              "icon": "layers",
+              "order": 30,
+              "children": [
+                {
+                  "path": "vm/machines/images/list",
+                  "label": "vm.image.list.title",
+                  "func": "vm.image.list",
+                  "kind": "list",
+                  "icon": "layers",
+                  "order": 10
+                },
+                {
+                  "path": "vm/machines/images/catalog",
+                  "label": "vm.image.catalog.list.title",
+                  "func": "vm.image.catalog.list",
+                  "kind": "list",
+                  "icon": "book-open",
+                  "order": 20
+                }
+              ]
+            },
+            {
+              "path": "vm/machines/networks",
+              "label": "vm.network.menu.networks",
+              "func": "vm.network.list",
+              "kind": "list",
+              "icon": "network",
+              "order": 40,
+              "children": [
+                {
+                  "path": "vm/machines/networks/list",
+                  "label": "vm.network.list.title",
+                  "func": "vm.network.list",
+                  "kind": "list",
+                  "icon": "network",
+                  "order": 10
+                },
+                {
+                  "path": "vm/machines/networks/pools",
+                  "label": "vm.address.pool.list.title",
+                  "func": "vm.address.pool.list",
+                  "kind": "list",
+                  "icon": "hash",
+                  "order": 20
+                },
+                {
+                  "path": "vm/machines/networks/addresses",
+                  "label": "vm.address.list.title",
+                  "func": "vm.address.list",
+                  "kind": "list",
+                  "icon": "list",
+                  "order": 30
+                },
+                {
+                  "path": "vm/machines/networks/history",
+                  "label": "vm.address.history.title",
+                  "func": "vm.address.history",
+                  "kind": "list",
+                  "icon": "history",
+                  "order": 40
+                }
+              ]
+            },
+            {
+              "path": "vm/machines/storages",
+              "label": "vm.node.storage.list.title",
+              "func": "vm.node.storage.list",
+              "kind": "list",
+              "icon": "hard-drive",
               "order": 50
             }
           ]

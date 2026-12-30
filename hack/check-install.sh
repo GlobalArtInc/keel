@@ -119,7 +119,7 @@ for version in 8.2 8.3 8.4; do
   check "deploy/agent.yaml carries the pool root of php$version-fpm" grep -qF "pools-$version: /etc/php/$version/fpm/pool.d" deploy/agent.yaml
   check "deploy/agent.yaml names the check of php$version-fpm" grep -qF "php$version-fpm.test: [\"php-fpm$version\", \"-t\"]" deploy/agent.yaml
 done
-for product in bill dns panel; do
+for product in bill dns panel vm; do
   check "deploy/agent.yaml carries the section of $product" grep -qE "^    $product: \{ .*drop_in_prefix: keel-$product- \}$" deploy/agent.yaml
 done
 check "install.sh waits for the readiness notification of keel.service" grep -qF 'did not report READY=1 to the service manager' deploy/install.sh

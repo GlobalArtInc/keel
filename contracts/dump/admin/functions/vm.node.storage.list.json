@@ -1,0 +1,336 @@
+{
+  "keel": 1,
+  "name": "vm.node.storage.list",
+  "module": "vm_node",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_StorageRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/StorageRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "StorageRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "clusterId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clusterName": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "totalMib": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "freeMib": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "room": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clones": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "clusterId",
+          "name",
+          "createdAt",
+          "clusterName",
+          "nodes",
+          "totalMib",
+          "freeMib"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "vm.node.storage.list.title",
+    "columns": [
+      {
+        "key": "name",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "filled": "danger",
+          "low": "warning",
+          "missing": "danger",
+          "unprepared": "neutral",
+          "works": "success"
+        },
+        "beside": true
+      },
+      {
+        "key": "clusterName",
+        "type": "text"
+      },
+      {
+        "key": "room",
+        "type": "text"
+      },
+      {
+        "key": "clones",
+        "type": "boolean"
+      },
+      {
+        "key": "nodes",
+        "type": "number"
+      },
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true
+      }
+    ],
+    "actions": [
+      {
+        "id": "create",
+        "role": "new",
+        "screen": "vm.node.storage.create",
+        "icon": "plus"
+      },
+      {
+        "id": "delete",
+        "role": "delete",
+        "function": "vm.node.storage.delete",
+        "confirm": {
+          "destructive": true,
+          "items": "name",
+          "input": "count"
+        }
+      }
+    ],
+    "row_actions": [
+      "delete"
+    ],
+    "empty": {
+      "title": "vm.node.storage.empty",
+      "action": "create"
+    },
+    "invalidate_on": [
+      "vm.node.*"
+    ]
+  }
+}

@@ -1,0 +1,255 @@
+use std::collections::HashMap;
+
+use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::serde_json;
+use keel::sdk::types::ErrorCode;
+use keel_vm_networks::api::Networks;
+use keel_vm_nodes::api::NodeDirectory;
+
+use crate::operation::{self, OperationKind};
+use crate::state::State;
+use crate::view::{Card, Words, cards, clusters, is_admin, reached, system_of, systems};
+use crate::{disk, machine};
+
+pub(crate) const GET: &str = "vm.machine.get";
+const ACCOUNTS: &str = "keel.account.options";
+const TEXT: &str = "vm.machine.text";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Pick {
+    id: Id,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "VmOperation",
+    rename_all = "camelCase"
+)]
+struct Running {
+    kind: OperationKind,
+    step: Option<String>,
+    since: DateTime<Utc>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "VmMachine",
+    rename_all = "camelCase"
+)]
+struct MachineView {
+    name: String,
+    #[schemars(extend("x-ui" = json!({ "badge": "stateTone" })))]
+    state: State,
+    state_tone: &'static str,
+    operation: Option<Running>,
+    previous_error: Option<String>,
+    system: Option<String>,
+    vcpu: i32,
+    memory: String,
+    disks: Vec<String>,
+    interfaces: Vec<String>,
+    cluster: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    node: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    owner: Option<String>,
+    cpu_level: String,
+    firmware: String,
+    restart_needed: bool,
+    protected: bool,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    epoch: Option<i64>,
+    created_at: DateTime<Utc>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    deleted_at: Option<DateTime<Utc>>,
+    id: String,
+}
+
+fn tone_name(tone: Tone) -> &'static str {
+    match tone {
+        Tone::Success => "success",
+        Tone::Warning => "warning",
+        Tone::Danger => "danger",
+        Tone::Info => "info",
+        Tone::Neutral => "neutral",
+    }
+}
+
+fn disk_lines(
+    disks: &[disk::Model],
+    storages: &HashMap<String, String>,
+    words: &Words<'_>,
+) -> Vec<String> {
+    disks
+        .iter()
+        .map(|disk| {
+            let number = disk.position + 1;
+            let size = words.size(disk.size_mib);
+            match storages.get(&disk.storage_id) {
+                Some(storage) => words.say(
+                    &format!("{TEXT}.disk_on"),
+                    &json!({ "number": number, "size": size, "storage": storage }),
+                ),
+                None => words.say(
+                    &format!("{TEXT}.disk"),
+                    &json!({ "number": number, "size": size }),
+                ),
+            }
+        })
+        .collect()
+}
+
+async fn card_lines(
+    call: &Call<Pick>,
+    machine: &machine::Model,
+    cards: &[Card],
+) -> Result<Vec<String>> {
+    let networks = call.require::<dyn Networks>()?;
+    let account = read(machine, &machine.account_id, "account")?;
+    let mut lines = Vec::new();
+    for card in cards {
+        let id = read(machine, &card.row.network_id, "network")?;
+        let network = if is_admin(call) {
+            networks.by_id(call.db(), &id).await?
+        } else {
+            networks.one_usable_by(call.db(), &id, &account).await?
+        };
+        let told: Vec<String> = network
+            .map(|network| network.name)
+            .into_iter()
+            .chain(card.addresses.iter().cloned())
+            .collect();
+        lines.push(if told.is_empty() {
+            card.row.mac.clone()
+        } else {
+            format!("{}: {}", card.row.mac, told.join(", "))
+        });
+    }
+    Ok(lines)
+}
+
+async fn owner_of(call: &Call<Pick>, account: &str) -> Result<String> {
+    let answer = match call.invoke(ACCOUNTS, json!({ "values": [account] })).await {
+        Err(error) if error.code() == ErrorCode::Forbidden => return Ok(account.to_owned()),
+        answer => answer?,
+    };
+    let found: Choices = serde_json::from_value(answer)?;
+    Ok(found
+        .data
+        .into_iter()
+        .next()
+        .map_or_else(|| account.to_owned(), |choice| choice.label))
+}
+
+fn read(machine: &machine::Model, id: &str, member: &str) -> Result<Id> {
+    id.parse().map_err(|_| machine.unreadable(member))
+}
+
+async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView> {
+    let db = call.db();
+    let words = Words::of(call)?;
+    let admin = is_admin(call);
+    let state = machine.shown()?;
+    let disks = disk::Entity::find()
+        .filter(disk::Column::MachineId.eq(machine.id.as_str()))
+        .order_by_asc(disk::Column::Position)
+        .all(db)
+        .await?;
+    let cards = cards(db, &[machine.id.as_str()])
+        .await?
+        .remove(&machine.id)
+        .unwrap_or_default();
+    let interfaces = card_lines(call, &machine, &cards).await?;
+    let operation = match operation::open(db, &machine.id).await? {
+        Some(open) => Some(Running {
+            kind: open.kind()?,
+            step: open.step,
+            since: open.created_at,
+        }),
+        None => None,
+    };
+    let previous_error = operation::last_ended(db, &machine.id)
+        .await?
+        .and_then(|ended| ended.error)
+        .map(|key| words.say(&key, &json!({})));
+    let clusters = clusters(call).await?;
+    let cluster = if admin || clusters.len() > 1 {
+        clusters
+            .into_iter()
+            .find(|cluster| cluster.value == machine.cluster_id)
+            .map(|cluster| cluster.label)
+    } else {
+        None
+    };
+    let mut storages = HashMap::new();
+    let mut node = None;
+    if admin {
+        let directory = call.require::<dyn NodeDirectory>()?;
+        let id = read(&machine, &machine.node_id, "node")?;
+        let home = read(&machine, &machine.cluster_id, "cluster")?;
+        node = directory
+            .nodes(db, &home)
+            .await?
+            .into_iter()
+            .find(|card| card.id == id)
+            .map(|card| card.name);
+        storages = directory
+            .room(db, &id)
+            .await?
+            .into_iter()
+            .map(|room| (room.storage.to_string(), room.name))
+            .collect();
+    }
+    let owner = if call.principal().level >= Level::Reseller {
+        Some(owner_of(call, &machine.account_id).await?)
+    } else {
+        None
+    };
+    let machines = [machine];
+    let systems = systems(call, &machines).await?;
+    let [machine] = machines;
+    Ok(MachineView {
+        state,
+        state_tone: tone_name(state.tone()),
+        operation,
+        previous_error,
+        system: system_of(&machine, &systems),
+        vcpu: machine.vcpu,
+        memory: words.size(machine.memory_mib),
+        disks: disk_lines(&disks, &storages, &words),
+        interfaces,
+        cluster,
+        node,
+        owner,
+        restart_needed: machine.restart_needed,
+        protected: machine.protected,
+        epoch: admin.then_some(machine.epoch),
+        created_at: machine.created_at,
+        deleted_at: machine.deleted_at.filter(|_| admin),
+        name: machine.name,
+        cpu_level: machine.cpu_level,
+        firmware: machine.firmware,
+        id: machine.id,
+    })
+}
+
+pub(crate) fn get() -> FunctionDef {
+    function::<Pick, MachineView>(GET)
+        .kind(Kind::Get)
+        .access(Level::User, crate::READ)
+        .owned::<machine::Entity>()
+        .key("id")
+        .ui(ObjectScreen::new("vm.machine.get.title"))
+        .handler(|call: Call<Pick>| async move {
+            let machine = reached(&call, &call.params().id.to_string()).await?;
+            view(&call, machine).await
+        })
+}

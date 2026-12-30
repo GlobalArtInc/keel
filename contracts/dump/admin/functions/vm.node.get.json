@@ -1,0 +1,181 @@
+{
+  "keel": 1,
+  "name": "vm.node.get",
+  "module": "vm_node",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "NodeView",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "state": {
+        "$ref": "#/$defs/State",
+        "x-ui": {
+          "badge": "stateTone"
+        }
+      },
+      "stateTone": {
+        "type": "string"
+      },
+      "error": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "seenAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "takesMachines": {
+        "type": "boolean"
+      },
+      "refusals": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "maintenance": {
+        "type": "boolean"
+      },
+      "clusterName": {
+        "type": "string"
+      },
+      "cpuLevel": {
+        "type": "string"
+      },
+      "threads": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint32",
+        "minimum": 0
+      },
+      "memory": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-ui": {
+          "meter": "memoryShare"
+        }
+      },
+      "memoryShare": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double"
+      },
+      "storages": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "kernel": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "qemu": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "libvirt": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "virtualization": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "isolation": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "bridges": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "name",
+      "state",
+      "stateTone",
+      "takesMachines",
+      "refusals",
+      "maintenance",
+      "clusterName",
+      "cpuLevel",
+      "storages",
+      "bridges"
+    ],
+    "$defs": {
+      "State": {
+        "type": "string",
+        "enum": [
+          "unknown",
+          "online",
+          "unreachable"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "vm.node.get.title",
+    "actions": [
+      {
+        "id": "check",
+        "role": "button",
+        "function": "vm.node.check",
+        "icon": "refresh-cw",
+        "params": {
+          "id": "$screen.params.id"
+        }
+      }
+    ]
+  }
+}

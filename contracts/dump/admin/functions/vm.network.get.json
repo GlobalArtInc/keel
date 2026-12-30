@@ -1,0 +1,94 @@
+{
+  "keel": 1,
+  "name": "vm.network.get",
+  "module": "vm_network",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "NetworkView",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "clusterId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "bridge": {
+        "type": "string"
+      },
+      "vlan": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "audience": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "cluster": {
+        "type": "string"
+      },
+      "accounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "clusterId",
+      "name",
+      "bridge",
+      "audience",
+      "createdAt",
+      "updatedAt",
+      "cluster",
+      "accounts"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

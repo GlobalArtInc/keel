@@ -38,7 +38,7 @@ CRATE_JOBS = {
     "system": ("keel-system",),
     "dns": ("keel-dns",),
     "import": ("keel-import",),
-    "products": ("keel-kube*", "keel-containers*"),
+    "products": ("keel-kube*", "keel-containers*", "keel-vm*"),
     "kernel": ("keel-kernel", "keel-types", "keel-sdk", "keel-client", "keel-host", "keel-host-agent"),
     "bundles": ("keel-bin",),
     "age": ("keel-age",),
@@ -298,6 +298,8 @@ def sample_crates():
             ("keel", "keel-guard-agent", "keel-guard-rules"),
         ),
         "keel-guard": ("products/guard/", ("keel", "keel-guard-agent", "keel-guard-firewall")),
+        "keel-vm-libvirt": ("products/vm/crates/vm-libvirt/", ()),
+        "keel-vm": ("products/vm/", ("keel", "keel-vm-libvirt")),
         "keel-bin": (
             "bin/keel/",
             (
@@ -307,6 +309,7 @@ def sample_crates():
                 "keel-containers",
                 "keel-guard",
                 "keel-kube",
+                "keel-vm",
                 "keel-storage",
                 "keel-age",
             ),
@@ -357,6 +360,7 @@ def self_test():
         "documents": (on("docs/plan.md", "README.md", "LICENSE"), set()),
         "frontend": (on("frontend/libs/keel/x.ts"), {"frontend", "browser", "build"}),
         "a panel crate": (on("products/panel/src/lib.rs"), every_crate | {"panel"}),
+        "a machines crate": (on("products/vm/crates/vm-libvirt/src/lib.rs"), every_crate | {"products"}),
         "the kernel": (on("crates/kernel/src/lib.rs"), over_kernel),
         "the firewall rules": (
             on("products/guard/crates/guard-rules/src/table.rs"),

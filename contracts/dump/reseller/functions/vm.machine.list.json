@@ -1,0 +1,385 @@
+{
+  "keel": 1,
+  "name": "vm.machine.list",
+  "module": "vm",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.read"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_VmMachineRow",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/VmMachineRow"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "VmMachineRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/$defs/VmMachineState"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vcpu": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "memory": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "disk": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cluster": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "state",
+          "vcpu",
+          "memory",
+          "disk"
+        ]
+      },
+      "VmMachineState": {
+        "type": "string",
+        "enum": [
+          "creating",
+          "running",
+          "stopped",
+          "paused",
+          "moving",
+          "suspended",
+          "error",
+          "unknown"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "vm.machine.list.title",
+    "search": [
+      "name",
+      "address"
+    ],
+    "columns": [
+      {
+        "key": "name",
+        "type": "link",
+        "to": {
+          "screen": "vm.machine.get",
+          "params": {
+            "id": "$id"
+          }
+        },
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "creating": "info",
+          "error": "danger",
+          "moving": "info",
+          "paused": "warning",
+          "running": "success",
+          "stopped": "neutral",
+          "suspended": "warning",
+          "unknown": "warning"
+        },
+        "filter": {
+          "options": [
+            "creating",
+            "running",
+            "stopped",
+            "paused",
+            "moving",
+            "suspended",
+            "error",
+            "unknown"
+          ]
+        },
+        "beside": true
+      },
+      {
+        "key": "address",
+        "type": "text"
+      },
+      {
+        "key": "system",
+        "type": "text"
+      },
+      {
+        "key": "vcpu",
+        "type": "number",
+        "sortable": true,
+        "total": "sum"
+      },
+      {
+        "key": "memory",
+        "type": "bytes",
+        "sortable": true,
+        "total": "sum"
+      },
+      {
+        "key": "disk",
+        "type": "bytes",
+        "sortable": true,
+        "total": "sum"
+      },
+      {
+        "key": "accountId",
+        "type": "text",
+        "filter": {
+          "remote": "keel.account.options"
+        },
+        "access": {
+          "level": "reseller"
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "history",
+        "role": "child",
+        "screen": "vm.machine.events",
+        "icon": "history",
+        "params": {
+          "machine_id": "$id"
+        }
+      }
+    ],
+    "row_actions": [
+      "history"
+    ],
+    "empty": {
+      "title": "vm.machine.empty"
+    },
+    "invalidate_on": [
+      "vm.machine.*"
+    ]
+  }
+}

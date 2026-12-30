@@ -128,6 +128,18 @@
         "hosting.backup.state.error",
         "hosting.backup.state.pending"
       ]
+    },
+    {
+      "name": "keel-vm",
+      "distribution": "a369c342debd4746b3690f6e4b85d180df59d60fed464c548292755ab08d1218",
+      "directories": {
+        "products/vm/i18n": ["product.vm", "menu.vm"],
+        "products/vm/crates/vm-nodes/i18n": ["vm.node"],
+        "products/vm/crates/vm-networks/i18n": ["vm.network"],
+        "products/vm/crates/vm-addresses/i18n": ["vm.address"],
+        "products/vm/crates/vm-images/i18n": ["vm.image"],
+        "products/vm/crates/vm-machines/i18n": ["vm"]
+      }
     }
   ]
 }

@@ -1,0 +1,212 @@
+[
+  {
+    "id": "debian-13-x86_64",
+    "name": "Debian 13",
+    "family": "debian",
+    "arch": "x86_64",
+    "login": "debian",
+    "firmware": "uefi",
+    "minDiskMib": 4096,
+    "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2",
+    "sums": {
+      "url": "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
+      "algorithm": "sha512"
+    }
+  },
+  {
+    "id": "debian-13-aarch64",
+    "name": "Debian 13",
+    "family": "debian",
+    "arch": "aarch64",
+    "login": "debian",
+    "firmware": "uefi",
+    "minDiskMib": 4096,
+    "url": "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2",
+    "sums": {
+      "url": "https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS",
+      "algorithm": "sha512"
+    }
+  },
+  {
+    "id": "debian-12-x86_64",
+    "name": "Debian 12",
+    "family": "debian",
+    "arch": "x86_64",
+    "login": "debian",
+    "firmware": "uefi",
+    "minDiskMib": 4096,
+    "url": "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2",
+    "sums": {
+      "url": "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS",
+      "algorithm": "sha512"
+    }
+  },
+  {
+    "id": "debian-12-aarch64",
+    "name": "Debian 12",
+    "family": "debian",
+    "arch": "aarch64",
+    "login": "debian",
+    "firmware": "uefi",
+    "minDiskMib": 4096,
+    "url": "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-arm64.qcow2",
+    "sums": {
+      "url": "https://cloud.debian.org/images/cloud/bookworm/latest/SHA512SUMS",
+      "algorithm": "sha512"
+    }
+  },
+  {
+    "id": "ubuntu-26.04-x86_64",
+    "name": "Ubuntu 26.04",
+    "family": "ubuntu",
+    "arch": "x86_64",
+    "login": "ubuntu",
+    "firmware": "uefi",
+    "minDiskMib": 4096,
+    "url": "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img",
+    "sums": {
+      "url": "https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "ubuntu-26.04-aarch64",
+    "name": "Ubuntu 26.04",
+    "family": "ubuntu",
+    "arch": "aarch64",
+    "login": "ubuntu",
+    "firmware": "uefi",
+    "minDiskMib": 4096,
+    "url": "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-arm64.img",
+    "sums": {
+      "url": "https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "ubuntu-24.04-x86_64",
+    "name": "Ubuntu 24.04",
+    "family": "ubuntu",
+    "arch": "x86_64",
+    "login": "ubuntu",
+    "firmware": "uefi",
+    "minDiskMib": 4096,
+    "url": "https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-amd64.img",
+    "sums": {
+      "url": "https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "ubuntu-24.04-aarch64",
+    "name": "Ubuntu 24.04",
+    "family": "ubuntu",
+    "arch": "aarch64",
+    "login": "ubuntu",
+    "firmware": "uefi",
+    "minDiskMib": 4096,
+    "url": "https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-arm64.img",
+    "sums": {
+      "url": "https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "almalinux-10-x86_64",
+    "name": "AlmaLinux 10",
+    "family": "almalinux",
+    "arch": "x86_64",
+    "login": "almalinux",
+    "firmware": "uefi",
+    "minDiskMib": 10240,
+    "url": "https://repo.almalinux.org/almalinux/10/cloud/x86_64_v2/images/AlmaLinux-10-GenericCloud-latest.x86_64_v2.qcow2",
+    "sums": {
+      "url": "https://repo.almalinux.org/almalinux/10/cloud/x86_64_v2/images/CHECKSUM",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "almalinux-10-aarch64",
+    "name": "AlmaLinux 10",
+    "family": "almalinux",
+    "arch": "aarch64",
+    "login": "almalinux",
+    "firmware": "uefi",
+    "minDiskMib": 10240,
+    "url": "https://repo.almalinux.org/almalinux/10/cloud/aarch64/images/AlmaLinux-10-GenericCloud-latest.aarch64.qcow2",
+    "sums": {
+      "url": "https://repo.almalinux.org/almalinux/10/cloud/aarch64/images/CHECKSUM",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "almalinux-9-x86_64",
+    "name": "AlmaLinux 9",
+    "family": "almalinux",
+    "arch": "x86_64",
+    "login": "almalinux",
+    "firmware": "uefi",
+    "minDiskMib": 10240,
+    "url": "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2",
+    "sums": {
+      "url": "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/CHECKSUM",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "almalinux-9-aarch64",
+    "name": "AlmaLinux 9",
+    "family": "almalinux",
+    "arch": "aarch64",
+    "login": "almalinux",
+    "firmware": "uefi",
+    "minDiskMib": 10240,
+    "url": "https://repo.almalinux.org/almalinux/9/cloud/aarch64/images/AlmaLinux-9-GenericCloud-latest.aarch64.qcow2",
+    "sums": {
+      "url": "https://repo.almalinux.org/almalinux/9/cloud/aarch64/images/CHECKSUM",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "rocky-10-aarch64",
+    "name": "Rocky Linux 10",
+    "family": "rocky",
+    "arch": "aarch64",
+    "login": "rocky",
+    "firmware": "uefi",
+    "minDiskMib": 10240,
+    "url": "https://dl.rockylinux.org/pub/rocky/10/images/aarch64/Rocky-10-GenericCloud-Base.latest.aarch64.qcow2",
+    "sums": {
+      "url": "https://dl.rockylinux.org/pub/rocky/10/images/aarch64/CHECKSUM",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "rocky-9-x86_64",
+    "name": "Rocky Linux 9",
+    "family": "rocky",
+    "arch": "x86_64",
+    "login": "rocky",
+    "firmware": "uefi",
+    "minDiskMib": 10240,
+    "url": "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2",
+    "sums": {
+      "url": "https://dl.rockylinux.org/pub/rocky/9/images/x86_64/CHECKSUM",
+      "algorithm": "sha256"
+    }
+  },
+  {
+    "id": "rocky-9-aarch64",
+    "name": "Rocky Linux 9",
+    "family": "rocky",
+    "arch": "aarch64",
+    "login": "rocky",
+    "firmware": "uefi",
+    "minDiskMib": 10240,
+    "url": "https://dl.rockylinux.org/pub/rocky/9/images/aarch64/Rocky-9-GenericCloud-Base.latest.aarch64.qcow2",
+    "sums": {
+      "url": "https://dl.rockylinux.org/pub/rocky/9/images/aarch64/CHECKSUM",
+      "algorithm": "sha256"
+    }
+  }
+]

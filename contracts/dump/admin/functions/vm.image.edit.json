@@ -1,0 +1,174 @@
+{
+  "keel": 1,
+  "name": "vm.image.edit",
+  "module": "vm_image",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "ImageEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[^\\x00-\\x20\\x7f]([^\\x00-\\x1f\\x7f]*[^\\x00-\\x20\\x7f])?$"
+      },
+      "audience": {
+        "$ref": "#/$defs/Audience"
+      },
+      "accounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        },
+        "maxItems": 200,
+        "x-keel": {
+          "options": "keel.account.options"
+        },
+        "x-ui": {
+          "control": "transfer"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "audience"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "Audience": {
+        "type": "string",
+        "enum": [
+          "everyone",
+          "accounts",
+          "admins"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "VmImage",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "family": {
+        "type": "string"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "arch": {
+        "type": "string"
+      },
+      "catalog": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "url": {
+        "type": "string"
+      },
+      "digest": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "format": {
+        "type": "string"
+      },
+      "minDiskMib": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "login": {
+        "type": "string"
+      },
+      "firmware": {
+        "type": "string"
+      },
+      "audience": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "family",
+      "arch",
+      "url",
+      "format",
+      "minDiskMib",
+      "login",
+      "firmware",
+      "audience",
+      "state",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "vm.image.edit.title",
+    "read": "vm.image.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "name",
+          "audience",
+          "accounts"
+        ]
+      }
+    ],
+    "fields": {
+      "accounts": {
+        "show_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        }
+      }
+    }
+  }
+}

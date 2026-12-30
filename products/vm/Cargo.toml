@@ -1,0 +1,25 @@
+[package]
+name = "keel-vm"
+description = "The KeelVM product bundle: the manifest, the brand and the dictionaries of the vm product and its module crates"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-host = { workspace = true }
+keel-vm-addresses = { workspace = true }
+keel-vm-images = { workspace = true }
+keel-vm-machines = { workspace = true }
+keel-vm-networks = { workspace = true }
+keel-vm-nodes = { workspace = true }
+
+[dev-dependencies]
+keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "stats", "peers", "svc"] }
+keel-testkit = { workspace = true }
+keel-vm-agent = { workspace = true, features = ["testing"] }
+tempfile = { workspace = true }

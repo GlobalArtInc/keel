@@ -63,6 +63,14 @@ keel-storage = { path = "crates/storage" }
 keel-system = { path = "crates/system", default-features = false }
 keel-testkit = { path = "crates/testkit" }
 keel-types = { path = "crates/types" }
+keel-vm = { path = "products/vm" }
+keel-vm-addresses = { path = "products/vm/crates/vm-addresses" }
+keel-vm-agent = { path = "products/vm/crates/vm-agent" }
+keel-vm-images = { path = "products/vm/crates/vm-images" }
+keel-vm-libvirt = { path = "products/vm/crates/vm-libvirt" }
+keel-vm-machines = { path = "products/vm/crates/vm-machines" }
+keel-vm-networks = { path = "products/vm/crates/vm-networks" }
+keel-vm-nodes = { path = "products/vm/crates/vm-nodes" }
 keel-words = { path = "crates/words" }
 
 aes-gcm = "0.11"
@@ -278,6 +286,30 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-system]
+opt-level = "s"
+
+[profile.release.package.keel-vm]
+opt-level = "s"
+
+[profile.release.package.keel-vm-addresses]
+opt-level = "s"
+
+[profile.release.package.keel-vm-agent]
+opt-level = "s"
+
+[profile.release.package.keel-vm-images]
+opt-level = "s"
+
+[profile.release.package.keel-vm-libvirt]
+opt-level = "s"
+
+[profile.release.package.keel-vm-machines]
+opt-level = "s"
+
+[profile.release.package.keel-vm-networks]
+opt-level = "s"
+
+[profile.release.package.keel-vm-nodes]
 opt-level = "s"
 
 [profile.release.package.sqlx-mysql]

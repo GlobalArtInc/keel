@@ -1,0 +1,160 @@
+word    | all | ffffffffffff
+word    | guest | 525400aa0001
+word    | other | 525400aa0002
+word    | far | 525400aa0009
+word    | nobody | 525400aa0077
+word    | every | 333300000001
+word    | asked | 3333ff000010
+word    | asked-other | 3333ff000020
+word    | many | 01005e000001
+word    | bare | 525400aa0003
+word    | reports | 333300000016
+word    | near | 0180c200000e
+word    | own4 | c000020a
+word    | other4 | c0000214
+word    | far4 | c0000263
+word    | none4 | 00000000
+word    | bare4 | c000021e
+word    | away4 | cb007105
+word    | node4 | c6336401
+word    | all4 | e0000001
+word    | own6 | 20010db8000000000000000000000010
+word    | other6 | 20010db8000000000000000000000020
+word    | far6 | 20010db8000000000000000000000099
+word    | link6 | fe80000000000000505400fffeaa0001
+word    | router6 | fe800000000000000000000000000001
+word    | link-other6 | fe80000000000000505400fffeaa0002
+word    | odd6 | fe80000000000000123456789abcdef0
+word    | reports6 | ff020000000000000000000000000016
+word    | away6 | 20010db8ffff00000000000000000005
+word    | none6 | 00000000000000000000000000000000
+word    | every6 | ff020000000000000000000000000001
+word    | report6 | ff0200000000000000000001ff000010
+word    | asked6 | ff0200000000000000000001ff000010
+word    | asked-other6 | ff0200000000000000000001ff000020
+passes  | an ARP probe | all guest 0806 000108000604 0001 guest none4 000000000000 own4
+passes  | a gratuitous ARP | all guest 0806 000108000604 0002 guest own4 000000000000 own4
+passes  | IPv4 | all guest 0800 4500 0028 0001 0000 4011 f656 own4 far4 0fa0 0035 0000000000000000 5002000000000000
+passes  | an echo | all guest 0800 4500 001c 0001 0000 4001 f672 own4 far4 0800f7f7 00070001
+passes  | an answer about a closed port | all guest 0800 4500 0038 0001 0000 4001 f656 own4 far4 0303ed1f 00000000 4500 001c 0001 0000 4011 f662 far4 own4 0fa0 0035 0008 0000
+passes  | an answer about a packet that lived too long | all guest 0800 4500 0038 0001 0000 4001 f656 own4 far4 0b00e522 00000000 4500 001c 0001 0000 4011 7c67 far4 away4 0fa0 0035 0008 0000
+passes  | an answer about a bad header | all guest 0800 4500 0038 0001 0000 4001 f656 own4 far4 0c00e422 00000000 4500 001c 0001 0000 4011 f662 far4 own4 0fa0 0035 0008 0000
+passes  | the rest of an echo that looks like a redirect | all guest 0800 4500 001c 0001 00b9 4001 f5b9 own4 far4 0505050505050505
+passes  | the rest of an echo that looks like a router | all guest 0800 4500 001c 0001 00b9 4001 f5b9 own4 far4 0909090909090909
+passes  | the rest of UDP that looks like DHCP | all guest 0800 4500 001c 0001 00b9 4011 f5a9 own4 far4 0043 0044 00000000
+passes  | the rest of UDP that looks like DHCPv6 | all guest 0800 4500 001c 0001 00b9 4011 f5a9 own4 far4 0223 0222 00000000
+passes  | the rest of TCP that looks like mail | all guest 0800 4500 001c 0001 00b9 4006 f5b4 own4 far4 0fa0 0019 00000000
+passes  | IPv6 | every guest 86dd 60000000 0014 11 ff own6 every6 0fa0 0035 0000000000000000 5002000000000000
+passes  | a probe of IPv6 | asked guest 86dd 60000000 0018 3a ff none6 asked6 8700000000000000 own6
+passes  | a solicitation | every guest 86dd 60000000 0020 3a ff link6 every6 8700000000000000 far6 0101 guest
+passes  | an advertisement | every guest 86dd 60000000 0020 3a ff own6 every6 8800000000000000 own6 0201 guest
+passes  | a multicast report | every guest 86dd 60000000 0020 00 ff link6 every6 3a00050200000100 8300000000000000 report6
+passes  | a report from any link-local | reports guest 86dd 60000000 0024 00 ff odd6 reports6 3a00050200000100 8f008e9f00000001 04000000 report6
+passes  | TCP over IPv6 | every guest 86dd 60000000 0014 06 ff own6 every6 0fa0 01bb 0000000000000000 5002000000000000
+passes  | an echo of IPv6 | every guest 86dd 60000000 0008 3a ff own6 every6 8100000000070001
+passes  | another protocol of IPv6 | every guest 86dd 60000000 0010 32 ff own6 every6 0000000100000001 0000000000000000
+passes  | the first part of IPv6 | every guest 86dd 60000000 001c 2c ff own6 every6 1100000100000007 0fa0 0035 0000000000000000 5002000000000000
+passes  | the first part of ESP | every guest 86dd 60000000 0018 2c ff own6 every6 3200000100000007 0000000100000001 0000000000000000
+passes  | the first part of GRE | every guest 86dd 60000000 0018 2c ff own6 every6 2f00000100000007 0000080000000000 0000000000000000
+passes  | the first part of SCTP | every guest 86dd 60000000 0018 2c ff own6 every6 8400000100000007 0fa0003500000001 0000000000000000
+passes  | the first part of an echo of IPv6 | every guest 86dd 60000000 0010 2c ff own6 every6 3a00000100000007 8000000000070001
+passes  | the rest of IPv6 | every guest 86dd 60000000 0010 2c ff own6 every6 1100000800000007 0000000000000000
+passes  | the rest of UDP over IPv6 with a label that looks like DHCP | every guest 86dd 60000044 0010 2c ff own6 every6 1100000800000007 0000000000000000
+passes  | the rest of UDP over IPv6 with a label that looks like DHCPv6 | every guest 86dd 60000222 0010 2c ff own6 every6 1100000800000007 0000000000000000
+passes  | the rest of TCP over IPv6 with a label that looks like mail | every guest 86dd 60000019 0010 2c ff own6 every6 0600000800000007 0000000000000000
+never   | a foreign MAC | all other 0800 4500 0028 0001 0000 4011 f656 own4 far4 0fa0 0035 0000000000000000 5002000000000000
+never   | the rest of a datagram from a foreign MAC | all other 0800 4500 001c 0001 00b9 4011 f5a9 own4 far4 0043 0044 00000000
+never   | a foreign ARP request | all guest 0806 000108000604 0001 guest other4 000000000000 far4
+never   | a foreign ARP reply | all guest 0806 000108000604 0002 guest other4 000000000000 far4
+never   | a foreign MAC in ARP | all guest 0806 000108000604 0002 other own4 000000000000 far4
+never   | a foreign ARP probe | all guest 0806 000108000604 0001 guest none4 000000000000 other4
+never   | a cut ARP | all guest 0806 000108000604 0001 5254
+never   | RARP | all guest 8035 000108000604 0003 guest own4 000000000000 own4
+never   | a foreign IPv4 | all guest 0800 4500 0028 0001 0000 4011 f64c other4 far4 0fa0 0035 0000000000000000 5002000000000000
+never   | a request for an address | all guest 0800 4500 0028 0001 0000 4011 b861 none4 far4 0044 0043 0000000000000000 5002000000000000
+never   | a DHCP server | all guest 0800 4500 0028 0001 0000 4011 f656 own4 far4 0043 0044 0000000000000000 5002000000000000
+never   | mail | all guest 0800 4500 0028 0001 0000 4006 f661 own4 far4 0fa0 0019 0000000000000000 5002000000000000
+never   | mail that may not be cut | all guest 0800 4500 0028 0001 4000 4006 b661 own4 far4 0fa0 0019 0000000000000000 5002000000000000
+never   | mail in the first part of IPv4 | all guest 0800 4500 0028 0001 2000 4006 d661 own4 far4 0fa0 0019 0000000000000000 5002000000000000
+never   | IGMP | all guest 0800 4500 001c 0001 0000 4002 f671 own4 far4 1100000000000000
+never   | a redirect of IPv4 | all guest 0800 4500 0038 0001 0000 4001 f656 own4 far4 05012917 own4 4500 001c 0001 0000 4011 7c67 far4 away4 0fa0 0035 0008 0000
+never   | a router of IPv4 | many guest 0800 4500 0024 0001 0000 0101 17cd own4 all4 09002ceb 01020708 own4 00000000
+never   | a foreign IPv6 | every guest 86dd 60000000 0014 11 ff other6 every6 0fa0 0035 0000000000000000 5002000000000000
+never   | the rest of a foreign IPv6 | every guest 86dd 60000000 0010 2c ff other6 every6 1100000800000007 0000000000000000
+never   | another link-local | every guest 86dd 60000000 0014 11 ff router6 every6 0fa0 0035 0000000000000000 5002000000000000
+never   | a question of another link-local | every guest 86dd 60000000 0020 3a ff odd6 every6 8700000000000000 far6 0101 guest
+never   | a DHCPv6 server | every guest 86dd 60000000 0014 11 ff link6 every6 0223 0222 0000000000000000 5002000000000000
+never   | mail over IPv6 | every guest 86dd 60000000 0014 06 ff own6 every6 0fa0 0019 0000000000000000 5002000000000000
+never   | the first part of IPv6 from the port of a DHCPv6 server | every guest 86dd 60000000 001c 2c ff own6 every6 1100000100000007 0223 0035 0000000000000000 5002000000000000
+never   | a part of TCP without its port | every guest 86dd 60000000 0010 2c ff own6 every6 3c00000100000007 0600010400000000
+never   | a part of UDP without its port | every guest 86dd 60000000 0010 2c ff own6 every6 3c00000100000007 1100010400000000
+never   | the first part behind options | every guest 86dd 60000000 0024 2c ff own6 every6 3c00000100000007 1100010400000000 0fa0 0035 0000000000000000 5002000000000000
+never   | the first part of another protocol | every guest 86dd 60000000 0018 2c ff own6 every6 0400000100000007 4500001400010000 4004000000000000
+never   | a port of TCP past the end of the first part | every guest 86dd 60000000 0010 2c ff own6 every6 3c00000100000007 3c00010400000000 0600010400000000 0fa0 0050 0000000000000000 5002000000000000
+never   | a port of UDP past the end of the first part | every guest 86dd 60000000 0010 2c ff own6 every6 3c00000100000007 3c00010400000000 1100010400000000 0fa0 0035 0000000000000000
+never   | an echo past the end of the first part | every guest 86dd 60000000 0010 2c ff link6 every6 3c00000100000007 3c00010400000000 3a00010400000000 8000000000070001
+never   | a report past the end of the first part | every guest 86dd 60000000 0010 2c ff link6 every6 3c00000100000007 3c00010400000000 3a00010400000000 8300000000000000 report6
+never   | a report of another link-local past the end of the first part | every guest 86dd 60000000 0010 2c ff odd6 every6 3c00000100000007 3c00010400000000 3a00010400000000 8300000000000000 report6
+never   | a foreign advertisement | every guest 86dd 60000000 0020 3a ff own6 every6 8800000000000000 other6 0201 guest
+never   | the same behind options | every guest 86dd 60000000 0028 3c ff own6 every6 3a00010400000000 8800000000000000 other6 0201 guest
+never   | the same in a fragment | every guest 86dd 60000000 0028 2c ff own6 every6 3a00000000000007 8800000000000000 other6 0201 guest
+never   | the same authenticated | every guest 86dd 60000000 002c 33 ff own6 every6 3a0100000000000100000001 8800000000000000 other6 0201 guest
+never   | a foreign MAC in it | every guest 86dd 60000000 0020 3a ff own6 every6 8800000000000000 own6 0201 other
+never   | a foreign MAC in a question | every guest 86dd 60000000 0020 3a ff own6 every6 8700000000000000 far6 0101 other
+never   | a foreign probe | asked-other guest 86dd 60000000 0018 3a ff none6 asked-other6 8700000000000000 other6
+never   | a router | every guest 86dd 60000000 0020 3a ff link6 every6 8600000000000000 none6 0101 guest
+never   | a redirect | every guest 86dd 60000000 0020 3a ff link6 every6 8900000000000000 none6 0101 guest
+never   | a multicast query | every guest 86dd 60000000 0018 3a ff link6 every6 8200000000000000 none6
+never   | LLDP | near guest 88cc 0207 04 guest 0000
+never   | a service tag | all guest 88a80078 0806 000108000604 0001 guest own4 000000000000 far4 > all guest 0806 000108000604 0001 guest own4 000000000000 far4
+never   | a tag of its VLAN | all guest 81000078 0806 000108000604 0001 guest own4 000000000000 far4 > all guest 0806 000108000604 0001 guest own4 000000000000 far4
+never   | a tag before a tag | all guest 81000078 81000082 0806 000108000604 0001 guest own4 000000000000 far4 > all guest 0806 000108000604 0001 guest own4 000000000000 far4
+halves  | a router | every guest 86dd 60000000 0010 2c ff link-other6 every6 3c00000100000009 3c00010400000000 3a00010400000000 8300000000000000 > every other 86dd 60000000 0028 2c ff link-other6 every6 3a00000800000009 3a00010400000000 860095ce4000025800000000000000000101525400aa0002
+reaches | its MAC | guest far 0806 000108000604 0001 far far4 000000000000 own4
+reaches | the group of its address | asked far 0806 000108000604 0001 far far4 000000000000 own4
+misses  | a MAC nobody has | nobody far 0806 000108000604 0001 far far4 000000000000 own4
+misses  | the group of a neighbour | asked-other far 0806 000108000604 0001 far far4 000000000000 own4
+misses  | a multicast | many far 0806 000108000604 0001 far far4 000000000000 own4
+misses  | LLDP | near far 88cc 0207 04 far 0000
+reaches | IPv6 at its MAC | guest far 86dd 60000000 0014 11 ff far6 own6 0fa0 0035 0000000000000000 5002000000000000
+reaches | IPv6 for everyone | every far 86dd 60000000 0014 11 ff far6 every6 0fa0 0035 0000000000000000 5002000000000000
+reaches | IPv6 in a broadcast | all far 86dd 60000000 0014 11 ff far6 every6 0fa0 0035 0000000000000000 5002000000000000
+reaches | a question about it | asked far 86dd 60000000 0020 3a ff far6 asked6 8700ca6c00000000 own6 0101 far
+reaches | an echo | all far 0800 4500 001c 0001 0000 4001 f672 far4 own4 0000fff7 00070001
+reaches | the rest of an echo that looks like a redirect | all far 0800 4500 001c 0001 00b9 4001 f5b9 far4 own4 0505050505050505
+reaches | the rest of an echo that looks like a router | all far 0800 4500 001c 0001 00b9 4001 f5b9 far4 own4 0909090909090909
+reaches | an echo of IPv6 | every far 86dd 60000000 0008 3a ff far6 every6 8100515f00070001
+reaches | the first part of IPv6 | every far 86dd 60000000 001c 2c ff far6 every6 1100000100000007 0fa0 0035 0000000000000000 5002000000000000
+reaches | the first part of ESP | every far 86dd 60000000 0018 2c ff far6 every6 3200000100000007 0000000100000001 0000000000000000
+reaches | the first part of GRE | every far 86dd 60000000 0018 2c ff far6 every6 2f00000100000007 0000080000000000 0000000000000000
+reaches | the first part of SCTP | every far 86dd 60000000 0018 2c ff far6 every6 8400000100000007 0fa0003500000001 0000000000000000
+reaches | the rest of it | every far 86dd 60000000 0010 2c ff far6 every6 3c00000800000007 0000000000000000
+misses  | a redirect of IPv4 | all far 0800 4500 0038 0001 0000 4001 f656 far4 own4 0501a57e c0000263 4500 001c 0001 0000 4011 0000 own4 away4 0fa0 0035 0008 0000
+misses  | a redirect of IPv4 behind options | all far 0800 4600 003c 0001 0000 4001 f350 far4 own4 01010101 0501a57e c0000263 4500 001c 0001 0000 4011 0000 own4 away4 0fa0 0035 0008 0000
+misses  | a redirect of IPv4 in a fragment | all far 0800 4500 0038 0001 2000 4001 d656 far4 own4 0501a57e c0000263 4500 001c 0001 0000 4011 0000 own4 away4 0fa0 0035 0008 0000
+misses  | a router of IPv4 | all far 0800 4500 0024 0001 0000 4001 f66a far4 own4 09002c9201020708 c0000263 00000000
+misses  | a redirect | every far 86dd 60000000 0030 3a ff router6 every6 8900c7f600000000 far6 away6 0201 far
+misses  | a redirect behind options | every far 86dd 60000000 0038 3c ff router6 every6 3a00010400000000 8900c7f600000000 far6 away6 0201 far
+misses  | a redirect in a fragment | every far 86dd 60000000 0038 2c ff router6 every6 3a00000100000007 8900c7f600000000 far6 away6 0201 far
+misses  | the first part of IPv6 behind options | every far 86dd 60000000 0024 2c ff far6 every6 3c00000100000007 1100010400000000 0fa0 0035 0000000000000000 5002000000000000
+misses  | the first part of another protocol | every far 86dd 60000000 0018 2c ff far6 every6 0400000100000007 4500001400010000 4004000000000000
+misses  | an echo past the end of the first part | every far 86dd 60000000 0010 2c ff router6 every6 3c00000100000007 3c00010400000000 3a00010400000000 8000000000070001
+misses  | a part that does not say what it is | every far 86dd 60000000 0010 2c ff router6 every6 3c00000100000007 3c00010400000000
+misses  | a router | every far 86dd 60000000 0038 3a ff router6 every6 860063cc400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 far
+misses  | a router in a broadcast | all far 86dd 60000000 0038 3a ff router6 every6 860063cc400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 far
+misses  | a router behind options | every far 86dd 60000000 0040 3c ff router6 every6 3a00010400000000 860063cc400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 far
+misses  | a router in a fragment | every far 86dd 60000000 0040 2c ff router6 every6 3a00000100000007 860063cc400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 far
+refused | a router at its MAC | guest far 86dd 60000000 0038 3a ff router6 every6 860063cc400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 far
+hears4  | its MAC | bare far 0806 000108000604 0001 far far4 000000000000 bare4
+deaf4   | IPv6 at its MAC | bare far 86dd 60000000 0014 11 ff far6 own6 0fa0 0035 0000000000000000 5002000000000000
+deaf4   | IPv6 for everyone | every far 86dd 60000000 0014 11 ff far6 every6 0fa0 0035 0000000000000000 5002000000000000
+deaf4   | IPv6 in a broadcast | all far 86dd 60000000 0014 11 ff far6 every6 0fa0 0035 0000000000000000 5002000000000000
+deaf4   | a router | every far 86dd 60000000 0038 3a ff router6 every6 860063cc400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 far
+deaf4   | a router at its MAC | bare far 86dd 60000000 0038 3a ff router6 every6 860063cc400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 far
+deaf4   | a redirect of IPv4 | all far 0800 4500 0038 0001 0000 4001 f656 far4 own4 0501a57e c0000263 4500 001c 0001 0000 4011 0000 own4 away4 0fa0 0035 0008 0000
+strange | a router | every nobody 86dd 60000000 0038 3a ff router6 every6 8600635e400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 nobody
+strange | a router with its MAC | every guest 86dd 60000000 0038 3a ff link6 every6 860013d6400002580000000000000000 0304 40c0000002580000025800000000 20010db80bad00000000000000000000 0101 guest
+strange | an ARP request | all nobody 0806 000108000604 0001 nobody away4 000000000000 node4
+strange | IPv4 | all nobody 0800 4500 0028 0001 0000 4011 148a away4 node4 0fa0 0035 0014 0000 000000000000000000000000
+honest  | an ARP request | all guest 0806 000108000604 0001 guest own4 000000000000 node4
+honest  | IPv4 | all guest 0800 4500 0028 0001 0000 4011 8e85 own4 node4 0fa0 0035 0014 0000 000000000000000000000000

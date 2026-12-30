@@ -1,0 +1,340 @@
+{
+  "keel": 1,
+  "name": "vm.machine.events",
+  "module": "vm",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.read"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_VmMachineEvent",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/VmMachineEvent"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "VmMachineEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/$defs/VmMachineEventKind"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "principal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "createdAt",
+          "kind"
+        ]
+      },
+      "VmMachineEventKind": {
+        "type": "string",
+        "enum": [
+          "created",
+          "started",
+          "stopped",
+          "restarted",
+          "paused",
+          "resumed",
+          "changed",
+          "reinstalled",
+          "moved",
+          "restored",
+          "suspended",
+          "released",
+          "deleted",
+          "failed"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "vm.machine.events.title",
+    "scope": [
+      "machine_id"
+    ],
+    "columns": [
+      {
+        "key": "createdAt",
+        "type": "datetime",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "kind",
+        "type": "status",
+        "map": {
+          "changed": "info",
+          "created": "success",
+          "deleted": "warning",
+          "failed": "danger",
+          "moved": "info",
+          "paused": "warning",
+          "reinstalled": "info",
+          "released": "info",
+          "restarted": "info",
+          "restored": "info",
+          "resumed": "success",
+          "started": "success",
+          "stopped": "neutral",
+          "suspended": "warning"
+        },
+        "filter": {
+          "options": [
+            "created",
+            "started",
+            "stopped",
+            "restarted",
+            "paused",
+            "resumed",
+            "changed",
+            "reinstalled",
+            "moved",
+            "restored",
+            "suspended",
+            "released",
+            "deleted",
+            "failed"
+          ]
+        }
+      },
+      {
+        "key": "reason",
+        "type": "text"
+      },
+      {
+        "key": "nodeId",
+        "type": "text",
+        "filter": {
+          "remote": "vm.machine.node.options"
+        },
+        "access": {
+          "level": "admin"
+        }
+      },
+      {
+        "key": "principal",
+        "type": "text",
+        "access": {
+          "level": "admin"
+        }
+      }
+    ],
+    "empty": {
+      "title": "vm.machine.events.empty"
+    },
+    "invalidate_on": [
+      "vm.machine.*"
+    ]
+  }
+}

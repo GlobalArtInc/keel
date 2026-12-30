@@ -1,0 +1,82 @@
+{
+  "keel": 1,
+  "name": "vm.node.storage.create",
+  "module": "vm_node",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "StorageCreate",
+    "type": "object",
+    "properties": {
+      "cluster": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "vm.node.cluster.options"
+        }
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "x-keel": {
+          "options": "vm.node.storage.offered"
+        },
+        "x-ui": {
+          "help": "vm.node.storage.hint.name"
+        }
+      }
+    },
+    "required": [
+      "cluster",
+      "name"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "VmStorage",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "clusterId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "clusterId",
+      "name",
+      "createdAt"
+    ]
+  },
+  "ui": {
+    "title": "vm.node.storage.create.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "cluster",
+          "name"
+        ]
+      }
+    ]
+  }
+}

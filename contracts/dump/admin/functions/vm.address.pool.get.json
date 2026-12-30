@@ -1,0 +1,108 @@
+{
+  "keel": 1,
+  "name": "vm.address.pool.get",
+  "module": "vm_address",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "PoolView",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "networkId": {
+        "type": "string"
+      },
+      "subnet": {
+        "type": "string"
+      },
+      "gateway": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keptOut": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "resolvers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "audience": {
+        "type": "string"
+      },
+      "restHours": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "network": {
+        "type": "string"
+      },
+      "accounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "networkId",
+      "subnet",
+      "keptOut",
+      "resolvers",
+      "audience",
+      "restHours",
+      "createdAt",
+      "updatedAt",
+      "network",
+      "accounts"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

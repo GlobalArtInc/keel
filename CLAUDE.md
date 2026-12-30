@@ -32,9 +32,9 @@ the order of work. When code and design disagree, fix one of them in the same ch
 ## Names
 
 Platform `keel`; crates `keel-*`; npm `@globalart/keel`. Products carry a brand for people and
-an id for machines: KeelDNS is `dns`, KeelPanel is `panel`, KeelBill is `bill`; `demo` is the
-dogfood bundle, compiled in only behind the `demo` feature. One installation per host: binary and
-CLI `keel`, unix user `keel`, `/opt/keel`, `/etc/keel`, `/var/lib/keel`, `/run/keel`, database
+an id for machines: KeelDNS is `dns`, KeelPanel is `panel`, KeelVM is `vm`, KeelBill is `bill`;
+`demo` is the dogfood bundle, compiled in only behind the `demo` feature. One installation per
+host: binary and CLI `keel`, unix user `keel`, `/opt/keel`, `/etc/keel`, `/var/lib/keel`, `/run/keel`, database
 and schema `keel`, cookie `__Host-keel_session`. Product ids name bundles, module groups, menu
 groups, the `--product` flag and the prefixes `keel-<product>-` in shared
 include directories.

@@ -1,0 +1,110 @@
+{
+  "keel": 1,
+  "name": "vm.node.cluster.edit",
+  "module": "vm_node",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "ClusterEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "cpuLevel": {
+        "$ref": "#/$defs/CpuLevel"
+      },
+      "reserveMemoryMib": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 0,
+        "maximum": 1048576
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "cpuLevel",
+      "reserveMemoryMib"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "CpuLevel": {
+        "type": "string",
+        "enum": [
+          "x86-64-v2",
+          "x86-64-v3",
+          "x86-64-v4"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "ClusterRow",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "cpuLevel": {
+        "type": "string"
+      },
+      "reserveMemoryMib": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "nodes": {
+        "type": "integer",
+        "format": "int64"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "cpuLevel",
+      "reserveMemoryMib",
+      "createdAt",
+      "updatedAt",
+      "nodes"
+    ]
+  },
+  "ui": {
+    "title": "vm.node.cluster.edit.title",
+    "read": "vm.node.cluster.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "name",
+          "cpuLevel",
+          "reserveMemoryMib"
+        ]
+      }
+    ]
+  }
+}

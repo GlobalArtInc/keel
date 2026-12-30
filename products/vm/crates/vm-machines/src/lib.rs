@@ -1,0 +1,59 @@
+pub mod api;
+mod card;
+mod disk;
+pub mod history;
+mod interface;
+mod interface_address;
+pub mod limits;
+mod listing;
+mod machine;
+pub mod operation;
+pub mod secret;
+mod state;
+mod trash;
+mod view;
+
+use keel::prelude::*;
+use keel_vm_agent::{Parts, operations};
+
+const READ: &str = "vm.machine.read";
+
+static MIGRATIONS: migrator::Migrations =
+    migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_vm");
+
+pub static MODULE: ModuleDef = ModuleDef {
+    id: "vm",
+    version: env!("CARGO_PKG_VERSION"),
+    sdk: VERSION,
+    requires: &[
+        "host",
+        "cron",
+        "vm_node",
+        "vm_network",
+        "vm_address",
+        "vm_image",
+    ],
+    migrations: Some(&MIGRATIONS),
+    init,
+};
+
+fn init(r: &mut Registrar) -> Result<()> {
+    for op in operations(Parts::of_host()) {
+        r.contribute(op);
+    }
+    limits::register(r);
+    r.permission(READ, &[Level::User, Level::Reseller])
+        .function(listing::list())
+        .function(listing::options())
+        .function(listing::node_options())
+        .function(card::get())
+        .function(history::events())
+        .menu(
+            MenuNode::new("vm/machines/machines", "vm.machine.list")
+                .icon("monitor")
+                .order(10),
+        )
+        .i18n("en", include_str!("../i18n/en.json"))
+        .i18n("ru", include_str!("../i18n/ru.json"));
+    Ok(())
+}

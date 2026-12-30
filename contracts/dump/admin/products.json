@@ -74,5 +74,21 @@
       "containers_publication",
       "containers_stack"
     ]
+  },
+  {
+    "id": "vm",
+    "name": "KeelVM",
+    "version": "0.8.0-rc.77",
+    "state": "enabled",
+    "enabledAt": "2026-01-01T00:00:00Z",
+    "enabledBy": "install",
+    "modules": [
+      "host",
+      "vm_node",
+      "vm_network",
+      "vm_address",
+      "vm_image",
+      "vm"
+    ]
   }
 ]
