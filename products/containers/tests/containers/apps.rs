@@ -28,15 +28,16 @@ const SHOW: &str = "containers.app.password";
 pub(super) const SWEEP: &str = "containers.app.sweep";
 pub(super) const PULL: &str = "containers.image.pull";
 pub(super) const MAKE: &str = "containers.create";
+pub(super) const REMAKE: &str = "containers.recreate";
 pub(super) const DETAIL: &str = "containers.get";
 pub(super) const WAIT: &str = "containers.op.wait";
 pub(super) const VOLUMES: &str = "containers.volume.list";
 pub(super) const VOLUME_CREATE: &str = "containers.volume.create";
 pub(super) const VOLUME_REMOVE: &str = "containers.volume.remove";
-const IMAGES: &str = "containers.image.list";
+pub(super) const IMAGES: &str = "containers.image.list";
 pub(super) const NETWORK_REMOVE: &str = "containers.network.remove";
 pub(super) const IMAGE_REMOVE: &str = "containers.image.remove";
-const ENGINE: &str = "containers.engine.info";
+pub(super) const ENGINE: &str = "containers.engine.info";
 const SYSTEM: &str = "host.system.info";
 pub(super) const DOMAIN: &str = "git.example";
 pub(super) const STANDING: &str = "SELECT state || ' ' || step FROM containers_app";
@@ -88,6 +89,13 @@ impl World {
             "name": name, "driver": "local", "created": format!("2026-01-02T03:{moment:02}:00Z"),
             "has_options": false, "is_ours": is_ours, "used_by": [],
         }));
+    }
+
+    pub(super) fn runs(&self, name: &str, service: &str) {
+        let mut one = own(name, '6', true, 6);
+        one["record"]["stack"] = json!("gitea");
+        one["record"]["service"] = json!(service);
+        held(&self.containers).push(one);
     }
 
     pub(super) fn has_image(&self, digest: &str, used_by: &[&str]) {
@@ -194,12 +202,29 @@ impl World {
                 caller.told(&json!({ "state": "done", "answer": { "container": 4 } }));
             })),
         );
+        let remade = json!({ "container": 4, "id": hex('4'), "image": new_digest() });
+        let state = json!({ "step": "commit", "outcome": { "done": remade } });
+        agent.answers("containers.update.state", Answer::Gives(state));
+        let world = self.clone();
+        agent.answers(
+            REMAKE,
+            Answer::Talks(Arc::new(move |caller| {
+                let port = &caller.args()["spec"]["ports"][0]["server_port"];
+                *held(&world.containers) = vec![placed(port)];
+                caller.told(&json!({ "state": "done", "answer": remade }));
+            })),
+        );
         let world = self.clone();
         agent.answers(
             MAKE,
             Answer::Talks(Arc::new(move |caller| {
-                let port = &caller.args()["spec"]["ports"][0]["server_port"];
-                let digit = if port.is_null() { '2' } else { '4' };
+                let spec = &caller.args()["spec"];
+                let port = &spec["ports"][0]["server_port"];
+                let digit = match port.is_null() {
+                    true if spec["name"] == json!("gitea-prepare") => '3',
+                    true => '2',
+                    false => '4',
+                };
                 if digit == '4' {
                     *held(&world.containers) = vec![placed(port)];
                 }
@@ -217,7 +242,11 @@ pub(super) fn healthy() -> Value {
 }
 
 pub(super) fn ended_with(code: i64) -> Value {
-    let mut job = container("gitea-setup", '2', "own", false);
+    job("gitea-setup", '2', code)
+}
+
+fn job(name: &str, digit: char, code: i64) -> Value {
+    let mut job = container(name, digit, "own", false);
     job["exit_code"] = json!(code);
     detailed(job, "no")
 }
@@ -243,12 +272,15 @@ fn placed(port: &Value) -> Value {
     web
 }
 
+pub(super) fn engine(version: &str, shares_ids: bool) -> Answer {
+    Answer::Gives(json!({
+        "kind": "docker", "version": version, "root_dir": "/var/lib/docker",
+        "shares_ids": shares_ids, "accepts_shared_ids": shares_ids, "problems": [],
+    }))
+}
+
 fn ready(agent: &Agent) -> World {
-    let engine = json!({
-        "kind": "docker", "version": "29.1.3", "root_dir": "/var/lib/docker",
-        "shares_ids": false, "accepts_shared_ids": false, "problems": [],
-    });
-    agent.answers(ENGINE, Answer::Gives(engine));
+    agent.answers(ENGINE, engine("29.1.3", false));
     agent.answers(PULL, done(json!({ "image": new_digest() })));
     let nothing = json!({ "container": null });
     agent.answers("containers.network.create", Answer::Gives(nothing));
@@ -259,9 +291,15 @@ fn ready(agent: &Agent) -> World {
 }
 
 pub(super) fn detail(job: Value, web: Value) -> Answer {
+    let prepared = self::job("gitea-prepare", '3', 0);
     Answer::Talks(Arc::new(move |caller| {
-        let is_web = caller.args()["id"] == json!(hex('4'));
-        caller.told(if is_web { &web } else { &job });
+        let is = |digit| caller.args()["id"] == json!(hex(digit));
+        let told = match (is('3'), is('4')) {
+            (true, _) => &prepared,
+            (_, true) => &web,
+            _ => &job,
+        };
+        caller.told(told);
     }))
 }
 
@@ -748,28 +786,46 @@ async fn a_taken_name_gives_way_and_a_taken_domain_is_refused() {
 #[tokio::test]
 async fn a_server_that_is_not_known_to_fit_is_refused() {
     let stand = Stand::new().await;
-    let engine = |shares: bool| {
-        Answer::Gives(json!({
-            "kind": "docker", "version": "29.1.3", "root_dir": "/var/lib/docker",
-            "shares_ids": shares, "accepts_shared_ids": shares, "problems": [],
-        }))
-    };
     let system = |memory: Value| {
         Answer::Gives(json!({
             "cpu": { "cores": 4 }, "memory": memory, "disks": [], "ticks": null,
         }))
     };
     let large = json!({ "total": 8_000_000_000_u64, "used": 0 });
-    for (shares, memory, key) in [
-        (true, large.clone(), "containers.app.error.shared_numbers"),
-        (false, Value::Null, "containers.app.error.memory_unknown"),
+    let new = "29.1.3";
+    for (version, shares, memory, key) in [
         (
+            new,
+            true,
+            large.clone(),
+            "containers.app.error.shared_numbers",
+        ),
+        (
+            "20.10.24+dfsg1",
+            false,
+            large.clone(),
+            "containers.app.error.engine_old",
+        ),
+        (
+            "dev",
+            false,
+            large.clone(),
+            "containers.app.error.engine_old",
+        ),
+        (
+            new,
+            false,
+            Value::Null,
+            "containers.app.error.memory_unknown",
+        ),
+        (
+            new,
             false,
             json!({ "total": 900_u64 * 1024 * 1024 - 1, "used": 0 }),
             "containers.app.error.memory",
         ),
     ] {
-        stand.agent.answers(ENGINE, engine(shares));
+        stand.agent.answers(ENGINE, engine(version, shares));
         stand.agent.answers(SYSTEM, system(memory));
         assert_eq!(stand.refused(stand.wanted()).await.key, key);
         let offers = data(&stand.harness, CATALOG, json!({})).await;
@@ -782,7 +838,7 @@ async fn a_server_that_is_not_known_to_fit_is_refused() {
         let offered = data(&stand.harness, DEFAULTS, json!({ "app": "gitea" })).await;
         assert_eq!(offered["blockers"][0]["key"], json!(key), "{offered}");
     }
-    stand.agent.answers(ENGINE, engine(false));
+    stand.agent.answers(ENGINE, engine(new, false));
     stand.agent.answers(SYSTEM, Answer::Fails("host.error.op"));
     stand.refused(stand.wanted()).await;
     let mut wanted = stand.wanted();

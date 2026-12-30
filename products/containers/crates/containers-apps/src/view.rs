@@ -1,7 +1,7 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
-use keel::sdk::system::Texts;
+use keel::sdk::system::{SecretCipher, Texts};
 use keel::types::{ErrorCode, TaskLink};
 use keel_containers_core::api::Reason;
 use keel_containers_publish::api::HOSTING_OFF;
@@ -10,9 +10,9 @@ use crate::access::STACK_GET;
 use crate::entity::{
     FAILED, INSTALLING, KEPT, Options, REMOVING, RUNNING, app, listing, may_be_removed,
 };
+use crate::kept::described;
 use crate::password::is_waiting;
 use crate::place::volumes_of;
-use crate::shelf::Shelf;
 use crate::words::Message;
 use crate::{READ, install};
 
@@ -113,13 +113,14 @@ impl ListSource for Apps {
         let page = fetch_page(listing::Entity::find(), call, spec).await?;
         let mut data = Vec::with_capacity(page.data.len());
         for row in page.data {
+            let options: Options = serde_json::from_value(row.options)?;
             let changed_by_hand = changed_by_hand(
                 call,
                 &row.state,
                 row.stack_id.as_deref(),
                 row.stack_revision,
+                &options,
             );
-            let options: Options = serde_json::from_value(row.options)?;
             data.push(Listed {
                 changed_by_hand: changed_by_hand.await?,
                 can_retry: options.may_be_retried(&row.state, row.setup_done),
@@ -173,20 +174,16 @@ pub(crate) fn list() -> FunctionDef {
         .source(Apps)
 }
 
-pub(crate) fn get(shelf: &Arc<Shelf>) -> FunctionDef {
-    let shelf = Arc::clone(shelf);
+pub(crate) fn get() -> FunctionDef {
     function::<Pick, Shown>(GET)
         .kind(Kind::Get)
         .access(Level::Admin, READ)
         .key("id")
         .unowned()
-        .handler(move |call: Call<Pick>| {
-            let shelf = Arc::clone(&shelf);
-            async move { show(&call, &shelf).await }
-        })
+        .handler(|call: Call<Pick>| async move { show(&call).await })
 }
 
-async fn show(call: &Call<Pick>, shelf: &Shelf) -> Result<Shown> {
+async fn show(call: &Call<Pick>) -> Result<Shown> {
     let row = app::Entity::find_by_id(&call.params().id)
         .one(call.db())
         .await?
@@ -202,10 +199,11 @@ async fn show(call: &Call<Pick>, shelf: &Shelf) -> Result<Shown> {
     };
     let is_secure = certificate.as_ref().is_some_and(|one| one.state == ISSUED);
     let url = install::address(&row.domain, is_secure);
-    let described = shelf.find(&row.app);
+    let cipher = call.require::<dyn SecretCipher>()?;
+    let app = described(&row, cipher.as_ref())?;
     let options = Options::of(&row)?;
     let volumes = if options.volumes.is_empty() && row.state != KEPT {
-        described.map_or_else(Vec::new, |app| volumes_of(app, &row.name))
+        volumes_of(&app, &row.name)
     } else {
         options.volumes.iter().map(|own| own.name.clone()).collect()
     };
@@ -219,13 +217,12 @@ async fn show(call: &Call<Pick>, shelf: &Shelf) -> Result<Shown> {
         &row.state,
         row.stack_id.as_deref(),
         row.stack_revision,
+        &options,
     )
     .await?;
     Ok(Shown {
         error: error.map(|reason| Message::of(reason, texts.as_ref(), lang)),
-        sign_in: described
-            .filter(|_| row.state == RUNNING)
-            .map(|app| format!("{url}{}", app.publish.sign_in)),
+        sign_in: (row.state == RUNNING).then(|| format!("{url}{}", app.publish.sign_in)),
         password_waiting: is_waiting(&row, now),
         volumes,
         backed_up: false,
@@ -255,6 +252,7 @@ async fn changed_by_hand<P>(
     state: &str,
     stack: Option<&str>,
     revision: Option<i64>,
+    options: &Options,
 ) -> Result<Option<bool>> {
     let (Some(stack), true) = (stack, state == RUNNING) else {
         return Ok(Some(false));
@@ -262,7 +260,7 @@ async fn changed_by_hand<P>(
     match call.invoke(STACK_GET, json!({ "id": stack })).await {
         Ok(answer) => {
             let stack: Stack = read(answer)?;
-            Ok(Some(Some(stack.revision) != revision))
+            Ok(Some(options.by_hand || Some(stack.revision) != revision))
         }
         Err(error) if error.code() == ErrorCode::NotFound => Ok(Some(true)),
         Err(error) if error.code() == ErrorCode::Forbidden => Ok(None),

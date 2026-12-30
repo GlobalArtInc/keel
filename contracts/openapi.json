@@ -11123,7 +11123,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "title": "ContainersAppPick",
+                "title": "ContainersAppRetry",
                 "type": "object",
                 "properties": {
                   "id": {

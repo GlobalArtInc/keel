@@ -38,6 +38,8 @@ pub enum Fault {
     Undeclared { file: &'static str, name: String },
     #[error("the variable {name} is declared and never used")]
     Unused { name: String },
+    #[error("{file}: {name} has a name of its own, so two installations would share it")]
+    OwnName { file: &'static str, name: String },
     #[error("{file}: {service} mounts a folder")]
     Folder { file: &'static str, service: String },
     #[error("{file}: {service} adds capabilities")]

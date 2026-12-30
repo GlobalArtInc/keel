@@ -26,13 +26,14 @@ services:
       WORDPRESS_DB_NAME: wordpress
       WORDPRESS_DB_USER: wordpress
       WORDPRESS_DB_PASSWORD: ${DB_PASSWORD}
+      KEEL_DOMAIN: ${DOMAIN}
     volumes:
       - site:/var/www/html
       - ./workers.conf:/etc/apache2/conf-enabled/keel.conf:ro
       - ./limits.ini:/usr/local/etc/php/conf.d/keel.ini:ro
     ports: ["127.0.0.1:${PORT}:80"]
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "-H", "Host: ${DOMAIN}", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1/wp-login.php"]
+      test: ["CMD-SHELL", "test \"$$(curl -sS -o /dev/null -w '%{http_code}' -H \"Host: $$KEEL_DOMAIN\" -H 'X-Forwarded-Proto: https' http://127.0.0.1/wp-login.php)\" = 200"]
       interval: 15s
       retries: 10
       start_period: 60s

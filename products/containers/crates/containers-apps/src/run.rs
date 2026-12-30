@@ -6,22 +6,21 @@ use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::system::{Caller, CallerOptions, SecretCipher, TaskRunner};
 use keel::sdk::task::TaskHandle;
 use keel::sdk::tokio::time::{Instant, sleep};
-use keel::types::{ErrorCode, TaskState};
+use keel::types::ErrorCode;
 use keel_system::tasks::api::Drain;
 
 use crate::MANAGE;
 use crate::access::STACK_GET;
 use crate::advance::{
-    ADVANCE, Asked, Move, PORT_BUSY, SETUP_UNDONE, Stack, Standing, port_of, read, unhealthy,
+    ADVANCE, Asked, Move, PORT_BUSY, SETUP_UNDONE, Stack, VOLUME_GONE, port_of, read, unhealthy,
     working,
 };
 use crate::entity::{INSTALLING, Options, PREPARE, PUBLISH, REMOVING, SETUP, START, app};
 use crate::kept::described;
 use crate::machine::{Machine, Volume, volumes};
 use crate::manifest::App;
-use crate::place::{may_listen, volumes_of};
-use crate::shelf::Shelf;
-use crate::sweep::{is_alive, state_of};
+use crate::place::{may_listen, unmade, volumes_of};
+use crate::sweep::{is_alive, is_done};
 use crate::view::Pick;
 use crate::words::reason_of;
 
@@ -29,7 +28,6 @@ pub(crate) const RUN: &str = "containers.app.run";
 pub(crate) const CLASS: &str = "containers.app";
 const VOLUME_EXISTS: &str = "containers.app.error.volume";
 const VOLUME_UNMADE: &str = "containers.app.error.volume_unmade";
-const VOLUME_GONE: &str = "containers.app.error.volume_gone";
 const SETUP_FAILED: &str = "containers.app.error.setup";
 const START_FAILED: &str = "containers.app.error.start";
 const NO_STACK: &str = "containers.app.error.no_stack";
@@ -57,8 +55,7 @@ pub(crate) struct Work<'a> {
     runner: Arc<dyn TaskRunner>,
 }
 
-pub(crate) fn run(shelf: &Arc<Shelf>) -> FunctionDef {
-    let shelf = Arc::clone(shelf);
+pub(crate) fn run() -> FunctionDef {
     function::<Pick, Ran>(RUN)
         .kind(Kind::Action)
         .mode(Mode::Read)
@@ -68,13 +65,10 @@ pub(crate) fn run(shelf: &Arc<Shelf>) -> FunctionDef {
         .internal()
         .class(CLASS)
         .resumable()
-        .handler(move |call: Call<Pick>| {
-            let shelf = Arc::clone(&shelf);
-            async move { work(&call, &shelf).await }
-        })
+        .handler(|call: Call<Pick>| async move { work(&call).await })
 }
 
-async fn work(call: &Call<Pick>, shelf: &Shelf) -> Result<Ran> {
+async fn work(call: &Call<Pick>) -> Result<Ran> {
     let work = Work {
         call,
         task: call.task().ok_or_else(|| KeelError::internal(NOT_A_TASK))?,
@@ -82,7 +76,7 @@ async fn work(call: &Call<Pick>, shelf: &Shelf) -> Result<Ran> {
         drain: call.require::<Drain>()?,
         runner: call.require::<dyn TaskRunner>()?,
     };
-    match work.through(shelf).await {
+    match work.through().await {
         Ok(()) => Ok(Ran {
             id: call.params().id.clone(),
         }),
@@ -91,7 +85,7 @@ async fn work(call: &Call<Pick>, shelf: &Shelf) -> Result<Ran> {
 }
 
 impl Work<'_> {
-    async fn through(&self, shelf: &Shelf) -> Result<()> {
+    async fn through(&self) -> Result<()> {
         let own = self.task.id().to_string();
         loop {
             self.go_on()?;
@@ -102,18 +96,18 @@ impl Work<'_> {
                 return Ok(());
             }
             match row.state.as_str() {
-                INSTALLING => self.install(shelf, &row).await?,
+                INSTALLING => self.install(&row).await?,
                 REMOVING => self.remove(&row).await?,
                 _ => return Ok(()),
             }
         }
     }
 
-    async fn install(&self, shelf: &Shelf, row: &app::Model) -> Result<()> {
+    async fn install(&self, row: &app::Model) -> Result<()> {
         self.tell(&row.step).await?;
         let options = Options::of(row)?;
         let cipher = self.call.require::<dyn SecretCipher>()?;
-        let app = described(shelf, row, cipher.as_ref())?;
+        let app = described(row, cipher.as_ref())?;
         match row.step.as_str() {
             PREPARE if options.clearing => {
                 if self.cleared(row, &options, true).await? {
@@ -124,20 +118,20 @@ impl Work<'_> {
             PREPARE => self.prepare(&app, row, &options).await,
             SETUP => {
                 if !row.setup_done {
-                    self.applied(row, &app.setup, SETUP_FAILED).await?;
+                    self.applied(row, &options, SETUP_FAILED).await?;
                     return self.advance(Move::Ready).await;
                 }
                 self.idle(row).await?;
-                self.has_its_data(&options).await?;
+                self.has_its_data(&app, row, &options).await?;
                 self.start().await
             }
-            START => match self.applied(row, &app.compose, START_FAILED).await {
+            START => match self.applied(row, &options, START_FAILED).await {
                 Ok(()) => {
                     self.healthy(&app, row).await?;
                     self.advance(Move::Publish).await
                 }
                 Err(error) if error.key() == START_FAILED => {
-                    if may_listen(self.call, row, port_of(row)?).await? {
+                    if options.by_hand || may_listen(self.call, row, port_of(row)?).await? {
                         return Err(error);
                     }
                     self.advance(Move::Port).await
@@ -258,7 +252,7 @@ impl Work<'_> {
         while is_alive(self.runner.as_ref(), task).await? {
             self.rest().await?;
         }
-        Ok(state_of(self.runner.as_ref(), task).await? == Some(TaskState::Done))
+        is_done(self.runner.as_ref(), Some(task)).await
     }
 
     pub(crate) async fn seen<T>(&self, answer: Result<T>, tries: &mut u32) -> Result<Option<T>> {
@@ -324,7 +318,10 @@ impl Work<'_> {
         }
     }
 
-    async fn has_its_data(&self, options: &Options) -> Result<()> {
+    async fn has_its_data(&self, app: &App, row: &app::Model, options: &Options) -> Result<()> {
+        if let Some(gone) = unmade(app, &row.name, options) {
+            return Err(about(VOLUME_GONE, &gone));
+        }
         has_all(options, &self.volumes().await?)
     }
 
@@ -346,16 +343,18 @@ impl Work<'_> {
         }
     }
 
-    async fn applied(&self, row: &app::Model, text: &str, failed: &str) -> Result<()> {
-        let stack = row
-            .stack_id
-            .as_deref()
-            .ok_or_else(|| KeelError::conflict(NO_STACK))?;
-        match self.settled(stack).await?.standing(text) {
-            Standing::Applied => Ok(()),
-            Standing::Failed(Some(why)) => Err(KeelError::conflict(failed).param("why", why)),
-            Standing::Underway | Standing::Failed(None) => Err(KeelError::conflict(STOPPED)),
+    async fn applied(&self, row: &app::Model, options: &Options, failed: &str) -> Result<()> {
+        let stack = row.stack_id.as_deref();
+        let stack = stack.ok_or_else(|| KeelError::conflict(NO_STACK))?;
+        if let Some(task) = options.ordered
+            && self.ended(task).await?
+        {
+            return Ok(());
         }
+        Err(match self.settled(stack).await?.error {
+            Some(why) => KeelError::conflict(failed).param("why", why),
+            None => KeelError::conflict(STOPPED),
+        })
     }
 
     async fn healthy(&self, app: &App, row: &app::Model) -> Result<()> {

@@ -10,6 +10,7 @@ use keel_containers_servers::api::Servers;
 
 use crate::access::{Asker, of_the_installation};
 use crate::entity::{INSTALLING, Options, PREPARE, app};
+use crate::kept::sealed;
 use crate::machine::{Machine, ready};
 use crate::place::{Taken, taken_domain};
 use crate::shelf::Shelf;
@@ -136,7 +137,8 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
     }
     let name = taken.name(app, wanted.name.as_deref())?;
     let port = taken.port()?;
-    let made = secrets::make(app, call.require::<dyn SecretCipher>()?.as_ref())?;
+    let cipher = call.require::<dyn SecretCipher>()?;
+    let made = secrets::make(app, cipher.as_ref())?;
     let images = app
         .images()
         .map_err(|error| KeelError::internal(UNKNOWN_APP).source(error))?;
@@ -148,6 +150,9 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
         ip: wanted.ip.clone(),
         ip6: wanted.ip6.clone(),
         attempts: 1,
+        ordered: None,
+        started: false,
+        by_hand: false,
         images,
         volumes: Vec::new(),
         errand: None,
@@ -181,7 +186,7 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
         admin_login: Set(filled.login),
         admin_sealed: Set(made.admin),
         secrets_sealed: Set(made.secrets),
-        kept_sealed: Set(None),
+        description_sealed: Set(sealed(app, cipher.as_ref())?),
         setup_done: Set(false),
         installed_at: Set(None),
         created_at: Set(now),

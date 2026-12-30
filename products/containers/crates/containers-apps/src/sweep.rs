@@ -118,7 +118,14 @@ pub(crate) async fn is_alive(runner: &dyn TaskRunner, task: Id) -> Result<bool> 
     Ok(state.is_some_and(|state| !over.contains(&state)))
 }
 
-pub(crate) async fn state_of(runner: &dyn TaskRunner, task: Id) -> Result<Option<TaskState>> {
+pub(crate) async fn is_done(runner: &dyn TaskRunner, task: Option<Id>) -> Result<bool> {
+    match task {
+        Some(task) => Ok(state_of(runner, task).await? == Some(TaskState::Done)),
+        None => Ok(false),
+    }
+}
+
+async fn state_of(runner: &dyn TaskRunner, task: Id) -> Result<Option<TaskState>> {
     match runner.state(task).await {
         Ok(state) => Ok(Some(state)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),

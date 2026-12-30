@@ -68,6 +68,7 @@ pub fn read(texts: &Texts<'_>) -> Result<App, Vec<Fault>> {
         for (file, stack) in [(SETUP, &setup), (COMPOSE, &compose)] {
             services(file, stack, &mut faults);
             secrets(file, stack, &mut faults);
+            names(&app, file, stack, &mut faults);
         }
         memory(&app, &compose, &mut faults);
         ports(&app, &setup, &compose, &mut faults);
@@ -171,6 +172,10 @@ fn example(app: &App, index: usize, variable: &Variable) -> String {
     }
 }
 
+fn example_name(app: &App) -> String {
+    format!("{}-2", app.id)
+}
+
 fn stack(app: &App, file: &'static str, faults: &mut Vec<Fault>) -> Option<Stack> {
     let first = file == SETUP;
     let variables: Vec<Given> = app
@@ -210,7 +215,7 @@ fn stack(app: &App, file: &'static str, faults: &mut Vec<Fault>) -> Option<Stack
         .collect();
     let input = Input {
         text: if first { &app.setup } else { &app.compose },
-        name: &app.id,
+        name: &example_name(app),
         variables: &variables,
         files: &files,
         adopting: false,
@@ -278,6 +283,20 @@ fn secrets(file: &'static str, stack: &Stack, faults: &mut Vec<Fault>) {
             faults.push(Fault::SecretOutsideEnvironment {
                 file,
                 service: rest.name,
+            });
+        }
+    }
+}
+
+fn names(app: &App, file: &'static str, stack: &Stack, faults: &mut Vec<Fault>) {
+    let set = example_name(app);
+    let volumes = stack.volumes.iter().map(|one| (&one.key, &one.name));
+    let networks = stack.networks.iter().map(|one| (&one.key, &one.name));
+    for (key, name) in volumes.chain(networks) {
+        if *name != format!("{set}_{key}") {
+            faults.push(Fault::OwnName {
+                file,
+                name: name.clone(),
             });
         }
     }

@@ -10,7 +10,7 @@
   },
   "key": "id",
   "params": {
-    "title": "ContainersAppPick",
+    "title": "ContainersAppRetry",
     "type": "object",
     "properties": {
       "id": {

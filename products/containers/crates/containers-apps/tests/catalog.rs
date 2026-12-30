@@ -208,7 +208,7 @@ fn rule_4_one_port_on_the_loopback_and_a_healthcheck() {
     let mut example = Example::new();
     let (before, _) = example
         .compose
-        .split_once("    healthcheck:\n      test: [\"CMD\", \"curl\"")
+        .split_once("    healthcheck:\n      test: [\"CMD-SHELL\"")
         .unwrap();
     example.compose = format!("{before}volumes: {{ db: {{}}, site: {{}} }}\n");
     finds(
@@ -239,7 +239,7 @@ fn rule_6_a_secret_stands_in_environment_only() {
             |fault| matches!(fault, Fault::SecretOutsideEnvironment { service, .. } if service == "web"),
         );
     }
-    let faults = compose_with(r#""Host: ${DOMAIN}""#, r#""Host: ${DB_PASSWORD}""#);
+    let faults = compose_with("127.0.0.1/wp-login.php", "127.0.0.1/${DB_PASSWORD}");
     finds(&faults, |fault| {
         matches!(fault, Fault::SecretOutsideEnvironment { .. })
     });
@@ -296,6 +296,32 @@ fn rule_8_every_volume_is_copied_or_left_out_with_a_reason() {
     finds(
         &faults,
         |fault| matches!(fault, Fault::Folder { service, .. } if service == "web"),
+    );
+}
+
+#[test]
+fn rule_8_no_volume_and_no_network_has_a_name_of_its_own() {
+    for (volumes, name) in [
+        ("{ db: { name: shared }, site: {} }", "shared"),
+        ("{ db: { name: wordpress_db }, site: {} }", "wordpress_db"),
+    ] {
+        let mut example = Example::new();
+        for text in [&mut example.setup, &mut example.compose] {
+            swap(text, "{ db: {}, site: {} }", volumes);
+        }
+        let faults = example.faults();
+        for text in ["setup.yaml", "compose.yaml"] {
+            finds(
+                &faults,
+                |fault| matches!(fault, Fault::OwnName { file, name: own } if *file == text && own == name),
+            );
+        }
+    }
+    let networks = "\nnetworks: { default: { name: shared } }\nvolumes: { db: {}, site: {} }";
+    let faults = compose_with("\nvolumes: { db: {}, site: {} }", networks);
+    finds(
+        &faults,
+        |fault| matches!(fault, Fault::OwnName { file: "compose.yaml", name } if name == "shared"),
     );
 }
 

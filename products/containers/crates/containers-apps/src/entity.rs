@@ -27,6 +27,12 @@ pub(crate) struct Options {
     pub(crate) ip6: Option<String>,
     pub(crate) attempts: u32,
     #[serde(default)]
+    pub(crate) ordered: Option<Id>,
+    #[serde(default)]
+    pub(crate) started: bool,
+    #[serde(default)]
+    pub(crate) by_hand: bool,
+    #[serde(default)]
     pub(crate) images: Vec<String>,
     #[serde(default)]
     pub(crate) volumes: Vec<Own>,
@@ -108,7 +114,7 @@ pub(crate) mod app {
         pub admin_login: String,
         pub admin_sealed: Option<String>,
         pub secrets_sealed: String,
-        pub kept_sealed: Option<String>,
+        pub description_sealed: String,
         pub setup_done: bool,
         pub installed_at: Option<DateTimeUtc>,
         pub created_at: DateTimeUtc,

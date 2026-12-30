@@ -4,8 +4,8 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ActiveModelTrait, EntityTrait, QuerySelect, Set};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
-use keel::sdk::system::SecretCipher;
-use keel::types::TaskLink;
+use keel::sdk::system::{SecretCipher, TaskRunner};
+use keel::types::{ErrorCode, TaskLink};
 use keel_containers_core::api::{Present, Reason, known};
 use keel_containers_servers::api::Servers;
 
@@ -19,8 +19,8 @@ use crate::entity::{
 use crate::kept::described;
 use crate::machine::{NOT_READY, Volume};
 use crate::manifest::{App, Origin};
-use crate::place::{Taken, may_listen, volumes_of};
-use crate::shelf::Shelf;
+use crate::place::{Taken, may_listen, unmade, volumes_of};
+use crate::sweep::is_done;
 use crate::view::no_app;
 use crate::words::conflict;
 use crate::{CHANGED, MANAGE, secrets, undo};
@@ -29,6 +29,8 @@ pub(crate) const ADVANCE: &str = "containers.app.advance";
 pub(crate) const PORT_BUSY: &str = "containers.app.error.port_busy";
 pub(crate) const UNHEALTHY: &str = "containers.app.error.unhealthy";
 pub(crate) const SETUP_UNDONE: &str = "containers.app.error.setup_undone";
+pub(crate) const VOLUME_GONE: &str = "containers.app.error.volume_gone";
+const EDITED: &str = "containers.app.error.edited";
 const NOT_APPLICABLE: &str = "containers.app.error.not_applicable";
 const PORTS_BUSY: &str = "containers.app.error.ports_busy";
 const NO_VALUE: &str = "containers.app.error.no_value";
@@ -109,12 +111,12 @@ pub(crate) struct Advanced {
 #[serde(crate = "keel::sdk::serde")]
 struct Saved {
     id: String,
-    revision: i64,
 }
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 struct Planned {
+    revision: i64,
     plan: Option<String>,
     checked: Checked,
 }
@@ -131,7 +133,6 @@ struct Checked {
 pub(crate) struct Stack {
     pub(crate) revision: i64,
     pub(crate) error: Option<String>,
-    applied: bool,
     pub(crate) file: String,
     pub(crate) applied_file: Option<String>,
     pub(crate) operation: Option<Value>,
@@ -153,12 +154,6 @@ pub(crate) struct StackVariable {
 pub(crate) struct StackFile {
     pub(crate) name: String,
     pub(crate) content: Option<String>,
-}
-
-pub(crate) enum Standing {
-    Underway,
-    Applied,
-    Failed(Option<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -193,21 +188,7 @@ impl Move {
     }
 }
 
-impl Stack {
-    pub(crate) fn standing(&self, text: &str) -> Standing {
-        if self.operation.is_some() {
-            Standing::Underway
-        } else if self.error.is_none() && self.applied && self.applied_file.as_deref() == Some(text)
-        {
-            Standing::Applied
-        } else {
-            Standing::Failed(self.error.clone())
-        }
-    }
-}
-
-pub(crate) fn advance(shelf: &Arc<Shelf>) -> FunctionDef {
-    let shelf = Arc::clone(shelf);
+pub(crate) fn advance() -> FunctionDef {
     function::<Asked, Advanced>(ADVANCE)
         .kind(Kind::Action)
         .mode(Mode::Write)
@@ -215,13 +196,10 @@ pub(crate) fn advance(shelf: &Arc<Shelf>) -> FunctionDef {
         .key("id")
         .unowned()
         .internal()
-        .handler(move |call: Call<Asked>| {
-            let shelf = Arc::clone(&shelf);
-            async move { move_on(&call, &shelf).await }
-        })
+        .handler(|call: Call<Asked>| async move { move_on(&call).await })
 }
 
-async fn move_on(call: &Call<Asked>, shelf: &Shelf) -> Result<Advanced> {
+async fn move_on(call: &Call<Asked>) -> Result<Advanced> {
     let asked = call.params();
     let tx = call.tx()?;
     let row = app::Entity::find_by_id(&asked.id)
@@ -249,9 +227,10 @@ async fn move_on(call: &Call<Asked>, shelf: &Shelf) -> Result<Advanced> {
                 .map(serde_json::to_value)
                 .transpose()?);
         }
-        Move::Unstack => undo::unstack(call, shelf, &row, &mut options, &mut next).await?,
+        Move::Unstack => undo::unstack(call, &row, &mut options, &mut next).await?,
         Move::Forget => {
             options.errand = None;
+            options.ordered = None;
             next.stack_id = Set(None);
             next.stack_revision = Set(None);
         }
@@ -260,6 +239,7 @@ async fn move_on(call: &Call<Asked>, shelf: &Shelf) -> Result<Advanced> {
             let volume = asked.volume.as_ref().ok_or_else(unsaid)?;
             options.errand = None;
             options.volumes.retain(|own| own.name != volume.name);
+            options.cut |= row.state == REMOVING;
         }
         Move::Cleared => options.clearing = false,
         Move::Unpull => undo::unpull(call, &row, &mut options).await?,
@@ -267,7 +247,7 @@ async fn move_on(call: &Call<Asked>, shelf: &Shelf) -> Result<Advanced> {
             let image = asked.image.as_ref().ok_or_else(unsaid)?;
             options.images.retain(|own| *own != image.reference);
         }
-        Move::Leave => return undo::leave(call, shelf, row, options, next).await,
+        Move::Leave => return undo::leave(call, row, options, next).await,
         Move::Make
         | Move::Own
         | Move::Setup
@@ -278,7 +258,7 @@ async fn move_on(call: &Call<Asked>, shelf: &Shelf) -> Result<Advanced> {
         | Move::Finish => {
             Asker::of(call)?.still_works()?;
             let cipher = call.require::<dyn SecretCipher>()?;
-            let app = described(shelf, &row, cipher.as_ref())?;
+            let app = described(&row, cipher.as_ref())?;
             go_on(call, &app, &row, &mut options, &mut next).await?;
         }
     }
@@ -307,22 +287,21 @@ async fn go_on(
             own.ok_or_else(unsaid)?.created = Some(seen.created.clone());
         }
         Move::Setup => {
-            let is_own = |name: &String| {
-                let mut own = options.volumes.iter();
-                own.any(|own| own.name == *name && own.created.is_some())
-            };
-            if !volumes_of(app, &row.name).iter().all(is_own) {
+            if unmade(app, &row.name, options).is_some() {
                 return Err(KeelError::conflict(SETUP_UNDONE));
             }
             begin(call, app, row, options, Phase::Setup, next).await?;
             next.step = Set(SETUP.to_owned());
         }
         Move::Ready => {
-            prove_the_setup(call, app, row).await?;
+            let runner = call.require::<dyn TaskRunner>()?;
+            if !is_done(runner.as_ref(), options.ordered).await? {
+                return Err(KeelError::conflict(SETUP_UNDONE));
+            }
             next.setup_done = Set(true);
         }
         Move::Start => {
-            begin(call, app, row, options, Phase::Work, next).await?;
+            start(call, app, row, options, next).await?;
             next.step = Set(START.to_owned());
         }
         Move::Port => {
@@ -410,21 +389,54 @@ async fn healthy(call: &Call<Asked>, app: &App, row: &app::Model) -> Result<Pres
     working(call, app, row).await?.ok_or_else(|| unhealthy(app))
 }
 
-async fn prove_the_setup(call: &Call<Asked>, app: &App, row: &app::Model) -> Result<()> {
-    let undone = || KeelError::conflict(SETUP_UNDONE);
-    let stack = row.stack_id.as_deref().ok_or_else(undone)?;
-    let stack: Stack = read(call.invoke(STACK_GET, json!({ "id": stack })).await?)?;
-    match stack.standing(&app.setup) {
-        Standing::Applied => Ok(()),
-        Standing::Underway | Standing::Failed(_) => Err(undone()),
+pub(crate) fn edited(row: &app::Model) -> KeelError {
+    KeelError::conflict(EDITED).param("name", row.name.as_str())
+}
+
+pub(crate) async fn is_edited<P>(
+    call: &Call<P>,
+    row: &app::Model,
+    options: &Options,
+) -> Result<bool> {
+    let Some(stack) = &row.stack_id else {
+        return Ok(false);
+    };
+    match call.invoke(STACK_GET, json!({ "id": stack })).await {
+        Ok(stack) => {
+            let revision = read::<Stack>(stack)?.revision;
+            Ok(options.by_hand || Some(revision) != row.stack_revision)
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
+}
+
+async fn start(
+    call: &Call<Asked>,
+    app: &App,
+    row: &app::Model,
+    options: &mut Options,
+    next: &mut app::ActiveModel,
+) -> Result<()> {
+    if let Some(gone) = unmade(app, &row.name, options) {
+        return Err(KeelError::conflict(VOLUME_GONE).param("volume", gone));
+    }
+    if !is_edited(call, row, options).await? {
+        return begin(call, app, row, options, Phase::Work, next).await;
+    }
+    let stack = row.stack_id.as_deref().filter(|_| options.started);
+    let stack = stack.ok_or_else(|| edited(row))?;
+    let revision = apply(call, stack, None, Phase::Work, options).await?;
+    options.by_hand = true;
+    next.stack_revision = Set(Some(revision));
+    Ok(())
 }
 
 async fn begin(
     call: &Call<Asked>,
     app: &App,
     row: &app::Model,
-    options: &Options,
+    options: &mut Options,
     phase: Phase,
     next: &mut app::ActiveModel,
 ) -> Result<()> {
@@ -447,33 +459,49 @@ async fn begin(
         "revision": row.stack_revision,
     });
     let saved: Saved = read(call.invoke(STACK_SAVE, draft).await?)?;
-    let planned = call.invoke(STACK_PLAN, json!({ "id": saved.id })).await?;
-    let planned: Planned = read(planned)?;
-    let Some(plan) = planned.plan else {
-        return Err(refused(planned.checked, port));
-    };
-    let order = json!({ "id": saved.id, "revision": saved.revision, "plan": plan });
-    match call.invoke(STACK_APPLY, order).await {
-        Err(error) if phase == Phase::Work && error.key() == NOTHING_TO_DO => {
-            let stack = json!({ "id": saved.id });
-            call.invoke(STACK_RESTART, stack).await?;
-        }
-        answer => {
-            answer?;
-        }
-    }
+    let revision = apply(call, &saved.id, Some(port), phase, options).await?;
+    options.started = phase == Phase::Work;
+    options.by_hand = false;
     next.stack_id = Set(Some(saved.id));
-    next.stack_revision = Set(Some(saved.revision));
+    next.stack_revision = Set(Some(revision));
     Ok(())
 }
 
-fn refused(checked: Checked, port: u16) -> KeelError {
-    let port_text = port.to_string();
-    let is_about_the_port = |reason: &Reason| {
-        let told = reason.params.get("port");
-        told.is_some_and(|told| told == port_text.as_str() || told == port)
+async fn apply(
+    call: &Call<Asked>,
+    stack: &str,
+    port: Option<u16>,
+    phase: Phase,
+    options: &mut Options,
+) -> Result<i64> {
+    let pick = json!({ "id": stack });
+    let Planned {
+        revision,
+        plan,
+        checked,
+    } = read(call.invoke(STACK_PLAN, pick.clone()).await?)?;
+    let Some(plan) = plan else {
+        return Err(refused(checked, port));
     };
-    if checked.blocked.iter().any(is_about_the_port) {
+    let order = json!({ "id": stack, "revision": revision, "plan": plan });
+    let accepted = match call.invoke(STACK_APPLY, order).await {
+        Err(error) if phase == Phase::Work && error.key() == NOTHING_TO_DO => {
+            call.invoke(STACK_RESTART, pick).await?
+        }
+        answer => answer?,
+    };
+    options.ordered = Some(read::<Accepted>(accepted)?.task.id);
+    Ok(revision)
+}
+
+fn refused(checked: Checked, port: Option<u16>) -> KeelError {
+    let is_about = |reason: &Reason, port: u16| {
+        let told = reason.params.get("port");
+        told.is_some_and(|told| told == port.to_string().as_str() || told == port)
+    };
+    if let Some(port) = port
+        && checked.blocked.iter().any(|reason| is_about(reason, port))
+    {
         return busy(port);
     }
     let mut reasons = checked.blocked.into_iter().chain(checked.refusals);
@@ -595,7 +623,7 @@ mod tests {
             admin_login: "keeper".to_owned(),
             admin_sealed: None,
             secrets_sealed: String::new(),
-            kept_sealed: None,
+            description_sealed: String::new(),
             setup_done,
             installed_at: None,
             created_at: at,
@@ -612,6 +640,9 @@ mod tests {
             ip: None,
             ip6: None,
             attempts: 1,
+            ordered: None,
+            started: false,
+            by_hand: false,
             images: Vec::new(),
             volumes: Vec::new(),
             errand: None,

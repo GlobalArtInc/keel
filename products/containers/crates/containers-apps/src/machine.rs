@@ -18,7 +18,11 @@ const VOLUME_LIST: &str = "containers.volume.list";
 const IMAGE_LIST: &str = "containers.image.list";
 const PATIENCE: Duration = Duration::from_secs(4);
 const MEBIBYTE: u64 = 1024 * 1024;
+const PODMAN: &str = "podman";
+const DOCKER: &str = "docker";
+const KEEPS_MOMENTS_SINCE: u32 = 23;
 const NO_ANSWER: &str = "containers.app.error.no_answer";
+const ENGINE_OLD: &str = "containers.app.error.engine_old";
 pub(crate) const NOT_READY: &str = "containers.app.error.server";
 const SHARED_NUMBERS: &str = "containers.app.error.shared_numbers";
 const MEMORY_UNKNOWN: &str = "containers.app.error.memory_unknown";
@@ -29,6 +33,7 @@ const MEMORY_TIGHT: &str = "containers.app.warning.memory";
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct Machine {
     shares_ids: bool,
+    keeps_moments: bool,
     memory_total: Option<u64>,
     memory_used: Option<u64>,
     pub(crate) volumes: Vec<Volume>,
@@ -60,6 +65,24 @@ pub(crate) struct Image {
 #[serde(crate = "keel::sdk::serde")]
 struct Engine {
     shares_ids: bool,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    version: String,
+}
+
+impl Engine {
+    fn keeps_moments(&self) -> bool {
+        match self.kind.as_str() {
+            PODMAN => true,
+            DOCKER => {
+                let major = self.version.split('.').next();
+                let major = major.and_then(|major| major.parse::<u32>().ok());
+                major.is_some_and(|major| major >= KEEPS_MOMENTS_SINCE)
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Volume {
@@ -103,6 +126,7 @@ impl Machine {
             .map_err(|_| KeelError::unavailable(NO_ANSWER))??;
         let memory = system.memory;
         Ok(Self {
+            keeps_moments: engine.keeps_moments(),
             shares_ids: engine.shares_ids,
             memory_total: memory.as_ref().map(|memory| memory.total / MEBIBYTE),
             memory_used: memory.as_ref().map(|memory| memory.used / MEBIBYTE),
@@ -115,10 +139,19 @@ impl Machine {
         volumes.map(|volume| volume.name.clone()).collect()
     }
 
+    pub(crate) fn tells_volumes_apart(&self) -> Result<()> {
+        if self.keeps_moments {
+            Ok(())
+        } else {
+            Err(KeelError::conflict(ENGINE_OLD))
+        }
+    }
+
     pub(crate) fn fits(&self, needs: Memory) -> Result<()> {
         if self.shares_ids {
             return Err(KeelError::conflict(SHARED_NUMBERS));
         }
+        self.tells_volumes_apart()?;
         match self.memory_total {
             None => Err(KeelError::conflict(MEMORY_UNKNOWN)),
             Some(total) if total < needs.least => Err(KeelError::conflict(MEMORY_SMALL)
@@ -196,6 +229,7 @@ mod tests {
     fn machine(total: Option<u64>, used: Option<u64>) -> Machine {
         Machine {
             shares_ids: false,
+            keeps_moments: true,
             memory_total: total,
             memory_used: used,
             volumes: Vec::new(),
@@ -216,12 +250,39 @@ mod tests {
             ..machine(Some(8192), Some(0))
         };
         assert_eq!(key(&shared).as_deref(), Some(SHARED_NUMBERS));
+        let old = Machine {
+            keeps_moments: false,
+            ..machine(Some(8192), Some(0))
+        };
+        assert_eq!(key(&old).as_deref(), Some(ENGINE_OLD));
 
         let tight = |total, used| machine(Some(total), used).is_tight(NEEDS).is_some();
         assert!(tight(2047, Some(0)));
         assert!(!tight(2048, Some(512)));
         assert!(tight(2048, Some(513)));
         assert!(tight(8192, None));
+    }
+
+    #[test]
+    fn only_an_engine_known_to_keep_the_moment_of_a_volume_is_taken() {
+        for (kind, version, wanted) in [
+            ("docker", "23.0.0", true),
+            ("docker", "26.1.5+dfsg1", true),
+            ("docker", "20.10.24", false),
+            ("docker", "22.99.0", false),
+            ("docker", "dev", false),
+            ("docker", "", false),
+            ("podman", "5.4.2", true),
+            ("", "29.1.3", false),
+            ("containerd", "29.1.3", false),
+        ] {
+            let engine = Engine {
+                shares_ids: false,
+                kind: kind.to_owned(),
+                version: version.to_owned(),
+            };
+            assert_eq!(engine.keeps_moments(), wanted, "{kind} {version}");
+        }
     }
 
     #[test]

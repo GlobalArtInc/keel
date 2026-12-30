@@ -29,11 +29,6 @@ impl Shelf {
     pub(crate) fn find(&self, id: &str) -> Option<&App> {
         self.apps.iter().find(|app| app.id == id)
     }
-
-    pub(crate) fn of_revision(&self, id: &str, revision: i32) -> Option<&App> {
-        self.find(id)
-            .filter(|app| i64::from(app.revision) == i64::from(revision))
-    }
 }
 
 #[cfg(test)]
@@ -55,6 +50,5 @@ mod tests {
         });
         assert!(shelf.find(&whole.apps[0].id).is_none());
         assert!(shelf.find(&whole.apps[1].id).is_some());
-        assert!(shelf.of_revision(&whole.apps[1].id, 2).is_none());
     }
 }

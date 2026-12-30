@@ -48,7 +48,7 @@ impl Work<'_> {
     }
 
     async fn unstack(&self, options: &Options, stack: &str) -> Result<()> {
-        if let Some(task) = options.errand {
+        for task in [options.ordered, options.errand].into_iter().flatten() {
             self.ended(task).await?;
         }
         let stack = match self.settled(stack).await {

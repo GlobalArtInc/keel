@@ -9,7 +9,7 @@ use keel_containers_core::api::{Known, known};
 use keel_containers_rules::names::Name;
 
 use crate::access::STACK_LIST;
-use crate::entity::{KEPT, app, hold};
+use crate::entity::{KEPT, Options, app, hold};
 use crate::manifest::App;
 
 const PORTS: RangeInclusive<u16> = 20_000..=29_999;
@@ -144,6 +144,15 @@ pub(crate) fn volumes_of(app: &App, name: &str) -> Vec<String> {
         .chain(skipped)
         .map(|volume| format!("{name}_{volume}"))
         .collect()
+}
+
+pub(crate) fn unmade(app: &App, name: &str, options: &Options) -> Option<String> {
+    let is_made = |name: &String| {
+        let mut own = options.volumes.iter();
+        own.any(|own| own.name == *name && own.created.is_some())
+    };
+    let mut wanted = volumes_of(app, name).into_iter();
+    wanted.find(|name| !is_made(name))
 }
 
 pub(crate) fn is_free(port: u16) -> bool {

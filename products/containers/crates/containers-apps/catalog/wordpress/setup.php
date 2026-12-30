@@ -24,6 +24,12 @@ function wp_new_blog_notification(): void
 {
 }
 
+function keel_has_administrator(): bool
+{
+    $user = get_user_by('login', keel_value('KEEL_ADMIN_LOGIN'));
+    return $user !== false && in_array('administrator', $user->roles, true);
+}
+
 if (posix_geteuid() === 0) {
     $account = posix_getpwnam('www-data');
     if ($account === false
@@ -45,8 +51,8 @@ $_SERVER['HTTPS'] = 'on';
 require '/var/www/html/wp-load.php';
 require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
-if (!is_blog_installed()) {
-    $result = wp_install(
+if (!is_blog_installed() || !keel_has_administrator()) {
+    wp_install(
         (string) getenv('KEEL_TITLE'),
         keel_value('KEEL_ADMIN_LOGIN'),
         keel_value('KEEL_ADMIN_EMAIL'),
@@ -54,8 +60,7 @@ if (!is_blog_installed()) {
         '',
         wp_slash(keel_value('KEEL_ADMIN_PASSWORD'))
     );
-    $admin = get_user_by('id', $result['user_id']);
-    if (!$admin || !in_array('administrator', $admin->roles, true)) {
+    if (!keel_has_administrator()) {
         fwrite(STDERR, "keel: the administrator was not created\n");
         exit(1);
     }

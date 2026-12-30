@@ -1947,7 +1947,7 @@ without rebuilding tables. Rows of a server go with it (`ON DELETE CASCADE`). Mi
 | `containers_stack_file` | `stack_id`, `name` (unique per stack), `content` (sealed when `secret`), `size`, `mark` (given by the agent, section 8), `secret` |
 | `containers_publication` | `server_id`, `container` (the name) and `port` (inside; unique together), `container_id` (for reference), `stack_id` and `service` (always empty and not needed: a service is known by the name of its container, which stays when it is made again), `domain`, unique `site_id`, `account_id`, `user_id`, `target`, `state` (`active`, `waiting`, `error`, `leaving`), `reason`, `gone_at` (when the website of a `leaving` row was gone) |
 | `containers_publication_port` | `server_id`, `port` (of the server) and `site_id` (the three are the key), `container` (the name it is held for), `domain` it led from, `until` (when the port is free for others, unless the website still has to leave it) |
-| `containers_app` | `server_id`, `app` and `revision` (the description it was installed from), `name` (that of the stack) and `port` (each unique per server), `stack_id` and `stack_revision` (as the installation left it, so a change by hand is seen), `domain`, `state` (`installing`, `running`, `failed`, `removing`, `kept`), `step` (`prepare`, `setup`, `start`, `publish`, `done`), `error` (a key and its parameters), `options` (the fields and the choices of the form), `admin_sealed` (the password of the administrator until it is shown), `secrets_sealed`, `kept_sealed`, `setup_done`, `installed_at` |
+| `containers_app` | `server_id`, `app` and `revision` (the description it was installed from), `name` (that of the stack) and `port` (each unique per server), `stack_id` and `stack_revision` (as the installation left it, so a change by hand is seen), `domain`, `state` (`installing`, `running`, `failed`, `removing`, `kept`), `step` (`prepare`, `setup`, `start`, `publish`, `done`), `error` (a key and its parameters), `options` (the fields and the choices of the form, the volumes and the task of the last apply), `admin_sealed` (the password of the administrator until it is shown), `secrets_sealed`, `description_sealed` (the whole description it was installed from), `setup_done`, `installed_at` |
 
 Permissions, all of level `admin`: `containers.server.read` and `.manage`,
 `containers.container.read`, `.operate`, `.manage`, `.terminal` and `.secrets`,
@@ -2034,7 +2034,12 @@ the setup command with its service, and files with folders are merged.
 An application is a description that ships with a release: `app.yaml`, two compose files and the
 files they mount, in `catalog/<id>` of the crate `containers-apps`. `revisions.txt` keeps the sum of
 all of them for every revision, so a changed text or script needs a new revision. A description with
-a fault leaves the catalogue with an error in the log, and the others stay.
+a fault leaves the catalogue with an error in the log, and the others stay. A volume or a network
+with a `name:` of its own is such a fault, because two installations would share it.
+
+The row keeps the whole description, sealed, from the moment the installation is asked for. A later
+release may carry a newer revision or drop the application: the retry, the removal and the return
+still work with the texts the application was installed from.
 
 An installation is one stack, one website and one row of `containers_app`. The stack goes through
 two phases, because an application that answers before it has an administrator gives itself to the
@@ -2043,7 +2048,7 @@ first visitor:
 | Step | What happens | When it is over |
 |------|--------------|-----------------|
 | `prepare` | the server is asked for its memory, user numbers and volumes; the volumes of the application are made one by one with `containers.volume.create` | every volume is proven to be made by this installation, and the first phase is saved and applied in one transaction with the row |
-| `setup` | the first phase runs: the database, the job that installs the application and makes its administrator, and `done`, which waits for that job. It has no service for the web and no port | the stack is applied with the text of this phase and without an error |
+| `setup` | the first phase runs: the database, the job that installs the application and makes its administrator, and `done`, which waits for that job. It has no service for the web and no port | the task that applied the text of this phase is done |
 | `start` | the second phase replaces the first without the job, its files and the password of the administrator; the service for the web listens at 127.0.0.1 | the container of that service is healthy |
 | `publish` | `containers.publication.create` makes the website | the website is made; a certificate that is not issued does not undo it |
 
@@ -2052,6 +2057,11 @@ first visitor:
 the step it is asked to leave or when a later task has the row. A panel that restarts reads the row
 and goes on. A failure deletes nothing: the row becomes `failed` with a key and its parameters. The
 job `containers.app.sweep` gives the same end to a row whose task is gone.
+
+The first phase is proven by one thing only: the task `containers.stack.apply` returned for it ended
+as done, which it does after the job has exited with 0. The state of the stack proves nothing. Its
+error is about the last operation, so a stop or a restart by hand erases the failure of the apply. A
+task that failed, was cancelled or is not known any more means that the phase has not ended.
 
 ### Whose volumes they are
 
@@ -2062,9 +2072,11 @@ under the same name, with the same moment and with the mark of the panel; a volu
 the three is unknown or different belongs to somebody else. Such a volume is never deleted and never
 used: the installation, the retry and the return stop at it and name it.
 
-Docker before 23 tells as the moment of creation the last change of the folder of the volume, so
-there every volume looks replaced after its first use. An installation on such an engine stops with
-`containers.app.error.volume_gone` before its second phase, and nothing is deleted.
+Docker before 23 (an API below 1.42) tells as the moment of creation the last change of the folder of
+the volume, so there every volume looks replaced after its first use. An installation, a retry and a
+return on such an engine are refused with `containers.app.error.engine_old` before anything is
+created. An engine that does not name its kind or its version in a known form is refused the same way.
+Podman, which Keel takes from 5 on, tells the moment as it was.
 
 A volume of the installation is deleted in two cases only, and both are checked in the transaction
 that orders the deletion, under the lock of the row, after the stack is gone:
@@ -2074,8 +2086,9 @@ that orders the deletion, under the lock of the row, after the stack is gone:
 * `containers.app.remove` with `data: true`.
 
 The end of the first phase is written in a transaction of its own. From then on no retry deletes
-anything. The second phase does not start while a volume is missing or replaced, because an
-application that finds an empty volume offers itself to the first visitor.
+anything. The second phase does not start while any volume of the description is missing, replaced or
+absent from the row, because an application that finds an empty volume offers itself to the first
+visitor.
 
 ### Retry, removal and return
 
@@ -2086,6 +2099,8 @@ application that finds an empty volume offers itself to the first visitor.
 |---------|---------------------|
 | `failed`, the first phase has not ended | removes the stack and the volumes of the installation, then starts from `prepare` with the same passwords; a first phase that ended while nobody watched is kept |
 | `failed` at `setup` or `start` | applies the second phase again, or restarts the stack when there is nothing to apply |
+| `failed` at `setup` or `start`, the text of the second phase was changed by hand | applies the stack as it is now and takes its revision for its own; nothing is written over the change, and `changedByHand` stays true |
+| `failed`, the text of the first phase was changed by hand | refuses with `containers.app.error.edited`: to go on would delete or overwrite the change. The removal stays available |
 | `failed` at `publish` | makes the website |
 | `kept` | checks that the domain is free, then starts the second phase on the kept volumes with the kept text and passwords, and makes the website anew |
 | `failed` in a removal | nothing: only a removal can follow |
@@ -2099,7 +2114,10 @@ stack with its websites and waits for it, and then, one after another:
   taken, and the domain is free;
 * with `data: true`, which needs `confirm` equal to the domain, it deletes the volumes of the
   installation, then the images nothing else uses, and at the end the row. An image that cannot be
-  deleted does not stop the removal.
+  deleted does not stop the removal. An image nothing uses goes even when it was on the server before
+  the application: it is known by its digest, and the same digest can be downloaded again. Once a
+  volume was deleted or found to be missing or replaced, the application cannot come back, even when
+  the removal fails and the next one is asked to keep the data.
 
 The answer names in `left` what stays: `volume`, `image` and `dns_record`, the record the
 installation asked for. A removal that fails leaves the row `failed`, and the next one goes on from

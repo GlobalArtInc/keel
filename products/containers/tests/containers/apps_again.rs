@@ -1,17 +1,19 @@
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
+use keel::sdk::serde_json;
+use keel::sdk::system::SecretCipher;
 use keel::types::Scope;
 use keel_containers_apps::catalog;
 use keel_system::cron::api::Outcome;
 use keel_testkit::{Who, tokio};
 
 use crate::apps::{
-    APPS, DETAIL, DOMAIN, FAILURE, GET, IMAGE_REMOVE, INSTALL, LIST, MAKE, NETWORK_REMOVE, PULL,
-    SITES, STANDING, SWEEP, Stand, TOKEN_SCOPE, VOLUME_CREATE, VOLUME_REMOVE, WAIT, detail,
-    ended_with, environment, healthy, site,
+    APPS, DETAIL, DOMAIN, ENGINE, FAILURE, GET, IMAGE_REMOVE, IMAGES, INSTALL, LIST, MAKE,
+    NETWORK_REMOVE, PULL, REMAKE, SITES, STANDING, SWEEP, Stand, TOKEN_SCOPE, VOLUME_CREATE,
+    VOLUME_REMOVE, WAIT, detail, ended_with, engine, environment, healthy, site,
 };
 use crate::publications::{error, finished, on_field, waits};
-use crate::support::{eventually, ran, rows, running};
+use crate::support::{Answer, eventually, polled, ran, rows, running};
 use crate::{data, run};
 
 const RETRY: &str = "containers.app.retry";
@@ -19,6 +21,9 @@ const REMOVE: &str = "containers.app.remove";
 const STACK_REMOVE: &str = "containers.stack.remove";
 const OP_RESTART: &str = "containers.restart";
 const STACKS: &str = "SELECT id FROM containers_stack";
+const FILES: &str = "SELECT file FROM containers_stack";
+const PLAIN: &str = "GITEA__server__DISABLE_SSH: \"true\"";
+const CHANGED: &str = "GITEA__server__DISABLE_SSH: \"true\"\n      THEME: dark";
 const TASKS: &str = "SELECT state FROM task_job WHERE function = 'containers.app.run'";
 const RUN_AGAIN: &str = "UPDATE task_job SET state = 'interrupted', finished_at = NULL WHERE function = 'containers.app.run'";
 const SCOPES: &str = "SELECT principal_json -> 'scope' #>> '{}' FROM task_job WHERE function = 'containers.app.run' ORDER BY id DESC LIMIT 1";
@@ -32,7 +37,52 @@ fn digest() -> String {
     rest.split_whitespace().next().expect("a digest").to_owned()
 }
 
+fn has_the_change(args: &Value) -> bool {
+    environment(args).contains(&("THEME".to_owned(), "dark".to_owned()))
+}
+
 impl Stand {
+    async fn changes_the_stack(&self) -> String {
+        let pick = json!({ "id": rows(&self.harness, STACKS).await[0] });
+        let stack = data(&self.harness, "containers.stack.get", pick).await;
+        let file = stack["file"].as_str().expect("the text");
+        let file = file.replacen(PLAIN, CHANGED, 1);
+        assert!(file.contains(CHANGED));
+        let given = |list: &str, value: &str| -> Vec<Value> {
+            let given = stack[list].as_array().expect("a list").iter();
+            given
+                .map(|one| {
+                    json!({ "name": one["name"], value: one[value], "secret": one["secret"] })
+                })
+                .collect()
+        };
+        let draft = json!({
+            "server": stack["server"], "name": stack["name"], "file": file,
+            "variables": given("variables", "value"), "files": given("files", "content"),
+            "stack": stack["id"], "revision": stack["revision"],
+        });
+        data(&self.harness, "containers.stack.save", draft).await;
+        file
+    }
+
+    async fn comes_from_an_older_catalogue(&self) {
+        let cipher = self.harness.registry().services().get::<dyn SecretCipher>();
+        let cipher = cipher.expect("the cipher");
+        let sealed = "SELECT description_sealed FROM containers_app";
+        let sealed = rows(&self.harness, sealed).await.remove(0);
+        let app = cipher.open(&sealed).expect("the description");
+        let mut app: Value = serde_json::from_slice(&app).expect("the description");
+        let compose = app["compose"].as_str().expect("the text");
+        let compose = compose.replacen(PLAIN, CHANGED, 1);
+        app["compose"] = json!(compose);
+        let sealed = cipher
+            .seal(app.to_string().as_bytes())
+            .expect("the description");
+        let older =
+            format!("UPDATE containers_app SET revision = 0, description_sealed = '{sealed}'");
+        run(self.harness.db(), &older).await;
+    }
+
     async fn running(&self) {
         self.install().await;
         self.stands("running done").await;
@@ -165,6 +215,140 @@ async fn a_failed_preparation_starts_over_without_its_own_volumes_and_with_its_p
 }
 
 #[tokio::test]
+async fn a_stack_stopped_by_hand_does_not_prove_a_failed_preparation() {
+    let stand = Stand::new().await;
+    stand
+        .agent
+        .answers(DETAIL, detail(ended_with(2), healthy()));
+    stand.install().await;
+    stand.stands("failed setup").await;
+    stand.world.runs("gitea-db", "db");
+    polled(&stand.harness).await;
+    let stack = json!({ "id": rows(&stand.harness, STACKS).await[0] });
+    data(&stand.harness, "containers.stack.stop", stack).await;
+    eventually("the stack forgets its failure", async || {
+        let stack =
+            "SELECT concat_ws(' ', state, error, applied_sealed IS NOT NULL) FROM containers_stack";
+        rows(&stand.harness, stack).await == ["stopped t"]
+    })
+    .await;
+
+    stand.retry().await;
+    stand
+        .fails_with("failed setup", "containers.app.error.setup")
+        .await;
+    assert_eq!(stand.asked_for(VOLUME_REMOVE), BOTH);
+    let web = "gitea-web".to_owned();
+    assert!(!stand.made().contains(&web));
+
+    stand
+        .agent
+        .answers(DETAIL, detail(ended_with(0), healthy()));
+    stand.retry().await;
+    stand.stands("running done").await;
+    assert_eq!(stand.asked_for(VOLUME_REMOVE), [BOTH, BOTH].concat());
+    let made = stand.made();
+    assert_eq!(made.iter().filter(|name| *name == "gitea-setup").count(), 3);
+    assert_eq!(
+        made.iter().position(|name| *name == web),
+        Some(made.len() - 1)
+    );
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stack_changed_by_hand_in_the_first_phase_is_not_deleted_by_a_retry() {
+    let stand = Stand::new().await;
+    stand
+        .agent
+        .answers(DETAIL, detail(ended_with(2), healthy()));
+    stand.install().await;
+    stand.stands("failed setup").await;
+    let changed = stand.changes_the_stack().await;
+    for is_set_up in [true, false] {
+        let told = format!("UPDATE containers_app SET setup_done = {is_set_up}");
+        run(stand.harness.db(), &told).await;
+        let refused = error(&stand.harness, RETRY, stand.pick().await).await;
+        assert_eq!(refused.key, "containers.app.error.edited");
+        assert_eq!(refused.params["name"], json!("gitea"));
+    }
+    assert_eq!(rows(&stand.harness, STANDING).await, ["failed setup"]);
+    assert_eq!(rows(&stand.harness, FILES).await, [changed]);
+    assert_eq!(stand.world.volumes(), BOTH);
+
+    stand.remove(true).await;
+    stand.is_gone().await;
+    assert!(stand.world.volumes().is_empty());
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_stack_changed_by_hand_after_the_first_phase_is_applied_as_it_is() {
+    let stand = Stand::new().await;
+    let mut ill = healthy();
+    ill["health"] = json!("unhealthy");
+    stand.agent.answers(DETAIL, detail(ended_with(0), ill));
+    stand.install().await;
+    stand.stands("failed start").await;
+    stand.harness.clock().advance(TimeDelta::seconds(60));
+    stand
+        .agent
+        .answers(DETAIL, detail(ended_with(0), healthy()));
+    let changed = stand.changes_the_stack().await;
+    stand.retry().await;
+    stand.stands("running done").await;
+    let remade = stand.agent.asked(REMAKE);
+    assert_eq!(remade.len(), 1);
+    assert!(has_the_change(&remade[0]));
+    assert_eq!(stand.shown().await["changedByHand"], json!(true));
+
+    let ailing = "UPDATE containers_app SET state = 'failed', step = 'start'";
+    run(stand.harness.db(), ailing).await;
+    stand.retry().await;
+    stand.stands("running done").await;
+    assert_eq!(rows(&stand.harness, FILES).await, [changed]);
+    assert_eq!(stand.shown().await["changedByHand"], json!(true));
+
+    stand.remove(false).await;
+    stand.website_goes().await;
+    stand.stands("kept done").await;
+    stand.retry().await;
+    stand.stands("running done").await;
+    let back = stand.agent.asked(MAKE).pop().expect("the website");
+    assert!(has_the_change(&back));
+    assert!(stand.asked_for(VOLUME_REMOVE).is_empty());
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_newer_catalogue_changes_nothing_for_what_is_installed() {
+    let stand = Stand::new().await;
+    stand
+        .agent
+        .answers(DETAIL, detail(ended_with(2), healthy()));
+    stand.install().await;
+    stand.stands("failed setup").await;
+    stand.comes_from_an_older_catalogue().await;
+    stand
+        .agent
+        .answers(DETAIL, detail(ended_with(0), healthy()));
+    stand.retry().await;
+    stand.stands("running done").await;
+    let before = stand.agent.asked(MAKE).pop().expect("the website");
+    assert!(has_the_change(&before));
+
+    stand.remove(false).await;
+    stand.website_goes().await;
+    stand.stands("kept done").await;
+    assert_eq!(stand.may().await, [true, true]);
+    stand.retry().await;
+    stand.stands("running done").await;
+    let after = stand.agent.asked(MAKE).pop().expect("the website");
+    assert_eq!(environment(&after), environment(&before));
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_volume_put_in_the_place_of_its_own_is_neither_removed_nor_used() {
     let stand = Stand::new().await;
     stand
@@ -288,12 +472,17 @@ async fn an_application_removed_without_its_data_comes_back_to_the_same_volumes(
 }
 
 #[tokio::test]
-async fn nothing_comes_back_to_a_taken_domain_or_without_its_data() {
+async fn nothing_comes_back_on_an_old_engine_to_a_taken_domain_or_without_its_data() {
     let stand = Stand::new().await;
     stand.kept().await;
     let stand = stand.run_again().await;
     assert_eq!(rows(&stand.harness, STANDING).await, ["kept done"]);
     assert_eq!(stand.world.volumes(), BOTH);
+    stand.agent.answers(ENGINE, engine("20.10.24", false));
+    let refused = error(&stand.harness, RETRY, stand.pick().await).await;
+    assert_eq!(refused.key, "containers.app.error.engine_old");
+    assert_eq!(rows(&stand.harness, STANDING).await, ["kept done"]);
+    stand.agent.answers(ENGINE, engine("29.1.3", false));
     run(stand.harness.db(), "DELETE FROM hosting_site").await;
     site(&stand, DOMAIN, "[]").await;
     let refused = on_field(&stand.harness, RETRY, stand.pick().await).await;
@@ -301,8 +490,19 @@ async fn nothing_comes_back_to_a_taken_domain_or_without_its_data() {
     assert_eq!(refused, ("domain".to_owned(), taken.to_owned()));
     run(stand.harness.db(), "DELETE FROM hosting_site").await;
 
-    stand.world.put("gitea_data", true);
     let made = stand.made().len();
+    let options = "SELECT options::text FROM containers_app";
+    let options = rows(&stand.harness, options).await.remove(0);
+    let forgotten = "UPDATE containers_app SET options = jsonb_set(options, '{volumes}', '[]')";
+    run(stand.harness.db(), forgotten).await;
+    stand.retry().await;
+    stand
+        .fails_with("failed setup", "containers.app.error.volume_gone")
+        .await;
+    let known = format!("UPDATE containers_app SET options = '{options}'");
+    run(stand.harness.db(), &known).await;
+
+    stand.world.put("gitea_data", true);
     stand.retry().await;
     stand
         .fails_with("failed setup", "containers.app.error.volume_gone")
@@ -340,6 +540,27 @@ async fn the_data_go_only_when_the_domain_is_typed_and_take_the_image_with_them(
         stand.agent.asked(IMAGE_REMOVE).len() == 1
     })
     .await;
+    stand.harness.finish().await;
+}
+
+#[tokio::test]
+async fn nothing_comes_back_after_a_removal_with_the_data_that_found_none_of_them() {
+    let stand = Stand::new().await;
+    stand.running().await;
+    stand.world.put("gitea_data", true);
+    stand.world.put("gitea_config", false);
+    stand.remove(true).await;
+    stand.agent.answers(IMAGES, Answer::Fails("host.error.op"));
+    stand.website_goes().await;
+    stand.stands("failed done").await;
+    assert_eq!(stand.world.volumes(), BOTH);
+    stand.agent.answers(IMAGES, Answer::Gives(json!([])));
+
+    stand.remove(false).await;
+    stand.stands("kept done").await;
+    assert_eq!(stand.may().await, [false, true]);
+    let refused = error(&stand.harness, RETRY, stand.pick().await).await;
+    assert_eq!(refused.key, "containers.app.error.not_retried");
     stand.harness.finish().await;
 }
 

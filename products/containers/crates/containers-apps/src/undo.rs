@@ -4,16 +4,16 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ActiveModelTrait, ModelTrait, Set};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
-use keel::sdk::system::SecretCipher;
+use keel::sdk::system::{SecretCipher, TaskRunner};
 
 use crate::CHANGED;
 use crate::access::{
     IMAGE_LIST, IMAGE_REMOVE, STACK_DELETE, STACK_GET, STACK_REMOVE, VOLUME_LIST, VOLUME_REMOVE,
 };
-use crate::advance::{Accepted, Advanced, Asked, Stack, Standing, advanced, read, unsaid};
+use crate::advance::{Accepted, Advanced, Asked, Stack, advanced, edited, read, unsaid};
 use crate::entity::{DONE, INSTALLING, KEPT, Options, REMOVING, SETUP, app};
 use crate::kept::{as_it_ran, described, sealed};
-use crate::shelf::Shelf;
+use crate::sweep::is_done;
 
 pub(crate) const VOLUME_LEFT: &str = "containers.app.error.volume_left";
 const IMAGE_LEFT: &str = "containers.app.error.image_left";
@@ -45,7 +45,6 @@ struct Rows<T> {
 
 pub(crate) async fn unstack(
     call: &Call<Asked>,
-    shelf: &Shelf,
     row: &app::Model,
     options: &mut Options,
     next: &mut app::ActiveModel,
@@ -54,13 +53,16 @@ pub(crate) async fn unstack(
     let pick = json!({ "id": id });
     let stack: Stack = read(call.invoke(STACK_GET, pick.clone()).await?)?;
     if row.state == INSTALLING {
-        let cipher = call.require::<dyn SecretCipher>()?;
-        let app = described(shelf, row, cipher.as_ref())?;
-        if matches!(stack.standing(&app.setup), Standing::Applied) {
+        let runner = call.require::<dyn TaskRunner>()?;
+        if is_done(runner.as_ref(), options.ordered).await? {
             options.clearing = false;
             next.step = Set(SETUP.to_owned());
             return Ok(());
         }
+        if Some(stack.revision) != row.stack_revision {
+            return Err(edited(row));
+        }
+        options.ordered = None;
     }
     app::ActiveModel {
         id: Set(row.id.clone()),
@@ -79,8 +81,13 @@ pub(crate) async fn unstack(
         options.errand = Some(accepted.task.id);
         next.stack_id = Set(row.stack_id.clone());
     }
-    if row.setup_done {
-        next.kept_sealed = Set(keepsake(call, shelf, row, options, Some(stack))?);
+    if row.setup_done && row.installed_at.is_some() {
+        match keepsake(call, row, options, stack) {
+            Ok(text) => next.description_sealed = Set(text),
+            Err(error) => {
+                tracing::warn!(app = row.id, %error, "the text of the application is not read, what was changed by hand is not kept");
+            }
+        }
     }
     Ok(())
 }
@@ -135,7 +142,6 @@ pub(crate) async fn unpull(
 
 pub(crate) async fn leave(
     call: &Call<Asked>,
-    shelf: &Shelf,
     row: app::Model,
     mut options: Options,
     mut next: app::ActiveModel,
@@ -147,9 +153,6 @@ pub(crate) async fn leave(
     if takes_data || has_nothing {
         row.clone().delete(tx).await?;
         return Ok(advanced(row));
-    }
-    if row.setup_done && row.kept_sealed.is_none() {
-        next.kept_sealed = Set(keepsake(call, shelf, &row, &options, None)?);
     }
     options.removal = None;
     options.errand = None;
@@ -170,24 +173,13 @@ fn image_left(image: &str) -> KeelError {
 
 fn keepsake(
     call: &Call<Asked>,
-    shelf: &Shelf,
     row: &app::Model,
     options: &Options,
-    stack: Option<Stack>,
-) -> Result<Option<String>> {
+    stack: Stack,
+) -> Result<String> {
     let cipher = call.require::<dyn SecretCipher>()?;
-    let app = match described(shelf, row, cipher.as_ref()) {
-        Ok(app) => app,
-        Err(error) => {
-            tracing::warn!(app = row.id, %error, "the text of the application is not known any more, it cannot be brought back");
-            return Ok(row.kept_sealed.clone());
-        }
-    };
-    let app = match stack.filter(|_| row.installed_at.is_some()) {
-        Some(stack) => as_it_ran(app, row, options, stack),
-        None => app,
-    };
-    sealed(&app, cipher.as_ref()).map(Some)
+    let app = described(row, cipher.as_ref())?;
+    sealed(&as_it_ran(app, row, options, stack), cipher.as_ref())
 }
 
 async fn found<T: DeserializeOwned>(call: &Call<Asked>, list: &str, name: &str) -> Result<Vec<T>> {

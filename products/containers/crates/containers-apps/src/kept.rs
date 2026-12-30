@@ -7,20 +7,12 @@ use keel::sdk::system::SecretCipher;
 use crate::advance::Stack;
 use crate::entity::{Options, app};
 use crate::manifest::{App, AppFile, Origin, Variable};
-use crate::shelf::Shelf;
 
-const REVISION_GONE: &str = "containers.app.error.revision_gone";
 const UNREADABLE: &str = "containers.app.error.answer";
 
-pub(crate) fn described(shelf: &Shelf, row: &app::Model, cipher: &dyn SecretCipher) -> Result<App> {
-    if let Some(sealed) = &row.kept_sealed {
-        let plain = cipher.open(sealed)?;
-        return serde_json::from_slice(&plain).map_err(|_| KeelError::internal(UNREADABLE));
-    }
-    shelf
-        .of_revision(&row.app, row.revision)
-        .cloned()
-        .ok_or_else(|| KeelError::conflict(REVISION_GONE).param("name", row.name.as_str()))
+pub(crate) fn described(row: &app::Model, cipher: &dyn SecretCipher) -> Result<App> {
+    let plain = cipher.open(&row.description_sealed)?;
+    serde_json::from_slice(&plain).map_err(|_| KeelError::internal(UNREADABLE))
 }
 
 pub(crate) fn sealed(app: &App, cipher: &dyn SecretCipher) -> Result<String> {
@@ -28,7 +20,7 @@ pub(crate) fn sealed(app: &App, cipher: &dyn SecretCipher) -> Result<String> {
 }
 
 pub(crate) fn as_it_ran(app: App, row: &app::Model, options: &Options, stack: Stack) -> App {
-    if Some(stack.revision) == row.stack_revision {
+    if !options.by_hand && Some(stack.revision) == row.stack_revision {
         return app;
     }
     match changed(&app, &options.fields, stack) {
@@ -100,7 +92,7 @@ mod tests {
 
     fn stack(variables: Value, files: Value) -> Stack {
         let stack = json!({
-            "revision": 7, "error": null, "applied": true, "file": "a draft",
+            "revision": 7, "error": null, "file": "a draft",
             "appliedFile": "what ran", "operation": null, "canDelete": false, "volumes": [],
             "variables": variables, "files": files,
         });
