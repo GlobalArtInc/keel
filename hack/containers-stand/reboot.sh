@@ -25,6 +25,8 @@ server runs on another port neither the setup nor the service writes it, and onc
 gone the service writes it and restarts Podman, as after an update of keel. In between,
 beside BIND, the test binary gets the refusal the file is there to prevent.
 checks/90-node-hold.sh asks before the containers and after them whether the server may go as a node.
+checks/85-signals.sh ends both phases: before makes five more containers and asks, as after does,
+whom their processes can send a signal.
 after: the rules stood before the engine started, the wanted container came up,
 the stopped one did not, the falling one became a problem, the port is closed to
 the server itself, a process of another user that takes the port of the stopped or of the
@@ -306,6 +308,7 @@ before() {
     bin/reboot --ignored --nocapture --exact the_neighbours_are_updated
   names wanted older
   started_at >out/once
+  env "KEEL_TEST_POLICY=$policy" bash checks/85-signals.sh "$variant" before
 }
 
 after() {
@@ -351,6 +354,7 @@ after() {
   squatters_are_refused "after that"
   run_fact kill "${squatters[@]}"
   neighbour
+  bash checks/85-signals.sh "$variant" after
 }
 
 stranger() {

@@ -43,6 +43,10 @@ struct Ports {
     is_restarting: Arc<AtomicBool>,
     restarted: Arc<Mutex<Vec<Kind>>>,
     refreshed: Arc<Mutex<Vec<Kind>>>,
+    revision: Arc<Mutex<Option<u64>>>,
+    loaded: Arc<Mutex<Vec<String>>>,
+    is_unloadable: Arc<AtomicBool>,
+    is_meddled_with: Arc<AtomicBool>,
 }
 
 impl System for Ports {
@@ -105,6 +109,22 @@ impl System for Ports {
 
     fn is_going_down(&self, _: Kind) -> Result<bool, String> {
         Ok(self.is_ending.load(Ordering::SeqCst))
+    }
+
+    fn policy_revision(&self) -> Result<Option<u64>, String> {
+        Ok(*self.revision.lock().unwrap())
+    }
+
+    fn load_profile(&self, text: &str) -> Result<(), String> {
+        if self.is_unloadable.load(Ordering::SeqCst) {
+            return Err("the parser is not run".to_owned());
+        }
+        self.loaded.lock().unwrap().push(text.to_owned());
+        let others = u64::from(self.is_meddled_with.load(Ordering::SeqCst));
+        if let Some(revision) = self.revision.lock().unwrap().as_mut() {
+            *revision += 1 + others;
+        }
+        Ok(())
     }
 }
 
