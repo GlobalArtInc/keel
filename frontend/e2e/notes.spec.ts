@@ -41,9 +41,9 @@ function titles(page: Page): Locator {
   return rows(page).locator('[data-column="title"]');
 }
 
-function dueAhead(): string {
+function dueAhead(days = DUE_AHEAD_DAYS): string {
   const date = new Date();
-  date.setUTCDate(date.getUTCDate() + DUE_AHEAD_DAYS);
+  date.setUTCDate(date.getUTCDate() + days);
   return new Intl.DateTimeFormat('en-US', {
     year: 'numeric',
     month: '2-digit',
@@ -91,7 +91,13 @@ async function createNote(page: Page, draft: NoteDraft): Promise<void> {
   if (draft.kind === 'todo') {
     await expect(field(form, 'Due')).toHaveCount(0);
     await chooseKind(page, 'todo');
-    await expect(field(form, 'Due').getByRole('textbox')).toHaveValue(dueAhead());
+    const due = field(form, 'Due').getByRole('textbox');
+    await expect(due).toHaveValue(dueAhead());
+    for (const days of [DUE_AHEAD_DAYS + 1, DUE_AHEAD_DAYS]) {
+      await due.fill(dueAhead(days));
+      await due.press('Tab');
+      await expect(due).toHaveValue(dueAhead(days));
+    }
   }
   await saved(page, 'note.edit', () => form.locator('button.save').click());
 }
