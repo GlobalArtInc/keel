@@ -48,6 +48,20 @@ info:
           "check": "cidr"
         }
       },
+      "change": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "help": "auth.assistant.help.change"
+        }
+      },
+      "remove": {
+        "type": "boolean",
+        "default": false,
+        "x-ui": {
+          "help": "auth.assistant.help.remove"
+        }
+      },
       "expiresAt": {
         "type": [
           "string",
@@ -107,6 +121,8 @@ info:
           "name",
           "principalId",
           "ipAllow",
+          "change",
+          "remove",
           "expiresAt"
         ]
       }

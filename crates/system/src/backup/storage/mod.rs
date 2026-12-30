@@ -115,7 +115,7 @@ pub(super) fn writable(principal: &Principal, function: &str) -> Result<()> {
 }
 
 fn continuation(principal: &Principal, function: &str) -> Result<Principal> {
-    if matches!(principal.scope, Scope::Assistant(_)) {
+    if principal.is_assistant() {
         return Err(KeelError::forbidden(TOKEN_SCOPE).param("function", function));
     }
     writable(principal, function)?;

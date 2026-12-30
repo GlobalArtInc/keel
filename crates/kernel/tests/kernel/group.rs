@@ -12,7 +12,7 @@ use keel_sdk::system::{
 };
 use keel_sdk::{Registrar, TaskHandle, TaskStop, migrator};
 use keel_testkit::{Harness, Reply, TestDatabase, Who};
-use keel_types::{AssistantScope, ErrorCode, Scope, TaskState};
+use keel_types::{ErrorCode, TaskState};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
 
 mod card {
@@ -637,12 +637,7 @@ async fn a_group_edit_merges_the_masked_fields_over_ui_read_into_every_row_insid
 async fn a_group_edit_is_refused_to_an_assistant_and_the_refusal_is_audited() {
     let harness = boot().await;
     let alpha = create(&harness, Who::A1, "alpha").await;
-    let mut assistant = harness.principal(Who::A1).clone();
-    assistant.scope = Scope::Assistant(AssistantScope {
-        token: Id::generate(),
-        change: true,
-        remove: true,
-    });
+    let assistant = harness.assistant(Who::A1, &[AssistantRight::Change, AssistantRight::Remove]);
     let request_id = "req-group-assistant";
     let reply = harness
         .call_with(

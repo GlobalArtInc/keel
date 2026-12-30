@@ -4,7 +4,6 @@ use std::time::Duration;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::system::{AuditEvent, AuditOutcome, AuditSink, CallExt, Client};
-use keel_sdk::types::{AssistantScope, Scope};
 use keel_system::audit::api::Flush;
 use keel_system::audit::{
     BATCH_ROWS, FUNCTIONS, MENU_PATH, MODULE, STATUS_COMMITTED, STATUS_FAILED,
@@ -1143,14 +1142,9 @@ async fn a_call_names_each_node_it_worked_on_once_in_the_order_it_met_them_even_
 #[tokio::test]
 async fn a_read_of_an_assistant_is_recorded_and_found_by_its_token_while_one_of_a_person_is_not() {
     let harness = Harness::new().module(&MODULE).module(&FLEET).boot().await;
-    let token = Id::generate();
     let person = harness.principal(Who::A1).clone();
-    let mut assistant = person.clone();
-    assistant.scope = Scope::Assistant(AssistantScope {
-        token,
-        change: false,
-        remove: false,
-    });
+    let assistant = harness.assistant(Who::A1, &[]);
+    let token = assistant.assistant_token().expect("a token");
     for (caller, func, admitted) in [
         (&person, SEEN, true),
         (&assistant, SEEN, true),

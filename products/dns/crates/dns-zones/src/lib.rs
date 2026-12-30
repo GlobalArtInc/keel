@@ -79,6 +79,10 @@ fn init(r: &mut Registrar) -> Result<()> {
             "dns.report.zones",
         ],
     );
+    r.for_assistants(
+        AssistantRight::Change,
+        &["dns.zone.create", "dns.zone.edit"],
+    );
     let bind = Arc::new(BindProvider::default());
     let started = Arc::clone(&bind);
     let reapplied = Arc::clone(&bind);

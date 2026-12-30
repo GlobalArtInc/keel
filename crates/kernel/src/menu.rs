@@ -363,6 +363,7 @@ mod tests {
             role: "owner".into(),
             actor: None,
             scope: Scope::Full,
+            assistant: None,
             via: Via::Http,
             external_id: None,
             origin: None,

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{Executed, Inner, Origin, SignedIn, Target, enrich, idempotency, replay};
+use crate::registry::Function;
 
 pub const BATCH_LOG_PREFIX: &str = "chunk";
 
@@ -39,9 +40,8 @@ pub(super) fn chunks(def: &FunctionDef, key: Option<&str>, params: &Value) -> Op
     })
 }
 
-fn answers_task(target: &Target<'_>) -> bool {
-    target
-        .function
+pub(crate) fn answers_task(function: &Function) -> bool {
+    function
         .descriptor()
         .ui
         .as_ref()
@@ -62,7 +62,7 @@ impl Inner {
             return Ok(None);
         };
         let def = target.function.def();
-        if !answers_task(target) && chunks(def, batch_key, params).is_none() {
+        if !answers_task(target.function) && chunks(def, batch_key, params).is_none() {
             return Ok(None);
         }
         let principal = pool.principal();

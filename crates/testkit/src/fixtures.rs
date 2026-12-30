@@ -155,6 +155,7 @@ pub(crate) fn stored_principal(
         role: role.to_owned(),
         actor: None,
         scope: Scope::Full,
+        assistant: None,
         via: Via::Http,
         external_id: None,
         origin: None,

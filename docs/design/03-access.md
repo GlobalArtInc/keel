@@ -505,18 +505,34 @@ route that builds `Credential::Assistant`.
 
 The principal behind it is the person, with their account, ownership, components and limits and
 with their level, never above the one they had at issue, under
-`Scope::Assistant { token, change, remove }`. That scope admits no function by name: a
-function is open only by its declaration ([02-functions.md](02-functions.md), "Functions open to
-assistants"). It contains no other scope, counts as narrowed and, with `change` and `remove` both
-false as every token is issued, writes nothing.
+`Scope::Assistant { token, change, remove }`. That scope admits no function by name: a function is
+open only by its declaration ([02-functions.md](02-functions.md), "Functions open to assistants"),
+and through the tool of its right alone: a token with `change` does not delete and one with
+`remove` does not change. It contains no other scope, counts as narrowed and, with `change` and
+`remove` both false, writes nothing. The two are read from the row, are independent, are off unless
+the issue asks for them, and never change on a token that exists.
 
 `auth.assistant.create` issues one, under the permission `auth.assistant.manage`, which no level
 holds by default below `admin`, for a caller of `Scope::Full` alone, and only while the setting
 `keel.assistant.enabled` is on. Its person is the caller or, for a `reseller` or
-above, a principal below them; never the owner. It lives 90 days unless `expiresAt` says
-otherwise, 365 at most, may be held to `ipAllow`, and is shown once. `auth.assistant.list` lists
-these tokens and `auth.token.list` leaves them out. It ends as any token does: by
-`auth.token.revoke`, with its person, and with the way they signed in.
+above, a principal below them; never the owner. It lives 90 days, or 30 when it may change or
+remove, unless `expiresAt` says otherwise, 365 at most, may be held to `ipAllow`, and is shown
+once. `auth.assistant.list` lists these tokens and `auth.token.list` leaves them out. It ends as
+any token does: by `auth.token.revoke`, with its person, and with the way they signed in.
+
+**What `change` and `remove` risk.** An assistant reads text that others wrote: DNS records,
+names, the words of errors. An instruction can be hidden in that text, and the assistant may
+follow it as if its person had given it. A token with `change` can then, without asking anybody,
+add or rewrite DNS records and zones, which can lead a site or its mail to another server, start,
+stop and restart containers, restart a service of the server and make a backup of the panel. The
+services are those the policy of the agent names: an administrator who adds a container engine to
+that list lets the assistant restart it, with whatever the restart does to its containers. A
+token with `remove` can delete DNS records, one a call, and a deleted record does not come back.
+One object a call, the rate limit and the trail make the damage slower and visible; they do not
+prevent it. A revoked token makes no new call, but a task it has queued still runs. Whatever the
+assistant reads, names and addresses of people included, goes on to the provider of the
+assistant. Give these rights only when they are needed, and for a short time: such a token lives
+30 days unless told otherwise.
 
 ## What the SDK gives to modules
 

@@ -422,6 +422,7 @@ mod tests {
                 level: Level::Admin,
                 on_behalf: false,
             }),
+            assistant: None,
             via: Via::Peer(link),
             external_id: None,
             origin: None,

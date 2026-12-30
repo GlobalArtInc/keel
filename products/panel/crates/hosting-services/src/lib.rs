@@ -24,6 +24,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         AssistantRight::Read,
         &["hosting.service.list", "hosting.service.software"],
     );
+    r.for_assistants(AssistantRight::Change, &["hosting.service.restart"]);
     let watch = Arc::new(Watch::new());
     let started = Arc::clone(&watch);
     let software = Arc::new(Cache::default());

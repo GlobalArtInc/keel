@@ -1,5 +1,6 @@
 mod caller;
 mod flights;
+mod gate;
 mod group;
 pub(crate) mod guards;
 pub(crate) mod idempotency;
@@ -36,7 +37,7 @@ use keel_sdk::{
 use keel_types::descriptor::KeelAttrs;
 use keel_types::{
     CallError, Envelope, ErrorCode, EventSubject, GroupResult, Id, Idempotency, Kind, Level, Meta,
-    MetaPrincipal, Mode, Principal, Scope, Via,
+    MetaPrincipal, Mode, Principal, Via,
 };
 use sea_orm::{DatabaseConnection, TransactionTrait};
 use serde_json::{Map, Value};
@@ -47,6 +48,7 @@ use crate::http::Projection;
 use crate::registry::{Function, Registry};
 
 pub use caller::CallerHandle;
+pub(crate) use gate::GateHandle;
 pub use group::{GROUP_BODY_KEY, MULTI_FIELD_KEY, MULTI_UNMASKED_KEY};
 pub use idempotency::{
     HOURS_SETTING as IDEMPOTENCY_HOURS_SETTING, KEY_MAX_LEN as IDEMPOTENCY_KEY_MAX_LEN,
@@ -63,6 +65,7 @@ pub use raw::{
 };
 pub use strip::MASK;
 pub use task::BATCH_LOG_PREFIX;
+pub(crate) use task::answers_task;
 pub(crate) use unit::Unit;
 pub use validate::{FILE_ENCODING_KEY, FILE_TOO_LARGE_KEY, FILE_TYPE_KEY, NUL_KEY, SchemaError};
 
@@ -199,7 +202,7 @@ enum Stage {
 }
 
 fn audited(def: &FunctionDef, principal: &Principal) -> bool {
-    matches!(principal.scope, Scope::Assistant(_))
+    principal.is_assistant()
         || def.mode() == Mode::Write
         || matches!(def.kind(), Kind::Download | Kind::Upload | Kind::Stream)
 }
@@ -1066,6 +1069,7 @@ impl Inner {
         let outside = entered && handle.task().is_none();
         if entered {
             guards::scope(function.def(), handle.principal())?;
+            guards::one(function.def(), handle.principal(), params)?;
             if outside {
                 guards::component(&self.registry, function.name(), handle.principal())?;
             }
@@ -1477,6 +1481,7 @@ impl Inner {
             Entry::Internal => {
                 guards::only_internal(target.function.def())?;
                 guards::scope(target.function.def(), outer.principal())?;
+                guards::one(target.function.def(), outer.principal(), &params)?;
                 self.admit_inside(&target, &outer, &params, false).await?;
             }
         }

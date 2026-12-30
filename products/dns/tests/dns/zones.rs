@@ -2,13 +2,13 @@ use std::fs;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::{ErrorCode, TaskState, Via};
+use keel::types::{AssistantRight, ErrorCode, TaskState, Via};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::support::{
-    FAILED, NAMESERVER, PATIENCE, Site, create, data, dns, eventually, names, rows, run_poll,
-    state_becomes,
+    FAILED, NAMESERVER, PATIENCE, Site, audited, create, data, dns, eventually, names, rows,
+    run_poll, state_becomes, traced, unmarked,
 };
 
 #[tokio::test]
@@ -855,5 +855,39 @@ async fn adopt_is_not_callable_over_http() {
         rows(&harness, "SELECT count(*)::text FROM dns_zone").await,
         ["0"]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_assistant_with_the_right_to_change_creates_and_edits_a_zone_and_leaves_its_mark() {
+    let site = Site::new();
+    let harness = audited(&site).await;
+    let reading = harness.assistant(Who::A1, &[]);
+    let changing = harness.assistant(Who::A1, &[AssistantRight::Change]);
+    let wanted = json!({ "name": "example.org" });
+    let reply = harness
+        .call_as_principal(&reading, "dns.zone.create", wanted.clone())
+        .await;
+    assert_eq!(
+        reply.error().expect("a refusal").key,
+        "keel.error.token_scope"
+    );
+
+    let function = "dns.zone.create";
+    let created = traced(&harness, &changing, "req-create", function, wanted).await;
+    let id = created["id"].as_str().expect("an id").to_owned();
+    state_becomes(&harness, &id, "active").await;
+    let edit =
+        json!({ "id": id, "refresh": 7200, "retry": 1800, "expire": 1_209_600, "minimum": 300 });
+    let edited = traced(&harness, &changing, "req-edit", "dns.zone.edit", edit).await;
+    assert_eq!(edited["refresh"], json!(7200));
+
+    for request in ["req-create", "req-edit"] {
+        assert_eq!(
+            unmarked(&harness, request).await,
+            Vec::<String>::new(),
+            "{request}"
+        );
+    }
     harness.finish().await;
 }

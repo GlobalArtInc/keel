@@ -67,6 +67,11 @@ fn init(r: &mut Registrar) -> Result<()> {
             "containers.volume.list",
         ],
     );
+    r.for_assistants(
+        AssistantRight::Change,
+        &[actions::START, actions::STOP, actions::RESTART],
+    );
+    r.steps_for_assistants(&[operation::RUN, operation::CLOSE, poll::POLLED]);
     let poller = Arc::new(Poller::default());
     let started = Arc::clone(&poller);
     let watching = Arc::clone(&poller);

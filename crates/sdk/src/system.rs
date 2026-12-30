@@ -536,6 +536,10 @@ pub trait ParamMasker: Send + Sync {
     fn mask(&self, func: &str, params: &mut Value) -> Result<()>;
 }
 
+pub trait TaskGate: Send + Sync {
+    fn admits(&self, func: &str, principal: &Principal) -> Result<()>;
+}
+
 #[async_trait]
 pub trait TaskSink: Send + Sync {
     fn id(&self) -> Id;

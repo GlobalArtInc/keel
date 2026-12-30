@@ -22,6 +22,7 @@ use super::sink::JobSink;
 pub const POLL: Duration = Duration::from_secs(1);
 pub const STOP_GRACE: Duration = Duration::from_secs(20);
 pub const CALLER_UNAVAILABLE: &str = "keel.error.caller_unavailable";
+pub(super) const ERROR_PRINCIPAL: &str = "task.error.principal";
 pub(super) const ACTING: &str = concat!(
     "(CASE WHEN (\"task_job\".\"principal_json\" -> 'actor' ->> 'via') IN ('su', 'socket') ",
     "THEN (\"task_job\".\"principal_json\" -> 'actor' ->> 'accountId') ELSE \"task_job\".\"account_id\" END)"
@@ -166,7 +167,7 @@ impl Job {
     async fn perform(&self) -> Result<Value> {
         let principal: Principal = serde_json::from_value(self.sink.row().principal_json.clone())
             .map_err(|error| {
-            KeelError::internal("task.error.principal")
+            KeelError::internal(ERROR_PRINCIPAL)
                 .param("id", self.id.to_string())
                 .source(error)
         })?;

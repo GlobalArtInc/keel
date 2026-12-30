@@ -134,6 +134,47 @@ fn every_kind_of_container_gets_the_operations_of_its_row() {
     );
 }
 
+type Act = fn(&Server, Value) -> String;
+
+#[test]
+fn a_container_that_may_be_gone_once_it_stops_is_left_as_it_is_for_who_has_to_keep_it() {
+    let acts: [(&str, bool, Act); 3] = [
+        ("start", false, |server, request| {
+            key(server.start(&asked(request)))
+        }),
+        ("stop", true, |server, request| {
+            key(server.stop(&asked(request)))
+        }),
+        ("restart", true, |server, request| {
+            key(server.restart(&asked(request)))
+        }),
+    ];
+    for (action, is_up, act) in acts {
+        for (removes, said) in [
+            (json!(true), "failed.gone_when_stopped"),
+            (Value::Null, "failed.gone_when_stopped"),
+            (json!(false), "yes"),
+        ] {
+            let room = shop();
+            let id = room.fake.world().put("other", |inspect| {
+                alone(inspect);
+                inspect["HostConfig"]["AutoRemove"] = removes.clone();
+                set_running(inspect, is_up, 0);
+            });
+            let server = room.server();
+            let kept = json!({ "op": op(1), "id": id, "keep": true });
+            assert_eq!(act(&server, kept), said, "{action} {removes}");
+            if said == "yes" {
+                continue;
+            }
+            assert_eq!(room.fake.calls(), Vec::<String>::new());
+            assert_eq!(room.fake.world().is_running(&id), is_up);
+            let unmarked = json!({ "op": op(2), "id": id });
+            assert_eq!(act(&server, unmarked), "yes", "{action} {removes}");
+        }
+    }
+}
+
 #[test]
 fn a_volume_or_a_network_goes_only_when_keel_made_it_and_nothing_uses_it() {
     let room = shop();

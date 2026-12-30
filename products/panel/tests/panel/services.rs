@@ -1,7 +1,8 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::types::ErrorCode;
-use keel_testkit::{Harness, Reply, Who, tokio};
+use keel::sdk::types::{AssistantRight, ErrorCode};
+use keel_system::audit::api::Flush;
+use keel_testkit::{CallOptions, Harness, Reply, Who, tokio};
 
 use crate::stops::switch;
 use crate::support::{
@@ -99,6 +100,59 @@ async fn a_listed_service_restarts_and_an_unlisted_one_is_refused() {
     assert_eq!(
         systemctl(&site),
         ["systemctl restart nginx", "systemctl reload php8.4-fpm"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_assistant_with_the_right_to_change_restarts_a_service_and_does_nothing_else_to_it() {
+    let site = Site::new();
+    let harness = composed(&site)
+        .module(&keel_system::audit::MODULE)
+        .boot()
+        .await;
+    let nginx = json!({ "name": "nginx" });
+    let reading = harness.assistant(Who::Admin, &[]);
+    let acting = harness.assistant(
+        Who::Admin,
+        &[AssistantRight::Change, AssistantRight::Remove],
+    );
+    for (assistant, function) in [
+        (&reading, "hosting.service.restart"),
+        (&acting, "hosting.service.start"),
+        (&acting, "hosting.service.stop"),
+        (&acting, "hosting.service.reload"),
+    ] {
+        let reply = harness
+            .call_as_principal(assistant, function, nginx.clone())
+            .await;
+        assert_eq!(
+            reply.error().expect("a refusal").key,
+            "keel.error.token_scope",
+            "{function}"
+        );
+    }
+
+    let options = CallOptions {
+        request_id: Some("req-assistant".to_owned()),
+        ..CallOptions::default()
+    };
+    let restarted = harness
+        .call_with(&acting, "hosting.service.restart", nginx.clone(), options)
+        .await;
+    assert_eq!(data(&restarted), &nginx);
+    assert_eq!(systemctl(&site), ["systemctl restart nginx"]);
+    harness
+        .registry()
+        .services()
+        .get::<Flush>()
+        .expect("the audit module provides the flush")
+        .flush()
+        .await
+        .expect("the audit is written");
+    assert_eq!(
+        harness.unmarked("req-assistant").await,
+        Vec::<String>::new()
     );
     harness.finish().await;
 }

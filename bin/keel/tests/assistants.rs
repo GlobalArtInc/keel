@@ -10,14 +10,18 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use keel::types::{AssistantScope, ErrorCode, Id, Kind, Scope, Via, X_KEEL};
+use keel::types::{AssistantRight, ErrorCode, Kind, X_KEEL};
 use keel_testkit::{Builder, Harness, Who, tokio};
 use serde_json::{Value, json};
 
-const GIVEN: [&str; 54] = [
+const GIVEN: [&str; 64] = [
+    "backup.create change",
     "backup.list read",
     "backup.schedule.get read",
     "containers.container.list read",
+    "containers.container.restart change",
+    "containers.container.start change",
+    "containers.container.stop change",
     "containers.image.list read",
     "containers.network.list read",
     "containers.publication.get read",
@@ -25,6 +29,9 @@ const GIVEN: [&str; 54] = [
     "containers.stack.list read",
     "containers.volume.list read",
     "dns.primary.list read",
+    "dns.record.create change",
+    "dns.record.delete remove",
+    "dns.record.edit change",
     "dns.record.get read",
     "dns.record.list read",
     "dns.replica.list read",
@@ -32,7 +39,9 @@ const GIVEN: [&str; 54] = [
     "dns.secondary.list read",
     "dns.template.get read",
     "dns.template.list read",
+    "dns.zone.create change",
     "dns.zone.dnssec.get read",
+    "dns.zone.edit change",
     "dns.zone.get read",
     "dns.zone.list read",
     "host.address.get read",
@@ -51,6 +60,7 @@ const GIVEN: [&str; 54] = [
     "hosting.mail.mailbox.get read",
     "hosting.mail.mailbox.list read",
     "hosting.service.list read",
+    "hosting.service.restart change",
     "hosting.service.software read",
     "hosting.site.get read",
     "hosting.site.list read",
@@ -69,6 +79,11 @@ const GIVEN: [&str; 54] = [
     "stats.keys read",
     "stats.series read",
     "task.list read",
+];
+const STEPS: [&str; 3] = [
+    "containers.container.operation.close",
+    "containers.container.operation.run",
+    "containers.container.polled",
 ];
 const NOT_SECRET: &[&str] = &[];
 const SECRET_WORDS: [&str; 5] = ["password", "secret", "token", "privatekey", "passphrase"];
@@ -201,8 +216,12 @@ async fn assistants_are_given_these_functions_alone_and_none_of_them_tells_a_sec
     let transfer = tempfile::tempdir().expect("a transfer directory");
     let harness = composed(transfer.path()).boot().await;
     let mut given = Vec::new();
+    let mut steps = Vec::new();
     let mut telling = Vec::new();
     for function in harness.registry().functions() {
+        if function.def().is_assistant_step() {
+            steps.push(function.name().to_owned());
+        }
         let Some(right) = function.def().assistant() else {
             continue;
         };
@@ -215,34 +234,44 @@ async fn assistants_are_given_these_functions_alone_and_none_of_them_tells_a_sec
     }
     telling.retain(|one| !NOT_SECRET.contains(&one.as_str()));
     assert_eq!(given, GIVEN);
+    assert_eq!(steps, STEPS);
     assert_eq!(telling, Vec::<String>::new());
     harness.finish().await;
 }
 
 #[tokio::test]
-async fn every_function_given_to_assistants_answers_one_that_may_only_read() {
+async fn every_function_given_to_assistants_answers_a_token_with_its_right_and_no_other() {
     let transfer = tempfile::tempdir().expect("a transfer directory");
     let harness = composed(transfer.path()).boot().await;
-    let mut assistant = harness.principal(Who::Owner).clone();
-    assistant.via = Via::Http;
-    assistant.scope = Scope::Assistant(AssistantScope {
-        token: Id::generate(),
-        change: false,
-        remove: false,
-    });
+    let reading = harness.assistant(Who::Owner, &[]);
+    let changing = harness.assistant(Who::Owner, &[AssistantRight::Change]);
+    let removing = harness.assistant(Who::Owner, &[AssistantRight::Remove]);
     let mut failed = Vec::new();
     for given in GIVEN {
-        let (name, _) = given.split_once(' ').expect("a name and a right");
+        let (name, right) = given.split_once(' ').expect("a name and a right");
         let function = harness.registry().function(name).expect(name);
         let params = match function.def().kind() {
             Kind::List => json!({ "pageSize": 1 }),
             _ => json!({}),
         };
-        let reply = harness.call_as_principal(&assistant, name, params).await;
+        let (held, lacking) = match right {
+            "change" => (&changing, vec![&reading, &removing]),
+            "remove" => (&removing, vec![&reading, &changing]),
+            _ => (&reading, Vec::new()),
+        };
+        let reply = harness.call_as_principal(held, name, params.clone()).await;
         if let Some(error) = reply.error()
             && (error.key == TOKEN_SCOPE || error.code == ErrorCode::Internal)
         {
             failed.push(format!("{name}: {error:?}"));
+        }
+        for assistant in lacking {
+            let reply = harness
+                .call_as_principal(assistant, name, params.clone())
+                .await;
+            if reply.error().is_none_or(|error| error.key != TOKEN_SCOPE) {
+                failed.push(format!("{name} without the right: {:?}", reply.error()));
+            }
         }
     }
     assert_eq!(failed, Vec::<String>::new());

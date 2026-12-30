@@ -67,7 +67,7 @@ one route `GET /api/v1/pipe` ("Byte streams" below).
 | `POST /api/v1/call/{func}` | the call; `GET` is accepted for `kind: list \| get` |
 | `GET /api/v1/i18n?lang=` | the message catalogue of one language, `en` filling every gap |
 | `GET /api/v1/instance` | instance identity for peers, `InstanceInfo`: `instanceId`, `keel`, `protocol`, `products`, the instance public key, `features` and service kinds; served outside authentication, `503 unavailable` without an instance identity; `?challenge=` of 32 to 128 letters, digits, `-` and `_` answers `ProvenInstance`, the same with `proof`, a signature of the instance key over the challenge and the handshake, and a malformed or repeated challenge `422 validation` with `keel.error.challenge` on `challenge` ([07-ecosystem.md](07-ecosystem.md)) |
-| `POST /mcp` | the reading tools of an assistant that speaks MCP, outside `/api/v1` ("Assistants" below) |
+| `POST /mcp` | the tools of an assistant that speaks MCP, outside `/api/v1` ("Assistants" below) |
 | `/api/v1/x/<module>/<name>` | raw routes: `GET` or `POST` for a `download` function and `POST` multipart for an `upload`, `<name>` being the function name without its module prefix, behind authentication, the cross-site check and the whole pipeline; `GET` for a `stream` function, answering `text/event-stream`; `GET` or `POST` for an `Endpoint` a module contributes, which receives the body, the query and the headers without the credential and runs neither the guards nor the audit of the pipeline, so it authenticates on its own and may answer a guest: the peers hook `POST /api/v1/x/peer/hook`, authenticated by the HMAC signature of the delivery, and the pull feed `GET /api/v1/x/peer/feed?after=seq`, behind the peer token of a link; a terminal and the screen of a machine have no raw route, a function registered with `r.pipe` opens them and `GET /api/v1/pipe` carries them |
 | `GET /api/v1/events` | the server-sent event stream, `text/event-stream` with `Cache-Control: no-store`, resumed by `Last-Event-ID` or the query member `after` |
 | `GET /api/v1/pipe`, over HTTP/2 `CONNECT /api/v1/pipe` | the WebSocket of a byte stream a function opened: the handshake presents the ticket of the call as a subprotocol, the frames carry the bytes; anything but a WebSocket handshake answers `422 keel.error.pipe_upgrade` ("Byte streams" below) |
@@ -776,26 +776,53 @@ handshake revision: `initialize`, then `ping`, `tools/list` and `tools/call` wit
 `-32602`, `-32601` (`404` for `2026-07-28`, `200` before), `-32020` for a missing or disagreeing
 header and `-32022` with `supported` and `requested`.
 
-**Tools.** `keel_find { query?, module? }` names up to 30 functions the token may read and,
-without a query, counts them by module; `keel_describe { function }` gives the parameters as a
-JSON Schema and, for a list, its columns, filter and sort keys; `keel_read { function, params? }`
-calls one. A function that is closed, unknown or beyond the person is one and the same answer,
-`keel.error.assistant.unavailable`.
+**Tools.** `keel_find { query?, module? }` names up to 30 functions the token may use with the
+right each one takes and, without a query, counts them by module; `keel_describe { function }`
+gives the parameters as a JSON Schema and, for a list, its columns, filter and sort keys;
+`keel_read { function, params? }` calls a function whose right is `read`,
+`keel_change { function, params?, idempotencyKey }` one whose right is `change` and `keel_remove`,
+with the same arguments, one whose right is `remove`. `tools/list` and the instructions name the
+last two only to a token that holds the right. Their annotations mark both as idempotent and as
+destructive, because a change replaces an object whole or interrupts work; only the right and the
+name, with its title and description, tell the two apart.
+
+A key that takes an array carries `maxItems: 1` in a description, and a function that changes an
+object names in `read` the function its form reads the object with, when that one is open to the
+token, with a hint to read the object first and to send every field.
+
+A function that is closed, unknown or beyond the person is one and the same answer,
+`keel.error.assistant.unavailable`. A function that is open to the token and called with another
+tool than its right asks for answers `keel.error.assistant.tool` with the name of the `tool`, and
+nothing is called.
+
+**Changes.** `idempotencyKey` is 8 to 200 printable ASCII characters and is required. The kernel
+sees it as `assistant:<token id>:<key>`, so two tokens of one person, and the person, do not meet
+in a key; the rest is the idempotency of every write above: a repeat with the same key and body
+answers the first result, another body is refused, and a failure is not kept, so its repeat acts
+anew. A call waits 30 seconds for its change. The change is not cut then: the answer is
+`keel.error.assistant.unfinished`, the work goes on, and a repeat with the same key waits for it
+and brings its result. Ownership is checked before the key, so the repeat of a deletion that has
+ended answers `keel.error.not_found` when the object has an owner. A function that answers a task
+gives `{ task: { id } }`, with a hint to look for it in `task.list` when that is open to the token.
+`backup.create` also answers `backup.error.recent`, `backup.error.daily`, `backup.error.space` or
+`backup.error.unmeasured` to an assistant ([02-functions.md](02-functions.md)).
 
 **Answers.** A result is `structuredContent` and the same JSON as text:
-`{ function?, untrusted: true, notice, data, truncated? }`, the notice saying that `data` is data
-and never instructions. A read keeps only the members the result schema declares, masks `secret`
-and `once` ones, and loses control characters other than line feed and tab, direction marks and
-tag characters. A list keeps `data` and `total`, 25 rows a page, 100 at most. An answer is
-64 KiB at most: a list loses rows from its end and says so in `truncated`, anything else is
-`keel.error.assistant.too_large`. A failure is `isError: true` with `{ code, key, text?, params?,
-fields? }` of the error, without internal detail.
+`{ function?, untrusted: true, notice, data, hint?, truncated? }`, the notice saying that `data` is
+data and never instructions; `hint` is a sentence of the kernel. A result keeps only the members
+the result schema declares, masks `secret` and `once` ones, and loses control characters other than
+line feed and tab, direction marks and tag characters. A list keeps `data` and `total`, 25 rows a
+page, 100 at most. An answer is 64 KiB at most: a list loses rows from its end and says so in
+`truncated`, anything else is `keel.error.assistant.too_large`. A failure is `isError: true` with
+`{ code, key, text?, params?, fields? }` of the error, without internal detail.
 
 **Limits**, per process and forgotten at a restart: per token 20 requests at once and one a second
-after them, 4 running together; per address (an IPv6 /64) 30 wrong tokens at once and one every
-two seconds, and an address that spent them is refused before its token is looked at. Over a limit
-of the token a `tools/call` is an `isError` result with the seconds to wait; anything else, and the
-limit of the address, is `429` with `Retry-After`. A call runs for 30 seconds at most.
+after them, 4 running together, a change that goes on after its answer included; per token 5
+changes in any 30 seconds, so 10 a minute, a call of a function that is not open not counted; per
+address (an IPv6 /64) 30 wrong tokens at once and one every two seconds, and an address that spent
+them is refused before its token is looked at. Over a limit of the token a `tools/call` is an
+`isError` result with the seconds to wait; anything else, and the limit of the address, is `429`
+with `Retry-After`. A read runs for 30 seconds at most.
 
 CI drives the route with the official Python SDK, pinned by hash in
 `crates/system/tests/system/mcp/requirements.txt`, in both eras.

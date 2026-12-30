@@ -3228,6 +3228,16 @@
         "scope": {
           "$ref": "#/$defs/Scope"
         },
+        "assistant": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssistantScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "via": {
           "$ref": "#/$defs/Via"
         },

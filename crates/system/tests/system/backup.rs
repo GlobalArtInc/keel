@@ -32,7 +32,7 @@ fn data(reply: &Reply) -> &Value {
         .unwrap_or_else(|| panic!("the call failed: {:?}", reply.error()))
 }
 
-fn task_of(reply: &Reply) -> Id {
+pub(crate) fn task_of(reply: &Reply) -> Id {
     data(reply)["task"]["id"]
         .as_str()
         .expect("a task id")
@@ -40,7 +40,7 @@ fn task_of(reply: &Reply) -> Id {
         .expect("a ulid")
 }
 
-async fn wait_final(harness: &Harness, id: Id) -> TaskState {
+pub(crate) async fn wait_final(harness: &Harness, id: Id) -> TaskState {
     let drain = harness
         .registry()
         .services()
@@ -52,7 +52,7 @@ async fn wait_final(harness: &Harness, id: Id) -> TaskState {
         .expect("the state is read")
 }
 
-async fn detail_of(harness: &Harness, id: Id) -> Value {
+pub(crate) async fn detail_of(harness: &Harness, id: Id) -> Value {
     let reply = harness
         .call(Who::Admin, "task.get", json!({ "id": id }))
         .await;
@@ -82,7 +82,7 @@ fn manifest_of(archive: &Path) -> BackupManifest {
     panic!("no manifest in {}", archive.display());
 }
 
-fn write_archive(directory: &Path, name: &str, manifest: &BackupManifest) {
+pub(crate) fn write_archive(directory: &Path, name: &str, manifest: &BackupManifest) {
     std::fs::create_dir_all(directory).expect("the backup directory");
     let file = std::fs::File::create(directory.join(name)).expect("the archive is created");
     let encoder = zstd::Encoder::new(file, 1).expect("an encoder");
@@ -102,7 +102,7 @@ fn write_archive(directory: &Path, name: &str, manifest: &BackupManifest) {
         .expect("the stream ends");
 }
 
-fn foreign_manifest(keel: &str, product: &str) -> BackupManifest {
+pub(crate) fn foreign_manifest(keel: &str, product: &str) -> BackupManifest {
     BackupManifest {
         keel: keel.to_owned(),
         at: "2026-09-21T10:15:30Z".parse().expect("an instant"),

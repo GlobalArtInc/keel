@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -10,7 +10,7 @@ use keel_sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use keel_sdk::serde_json;
-use keel_sdk::system::{Frame, LiveEvents, ParamMasker, TaskRunner, TaskSpec};
+use keel_sdk::system::{Frame, LiveEvents, ParamMasker, TaskGate, TaskRunner, TaskSpec};
 pub use keel_sdk::task::INTERRUPTED_KEY as ERROR_INTERRUPTED;
 use keel_sdk::types::{CallError, TaskProgress, TaskState, TaskTitle};
 use tokio::sync::Notify;
@@ -33,6 +33,7 @@ pub(super) struct Shared {
     pub clock: Arc<dyn Clock>,
     pub live: Arc<dyn LiveEvents>,
     pub masker: Arc<dyn ParamMasker>,
+    gate: Arc<dyn TaskGate>,
     pub data_dir: PathBuf,
     pub wake: Notify,
     pub settled: Notify,
@@ -40,6 +41,16 @@ pub(super) struct Shared {
     draining: AtomicBool,
     stopping: AtomicBool,
     jobs: Mutex<Jobs>,
+}
+
+pub(super) struct Seams {
+    pub db: Db,
+    pub clock: Arc<dyn Clock>,
+    pub live: Arc<dyn LiveEvents>,
+    pub masker: Arc<dyn ParamMasker>,
+    pub gate: Arc<dyn TaskGate>,
+    pub data_dir: PathBuf,
+    pub max_running: usize,
 }
 
 pub(super) type Running = Vec<(Id, Arc<JobSink>)>;
@@ -165,6 +176,7 @@ impl Shared {
     }
 
     async fn insert(&self, db: &Db, id: Id, spec: TaskSpec) -> Result<job::Model> {
+        self.gate.admits(&spec.function, &spec.principal)?;
         let mut masked = spec.params.clone();
         self.masker.mask(&spec.function, &mut masked)?;
         let row = job::ActiveModel {
@@ -421,21 +433,23 @@ impl Runner {
         Self::default()
     }
 
-    pub(super) fn start(
-        &self,
-        db: Db,
-        clock: Arc<dyn Clock>,
-        live: Arc<dyn LiveEvents>,
-        masker: Arc<dyn ParamMasker>,
-        data_dir: &Path,
-        max_running: usize,
-    ) -> Arc<Shared> {
+    pub(super) fn start(&self, seams: Seams) -> Arc<Shared> {
+        let Seams {
+            db,
+            clock,
+            live,
+            masker,
+            gate,
+            data_dir,
+            max_running,
+        } = seams;
         let shared = Arc::new(Shared {
             db,
             clock,
             live,
             masker,
-            data_dir: data_dir.to_path_buf(),
+            gate,
+            data_dir,
             wake: Notify::new(),
             settled: Notify::new(),
             max_running,

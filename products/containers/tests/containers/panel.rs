@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::ConnectionTrait;
 use keel::sdk::serde_json;
-use keel::types::Scope;
+use keel::types::{AssistantRight, Scope};
 use keel_system::audit::api::Flush;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{CallOptions, Harness, Who, tokio};
@@ -39,6 +39,11 @@ const ACTIONS: [&str; 14] = [
     "containers.network.create",
     "containers.network.remove",
     "containers.server.engine_restart",
+];
+
+const REACTIONS: [&str; 2] = [
+    "call containers.publication.behind",
+    "call containers.publication.follow",
 ];
 
 fn wanted(function: &str) -> Value {
@@ -209,6 +214,72 @@ async fn an_action_reaches_the_agent_once_is_audited_and_is_followed_by_a_poll()
         [format!("{login}|containers.container.start|web|local|done")]
     );
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_assistant_with_the_right_to_change_starts_stops_and_restarts_and_leaves_its_mark() {
+    for (action, is_up, comes_up) in [
+        ("start", false, true),
+        ("stop", true, false),
+        ("restart", true, true),
+    ] {
+        let agent = Agent::start();
+        let harness = agent.boot().await;
+        let web = |is_up| Answer::Gives(listing(vec![own("web", 'a', is_up, 1)], Vec::new()));
+        let op = format!("containers.{action}");
+        agent.answers("containers.list", web(is_up));
+        agent.answers(&op, running());
+        polled(&harness).await;
+        agent.answers("containers.list", web(comes_up));
+        let function = format!("containers.container.{action}");
+        let params = json!({ "id": id_of(&harness, "container", "web").await });
+
+        let removing = harness.assistant(Who::Admin, &[AssistantRight::Remove]);
+        let reply = harness
+            .call_as_principal(&removing, &function, params.clone())
+            .await;
+        assert_eq!(
+            reply.error().expect("a refusal").key,
+            "keel.error.token_scope"
+        );
+        assert!(rows(&harness, OPERATIONS).await.is_empty());
+        assert!(rows(&harness, TASKS).await.is_empty());
+
+        let changing = harness.assistant(Who::Admin, &[AssistantRight::Change]);
+        let options = CallOptions {
+            request_id: Some("req-assistant".to_owned()),
+            ..CallOptions::default()
+        };
+        let reply = harness
+            .call_with(&changing, &function, params, options)
+            .await;
+        assert!(reply.data().is_some(), "{:?}", reply.error());
+        settled(&harness, &format!("{function}|web|done")).await;
+        let asked = agent.asked(&op);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["keep"], json!(true));
+        harness
+            .registry()
+            .services()
+            .get::<Flush>()
+            .expect("the audit module provides the flush")
+            .flush()
+            .await
+            .expect("the audit is written");
+        let login = &harness.principal(Who::Admin).login;
+        assert_eq!(
+            rows(&harness, CLOSED).await,
+            [format!("{login}|{function}|web|local|done")]
+        );
+        let unmarked = harness.unmarked("req-assistant").await;
+        assert!(
+            unmarked
+                .iter()
+                .all(|line| REACTIONS.contains(&line.as_str())),
+            "{unmarked:?}"
+        );
+        harness.finish().await;
+    }
 }
 
 #[tokio::test]

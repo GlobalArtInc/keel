@@ -64,6 +64,7 @@ const REVERTING: &str = "containers.container.confirm.revert";
 const REVERTING_OPENS: &str = "containers.container.confirm.revert_opens";
 const UNPUBLISH: &str = "unpublish";
 const OPEN: &str = "open";
+const KEEP: &str = "keep";
 pub(crate) const FIELD_SERVER: &str = "server";
 const SERVER_OFFERED: &str = "!empty(server)";
 
@@ -203,6 +204,11 @@ fn on_container(
             if op != ops::STOP {
                 ports::may_wake(&call, &server, &row).await?;
             }
+            let args = if call.principal().is_assistant() {
+                json!({ KEEP: true })
+            } else {
+                json!({})
+            };
             operation::start(
                 &call,
                 Order {
@@ -211,7 +217,7 @@ fn on_container(
                     objects: of_container(&row),
                     name: row.name,
                     op,
-                    args: json!({}),
+                    args,
                 },
             )
             .await
@@ -789,6 +795,7 @@ mod tests {
                 role: "owner".to_owned(),
                 actor: None,
                 scope,
+                assistant: None,
                 via: Via::Http,
                 external_id: None,
                 origin: None,

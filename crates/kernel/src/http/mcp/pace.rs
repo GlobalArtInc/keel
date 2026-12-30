@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::Hash;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -19,6 +19,8 @@ const REFUSALS: Rate = Rate {
     every: Duration::from_secs(2),
     burst: 30,
 };
+const CHANGES_AT_ONCE: usize = 5;
+const CHANGES_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug)]
 struct Rate {
@@ -31,6 +33,7 @@ struct Entry {
     spent_until: Instant,
     running: usize,
     touched: u64,
+    changes: VecDeque<Instant>,
 }
 
 #[derive(Debug)]
@@ -68,6 +71,7 @@ impl<K: Copy + Eq + Hash> Table<K> {
             spent_until: now,
             running: 0,
             touched,
+            changes: VecDeque::new(),
         });
         entry.touched = touched;
         entry
@@ -114,6 +118,24 @@ impl<K: Copy + Eq + Hash> Table<K> {
             return Err(BUSY_SECONDS);
         }
         entry.running += 1;
+        Ok(())
+    }
+
+    fn change(&mut self, key: K, now: Instant) -> Result<(), u64> {
+        let changes = &mut self.touch(key, now).changes;
+        let age = |at: &Instant| now.saturating_duration_since(*at);
+        while changes
+            .front()
+            .is_some_and(|first| age(first) >= CHANGES_WITHIN)
+        {
+            changes.pop_front();
+        }
+        if changes.len() >= CHANGES_AT_ONCE
+            && let Some(first) = changes.front()
+        {
+            return Err(whole_seconds(CHANGES_WITHIN.saturating_sub(age(first))));
+        }
+        changes.push_back(now);
         Ok(())
     }
 
@@ -165,6 +187,12 @@ impl Pace {
     }
 }
 
+impl Turn {
+    pub(super) fn change(&self, now: Instant) -> Result<(), u64> {
+        locked(&self.pace.tokens).change(self.token, now)
+    }
+}
+
 impl Drop for Turn {
     fn drop(&mut self) {
         locked(&self.pace.tokens).leave(self.token);
@@ -208,6 +236,32 @@ mod tests {
         assert_eq!(pace.turn(token, now).err(), Some(BUSY_SECONDS));
         held.pop();
         assert!(pace.turn(token, now).is_ok());
+    }
+
+    #[test]
+    fn a_token_changes_five_things_in_half_a_minute_and_ten_in_a_minute() {
+        let pace = Arc::new(Pace::new());
+        let start = Instant::now();
+        let change = |token: Id, after: u64| {
+            let now = start + Duration::from_secs(after);
+            pace.turn(token, now).expect("a turn").change(now)
+        };
+        let hasty = Id::generate();
+        for (after, told) in [
+            (0, [Ok(()); 5]),
+            (0, [Err(30); 5]),
+            (29, [Err(1); 5]),
+            (30, [Ok(()); 5]),
+            (59, [Err(1); 5]),
+            (60, [Ok(()); 5]),
+        ] {
+            assert_eq!([(); 5].map(|()| change(hasty, after)), told, "{after}");
+        }
+        let steady = Id::generate();
+        for after in (0..120).step_by(6) {
+            assert_eq!(change(steady, after), Ok(()), "{after}");
+        }
+        assert_eq!(change(steady, 119), Err(1));
     }
 
     #[test]

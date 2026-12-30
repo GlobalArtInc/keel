@@ -2,7 +2,8 @@ use std::ptr;
 
 use keel_sdk::KeelError;
 use keel_sdk::system::Texts;
-use keel_types::{CallError, FieldError};
+use keel_types::{CallError, FieldError, TaskRef};
+use schemars::schema_for;
 use serde_json::{Map, Value, json};
 
 use super::rpc::object;
@@ -24,6 +25,7 @@ const CONDITIONS: [&str; 3] = ["if", "then", "else"];
 pub(super) struct Told {
     pub(super) function: Option<String>,
     pub(super) data: Value,
+    pub(super) hint: Option<&'static str>,
     pub(super) truncated: Option<Value>,
     pub(super) rows: bool,
 }
@@ -32,6 +34,7 @@ pub(super) fn told(told: Told) -> Result<Map<String, Value>, KeelError> {
     let Told {
         function,
         data,
+        hint,
         truncated,
         rows,
     } = told;
@@ -42,6 +45,9 @@ pub(super) fn told(told: Told) -> Result<Map<String, Value>, KeelError> {
     content.insert("untrusted".to_owned(), Value::Bool(true));
     content.insert("notice".to_owned(), json!(NOTICE));
     content.insert("data".to_owned(), scrubbed(data));
+    if let Some(hint) = hint {
+        content.insert("hint".to_owned(), json!(hint));
+    }
     if let Some(truncated) = truncated {
         content.insert("truncated".to_owned(), truncated);
     }
@@ -198,6 +204,10 @@ fn is_hidden(sign: char) -> bool {
                 | '\u{e0000}'..='\u{e007f}'
                 | '\u{e0100}'..='\u{e01ef}'
         )
+}
+
+pub(super) fn tasked(value: Value) -> Option<Value> {
+    declared(schema_for!(TaskRef).as_value(), value)
 }
 
 pub(super) fn declared(schema: &Value, value: Value) -> Option<Value> {
@@ -478,6 +488,15 @@ mod tests {
     }
 
     #[test]
+    fn a_task_is_told_by_its_id_alone() {
+        let id = "01J9Q3W6B1R8N5X2K4T7M0V9Z3";
+        assert_eq!(
+            tasked(json!({ "task": { "id": id, "params": { "a": 1 } }, "label": "x" })),
+            Some(json!({ "task": { "id": id } }))
+        );
+    }
+
+    #[test]
     fn a_member_is_followed_thirty_two_levels_down() {
         let schema = json!({ "$ref": "#/$defs/Node", "$defs": { "Node": {
             "type": "object",
@@ -522,6 +541,7 @@ mod tests {
         let page = |rows: usize, length: usize| Told {
             function: Some("t.list".to_owned()),
             data: json!({ "data": vec!["x".repeat(length); rows], "total": 900 }),
+            hint: None,
             truncated: None,
             rows: true,
         };

@@ -1534,8 +1534,9 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   list of the call that made it, a call that fails keeps what it reported, and the event that closes
   a pipe repeats the nodes of the event that opened it. A function names its nodes in its handler,
   before that returns: a node named later, by the part of a stream or of a download that goes on
-  running, does not reach the trail, and neither does one named by a read function called on its
-  own, since only writes, downloads, uploads and streams are recorded. They are kept in
+  running, does not reach the trail, and neither does one named by a read function that a person
+  or an ordinary token calls on its own, since for them only writes, downloads, uploads and streams
+  are recorded; every call of an assistant is recorded, a read included. They are kept in
   `audit_call.nodes`, empty in a row written before the column. A customer and a reseller read the
   same trail and know no nodes, so the column of `audit.list` and the member of `audit.get` are of
   level `admin`: the kernel cuts them from the descriptors and the rows and refuses a filter by

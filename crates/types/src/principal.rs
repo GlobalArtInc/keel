@@ -18,6 +18,8 @@ pub struct Principal {
     pub role: String,
     pub actor: Option<Box<Principal>>,
     pub scope: Scope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant: Option<AssistantScope>,
     pub via: Via,
     pub external_id: Option<String>,
     pub origin: Option<String>,
@@ -205,8 +207,25 @@ impl TryFrom<&Via> for ActorVia {
 }
 
 impl Principal {
+    pub fn assistant_token(&self) -> Option<Id> {
+        let scoped = match &self.scope {
+            Scope::Assistant(scope) => Some(scope.token),
+            _ => None,
+        };
+        self.assistant
+            .map(|mark| mark.token)
+            .or(scoped)
+            .or_else(|| self.actor.as_deref().and_then(Self::assistant_token))
+    }
+
+    pub fn is_assistant(&self) -> bool {
+        self.assistant_token().is_some()
+    }
+
     pub fn is_narrowed(&self) -> bool {
-        matches!(self.via, Via::Peer(_)) || !matches!(self.scope, Scope::Full | Scope::ReadOnly)
+        self.is_assistant()
+            || matches!(self.via, Via::Peer(_))
+            || !matches!(self.scope, Scope::Full | Scope::ReadOnly)
     }
 
     pub fn meta(&self) -> Result<MetaPrincipal, NotDelegated> {
@@ -272,6 +291,7 @@ mod tests {
                 role: "owner".into(),
                 actor: None,
                 scope: Scope::Full,
+                assistant: None,
                 via: Via::Su,
                 external_id: None,
                 origin: None,
@@ -279,6 +299,7 @@ mod tests {
                 grants: BTreeMap::new(),
             })),
             scope: Scope::Functions(vec!["dns.*".into()]),
+            assistant: None,
             via: Via::Http,
             external_id: Some("client-42".into()),
             origin: Some("bill:01J9A".into()),
@@ -336,6 +357,44 @@ mod tests {
             principal.via = via;
             assert!(!principal.is_narrowed());
         }
+        principal.assistant = Some(mark(true, true));
+        assert!(principal.is_narrowed());
+    }
+
+    #[test]
+    fn a_call_is_of_an_assistant_by_its_mark_its_scope_or_the_one_it_acts_for() {
+        let token = mark(false, false).token;
+        let person = alice();
+        assert!(!person.is_assistant());
+        let mut marked = person.clone();
+        marked.assistant = Some(mark(false, false));
+        let mut scoped = person.clone();
+        scoped.scope = assistant(false, false);
+        let mut acting = person;
+        acting.actor = Some(Box::new(marked.clone()));
+        for principal in [marked, scoped, acting] {
+            assert_eq!(principal.assistant_token(), Some(token));
+            assert!(principal.is_assistant());
+        }
+    }
+
+    #[test]
+    fn the_mark_of_an_assistant_travels_with_a_principal_and_is_absent_from_every_other() {
+        let mut marked = alice();
+        let plain = serde_json::to_value(&marked).unwrap();
+        assert!(plain.get("assistant").is_none());
+        assert_eq!(
+            serde_json::from_value::<Principal>(plain).unwrap(),
+            marked,
+            "a principal stored before the mark reads as an unmarked one"
+        );
+        marked.assistant = Some(mark(true, false));
+        let wire = serde_json::to_value(&marked).unwrap();
+        assert_eq!(
+            wire["assistant"],
+            json!({ "token": "01J9A0000000000000000000A1", "change": true, "remove": false })
+        );
+        assert_eq!(serde_json::from_value::<Principal>(wire).unwrap(), marked);
     }
 
     #[test]
@@ -413,12 +472,16 @@ mod tests {
         }
     }
 
-    fn assistant(change: bool, remove: bool) -> Scope {
-        Scope::Assistant(AssistantScope {
+    fn mark(change: bool, remove: bool) -> AssistantScope {
+        AssistantScope {
             token: "01J9A0000000000000000000A1".parse().unwrap(),
             change,
             remove,
-        })
+        }
+    }
+
+    fn assistant(change: bool, remove: bool) -> Scope {
+        Scope::Assistant(mark(change, remove))
     }
 
     #[test]

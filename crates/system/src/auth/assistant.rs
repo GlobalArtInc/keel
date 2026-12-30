@@ -15,6 +15,7 @@ pub const LIST: &str = "auth.assistant.list";
 pub const CREATE: &str = "auth.assistant.create";
 pub const PERMISSION_MANAGE: &str = "auth.assistant.manage";
 pub const DEFAULT_DAYS: i64 = 90;
+pub const DEFAULT_DAYS_WITH_RIGHTS: i64 = 30;
 pub const MAX_DAYS: i64 = 365;
 const ERROR_OFF: &str = "auth.error.assistant_off";
 const ERROR_SCOPE: &str = "auth.error.assistant_scope";
@@ -30,6 +31,12 @@ pub struct AssistantCreate {
     pub principal_id: Option<Id>,
     #[schemars(extend("x-keel" = json!({ "check": "cidr" })))]
     pub ip_allow: Option<Vec<String>>,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "help": "auth.assistant.help.change" })))]
+    pub change: bool,
+    #[serde(default)]
+    #[schemars(extend("x-ui" = json!({ "help": "auth.assistant.help.remove" })))]
+    pub remove: bool,
     #[schemars(extend("x-ui" = json!({ "help": "auth.assistant.help.expiresAt" })))]
     pub expires_at: Option<DateTime<Utc>>,
 }
@@ -55,17 +62,17 @@ pub struct AssistantRow {
 }
 
 pub fn scope(row: &token::Model) -> Result<AssistantScope> {
-    if row.assistant.is_none() {
-        return Err(KeelError::internal("auth.error.token_kind").param("id", row.id.as_str()));
-    }
+    let StoredAssistant { change, remove } = row
+        .assistant
+        .ok_or_else(|| KeelError::internal("auth.error.token_kind").param("id", row.id.as_str()))?;
     let token = row
         .id
         .parse()
         .map_err(|_| KeelError::internal("auth.error.token_id").param("id", row.id.as_str()))?;
     Ok(AssistantScope {
         token,
-        change: false,
-        remove: false,
+        change,
+        remove,
     })
 }
 
@@ -140,8 +147,17 @@ pub fn create() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::User, PERMISSION_MANAGE)
         .unowned()
-        .ui(Form::new("auth.assistant.create.title")
-            .page("main", ["name", "principalId", "ipAllow", "expiresAt"]))
+        .ui(Form::new("auth.assistant.create.title").page(
+            "main",
+            [
+                "name",
+                "principalId",
+                "ipAllow",
+                "change",
+                "remove",
+                "expiresAt",
+            ],
+        ))
         .handler(|call: Call<AssistantCreate>| async move {
             let params = call.params();
             if call.principal().scope != Scope::Full {
@@ -153,7 +169,11 @@ pub fn create() -> FunctionDef {
                 return Err(KeelError::forbidden(ERROR_OFF));
             }
             let now = call.require::<dyn Clock>()?.now();
-            let expires_at = expiry(params.expires_at, now)?;
+            let rights = StoredAssistant {
+                change: params.change,
+                remove: params.remove,
+            };
+            let expires_at = expiry(params.expires_at, rights, now)?;
             let person = person(&call).await?;
             if person.level > Level::Admin {
                 return Err(KeelError::forbidden("auth.error.token_owner"));
@@ -172,10 +192,7 @@ pub fn create() -> FunctionDef {
                     link,
                     method,
                     signed_in,
-                    assistant: Some(StoredAssistant {
-                        change: false,
-                        remove: false,
-                    }),
+                    assistant: Some(rights),
                 },
                 now,
             )
@@ -187,9 +204,18 @@ pub fn create() -> FunctionDef {
         })
 }
 
-fn expiry(asked: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
+fn expiry(
+    asked: Option<DateTime<Utc>>,
+    rights: StoredAssistant,
+    now: DateTime<Utc>,
+) -> Result<DateTime<Utc>> {
     let Some(at) = asked else {
-        return Ok(now + Duration::days(DEFAULT_DAYS));
+        let days = if rights.change || rights.remove {
+            DEFAULT_DAYS_WITH_RIGHTS
+        } else {
+            DEFAULT_DAYS
+        };
+        return Ok(now + Duration::days(days));
     };
     if at <= now {
         return Err(KeelError::validation("auth.error.token_expires_past").field("expiresAt"));

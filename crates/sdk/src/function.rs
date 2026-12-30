@@ -350,6 +350,7 @@ where
             handler,
             described: false,
             assistant: None,
+            assistant_step: false,
         }
     }
 }
@@ -520,6 +521,7 @@ pub struct FunctionDef {
     handler: ErasedHandler,
     described: bool,
     assistant: Option<AssistantRight>,
+    assistant_step: bool,
 }
 
 impl FunctionDef {
@@ -549,6 +551,7 @@ impl FunctionDef {
             handler,
             described: true,
             assistant: None,
+            assistant_step: false,
         }
     }
 
@@ -662,6 +665,19 @@ impl FunctionDef {
 
     pub(crate) fn set_assistant(&mut self, right: AssistantRight) {
         self.assistant = Some(right);
+    }
+
+    #[doc(hidden)]
+    pub fn close_to_assistants(&mut self) {
+        self.assistant = None;
+    }
+
+    pub fn is_assistant_step(&self) -> bool {
+        self.assistant_step
+    }
+
+    pub(crate) fn set_assistant_step(&mut self) {
+        self.assistant_step = true;
     }
 
     pub fn handler(&self) -> &ErasedHandler {
@@ -781,6 +797,7 @@ impl fmt::Debug for FunctionDef {
             .field("pipe", &self.pipe)
             .field("idempotency", &self.idempotency)
             .field("assistant", &self.assistant)
+            .field("assistant_step", &self.assistant_step)
             .finish()
     }
 }

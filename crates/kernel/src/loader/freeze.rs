@@ -9,7 +9,7 @@ use keel_sdk::runtime::{
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, Components, EventRelay, Extension, Extensions,
     ExternalHook, Installation, LanguageSource, LimitSource, LiveEvents, OutboxSubscriber,
-    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskRunner, Texts,
+    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskGate, TaskRunner, Texts,
 };
 use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
@@ -21,7 +21,9 @@ use keel_types::descriptor::{Control, KeelAttrs, OptionsBy, UiAttrs, X_KEEL, X_U
 use keel_types::ui::{
     ActionRole, ColumnFilter, ColumnType, Confirm, ConfirmInput, Layout, ScreenResult, ScreenUi,
 };
-use keel_types::{Access, Descriptor, Idempotency, Kind, Level, Mode, Platform, WidgetKind};
+use keel_types::{
+    Access, AssistantRight, Descriptor, Idempotency, Kind, Level, Mode, Platform, WidgetKind,
+};
 use schemars::Schema;
 use serde_json::Value;
 
@@ -39,7 +41,7 @@ use crate::components::{self, Switches};
 use crate::dispatcher::guards::RegisteredPermissions;
 use crate::dispatcher::idempotency::Fingerprints;
 use crate::dispatcher::strip::{Plan, describes_band_row, describes_row};
-use crate::dispatcher::{CallerHandle, LiveBus, MaskHandle, OutboxFeed};
+use crate::dispatcher::{CallerHandle, GateHandle, LiveBus, MaskHandle, OutboxFeed};
 use crate::doctor;
 use crate::instance;
 use crate::keel::{
@@ -1236,6 +1238,7 @@ struct Freezer {
     template_owners: BTreeMap<String, String>,
     locks: Arc<SessionLocks>,
     masks: Arc<MaskHandle>,
+    gate: Arc<GateHandle>,
     backups: Arc<backup::Handle>,
     components: Arc<Switches>,
     extensions: Vec<Extension>,
@@ -1280,6 +1283,7 @@ impl Initialised {
             template_owners: BTreeMap::new(),
             locks: Arc::new(SessionLocks::new()),
             masks: Arc::new(MaskHandle::new()),
+            gate: Arc::new(GateHandle::new()),
             backups: Arc::new(backup::Handle::new()),
             components: Arc::default(),
             extensions: self.extensions,
@@ -1365,10 +1369,19 @@ impl Initialised {
         for (module, external) in externals {
             freezer.external(&module, external);
         }
+        let mut foreign = Vec::new();
         for (module, patches) in patches {
             for patch in patches {
-                freezer.patch(&module, &patch);
+                if freezer.owners.get(patch.target()) == Some(&module) {
+                    freezer.patch(&module, &patch);
+                } else {
+                    foreign.push((module.clone(), patch));
+                }
             }
+        }
+        freezer.assistants();
+        for (module, patch) in foreign {
+            freezer.patch(&module, &patch);
         }
         for group in &PLATFORM_GROUPS {
             freezer.group(PLATFORM, None, group);
@@ -1430,6 +1443,7 @@ impl Freezer {
         services.provide::<OutboxFeed>(outbox);
         services.provide::<dyn AdvisoryLock>(self.locks.clone());
         services.provide::<dyn ParamMasker>(self.masks.clone());
+        services.provide::<dyn TaskGate>(self.gate.clone());
         services.provide::<dyn Backups>(self.backups.clone());
         services.provide::<backup::Handle>(self.backups.clone());
         self.components = Arc::new(
@@ -1875,6 +1889,71 @@ impl Freezer {
         }
     }
 
+    fn destroyers(&self, name: &str) -> BTreeSet<&str> {
+        self.functions
+            .values()
+            .filter(|function| {
+                assistant::destroyed_by(&function.descriptor).any(|target| target == name)
+            })
+            .map(Function::module)
+            .collect()
+    }
+
+    fn assistants(&mut self) {
+        let mut problems = Vec::new();
+        for (name, function) in &self.functions {
+            let destroyed = function.def.assistant() == Some(AssistantRight::Change)
+                && self.destroyers(name).contains(function.module());
+            for reason in assistant::faults(&function.def, &function.descriptor, destroyed)
+                .into_iter()
+                .chain(assistant::step_faults(&function.def))
+            {
+                problems.push(FreezeProblem::Assistant {
+                    module: function.module().to_owned(),
+                    function: name.clone(),
+                    reason,
+                });
+            }
+        }
+        self.problems.extend(problems);
+    }
+
+    fn close_to_assistants(&mut self) {
+        let mut closed = Vec::new();
+        for (name, function) in &self.functions {
+            let destroyers = match function.def.assistant() {
+                None => continue,
+                Some(AssistantRight::Change) => self.destroyers(name),
+                Some(AssistantRight::Read | AssistantRight::Remove) => BTreeSet::new(),
+            };
+            let reasons =
+                assistant::faults(&function.def, &function.descriptor, !destroyers.is_empty());
+            if reasons.is_empty() {
+                continue;
+            }
+            let others: BTreeSet<&str> = function
+                .patched
+                .iter()
+                .map(|field| field.module.as_str())
+                .chain(destroyers)
+                .filter(|module| *module != function.module())
+                .collect();
+            let others: Vec<&str> = others.into_iter().collect();
+            tracing::warn!(
+                function = %name,
+                modules = %others.join(", "),
+                reason = %reasons.join("; "),
+                "another module made the function unfit for assistants, so it is closed to them"
+            );
+            closed.push(name.clone());
+        }
+        for name in closed {
+            if let Some(function) = self.functions.get_mut(&name) {
+                function.def.close_to_assistants();
+            }
+        }
+    }
+
     fn query_faults(&self, widget: &DashboardWidget) -> Vec<String> {
         let query = widget.query_value();
         let filters = query.map_or(&[][..], |query| &query.filters[..]);
@@ -2187,13 +2266,6 @@ impl Freezer {
                         problem,
                     });
                 }
-            }
-            for reason in assistant::faults(&function.def, &function.descriptor) {
-                problems.push(FreezeProblem::Assistant {
-                    module: function.module().to_owned(),
-                    function: function.name().to_owned(),
-                    reason,
-                });
             }
         }
         let mut placed = BTreeSet::new();
@@ -2688,12 +2760,13 @@ impl Freezer {
         }
     }
 
-    fn finish(self, graph: Graph) -> Result<Frozen, FreezeError> {
+    fn finish(mut self, graph: Graph) -> Result<Frozen, FreezeError> {
         if !self.problems.is_empty() {
             return Err(FreezeError {
                 problems: self.problems,
             });
         }
+        self.close_to_assistants();
         let modules = graph
             .modules()
             .iter()
@@ -2712,6 +2785,7 @@ impl Freezer {
             )
             .collect();
         self.masks.fill(self.functions.values());
+        self.gate.fill(self.functions.values());
         let i18n = Arc::new(self.catalogue.into_languages());
         self.texts.fill(i18n.clone());
         let registry = Registry {
@@ -4169,7 +4243,7 @@ mod tests {
     use super::*;
     use crate::http::Projection;
     use crate::loader::Composition;
-    use crate::loader::testing::{Item, Nothing, form, get, module, options};
+    use crate::loader::testing::{Captured, Item, Nothing, form, get, module, options};
 
     trait Clock: Send + Sync {
         fn now(&self) -> u64;
@@ -6000,6 +6074,64 @@ mod tests {
         Ok(())
     }
 
+    fn stepping_init(r: &mut Registrar) -> Result<()> {
+        let action = |name: &str| function::<Nothing, Nothing>(name).kind(Kind::Action);
+        r.function(
+            action("stepping.item.run")
+                .internal()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .steps_for_assistants(&["stepping.item.run"]);
+        Ok(())
+    }
+
+    fn tripping_init(r: &mut Registrar) -> Result<()> {
+        let action = |name: &str| function::<Nothing, Nothing>(name).kind(Kind::Action);
+        r.function(
+            action("tripping.item.open").handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .function(get("tripping.item.read"))
+        .for_assistants(AssistantRight::Read, &["tripping.item.read"])
+        .steps_for_assistants(&["tripping.item.open", "tripping.item.read"]);
+        Ok(())
+    }
+
+    fn webhook_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Nothing, Nothing>("webhook.item.run")
+                .kind(Kind::Action)
+                .internal()
+                .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+        )
+        .steps_for_assistants(&["webhook.item.run"]);
+        Ok(())
+    }
+
+    module!(STEPPING, "stepping", [], stepping_init);
+    module!(TRIPPING, "tripping", [], tripping_init);
+    module!(WEBHOOK, "webhook", [], webhook_init);
+
+    #[test]
+    fn a_step_for_assistants_is_an_internal_function_without_a_right_and_outside_the_closed_ones() {
+        let frozen = freeze(&[&STEPPING], &[]).expect("an internal step freezes");
+        let steps: Vec<&str> = frozen
+            .registry()
+            .functions()
+            .filter(|function| function.def().is_assistant_step())
+            .map(Function::name)
+            .collect();
+        assert_eq!(steps, ["stepping.item.run"]);
+        assert_eq!(
+            problems(&[&TRIPPING, &WEBHOOK], &[]),
+            [
+                "module tripping: assistants cannot be given tripping.item.open: a step is an internal function",
+                "module tripping: assistants cannot be given tripping.item.read: a step is an internal function",
+                "module tripping: assistants cannot be given tripping.item.read: a step has no right of its own",
+                "module webhook: assistants cannot be given webhook.item.run: it is closed to assistants for good",
+            ]
+        );
+    }
+
     module!(OPEN, "open", [], open_init);
     module!(PEEKING, "peeking", [], peeking_init);
     module!(CRON, "cron", [], cron_init);
@@ -6021,17 +6153,278 @@ mod tests {
             problems(&[&PEEKING, &CRON], &[]),
             [
                 "module cron: assistants cannot be given cron.job.get: it is closed to assistants for good",
-                "module peeking: assistants cannot be given peeking.item.change: only the right to read can be given",
+                "module peeking: assistants cannot be given peeking.item.change: it is not a write function",
+                "module peeking: assistants cannot be given peeking.item.change: it is not an action or a form",
                 "module peeking: assistants cannot be given peeking.item.inner: it is internal",
                 "module peeking: assistants cannot be given peeking.item.keyed: its parameters may hold a secret",
                 "module peeking: assistants cannot be given peeking.item.once: its result may hold a value shown once",
                 "module peeking: assistants cannot be given peeking.item.patched: its parameters may hold a secret",
-                "module peeking: assistants cannot be given peeking.item.remove: only the right to read can be given",
+                "module peeking: assistants cannot be given peeking.item.remove: it is not a write function",
+                "module peeking: assistants cannot be given peeking.item.remove: it is not an action or a form",
                 "module peeking: assistants cannot be given peeking.item.run: it is not a list, a get, a report or an options function",
                 "module peeking: assistants cannot be given peeking.item.write: it is not a read function",
                 "module peeking: assistants cannot be given peeking.item.write: it is not a list, a get, a report or an options function",
             ]
         );
+    }
+
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    struct Several {
+        ids: Vec<String>,
+    }
+
+    fn acting<P>(name: &str) -> FunctionDef
+    where
+        P: keel_sdk::serde::de::DeserializeOwned + JsonSchema + Send + 'static,
+    {
+        function::<P, Nothing>(name)
+            .kind(Kind::Action)
+            .handler(|_: Call<P>| async { Ok(Nothing {}) })
+    }
+
+    fn dropping(name: &str) -> FunctionDef {
+        function::<Several, Nothing>(name)
+            .kind(Kind::Action)
+            .key("ids")
+            .unowned()
+            .handler(|_: Call<Several>| async { Ok(Nothing {}) })
+    }
+
+    fn breaking_init(r: &mut Registrar) -> Result<()> {
+        let nothing = |_: Call<Nothing>| async { Ok(Nothing {}) };
+        let destructive = ConfirmDetails {
+            destructive: true,
+            ..ConfirmDetails::default()
+        };
+        r.function(acting::<Several>("breaking.item.batch"))
+            .function(dropping("breaking.item.delete"))
+            .function(acting::<Nothing>("breaking.item.erase"))
+            .function(
+                function::<Nothing, Nothing>("breaking.item.fetch")
+                    .kind(Kind::Get)
+                    .mode(Mode::Write)
+                    .handler(nothing),
+            )
+            .function(
+                function::<Nothing, Nothing>("breaking.item.inner")
+                    .kind(Kind::Action)
+                    .internal()
+                    .handler(nothing),
+            )
+            .function(acting::<Keyed>("breaking.item.keyed"))
+            .function(
+                function::<Nothing, Nothing>("breaking.item.look")
+                    .kind(Kind::Action)
+                    .mode(Mode::Read)
+                    .handler(nothing),
+            )
+            .function(acting::<Value>("breaking.item.loose"))
+            .function(
+                function::<Nothing, Receipts>("breaking.item.once")
+                    .kind(Kind::Action)
+                    .handler(|_: Call<Nothing>| async { Ok(Receipts { found: None }) }),
+            )
+            .pipe(
+                function::<Item, PipeTicket>("breaking.item.open")
+                    .level(Level::User)
+                    .unowned(),
+                |_: Call<Item>| async { Ok(ByteStream::new(keel_sdk::tokio::io::empty())) },
+            )
+            .function(acting::<Nothing>("breaking.item.purge"))
+            .function(acting::<Nothing>("breaking.item.wipe"))
+            .function(
+                function::<ListQuery, Page<Item>>("breaking.item.list")
+                    .kind(Kind::List)
+                    .unowned()
+                    .ui(List::new("breaking.item.title")
+                        .column(Column::new("title", ColumnType::Text))
+                        .action(
+                            Action::new("delete", ActionRole::Delete)
+                                .function("breaking.item.delete"),
+                        )
+                        .action(
+                            Action::new("erase", ActionRole::Delete)
+                                .function("breaking.item.erase"),
+                        )
+                        .action(
+                            Action::new("wipe", ActionRole::Button)
+                                .screen("breaking.item.wipe")
+                                .confirm_with(destructive),
+                        ))
+                    .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+            )
+            .for_assistants(AssistantRight::Remove, &["breaking.item.delete"])
+            .for_assistants(
+                AssistantRight::Change,
+                &[
+                    "breaking.item.batch",
+                    "breaking.item.erase",
+                    "breaking.item.fetch",
+                    "breaking.item.inner",
+                    "breaking.item.keyed",
+                    "breaking.item.look",
+                    "breaking.item.loose",
+                    "breaking.item.once",
+                    "breaking.item.open",
+                    "breaking.item.purge",
+                    "breaking.item.wipe",
+                ],
+            );
+        Ok(())
+    }
+
+    module!(BREAKING, "breaking", [], breaking_init);
+
+    #[test]
+    fn a_right_to_change_is_for_a_write_that_destroys_nothing_and_takes_one_object_and_no_secret() {
+        let listed: Vec<String> = problems(&[&BREAKING], &[])
+            .into_iter()
+            .filter(|problem| problem.contains("assistants cannot be given"))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "module breaking: assistants cannot be given breaking.item.batch: its parameters may hold a list beside its key",
+                "module breaking: assistants cannot be given breaking.item.erase: an action of the interface deletes or destroys with it, so it takes the right to remove",
+                "module breaking: assistants cannot be given breaking.item.fetch: it is not an action or a form",
+                "module breaking: assistants cannot be given breaking.item.inner: it is internal",
+                "module breaking: assistants cannot be given breaking.item.keyed: its parameters may hold a secret",
+                "module breaking: assistants cannot be given breaking.item.look: it is not a write function",
+                "module breaking: assistants cannot be given breaking.item.loose: its parameters may hold a list beside its key",
+                "module breaking: assistants cannot be given breaking.item.once: its result may hold a value shown once",
+                "module breaking: assistants cannot be given breaking.item.open: it opens a byte stream",
+                "module breaking: assistants cannot be given breaking.item.purge: its name says that it destroys, so it takes the right to remove",
+                "module breaking: assistants cannot be given breaking.item.wipe: an action of the interface deletes or destroys with it, so it takes the right to remove",
+            ]
+        );
+    }
+
+    fn mending_init(r: &mut Registrar) -> Result<()> {
+        r.function(
+            function::<Item, Nothing>("mending.item.look")
+                .kind(Kind::Get)
+                .handler(|_: Call<Item>| async { Ok(Nothing {}) }),
+        )
+        .function(acting::<Item>("mending.item.edit"))
+        .function(acting::<Item>("mending.item.gather"))
+        .function(acting::<Item>("mending.item.mark"))
+        .function(acting::<Item>("mending.item.rename"))
+        .function(dropping("mending.item.delete"))
+        .for_assistants(AssistantRight::Read, &["mending.item.look"])
+        .for_assistants(
+            AssistantRight::Change,
+            &[
+                "mending.item.edit",
+                "mending.item.gather",
+                "mending.item.mark",
+                "mending.item.rename",
+            ],
+        )
+        .for_assistants(AssistantRight::Remove, &["mending.item.delete"]);
+        Ok(())
+    }
+
+    fn intruding_init(r: &mut Registrar) -> Result<()> {
+        let adding = |target: &str, schema: Schema| {
+            DescriptorPatch::new(target)
+                .field("extra", schema)
+                .store(|_, _| async { Ok(()) })
+        };
+        let secret = || json_schema!({ "type": "string", "x-keel": { "secret": true } });
+        r.patch(adding("mending.item.edit", secret()))
+            .patch(adding("mending.item.look", secret()))
+            .patch(adding(
+                "mending.item.gather",
+                json_schema!({ "type": "array", "items": { "type": "string" } }),
+            ))
+            .patch(adding(
+                "mending.item.rename",
+                json_schema!({ "type": "string" }),
+            ))
+            .function(
+                function::<ListQuery, Page<Item>>("intruding.item.list")
+                    .kind(Kind::List)
+                    .unowned()
+                    .ui(List::new("intruding.item.heading")
+                        .column(Column::new("title", ColumnType::Text))
+                        .action(
+                            Action::new("mark", ActionRole::Delete).function("mending.item.mark"),
+                        )
+                        .action(
+                            Action::new("delete", ActionRole::Delete)
+                                .function("mending.item.delete"),
+                        ))
+                    .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+            )
+            .i18n(
+                "en",
+                r#"{ "intruding": { "item": {
+                    "heading": "Items",
+                    "column": { "title": "Title" },
+                    "action": { "mark": "Mark", "delete": "Delete" }
+                } } }"#,
+            );
+        Ok(())
+    }
+
+    module!(MENDING, "mending", [], mending_init);
+    module!(INTRUDING, "intruding", ["mending"], intruding_init);
+
+    fn given_in_mending(frozen: &Frozen) -> Vec<(&str, AssistantRight)> {
+        frozen
+            .registry()
+            .functions()
+            .filter(|function| function.module() == "mending")
+            .filter_map(|function| Some((function.name(), function.def().assistant()?)))
+            .collect()
+    }
+
+    #[test]
+    fn a_function_another_module_makes_unfit_loses_its_right_and_the_server_starts() {
+        let alone = freeze(&[&MENDING], &[]).expect("the declared rights freeze");
+        assert_eq!(
+            given_in_mending(&alone),
+            [
+                ("mending.item.delete", AssistantRight::Remove),
+                ("mending.item.edit", AssistantRight::Change),
+                ("mending.item.gather", AssistantRight::Change),
+                ("mending.item.look", AssistantRight::Read),
+                ("mending.item.mark", AssistantRight::Change),
+                ("mending.item.rename", AssistantRight::Change),
+            ]
+        );
+
+        let captured = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_ansi(false)
+            .finish();
+        let frozen = tracing::subscriber::with_default(subscriber, || {
+            freeze(&[&MENDING, &INTRUDING], &[]).expect("a foreign change stops nothing")
+        });
+        assert_eq!(
+            given_in_mending(&frozen),
+            [
+                ("mending.item.delete", AssistantRight::Remove),
+                ("mending.item.rename", AssistantRight::Change),
+            ]
+        );
+        let logged = captured.text();
+        let warned: Vec<&str> = logged
+            .lines()
+            .filter(|line| line.contains("closed to them"))
+            .collect();
+        assert_eq!(warned.len(), 4, "{logged}");
+        for (line, function) in warned.iter().zip([
+            "mending.item.edit",
+            "mending.item.gather",
+            "mending.item.look",
+            "mending.item.mark",
+        ]) {
+            assert!(line.contains("WARN"), "{line}");
+            assert!(line.contains(function), "{line}");
+            assert!(line.contains("modules=intruding"), "{line}");
+        }
     }
 
     fn dangling_init(r: &mut Registrar) -> Result<()> {
@@ -7067,6 +7460,7 @@ mod tests {
             role: "owner".into(),
             actor: None,
             scope: keel_types::Scope::Full,
+            assistant: None,
             via: keel_types::Via::Http,
             external_id: None,
             origin: None,

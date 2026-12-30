@@ -12,7 +12,9 @@ mod sink;
 mod worker;
 
 use keel_sdk::prelude::*;
-use keel_sdk::system::{AdvisoryLock, Caller, ContextExt, LiveEvents, ParamMasker, TaskRunner};
+use keel_sdk::system::{
+    AdvisoryLock, Caller, ContextExt, LiveEvents, ParamMasker, TaskGate, TaskRunner,
+};
 
 pub use config::SECTION;
 pub use download::{ERROR_NO_FILE, FUNCTION as DOWNLOAD_FUNCTION};
@@ -57,6 +59,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn AdvisoryLock>()
         .require::<dyn LiveEvents>()
         .require::<dyn ParamMasker>()
+        .require::<dyn TaskGate>()
         .contribute(ConfigSection::new::<config::TaskConfig>(SECTION))
         .contribute(
             DashboardWidget::list("task.list", 5)
@@ -79,14 +82,15 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("en", include_str!("../../i18n/tasks/en.json"))
         .i18n("ru", include_str!("../../i18n/tasks/ru.json"))
         .start(move |ctx| async move {
-            started.start(
-                ctx.db(),
-                ctx.require::<dyn Clock>()?,
-                ctx.require::<dyn LiveEvents>()?,
-                ctx.require::<dyn ParamMasker>()?,
-                ctx.data_dir(),
-                usize::from(ctx.config::<config::TaskConfig>()?.max_running),
-            );
+            started.start(runner::Seams {
+                db: ctx.db(),
+                clock: ctx.require::<dyn Clock>()?,
+                live: ctx.require::<dyn LiveEvents>()?,
+                masker: ctx.require::<dyn ParamMasker>()?,
+                gate: ctx.require::<dyn TaskGate>()?,
+                data_dir: ctx.data_dir().to_path_buf(),
+                max_running: usize::from(ctx.config::<config::TaskConfig>()?.max_running),
+            });
             Ok(())
         })
         .ready(move |ctx| async move {
@@ -177,11 +181,12 @@ mod tests {
             .iter()
             .map(|key| key.name())
             .collect();
-        assert_eq!(required.len(), 4);
+        assert_eq!(required.len(), 5);
         assert!(required.iter().any(|name| name.ends_with("Caller")));
         assert!(required.iter().any(|name| name.ends_with("AdvisoryLock")));
         assert!(required.iter().any(|name| name.ends_with("LiveEvents")));
         assert!(required.iter().any(|name| name.ends_with("ParamMasker")));
+        assert!(required.iter().any(|name| name.ends_with("TaskGate")));
         let languages: Vec<&str> = registrations
             .i18n
             .iter()

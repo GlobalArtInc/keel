@@ -820,6 +820,7 @@ mod tests {
             role: "user".to_owned(),
             actor: None,
             scope: Narrowing::Full,
+            assistant: None,
             via: Via::Http,
             external_id: None,
             origin: None,

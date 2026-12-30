@@ -389,23 +389,102 @@ The freeze, and with it the start of the server, fails when a declared function:
 
 - has a name that starts with `auth.`, `peer.`, `plugin.`, `update.`, `cluster.`, `settings.`,
   `webhook.`, `cron.`, `import.`, `keel.setup.` or `keel.restart`: these are closed for good;
-- is given a right other than `Read`: `Change` and `Remove` exist in the type and are refused;
-- is not `mode: read`, or its kind is none of `list`, `get`, `report` and `options`;
+- is given `Read` and is not `mode: read`, or its kind is none of `list`, `get`, `report` and
+  `options`;
+- is given `Change` or `Remove` and is not `mode: write`, or its kind is neither `action` nor
+  `form`;
 - is internal or opens a byte stream;
 - may hold a `once` value in its result or a `secret` one in its parameters, looked for in every
-  branch of the schema; what cannot be followed counts as marked.
+  branch of the schema; what cannot be followed counts as marked;
+- is given `Change` or `Remove` and may take a list at the top level of its parameters beside its
+  `key`; a parameter whose type the schema does not tell counts as a list;
+- is given `Change` while an action of the interface with the role `delete` or a destructive
+  confirmation calls it or opens it, or while the last part of its name is one of `delete`,
+  `remove`, `revoke`, `purge`, `clear`, `restore`, `rebuild`, `forget`, `disable`, `close`,
+  `reset`, `drop`, `destroy`, `uninstall` and `prune`. Such a function takes `Remove`.
 
-For a principal of `Scope::Assistant` the token-scope guard reads no mask: the name must not be
-on the closed list, the function must declare a right, the token must hold it and `mode` must
-agree with it. The check stands on the entered call, on `call.invoke_internal` and on
-`keel.export`, and a group call is refused whole. Level, permission, component, module guards and
-ownership apply as they do to the person.
+These rules judge what the module of the function declares, its own patches and actions included.
+When the patch or the action of another module, an extension among them, makes the function break
+a rule, the server starts, the function loses its right and the log carries a warning.
+
+Besides its scope the principal of an assistant carries a mark, `Principal.assistant`, with the
+rights of the token. The mark stays when a function hands a nested call or a task a narrower
+scope, and a task stores it with its principal. For a marked principal the token-scope guard reads
+no mask: the scope must be the token's own `Scope::Assistant` or `Scope::Functions` naming the
+function letter for letter, so `Full`, `ReadOnly`, `Peer` and `x.*` are refused; the name must not
+be on the closed list; and the function must either declare a right that the token holds and
+`mode` agrees with, or be a step. The check stands on the entered call, on `call.invoke_internal`
+and on `keel.export`, and a group call is refused whole. An array of more than one id in the `key`
+of the function answers `keel.error.assistant.one`. Level, permission, component, module guards
+and ownership apply as they do to the person.
+
+A step is an internal function that finishes the work of an open one:
+
+```rust
+r.steps_for_assistants(&["containers.container.operation.run"]);
+```
+
+It is a function of the declaring module, without a right of its own, that opens no byte stream
+and is not on the closed list, or the server does not start. It stays unreachable from outside. A
+write step runs for a token with `change` or `remove`, a read step for any.
+
+The task runner asks the same question before it stores a task of a marked principal, so a
+refusal there cancels the whole call instead of leaving an operation that waits for a task which
+may never run. An open function therefore queues its task with `enqueue`, inside its transaction;
+a `spawn` after the commit only logs the refusal. No rule catches a function that builds a
+principal of its own and calls as that one, so every function given `Change` or `Remove` has a
+test that lists what grew from its call without the mark. The only such calls today are
+`containers.publication.behind` and `containers.publication.follow`, which the panel makes for
+itself after a container operation; the request id ties them to the call.
+
+The functions given today:
+
+| Right    | Functions                                                                                                     |
+|----------|---------------------------------------------------------------------------------------------------------------|
+| `Change` | `dns.record.create`, `dns.record.edit`, `dns.zone.create`, `dns.zone.edit`, `containers.container.start`, `containers.container.stop`, `containers.container.restart`, `hosting.service.restart`, `backup.create` |
+| `Remove` | `dns.record.delete`                                                                                           |
+
+The steps are `containers.container.operation.run`, `containers.container.operation.close` and
+`containers.container.polled`.
+
+`backup.create` fills the disk and nothing removes an archive made by hand, so a marked caller is
+refused, before the task is queued, when:
+
+- the newest archive of the panel is an hour old or younger: `backup.error.recent`;
+- a task of an assistant, whatever its token, tried a backup an hour ago or less, or is queued or
+  running: `backup.error.recent`;
+- three or more archives were made by hand, not by the schedule, in the last 24 hours:
+  `backup.error.daily`;
+- assistants tried three or more backups in the last 24 hours: `backup.error.daily`;
+- the free space of the backup directory is less than ten times the size of the newest archive:
+  `backup.error.space`. A backup first writes the dump of the database and copies of its sources
+  there uncompressed, and nothing records how much they take;
+- there is no archive yet, or an archive, the free space or the tasks of assistants cannot be read:
+  `backup.error.unmeasured`.
+
+A try counts from the start of its task, or from the moment it was queued when it never started, and
+in any state: a backup that failed or was cancelled, or was refused when it started, is a try too. A
+call refused before it was queued is not.
+
+The same is checked again when the task starts. The task passes over itself and over those that have
+not started, and backups run one at a time, so of two tasks queued close together the first is tried
+and the second one fails. A repeat with the key of a queued backup is answered from the stored result
+before the check. A person is not held to any of this.
+
+A container that its engine deletes once it stops (`HostConfig.AutoRemove`, the option `--rm`) would
+take its anonymous volumes along, so `containers.container.stop`, `.restart` and `.start` of a marked
+caller never reach it, whatever rights the token has: `containers.failed.gone_when_stopped`. Starting
+is refused as well because the engine deletes such a container when its start fails. The panel puts
+`keep: true` into the arguments of the operation, and the agent checks it against the container under
+its lock, right before it acts; a container whose `AutoRemove` cannot be read is refused too. An agent
+that does not know the member refuses the request.
 
 Every call of an assistant that reaches the dispatcher raises an audit event, reads and refusals
 included, and its `via` column reads `assistant:<token id>`, whatever the transport of the nested
 call; `audit.list` searches it. `keel_find` and `keel_describe` call no function, and a name that
-does not exist, a page over the limit and a call over the rate end before the dispatcher, so none
-of those leaves a row.
+does not exist, a function asked for with the tool of another right, a change without a proper key,
+a page over the limit and a call over the rate end before the dispatcher, so none of those leaves
+a row. A replay of a change leaves none either, as for everyone.
 
 ## The home page in one request
 

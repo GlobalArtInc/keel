@@ -179,6 +179,7 @@ pub fn owner() -> Principal {
         role: OWNER_LOGIN.to_owned(),
         actor: None,
         scope: Scope::Full,
+        assistant: None,
         via: Via::Internal,
         external_id: None,
         origin: None,

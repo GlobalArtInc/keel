@@ -1,3 +1,5 @@
+mod write;
+
 use std::collections::HashMap;
 use std::io;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -263,10 +265,20 @@ async fn boot() -> Harness {
 fn hold(harness: &Harness, who: Who, scope: Scope) -> String {
     let token = format!("kmt_{}", Id::generate());
     let mut principal = harness.principal(who).clone();
+    principal.assistant = match &scope {
+        Scope::Assistant(scope) => Some(*scope),
+        _ => None,
+    };
     principal.scope = scope;
     principal.via = Via::Http;
     locked(&HOLDERS).insert(token.clone(), principal);
     token
+}
+
+fn remark(token: &str, mark: impl FnOnce(AssistantScope) -> Option<AssistantScope>) {
+    let mut holders = locked(&HOLDERS);
+    let principal = holders.get_mut(token).expect("a holder");
+    principal.assistant = principal.assistant.and_then(mark);
 }
 
 fn token(harness: &Harness, who: Who) -> String {
@@ -422,11 +434,27 @@ async fn only_a_token_of_an_assistant_enters_and_every_other_credential_gets_one
     let http = harness.http().await;
     let good = token(&harness, Who::A1);
     let wide = hold(&harness, Who::Admin, Scope::Full);
+    let [unmarked, mismarked] = [(); 2].map(|()| self::token(&harness, Who::A1));
+    remark(&unmarked, |_| None);
+    remark(&mismarked, |mark| {
+        Some(AssistantScope {
+            change: true,
+            ..mark
+        })
+    });
     let listed = ask(&http, &good, "tools/list", json!({})).await;
     assert_eq!(listed.status, 200, "{}", listed.body);
     let json = ("content-type", "application/json");
     let mut answers = Vec::new();
-    for token in ["kat_0", "kpt_0", "kmt_0", "a1", wide.as_str()] {
+    for token in [
+        "kat_0",
+        "kpt_0",
+        "kmt_0",
+        "a1",
+        wide.as_str(),
+        unmarked.as_str(),
+        mismarked.as_str(),
+    ] {
         answers.push(ask(&http, token, "tools/list", json!({})).await);
     }
     let cookie = format!("__Host-keel_session={good}");
