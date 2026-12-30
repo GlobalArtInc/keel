@@ -552,7 +552,7 @@ async fn an_image_is_ready_on_the_very_node_and_storage_that_hold_its_copy() {
     assert_eq!((half.min_disk_mib, half.login.as_str()), (4096, "debian"));
     let row = listed(&harness, Who::Admin).await.remove(0);
     assert_eq!(row["onNodes"], json!("1 of 2"));
-    assert_eq!(row["delivery"], json!("failed"));
+    assert_eq!(row["delivery"], json!("ready"));
 
     harness
         .db()

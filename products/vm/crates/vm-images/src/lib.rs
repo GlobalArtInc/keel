@@ -6,6 +6,9 @@ mod copy;
 mod functions;
 mod image;
 mod listing;
+#[allow(dead_code)]
+mod outside;
+mod record;
 mod viewer;
 
 use keel::prelude::*;
@@ -37,6 +40,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::add(Arc::clone(&catalog)))
         .function(functions::edit())
         .function(functions::delete())
+        .function(record::change())
         .function(catalog::list(Arc::clone(&catalog)))
         .function(catalog::options(catalog))
         .section(MenuSection::new("vm/machines/images", "vm.image.menu.images", "layers").order(30))

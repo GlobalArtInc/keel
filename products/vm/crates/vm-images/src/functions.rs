@@ -538,7 +538,7 @@ async fn refuse_name<C: ConnectionTrait>(
     }
 }
 
-fn announce<P>(call: &Call<P>, kind: &str, row: &image::Model) -> Result<()> {
+pub(crate) fn announce<P>(call: &Call<P>, kind: &str, row: &image::Model) -> Result<()> {
     call.emit_about(
         kind,
         EventSubject {
@@ -568,6 +568,6 @@ fn unknown_account(error: DbErr) -> KeelError {
     }
 }
 
-fn not_found() -> KeelError {
+pub(crate) fn not_found() -> KeelError {
     KeelError::not_found("keel.error.not_found")
 }

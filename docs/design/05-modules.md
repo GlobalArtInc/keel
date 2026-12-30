@@ -3210,6 +3210,18 @@ deleted at once; one with a copy goes to `deleting` and its copies to `dropping`
 account and leaving its name free, so that the delivery can remove the files once the nodes answer.
 Deleting an image machines were created from is allowed, since their disks are clones of their own.
 
+What happens to a copy is written by one internal function, `vm.image.copy.change`, under the lock of the
+image, then the advisory lock of the node and the storage, then the row of the copy. An attempt is named by
+its work and has the numbers of all its calls to the node before the first of them, so whoever goes on with
+it after a break repeats the same calls; a change that names another work than the one that goes on writes
+nothing. An attempt that was interrupted gets new numbers five times in a row, and the sixth interruption is
+a failure; waiting for a place in the queue of the node is none. A failure keeps its reason, and the work
+too while the node has not cancelled it: until then nobody begins anew. A ready copy raises the smallest disk of its image to the size of the disk
+inside. The file of a sum is shared by the images of that sum in a storage: it goes with the last of
+them, and a copy that begins while the file is being removed waits until it is gone. The last copy of an
+image in `deleting` takes the image with it. An image is `ready` in the list when a copy is and none is on
+its way, whatever became of the others.
+
 `vm-machines` keeps the machines, and nothing creates one yet. A customer and a reseller reach the
 machines of their accounts and nobody else's; a machine of another account, a deleted one and one that
 never existed answer alike, `keel.error.not_found`, in the card and in the history. The node, the

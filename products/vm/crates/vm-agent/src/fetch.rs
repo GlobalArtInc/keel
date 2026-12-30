@@ -3,7 +3,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
-use ipnet::{Ipv4Net, Ipv6Net};
+use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use keel::prelude::*;
 
 use crate::errors::{ARGS, IO, POLICY};
@@ -128,23 +128,24 @@ const fn v6(head: [u16; 2], prefix: u8) -> Ipv6Net {
 }
 
 fn admitted(address: IpAddr, policy: &ImagePolicy, own: &[IpAddr]) -> Result<(), &'static str> {
+    if own.contains(&address) && of_one_host(address) && !named(address, &policy.networks) {
+        return Err("belongs to the node itself, and images.networks does not name it");
+    }
+    allowed(address, &policy.networks)
+}
+
+pub fn allowed(address: IpAddr, networks: &[IpNet]) -> Result<(), &'static str> {
     if !of_one_host(address) {
         return Err("is no address another host is reached at");
     }
-    if policy
-        .networks
-        .iter()
-        .any(|network| network.contains(&address))
-    {
-        return Ok(());
-    }
-    if own.contains(&address) {
-        return Err("belongs to the node itself, and images.networks does not name it");
-    }
-    if !public(address) {
+    if !named(address, networks) && !public(address) {
         return Err("is not public, and images.networks does not name it");
     }
     Ok(())
+}
+
+fn named(address: IpAddr, networks: &[IpNet]) -> bool {
+    networks.iter().any(|network| network.contains(&address))
 }
 
 fn of_one_host(address: IpAddr) -> bool {

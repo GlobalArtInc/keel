@@ -163,31 +163,19 @@ fn delivery(
     copies: &[copy::Model],
     nodes: &[Option<String>],
 ) -> &'static str {
-    let any = |states: &[CopyState]| {
-        copies
-            .iter()
-            .any(|copy| states.iter().any(|state| copy.state == state.as_str()))
-    };
-    let undelivered = copies
-        .iter()
-        .all(|copy| copy.state == CopyState::Dropping.as_str());
+    let undelivered = copies.iter().all(|copy| copy.is(CopyState::Dropping));
     if image.state == image::DELETING {
         DELETING
     } else if undelivered && lacking(nodes, &image.arch) {
         UNSUPPORTED
     } else if undelivered {
         WAITING
-    } else if any(&[
-        CopyState::Waiting,
-        CopyState::Fetching,
-        CopyState::Checking,
-        CopyState::Converting,
-    ]) {
+    } else if copies.iter().any(copy::Model::is_going) {
         DELIVERING
-    } else if any(&[CopyState::Failed]) {
-        FAILED
-    } else {
+    } else if copies.iter().any(|copy| copy.is(CopyState::Ready)) {
         READY
+    } else {
+        FAILED
     }
 }
 
