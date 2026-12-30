@@ -15,6 +15,8 @@ on:
       - 'deploy/install.sh'
       - 'deploy/uninstall.sh'
       - 'crates/keel/**'
+      - 'crates/link/**'
+      - 'crates/system/src/cluster/**'
       - 'crates/kernel/src/http/auth.rs'
       - 'crates/kernel/src/http/proxy.rs'
   workflow_dispatch:
@@ -97,10 +99,10 @@ jobs:
           mkdir -p frontend/dist/shell
           echo '<!doctype html><title>Keel</title>' > frontend/dist/shell/index.html
 
-      - name: Build keel with demo, containers and guard
+      - name: Build keel with demo, cluster, containers and guard
         run: |
           mkdir -p "$STAND_KEEL/deploy"
-          cargo build -p keel-bin --no-default-features --features demo,containers,guard
+          cargo build -p keel-bin --no-default-features --features demo,cluster,containers,guard
           cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/"
           cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
             deploy/config-sample.yaml deploy/systemd "$STAND_KEEL/deploy/"

@@ -14,6 +14,10 @@ FAR=10.77.0.3
 FAR6=fd77::3
 INSIDE6=fd77::5:7
 NET6=fd77::5:0/112
+ROUTED=fd79::
+BEYOND=fd7a::2
+LEASER=10.78.0.1
+NODES_PORT=1501
 HARNESS=10.0.2.0/24
 SERVER_MEM=${STAND_SERVER_MEM:-6144}
 OUTSIDE_MEM=${STAND_OUTSIDE_MEM:-1536}
@@ -25,7 +29,7 @@ usage() {
 usage: hack/guard-stand/run.sh [--fetch]
 
 Proves KeelGuard on a real kernel with real connections. It boots two Debian 13 machines in
-QEMU with KVM: server, which carries keel built with the products demo, containers and guard,
+QEMU with KVM: server, which carries keel built with demo, cluster, containers and guard,
 and outside, which looks at it over a second card joined by a QEMU socket, over IPv4 and IPv6.
 The harness itself reaches both by SSH over the first card.
 
@@ -160,7 +164,7 @@ prepare() {
     | server 'mkdir -p /root/stand/bin && tar -C /root/stand -xf -'
   tar -C "$STAND_KEEL" -cf - keel deploy | server 'tar -C /root/stand/bin -xf -'
   tar -cf - net.py panel.py | outside 'mkdir -p /root/stand && tar -C /root/stand -xf -'
-  outside 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q --no-install-recommends python3 python3-h2 bind9-dnsutils iputils-ping' \
+  outside 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q --no-install-recommends python3 python3-h2 bind9-dnsutils iputils-ping radvd dnsmasq-base nftables' \
     </dev/null >"$OUT/logs/outside-packages.log" 2>&1
   outside 'ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519 && cat /root/.ssh/id_ed25519.pub' </dev/null \
     | server 'cat >>/root/.ssh/authorized_keys'
@@ -531,13 +535,27 @@ expired_back() {
 }
 panel_is_silent() { ask call guard.firewall.get '{}' && replied '.error.key == "stand.timeout"'; }
 
+stranded_keep() {
+  local what="keep over the connection $1 held since before the change"
+  if replied '.held == "timeout"' >>"$STAND_LOG" 2>&1 \
+    && on_server stray_reset_counted >>"$STAND_LOG" 2>&1; then
+    note G4 "$what" "no answer: the reset left by another card" | tee -a "$OUT/results.txt"
+  else
+    fail G4 "$what" "not a silence with the reset counted on the other card" | tee -a "$OUT/results.txt"
+  fi
+}
+
 held_keep() {
   check G4 "a held HTTP/2 connection $1 with no change" "serves a request after 6 s" "it does not" \
     replied '.idle.ok'
   check G4 "closing a port over that connection $1" "a trial" "no trial" \
     replied '.change.ok and .change.data.state == "trial"'
-  check G4 "keep over the connection $1 held since before the change" "the connection is reset" \
-    "it got through, or ended another way" replied '.held == "reset"'
+  if [ "${2:-}" = astray ]; then
+    stranded_keep "$1"
+  else
+    check G4 "keep over the connection $1 held since before the change" "the connection is reset" \
+      "it got through, or ended another way" replied '.held == "reset"'
+  fi
   check G4 "keep over a new connection $1" "kept" "refused" replied '.fresh.ok'
 }
 
@@ -557,6 +575,14 @@ rules_by_ipv6() {
     shut "$NEAR6" "$SERVER6" 8102
   check G2 "the port from another address outside the network" "silent" "it answers" \
     shut "$FAR6" "$SERVER6" 8102
+  check G2 "one IPv6 address for a UDP port" "a trial, kept" "not so" \
+    confirmed_edit udp-8104 addresses "[\"$FAR6\"]"
+  check G2 "the UDP port from that IPv6 address" "answers" "silent" \
+    says open udp "$FAR6" "$SERVER6" 8104
+  check G2 "the UDP port from another IPv6 address" "silent" "it answers" \
+    says timeout udp "$NEAR6" "$SERVER6" 8104
+  check G2 "the UDP port over IPv4 with an IPv6 address alone" "silent" "it answers" \
+    says timeout udp "$NEAR" "$SERVER" 8104
 }
 
 panel_on_ipv6() {
@@ -639,6 +665,383 @@ over_ipv6() {
   ssh_on_ipv6
   stage "neighbour discovery with the firewall on"
   neighbours G2 "with the firewall on"
+  by_link_local
+  from_a_router
+}
+
+wire_of() { "$1" "ip -o link | awk -F': ' '/$2/ { print \$2; exit }'" </dev/null; }
+link_local_of() {
+  "$1" "ip -6 -o addr show dev $2 scope link" </dev/null | awk '{ split($4, found, "/"); print found[1]; exit }'
+}
+ssh_by_link_local() {
+  outside "$(printf '%q ' ssh -o ControlPath=none -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR \
+    "root@$LINKED" "$@")" </dev/null
+}
+
+by_link_local() {
+  local server_wire server_outer outside_wire server_ll outside_ll
+  server_wire=$(wire_of server "$PANEL_WIRE_MAC")
+  server_outer=$(wire_of server "$PANEL_OUTER_MAC")
+  outside_wire=$(wire_of outside "$NODE_WIRE_MAC")
+  server_ll=$(link_local_of server "$server_wire")
+  outside_ll=$(link_local_of outside "$outside_wire")
+  LINKED=$server_ll%$outside_wire
+  stage "a neighbour coming in from a link-local address"
+  check G2 "an open port from a link-local address" "open" "not open" opens - "$LINKED" 8101
+  check G2 "a closed port from a link-local address" "silent" "it answers" shut - "$LINKED" 8103
+  check G2 "a port for the link-local network" "a trial, kept" "not so" \
+    confirmed_edit tcp-8102 addresses '["fe80::/10"]'
+  check G2 "that port from a link-local address" "open" "not open" opens - "$LINKED" 8102
+  check G2 "that port from a routed IPv6 address" "silent" "it answers" shut "$NEAR6" "$SERVER6" 8102
+  check G5 "closing a port from the panel" "a trial" "no trial" trial_begins edit tcp-8101 server
+  check G5 "keel guard keep over a new SSH connection from a link-local address" "kept" "refused" \
+    kept_over_ssh ssh_by_link_local
+  check G5 "opening it again" "applied without a trial" "not applied" applies edit tcp-8101 everyone
+  step card_first "$server_wire" "$outside_ll"
+  panel_by_link_local "$outside_ll" "its card first" reset
+  step card_no_longer_first "$server_wire"
+  step card_first "$server_outer" "$outside_ll"
+  step count_stray_resets "$server_outer" "$outside_ll"
+  panel_by_link_local "$outside_ll" "another card first" astray
+  step stop_counting_resets
+  step card_no_longer_first "$server_outer"
+}
+panel_by_link_local() {
+  local VIA_HOST=$LINKED
+  check G4 "the way in from a link-local address, $2" "direct, from that address" "told otherwise" \
+    enters direct "$1"
+  ask held-edit tcp-8101 server
+  held_keep "over link-local, $2" "$3"
+  check G4 "the port confirmed over link-local, $2" "silent" "it answers" shut - "$LINKED" 8101
+  check G4 "opening it again over link-local, $2" "applied without a trial" "not applied" \
+    applies edit tcp-8101 everyone
+}
+
+router_on() {
+  local wire
+  wire=$(wire_of outside "$NODE_WIRE_MAC") || return 1
+  outside 'cat >/root/stand/radvd.conf' <<EOF || return 1
+interface $wire {
+  AdvSendAdvert on;
+  AdvManagedFlag on;
+  MinRtrAdvInterval 3;
+  MaxRtrAdvInterval 5;
+  AdvDefaultLifetime 30;
+  prefix $ROUTED/64 {
+    AdvOnLink on;
+    AdvAutonomous on;
+    AdvValidLifetime 60;
+    AdvPreferredLifetime 30;
+  };
+};
+EOF
+  outside 'cat >/root/stand/dnsmasq.conf' <<EOF || return 1
+port=0
+interface=$wire
+bind-interfaces
+log-dhcp
+dhcp-authoritative
+dhcp-range=${ROUTED}1000,${ROUTED}1fff,64,2m
+dhcp-range=${LEASER%.1}.100,${LEASER%.1}.120,255.255.255.0,2m
+dhcp-option=3
+EOF
+  outside "ip addr add $LEASER/24 dev $wire \
+    && ip -6 addr add ${ROUTED}1/64 dev $wire nodad && ip -6 addr add $BEYOND/128 dev lo \
+    && sysctl -qw net.ipv6.conf.all.forwarding=1 \
+    && systemd-run --quiet --unit=stand-router radvd -n -m stderr -C /root/stand/radvd.conf -p /run/stand-radvd.pid \
+    && systemd-run --quiet --unit=stand-dhcp dnsmasq -k --conf-file=/root/stand/dnsmasq.conf" </dev/null
+}
+router_off() {
+  outside 'journalctl --no-pager -u stand-router -u stand-dhcp; systemctl stop stand-router stand-dhcp' </dev/null
+}
+
+routed_addresses() {
+  server "ip -6 -o addr show dev $SERVER_WIRE scope global" </dev/null | grep -F " $ROUTED"
+}
+advertised_line() { routed_addresses | grep '/64 ' | head -n 1; }
+leased_line() { routed_addresses | grep '/128 ' | head -n 1; }
+address_in() { awk '{ split($4, found, "/"); print found[1] }' <<<"$1"; }
+has_advertised() { [ -n "$(address_in "$(advertised_line)")" ]; }
+has_leased() { [ -n "$(address_in "$(leased_line)")" ]; }
+router_route() { server "ip -6 route show default dev $SERVER_WIRE proto ra" </dev/null; }
+has_router_route() { router_route | grep -E '^default .*via fe80:'; }
+advertised_is_renewed() {
+  local line left
+  line=$(advertised_line) || return 1
+  echo "$line"
+  [ "$(address_in "$line")" = "$1" ] || return 1
+  left=$(grep -oE 'valid_lft [0-9]+' <<<"$line" | awk '{ print $2 }')
+  [ -n "$left" ] && [ "$left" -le 60 ]
+}
+route_is_renewed() {
+  local line left
+  line=$(router_route) || return 1
+  echo "$line"
+  left=$(grep -oE 'expires -?[0-9]+' <<<"$line" | awk '{ print $2 }')
+  [ -n "$left" ] && [ "$left" -gt 0 ] && [ "$left" -le 30 ]
+}
+leased_is() { [ "$(address_in "$(leased_line)")" = "$1" ]; }
+asked6() {
+  local said
+  said=$(outside 'journalctl --no-pager -o cat -u stand-dhcp' </dev/null) || return 1
+  grep -c " $1(" <<<"$said" || true
+}
+lease6_is_renewed() {
+  local solicits renews
+  solicits=$(asked6 DHCPSOLICIT) || return 1
+  renews=$(asked6 DHCPRENEW) || return 1
+  echo "solicits $2 then $solicits, renewals $3 then $renews"
+  leased_is "$1" && [ "$solicits" -eq "$2" ] && [ "$renews" -gt "$3" ]
+}
+answers_a_ping() { outside "ping -6 -c 2 -W 3 -I $BEYOND $1" </dev/null; }
+reached_from_beyond() {
+  check "$1" "a ping to the $3 address, from beyond the router $4" "answered" "not answered" \
+    eventually 30 answers_a_ping "$2"
+  check "$1" "an open port on the $3 address, from beyond the router $4" "open" "not open" \
+    eventually 30 opens "$BEYOND" "$2" 8101
+  check "$1" "a closed port on the $3 address $4" "silent" "it answers" shut "$BEYOND" "$2" 8103
+}
+
+closed_rule() { trial_begins close "$1" && keeps "$(got .data.id)"; }
+listed_ports() {
+  ask call guard.port.list '{"page":1,"pageSize":500}' && replied '.ok and (.data.data | type == "array")'
+}
+remove_rule() {
+  local port=$1 what="removing the rule of port $1/udp"
+  if ! listed_ports >>"$STAND_LOG" 2>&1; then
+    fail G2 "$what" "the list of ports was not read" | tee -a "$OUT/results.txt"
+  elif replied --arg id "udp-$port" 'any(.data.data[]; .id == $id and .isRule)' >>"$STAND_LOG" 2>&1; then
+    check G2 "$what" "no rule left" "refused" closed_rule "udp-$port"
+  else
+    note G2 "$what" "there is no such rule to remove" | tee -a "$OUT/results.txt"
+  fi
+}
+rules_close_port_68() {
+  remove_rule 68
+  remove_rule 546
+  check G2 "the loaded rules then" "no rule names 68 or 546, the lines for DHCP replies stand" \
+    "not so" on_server dhcp_lines_alone
+}
+
+lease_line() {
+  server "ip -4 -o addr show dev $SERVER_WIRE dynamic" </dev/null | grep -F " ${LEASER%.1}." | head -n 1
+}
+has_lease() { [ -n "$(address_in "$(lease_line)")" ]; }
+lease_is() {
+  local line
+  line=$(lease_line) || return 1
+  echo "$line"
+  [ "$(address_in "$line")" = "$1" ]
+}
+watch_dhcp() {
+  server "timeout $1 tcpdump --immediate-mode -Unlni $SERVER_WIRE 'udp port 67 or udp port 68'" \
+    </dev/null >"$OUT/logs/dhcp4-$2.log" 2>&1 &
+  WATCH=$!
+}
+watched() {
+  wait "$WATCH" || log "the watch of DHCP ended: $?"
+}
+exchanged() {
+  local lease=${2//./\\.} asked=${3//./\\.} from
+  from=$lease
+  [ "$3" != 255.255.255.255 ] || from="(0\.0\.0\.0|$lease)"
+  grep -E "IP $from\.68 > $asked\.67: " "$OUT/logs/dhcp4-$1.log" \
+    && grep -E "IP ${LEASER//./\\.}\.67 > $lease\.68: " "$OUT/logs/dhcp4-$1.log"
+}
+replies_passed() { server "nft list chain inet stand_seen $1" </dev/null | grep -oE 'packets [1-9][0-9]*'; }
+renewal_not_read() {
+  cat "$OUT/logs/dhcp4-deaf.log"
+  awk -v server="$LEASER.67" -v everyone=255.255.255.255.67: '
+    $5 == server ":" { asked = 1; answered = 0; next }
+    asked && $3 == server { answered = 1; next }
+    $5 == everyone { if (answered) found = 1; asked = 0; answered = 0 }
+    END { exit !found }
+  ' "$OUT/logs/dhcp4-deaf.log"
+}
+
+lease_is_rebound() {
+  local lease=$1
+  stage "a DHCPv4 lease with its server silent to renewals"
+  step count_lease_replies "$LEASER"
+  outside "nft add table inet stand_silent \
+    && nft add chain inet stand_silent input '{ type filter hook input priority 0; }' \
+    && nft add rule inet stand_silent input ip daddr $LEASER udp dport 67 drop" </dev/null
+  watch_dhcp 150 rebind
+  watched
+  check G2 "the lease 150 s into that silence, rebound before the filter" "the same, kept" \
+    "gone or another" lease_is "$lease"
+  check G2 "the rebind" "asked of everyone by broadcast, and answered" "not so" \
+    exchanged rebind "$lease" 255.255.255.255
+  check G2 "the reply to the rebind past the firewall, new to connection tracking" "counted" \
+    "not counted" replies_passed input
+  outside 'nft delete table inet stand_silent' </dev/null
+}
+
+lease_with_replies_dropped() {
+  local lease=$1 kept="lost" dropped
+  stage "a DHCPv4 lease with its replies dropped by another table"
+  step deafen "$LEASER"
+  watch_dhcp 170 deaf
+  watched
+  check G2 "a renewal answered while every reply is dropped behind the firewall" \
+    "the answer not read, everyone asked next" "not so" renewal_not_read
+  ! lease_is "$lease" >>"$STAND_LOG" 2>&1 \
+    || kept="kept: the client reads the answer to a rebind before the filter"
+  dropped=$(server 'nft list table inet stand_deaf' </dev/null | grep -oE 'packets [0-9]+' | head -n 1)
+  note G2 "the lease with every reply dropped behind the firewall ($dropped)" \
+    "$kept" | tee -a "$OUT/results.txt"
+  step hear_again
+}
+
+from_a_router() {
+  local leased_at solicits renews advertised leased lease
+  SERVER_WIRE=$(wire_of server "$PANEL_WIRE_MAC")
+  stage "an address and a route from a router, with the firewall on"
+  check G2 "the firewall before the router appears" "on" "not on" firewall_is on
+  rules_close_port_68
+  step listen_to_router "$SERVER_WIRE"
+  check G2 "a router with short lifetimes on the other machine" "advertises and leases" \
+    "did not start" router_on
+  check G2 "an IPv6 address by router advertisement" "assigned" "none" eventually 60 has_advertised
+  check G2 "a default route from the router" "there" "none" eventually 30 has_router_route
+  check G2 "an IPv6 address by DHCPv6" "leased" "none" eventually 90 has_leased
+  leased_at=$SECONDS
+  solicits=$(asked6 DHCPSOLICIT)
+  renews=$(asked6 DHCPRENEW)
+  check G2 "an IPv4 address by DHCP, read before the filter" "leased" "none" eventually 150 has_lease
+  lease=$(address_in "$(lease_line || true)")
+  step count_lease_replies "$LEASER"
+  watch_dhcp 100 renew
+  advertised=$(address_in "$(advertised_line || true)")
+  leased=$(address_in "$(leased_line || true)")
+  reached_from_beyond G2 "$advertised" advertised "at first"
+  reached_from_beyond G2 "$leased" DHCPv6 "at first"
+  watched
+  sleep_until $((leased_at + 150))
+  check G2 "the IPv4 lease after 150 s, which the client can rebind before the filter" \
+    "the same, kept" "gone or another" lease_is "$lease"
+  check G2 "the renewal" "asked of the server alone, and answered" "not so" \
+    exchanged renew "$lease" "$LEASER"
+  check G2 "the advertised address after its lifetime of 60 s" "the same, renewed" \
+    "gone or not renewed" advertised_is_renewed "$advertised"
+  check G2 "the default route after its lifetime of 30 s" "there, renewed" "gone or not renewed" \
+    route_is_renewed
+  check G2 "the DHCPv6 lease 150 s after it was given, longer than its 120 s" \
+    "the same, renewed with no new solicit" "gone, another, not renewed or asked anew" \
+    lease6_is_renewed "$leased" "$solicits" "$renews"
+  check G2 "the reply to a renewal of DHCPv6 past the firewall, new to connection tracking" \
+    "counted" "not counted" replies_passed input6
+  reached_from_beyond G2 "$advertised" advertised "after the lifetimes"
+  reached_from_beyond G2 "$leased" DHCPv6 "after the lifetimes"
+
+  stage "reboot with a router on the wire"
+  reboot_server
+  eventually 90 wire_is_up
+  check G6 "the firewall after the reboot" "on" "not on" eventually 90 firewall_is on
+  check G6 "the advertised address after the reboot" "assigned" "none" eventually 90 has_advertised
+  check G6 "the default route after the reboot" "there" "none" eventually 30 has_router_route
+  check G6 "the DHCPv6 address after the reboot" "leased" "none" eventually 90 has_leased
+  advertised=$(address_in "$(advertised_line || true)")
+  leased=$(address_in "$(leased_line || true)")
+  reached_from_beyond G6 "$advertised" advertised "after the reboot"
+  reached_from_beyond G6 "$leased" DHCPv6 "after the reboot"
+  check G6 "an IPv4 address after the reboot, read before the filter" "leased" "none" \
+    eventually 90 has_lease
+  check G6 "the loaded rules after the reboot" "no rule names 68 or 546" "not so" \
+    on_server dhcp_lines_alone
+  lease=$(address_in "$(lease_line || true)")
+  lease_is_rebound "$lease"
+  lease_with_replies_dropped "$lease"
+  router_off >"$OUT/logs/router.log" 2>&1 || log "the router did not stop"
+}
+
+nodes_are_heard() { on_server nodes_listen; }
+invite_node() {
+  on_server invite >"$WORK/invite" || return 1
+  jq -e '.ok and (.data.command | test("sha256:[0-9a-f]{64}"))' "$WORK/invite" >/dev/null
+}
+join_node() {
+  local fingerprint id key ca
+  id=$(jq -er .data.id "$WORK/invite") || return 1
+  key=$(jq -er .data.key "$WORK/invite") || return 1
+  ca=$(jq -er .data.command "$WORK/invite" | grep -oE 'sha256:[0-9a-f]{64}' | head -n 1) || return 1
+  tar -C "$STAND_KEEL" -cf - keel deploy | outside 'mkdir -p /root/node && tar -C /root/node -xf -' || return 1
+  printf '%s\n' "$key" | outside 'umask 077; cat >/root/node/key' || return 1
+  outside "cd /root/node && { nohup bash -c 'bash deploy/install.sh --node --binary /root/node/keel --panel $SERVER:$NODES_PORT --ca $ca --key-file /root/node/key --yes; echo \$? >join.status' >join.log 2>&1 </dev/null & }" </dev/null || return 1
+  eventually 900 outside 'test -s /root/node/join.status || grep -q "fingerprint of its key" /root/node/join.log' </dev/null || return 1
+  fingerprint=$(outside 'grep -A 2 "fingerprint of its key" /root/node/join.log' </dev/null \
+    | grep -oE 'sha256:[0-9a-f]{64}') || return 1
+  on_server approve "$id" "$fingerprint" || return 1
+  eventually 900 outside 'test -s /root/node/join.status' </dev/null || return 1
+  [ "$(outside 'cat /root/node/join.status' </dev/null)" = 0 ]
+}
+node_is_linked() {
+  outside '/opt/keel/bin/current agent status' </dev/null | grep '^link: connected since ' || return 1
+  on_server node_connected "$NEAR"
+}
+restart_link() { outside 'systemctl restart keel-link.service' </dev/null; }
+links_anew() { restart_link && eventually 120 node_is_linked; }
+stays_unlinked() {
+  restart_link || return 1
+  sleep 20
+  ! node_is_linked
+}
+
+a_node() {
+  local started id to_far="[\"$FAR\"]" to_near="[\"$NEAR\"]"
+  stage "a node of the panel"
+  step cluster_on "$SERVER"
+  check G2 "the firewall with the section cluster" "on" "not on" eventually 60 firewall_is on
+  check G2 "inviting a node" "a key and a command" "refused" invite_node
+  check G2 "the port of the nodes after the invitation" "listening" "nothing listens" \
+    eventually 90 nodes_are_heard
+  check G2 "that port with no rule for the nodes" "silent" "it answers" shut "$NEAR" "$SERVER" "$NODES_PORT"
+  check G2 "a rule for the service nodes" "applied without a trial" "not applied" applies \
+    call guard.port.open '{"service":"nodes","openTo":"everyone","addresses":[],"accept":[]}'
+  check G2 "the port of the nodes with that rule" "open" "not open" \
+    eventually 30 opens "$NEAR" "$SERVER" "$NODES_PORT"
+  check G2 "a node joins with the firewall on" "installed and approved" "it did not join" join_node
+  outside 'cat /root/node/join.log' </dev/null >"$OUT/logs/node-join.log" 2>&1 || log "no log of the joining"
+  check G2 "the link of the node" "connected" "not connected" eventually 120 node_is_linked
+
+  stage "turning on with a node joined"
+  check G2 "turning off" "accepted" "refused" accepted call guard.firewall.off '{}'
+  check G2 "turning on with the port of the nodes listening" "a trial" "refused" \
+    trial_begins on '{"tcp-8103":"server"}' '[]'
+  check G2 "keep" "kept" "refused" keeps "$(got .data.id)"
+  check G2 "a closed port" "silent" "it answers" shut_both 8103
+  check G2 "the node over a new connection through the rules" "connected" "not connected" links_anew
+
+  stage "the port of the nodes closed to the node"
+  ask edit nodes addresses "$to_far"
+  check G5 "nodes opened to another address alone, without accept" "refused, the node named" \
+    "taken, or refused for something else" loses_exactly nodes "$NEAR"
+  started=$SECONDS
+  check G5 "the same with accept" "a trial" "no trial" \
+    trial_begins edit nodes addresses "$to_far" '["nodes"]'
+  id=$(got .data.id)
+  check G5 "a new connection of the node in the trial" "not answered" "answered" \
+    shut "$NEAR" "$SERVER" "$NODES_PORT"
+  check G5 "the link restarted in the trial" "does not come back" "it connected" stays_unlinked
+  sleep_until $((started + TRIAL + 5))
+  check G5 "what the panel says once nothing confirmed" "it expired, the firewall on" \
+    "something else" expired_back "$id"
+  check G5 "the node after that" "connected again" "still cut off" links_anew
+
+  stage "the port of the nodes open to the node alone"
+  check G5 "nodes opened to the address of the node" "a trial, nobody lost" "refused" \
+    trial_begins edit nodes addresses "$to_near"
+  check G5 "keep" "kept" "refused" keeps "$(got .data.id)"
+  check G5 "the node over a new connection" "connected" "not connected" links_anew
+  check G5 "the port of the nodes from another address" "silent" "it answers" \
+    shut "$FAR" "$SERVER" "$NODES_PORT"
+  reboot_server
+  eventually 90 wire_is_up
+  check G6 "the node after a reboot of the server" "connected" "not connected" \
+    eventually 240 node_is_linked
+  check G6 "the port of the nodes from another address after the reboot" "silent" "it answers" \
+    shut "$FAR" "$SERVER" "$NODES_PORT"
 }
 
 through_a_proxy() {
@@ -870,3 +1273,4 @@ through_a_proxy
 locks_out
 off_and_removal
 other_engine
+a_node

@@ -6,7 +6,7 @@ usage() {
 usage: server.sh <step> [argument...]
 
 Runs as root inside the throwaway Debian 13 machine that carries keel. bin/ beside it
-holds the keel binary, built with demo, containers and guard, and the deploy directory
+holds the keel binary, built with demo, cluster, containers and guard, and the deploy directory
 of the release; run.sh puts them there and names the step.
 EOF
 }
@@ -31,7 +31,7 @@ answers() { ctl keel.product.list | jq -e 'has("data")' >/dev/null; }
 
 prepare() {
   apt-get update -q
-  apt-get install -y -q --no-install-recommends jq curl ca-certificates python3 tmux openssl iputils-ping
+  apt-get install -y -q --no-install-recommends jq curl ca-certificates python3 tmux openssl iputils-ping tcpdump
 }
 
 install_keel() {
@@ -292,6 +292,65 @@ trust_proxy() {
   systemctl restart keel.service
   eventually 90 answers
 }
+
+card_first() {
+  ip -6 route add fe80::/64 dev "$1" metric 128
+  ip -6 route show fe80::/64
+  ip -6 route get "$2" | grep -F " dev $1 "
+}
+card_no_longer_first() { ip -6 route del fe80::/64 dev "$1" metric 128; }
+count_stray_resets() {
+  nft add table inet stand_stray
+  nft add chain inet stand_stray output '{ type filter hook output priority 0; }'
+  nft add rule inet stand_stray output oifname "$1" ip6 daddr "$2" tcp sport 1500 \
+    'tcp flags & rst == rst' counter
+}
+stray_reset_counted() { nft list table inet stand_stray | grep -E 'packets [1-9]'; }
+stop_counting_resets() { nft delete table inet stand_stray; }
+
+listen_to_router() {
+  local dir=/etc/systemd/network/10-netplan-wire.network.d
+  [ -f /run/systemd/network/10-netplan-wire.network ] || return 1
+  mkdir -p "$dir"
+  printf '%s\n' '[Network]' DHCP=ipv4 IPv6AcceptRA=yes '' '[DHCPv4]' UseRoutes=no UseGateway=no UseDNS=no \
+    '' '[IPv6AcceptRA]' RouteMetric=50 >"$dir/stand.conf"
+  networkctl reload
+  networkctl reconfigure "$1"
+}
+
+dhcp_lines_alone() {
+  local chain
+  chain=$(nft list chain inet keel_guard now) || return 1
+  printf '%s\n' "$chain"
+  grep -q 'udp sport 67 udp dport 68 accept' <<<"$chain" || return 1
+  grep -q 'ip6 saddr fe80::/10 udp dport 546 accept' <<<"$chain" || return 1
+  ! grep 'udp dport' <<<"$chain" | grep -v -e 'udp sport 67' -e 'saddr fe80::/10' | grep -Ew '68|546'
+}
+count_lease_replies() {
+  nft delete table inet stand_seen 2>/dev/null || true
+  nft add table inet stand_seen
+  nft add chain inet stand_seen input '{ type filter hook input priority 10; }'
+  nft add chain inet stand_seen input6 '{ type filter hook input priority 10; }'
+  nft add rule inet stand_seen input ip saddr "$1" udp sport 67 udp dport 68 ct state new counter
+  nft add rule inet stand_seen input6 ip6 saddr fe80::/10 udp sport 547 udp dport 546 \
+    ct state new counter
+}
+deafen() {
+  nft add table inet stand_deaf
+  nft add chain inet stand_deaf input '{ type filter hook input priority 10; }'
+  nft add rule inet stand_deaf input ip saddr "$1" udp sport 67 udp dport 68 counter drop
+}
+hear_again() { nft delete table inet stand_deaf; }
+
+cluster_on() {
+  printf '\ncluster:\n  listen: "[::]:1501"\n  address: "%s:1501"\n' "$1" >>/etc/keel/config.yaml
+  systemctl restart keel.service
+  eventually 120 answers
+}
+invite() { ctl cluster.node.invite --as "$ADMIN" name=outside; }
+approve() { ctl cluster.node.approve --as "$ADMIN" "id=$1" "fingerprint=$2"; }
+nodes_listen() { [ -n "$(ss -Hltn 'sport = :1501')" ]; }
+node_connected() { ss -Htn state established '( sport = :1501 )' | grep -F "$1"; }
 
 console() {
   useradd --create-home --shell /bin/bash --groups sudo person
