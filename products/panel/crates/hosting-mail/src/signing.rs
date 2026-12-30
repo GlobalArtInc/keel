@@ -22,7 +22,7 @@ use crate::component::has_own_filter;
 use crate::host::detail;
 use crate::key::{self, STATE_NEW, STATE_RETIRED, STATE_SIGNING, Sealed};
 use crate::keys::Name;
-use crate::lookup_dns::{Dns, Unanswered};
+use crate::lookup_dns::{Dns, Looks, Unanswered};
 use crate::ops::{
     ENTRIES_MAX, ERROR_NOT_FOUND, ERROR_POLICY, ERROR_UNSUPPORTED, KEY_MAKE, KEY_PLACE, KEY_REMOVE,
     KeyName, Made, Placed, ROWS_MAX, Removed, SIGN_SET, SIGN_STATE, SealedKey, Signer, Signers,
@@ -41,7 +41,6 @@ const MADE_AT_ONCE: usize = 50;
 const PUBLISHED_AT_ONCE: usize = 100;
 const LOOKED_AT_ONCE: usize = 16;
 const LOOK_AT_ONE: Duration = Duration::from_secs(10);
-const LOOKS_FOR: Duration = Duration::from_secs(25);
 const HEALS_FOR: Duration = Duration::from_secs(30);
 const LONGEST: &str = "keel00000000-00";
 const SETTLES: TimeDelta = TimeDelta::seconds(20);
@@ -170,7 +169,7 @@ struct Holder {
 
 struct Looked {
     place: usize,
-    is_in_time: bool,
+    is_whole: bool,
     is_there: bool,
     row: key::Model,
 }
@@ -343,8 +342,8 @@ impl Signing {
         Ok(Making::Made)
     }
 
-    pub(crate) async fn reconcile(&self, db: &Db, dns: Option<&dyn Dns>) {
-        let outcome = match self.reconciled(db, dns).await {
+    pub(crate) async fn reconcile(&self, db: &Db, looks: Option<Looks<'_>>) {
+        let outcome = match self.reconciled(db, looks).await {
             Err(error) if is_not_set_up(&error) && self.is_beside_a_filter().await => {
                 self.seen_now().take(&beside_a_filter(), &Table::default());
                 Ok(())
@@ -358,11 +357,11 @@ impl Signing {
         });
     }
 
-    async fn reconciled(&self, db: &Db, dns: Option<&dyn Dns>) -> Result<()> {
+    async fn reconciled(&self, db: &Db, looks: Option<Looks<'_>>) -> Result<()> {
         let now = self.attached()?.clock.now();
         let last = self.turn.lock().await.looked_up_to.clone();
-        let (visible, last) = match dns {
-            Some(dns) => visible(db, dns, now, last).await?,
+        let (visible, last) = match looks {
+            Some(looks) => visible(db, looks, now, last).await?,
             None => (Vec::new(), last),
         };
         let mut turn = self.turn(db).await?;
@@ -756,7 +755,7 @@ async fn keyless(db: &Db) -> Result<Vec<String>> {
 
 async fn visible(
     db: &Db,
-    dns: &dyn Dns,
+    looks: Looks<'_>,
     now: DateTime<Utc>,
     last: Option<String>,
 ) -> Result<(Vec<key::Model>, Option<String>)> {
@@ -782,19 +781,29 @@ async fn visible(
         .into_iter()
         .map(|row| (row.id, row.name))
         .collect();
-    let until = Instant::now() + LOOKS_FOR;
+    let (there, asked) = look_at(looks, rows, &names).await;
+    Ok((there, asked.or(last)))
+}
+
+async fn look_at(
+    looks: Looks<'_>,
+    rows: Vec<key::Model>,
+    names: &BTreeMap<String, String>,
+) -> (Vec<key::Model>, Option<String>) {
+    let Looks { dns, until } = looks;
     let mut looked: Vec<Looked> = stream::iter(rows)
         .enumerate()
         .map(|(place, row)| {
             let name = names.get(&row.domain_id);
             async move {
+                let is_whole = Instant::now() + LOOK_AT_ONE <= until;
                 let is_there = match name {
                     Some(name) => timeout(LOOK_AT_ONE, is_published(dns, name, &row)).await,
                     None => Ok(false),
                 };
                 Looked {
                     place,
-                    is_in_time: Instant::now() < until,
+                    is_whole,
                     is_there: is_there.unwrap_or(false),
                     row,
                 }
@@ -804,10 +813,10 @@ async fn visible(
         .collect()
         .await;
     looked.sort_by_key(|look| look.place);
-    let whole = looked.iter().take_while(|look| look.is_in_time);
-    let last = whole.last().map(|look| look.row.id.clone()).or(last);
+    let whole = looked.iter().take_while(|look| look.is_whole);
+    let asked = whole.last().map(|look| look.row.id.clone());
     let there = looked.into_iter().filter(|look| look.is_there);
-    Ok((there.map(|look| look.row).collect(), last))
+    (there.map(|look| look.row).collect(), asked)
 }
 
 fn after(order: &[String], last: Option<&str>) -> usize {
@@ -890,9 +899,14 @@ fn signer(
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
+    use std::net::IpAddr;
+
+    use keel::sdk::tokio::time::{sleep, timeout_at};
     use keel::types::ErrorCode;
 
     use super::*;
+    use crate::lookup_dns::{Answer, Family, Wanted};
 
     const NAMES: [&str; 3] = ["alpha.test", "beta.test", "gamma.test"];
 
@@ -1111,5 +1125,84 @@ mod tests {
             assert_eq!(after(&order, last), place, "{last:?}");
         }
         assert_eq!(after(&[], Some("a")), 0);
+    }
+
+    struct Slow {
+        answers: String,
+        until: Instant,
+    }
+
+    #[async_trait]
+    impl Dns for Slow {
+        async fn mx(&self, _: &str) -> Answer<(u16, String)> {
+            Err(Unanswered)
+        }
+
+        async fn txt(&self, name: &str, _: Wanted) -> Answer<String> {
+            let answer = async {
+                if name != self.answers {
+                    pending::<()>().await;
+                }
+                sleep(Duration::from_secs(1)).await;
+                vec!["v=DKIM1; k=rsa; p=QUJD".to_owned()]
+            };
+            timeout_at(self.until, answer).await.map_err(|_| Unanswered)
+        }
+
+        async fn addresses(&self, _: &str, _: Family) -> Answer<IpAddr> {
+            Err(Unanswered)
+        }
+
+        async fn names(&self, _: IpAddr) -> Answer<String> {
+            Err(Unanswered)
+        }
+    }
+
+    fn unseen(id: String) -> key::Model {
+        key::Model {
+            account_id: Id::generate().to_string(),
+            domain_id: format!("id of {id}"),
+            id,
+            selector: "keel20261230".to_owned(),
+            public_key: "QUJD".to_owned(),
+            sealed: Sealed(String::new()),
+            state: STATE_NEW.to_owned(),
+            created_at: Utc::now(),
+            published_at: None,
+            seen_at: None,
+            signing_at: None,
+            retired_at: None,
+            error: None,
+        }
+    }
+
+    #[keel::sdk::tokio::test(crate = "keel::sdk::tokio", start_paused = true)]
+    async fn a_look_the_resolver_had_no_time_for_is_not_counted_so_every_key_gets_its_turn() {
+        let rows: Vec<key::Model> = (0..60).map(|row| unseen(format!("k{row:02}"))).collect();
+        let order: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+        let names: BTreeMap<String, String> = rows
+            .iter()
+            .map(|row| (row.domain_id.clone(), format!("{}.test", row.id)))
+            .collect();
+        let mut last: Option<String> = None;
+        for (left, asked, there) in [
+            (12, "k15", None),
+            (5, "k15", None),
+            (12, "k31", None),
+            (12, "k47", Some("k59")),
+        ] {
+            let until = Instant::now() + Duration::from_secs(left);
+            let dns = Slow {
+                answers: records::key_host("k59.test", "keel20261230"),
+                until,
+            };
+            let mut turn = rows.clone();
+            turn.rotate_left(after(&order, last.as_deref()));
+            let (found, whole) = look_at(Looks { dns: &dns, until }, turn, &names).await;
+            last = whole.or(last);
+            assert_eq!(last.as_deref(), Some(asked));
+            let found: Vec<&str> = found.iter().map(|row| row.id.as_str()).collect();
+            assert_eq!(found.first().copied(), there, "{asked}");
+        }
     }
 }

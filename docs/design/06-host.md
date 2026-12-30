@@ -2588,8 +2588,9 @@ the rest and repeats whatever did not succeed:
    again every ten minutes.
 3. A new key begins to sign when the resolver of the server answers with one record at its name, and this
    record holds this very key. A lookup that fails counts as no record. Before that the letters leave as
-   they did, so a domain loses nothing while it waits. The lookups of a run take about 25 seconds, and the
-   next run goes on after the last key this one has asked about, so every key gets its turn. A resolver
+   they did, so a domain loses nothing while it waits. The lookups of a run end after 30 seconds, and the
+   next run goes on after the last key this one had the whole 10 seconds of a lookup for, so every key
+   gets its turn, also behind domains whose servers do not answer. A resolver
    that is the server itself also answers for a zone that is held here and delegated elsewhere, so such a
    domain may begin to sign while the world does not see its key. That is harmless: a signature whose key
    cannot be found counts as none (RFC 6376).
@@ -2605,7 +2606,9 @@ the system stays, locked, and `hosting_user_removal` keeps its name, uid and hom
 user is gone by then. The panel tries again after 5 seconds and then ever more rarely, every five minutes
 at most, also after its restart, and removes the account once the table is written, provided that its uid
 and home are still the ones kept. Until then the problem `hosting.user.removal` names the account and the
-reason. After a restore of the panel no account is removed by such a row, because it may have been given to
+reason, or `hosting.user.removal_not_locked` when the account could not even be locked. When a user has
+been made under this name since, the account is that user's: it is neither locked nor removed, and the row
+goes. After a restore of the panel no account is removed by such a row, because it may have been given to
 somebody since: the problem `hosting.user.removal_restored` leaves it to an administrator and goes away
 once the server has no such account.
 

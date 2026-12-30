@@ -568,7 +568,7 @@ impl Effects {
             error: reason(&error),
             created_at: self.clock.now(),
         };
-        self.hold_back(db, origin, owed, claim).await
+        self.hold_back(db, origin, owed, claim).await.map(drop)
     }
 
     async fn hold_back(
@@ -577,23 +577,27 @@ impl Effects {
         origin: &Origin,
         mut owed: removal::Model,
         claim: Claim<'_>,
-    ) -> Result<()> {
-        let host = self.host.on(origin.clone());
-        let shut = self.shut(&host.users(), &owed.name, claim).await;
+    ) -> Result<Option<String>> {
+        let shut = self.shut(db, origin, &owed.name, claim).await;
         match shut {
-            Ok(None) => return removal::over(db, &owed.id).await,
+            Ok(None) => return removal::over(db, &owed.id).await.map(|()| None),
             Ok(Some(found)) => {
                 owed.uid.get_or_insert(i64::from(found.uid));
                 owed.home.get_or_insert(found.home);
                 owed.locked = true;
             }
-            Err(error) => tracing::error!(
-                user = owed.name.as_str(),
-                error = %error,
-                "the account of a deleted hosting user is neither removed nor locked; it is tried again"
-            ),
+            Err(error) => {
+                tracing::error!(
+                    user = owed.name.as_str(),
+                    error = %error,
+                    "the account of a deleted hosting user is neither removed nor locked; it is tried again"
+                );
+                owed.error = reason(&error);
+            }
         }
-        removal::owe(db, owed).await
+        let why = owed.error.clone();
+        removal::owe(db, owed).await?;
+        Ok(Some(why))
     }
 
     pub(crate) async fn finish_removals(self, db: Db) {
@@ -665,15 +669,13 @@ impl Effects {
                 let removed = self.remove_one(db, origin, &row.name, claim).await;
                 removed.map(|()| true)
             }
+            Some(why) if row.locked => return Ok(Some(why.to_owned())),
             Some(why) => {
-                if !row.locked {
-                    let owed = removal::Model {
-                        error: why.to_owned(),
-                        ..row.clone()
-                    };
-                    self.hold_back(db, origin, owed, claim).await?;
-                }
-                return Ok(Some(why.to_owned()));
+                let owed = removal::Model {
+                    error: why.to_owned(),
+                    ..row.clone()
+                };
+                return self.hold_back(db, origin, owed, claim).await;
             }
         };
         match is_gone {
@@ -694,18 +696,7 @@ impl Effects {
         let users = host.users();
         let tx = begin(db).await?;
         hold_name(&tx, name).await?;
-        let taken = user::Entity::find()
-            .filter(user::Column::Name.eq(name))
-            .one(&tx)
-            .await?;
-        if taken
-            .as_ref()
-            .is_some_and(|row| user::made(row) || self.making.made(&row.id).is_some())
-        {
-            tracing::warn!(
-                user = name,
-                "another hosting user made an account of this name before the removal came; it is not removed"
-            );
+        if self.is_taken(&tx, name).await? {
             return commit(tx).await;
         }
         let removed = delete_with_retry(
@@ -728,6 +719,22 @@ impl Effects {
         Ok(())
     }
 
+    async fn is_taken(&self, tx: &Db, name: &str) -> Result<bool> {
+        let row = user::Entity::find()
+            .filter(user::Column::Name.eq(name))
+            .one(tx)
+            .await?;
+        let is_taken =
+            row.is_some_and(|row| user::made(&row) || self.making.made(&row.id).is_some());
+        if is_taken {
+            tracing::warn!(
+                user = name,
+                "another hosting user made an account of this name before the removal came; it is left as it is"
+            );
+        }
+        Ok(is_taken)
+    }
+
     async fn told(&self, db: &Db) -> Result<()> {
         let mut attempt = 1;
         loop {
@@ -746,7 +753,24 @@ impl Effects {
         }
     }
 
-    async fn shut(&self, users: &Users<'_>, name: &str, claim: Claim<'_>) -> Result<Option<User>> {
+    async fn shut(
+        &self,
+        db: &Db,
+        origin: &Origin,
+        name: &str,
+        claim: Claim<'_>,
+    ) -> Result<Option<User>> {
+        let host = self.host.on(origin.clone());
+        let tx = begin(db).await?;
+        hold_name(&tx, name).await?;
+        if self.is_taken(&tx, name).await? {
+            return commit(tx).await.map(|()| None);
+        }
+        let locked = self.lock(&host.users(), name, claim).await;
+        finish(tx, locked).await
+    }
+
+    async fn lock(&self, users: &Users<'_>, name: &str, claim: Claim<'_>) -> Result<Option<User>> {
         if !self.holds(users, name, claim).await? {
             return Ok(None);
         }
@@ -872,9 +896,9 @@ async fn commit(tx: Db) -> Result<()> {
     }
 }
 
-async fn finish(tx: Db, sent: Result<()>) -> Result<()> {
+async fn finish<T>(tx: Db, sent: Result<T>) -> Result<T> {
     match (sent, commit(tx).await) {
-        (Ok(()), released) => released,
+        (Ok(answer), released) => released.map(|()| answer),
         (Err(error), Ok(())) => Err(error),
         (Err(error), Err(released)) => {
             tracing::warn!(

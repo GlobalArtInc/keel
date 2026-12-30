@@ -10,6 +10,7 @@ use keel_testkit::{Harness, Who, tokio};
 use crate::bridge::with_dns;
 use crate::mail::mail;
 use crate::publish::account_deleted;
+use crate::remote::execute;
 use crate::support::{
     FIRST_UID, Site, create, data, eventually, rows, run_job, seed_user, state_becomes,
 };
@@ -345,5 +346,60 @@ async fn beside_a_filter_of_the_server_nothing_is_a_problem_and_the_check_says_w
         told.contains("hosting.mail.check.dkim.own_filter"),
         "{told}"
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_removal_that_waits_never_locks_a_user_made_again_in_its_place() {
+    let site = Site::new();
+    site.set_up_signer();
+    let harness = mail(&site, with_dns(&site)).boot().await;
+    let domain = domain_of(&harness, Who::A1, "one.example").await;
+    let [selector, ..] = key_of(&harness, &domain).await;
+    signs(&harness).await;
+    assert_eq!(table(&site), format!("0:one.example {selector}\n"));
+
+    let shut = |mode| fs::set_permissions(keys(&site), fs::Permissions::from_mode(mode));
+    shut(0o550).expect("the folder takes no new table");
+    let again = seed_user(
+        &harness,
+        &site,
+        harness.fixtures().accounts.a1,
+        "hp_seeded",
+        FIRST_UID + 5,
+        "keel-panel-seeded",
+    )
+    .await;
+    let owed = format!(
+        "INSERT INTO hosting_user_removal (id, name, uid, home, locked, confirmed, error, created_at) SELECT 'left', name, uid, home, false, true, 'host.error.unreachable', now() FROM hosting_user WHERE id = '{again}' RETURNING id"
+    );
+    assert_eq!(rows(&harness, &owed).await, ["left"]);
+    eventually("the removal has nothing to wait for", async || {
+        rows(&harness, OWED).await.is_empty()
+    })
+    .await;
+    assert_eq!(table(&site), "", "the new table could not be written");
+    assert!(!site.locked("hp_seeded"));
+    let calls = site.calls();
+    let is_touched = calls
+        .iter()
+        .any(|call| call.starts_with("userdel ") || call.starts_with("usermod "));
+    assert!(!is_touched, "{calls:?}");
+
+    site.break_check("getent", true);
+    execute(&harness, "INSERT INTO hosting_user_removal (id, name, locked, confirmed, error, created_at) VALUES ('open', 'hp_open', false, true, 'host.error.unreachable', now())").await;
+    eventually(
+        "the problem says why the account is not locked",
+        async || {
+            let told = problems_of(&harness, "hosting.user.removal").await;
+            told.iter().any(|problem| {
+                let detail = problem["params"]["detail"].as_str().unwrap_or_default();
+                problem["key"] == "hosting.user.removal_not_locked"
+                    && detail.contains("is unreadable")
+            })
+        },
+    )
+    .await;
+    shut(0o750).expect("the folder takes a table again");
     harness.finish().await;
 }

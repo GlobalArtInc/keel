@@ -2951,6 +2951,7 @@ dependencies = [
  "rsa",
  "rustix",
  "tempfile",
+ "tokio",
  "tracing",
  "tracing-subscriber",
  "zeroize",

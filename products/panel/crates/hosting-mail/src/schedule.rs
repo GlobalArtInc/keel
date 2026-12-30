@@ -121,7 +121,7 @@ pub(crate) fn reconcile(signing: Arc<Signing>) -> FunctionDef {
                     return Ok(Nothing {});
                 }
                 match Resolver::system(LOOKS_FOR) {
-                    Ok(dns) => signing.reconcile(call.db(), Some(&dns)).await,
+                    Ok(dns) => signing.reconcile(call.db(), Some(dns.looks())).await,
                     Err(error) => {
                         signing.reconcile(call.db(), None).await;
                         return Err(error);

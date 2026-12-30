@@ -6,6 +6,7 @@ use keel::sdk::sea_orm::{QueryOrder, Set};
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 const WAITING: &str = "hosting.user.removal";
+const NOT_LOCKED: &str = "hosting.user.removal_not_locked";
 const RESTORED: &str = "hosting.user.removal_restored";
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
@@ -76,16 +77,52 @@ pub(crate) fn reason(error: &KeelError) -> String {
     detail.unwrap_or(error.key()).to_owned()
 }
 
+fn key_of(row: &Model) -> &'static str {
+    match (row.confirmed, row.locked) {
+        (true, true) => WAITING,
+        (true, false) => NOT_LOCKED,
+        (false, _) => RESTORED,
+    }
+}
+
 pub(crate) fn problems() -> ProblemSource {
     ProblemSource::new(WAITING, |db| async move {
         waiting(&db)
             .await?
             .into_iter()
             .map(|row| {
-                let key = if row.confirmed { WAITING } else { RESTORED };
-                Raise::new(key, &row.id, Severity::Warning)
+                Raise::new(key_of(&row), &row.id, Severity::Warning)
                     .params(json!({ "name": row.name, "detail": row.error }))
             })
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use keel::sdk::chrono::DateTime;
+
+    use super::*;
+
+    #[test]
+    fn an_account_is_called_locked_only_when_it_is() {
+        for (confirmed, locked, key) in [
+            (true, true, WAITING),
+            (true, false, NOT_LOCKED),
+            (false, true, RESTORED),
+            (false, false, RESTORED),
+        ] {
+            let row = Model {
+                id: "one".to_owned(),
+                name: "hp_alice".to_owned(),
+                uid: None,
+                home: None,
+                locked,
+                confirmed,
+                error: "host.error.unreachable".to_owned(),
+                created_at: DateTime::UNIX_EPOCH,
+            };
+            assert_eq!(key_of(&row), key, "{confirmed} {locked}");
+        }
+    }
 }
