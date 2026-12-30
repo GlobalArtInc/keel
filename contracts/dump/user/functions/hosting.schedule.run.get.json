@@ -1,0 +1,116 @@
+{
+  "keel": 1,
+  "name": "hosting.schedule.run.get",
+  "module": "hosting_schedule",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.schedule.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "HostingScheduleRun",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "outputCut": {
+        "type": "boolean"
+      },
+      "taskId": {
+        "type": "string"
+      },
+      "plannedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "startedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "finishedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "seconds": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64"
+      },
+      "outcome": {
+        "type": "string"
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "exitCode": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "signal": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int32"
+      },
+      "startedBy": {
+        "type": "string"
+      },
+      "overlapped": {
+        "type": "boolean"
+      },
+      "output": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "id",
+      "taskId",
+      "plannedAt",
+      "outcome",
+      "startedBy",
+      "overlapped",
+      "outputCut"
+    ]
+  }
+}

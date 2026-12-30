@@ -1,0 +1,58 @@
+{
+  "keel": 1,
+  "name": "hosting.schedule.preview",
+  "module": "hosting_schedule",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.schedule.read"
+  },
+  "params": {
+    "title": "Asked",
+    "type": "object",
+    "properties": {
+      "schedule": {
+        "type": "string"
+      },
+      "timezone": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      }
+    },
+    "required": [
+      "schedule"
+    ]
+  },
+  "result": {
+    "title": "Previewed",
+    "type": "object",
+    "properties": {
+      "when": {
+        "type": "string"
+      },
+      "timezone": {
+        "type": "string"
+      },
+      "localTime": {
+        "type": "string"
+      },
+      "next": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "required": [
+      "when",
+      "timezone",
+      "localTime",
+      "next"
+    ]
+  }
+}

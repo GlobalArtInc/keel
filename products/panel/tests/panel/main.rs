@@ -41,6 +41,8 @@ mod rebuild;
 mod remote;
 mod restored;
 mod restored_services;
+#[cfg(feature = "access")]
+mod schedule;
 mod screens;
 mod servers;
 mod services;

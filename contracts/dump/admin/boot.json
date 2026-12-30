@@ -236,6 +236,14 @@
           ]
         },
         {
+          "path": "panel/schedule",
+          "label": "hosting.schedule.list.title",
+          "func": "hosting.schedule.list",
+          "kind": "list",
+          "icon": "clock",
+          "order": 65
+        },
+        {
           "path": "panel/users",
           "label": "hosting.user.list.title",
           "func": "hosting.user.list",

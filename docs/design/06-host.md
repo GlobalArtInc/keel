@@ -2690,9 +2690,9 @@ mail may be signed by somebody else, and the setup may refuse such a server.
 
 `hosting-schedule` keeps for each hosting account the list of what it runs by the clock. The crate is
 behind the cargo feature `access` of `bin/keel`, which is among the default ones and not yet in the
-release builds. The agent keeps the lists, starts what is due and keeps how it ended; it needs no
-panel for that, and nothing in the panel calls the operations yet. All are under the class `schedule`
-of `panel`:
+release builds. The panel keeps the tasks and hands the lists to the agent. The agent keeps the lists,
+starts what is due and keeps how it ended; it needs no panel for that, and nothing in the panel reads
+the results yet. All are under the class `schedule` of `panel`:
 
 | Operation | Takes | Answers |
 |---|---|---|
@@ -2740,6 +2740,26 @@ the next owner of the uid does not take over its processes or its counters. Once
 
 A command and an address may carry a password. They are in the file alone: no answer, error or line of
 the journal repeats them, a refusal names the task by its id, and `look` tells no line of a crontab.
+
+**The panel.** The tasks are rows of `hosting_schedule_task`, at most `hosting.schedule.max` of an
+account, and `hosting_schedule_run` is for their runs, which nothing writes yet; `hosting.schedule.keep`
+says how many of a task are to stay. A change is committed first, and then the whole list of the
+hosting user is compared with what `look` tells and written with `put` when the fingerprints differ. A
+conflict starts the comparison again, three times in all. A list that did not reach the agent stays
+`pending` on its tasks, a refusal that asking again will not change stays `error` with its key, and both
+are tried again with a growing pause; the detail of the agent goes only to the log. The list of a
+suspended or deleted account, or of the part when it is off, is written closed. At its start, hourly and
+after a change of the hosting users the panel compares every list; one of a name without a hosting user
+is removed. A command and an address are secret parameters, they are in no result of a change, and an
+assistant gets none with the lists it reads.
+
+When the agent refuses a list with `host.error.args`, as it does for one task that is enabled, new or
+changed and over the limits of the class, the panel first writes the tasks the agent has to take, those
+turned off and those it already holds unchanged, and then adds the others one by one in the order of
+their ids. A task it does not take stays out of the list, its row goes to `error` with the reason, and
+it is asked again hourly or after a change. So one such task holds back no removal, no switching off and
+no suspension of the others, and a changed task the agent did not take no longer runs on the server in
+its former form.
 
 **The schedule.** Five fields of numbers, `*`, lists, ranges and steps, with the English short names of
 months and days; no `@reboot`, no seconds, no `L`, `W` or `#`. A day of the month and a day of the week

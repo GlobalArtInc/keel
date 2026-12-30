@@ -95,6 +95,8 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_only_an_administra
                     "panel/backup/storages"
                 ]
             ),
+            #[cfg(feature = "access")]
+            ("panel/schedule", &[]),
             ("panel/users", &[]),
         ])
     );
@@ -126,6 +128,8 @@ async fn the_panel_menu_gathers_the_screens_into_sections_and_only_an_administra
             "panel/db",
             "panel/mail",
             "panel/backup",
+            #[cfg(feature = "access")]
+            "panel/schedule",
             "panel/users"
         ]
     );
