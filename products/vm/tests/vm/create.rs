@@ -172,17 +172,20 @@ async fn the_account_of_the_machine_is_asked_and_not_the_one_who_creates_it() {
     let site = Site::new().await;
     let accounts = site.stand.panel.fixtures().accounts.clone();
     let hidden = network(&site.stand, "hidden", json!({ "audience": "admins" })).await;
-    let bare = json!({ "network": hidden, "pool4": null, "pool6": null });
-    let mut asked = bare.clone();
-    merge(&mut asked, json!({ "account": accounts.a1 }));
-    let reply = site.create(Who::Admin, asked).await;
+    let pool = pool_of(&site.stand, hidden, "198.51.100.0/29").await;
+    let asked = |account: Id| {
+        let place = json!({ "network": hidden, "pool4": pool, "pool6": null });
+        let mut asked = json!({ "account": account });
+        merge(&mut asked, place);
+        asked
+    };
+    let reply = site.create(Who::Admin, asked(accounts.a1)).await;
     assert_eq!(refused(&reply, "network").as_deref(), Some(NOT_FOUND));
     assert_eq!(site.written().await, NOTHING);
-    data(&site.create(Who::Admin, bare).await);
+    data(&site.create(Who::Admin, asked(accounts.root)).await);
 
     let audience = json!({ "audience": "accounts", "accounts": [accounts.a2] });
-    let change = json!({ "id": hidden, "name": "hidden" });
-    let mut edited = change;
+    let mut edited = json!({ "id": hidden, "name": "hidden" });
     merge(&mut edited, audience);
     data(
         &site
@@ -192,8 +195,7 @@ async fn the_account_of_the_machine_is_asked_and_not_the_one_who_creates_it() {
             .await,
     );
     for (account, sees) in [(accounts.a1, false), (accounts.a2, true)] {
-        let asked = json!({ "account": account, "network": hidden, "pool4": null, "pool6": null });
-        let reply = site.create(Who::Reseller, asked).await;
+        let reply = site.create(Who::Reseller, asked(account)).await;
         assert_eq!(reply.data().is_some(), sees, "{:?}", reply.error());
     }
     let other = json!({ "account": accounts.unrelated });
@@ -294,6 +296,13 @@ async fn a_spent_limit_and_an_account_out_of_service_leave_nothing_behind() {
     let leaving = "UPDATE keel_account SET state = 'deleting' WHERE id = ";
     execute(panel, &format!("{leaving}'{}'", accounts.a2)).await;
     refused(&site.create(Who::Reseller, for_a2).await, "account");
+
+    let above = json!({ "id": accounts.reseller });
+    data(&panel.call(Who::Admin, "keel.account.suspend", above).await);
+    let for_a1 = json!({ "account": accounts.a1, "name": "mail" });
+    let reply = site.create(Who::Admin, for_a1).await;
+    let key = refused(&reply, "account");
+    assert_eq!(key.as_deref(), Some("vm.machine.error.suspended"));
     assert_eq!(site.written().await, before);
 }
 
@@ -335,6 +344,16 @@ async fn an_unfit_value_is_refused_on_its_field_and_nothing_is_written() {
         (json!({ "name": "web.example" }), "name", own("name")),
         (json!({ "name": "-web" }), "name", own("name")),
         (json!({ "keys": "\n" }), "keys", own("no_access")),
+        (
+            json!({ "memoryMib": 511 }),
+            "memoryMib",
+            "keel.schema.minimum".to_owned(),
+        ),
+        (
+            json!({ "pool4": null, "pool6": null }),
+            "pool4",
+            own("no_address"),
+        ),
         (
             json!({ "userData": "packages: []" }),
             "userData",
@@ -393,6 +412,17 @@ async fn of_two_machines_asked_for_at_once_the_last_memory_of_a_node_goes_to_one
 }
 
 #[tokio::test]
+async fn a_machine_still_being_created_is_not_yet_in_what_the_node_says_is_taken() {
+    let site = Site::new().await;
+    data(&site.create(Who::A1, json!({ "memoryMib": 32_000 })).await);
+    let next = json!({ "name": "mail", "memoryMib": 28_000 });
+    let reply = site.create(Who::A1, next.clone()).await;
+    assert_eq!(error(&reply).key, NO_ROOM);
+    execute(&site.stand.panel, "UPDATE vm_machine SET state = 'running'").await;
+    data(&site.create(Who::A1, next).await);
+}
+
+#[tokio::test]
 async fn only_an_administrator_names_a_node_and_learns_why_none_fits() {
     let site = Site::new().await;
     for field in ["node", "storage"] {
@@ -417,10 +447,19 @@ async fn only_an_administrator_names_a_node_and_learns_why_none_fits() {
     };
     maintained(true).await;
     let reply = site.create(Who::Admin, huge).await;
+    let named = site.create(Who::Admin, json!({ "node": MAIN })).await;
+    let storage = site.row("SELECT id FROM vm_node_storage").await;
+    let on_storage = json!({ "storage": storage });
+    let elsewhere = site.create(Who::Admin, on_storage.clone()).await;
     maintained(false).await;
-    assert_eq!(error(&reply).key, NO_ROOM);
-    let told = json!({ "id": MAIN, "name": "node-1", "reason": "The node is in maintenance" });
-    assert_eq!(error(&reply).params["nodes"], json!([told]));
+    let why = "The node is in maintenance";
+    let told = json!({ "id": MAIN, "name": "node-1", "reason": why });
+    for reply in [&reply, &elsewhere] {
+        assert_eq!(error(reply).key, NO_ROOM);
+        assert_eq!(error(reply).params["nodes"], json!([told]));
+    }
+    refused(&named, "node");
+    assert_eq!(error(&named).fields[0].params["reason"], json!(why));
 
     let own = |word: &str| format!("vm.machine.{word}");
     for (changes, field, key) in [
@@ -446,15 +485,9 @@ async fn only_an_administrator_names_a_node_and_learns_why_none_fits() {
     let facts = site.stand.node.facts();
     facts.change(|facts| facts.storage.clones = Some(false));
     site.stand.poll().await;
-    let storage = site.row("SELECT id FROM vm_node_storage").await;
-    for changes in [
-        json!({ "storage": storage }),
-        json!({ "storage": storage, "node": MAIN }),
-    ] {
+    for changes in [on_storage, json!({ "storage": storage, "node": MAIN })] {
         let reply = site.create(Who::Admin, changes).await;
         assert_eq!(refused(&reply, "storage"), Some(own("error.storage")));
-        let reason = &error(&reply).fields[0].params["reason"];
-        assert_eq!(reason, &json!(own("placement.storage")));
     }
     assert_eq!(site.written().await, NOTHING);
 }

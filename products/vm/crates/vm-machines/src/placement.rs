@@ -5,15 +5,15 @@ use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_vm_images::api::ImageRef;
 use keel_vm_nodes::api::{BridgeCard, NodeCard, NodeDirectory, Refusal, Room};
 
+use crate::state::State;
 use crate::view::{not_found, within_transaction};
 
-const NODE: &str = "vm.machine.error.node";
-const STORAGE: &str = "vm.machine.error.storage";
 const REASON: &str = "vm.machine.placement";
 const REFUSAL: &str = "vm.node.refusal";
 const OVERHEAD_MIB: i64 = 128;
 const HOLD: &str = "SELECT pg_advisory_xact_lock(hashtextextended('vm:cluster:' || $1, 0))";
-const HELD: &str = "SELECT CAST(COALESCE(SUM(memory_mib + $2), 0) AS BIGINT) AS held \
+const HELD: &str = "SELECT CAST(COALESCE(SUM(memory_mib + $2), 0) AS BIGINT) AS held, \
+    CAST(COALESCE(SUM(memory_mib + $2) FILTER (WHERE state = $3), 0) AS BIGINT) AS unborn \
     FROM vm_machine WHERE node_id = $1 AND deleted_at IS NULL";
 
 pub(crate) struct Demand<'a> {
@@ -56,14 +56,21 @@ pub(crate) struct Unfit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
     Found(Place),
+    Refused { field: &'static str, reason: Reason },
     Nowhere(Vec<Unfit>),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Held {
+    all_mib: i64,
+    unborn_mib: i64,
 }
 
 struct Candidate {
     card: NodeCard,
     bridges: Vec<BridgeCard>,
     rooms: Vec<Room>,
-    held_mib: i64,
+    held: Held,
 }
 
 impl Reason {
@@ -85,10 +92,8 @@ impl Reason {
 impl Candidate {
     fn free_mib(&self) -> i64 {
         let memory = self.card.memory;
-        memory
-            .machines_mib
-            .saturating_sub(self.held_mib)
-            .min(memory.free_mib)
+        let left = memory.machines_mib.saturating_sub(self.held.all_mib);
+        left.min(memory.free_mib.saturating_sub(self.held.unborn_mib))
     }
 
     fn room_for(&self, demand: &Demand<'_>) -> std::result::Result<&Room, Reason> {
@@ -154,7 +159,7 @@ pub(crate) async fn choose(
             candidates.push(Candidate {
                 bridges: directory.bridges(db, &card.id).await?,
                 rooms: directory.room(db, &card.id).await?,
-                held_mib: held(db, &card.id).await?,
+                held: held(db, &card.id).await?,
                 card,
             });
         }
@@ -168,20 +173,23 @@ pub(crate) async fn choose(
             return Err(not_found().field("storage"));
         }
     }
-    let choice = among(&candidates, demand);
+    Ok(told(among(&candidates, demand), demand))
+}
+
+fn told(choice: Choice, demand: &Demand<'_>) -> Choice {
     let Choice::Nowhere(unfit) = &choice else {
-        return Ok(choice);
+        return choice;
     };
-    let (key, field) = match (unfit.first(), demand.node, demand.storage) {
-        (Some(one), Some(_), Some(_)) if one.reason == Reason::Storage => (STORAGE, "storage"),
-        (_, Some(_), _) => (NODE, "node"),
-        (_, None, Some(_)) => (STORAGE, "storage"),
-        _ => return Ok(choice),
+    let Some(reason) = unfit.first().map(|one| one.reason) else {
+        return choice;
     };
-    let reason = unfit.first().map(|one| one.reason.key());
-    Err(KeelError::conflict(key)
-        .field(field)
-        .param("reason", reason))
+    let of_storage = unfit.iter().all(|one| one.reason == Reason::Storage);
+    let field = match (demand.node, demand.storage) {
+        (_, Some(_)) if of_storage => "storage",
+        (Some(_), _) => "node",
+        _ => return choice,
+    };
+    Choice::Refused { field, reason }
 }
 
 fn among(candidates: &[Candidate], demand: &Demand<'_>) -> Choice {
@@ -208,16 +216,23 @@ fn among(candidates: &[Candidate], demand: &Demand<'_>) -> Choice {
         })
 }
 
-async fn held(db: &Db, node: &Id) -> Result<i64> {
+async fn held(db: &Db, node: &Id) -> Result<Held> {
     let row = db
         .query_one(Statement::from_sql_and_values(
             DbBackend::Postgres,
             HELD,
-            [node.to_string().into(), OVERHEAD_MIB.into()],
+            [
+                node.to_string().into(),
+                OVERHEAD_MIB.into(),
+                State::Creating.as_str().into(),
+            ],
         ))
         .await?
         .ok_or_else(|| KeelError::internal("keel.error.internal"))?;
-    Ok(row.try_get("", "held")?)
+    Ok(Held {
+        all_mib: row.try_get("", "held")?,
+        unborn_mib: row.try_get("", "unborn")?,
+    })
 }
 
 #[cfg(test)]
@@ -275,7 +290,7 @@ mod tests {
                 vlans: vec!["120".parse().unwrap()],
             }],
             rooms: vec![room(1, "local", 50_000)],
-            held_mib: 0,
+            held: Held::default(),
         }
     }
 
@@ -316,10 +331,20 @@ mod tests {
     #[test]
     fn a_node_takes_what_fits_to_the_last_unit_and_names_the_first_rule_it_breaks() {
         type Change = fn(&mut Candidate, &mut Demand<'_>);
-        let table: [(Option<Reason>, Change); 17] = [
+        let table: [(Option<Reason>, Change); 20] = [
             (None, |_, _| {}),
-            (None, |one, _| one.held_mib = 8000 - 4128),
-            (Some(Reason::Memory), |one, _| one.held_mib = 8000 - 4127),
+            (None, |one, _| one.held.all_mib = 8000 - 4128),
+            (Some(Reason::Memory), |one, _| {
+                one.held.all_mib = 8000 - 4127
+            }),
+            (None, |one, _| one.held.unborn_mib = 8000 - 4128),
+            (Some(Reason::Memory), |one, _| {
+                one.held.unborn_mib = 8000 - 4127;
+            }),
+            (None, |one, _| {
+                one.card.memory.free_mib = 4228;
+                one.held.unborn_mib = 100;
+            }),
             (None, |one, _| one.card.memory.free_mib = 4128),
             (Some(Reason::Memory), |one, _| {
                 one.card.memory.free_mib = 4127;
@@ -371,8 +396,11 @@ mod tests {
             let candidates: Vec<Candidate> = [3, 1, 2]
                 .into_iter()
                 .zip(held)
-                .map(|(number, held_mib)| Candidate {
-                    held_mib,
+                .map(|(number, all_mib)| Candidate {
+                    held: Held {
+                        all_mib,
+                        ..Held::default()
+                    },
                     ..candidate(number)
                 })
                 .collect();
@@ -415,5 +443,39 @@ mod tests {
         assert_eq!(chosen(&image(&[(2, 4)]), None), Ok(id(2)));
         assert_eq!(chosen(&image(&[(1, 4)]), Some(id(3))), Ok(id(3)));
         assert_eq!(chosen(&image(&[]), Some(id(5))), Err(Reason::Storage));
+    }
+
+    #[test]
+    fn a_storage_is_blamed_only_when_nothing_else_stands_in_the_way() {
+        let image = image(&[]);
+        let nowhere = |reasons: &[Reason]| {
+            let unfit = reasons.iter().map(|reason| Unfit {
+                node: id(1),
+                name: "node-1".to_owned(),
+                reason: *reason,
+            });
+            Choice::Nowhere(unfit.collect())
+        };
+        let named = |node: Option<Id>, storage: Option<Id>, reasons: &[Reason]| {
+            let asked = Demand {
+                node,
+                storage,
+                ..demand(&image)
+            };
+            match told(nowhere(reasons), &asked) {
+                Choice::Refused { field, reason } => Some((field, reason)),
+                choice => {
+                    assert_eq!(choice, nowhere(reasons));
+                    None
+                }
+            }
+        };
+        let (some, shut, full) = (Some(id(1)), Reason::Storage, Reason::Memory);
+        assert_eq!(named(None, None, &[shut]), None);
+        assert_eq!(named(None, some, &[shut, shut]), Some(("storage", shut)));
+        assert_eq!(named(None, some, &[shut, full]), None);
+        assert_eq!(named(some, None, &[shut]), Some(("node", shut)));
+        assert_eq!(named(some, some, &[full]), Some(("node", full)));
+        assert_eq!(named(some, some, &[shut]), Some(("storage", shut)));
     }
 }

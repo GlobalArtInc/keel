@@ -18,7 +18,7 @@ use crate::history::{self, Entry, EventKind};
 use crate::limits::{Amounts, Quota};
 use crate::numbers::Numbers;
 use crate::operation::{self, Begin, OperationKind};
-use crate::placement::{self, Choice, Demand, Place, Unfit};
+use crate::placement::{self, Choice, Demand, Place, Reason, Unfit};
 use crate::seed::{Access, Prepared, random};
 use crate::state::State;
 use crate::view::{Words, is_admin, not_found};
@@ -34,12 +34,15 @@ const SUSPENDED: &str = "vm.machine.error.suspended";
 const NOT_READY: &str = "vm.machine.error.image_not_ready";
 const SMALL_DISK: &str = "vm.machine.error.small_disk";
 const FAMILY: &str = "vm.machine.error.family";
+const NO_ADDRESS: &str = "vm.machine.error.no_address";
 const NO_ROOM: &str = "vm.machine.error.no_room";
+const UNFIT: &str = "vm.machine.error";
 const NO_MAC: &str = "vm.machine.error.mac";
 const FORGED: &str = "vm.machine.error.forged";
 const UNPREPARED: &str = "vm.machine.error.password";
 const REQUIRED: &str = "keel.schema.required";
 const NAME_LIMIT: usize = 63;
+const MEMORY_LEAST_MIB: u32 = 512;
 const MAC_ATTEMPTS: usize = 8;
 const LOCAL_CARD: u8 = 0x02;
 const NAMED: &str = "SELECT 1 FROM vm_machine \
@@ -58,7 +61,7 @@ struct MachineCreate {
     name: String,
     #[schemars(range(min = 1))]
     vcpu: u16,
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = MEMORY_LEAST_MIB))]
     memory_mib: u32,
     #[schemars(range(min = 1))]
     disk_mib: u32,
@@ -156,6 +159,9 @@ async fn made(call: &Call<MachineCreate>) -> Result<Created> {
     if !hostname(&params.name) || params.name.contains('.') {
         return Err(KeelError::validation(NAME).field("name"));
     }
+    if params.pool4.or(params.pool6).is_none() {
+        return Err(KeelError::validation(NO_ADDRESS).field("pool4"));
+    }
     let cipher = call.require::<dyn SecretCipher>()?;
     let (password, password_hash) = match (params.password, &params.prepared) {
         (false, _) => (None, None),
@@ -175,7 +181,7 @@ async fn made(call: &Call<MachineCreate>) -> Result<Created> {
 
     let tx = call.tx()?;
     let account = call.resolve_account(params.account).await?;
-    refuse_suspended(call, tx, account).await?;
+    refuse_out_of_service(call, tx, account).await?;
     let clock = call.require::<dyn Clock>()?;
     let quota = Quota::new(call.require::<dyn LimitSource>()?, Arc::clone(&clock));
     quota.reserve(tx, &account, &params.amounts()).await?;
@@ -376,10 +382,15 @@ impl Draft<'_> {
     }
 }
 
-async fn refuse_suspended(call: &Call<MachineCreate>, tx: &Db, account: Id) -> Result<()> {
+async fn refuse_out_of_service(call: &Call<MachineCreate>, tx: &Db, account: Id) -> Result<()> {
     let accounts = call.require::<dyn AccountSource>()?;
-    let held = accounts.held_by_id(account, tx).await?;
-    if held.is_some_and(|held| held.state == AccountState::Active) {
+    let chain = accounts.ancestry(account, tx).await?;
+    let mut serves = chain.contains(&account);
+    for link in chain.into_iter().rev() {
+        let held = accounts.held_by_id(link, tx).await?;
+        serves &= held.is_some_and(|held| held.state == AccountState::Active);
+    }
+    if serves {
         Ok(())
     } else {
         Err(KeelError::conflict(SUSPENDED).field("account"))
@@ -447,16 +458,21 @@ async fn place(
         storage: params.storage,
     };
     let directory = call.require::<dyn NodeDirectory>()?;
-    match placement::choose(tx, directory.as_ref(), &demand).await? {
+    let choice = placement::choose(tx, directory.as_ref(), &demand).await?;
+    let words = Words::of(call)?;
+    let told = |reason: Reason| words.say(&reason.key(), &json!({}));
+    match choice {
         Choice::Found(place) => Ok(place),
+        Choice::Refused { field, reason } => Err(KeelError::conflict(format!("{UNFIT}.{field}"))
+            .field(field)
+            .param("reason", told(reason))),
         Choice::Nowhere(_) if !is_admin(call) => Err(KeelError::conflict(NO_ROOM)),
         Choice::Nowhere(unfit) => {
-            let words = Words::of(call)?;
-            let told = |one: &Unfit| {
-                let reason = words.say(&one.reason.key(), &json!({}));
+            let node = |one: &Unfit| {
+                let reason = told(one.reason);
                 json!({ "id": one.node, "name": one.name, "reason": reason })
             };
-            let nodes: Vec<Value> = unfit.iter().map(told).collect();
+            let nodes: Vec<Value> = unfit.iter().map(node).collect();
             Err(KeelError::conflict(NO_ROOM).param("nodes", nodes))
         }
     }

@@ -3328,9 +3328,10 @@ the machine in the state `creating` with its disk, card, addresses and sealed se
 history, and an open operation `create` whose `numbers` already hold the number of every call the node will be
 sent, on the way forward and on the way back, so that a repeat after any break sends the same one. Nothing
 carries that operation out yet. The account of the machine is the one that is judged and not the one who calls:
-it has to be active, its limits are taken, and the network, the image and the pools are looked for among what it
+it has to be in service, itself and every account above it, its limits are taken, and the network, the image and the pools are looked for among what it
 may use, so an administrator cannot give a customer a network the customer does not see. What it may not use is
-`keel.error.not_found` on its own field, and so is what does not exist. An image is taken once it is ready on
+`keel.error.not_found` on its own field, and so is what does not exist. A machine has a pool of IPv4 or of IPv6 at
+least, since a card without an address lets nothing through, and no less than 512 MiB of memory. An image is taken once it is ready on
 some node, since only then the size of its disk is known.
 
 The locks are taken in one order: the account, the cluster (`vm:cluster:<id>`), the network, the image, then the
@@ -3342,10 +3343,12 @@ letters, digits and hyphens, up to 63 of them.
 A node fits when it takes machines, has the architecture of the image and a bridge without faults for the network,
 has the threads, stays within the limits of its own policy, and has a prepared storage with clones that is not
 closed. Its memory is what the cluster leaves to machines less the memory of every machine on it that is not deleted,
-the ones that are off too, and 128 MiB for each; it is never more than what the node says is free. The node with the
+the ones that are off too, and 128 MiB for each. It is never more than what the node says is free less the memory of
+the machines on it that are still being created, since the node does not see those yet. The node with the
 most memory left is taken, then the one with the smaller number; on it a storage that has the image, then the one
 with the most room, then the first by name. An administrator may name the node or the storage, and then that one alone
-is asked and the refusal is on its field. When none fits, the answer is `vm.machine.error.no_room`; only an
+is asked. The refusal of a named node is on its field with the reason in words, and so is the refusal of a named storage
+when the storage is all that stands in the way. When none fits otherwise, the answer is `vm.machine.error.no_room`; only an
 administrator gets `nodes` with it, the reason of each.
 
 A password is made by the panel, four groups of four letters and digits without the ones that look alike, and is
