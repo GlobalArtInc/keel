@@ -1182,6 +1182,20 @@ async function openCrumb(canvasElement: HTMLElement): Promise<void> {
   await waitFor(() => expect(openPages(canvasElement)).toHaveLength(3));
 }
 
+function pairOf(root: HTMLElement): [HTMLElement, HTMLElement] {
+  const [lead, child, ...more] = root.querySelectorAll<HTMLElement>(
+    'phx-tab-bar .cluster_joined [role="tab"]',
+  );
+  if (lead === undefined || child === undefined || more.length > 0) {
+    throw new Error('the strip holds no pair of tabs');
+  }
+  return [lead, child];
+}
+
+function nameOf(tab: HTMLElement): HTMLElement {
+  return found(tab, '.tab__label');
+}
+
 export const LongCrumb: Story = {
   decorators: [
     withKeel({
@@ -1209,15 +1223,16 @@ export const LongCrumb: Story = {
   play: async ({ canvasElement }) => {
     await openCrumb(canvasElement);
     await waitFor(() => {
-      const labels = canvasElement.querySelectorAll('phx-tab-bar .cluster_joined .tab__label');
-      expect(labels).toHaveLength(2);
-      for (const label of labels) {
-        expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
-        const tab = label.closest('.tab:not(.tab_pinned)');
-        if (tab !== null) {
-          const free = tab.getBoundingClientRect().right - label.getBoundingClientRect().right;
-          expect(free).toBeGreaterThanOrEqual(54);
-        }
+      const [lead, child] = pairOf(canvasElement);
+      expect(lead.querySelector('.tab__title')).toBeNull();
+      expect(lead.querySelector('.tab__icon')).not.toBeNull();
+      expect(child.querySelector('.tab__icon')).toBeNull();
+      expect(nameOf(child).scrollWidth).toBeLessThanOrEqual(nameOf(child).clientWidth);
+    });
+    await userEvent.click(pairOf(canvasElement)[0]);
+    await waitFor(() => {
+      for (const tab of pairOf(canvasElement)) {
+        expect(nameOf(tab).scrollWidth).toBeLessThanOrEqual(nameOf(tab).clientWidth);
       }
     });
   },
@@ -1226,27 +1241,15 @@ export const LongCrumb: Story = {
 export const CrowdedCrumb: Story = {
   decorators: LongCrumb.decorators,
   loaders: LongCrumb.loaders,
-  render: () => ({ template: '<div style="max-width: 740px"><keel-layout /></div>' }),
+  render: () => ({ template: '<div style="max-width: 700px"><keel-layout /></div>' }),
   play: async ({ canvasElement }) => {
     await openCrumb(canvasElement);
     await waitFor(() => {
-      const tabs = canvasElement.querySelectorAll(
-        'phx-tab-bar .cluster_joined .tab:not(.tab_pinned)',
+      const [, child] = pairOf(canvasElement);
+      expect(nameOf(child).scrollWidth).toBeGreaterThan(nameOf(child).clientWidth);
+      expect(child.getBoundingClientRect().right).toBeLessThanOrEqual(
+        found(canvasElement, 'phx-tab-bar').getBoundingClientRect().right,
       );
-      expect(tabs).toHaveLength(2);
-      let cut = 0;
-      for (const tab of tabs) {
-        const label = tab.querySelector('.tab__label');
-        if (label === null) {
-          throw new Error('a tab without a label');
-        }
-        if (label.scrollWidth > label.clientWidth) {
-          cut += 1;
-          const kept = tab.getBoundingClientRect().right - label.getBoundingClientRect().right;
-          expect(kept).toBeLessThanOrEqual(19);
-        }
-      }
-      expect(cut).toBeGreaterThan(0);
     });
   },
 };

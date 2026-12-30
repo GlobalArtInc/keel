@@ -33,13 +33,16 @@ import {
   type PhxConfirmRef,
   type PhxIconName,
   type PhxTab,
+  type PhxTabMove,
+  type PhxTabPin,
 } from '@globalart/phoenix-ui';
 import { Subject, filter, fromEvent, type Observable } from 'rxjs';
 import { HOME_URL, hasDashboard } from '../guard';
 import { growingItems, screenFunc, sectionOf, type MenuEntry } from '../layout/sidebar';
-import { blockOf, blocksOf, fromInBlock, nextInBlock, previousInBlock } from './blocks';
+import { anchored, blockOf, blocksOf, fromInBlock, nextInBlock, previousInBlock } from './blocks';
 import { KeelKeptScreens } from './reuse';
 import {
+  HOME_TAB_ID,
   WORKSPACE_VERSION,
   emptyState,
   isTabData,
@@ -51,7 +54,6 @@ import {
 } from './state';
 
 const WORKSPACE_LIMIT = 20;
-const HOME_TAB_ID = 'home';
 const HOME_TITLE_KEY = 'keel.shell.home.title';
 const LOADING_KEY = 'keel.shell.loading';
 const WORKSPACE_STORAGE_PREFIX = 'keel.workspace.v2.';
@@ -158,6 +160,13 @@ function marked(data: WorkspaceTabData, previous: WorkspaceTabData | null): Work
     ...(previous?.failed === true ? { failed: true } : {}),
     ...(previous?.provisional === undefined ? {} : { provisional: previous.provisional }),
   };
+}
+
+function rightOf(tabs: PhxTab[], id: string): PhxTab[] {
+  const trial = new PhxTabsService();
+  trial.tabs.set(tabs);
+  trial.closeRight(id);
+  return tabs.filter((tab) => !trial.has(tab.id));
 }
 
 function recencyOf(tabs: readonly PhxTab[]): number {
@@ -294,7 +303,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   async replace(url: string): Promise<boolean> {
     const address = this.address(url);
     const from = this.routedTab();
-    const spent = from !== null && !from.pinned && !this.isSectionTab(from) ? from : null;
+    const spent = from !== null && !anchored(from) && !this.isSectionTab(from) ? from : null;
     const held = this.tabs.tabs().find((tab) => urlOf(tab) === address);
     const tab = held?.id ?? this.homeOf(address);
     const arrived = await this.land(address, { tab, replaceUrl: true });
@@ -337,7 +346,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   close(tab: PhxTab): void {
-    if (tab.pinned) {
+    if (anchored(tab)) {
       return;
     }
     this.unlessUnsaved(fromInBlock(this.tabs.tabs(), tab.id), () => this.shut(tab));
@@ -355,7 +364,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   closeOthers(tab: PhxTab): void {
     const spared = new Set(blockOf(this.tabs.tabs(), tab.id).map((item) => item.id));
-    const others = this.tabs.tabs().filter((item) => !item.pinned && !spared.has(item.id));
+    const others = this.tabs.tabs().filter((item) => !anchored(item) && !spared.has(item.id));
     this.unlessUnsaved(others, () => {
       this.drop(others);
       this.tabs.activate(tab.id);
@@ -363,8 +372,28 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     });
   }
 
+  closeRight(tab: PhxTab): void {
+    const right = rightOf(this.tabs.tabs(), tab.id);
+    this.unlessUnsaved(right, () => {
+      const routed = this.routedTab()?.id;
+      this.drop(right);
+      if (right.some((item) => item.id === routed)) {
+        this.tabs.activate(tab.id);
+        this.retreat(tab);
+      }
+    });
+  }
+
+  move({ tab, before }: PhxTabMove): void {
+    this.tabs.move(tab.id, before?.id ?? null);
+  }
+
+  pin({ tab, pinned }: PhxTabPin): void {
+    this.tabs.pin(tab.id, pinned);
+  }
+
   closeAll(): void {
-    const closing = this.tabs.tabs().filter((tab) => !tab.pinned);
+    const closing = this.tabs.tabs().filter((tab) => !anchored(tab));
     this.unlessUnsaved(closing, () => {
       this.tabs.closeAll();
       this.prune();
@@ -616,7 +645,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (place.func === null) {
       if (hasDashboard(this.boot.payload())) {
         this.show(
-          { id: HOME_TAB_ID, label: this.i18n.t(HOME_TITLE_KEY), icon: HOME_ICON, pinned: true },
+          { id: HOME_TAB_ID, label: this.i18n.t(HOME_TITLE_KEY), icon: HOME_ICON, fixed: true },
           tabData(HOME_URL, null, now),
         );
       }
@@ -676,7 +705,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       const kept = tabData(data.url, data.func, data.lastActive, opener);
       const previous = existing === undefined ? null : dataOf(existing);
       this.tabs.update(candidate.id, { data: marked(kept, previous) });
-    } else if (candidate.pinned) {
+    } else if (candidate.fixed) {
       this.tabs.open({ ...candidate, data }, false);
     } else {
       const parent = this.parentFor(data.opener);
@@ -693,7 +722,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   private parentFor(opener: string | undefined): string | null {
     const tab = this.tabs.tabs().find((item) => item.id === opener);
-    return tab === undefined || tab.pinned ? null : tab.id;
+    return tab === undefined || tab.fixed ? null : tab.id;
   }
 
   private replacedBy(opener: string): PhxTab[] {
@@ -719,11 +748,13 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       Number(block.some((tab) => this.holdsInput(tab.id)));
     const evicted: PhxTab[] = [];
     let left = tabs;
-    while (left.filter((tab) => !tab.pinned).length >= WORKSPACE_LIMIT) {
-      const [victim] = blocksOf(left)
+    for (;;) {
+      const loose = blocksOf(left).filter((block) => !anchored(block[0]));
+      if (loose.flat().length < WORKSPACE_LIMIT) {
+        break;
+      }
+      const [victim] = loose
         .filter((block) => !block.some((tab) => spared.includes(tab.id)))
-        .map((block) => block.filter((tab) => !tab.pinned))
-        .filter((block) => block.length > 0)
         .sort(
           (first, second) => holds(first) - holds(second) || recencyOf(first) - recencyOf(second),
         );
@@ -762,7 +793,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   private leavable(): PhxTab | null {
     const tab = this.routedTab();
-    if (tab === null || tab.pinned || funcOf(tab) === null || this.isSectionTab(tab)) {
+    if (tab === null || anchored(tab) || funcOf(tab) === null || this.isSectionTab(tab)) {
       return null;
     }
     return tab;

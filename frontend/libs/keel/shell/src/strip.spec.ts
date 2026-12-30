@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot } from '@globalart/keel/meta';
 import { KeelNavigation } from '@globalart/keel/renderer';
 import { KeelLayoutComponent, KeelWorkspace, keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient } from '@globalart/keel/testing';
-import { PhxTabsService } from '@globalart/phoenix-ui';
+import { PhxTabBarComponent, PhxTabsService, type PhxTab } from '@globalart/phoenix-ui';
 
 const BOOT = resolve(__dirname, '../../../../../contracts/fixtures/boot.json');
 const PARENT = '/f/dns.zone.list';
@@ -90,12 +91,19 @@ async function fromMenu(fixture: Fixture, index: number, item: string): Promise<
   stripTab(fixture, index).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
   await settle(fixture);
   const found = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-    (candidate) => candidate.textContent?.trim() === item,
+    (candidate) => candidate.querySelector('.text')?.textContent?.trim() === item,
   );
   if (found === undefined) {
     throw new Error(`no menu item ${item}`);
   }
   found.click();
+}
+
+async function listed(): Promise<Fixture> {
+  const fixture = await open(OTHER);
+  element(fixture, 'phx-tab-bar .tally').click();
+  await settle(fixture);
+  return fixture;
 }
 
 function everythingGone(): void {
@@ -112,18 +120,16 @@ function parentGone(): void {
   expect(workspace.listState(CHILD, 'dns.record.list')).toBeNull();
 }
 
-describe('closing from the strip goes through the rules of the workspace', () => {
+describe('what the strip asks for goes through the rules of the workspace', () => {
   beforeEach(() => localStorage.clear());
 
   afterEach(() => {
     TestBed.resetTestingModule();
     jest.restoreAllMocks();
-    Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
     localStorage.clear();
   });
 
   it.each<[string, (tab: HTMLElement) => void]>([
-    ['the cross', (tab) => tab.querySelector<HTMLElement>('.tab__close-button')?.click()],
     [
       'the Delete key',
       (tab) => tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })),
@@ -135,6 +141,13 @@ describe('closing from the strip goes through the rules of the workspace', () =>
   ])('%s on a parent closes its child and leaves the closed screen', async (_way, act) => {
     const fixture = await open(CHILD);
     act(stripTab(fixture, 1));
+    await settle(fixture);
+    parentGone();
+  });
+
+  it('the cross of an active parent closes its child and leaves the closed screen', async () => {
+    const fixture = await open(PARENT);
+    stripTab(fixture, 1).querySelector<HTMLElement>('.tab__close-button')?.click();
     await settle(fixture);
     parentGone();
   });
@@ -153,6 +166,13 @@ describe('closing from the strip goes through the rules of the workspace', () =>
     parentGone();
   });
 
+  it('Close to the right in the menu closes the blocks behind and comes to the tab', async () => {
+    const fixture = await open(CHILD);
+    await fromMenu(fixture, 0, 'Close to the right');
+    await settle(fixture);
+    parentGone();
+  });
+
   it('Close all in the menu drops everything and leaves for the home of the menu', async () => {
     const fixture = await open(CHILD);
     await fromMenu(fixture, 0, 'Close all');
@@ -160,29 +180,29 @@ describe('closing from the strip goes through the rules of the workspace', () =>
     everythingGone();
   });
 
-  async function hidden(): Promise<Fixture> {
-    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
-      configurable: true,
-      get(this: HTMLElement) {
-        return this.tagName === 'PHX-TAB-BAR' ? 200 : 0;
-      },
-    });
-    const fixture = await open(OTHER);
-    element(fixture, 'phx-tab-bar .more').click();
+  it.each<[string, (bar: PhxTabBarComponent, parent: PhxTab, other: PhxTab) => void]>([
+    ['a move', (bar, parent, other) => bar.move.emit({ tab: parent, before: other })],
+    ['a pin', (bar, parent) => bar.pin.emit({ tab: parent, pinned: true })],
+  ])('%s asked for by the strip takes the block to the front', async (_what, act) => {
+    const fixture = await open(CHILD);
+    const bar = fixture.debugElement.query(By.directive(PhxTabBarComponent))
+      .componentInstance as PhxTabBarComponent;
+    const [other, parent] = TestBed.inject(PhxTabsService).tabs();
+    act(bar, parent as PhxTab, other as PhxTab);
     await settle(fixture);
-    return fixture;
-  }
+    expect(ids()).toEqual([PARENT, CHILD, OTHER_ID]);
+  });
 
-  it('the cross of a hidden parent closes its hidden child', async () => {
-    const fixture = await hidden();
-    document.body.querySelector<HTMLElement>('.hidden-tab__close')?.click();
+  it('the cross of a listed parent closes its child', async () => {
+    const fixture = await listed();
+    document.body.querySelectorAll<HTMLElement>('.open-tab__close')[1]?.click();
     await settle(fixture);
     parentGone();
   });
 
-  it('Close all tabs under the hidden list drops everything and leaves', async () => {
-    const fixture = await hidden();
-    document.body.querySelector<HTMLElement>('phx-dropdown-item.close-all')?.click();
+  it('Close all tabs under the list of open tabs drops everything and leaves', async () => {
+    const fixture = await listed();
+    [...document.body.querySelectorAll<HTMLElement>('phx-dropdown-item.open-tab')].at(-1)?.click();
     await settle(fixture);
     everythingGone();
     expect(TestBed.inject(KeelWorkspace).listState(PARENT, 'dns.zone.list')).toBeNull();
