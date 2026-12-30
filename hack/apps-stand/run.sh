@@ -23,7 +23,7 @@ fetch_pebble() {
 
 usage() {
   cat <<END
-usage: hack/apps-stand/run.sh <app> <podman|docker>
+usage: hack/apps-stand/run.sh <app> <podman|docker> [life|registry]
        hack/apps-stand/run.sh --fetch
 
   app is a directory of $CATALOG
@@ -39,6 +39,12 @@ brought back, survives a reboot, and is removed with its data without leftovers.
 generated passwords are searched for in the command lines of all processes, in the logs of
 the containers, in the journal and in the database of the panel with its task logs and audit.
 
+That is the scenario life, the one taken when none is named. The scenario registry installs the
+same application while the registries of its images lead nowhere: the installation ends as
+failed, nothing is served and no container is made, containers.app.retry brings it to running
+once the registries answer again, and a second failed installation is removed with its data
+without leftovers.
+
 It needs \$STAND_KEEL, a directory with the binary keel, built with the products containers,
 panel and demo, and the directory deploy. Output goes to \$STAND_OUT: results.md and logs/.
 END
@@ -53,6 +59,12 @@ app=$1
 engine=${2:-}
 case "$engine" in
   podman|docker) ;;
+  *) usage >&2; exit 2 ;;
+esac
+scenario=${3:-life}
+case "$scenario" in
+  life) title="Apps stand: $app on $engine" ;;
+  registry) title="Apps stand: $app on $engine, registry unreachable" ;;
   *) usage >&2; exit 2 ;;
 esac
 [ -f "$CATALOG/$app/app.yaml" ] || die "the catalog has no application $app"
@@ -104,6 +116,8 @@ tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -'
 broke=
 if ! phase "bash /root/stand/turn-on.sh $app $engine"; then
   broke=turn-on
+elif [ "$scenario" = registry ]; then
+  phase "python3 -I /root/stand/app.py registry $app $engine" || broke=registry
 elif ! phase "python3 -I /root/stand/app.py before $app $engine"; then
   broke=before
 elif ! reboot_machine "$SSH_PORT" 5; then
@@ -122,6 +136,6 @@ if [ -n "$broke" ]; then
   printf 'FAIL E0 harness — the phase %s did not reach its end; see the logs\n' "$broke" \
     >>"$OUT/results.txt"
 fi
-render_results "Apps stand: $app on $engine" "What broke"
+render_results "$title" "What broke"
 [ "$STAND_FAILS" -eq 0 ] || die "$STAND_FAILS check(s) broke for $app on $engine"
-say "the stand finished for $app on $engine; results in $OUT"
+say "the stand finished for $app on $engine, scenario $scenario; results in $OUT"

@@ -70,7 +70,7 @@ jobs:
 
   stand:
     needs: build
-    name: debian trixie, ${{ matrix.app }} on ${{ matrix.engine }}
+    name: debian trixie, ${{ matrix.app }} on ${{ matrix.engine }}, ${{ matrix.scenario }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -78,6 +78,10 @@ jobs:
       matrix:
         app: [wordpress, nextcloud, gitea]
         engine: [podman, docker]
+        scenario: [life]
+        include:
+          - { app: wordpress, engine: podman, scenario: registry }
+          - { app: wordpress, engine: docker, scenario: registry }
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache
       STAND_OUT: ${{ github.workspace }}/stand-out
@@ -119,13 +123,13 @@ jobs:
           tar -xf apps-stand-keel.tar -C "$STAND_KEEL"
 
       - name: Install the application in a clean machine
-        run: hack/apps-stand/run.sh ${{ matrix.app }} ${{ matrix.engine }}
+        run: hack/apps-stand/run.sh ${{ matrix.app }} ${{ matrix.engine }} ${{ matrix.scenario }}
 
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: apps-stand-${{ matrix.app }}-${{ matrix.engine }}
+          name: apps-stand-${{ matrix.app }}-${{ matrix.engine }}-${{ matrix.scenario }}
           path: |
             ${{ env.STAND_OUT }}/results.md
             ${{ env.STAND_OUT }}/logs/

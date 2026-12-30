@@ -35,6 +35,12 @@ INTRUDER = "Intruder-password-of-the-stand-1"
 PAYLOAD = ("keel stand payload\n" * 170000).encode()
 NGINX = Path("/etc/nginx")
 CERTIFICATES = Path("/etc/ssl/keel")
+HOSTS = Path("/etc/hosts")
+NOWHERE = "192.0.2.1"
+MIRROR = "mirror.gcr.io"
+RUSSIAN = "standru"
+UNITS = ("keel-containers.service", "keel-privileged.service", "keel-podman.service",
+         "docker.service", "keel.service")
 ASK = """
 import socket, sys
 link = socket.socket(socket.AF_UNIX)
@@ -130,9 +136,10 @@ def eventually(seconds, probe, pause=2):
         time.sleep(pause)
 
 
-def ask(func, params=None):
+def ask(func, params=None, login=None):
     keel = pwd.getpwnam("keel")
-    request = json.dumps({"func": func, "params": params or {}}) + "\n"
+    acting = {"as": login} if login else {}
+    request = json.dumps({"func": func, "params": params or {}, **acting}) + "\n"
     found = run(
         sys.executable, "-I", "-c", ASK, input_text=request, timeout=330,
         user=keel.pw_uid, group=keel.pw_gid, extra_groups=[], cwd="/",
@@ -917,20 +924,35 @@ def certified(app_id):
     return found
 
 
-def tell_the_journal(number):
-    units = ("keel-containers.service", "keel-privileged.service", "keel-podman.service",
-             "docker.service", "keel.service")
-    wanted = [word for unit in units for word in ("--unit", unit)]
-    journal = run("journalctl", "--no-pager", "--lines", "400", *wanted).stdout
+def journal_of_the_units(*argv):
+    wanted = [word for unit in UNITS for word in ("--unit", unit)]
+    journal = run("journalctl", "--no-pager", *argv, *wanted).stdout
     log(journal)
+    return journal
+
+
+def tell_the_journal(number):
+    journal = journal_of_the_units("--lines", "400")
     telling = [line for line in journal.splitlines()
                if re.search(r"(?i)error|refus|toomanyrequests|rate exceeded|denied", line)]
     emit("note", number, "the journal of the engine and the agent about it",
          " // ".join(line[-500:] for line in telling[-6:]) or "no line that tells why")
 
 
+def offered():
+    return [one for one in ask("containers.app.catalog") if one["id"] == APP][0]
+
+
+def order(offer, user):
+    return ask("containers.app.install", {
+        "app": APP, "domain": DOMAIN, "user": user,
+        "fields": {field["name"]: FIELDS[field["name"]] for field in offer["fields"]},
+        "letsEncrypt": True,
+    })["id"]
+
+
 def install(app, observer, probe):
-    offer = [one for one in ask("containers.app.catalog") if one["id"] == APP][0]
+    offer = offered()
     must("A1", "containers.app.catalog", offer["fits"],
          f"offers {offer['name']} {offer['version']}, it fits", f"{offer.get('whyNot')}")
     proposed = ask("containers.app.defaults", {"app": APP})
@@ -943,12 +965,7 @@ def install(app, observer, probe):
     observer.start()
     probe.start()
     started = time.monotonic()
-    begun = ask("containers.app.install", {
-        "app": APP, "domain": DOMAIN, "user": proposed["user"],
-        "fields": {field["name"]: FIELDS[field["name"]] for field in offer["fields"]},
-        "letsEncrypt": True,
-    })
-    app_id = begun["id"]
+    app_id = order(offer, proposed["user"])
     probe.port = app_row(app_id)["port"]
     refused("A3", "containers.app.password before the installation ended",
             "containers.app.error.password_not_yet", "containers.app.password", {"id": app_id})
@@ -1178,6 +1195,133 @@ def after():
         watcher.judge()
 
 
+def registries():
+    named = {ref.split("/")[0] for ref in image_refs()}
+    if "docker.io" in named:
+        named.add("registry-1.docker.io")
+    return sorted(named | {MIRROR})
+
+
+class Blocked:
+    def __enter__(self):
+        self.hosts = HOSTS.read_text(encoding="utf-8")
+        run("ip", "route", "add", "unreachable", f"{NOWHERE}/32")
+        with open(HOSTS, "a", encoding="utf-8") as handle:
+            handle.writelines(f"{NOWHERE} {name}\n" for name in registries())
+        time.sleep(6)
+        return self
+
+    def __exit__(self, *_):
+        HOSTS.write_text(self.hosts, encoding="utf-8")
+        run("ip", "route", "del", "unreachable", f"{NOWHERE}/32")
+        time.sleep(6)
+
+
+def pulls_are_blocked(turn):
+    present = inventory()["images"]
+    must("G1", f"the images of the application, {turn}", not present, "none is pulled",
+         f"already there: {present}")
+    for ref in image_refs():
+        found = engine("pull", ref, checked=False, timeout=600)
+        answer = " ".join(found.stderr.split())[-400:]
+        must("G1", f"a pull of {ref.split('@')[0]} by hand under the block, {turn}",
+             found.returncode != 0 and NOWHERE in found.stderr, f"fails: {answer}",
+             f"exit {found.returncode}: {answer}")
+
+
+def the_card_in_russian(app_id, english):
+    ask("keel.principal.create", {"login": RUSSIAN, "level": "admin", "lang": "ru"})
+    error = ask("containers.app.get", {"id": app_id}, login=RUSSIAN)["error"] or {}
+    text = error.get("text", "")
+    check("G2", "the text of the error for a user who reads Russian",
+          re.search("[\u0400-\u04ff]", text) and text != english, text, json.dumps(error))
+
+
+def fails_without_the_registry(baseline, turn):
+    since = int(time.time())
+    offer = offered()
+    app_id = order(offer, ask("containers.app.defaults", {"app": APP})["user"])
+    port = app_row(app_id)["port"]
+    found = ended(app_id, 900)
+    error = found.get("error") or {}
+    must("G2", f"the installation without the registry, {turn}",
+         found["state"] == "failed" and error.get("key") and error.get("text"),
+         f"failed at step {found['step']}, {error.get('key')}: {error.get('text')}",
+         reason(found))
+    emit("note", "G2", f"the error of containers.app.get, {turn}",
+         json.dumps(error, ensure_ascii=False))
+    tell_the_journal("G3")
+    journal = journal_of_the_units("--since", f"@{since}")
+    telling = [line[-700:] for line in journal.splitlines() if NOWHERE in line]
+    emit("note", "G3", f"the journal line with the answer of the registry, {turn}",
+         telling[-1] if telling else "neither the engine nor the agent logged it")
+
+    left = made(baseline)
+    for kind, names in left.items():
+        emit("note", "G4", f"{kind} left by the failed installation, {turn}",
+             ", ".join(names) or "none")
+    emit("note", "G4", f"all images of the engine, {turn}",
+         " ".join(engine("images", "--quiet").stdout.split()) or "none")
+    emit("note", "G4", f"the records of the panel, {turn}", ", ".join(sql(
+        "select 'application ' || name || ' ' || state || ' at ' || step from containers_app "
+        "union all select 'publication ' || domain from containers_publication "
+        "union all select 'site ' || domain from hosting_site")) or "none")
+    for kind in ("containers", "images", "sites", "certificates", "nginx files of the domain",
+                 "certificate files", "publications"):
+        check("G4", f"{kind} after the failed installation, {turn}", not left[kind], "none",
+              f"{left[kind]}")
+    check("G4", f"the port and the domain after the failed installation, {turn}",
+          not port_open(port) and not domain_answers(), "nothing answers",
+          f"port {port_open(port)}, domain {domain_answers()}")
+    return app_id, error
+
+
+def removed_with_data(number, app_id, baseline, turn):
+    port = app_row(app_id)["port"]
+    answer = ask("containers.app.remove", {"id": app_id, "data": True, "confirm": DOMAIN})
+    check(number, f"what the answer of the removal with data names as left, {turn}",
+          not answer["left"], "nothing", json.dumps(answer["left"]))
+    task = task_ends(answer["task"]["id"], 900)
+    must(number, f"containers.app.remove with data, {turn}", task["state"] == "done", "done",
+         json.dumps(task.get("error")))
+    gone(number, baseline, tuple(baseline), {})
+    refused(number, f"containers.app.get of the removed application, {turn}",
+            "keel.error.not_found", "containers.app.get", {"id": app_id})
+    check(number, f"the port and the domain after the removal with data, {turn}",
+          not port_open(port) and not domain_answers(), "nothing answers",
+          f"port {port_open(port)}, domain {domain_answers()}")
+
+
+def registry():
+    PRIVATE.mkdir(mode=0o700, exist_ok=True)
+    baseline = inventory()
+    must("G0", "the server before the installation",
+         not any(baseline[kind] for kind in
+                 ("containers", "volumes", "images", "sites", "certificates")),
+         "no container, volume, image of the application, site or certificate",
+         json.dumps(baseline))
+
+    turn = "first round"
+    with Blocked():
+        pulls_are_blocked(turn)
+        app_id, error = fails_without_the_registry(baseline, turn)
+        the_card_in_russian(app_id, error["text"])
+    ask("containers.app.retry", {"id": app_id})
+    found = ended(app_id, 2400)
+    must("G5", "containers.app.retry once the registry answers again", found["state"] == "running",
+         "running", reason(found))
+    certified(app_id)
+    check("G5", "the domain after the retry", eventually(300, domain_answers),
+          "the application answers", "nothing answers as the application")
+    removed_with_data("G6", app_id, baseline, turn)
+
+    turn = "second round"
+    with Blocked():
+        pulls_are_blocked(turn)
+        app_id, _ = fails_without_the_registry(baseline, turn)
+        removed_with_data("G7", app_id, baseline, turn)
+
+
 def process_of(pid):
     base = Path("/proc") / pid
     status = dict(
@@ -1206,7 +1350,7 @@ def diagnose(name):
 def main():
     LOGS.mkdir(parents=True, exist_ok=True)
     try:
-        {"before": before, "after": after}[PHASE]()
+        {"before": before, "after": after, "registry": registry}[PHASE]()
     except Exception as error:
         log(traceback.format_exc())
         emit("FAIL", "E0", f"the phase {PHASE}", f"{type(error).__name__}: {error}")
