@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::ConnectionTrait;
 use keel_host::api::{HostExecutor, Origin};
 use keel_testkit::{Builder, Who, tokio};
 use keel_vm_agent::images::WorkEnd;
@@ -11,10 +12,11 @@ use keel_vm_agent::names::{JOB_START, STORAGE_PREPARE};
 use keel_vm_agent::testing::{FakeImage, FakeNode};
 
 use crate::advance::{
-    DISK_MIB, IMAGES, Stand, calls, cancels, configured, end_the_jobs, file_of, published, running,
+    DISK_MIB, IMAGES, NO_LOOK_AFTER_A_POLL, Stand, calls, cancels, configured, end_the_jobs,
+    file_of, published, running,
 };
 use crate::images::{image, offered, sees};
-use crate::support::{MAIN, data, eventually, online, rows};
+use crate::support::{MAIN, data, eventually, execute, online, rows};
 
 pub const STATES: &str = "SELECT storage.name || ' ' || copy.state || ' ' || coalesce(copy.error, '-') \
     FROM vm_image_copy copy JOIN vm_node_storage storage ON storage.id = copy.storage_id ORDER BY 1";
@@ -26,6 +28,7 @@ const SHUT: &str = "SELECT count(*)::text FROM vm_node_storage_state WHERE NOT p
 const CANCELLED: &str = "local failed vm.image.error.cancelled";
 const AWAY: &str = "local failed vm.image.error.storage";
 const LOOKS: usize = 2;
+const LOOK_AFTER_A_POLL: &str = "UPDATE vm_node SET answered = asked WHERE answered > asked";
 
 impl Stand {
     pub async fn tended() -> Self {
@@ -53,16 +56,27 @@ impl Stand {
     }
 
     pub async fn poll(&self) {
+        let before = self.looks();
+        let opened = self.panel.db().execute_unprepared(LOOK_AFTER_A_POLL).await;
+        let is_by_hand = opened.expect("a node").rows_affected() > 0;
         let params = json!({ "id": MAIN });
         let reply = self.panel.call(Who::Admin, "vm.node.check", params).await;
         assert_eq!(data(&reply)["answered"], json!(true));
+        if is_by_hand {
+            execute(&self.panel, NO_LOOK_AFTER_A_POLL).await;
+            self.has_looked_since(before).await;
+        }
+    }
+
+    async fn has_looked_since(&self, before: usize) {
+        eventually("a look at the node", async || self.looks() > before).await;
     }
 
     pub async fn looked(&self) {
         for _ in 0..LOOKS {
             let before = self.looks();
             self.poll().await;
-            eventually("a look at the node", async || self.looks() > before).await;
+            self.has_looked_since(before).await;
         }
     }
 

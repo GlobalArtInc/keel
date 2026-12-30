@@ -137,6 +137,13 @@ impl PauseReads {
         let is_missing = |begun: &mut BTreeSet<String>| !begun.contains(plural(seen));
         drop(self.news.wait_while(begun, is_missing).expect("the reads"));
     }
+
+    fn absent(&self, seen: &Seen) -> Answer {
+        if seen.path.starts_with("/apis/source.toolkit.fluxcd.io/") {
+            self.wait_for(seen);
+        }
+        Answer::Json(404, json!({ "message": "not found" }))
+    }
 }
 
 fn plural(seen: &Seen) -> &str {
@@ -456,12 +463,7 @@ async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_
             pauses.wait_for(seen);
             Answer::Json(403, json!({}))
         }
-        path => {
-            if path.starts_with("/apis/source.toolkit.fluxcd.io/") {
-                pauses.wait_for(seen);
-            }
-            Answer::Json(404, json!({ "message": "not found" }))
-        }
+        _ => pauses.absent(seen),
     });
     let harness = seeded().await;
     attach(&harness, &fake, "view", "null").await;
@@ -533,8 +535,12 @@ async fn a_section_of_several_kinds_keeps_to_the_chosen_one_and_to_what_is_said_
 #[tokio::test]
 async fn a_section_of_several_kinds_names_the_kind_of_each_row_and_filters_by_it() {
     let columns = ["Name", "URL", "Age", "Ready", "Status"];
+    let pauses = PauseReads::default();
     let fake = Fake::start(move |seen| match seen.path.as_str() {
-        _ if !seen.query.contains("includeObject") => Answer::Json(200, json!({ "items": [] })),
+        _ if !seen.query.contains("includeObject") => {
+            pauses.begin(seen);
+            Answer::Json(200, json!({ "items": [] }))
+        }
         "/apis/source.toolkit.fluxcd.io/v1/gitrepositories" => {
             let login = "https://robot:hunter2@git.example.com/apps.git";
             let rows = [
@@ -557,13 +563,16 @@ async fn a_section_of_several_kinds_names_the_kind_of_each_row_and_filters_by_it
             let cells = json!(["files", "robot:hunter2@minio:9000", "3d", "True", "stored"]);
             table(&columns, &[row("shop", "files", cells)], "")
         }
-        _ => Answer::Json(404, json!({ "message": "not found" })),
+        _ => pauses.absent(seen),
     });
     let harness = seeded().await;
     attach(&harness, &fake, "view", "null").await;
 
     let quick = Quick::now();
     let page = list(&harness, SOURCES, json!({})).await;
+    let read = paths(&fake);
+    let of_charts = read.iter().filter(|path| path.ends_with("/v1/helmcharts"));
+    assert_eq!(of_charts.count(), 2, "the rows and what is suspended");
     let shown: Vec<Value> = rows(&page)
         .iter()
         .map(|row| {

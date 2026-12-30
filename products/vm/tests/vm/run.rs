@@ -22,10 +22,7 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use crate::addresses::merge;
-use crate::advance::{
-    DISK_MIB, LOOK_AFTER_A_POLL, NO_LOOK_AFTER_A_POLL, Stand, calls, cancels, configured, file_of,
-    running,
-};
+use crate::advance::{DISK_MIB, Stand, calls, cancels, configured, file_of, running};
 use crate::create::{KEY, Site, USER_DATA, error, pool_of};
 use crate::machines::limit;
 use crate::support::{PATIENCE, data, eventually, execute, rows};
@@ -440,11 +437,8 @@ async fn a_node_that_lacks_something_is_asked_ten_more_times_and_then_has_refuse
 #[tokio::test]
 async fn a_task_that_failed_is_followed_by_one_more_and_a_look_without_work_writes_nothing() {
     let site = Site::at_work().await;
-    site.stand.looked().await;
-    assert_eq!(times_tended(&site.stand.panel).await, "0");
-    execute(&site.stand.panel, NO_LOOK_AFTER_A_POLL).await;
-    let site = site.restarted().await;
     let panel = &site.stand.panel;
+    site.stand.looked().await;
     site.refuses("NEW.step = 'put'").await;
     let machine = site.machine("web", json!({})).await;
     site.tasks_are(&["failed"]).await;
@@ -452,7 +446,6 @@ async fn a_task_that_failed_is_followed_by_one_more_and_a_look_without_work_writ
     assert_eq!(times_tended(panel).await, "0");
 
     execute(panel, PUT_AGAIN).await;
-    execute(panel, LOOK_AFTER_A_POLL).await;
     site.stand.poll().await;
     site.becomes(machine, RUNNING).await;
     site.stands_on_the_node(&[machine]);
