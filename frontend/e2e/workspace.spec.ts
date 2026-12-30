@@ -1,7 +1,7 @@
 import type { Id } from '@globalart/keel/meta';
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
-import { areaLink } from './system-menu';
+import { areaLink, menuItem, openArea } from './system-menu';
 
 interface ZoneRow {
   id: Id;
@@ -18,7 +18,7 @@ const OPEN_NEW = 'Open in a new tab';
 const OPEN_TABS = /^Open tabs: \d+$/;
 const FIND_TAB = 'Find a tab';
 const CLOSE_ALL_TABS = 'Close all tabs';
-const UNSAVED_ZONE = 'unsaved-zone.e2e.test';
+const UNSAVED_TEXT = 'unsaved.e2e.test';
 const NARROW = { width: 900, height: 700 };
 const MANY = 14;
 
@@ -51,10 +51,10 @@ async function dragBefore(page: Page, moved: Locator, target: Locator): Promise<
   await page.mouse.up();
 }
 
-async function startAZone(page: Page): Promise<void> {
-  await zones(page).locator('[data-action="create"]').click();
-  const form = page.locator('keel-form[data-form="dns.zone.create"]');
-  await form.getByRole('textbox').first().fill(UNSAVED_ZONE);
+async function fillNewForm(page: Page, list: string, form: string): Promise<void> {
+  await page.locator(`keel-list[data-list="${list}"] [data-action="create"]`).click();
+  const fields = page.locator(`keel-form[data-form="${form}"]`).getByRole('textbox');
+  await fields.first().fill(UNSAVED_TEXT);
 }
 
 function dnsItem(page: Page): Locator {
@@ -276,13 +276,16 @@ test.describe('workspace', () => {
     await keel.asReseller();
     await page.goto(ZONE_LIST);
     const first = dnsTabs(page).first();
-    for (const number of [2, 3]) {
-      await openAnother(page);
-      await expect(page).toHaveURL(new RegExp(`_tab=${number}$`));
-      await startAZone(page);
-      await first.click();
-      await expect(page).toHaveURL(/dns\.zone\.browse$/);
-    }
+    await openAnother(page);
+    await expect(page).toHaveURL(/_tab=2$/);
+    await fillNewForm(page, 'dns.zone.browse', 'dns.zone.create');
+    await first.click();
+    await expect(page).toHaveURL(/dns\.zone\.browse$/);
+    await openArea(areaLink(page, 'demo'));
+    await menuItem(page, 'note.list').click();
+    await fillNewForm(page, 'note.list', 'note.edit');
+    await first.click();
+    await expect(page).toHaveURL(/dns\.zone\.browse$/);
     const count = await openPages(page).count();
     const dialog = page.getByRole('alertdialog');
 
@@ -295,6 +298,7 @@ test.describe('workspace', () => {
     await dialog.getByRole('button', { name: 'Leave', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(dnsTabs(page)).toHaveCount(1);
+    await expect(openPages(page).last()).toHaveAttribute('aria-label', 'DNS');
   });
 
   test('every screen starts with a surface right where the strip ends', async ({
