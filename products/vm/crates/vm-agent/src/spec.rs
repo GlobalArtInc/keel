@@ -8,7 +8,7 @@ use crate::policy::NodePolicy;
 use crate::seen;
 
 const NAME_LIMIT: usize = 128;
-const DISKS_LIMIT: usize = 16;
+pub(crate) const DISKS_LIMIT: usize = 16;
 const INTERFACES_LIMIT: usize = 16;
 const ADDRESSES_LIMIT: usize = 32;
 const OF_THE_HOST: u8 = 0xfe;

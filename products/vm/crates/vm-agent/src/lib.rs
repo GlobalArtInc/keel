@@ -69,6 +69,9 @@ pub mod names {
     pub const DISK_TRASH: &str = "vm.disk.trash";
     pub const DISK_USAGE: &str = "vm.disk.usage";
     pub const SEED_WRITE: &str = "vm.seed.write";
+    pub const SET_MAKE: &str = "vm.set.make";
+    pub const SET_SWITCH: &str = "vm.set.switch";
+    pub const SET_DROP: &str = "vm.set.drop";
     pub const STORAGE_PREPARE: &str = "vm.storage.prepare";
     pub const JOB_START: &str = "vm.job.start";
     pub const JOB_STATUS: &str = "vm.job.status";

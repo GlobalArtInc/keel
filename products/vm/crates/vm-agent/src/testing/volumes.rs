@@ -76,8 +76,19 @@ impl Volumes for FakeVolumes {
     }
 
     fn claim(&self, disk: &File) -> io::Result<bool> {
-        Ok(!held(&self.0).open.contains(&disk.metadata()?.ino()))
+        let open = held(&self.0).open.contains(&disk.metadata()?.ino());
+        Ok(!open && locked(disk)?)
     }
+}
+
+#[cfg(target_os = "linux")]
+fn locked(disk: &File) -> io::Result<bool> {
+    crate::volumes::LinuxVolumes.claim(disk)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn locked(_: &File) -> io::Result<bool> {
+    Ok(true)
 }
 
 pub(crate) fn new_directory(path: &Path) {

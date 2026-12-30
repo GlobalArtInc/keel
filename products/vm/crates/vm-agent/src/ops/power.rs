@@ -14,7 +14,7 @@ use keel::prelude::*;
 
 use super::machine::MachineArgs;
 use super::{CLASS, disk, net, seed};
-use crate::errors::{ARGS, BUSY, EPOCH, IO, POLICY, REFUSED, UNAVAILABLE, UNREACHABLE};
+use crate::errors::{ARGS, BUSY, EPOCH, IO, POLICY, REFUSED, SET, UNAVAILABLE, UNREACHABLE};
 use crate::firewall::MachineRules;
 use crate::hypervisor::{Domain, DomainReason, DomainState, Hypervisor, HypervisorError};
 use crate::ledger::Ledger;
@@ -37,7 +37,7 @@ const STOPPED: Duration = Duration::from_secs(35);
 const ASKED: Duration = Duration::from_secs(15);
 const CAPABILITIES: Duration = Duration::from_secs(4);
 const LOOKING_EVERY: Duration = Duration::from_millis(250);
-const TEMPLATE_LIMIT: u64 = 128 * 1024 * 1024;
+pub(super) const TEMPLATE_LIMIT: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -131,6 +131,7 @@ fn start(
                 ));
             }
             Power::Off => {
+                call.with_one_set()?;
                 let ready = Ready::of(parts, &policy, &call.record)?;
                 let machine_type = call.described(&ready)?;
                 net::standing(parts, &ready.rules)?;
@@ -230,6 +231,16 @@ impl<'a> Call<'a> {
                     "the machine was given up under the epoch {}, and it is not started, reset or resumed until it is put under a newer one",
                     self.record.epoch
                 ),
+            )),
+        }
+    }
+
+    fn with_one_set(&self) -> Result<(), AgentOpError> {
+        match self.record.making {
+            None => Ok(()),
+            Some(_) => Err(AgentOpError::new(
+                SET,
+                "another set of files is being made for the machine, and it is not started before vm.set.switch or vm.set.drop",
             )),
         }
     }
@@ -423,10 +434,12 @@ fn written(path: PathBuf) -> Result<String, AgentOpError> {
 }
 
 fn read(template: &Path) -> io::Result<Vec<u8>> {
+    variables_of(File::open(template)?)
+}
+
+pub(super) fn variables_of(file: File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    File::open(template)?
-        .take(TEMPLATE_LIMIT + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(TEMPLATE_LIMIT + 1).read_to_end(&mut bytes)?;
     let length = u64::try_from(bytes.len()).map_err(io::Error::other)?;
     if !(1..=TEMPLATE_LIMIT).contains(&length) {
         return Err(io::Error::other(format!(

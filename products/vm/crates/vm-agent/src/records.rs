@@ -117,6 +117,15 @@ impl Machines {
         Ok(self.kept.ids()?.into_iter().map(MachineId::from).collect())
     }
 
+    pub(crate) fn has_set(&self, set: Id) -> Result<bool, AgentOpError> {
+        for id in self.ids()? {
+            if self.known(id)?.is_some_and(|record| record.names(set)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(crate) fn known(&self, id: MachineId) -> Result<Option<MachineRecord>, AgentOpError> {
         match self.read(id)? {
             Found::Absent => Ok(None),
@@ -161,16 +170,7 @@ impl Machines {
                 Ownership::Owned => known.admits(record.epoch)?,
                 Ownership::Quarantined => beyond(record.epoch, known.epoch)?,
             }
-            not_before(record.spec_rev, known.spec_rev)?;
-            if record.spec_rev == known.spec_rev && record.spec != known.spec {
-                return Err(AgentOpError::new(
-                    REVISION,
-                    format!(
-                        "the node has another description of the machine under the revision {}",
-                        known.spec_rev
-                    ),
-                ));
-            }
+            known.revised(record.spec_rev, &record.spec)?;
             agreed(&known)?;
         }
         self.keep(&record)?;
@@ -265,10 +265,8 @@ impl Machines {
         record
     }
 
-    fn keep(&self, record: &MachineRecord) -> Result<(), AgentOpError> {
-        record
-            .told_apart()
-            .map_err(|reason| AgentOpError::new(IO, reason))?;
+    pub(crate) fn keep(&self, record: &MachineRecord) -> Result<(), AgentOpError> {
+        record.whole()?;
         self.kept.write(&file(record.id), &encoded(record)?)
     }
 
@@ -298,6 +296,34 @@ impl MachineRecord {
         }
     }
 
+    pub(crate) fn unfinished(&self) -> Option<FileSet> {
+        self.making.map(FileSet)
+    }
+
+    pub(crate) fn has_room(&self) -> bool {
+        self.retired.len() < RETIRED_LIMIT
+    }
+
+    pub(crate) fn switched_to(
+        &self,
+        set: FileSet,
+        wanted: Wanted<'_>,
+    ) -> Result<Self, AgentOpError> {
+        self.revised(wanted.spec_rev, wanted.spec)?;
+        let mut record = Self {
+            epoch: wanted.epoch,
+            spec_rev: wanted.spec_rev,
+            spec: wanted.spec.clone(),
+            boot_id: wanted.boot_id,
+            set: set.0,
+            making: None,
+            ..self.clone()
+        };
+        record.retired.push(self.set);
+        record.whole()?;
+        Ok(record)
+    }
+
     pub(crate) fn names(&self, set: Id) -> bool {
         self.sets().any(|known| known == set)
     }
@@ -321,6 +347,45 @@ impl MachineRecord {
                 "the record names a set of files twice, or over {RETIRED_LIMIT} retired ones"
             ))
         }
+    }
+
+    fn whole(&self) -> Result<(), AgentOpError> {
+        self.told_apart()
+            .map_err(|reason| AgentOpError::new(IO, reason))
+    }
+
+    fn revised(&self, spec_rev: i64, spec: &MachineSpec) -> Result<(), AgentOpError> {
+        not_before(spec_rev, self.spec_rev)?;
+        if spec_rev == self.spec_rev && *spec != self.spec {
+            return Err(AgentOpError::new(
+                REVISION,
+                format!(
+                    "the node has another description of the machine under the revision {}",
+                    self.spec_rev
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_applied(
+        &self,
+        spec_rev: i64,
+        spec: &MachineSpec,
+    ) -> Result<(), AgentOpError> {
+        if spec_rev < self.spec_rev {
+            return Ok(());
+        }
+        if spec_rev > self.spec_rev {
+            return Err(AgentOpError::new(
+                REVISION,
+                format!(
+                    "the machine runs with this set already under the revision {}, and {spec_rev} is newer and is put first",
+                    self.spec_rev
+                ),
+            ));
+        }
+        self.revised(spec_rev, spec)
     }
 
     pub(crate) fn admits(&self, epoch: i64) -> Result<(), AgentOpError> {

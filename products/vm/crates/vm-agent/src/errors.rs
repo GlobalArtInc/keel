@@ -24,6 +24,8 @@ pub(crate) const NOT_FOUND: &str = "host.error.not_found";
 pub(crate) const POLICY: &str = "host.error.policy";
 pub(crate) const REFUSED: &str = "vm.machine.error.refused";
 pub(crate) const REVISION: &str = "vm.machine.error.revision";
+pub(crate) const SET: &str = "vm.machine.error.set";
+pub(crate) const SET_GONE: &str = "vm.set.error.gone";
 pub(crate) const SHRINK: &str = "vm.disk.error.shrink";
 pub(crate) const TIMEOUT: &str = "host.error.timeout";
 pub(crate) const UNAVAILABLE: &str = "host.error.unavailable";
@@ -81,6 +83,8 @@ mod tests {
             "vm.machine.error.files",
             "vm.machine.error.refused",
             "vm.machine.error.revision",
+            "vm.machine.error.set",
+            "vm.set.error.gone",
         ];
         let passes: Vec<&str> = keys.into_iter().filter(|key| passing(key)).collect();
         assert_eq!(

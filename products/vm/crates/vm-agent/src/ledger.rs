@@ -124,15 +124,26 @@ impl<'a> Ledger<'a> {
                 .map(Outcome::Done)
                 .map_err(|error| AgentOpError::new(IO, error.to_string()))?,
             Err(error) if !for_good(error.key()) => return answer,
-            Err(error) => Outcome::Refused {
-                key: error.key().to_owned(),
-                detail: error.detail().to_owned(),
-            },
+            Err(error) => Outcome::of(error),
         };
         if let Err(error) = self.write(number, op, &digest, outcome) {
             tracing::error!(%number, op, %error, "the end of an operation is not recorded, a repeat does it again");
         }
         answer
+    }
+
+    pub(crate) fn close(
+        &self,
+        number: Id,
+        op: &str,
+        refusal: &AgentOpError,
+    ) -> Result<(), AgentOpError> {
+        match self.entry(number)? {
+            Some(entry) if entry.op == op && !matches!(entry.outcome, Outcome::Refused { .. }) => {
+                self.write(number, op, &entry.digest, Outcome::of(refusal))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn unfinished(&self) -> Result<Unfinished, AgentOpError> {
@@ -235,6 +246,15 @@ impl<'a> Ledger<'a> {
                 self.entries.write(KEY, &key)?;
                 Ok(key)
             }
+        }
+    }
+}
+
+impl Outcome {
+    fn of(refusal: &AgentOpError) -> Self {
+        Self::Refused {
+            key: refusal.key().to_owned(),
+            detail: refusal.detail().to_owned(),
         }
     }
 }
@@ -377,6 +397,36 @@ mod tests {
         }
         assert_eq!(node.call(&site, number, json!({}), Ok(7)), Ok(7));
         assert_eq!(node.runs.get(), 8);
+    }
+
+    #[test]
+    fn a_closed_call_is_refused_unless_it_was_before_and_one_of_another_kind_is_left_alone() {
+        let site = Site::new();
+        let policy = site.policy();
+        let at_work = AtWork::default();
+        let ledger = Ledger::of(&policy, &at_work);
+        let gone = AgentOpError::new("vm.set.error.gone", "it was dropped");
+        for (op, answer, expected) in [
+            (OP, refused("host.error.busy"), Err(gone.clone())),
+            (OP, Ok(7), Err(gone.clone())),
+            (
+                OP,
+                refused("host.error.policy"),
+                refused("host.error.policy"),
+            ),
+            ("vm.test.other", Ok(7), Ok(7)),
+        ] {
+            let number = Id::generate();
+            let first = ledger.once(number, op, &json!({}), || answer.clone());
+            assert_eq!(first, answer);
+            ledger.close(number, OP, &gone).unwrap();
+            let again = ledger.once(number, op, &json!({}), || Ok(8));
+            assert_eq!(again, expected);
+        }
+        assert_eq!(ledger.unfinished(), Ok(Unfinished::default()));
+        let written = site.files("operations");
+        ledger.close(Id::generate(), OP, &gone).unwrap();
+        assert_eq!(site.files("operations"), written);
     }
 
     #[test]
