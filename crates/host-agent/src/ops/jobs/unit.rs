@@ -9,6 +9,7 @@ use keel_types::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::account::{self, Account};
 use crate::protocol::{ERROR_EXEC_FAILED, Failure};
 
 pub(super) const PROPERTIES: &str = "--property=LoadState,ActiveState,StatusText";
@@ -16,6 +17,8 @@ pub(super) const NOT_ENFORCED: &str = "the kernel of this host does not enforce 
 
 const TOOL: &str = "agent-tool";
 const UNIT_PREFIX: &str = "keel-job-";
+const JOURNAL_PREFIX: &str = "keel-";
+const JOURNAL_LIMIT: usize = 24;
 const ID_LIMIT: usize = 64;
 const NAME_LIMIT: usize = 63;
 const TEXT_LIMIT: usize = 128 * 1024;
@@ -79,14 +82,31 @@ const ALWAYS: [&str; 22] = [
     "LogRateLimitBurst=1000",
     "MemorySwapMax=0",
 ];
+const OF_AN_ACCOUNT: [&str; 13] = [
+    "Restart=no",
+    "KillMode=control-group",
+    "TimeoutStopSec=10",
+    "CapabilityBoundingSet=",
+    "ProtectProc=invisible",
+    "UMask=0022",
+    "NotifyAccess=none",
+    "LimitCORE=0",
+    "LogRateLimitIntervalSec=30",
+    "LogRateLimitBurst=1000",
+    "MemorySwapMax=0",
+    "CPUWeight=50",
+    "IOWeight=50",
+];
 
 pub(super) struct Placement<'a> {
+    pub(super) product: &'a str,
     pub(super) label: &'a str,
     pub(super) program: &'a Path,
     pub(super) credentials: &'a Path,
     pub(super) files: &'a [String],
     pub(super) folder: Option<(&'a Path, u32)>,
     pub(super) hosts: Option<&'a Path>,
+    pub(super) account: Option<&'a Account>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -121,6 +141,11 @@ pub(super) fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-'))
 }
 
+fn valid_journal(name: &str) -> bool {
+    name.strip_prefix(JOURNAL_PREFIX)
+        .is_some_and(|own| own.len() <= JOURNAL_LIMIT && valid_id(own))
+}
+
 pub(super) fn label(product: &str, id: &str) -> String {
     format!("{UNIT_PREFIX}{product}-{id}")
 }
@@ -143,6 +168,16 @@ pub(super) fn check(job: &AgentJob) -> Result<(), Failure> {
     }
     texts(job)?;
     limits(&job.limits, job.files.len())?;
+    if let Some(journal) = &job.journal
+        && !valid_journal(journal)
+    {
+        return Err(Failure::args(format!(
+            "{journal:?} is not the name of a journal of its own: {JOURNAL_PREFIX} and at most {JOURNAL_LIMIT} lowercase letters, digits and -, no - at the end"
+        )));
+    }
+    if matches!(job.user, JobUser::Account { .. }) {
+        check_of_an_account(job)?;
+    }
     if let JobUser::Root { writable } = &job.user {
         if writable.len() > WRITABLE_LIMIT {
             return Err(Failure::args(format!(
@@ -162,6 +197,35 @@ pub(super) fn check(job: &AgentJob) -> Result<(), Failure> {
     check_hosts(&job.hosts, &job.network)?;
     check_credentials(&job.credentials)?;
     check_files(&job.files)
+}
+
+fn check_of_an_account(job: &AgentJob) -> Result<(), Failure> {
+    if job.network != JobNetwork::Full {
+        return Err(Failure::args(
+            "a job of an account has the whole network, as its sites do: a narrower one would keep its programs from the group a file of theirs gives them",
+        ));
+    }
+    if !job.files.is_empty() || job.folder.is_some() || !job.hosts.is_empty() {
+        return Err(Failure::args(
+            "a job of an account opens what it needs itself and is handed no file, socket, folder or name of a host: the agent would open them as root",
+        ));
+    }
+    if job.tool.is_some() {
+        return Err(Failure::args(
+            "a tool of a product does not run as an account: its other processes could steer it and speak for it",
+        ));
+    }
+    if job.limits.tasks.is_none() {
+        return Err(Failure::args(
+            "a job of an account names the number of its tasks",
+        ));
+    }
+    match job.env.keys().find(|name| account::sets(name)) {
+        Some(name) => Err(Failure::args(format!(
+            "the agent itself sets the variable {name} of a job of an account"
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn texts(job: &AgentJob) -> Result<(), Failure> {
@@ -460,6 +524,7 @@ pub(super) fn digest(job: &AgentJob) -> Result<String, Failure> {
     let user = match &job.user {
         JobUser::Temporary => json!("temporary"),
         JobUser::Root { writable } => json!({ "root": writable }),
+        JobUser::Account { name } => json!({ "account": name }),
         other => return Err(unknown("user", other)),
     };
     let network = match &job.network {
@@ -501,6 +566,9 @@ pub(super) fn digest(job: &AgentJob) -> Result<String, Failure> {
     if !job.hosts.is_empty() {
         seen["hosts"] = json!(job.hosts);
     }
+    if let Some(journal) = &job.journal {
+        seen["journal"] = json!(journal);
+    }
     Ok(Sha256::digest(seen.to_string())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -529,13 +597,16 @@ fn option(mode: JobFileMode) -> Result<&'static str, Failure> {
 
 pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String>, Failure> {
     let label = at.label;
-    let mut properties: Vec<String> = ALWAYS
-        .map(|property| match at.folder {
-            Some(_) if property == PRIVATE_UMASK => GROUP_UMASK,
-            _ => property,
-        })
-        .map(str::to_owned)
-        .to_vec();
+    let mut properties: Vec<String> = match at.account {
+        Some(_) => OF_AN_ACCOUNT.map(str::to_owned).to_vec(),
+        None => ALWAYS
+            .map(|property| match at.folder {
+                Some(_) if property == PRIVATE_UMASK => GROUP_UMASK,
+                _ => property,
+            })
+            .map(str::to_owned)
+            .to_vec(),
+    };
     let limits = &job.limits;
     properties.push(format!("MemoryMax={}", limits.memory));
     properties.push(format!("RuntimeMaxSec={}ms", limits.run_time.as_millis()));
@@ -548,18 +619,25 @@ pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String
     if let Some(size) = limits.file_size {
         properties.push(format!("LimitFSIZE={size}"));
     }
-    match &job.user {
-        JobUser::Temporary => {
+    match (&job.user, at.account) {
+        (JobUser::Temporary, None) => {
             properties.push("DynamicUser=yes".to_owned());
             properties.push("PrivateDevices=yes".to_owned());
             properties.push("CapabilityBoundingSet=".to_owned());
         }
-        JobUser::Root { writable } => properties.extend(
+        (JobUser::Root { writable }, None) => properties.extend(
             writable
                 .iter()
                 .map(|dir| format!("ReadWritePaths={}", dir.display())),
         ),
-        other => return Err(unknown("user", other)),
+        (JobUser::Account { .. }, Some(account)) => {
+            properties.push(format!("User={}", account.name));
+            properties.push(format!("Group={}", account.gid));
+            properties.push(format!("WorkingDirectory={}", account.home.display()));
+            properties.push(format!("Slice=keel-{}-{}.slice", at.product, account.uid));
+            properties.push(format!("AssertPathExists={}", at.credentials.display()));
+        }
+        (other, _) => return Err(unknown("user", other)),
     }
     if let Some((folder, group)) = at.folder {
         properties.push(format!("ReadWritePaths={}", folder.display()));
@@ -580,6 +658,7 @@ pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String
             properties.push("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6".to_owned());
             properties.push(format!("ExecStartPre={PROBE}"));
         }
+        JobNetwork::Full if at.account.is_some() => {}
         JobNetwork::Full => properties
             .push("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK".to_owned()),
         other => return Err(unknown("network", other)),
@@ -601,6 +680,9 @@ pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String
             option(file.mode)?
         ));
     }
+    if let Some(journal) = &job.journal {
+        properties.push(format!("LogNamespace={journal}"));
+    }
 
     let mut arguments = vec![
         "--quiet".to_owned(),
@@ -615,6 +697,8 @@ pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String
             .into_iter()
             .map(|property| format!("--property={property}")),
     );
+    let set = at.account.map(Account::environment).into_iter().flatten();
+    arguments.extend(set.map(|(name, value)| format!("--setenv={name}={value}")));
     arguments.extend(
         job.env
             .iter()
@@ -721,14 +805,26 @@ mod tests {
         AgentJob::new("copy-1", "/usr/bin/cp", JobLimits::new(MEMORY_MIN, HOUR))
     }
 
+    fn of_an_account() -> AgentJob {
+        let mut job = job()
+            .user(JobUser::Account {
+                name: "alice".to_owned(),
+            })
+            .network(JobNetwork::Full);
+        job.limits = job.limits.tasks(64);
+        job
+    }
+
     fn at(files: &[String]) -> Placement<'_> {
         Placement {
+            product: "vm",
             label: "keel-job-vm-copy-1",
             program: Path::new("/usr/bin/cp"),
             files,
             credentials: Path::new("/run/keel-agent/credentials/keel-job-vm-copy-1"),
             folder: None,
             hosts: None,
+            account: None,
         }
     }
 
@@ -912,6 +1008,69 @@ mod tests {
     }
 
     #[test]
+    fn a_job_of_an_account_is_the_account_in_its_home_and_keeps_the_rights_a_file_gives() {
+        let ours = of_an_account()
+            .args(["-c", "true"])
+            .env("STEP", "1")
+            .credential("command", "hunter2")
+            .journal("keel-tasks");
+        check(&ours).unwrap();
+        let account = Account {
+            name: "alice".to_owned(),
+            uid: 100_001,
+            gid: 100_002,
+            home: "/var/www/alice".into(),
+        };
+        let mut placed = at(&[]);
+        placed.account = Some(&account);
+        let wanted = [
+            "--quiet",
+            "--no-ask-password",
+            "--collect",
+            "--service-type=exec",
+            "--unit=keel-job-vm-copy-1.service",
+            "--description=keel-job-vm-copy-1",
+            "--property=Restart=no",
+            "--property=KillMode=control-group",
+            "--property=TimeoutStopSec=10",
+            "--property=CapabilityBoundingSet=",
+            "--property=ProtectProc=invisible",
+            "--property=UMask=0022",
+            "--property=NotifyAccess=none",
+            "--property=LimitCORE=0",
+            "--property=LogRateLimitIntervalSec=30",
+            "--property=LogRateLimitBurst=1000",
+            "--property=MemorySwapMax=0",
+            "--property=CPUWeight=50",
+            "--property=IOWeight=50",
+            "--property=MemoryMax=16777216",
+            "--property=RuntimeMaxSec=3600000ms",
+            "--property=TasksMax=64",
+            "--property=User=alice",
+            "--property=Group=100002",
+            "--property=WorkingDirectory=/var/www/alice",
+            "--property=Slice=keel-vm-100001.slice",
+            "--property=AssertPathExists=/run/keel-agent/credentials/keel-job-vm-copy-1",
+            "--property=LoadCredential=command:/run/keel-agent/credentials/keel-job-vm-copy-1/command",
+            "--property=LogNamespace=keel-tasks",
+            "--setenv=HOME=/var/www/alice",
+            "--setenv=USER=alice",
+            "--setenv=LOGNAME=alice",
+            "--setenv=SHELL=/bin/sh",
+            "--setenv=PATH=/usr/local/bin:/usr/bin:/bin",
+            "--setenv=LANG=C.UTF-8",
+            "--setenv=STEP=1",
+            "--",
+            "/usr/bin/cp",
+            "-c",
+            "true",
+        ];
+        assert_eq!(arguments(&ours, &placed).unwrap(), wanted);
+        assert_eq!(arguments(&ours, &at(&[])).unwrap_err().key, ERROR_ARGS);
+        assert_eq!(arguments(&job(), &placed).unwrap_err().key, ERROR_ARGS);
+    }
+
+    #[test]
     fn an_argument_reaches_the_program_as_it_is() {
         for (argument, passed) in [
             ("$HOME", "$$HOME"),
@@ -971,6 +1130,11 @@ mod tests {
         let tool = |name: &str| AgentJob::tool("a", name, job().limits);
         let mut both = tool("vm.carry");
         both.program = "/bin/true".into();
+        let mut uncounted = of_an_account();
+        uncounted.limits.tasks = None;
+        let mut tool_of_an_account = of_an_account();
+        tool_of_an_account.program = tool("vm.carry").program;
+        tool_of_an_account.tool = tool("vm.carry").tool;
         let refused = [
             tool(""),
             tool("../keel"),
@@ -1071,6 +1235,29 @@ mod tests {
             named("LocalHost"),
             named(&text(HOST_LABEL_LIMIT + 1)),
             named(&["x"; 128].join(".")),
+            uncounted,
+            tool_of_an_account,
+            of_an_account().network(JobNetwork::None),
+            of_an_account().network(JobNetwork::Only(vec![NEAR.into()])),
+            of_an_account().file("a", "/a", JobFileMode::ReadOnly),
+            of_an_account().socket("a", "/a"),
+            of_an_account().folder("/srv/backups"),
+            of_an_account().hosts(names(1)),
+            of_an_account().env("HOME", "/root"),
+            of_an_account().env("USER", "root"),
+            of_an_account().env("LOGNAME", "root"),
+            of_an_account().env("SHELL", "/bin/bash"),
+            of_an_account().env("PATH", "/tmp"),
+            of_an_account().env("LANG", "C"),
+            job().journal(""),
+            job().journal("tasks"),
+            job().journal("keel-"),
+            job().journal("keel-a-"),
+            job().journal("keel-A"),
+            job().journal("keel-a.b"),
+            job().journal("keel-*"),
+            job().journal("keel-a b"),
+            job().journal(format!("keel-{}", text(JOURNAL_LIMIT + 1))),
         ];
         for job in refused {
             let failure = check(&job).unwrap_err();
@@ -1109,6 +1296,11 @@ mod tests {
             named("7.example"),
             named(&text(HOST_LABEL_LIMIT)),
             named(&["x"; 127].join(".")),
+            of_an_account().credential("command", "true"),
+            of_an_account().env("STEP", "1"),
+            job().env("HOME", "/root"),
+            job().journal("keel-tasks"),
+            job().journal(format!("keel-{}", text(JOURNAL_LIMIT))),
         ] {
             check(&job).unwrap();
         }
@@ -1163,6 +1355,13 @@ mod tests {
             base().folder("/b"),
             base().hosts(names(1)),
             base().hosts(names(2)),
+            base().user(JobUser::Account {
+                name: "alice".to_owned(),
+            }),
+            base().user(JobUser::Account {
+                name: "bob".to_owned(),
+            }),
+            base().journal("keel-tasks"),
             tool("vm.carry"),
             tool("vm.read"),
             slower,

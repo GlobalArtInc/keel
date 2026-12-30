@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,22 @@ const DROP_INS: &str = "/run/systemd/system/keel-job-.service.d";
 const OPEN_FILE_SINCE: u32 = 253;
 const KEEL: u32 = 65534;
 const SHARED: u32 = 1;
+const FIRST: u32 = 210_000;
+const GAMES: u32 = 60;
+const ALICE: &str = "jobalice";
+const BOB: &str = "jobbob";
+const JOURNAL: &str = "keel-jobtest";
+const POSTDROP: &str = "/usr/sbin/postdrop";
+const OF_SYSTEMD: [&str; 8] = [
+    "CREDENTIALS_DIRECTORY",
+    "INVOCATION_ID",
+    "JOURNAL_STREAM",
+    "LOG_NAMESPACE",
+    "MEMORY_PRESSURE_WATCH",
+    "MEMORY_PRESSURE_WRITE",
+    "NOTIFY_SOCKET",
+    "SYSTEMD_EXEC_PID",
+];
 
 type Ask = Box<dyn FnOnce(&Jobs<'_>) -> Result<Value, keel_host_agent::Failure> + Send>;
 
@@ -43,7 +60,26 @@ impl Host {
             .prefix("keel-jobtest-")
             .tempdir_in("/var/lib")
             .expect("a directory of the test");
+        let homes = dir.path().join("homes");
+        fs::create_dir(&homes).expect("the home root");
+        mode(&homes, 0o755);
         Self { dir }
+    }
+
+    fn with_an_account(&self, agent: &Running, name: &str) -> u32 {
+        mode(self.root(), 0o711);
+        let made = agent
+            .call(
+                "host.user.create",
+                json!({ "name": name, "home": { "root": "homes", "name": name } }),
+            )
+            .expect("the account is made");
+        assert_eq!(made["shell"], "/usr/sbin/nologin");
+        u32::try_from(made["uid"].as_u64().expect("a uid")).expect("a uid")
+    }
+
+    fn home(&self, name: &str) -> PathBuf {
+        self.root().join("homes").join(name)
     }
 
     fn root(&self) -> &Path {
@@ -59,7 +95,8 @@ impl Host {
         fs::write(
             &policy,
             format!(
-                "policy:\n  tools: {{ jobs: {root}/state/jobs, credentials: {root}/credentials, systemd_run: {systemd_run}, job_sockets: [{root}, {root}/run, {root}/of-root, {root}/of-keel] }}\n  products:\n    jobtest: {{ classes: {{ jobtest: {{}} }} }}\n",
+                "policy:\n  uid_range: {{ from: {FIRST}, to: {last} }}\n  file_roots: {{ homes: {root}/homes }}\n  tools: {{ jobs: {root}/state/jobs, credentials: {root}/credentials, systemd_run: {systemd_run}, job_sockets: [{root}, {root}/run, {root}/of-root, {root}/of-keel] }}\n  products:\n    jobtest: {{ names: bare, home_roots: [homes], classes: {{ jobtest: {{}} }} }}\n",
+                last = FIRST + 9,
                 root = self.root().display(),
                 systemd_run = systemd_run.display()
             ),
@@ -112,7 +149,11 @@ impl Drop for Host {
     fn drop(&mut self) {
         let _ = Command::new("systemctl")
             .args(["stop", "keel-job-jobtest-*.service"])
+            .arg(format!("systemd-journald@{JOURNAL}.*"))
             .status();
+        for name in [ALICE, BOB] {
+            let _ = Command::new("userdel").args(["--force", name]).output();
+        }
         let _ = fs::remove_dir_all(DROP_INS);
         reload();
     }
@@ -124,13 +165,18 @@ impl Running {
         ask: impl FnOnce(&Jobs<'_>) -> Result<Value, keel_host_agent::Failure> + Send + 'static,
     ) -> Result<Value, String> {
         *self.asked.lock().expect("the queue") = Some(Box::new(ask));
+        self.call("jobtest.ask", Value::Null)
+    }
+
+    fn call(&self, op: &str, args: Value) -> Result<Value, String> {
         let mut stream = UnixStream::connect(&self.socket).expect("a connection");
         let request = json!({
             "id": 1,
-            "op": "jobtest.ask",
+            "op": op,
             "actor": { "login": "keel", "level": "service" },
             "request_id": "r",
             "product": "jobtest",
+            "args": args,
         });
         stream
             .write_all(format!("{request}\n").as_bytes())
@@ -247,6 +293,54 @@ fn state(value: Value) -> JobState {
 
 fn job(id: &str, program: &str) -> AgentJob {
     AgentJob::new(id, program, JobLimits::new(64 * MIB, PATIENCE))
+}
+
+fn of(name: &str, job: AgentJob) -> AgentJob {
+    let mut job = job
+        .user(JobUser::Account {
+            name: name.to_owned(),
+        })
+        .network(JobNetwork::Full)
+        .journal(JOURNAL);
+    job.limits = job.limits.tasks(16);
+    job
+}
+
+fn shell(id: &str, script: &str) -> AgentJob {
+    of(ALICE, job(id, "/bin/sh").args(["-c", &one_line(script)]))
+}
+
+fn one_line(script: &str) -> String {
+    script.trim().replace('\n', "; ")
+}
+
+fn wait_for(what: &str, holds: impl Fn() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !holds() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn number(path: &Path) -> u32 {
+    let said = || {
+        fs::read_to_string(path)
+            .ok()?
+            .strip_suffix('\n')?
+            .parse()
+            .ok()
+    };
+    wait_for("a number is written", || said().is_some());
+    said().expect("a number")
+}
+
+fn runs(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+fn said(program: &str, args: &[&str]) -> String {
+    let output = Command::new(program).args(args).output().expect(program);
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 #[test]
@@ -823,4 +917,335 @@ fn a_job_outlives_its_agent_and_a_reload_of_systemd_and_a_new_agent_sees_its_sta
         .ask(|jobs| jobs.forget("outlives").map(|()| Value::Null))
         .expect("the job is forgotten");
     assert!(!host.root().join("state/jobs/jobtest/outlives").exists());
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_job_of_an_account_without_a_shell_is_that_account_in_its_home_and_nothing_of_the_agent() {
+    let host = Host::new();
+    let agent = host.agent();
+    let uid = host.with_an_account(&agent, ALICE);
+    let joined = Command::new("usermod")
+        .args(["--append", "--groups", &GAMES.to_string(), ALICE])
+        .status();
+    assert!(joined.is_ok_and(|status| status.success()));
+    let gives = host.root().join("gives-its-group");
+    fs::copy("/usr/bin/id", &gives).expect("a program");
+    chown(&gives, Some(0), Some(SHARED)).expect("the group is set");
+    mode(&gives, 0o2755);
+    let home = host.home(ALICE).display().to_string();
+    let script = format!(
+        r#"
+[ "$(id -u) $(id -g) $(id -G)" = "{uid} {uid} {uid} {GAMES}" ] || exit 10
+[ "$(pwd -P)" = "{home}" ] || exit 11
+[ "$(umask)" = 0022 ] || exit 12
+grep -q "^NoNewPrivs:.0$" /proc/self/status || exit 13
+grep -q "^CapBnd:.0000000000000000$" /proc/self/status || exit 14
+grep -q "/keel-jobtest-{uid}.slice/keel-job-jobtest-identity.service$" /proc/self/cgroup || exit 15
+[ "$({gives} -g)" = {SHARED} ] || exit 16
+[ ! -e /proc/{agent} ] || exit 17
+[ ! -e /proc/1 ] || exit 18
+"#,
+        gives = gives.display(),
+        agent = std::process::id(),
+    );
+    let ended = agent.run("identity", shell("identity", &script));
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    let ended = agent.run(
+        "environment",
+        of(ALICE, job("environment", "/usr/bin/env").env("STEP", "one")),
+    );
+    assert_eq!(ended.0, JobPhase::Succeeded);
+    let wanted = [
+        format!("HOME={home}"),
+        "LANG=C.UTF-8".to_owned(),
+        format!("LOGNAME={ALICE}"),
+        "PATH=/usr/local/bin:/usr/bin:/bin".to_owned(),
+        "SHELL=/bin/sh".to_owned(),
+        "STEP=one".to_owned(),
+        format!("USER={ALICE}"),
+    ];
+    let every_service_has = said("systemctl", &["show-environment"]);
+    let mut set: Vec<&str> = ended
+        .2
+        .lines()
+        .filter(|line| {
+            let name = line.split_once('=').map_or(*line, |(name, _)| name);
+            wanted.iter().any(|wanted| wanted == line)
+                || !OF_SYSTEMD.contains(&name)
+                    && every_service_has.lines().all(|given| given != *line)
+        })
+        .collect();
+    set.sort_unstable();
+    assert_eq!(set, wanted);
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_closed_a_foreign_and_an_absent_account_run_nothing() {
+    let host = Host::new();
+    let agent = host.agent();
+    host.with_an_account(&agent, ALICE);
+    let lock = |locked: bool| {
+        agent
+            .call(
+                "host.user.modify",
+                json!({ "name": ALICE, "locked": locked }),
+            )
+            .expect("the account is changed")
+    };
+    lock(true);
+    for (name, key) in [
+        (ALICE, "host.error.policy: "),
+        (BOB, "host.error.not_found: "),
+        ("root", "host.error.policy: "),
+        ("nobody", "host.error.policy: "),
+        ("daemon", "host.error.policy: "),
+    ] {
+        let refused = agent
+            .start(of(name, job("refused", "/bin/true")))
+            .expect_err("the job does not start");
+        assert!(refused.starts_with(key), "{name}: {refused}");
+    }
+    assert!(!host.root().join("state/jobs/jobtest").exists());
+    lock(false);
+    let ended = agent.run("opened", of(ALICE, job("opened", "/bin/true")));
+    assert_eq!(ended.0, JobPhase::Succeeded, "{}", ended.2);
+}
+
+#[test]
+#[ignore = "needs root, systemd and Postfix"]
+fn a_letter_an_account_sends_from_a_job_reaches_the_queue_of_postfix() {
+    if !Path::new(POSTDROP).exists() {
+        eprintln!("skipped: there is no {POSTDROP}");
+        return;
+    }
+    let host = Host::new();
+    let agent = host.agent();
+    host.with_an_account(&agent, ALICE);
+    let send =
+        "printf 'Subject: a letter\\n\\nof a job\\n' | /usr/sbin/sendmail -i queue@jobtest.invalid";
+    let ended = agent.run("letter", shell("letter", send));
+    assert_eq!(
+        (ended.0, ended.1),
+        (JobPhase::Succeeded, None),
+        "{}",
+        ended.2
+    );
+    wait_for("the letter is in the queue", || {
+        said("postqueue", &["-j"])
+            .lines()
+            .any(|letter| letter.contains(ALICE) && letter.contains("queue@jobtest.invalid"))
+    });
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn what_a_credential_of_a_job_of_an_account_says_is_seen_by_no_other_account_and_in_no_list() {
+    let host = Host::new();
+    let agent = host.agent();
+    let alice = host.with_an_account(&agent, ALICE);
+    let bob = host.with_an_account(&agent, BOB);
+    let home = host.home(ALICE);
+    let command = "said=hunter2\necho $$ > pid\nwhile [ ! -e go ]; do sleep 0.1; done\n";
+    agent
+        .start(
+            shell("secret", r#"exec /bin/sh "$CREDENTIALS_DIRECTORY/command""#)
+                .credential("command", command),
+        )
+        .expect("the job starts");
+    let pid = number(&home.join("pid"));
+    let unit = "keel-job-jobtest-secret.service";
+    let mut told = said("systemctl", &["show", unit]);
+    told += &said("systemctl", &["cat", unit]);
+    assert!(told.contains("command"), "{told}");
+    for entry in fs::read_dir("/proc").expect("the processes").flatten() {
+        for name in ["cmdline", "environ"] {
+            let text = fs::read(entry.path().join(name)).unwrap_or_default();
+            told += &String::from_utf8_lossy(&text);
+        }
+    }
+    assert!(!told.contains("hunter2"));
+    let kept = Path::new("/run/credentials").join(unit).join("command");
+    assert_eq!(fs::read_to_string(&kept).expect("the credential"), command);
+    let read_as = |uid: u32| {
+        Command::new("cat")
+            .arg(&kept)
+            .uid(uid)
+            .gid(uid)
+            .output()
+            .expect("cat runs")
+            .status
+            .success()
+    };
+    assert!(!read_as(bob));
+    assert!(read_as(alice));
+    let look = of(
+        BOB,
+        job("neighbour", "/usr/bin/test").args(["!", "-e", &format!("/proc/{pid}")]),
+    );
+    let ended = agent.run("neighbour", look);
+    assert_eq!(ended.0, JobPhase::Succeeded, "{}", ended.2);
+    assert!(runs(pid));
+    fs::write(home.join("go"), "").expect("the job is let go");
+    assert_eq!(agent.end("secret").phase, JobPhase::Succeeded);
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_job_of_an_account_keeps_its_limits_and_takes_with_it_what_it_left_in_the_background() {
+    let host = Host::new();
+    let agent = host.agent();
+    host.with_an_account(&agent, ALICE);
+    let left = host.home(ALICE).join("left");
+    let mut short = shell("run-time", "nohup sleep 300 & echo $! > left; wait");
+    short.limits = JobLimits::new(64 * MIB, Duration::from_secs(2)).tasks(16);
+    for (id, job, end) in [
+        (
+            "background",
+            shell("background", "nohup setsid sleep 300 & echo $! > left"),
+            (JobPhase::Succeeded, None),
+        ),
+        ("run-time", short, (JobPhase::Failed, Some("run_time"))),
+    ] {
+        let _ = fs::remove_file(&left);
+        let ended = agent.run(id, job);
+        assert_eq!((ended.0, ended.1.as_deref()), end, "{id}: {}", ended.2);
+        let pid = number(&left);
+        wait_for("the process in the background is gone", || !runs(pid));
+    }
+    let ended = agent.run(
+        "memory",
+        of(ALICE, job("memory", "/usr/bin/tail").args(["/dev/zero"])),
+    );
+    assert_eq!(ended.1.as_deref(), Some("memory"), "{}", ended.2);
+    let forks = "for one in $(seq 40); do sleep 2 & done; wait";
+    let ended = agent.run("tasks", shell("tasks", forks));
+    assert_eq!(ended.0, JobPhase::Failed, "{}", ended.2);
+    assert!(ended.2.contains("fork"), "{}", ended.2);
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_new_agent_finds_a_job_of_an_account_with_its_own_journal_and_cancels_it() {
+    let host = Host::new();
+    let first = host.agent();
+    host.with_an_account(&first, ALICE);
+    let started = first
+        .start(shell("journaled", "echo the first step; sleep 300"))
+        .expect("the job starts");
+    drop(first);
+    let second = host.agent();
+    let state = second.state("journaled").expect("the job is known");
+    assert_eq!(
+        (state.phase, state.started_at),
+        (JobPhase::Running, started.started_at)
+    );
+    wait_for("the journal of the job is read", || {
+        second.log("journaled") == "the first step\n"
+    });
+    let unit = "--unit=keel-job-jobtest-journaled.service";
+    let of_the_host = said("journalctl", &["--no-pager", "--output=cat", unit]);
+    assert!(!of_the_host.contains("the first step"), "{of_the_host}");
+    second.cancel("journaled");
+    let state = second.end("journaled");
+    assert_eq!((state.phase, state.reason), (JobPhase::Cancelled, None));
+    for id in ["next-1", "next-2", "next-3", "next-4", "next-5"] {
+        let ended = second.run(id, shell(id, "echo a step"));
+        assert_eq!(ended.0, JobPhase::Succeeded, "{id}: {}", ended.2);
+    }
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_deletion_ends_the_jobs_of_its_account_and_the_next_account_of_the_name_gets_none_of_them() {
+    let host = Host::new();
+    let agent = host.agent();
+    let uid = host.with_an_account(&agent, ALICE);
+    agent
+        .start(shell("kept", "echo $$ > pid; sleep 300"))
+        .expect("the job starts");
+    let pid = number(&host.home(ALICE).join("pid"));
+    let deleted = agent
+        .call(
+            "host.user.delete",
+            json!({ "name": ALICE, "remove_home": true }),
+        )
+        .expect("the account is deleted");
+    assert_eq!(deleted, json!({ "removed": true, "home_removed": true }));
+    assert!(!runs(pid));
+    let refused = agent
+        .start(shell("next", "true"))
+        .expect_err("the job does not start");
+    assert!(refused.starts_with("host.error.not_found: "), "{refused}");
+    assert_eq!(host.with_an_account(&agent, ALICE), uid);
+    let state = agent.end("kept");
+    assert_ne!(state.phase, JobPhase::Succeeded);
+    let events = format!(
+        "/sys/fs/cgroup/keel.slice/keel-jobtest.slice/keel-jobtest-{uid}.slice/cgroup.events"
+    );
+    wait_for("nothing runs as the new account", || {
+        fs::read_to_string(&events).map_or(true, |events| events.contains("populated 0"))
+    });
+    let ended = agent.run("next", shell("next", "[ ! -e pid ]"));
+    assert_eq!(ended.0, JobPhase::Succeeded, "{}", ended.2);
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_start_systemd_gets_to_after_the_agent_gave_it_up_runs_nothing() {
+    let host = Host::new();
+    let answer = host.root().join("late");
+    let slow = host.root().join("slow");
+    let text = format!(
+        "#!/bin/sh\nif [ -e {late} ]; then exec systemd-run \"$@\"; fi\nsetsid sh -c 'sleep 2; systemd-run \"$@\"; echo $? > {late}' late \"$@\" >/dev/null 2>&1 &\necho 'gave up' >&2\nexit 1\n",
+        late = answer.display()
+    );
+    fs::write(&slow, text).expect("the script is written");
+    mode(&slow, 0o700);
+    let agent = host.agent_admitting(0, &slow);
+    host.with_an_account(&agent, ALICE);
+    let refused = agent
+        .start(shell("late", "echo ran > ran"))
+        .expect_err("the job does not start");
+    assert!(refused.ends_with("gave up"), "{refused}");
+    let stopped = Command::new("systemctl")
+        .args(["stop", "keel-job-jobtest-late.service"])
+        .status();
+    assert_eq!(stopped.expect("systemctl runs").code(), Some(5));
+    assert_ne!(number(&answer), 0);
+    assert!(!host.home(ALICE).join("ran").exists());
+    let ended = agent.run("late", shell("late", "echo ran > ran"));
+    assert_eq!(ended.0, JobPhase::Succeeded, "{}", ended.2);
+    assert!(host.home(ALICE).join("ran").exists());
+}
+
+#[test]
+#[ignore = "needs root and systemd"]
+fn a_job_of_an_account_that_ran_though_its_start_failed_is_stopped_and_never_runs_again() {
+    let host = Host::new();
+    let fails = host.root().join("fails");
+    let text = "#!/bin/sh\nsystemd-run \"$@\"\nsleep 1\nexit 1\n";
+    fs::write(&fails, text).expect("the script is written");
+    mode(&fails, 0o700);
+    let agent = host.agent_admitting(0, &fails);
+    host.with_an_account(&agent, ALICE);
+    let ran = host.home(ALICE).join("ran");
+    for (id, script, phase) in [
+        ("there", "echo $$ >> ran; sleep 300", JobPhase::Failed),
+        ("over", "echo $$ >> ran", JobPhase::Succeeded),
+    ] {
+        let _ = fs::remove_file(&ran);
+        agent
+            .start(shell(id, script))
+            .expect_err("the start does not end well");
+        let state = agent.start(shell(id, script)).expect("the job is known");
+        assert_eq!(state.phase, phase, "{id}: {:?}", state.reason);
+        assert!(!runs(number(&ran)), "{id}");
+    }
 }
