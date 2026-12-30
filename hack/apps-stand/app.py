@@ -61,7 +61,7 @@ class Stop(Exception):
 class Refused(Exception):
     def __init__(self, func, error):
         super().__init__(f"{func}: {error.get('key')} {json.dumps(error.get('params', {}))}")
-        self.key = error.get("key")
+        self.keys = {error.get("key")} | {one.get("key") for one in error.get("fields") or []}
 
 
 def redact(text):
@@ -159,8 +159,8 @@ def refused(number, what, key, func, params):
     try:
         ask(func, params)
     except Refused as error:
-        return check(number, what, error.key == key, f"refused with {key}",
-                     f"refused with {error.key}")
+        return check(number, what, key in error.keys, f"refused with {key}",
+                     f"refused with {sorted(str(one) for one in error.keys)}")
     return check(number, what, False, "", "it was accepted")
 
 
@@ -917,6 +917,18 @@ def certified(app_id):
     return found
 
 
+def tell_the_journal(number):
+    units = ("keel-containers.service", "keel-privileged.service", "keel-podman.service",
+             "docker.service", "keel.service")
+    wanted = [word for unit in units for word in ("--unit", unit)]
+    journal = run("journalctl", "--no-pager", "--lines", "400", *wanted).stdout
+    log(journal)
+    telling = [line for line in journal.splitlines()
+               if re.search(r"(?i)error|refus|toomanyrequests|rate exceeded|denied", line)]
+    emit("note", number, "the journal of the engine and the agent about it",
+         " // ".join(line[-500:] for line in telling[-6:]) or "no line that tells why")
+
+
 def install(app, observer, probe):
     offer = [one for one in ask("containers.app.catalog") if one["id"] == APP][0]
     must("A1", "containers.app.catalog", offer["fits"],
@@ -950,6 +962,7 @@ def install(app, observer, probe):
           f"running {int(time.monotonic() - started)}s after the call, the pulls included",
           reason(found))
     if found["state"] != "running":
+        tell_the_journal("Z2")
         ask("containers.app.retry", {"id": app_id})
         found = ended(app_id, 2400)
         must("Z3", "containers.app.retry of the broken installation", found["state"] == "running",
@@ -1137,8 +1150,13 @@ def after():
         before_removal = made(baseline)
         made_is_whole("D0", "of the application before the removal with data", before_removal,
                       before_removal)
+        users = {row["repository"]: row["containers"] for row in rows("containers.image.list")}
+        members = [(row["name"], row["project"]) for row in rows("containers.container.list")]
         answer = ask("containers.app.remove", {"id": app_id, "data": True, "confirm": DOMAIN})
         left = answer["left"]
+        if left:
+            emit("note", "D3", "the users of the images and the containers as the panel lists them",
+                 f"images {json.dumps(users)}; containers with their stack {json.dumps(members)}")
         check("D3", "what the answer of the removal with data names as left", not left,
               "nothing, no other container needs any of it", json.dumps(left))
         task = task_ends(answer["task"]["id"], 900)
