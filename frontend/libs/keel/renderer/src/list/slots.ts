@@ -11,9 +11,12 @@ export interface KeelListCellContext {
   row: Row;
 }
 
+export type KeelListCellText = (row: Row) => string;
+
 @Directive({ selector: 'ng-template[keelListCell]' })
 export class KeelListCellDirective {
   readonly key = input.required<string>({ alias: 'keelListCell' });
+  readonly keelListCellText = input<KeelListCellText | null>(null);
   readonly template = inject<TemplateRef<KeelListCellContext>>(TemplateRef);
 
   static ngTemplateContextGuard(

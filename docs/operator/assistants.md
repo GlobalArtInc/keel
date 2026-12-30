@@ -82,8 +82,8 @@ Reading covers, where the product is installed and the user has access:
   statistics;
 - tasks, problems, and the backups of the panel with their schedule.
 
-Passwords, keys, files and logs are closed to assistants, and so is the audit log. No right lets an assistant change users,
-accounts, settings, tokens or updates.
+Passwords, keys, files and logs are closed to assistants, and so is the audit log. No right lets an
+assistant change users, accounts, settings, tokens or updates.
 
 A backup made by an assistant is limited: not within an hour of the previous one, not more than a
 few a day, and not when the backup directory is short of space. A container that its engine

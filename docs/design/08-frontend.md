@@ -259,7 +259,7 @@ components, with the schema deciding what the descriptor leaves open:
 | `checkbox` | `phx-checkbox` | a `boolean` only; the box and the text of `x-ui.caption` stand in the control column, the label of the field stays in the first one, the caption falling back to the label when it is absent |
 | `switcher` | `phx-switcher` | the `enum` as choices |
 | `slider` | `phx-slider` | `minimum` and `maximum`, 0 and 100 without them; `unlimited` for a nullable field |
-| `date` | `phx-date-field` | the value stays the wire's `YYYY-MM-DD` |
+| `date` | `phx-date-field` | the value stays the wire's `YYYY-MM-DD`; it is shown and typed in the order of the language of the panel, not of the browser, and so is the day of a `phx-datetime-field` |
 | `time` | `phx-time-field` | |
 | `file` | `phx-file-field` | |
 | `list` | `phx-list-field`, an empty one on a phone naming it first and offering a plain Add button under the words | the columns from the properties of `items`, headed by `<module>.<entity>.column.<property>`; an `enum` is a select whose labels are `<module>.<entity>.<property>.<value>`, the value itself without one; an `integer` or `number` is a number cell with `minimum` and `maximum` that stays a number and can be emptied; a new row takes each `default`, the first value of a required `enum` and an empty required string, leaving the rest out; `maxItems` stops the Add button |
@@ -585,7 +585,8 @@ move them. Up to 16 characters the column holds its value whole, at 8 px a chara
 padding and what stands beside the value, and takes one share of the free room; a longer one takes
 two shares up to 32 characters, three up to 48 and four beyond that, and asks for 160 px, but never
 for less than a value of 16 characters with the same beside it would. The primary column holds its
-value whole up to 24 characters. The pill
+value whole up to 24 characters. A list view that draws a cell of its own may tell the text the
+column is measured by (`keelListCellText`), which stands in for the value. The pill
 of a `tag` and the pills of `tags` are measured with their padding. The header does not count
 towards the length: it only sets the width the column never goes below, measured glyph by glyph with
 room for the sort and the filter. A column of a set width, a width set by the person and the card of

@@ -1697,12 +1697,16 @@ export class KeelListComponent {
       const columns = this.pickedColumns();
       const descriptor = this.descriptor();
       const wire = [...(descriptor.ui?.columns ?? []), ...(this.pageColumns()?.items ?? [])];
+      const own = new Map(this.ownCells().map((cell) => [cell.key(), cell.keelListCellText()]));
       return {
         held: JSON.stringify([descriptor.name, columns.map(({ key, label }) => [key, label])]),
-        seen: textsOf(columns, wire, this.shownRows(), {
-          messages: this.i18n.messages(),
-          locale: this.dates.locale(),
-        }),
+        seen: textsOf(
+          columns,
+          wire,
+          this.shownRows(),
+          { messages: this.i18n.messages(), locale: this.dates.locale() },
+          own,
+        ),
       };
     },
     computation: ({ held, seen }, previous) =>

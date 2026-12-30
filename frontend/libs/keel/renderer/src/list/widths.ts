@@ -24,6 +24,7 @@ import {
 } from './dressed';
 import { hasAlternatives } from './links';
 import { dateOf, isRelative, relativeText } from './relative';
+import type { KeelListCellText } from './slots';
 import { TAG_MIN_WIDTH, TAG_PADDING } from './tag';
 
 export const GLYPH_WIDTH = 8;
@@ -47,6 +48,7 @@ export function textsOf(
   wire: readonly Column[],
   rows: readonly Row[],
   words: BytesWords,
+  own: ReadonlyMap<string, KeelListCellText | null> = new Map(),
 ): CellTexts {
   const texts: Record<string, CellText> = {};
   for (const column of columns.filter(isFlexible)) {
@@ -56,12 +58,15 @@ export function textsOf(
     }
     const empty = emptyWordOf(source, words.messages) ?? '';
     const remote = remoteOf(source) !== null;
+    const told = own.get(column.key) ?? null;
     let length = 0;
     let beside = 0;
     for (const row of rows) {
       const value = column.value ? column.value(row) : row[column.key];
       const unnamed = remote && value === row[column.key];
-      if (!unnamed) {
+      if (told !== null) {
+        length = Math.max(length, lengthOf(told(row)));
+      } else if (!unnamed) {
         length = Math.max(
           length,
           isBlankCell(value) ? lengthOf(empty) : shownLengthOf(column, source, value, words),
