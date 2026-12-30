@@ -133,6 +133,14 @@ as root over a new SSH connection or on the console of the server.
 The confirmation proves the way to the panel, not to SSH. SSH is checked by calculation against the
 sessions that are open, and the screen says whether a new SSH login has been seen.
 
+A connection from a link-local address may wait instead of being reset. Every interface with a
+link-local address has a route to `fe80::/64`, a card as much as a bridge of a container engine, a
+`veth` or a tunnel, and the reset is routed without the interface the connection came in by, so it
+can leave by the wrong one. Such a connection still cannot confirm: it gets no answer. A new
+connection confirms, but nothing promises that one is opened within the 120 seconds by itself: the
+person reloads the page or the client connects again, or `keel guard keep` is run, and otherwise the
+change goes back.
+
 ## 5. Ports of the panel and of SSH
 
 The agent takes them from the listening sockets, and for SSH also from `ssh.socket` and `sshd -T`;
@@ -236,3 +244,38 @@ on its own.
 | conflict | `system`, `busy`, `pending`, `no_trial`, `rolled_back`, `id_taken`, `changed`, `conflict`, `published`, `panel_unknown`, `ssh_unknown`, `no_entry`, `not_entered`, `locks_out` |
 | unavailable | `unknown`, `broken`, `disk`, `not_loaded` |
 | internal | `answer` and any key the panel does not know |
+
+## 9. What the stand proves and leaves out
+
+`hack/guard-stand/run.sh` runs the firewall on two Debian 13 machines and judges it from the second
+one, over IPv4 and IPv6. The second machine is also the router of the server, with router
+advertisements of short lifetimes, DHCPv6 and DHCPv4, and at the end a node of its panel.
+
+What it shows about an administrator on a link-local address: the old connection is reset when the
+route to `fe80::/64` of the card it came in by is the first one, and gets no answer, the reset leaving
+by the other card, when the route of that one is first. The stand puts the routes in either order by
+hand.
+
+What it shows about DHCP, with `systemd-networkd` of Debian 13 as the client, once no rule names port
+68/udp or 546/udp. The client reads the replies of DHCPv6 behind the filter: a lease is given, and
+renewed, and a chain after the firewall counts the reply to the renewal as a new connection, so the
+line of port 546/udp is what let it in. Of DHCPv4 the client reads the replies to a discovery and to
+a rebind before the filter, and the reply to a renewal, which it asks of its server alone, behind it.
+That reply belongs to an established connection and is let in as such, not by the line of ports 67
+and 68. So that line is shown by one count alone: the reply to a rebind, new to connection tracking,
+passes the firewall. No lease shows it, since this client would read that reply anyway: when another
+table drops every reply behind the firewall, the reply to a renewal is lost, and the rebind keeps the
+lease.
+
+The stand does not show:
+
+- an address that is renumbered, temporary addresses, prefix delegation and the resolvers a router
+  advertises;
+- a DHCPv6 lease that is rebound, and a DHCP client other than that of `systemd-networkd`;
+- a DHCPv4 lease that is kept because of the line of ports 67 and 68;
+- the order in which a server holds its routes to `fe80::/64` by itself, and a reset that leaves by a
+  bridge, a `veth` or a tunnel;
+- a node that reaches its panel over IPv6 or through a translation of addresses;
+- `guard.firewall.off_preview` and the screens of the panel, since it speaks to the functions;
+- an arm64 server;
+- a firewall of the hosting company in front of the server.

@@ -41,11 +41,23 @@ class Panel:
         self.host = host
         self.port = int(port)
 
+    def authority(self):
+        name = self.host.partition("%")[0]
+        return f"[{name}]:{self.port}" if ":" in name else f"{name}:{self.port}"
+
+    def wrapped(self, context):
+        plain = socket.create_connection((self.host, self.port), PATIENCE, source())
+        return context.wrap_socket(plain, server_hostname=None if "%" in self.host else self.host)
+
     def call(self, function, params):
-        link = http.client.HTTPSConnection(self.host, self.port, context=unchecked(),
-                                           timeout=PATIENCE, source_address=source())
-        headers = {"Authorization": f"Bearer {token()}", "Content-Type": "application/json"}
+        link = http.client.HTTPSConnection(self.host, self.port, context=unchecked(), timeout=PATIENCE)
+        headers = {
+            "Host": self.authority(),
+            "Authorization": f"Bearer {token()}",
+            "Content-Type": "application/json",
+        }
         try:
+            link.sock = self.wrapped(unchecked())
             link.request("POST", f"/api/v1/call/{function}", json.dumps(params), headers)
             return json.loads(link.getresponse().read())
         except TimeoutError:
@@ -82,6 +94,9 @@ class Panel:
             sys.exit(f"not offered at turning on: {', '.join(wanted)}")
         return "guard.firewall.on", {"ports": answers, "accept": json.loads(accept)}
 
+    def closing(self, row_id):
+        return "guard.port.close", {"id": row_id, "revision": self.row(row_id)["revision"], "accept": []}
+
     def editing(self, row_id, open_to, addresses="[]", accept="[]"):
         return "guard.port.edit", {
             "id": row_id,
@@ -94,11 +109,10 @@ class Panel:
 
 class Held:
     def __init__(self, panel):
-        self.authority = f"[{panel.host}]:{panel.port}" if ":" in panel.host else f"{panel.host}:{panel.port}"
+        self.authority = panel.authority()
         context = unchecked()
         context.set_alpn_protocols(["h2"])
-        plain = socket.create_connection((panel.host, panel.port), PATIENCE, source())
-        self.link = context.wrap_socket(plain, server_hostname=panel.host)
+        self.link = panel.wrapped(context)
         if self.link.selected_alpn_protocol() != "h2":
             sys.exit("the panel does not speak HTTP/2")
         config = h2.config.H2Configuration(client_side=True, header_encoding="utf-8")
@@ -171,6 +185,8 @@ def main(host, port, verb, *rest):
         said = panel.row(rest[0])
     elif verb == "on":
         said = panel.call(*panel.turning_on(*rest))
+    elif verb == "close":
+        said = panel.call(*panel.closing(rest[0]))
     elif verb == "edit":
         said = panel.call(*panel.editing(*rest))
     elif verb == "held-on":
