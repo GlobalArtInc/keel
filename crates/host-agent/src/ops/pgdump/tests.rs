@@ -1,6 +1,7 @@
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -49,7 +50,7 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 struct Site {
     dir: tempfile::TempDir,
-    context: Context,
+    context: Arc<Context>,
 }
 
 impl Site {
@@ -86,7 +87,7 @@ impl Site {
         let uid = fs::metadata(dir.path()).unwrap().uid();
         Self {
             dir,
-            context: Context::new(policy, uid, PathBuf::from("/nonexistent")),
+            context: Arc::new(Context::new(policy, uid, PathBuf::from("/nonexistent"))),
         }
     }
 

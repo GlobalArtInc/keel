@@ -348,6 +348,7 @@ impl Offered {
             commands,
             duties,
             holds,
+            leavings: _,
             tools,
             checks,
         } = catalogue;

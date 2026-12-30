@@ -2,10 +2,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use keel_types::Id;
+use keel_types::{AgentAccount, Id};
 use nix::unistd::geteuid;
 use rustix::fs::{self as at, AtFlags, Mode, OFlags};
 use rustix::io::Errno;
@@ -16,7 +17,7 @@ use super::homedir::{Fresh, Root, entry_owners};
 use super::locks::{Claim, Held, Locks};
 use super::reap::{self, Stopped};
 use super::turns::Object;
-use super::{Call, Dest, OP_USER_DELETE};
+use super::{Call, Context, Dest, OP_USER_DELETE, leaving};
 use crate::accounts::{Accounts, User};
 use crate::journal::{self, Stop};
 use crate::policy::{Policy, UidRange, tool};
@@ -87,7 +88,11 @@ impl Create {
     }
 }
 
-pub(super) fn create(call: &Call<'_>, args: Create) -> Result<Value, Failure> {
+pub(super) fn create(
+    context: &Arc<Context>,
+    call: &Call<'_>,
+    args: Create,
+) -> Result<Value, Failure> {
     call.account_name(&args.name)?;
     let range = call.uid_range()?;
     if let Some(shell) = &args.shell {
@@ -111,12 +116,16 @@ pub(super) fn create(call: &Call<'_>, args: Create) -> Result<Value, Failure> {
         .chain(accounts.groups()?.iter().map(|group| group.gid))
         .collect();
     taken.extend(home_owners(call, args.home.as_ref())?);
+    taken.extend(context.leavings.uids());
     let id = free_id(range, &taken).ok_or_else(|| {
         Failure::policy(format!(
             "no free id is left in the uid_range {}..{}",
             range.from, range.to
         ))
     })?;
+    drop_crontab(call.policy, &args.name)?;
+    let account = AgentAccount::upcoming(&args.name, id);
+    leaving::settle(context, call.product_id, &account)?;
     let made = match &home {
         Some(Home::Made(root)) => Some(Fresh::make(Root::open(root)?, &args.name)?),
         _ => None,
@@ -355,6 +364,7 @@ pub(super) fn claim(call: &Call<'_>, locks: &Locks, args: &Delete) -> Result<Cla
 }
 
 pub(super) fn delete(
+    context: &Arc<Context>,
     call: &Call<'_>,
     held: &Held,
     who: Who<'_>,
@@ -364,6 +374,8 @@ pub(super) fn delete(
     let range = call.uid_range()?;
     let accounts = call.accounts();
     let Some((user, home)) = standing(call, &args.name)? else {
+        drop_crontab(call.policy, &args.name)?;
+        leaving::settle(context, call.product_id, &AgentAccount::absent(&args.name))?;
         return Ok(Some(json!({ "removed": false })));
     };
     if !held.covers(&Object::Directory(home)) {
@@ -386,6 +398,8 @@ pub(super) fn delete(
         call.policy.timeout(tool::USERMOD),
     )?;
     drop_crontab(call.policy, &args.name)?;
+    let account = AgentAccount::new(&args.name, user.uid, &user.home);
+    leaving::settle(context, call.product_id, &account)?;
     let mut argv = Vec::new();
     if remove_home {
         argv.push("--remove");
@@ -523,7 +537,7 @@ fn report(call: &Call<'_>, who: &Who<'_>, user: &User, stopped: Stopped, rounds:
     }
 }
 
-pub(super) fn modify(call: &Call<'_>, args: Modify) -> Result<Value, Failure> {
+pub(super) fn modify(context: &Context, call: &Call<'_>, args: Modify) -> Result<Value, Failure> {
     call.account_name(&args.name)?;
     let range = call.uid_range()?;
     if args.shell.is_none() && args.locked.is_none() {
@@ -540,6 +554,9 @@ pub(super) fn modify(call: &Call<'_>, args: Modify) -> Result<Value, Failure> {
         .user(&args.name)?
         .ok_or_else(|| absent(&args.name))?;
     call.ours(range, &user, &args.name)?;
+    if args.locked == Some(false) {
+        context.leavings.check_free(&args.name)?;
+    }
     let mut argv: Vec<&str> = Vec::new();
     if let Some(shell) = &args.shell {
         argv.extend(["--shell", shell.as_str()]);

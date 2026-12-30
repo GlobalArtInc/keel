@@ -1,3 +1,4 @@
+pub mod account;
 pub mod boot;
 pub mod check;
 pub mod decode;
@@ -21,6 +22,7 @@ pub mod texts;
 pub mod ui;
 pub mod way;
 
+pub use account::AgentAccount;
 pub use boot::{
     Badge, Boot, BootBrand, BootMenuGroup, BootMenuGrowth, BootMenuItem, BootPrincipal,
     BootProblems, BootProduct, BootShortcut, BootSwitcher, BootSwitcherLink, BootSwitcherNarrow,

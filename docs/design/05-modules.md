@@ -434,6 +434,7 @@ Everything a module adds to the installation goes through `Registrar` inside `in
 | `MailTemplate` | A minijinja template for outgoing mail; the type lives in `keel-sdk` since M5 and `notify::api` re-exports it, so `auth` contributes the templates of its letters without depending on `notify` | `notify` |
 | `ConfigTemplate` | A configuration file template with its validate command, overridable in `/etc/keel/templates/`; ids are unique across the loaded set | `keel-host` ([06-host.md](06-host.md)) |
 | `AgentOp` | A typed host-agent operation: argument and result schemas, handler, policy class | `keel-host` ([06-host.md](06-host.md)) |
+| `AgentLeaving` | What removes, on the server, the things a product keeps of an account outside its home; the agent calls it when the account is deleted and before one of that name is made | `keel-host` ([06-host.md](06-host.md#leaving-accounts)) |
 | `BackupSource` | The module's own data in a backup archive | `backup` |
 | `HeldCopies` | Copies a module holds on this server: a name, the directory, read from the context at the start, and `count(db)` answering `Held { copies, bytes, last_at }` for the row of this server in the list of storages | `backup` |
 | `ConfigSection` | The module's own section of `config.yaml`, validated against the type's schema and typed at freeze, `T::default()` when absent | configuration loading ([09-operations.md](09-operations.md)) |

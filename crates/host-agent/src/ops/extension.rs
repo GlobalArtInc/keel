@@ -361,6 +361,7 @@ fn given(args: &Value) -> Cow<'_, Value> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::net::UnixStream;
+    use std::sync::Arc;
 
     use rustix::io::fcntl_getfd;
 
@@ -380,6 +381,7 @@ mod tests {
             Ok((args, OwnedFd::from(kernel)))
         });
         context.extend(vec![inherited], Vec::new()).unwrap();
+        let context = Arc::new(context);
         let request = Request {
             id: 1,
             op: "probe.open".to_owned(),

@@ -27,7 +27,7 @@ pub use node::{
     DEFAULT_OPT, DEFAULT_STATE, Node, NodeError, Updates, host as host_name, installed,
     os as os_name, state_file,
 };
-pub use ops::{Access, Jobs, Operation, OperationCall, Template};
+pub use ops::{Access, Jobs, Leaving, Operation, OperationCall, Template};
 pub use peer::Caller;
 pub use policy::{Policy, PolicyError};
 pub use protocol::Failure;

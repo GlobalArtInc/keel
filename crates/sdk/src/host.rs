@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use keel_types::{AgentJob, JobState, without_value};
+use keel_types::{AgentAccount, AgentJob, JobState, without_value};
 use schemars::{JsonSchema, Schema, schema_for};
 use serde::Serialize;
 use serde::de::{
@@ -680,6 +680,76 @@ impl fmt::Debug for AgentHold {
     }
 }
 
+type Leave = dyn Fn(&dyn AgentScope, &AgentAccount) -> Result<(), AgentOpError> + Send + Sync;
+type BareLeave = dyn Fn(&AgentAccount) -> Result<(), AgentOpError> + Send + Sync;
+
+#[derive(Clone)]
+pub struct AgentLeaving {
+    product: String,
+    class: Option<String>,
+    leave: Arc<Leave>,
+    bare: Option<Arc<BareLeave>>,
+}
+
+impl AgentLeaving {
+    pub fn new(
+        product: &str,
+        leave: impl Fn(&dyn AgentScope, &AgentAccount) -> Result<(), AgentOpError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            product: product.to_owned(),
+            class: None,
+            leave: Arc::new(leave),
+            bare: None,
+        }
+    }
+
+    pub fn policy(mut self, class: &str) -> Self {
+        self.class = Some(class.to_owned());
+        self
+    }
+
+    pub fn product(&self) -> &str {
+        &self.product
+    }
+
+    pub fn class(&self) -> &str {
+        self.class.as_deref().unwrap_or(&self.product)
+    }
+
+    pub fn without_section(
+        mut self,
+        leave: impl Fn(&AgentAccount) -> Result<(), AgentOpError> + Send + Sync + 'static,
+    ) -> Self {
+        self.bare = Some(Arc::new(leave));
+        self
+    }
+
+    pub fn leave(
+        &self,
+        scope: &dyn AgentScope,
+        account: &AgentAccount,
+    ) -> Result<(), AgentOpError> {
+        (self.leave)(scope, account)
+    }
+
+    pub fn left_without_section(&self) -> Option<Arc<BareLeave>> {
+        self.bare.clone()
+    }
+}
+
+impl fmt::Debug for AgentLeaving {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AgentLeaving")
+            .field("product", &self.product)
+            .field("class", &self.class())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CheckStage {
@@ -1259,7 +1329,8 @@ mod tests {
     }
 
     #[test]
-    fn a_duty_a_hold_and_a_tool_take_the_class_of_their_product_unless_another_is_named() {
+    fn a_duty_a_hold_a_leaving_and_a_tool_take_the_class_of_their_product_unless_another_is_named()
+    {
         let (told, heard) = mpsc::channel();
         let hour = Duration::from_secs(3600);
         let duty = AgentDuty::every("vm", "vm.tend", hour, move |agent| {
@@ -1281,6 +1352,16 @@ mod tests {
         let held = hold.held(&Scope(json!({ "root": "a" })));
         assert_eq!(held, Ok(vec![r#""a""#.to_owned()]));
         assert_eq!(hold.policy("host").class(), "host");
+        let leaving = AgentLeaving::new("vm", |scope, account| {
+            let root = scope.policy()["root"].to_string();
+            Err(AgentOpError::new(account.name(), root))
+        });
+        assert_eq!((leaving.product(), leaving.class()), ("vm", "vm"));
+        let alice = AgentAccount::new("alice", 7, "/home/alice");
+        let failure = leaving.leave(&Scope(json!({ "root": "a" })), &alice);
+        assert_eq!(failure, Err(AgentOpError::new("alice", r#""a""#)));
+        assert!(leaving.left_without_section().is_none());
+        assert_eq!(leaving.policy("host").class(), "host");
         let tool = AgentTool::new("vm.carry", || ExitCode::from(7));
         assert_eq!((tool.name(), tool.run()), ("vm.carry", ExitCode::from(7)));
     }

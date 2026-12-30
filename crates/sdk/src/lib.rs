@@ -73,14 +73,14 @@ pub use function::{FunctionBuilder, FunctionDef, function};
 pub use guard::Guard;
 pub use host::{
     AgentAccess, AgentCaller, AgentCheck, AgentChecks, AgentCommand, AgentConsole, AgentContact,
-    AgentDuty, AgentHold, AgentHome, AgentJobs, AgentOp, AgentOpError, AgentScope, AgentSelf,
-    AgentStream, AgentTool, CheckContext, CheckStage, CheckStatus, ConfigTemplate,
+    AgentDuty, AgentHold, AgentHome, AgentJobs, AgentLeaving, AgentOp, AgentOpError, AgentScope,
+    AgentSelf, AgentStream, AgentTool, CheckContext, CheckStage, CheckStatus, ConfigTemplate,
 };
 pub use instance::InstanceInfoSource;
 pub use keel_types::{
-    Account, AgentJob, AssistantRight, Choice, Choices, FileAttrs, GroupResult, Id, Idempotency,
-    JobCredential, JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState, JobUser, Level,
-    ListQuery, OptionsQuery, Page, Principal,
+    Account, AgentAccount, AgentJob, AssistantRight, Choice, Choices, FileAttrs, GroupResult, Id,
+    Idempotency, JobCredential, JobFile, JobFileMode, JobLimits, JobNetwork, JobPhase, JobState,
+    JobUser, Level, ListQuery, OptionsQuery, Page, Principal,
 };
 pub use list::{
     EntitySource, ListSource, ListSpec, count_rows, entity_source, escape_like, fetch_page,

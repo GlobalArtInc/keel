@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use keel_host_agent::{
-    Access, Agent, Caller, Failure, Node, Operation, OperationCall, Policy, Template,
+    Access, Agent, Caller, Failure, Leaving, Node, Operation, OperationCall, Policy, Template,
 };
 use keel_sdk::registrar::Contributions;
 use keel_sdk::{
-    AgentAccess, AgentCaller, AgentContact, AgentJob, AgentJobs, AgentOp, AgentOpError, AgentScope,
-    ConfigTemplate, JobState,
+    AgentAccess, AgentCaller, AgentContact, AgentJob, AgentJobs, AgentLeaving, AgentOp,
+    AgentOpError, AgentScope, ConfigTemplate, JobState,
 };
 use keel_types::Id;
 use serde_json::Value;
@@ -84,6 +84,7 @@ impl Prepared {
             .map(operation)
             .collect();
         let templates = contributions.of::<ConfigTemplate>().map(template).collect();
+        let leavings = contributions.of::<AgentLeaving>().map(leaving).collect();
         let root = dir.path();
         let socket = root.join(SOCKET_FILE);
         let opt = root.join(OPT_DIR);
@@ -94,7 +95,8 @@ impl Prepared {
             Some(node) => agent.on_node(enrolled(node)),
             None => agent,
         };
-        let bound = agent.extend(operations, templates)?.bind(&socket).await?;
+        let agent = agent.extend(operations, templates)?.leaving(leavings);
+        let bound = agent.bind(&socket).await?;
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
             let stopped = async move {
@@ -266,6 +268,17 @@ fn access(access: AgentAccess) -> Access {
 
 fn refused(error: AgentOpError) -> Failure {
     Failure::new(error.key(), error.detail())
+}
+
+fn leaving(leaving: &AgentLeaving) -> Leaving {
+    let asked = leaving.clone();
+    let called = Leaving::new(leaving.product(), leaving.class(), move |call, account| {
+        asked.leave(&Scope(call), account).map_err(refused)
+    });
+    match leaving.left_without_section() {
+        Some(bare) => called.without_section(move |account| bare(account).map_err(refused)),
+        None => called,
+    }
 }
 
 fn template(template: &ConfigTemplate) -> Template {
