@@ -1,1 +1,1 @@
-export const KEEL_VERSION = '0.8.0-rc.81';
+export const KEEL_VERSION = '0.8.0-rc.82';
