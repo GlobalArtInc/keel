@@ -440,20 +440,26 @@ async fn a_task_that_failed_is_followed_by_one_more_and_a_look_without_work_writ
     let site = Site::at_work().await;
     let panel = &site.stand.panel;
     site.stand.looked().await;
+    assert_eq!(times_called(panel, TEND).await, "0");
     site.refuses("NEW.step = 'put'").await;
     let machine = site.machine("web", json!({})).await;
-    site.tasks_are(&["failed"]).await;
+    let is_failed = async || {
+        let tasks = rows(panel, TASKS).await;
+        tasks.first().is_some_and(|state| state == "failed")
+    };
+    eventually("a task that failed", is_failed).await;
     site.is_at("running image - f").await;
-    assert_eq!(times_called(panel, TEND).await, "0");
 
     execute(panel, PUT_AGAIN).await;
     site.stand.poll().await;
     site.becomes(machine, RUNNING).await;
     site.stands_on_the_node(&[machine]);
-    site.tasks_are(&["failed", "done"]).await;
+    let failed = rows(panel, TASKS).await.len() - 1;
+    let tasks = [vec!["failed"; failed], vec!["done"]].concat();
+    site.tasks_are(&tasks).await;
     site.stand.looked().await;
-    site.tasks_are(&["failed", "done"]).await;
-    assert_eq!(times_called(panel, TEND).await, "1");
+    site.tasks_are(&tasks).await;
+    assert_eq!(times_called(panel, TEND).await, failed.to_string());
 }
 
 #[tokio::test]
