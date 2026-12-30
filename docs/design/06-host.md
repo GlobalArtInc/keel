@@ -3359,7 +3359,9 @@ Where the fault is the node's own, the work ends with `host.error.unavailable`: 
 misses a program, the root certificates, the request for `curl` or the memory for it.
 
 **The address.** The panel looks the name up and follows the redirects; the node gets the last URL and the
-addresses, and checks both again, since the panel may be in the wrong hands. The URL is `https://`, the name of a
+addresses, and checks both again, since the panel may be in the wrong hands. Both go by one rule, `fetch::allowed`:
+the panel applies it before every connection, to every address of every host on the way, and follows five
+redirects at most; the node adds its own addresses to it. The URL is `https://`, the name of a
 host whose last label begins with a letter, no port but 443 and a path. The node looks no name up: `curl` gets
 the addresses with `--resolve`, and the kernel lets the job reach those and no other, so a name that
 changes its address in between changes nothing. It follows no redirect and asks no proxy. An address

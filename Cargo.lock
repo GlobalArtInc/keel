@@ -3455,9 +3455,11 @@ dependencies = [
 name = "keel-vm-images"
 version = "0.8.0-rc.80"
 dependencies = [
+ "ipnet",
  "keel",
  "keel-vm-agent",
  "keel-vm-nodes",
+ "reqwest",
 ]
 
 [[package]]

@@ -11,6 +11,17 @@ pub(crate) struct StoredNodes;
 
 #[async_trait]
 impl NodeDirectory for StoredNodes {
+    async fn node(&self, db: &Db, node: &Id) -> Result<Option<NodeCard>> {
+        let Some(node) = node::Entity::find_by_id(node.to_string()).one(db).await? else {
+            return Ok(None);
+        };
+        cluster::Entity::find_by_id(node.cluster_id.as_str())
+            .one(db)
+            .await?
+            .map(|cluster| card(&node, &cluster))
+            .transpose()
+    }
+
     async fn nodes(&self, db: &Db, cluster: &Id) -> Result<Vec<NodeCard>> {
         let Some(cluster) = cluster::Entity::find_by_id(cluster.to_string())
             .one(db)

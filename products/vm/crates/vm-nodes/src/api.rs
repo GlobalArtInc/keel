@@ -52,6 +52,7 @@ impl Remote {
 
 #[async_trait]
 pub trait NodeDirectory: Send + Sync {
+    async fn node(&self, db: &Db, node: &Id) -> Result<Option<NodeCard>>;
     async fn nodes(&self, db: &Db, cluster: &Id) -> Result<Vec<NodeCard>>;
     async fn room(&self, db: &Db, node: &Id) -> Result<Vec<Room>>;
     async fn bridges(&self, db: &Db, node: &Id) -> Result<Vec<BridgeCard>>;

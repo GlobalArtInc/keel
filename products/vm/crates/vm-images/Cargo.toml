@@ -10,6 +10,8 @@ repository.workspace = true
 [lib]
 
 [dependencies]
+ipnet = { workspace = true }
 keel = { workspace = true }
 keel-vm-agent = { workspace = true }
 keel-vm-nodes = { workspace = true }
+reqwest = { workspace = true }

@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use keel::prelude::*;
 
 pub use keel_vm_agent::spec::Firmware;
@@ -147,6 +149,18 @@ impl ImageRef {
             copy.node == *node && copy.storage == *storage && copy.state == CopyState::Ready
         })
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hop {
+    pub status: u16,
+    pub location: Option<String>,
+}
+
+#[async_trait]
+pub trait Outside: Send + Sync {
+    async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>>;
+    async fn ask(&self, url: &str, addresses: &[IpAddr]) -> Result<Hop>;
 }
 
 #[async_trait]
