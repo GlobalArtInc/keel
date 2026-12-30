@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+# shellcheck source=hack/containers-stand/lib.sh
+. ../containers-stand/lib.sh
+
+SSH_PORT=${STAND_SSH_PORT:-2222}
+CARD=52:54:00:00:77:01
+READY="kvm libvirt isolation storages bridges"
+
+usage() {
+  cat <<EOF
+usage: hack/vm-stand/run.sh <setup|neighbour|bridge|bridge-static|bridge-ifupdown>
+       hack/vm-stand/run.sh --fetch
+
+Proves keel vm setup on a real Debian 13 with a real libvirt: a throwaway machine in QEMU
+that has /dev/kvm of its own, a second disk of 16 GiB and one network card. It needs
+\$STAND_KEEL, a directory with the binary keel, built with the product vm, and the directory
+deploy. Output goes to \$STAND_OUT: results.md and logs/.
+
+setup: a clean server with Keel. The check before the setup, --check, the commands of the
+screen for the volume, a source of backports under another key, a setup that is killed and
+repeated, the packages without libvirt-daemon-system and a machine they run, the hold, a
+backup as keel, a reboot, and a boot without the disk of fstab.
+neighbour: libvirt of Debian 13 with a running machine of somebody else and virbr0.
+bridge, bridge-static, bridge-ifupdown: the lines keel vm setup --check prints for a bridge are
+put into the settings of the network as they are, over a lease in netplan, over a fixed address
+in netplan and over ifupdown; cloud-init writes its settings again at every start. The machine
+has to stay in reach by SSH, after a reboot too.
+
+When the server does not come back the scenario ends there, and a check that was not reached is
+a FAIL that says not proven. --fetch only downloads and
+verifies the image.
+EOF
+}
+
+numbered() {
+  local prefix=$1 id
+  for id in $READY; do printf '%s-%s ' "$prefix" "$id"; done
+}
+scenario=${1:-}
+case "$scenario" in
+  -h|--help) usage; exit 0 ;;
+  --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
+  setup)
+    mem=6144
+    wanted="K1 K2 K3 A1 A2 S1 S2 S3 S4 S5 S6 F1 F2 F3 F4 F5 N1 B1 B2 B3 B4 B5 I1 I2 I3
+      P1 P2 P3 P4 $(numbered C) C-hold C-all C-agent C-probe R1 R2 R3 R4 A3 P5 P6 P7 P8 P9
+      U1 U2 U3 T0 T1 $(numbered T) T2 W1 W2 W3 W4 W5 W6 W7 W8 W9 V0 V1 $(numbered V) V2"
+    ;;
+  neighbour)
+    mem=6144
+    wanted="K1 G1 G2 G3 G4 F1 F2 F3 F4 F5 N1 H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 $(numbered H)
+      H-hold H12 H13 J0 J1 $(numbered J)"
+    ;;
+  bridge|bridge-static|bridge-ifupdown)
+    mem=3072
+    wanted="K1 L0 L1 L2 L3 L4 L5 L6 L7 M0 M1 M2"
+    ;;
+  *) usage >&2; exit 2 ;;
+esac
+for file in keel deploy/install.sh deploy/agent.yaml deploy/config-sample.yaml \
+  deploy/systemd/keel.service; do
+  [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
+done
+
+require_virtualisation
+fetch_image
+
+OUT=${STAND_OUT:-$(mktemp -d)}
+WORK=$(mktemp -d)
+KEY=$WORK/id_ed25519
+PIDFILE=$WORK/qemu.pid
+SERIAL=
+STARTS=0
+STAND_LOG=$OUT/logs/stand.log
+mkdir -p "$OUT/logs"
+: >"$OUT/transcript.log"
+
+cleanup() {
+  stop_machine "$PIDFILE"
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+inside() {
+  ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=6 \
+    root@127.0.0.1 "$@"
+}
+check() {
+  local said
+  said=$(verdict "$@")
+  tee -a "$OUT/transcript.log" <<<"$said"
+  [ "${said%% *}" = ok ]
+}
+
+network_of_the_seed() {
+  local card=$1
+  cat <<EOF
+version: 1
+config:
+  - type: physical
+    name: $card
+    mac_address: "$CARD"
+    subnets:
+      - type: static
+        address: 10.0.2.15/24
+        gateway: 10.0.2.2
+        dns_nameservers: [10.0.2.3]
+EOF
+}
+make_disks() {
+  local network=
+  case "$scenario" in
+    bridge-static) network=$WORK/network; network_of_the_seed eth0 >"$network" ;;
+    bridge-ifupdown) network=$WORK/network; network_of_the_seed enp0s16 >"$network" ;;
+    neighbour) make_seed guest "$WORK/guest-seed.img" ;;
+  esac
+  make_seed stand "$WORK/seed.img" "$network"
+  qemu-img create -q -f qcow2 -b "$CACHE/$IMAGE" -F qcow2 "$WORK/disk.qcow2" "$DISK"
+  qemu-img create -q -f qcow2 "$WORK/volume.qcow2" 16G
+}
+power_on() {
+  local -a volume=()
+  if [ "${1:-}" != without-volume ]; then
+    volume=(-drive "if=none,id=volume,file=$WORK/volume.qcow2,format=qcow2"
+      -device "virtio-blk-pci,drive=volume,serial=keel-vm,addr=0x11")
+  fi
+  STARTS=$((STARTS + 1))
+  SERIAL=$WORK/serial-$STARTS.log
+  qemu-system-x86_64 \
+    -machine q35,accel=kvm -cpu host -smp "$CPUS" -m "$mem" \
+    -nographic -serial "file:$SERIAL" -display none \
+    -drive "if=virtio,file=$WORK/disk.qcow2,format=qcow2" \
+    -drive "if=virtio,file=$WORK/seed.img,format=raw,readonly=on" \
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
+    -device "virtio-net-pci,netdev=n0,mac=$CARD,addr=0x10" \
+    "${volume[@]}" \
+    -pidfile "$PIDFILE" &
+  QEMU=$!
+}
+may_go_down() {
+  local held
+  inside systemd-inhibit --list --no-pager </dev/null >>"$STAND_LOG" 2>&1 || return 1
+  held=$(inside busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager BlockInhibited </dev/null 2>>"$STAND_LOG") || return 1
+  log "held against: $held"
+  [[ $held != *shutdown* ]]
+}
+power_off() {
+  local deadline
+  eventually 600 may_go_down
+  deadline=$((SECONDS + BOOT_WAIT))
+  inside systemctl poweroff </dev/null || true
+  while kill -0 "$QEMU" 2>/dev/null; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 2
+  done
+  wait "$QEMU" || true
+}
+in_reach() { answers_ssh "$SSH_PORT" 5 "$QEMU"; }
+restarts() { eventually 600 may_go_down && reboot_machine "$SSH_PORT" 5; }
+
+send() {
+  inside 'rm -rf /root/stand && mkdir -p /root/stand/bin'
+  tar -C "$PWD" -cf - . | inside 'tar -C /root/stand -xf -'
+  tar -C ../containers-stand -cf - lib.sh | inside 'tar -C /root/stand -xf -'
+  tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -'
+}
+send_the_guest() {
+  inside 'cat >/root/stand/guest.qcow2' <"$CACHE/$IMAGE"
+  inside 'cat >/root/stand/guest-seed.img' <"$WORK/guest-seed.img"
+}
+phase() {
+  say "=== $*"
+  inside "bash /root/stand/inside.sh $*" </dev/null 2>&1 | tee -a "$OUT/transcript.log"
+}
+
+setup() {
+  local began
+  phase setup
+  check T0 "the server after a reboot" "in reach" "out of reach" restarts
+  phase setup_rebooted
+  power_off
+  power_on without-volume
+  began=$SECONDS
+  check W1 "a server that has lost the disk of fstab" "it starts, SSH answers" \
+    "it does not start" in_reach
+  note W1 "the start without the disk" "SSH answered after $((SECONDS - began)) seconds" \
+    | tee -a "$OUT/transcript.log"
+  phase volume_gone
+  power_off
+  power_on
+  check V0 "the server with the disk back" "in reach" "out of reach" in_reach
+  phase volume_back
+}
+neighbour() {
+  send_the_guest
+  phase neighbour
+  check J0 "the server after a reboot" "in reach" "out of reach" restarts
+  phase neighbour_rebooted
+}
+settings_are_in() { inside test -e /root/stand/out/applied </dev/null 2>/dev/null; }
+bridge() {
+  phase bridge "$1"
+  restarts
+  phase advice
+  phase apply
+  if [ "$1" = ifupdown ]; then
+    eventually 120 settings_are_in
+    check L0 "the server after the lines and the restart they ask for" "in reach" \
+      "out of reach, its console is in the log" restarts
+  else
+    check L0 "the server after the lines and the command they name" "in reach" \
+      "out of reach, its console is in the log" eventually 180 settings_are_in
+  fi
+  phase bridged
+  check M0 "the server after a reboot" "in reach" "out of reach, its console is in the log" restarts
+  phase bridge_rebooted
+}
+run_scenario() {
+  power_on
+  in_reach || { tail -n 60 "$SERIAL"; die "the machine did not answer over SSH within ${BOOT_WAIT}s"; }
+  send
+  case "$scenario" in
+    setup) setup ;;
+    neighbour) neighbour ;;
+    bridge|bridge-static) bridge netplan ;;
+    bridge-ifupdown) bridge ifupdown ;;
+  esac
+}
+
+collect() {
+  inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf - || say "the logs stay in the machine"
+  local file
+  for file in "$WORK"/serial-*.log; do
+    grep -avE 'ssh-(ed25519|rsa|dss)|ecdsa-|SHA256:|SSH HOST KEY' "$file" >"$OUT/logs/${file##*/}" || true
+  done
+}
+not_reached() {
+  local id
+  for id in $wanted; do
+    grep -qE "^(ok|FAIL|note) $id " "$OUT/results.txt" \
+      || printf 'FAIL %s this check — not proven: it was not reached\n' "$id" >>"$OUT/results.txt"
+  done
+}
+has_no_secrets() {
+  ! grep -raEl 'BEGIN [A-Z ]*PRIVATE KEY|setup\?key=[^*]' "$OUT"
+}
+
+make_key
+make_disks
+run_scenario &
+status=0
+wait "$!" || status=$?
+collect
+grep -E '^(ok|FAIL|note) ' "$OUT/transcript.log" >"$OUT/results.txt" || true
+not_reached
+if ! has_no_secrets; then
+  rm -rf "$OUT"
+  die "a key is among the logs, so nothing of them is kept"
+fi
+render_results "Machines stand: $scenario" "Broken or not proven"
+[ "$STAND_FAILS" -eq 0 ] || die "$STAND_FAILS check(s) of $scenario broke or were not proven"
+[ "$status" -eq 0 ] || die "the scenario $scenario ended with $status before its end"
+say "the stand finished for $scenario; results in $OUT"

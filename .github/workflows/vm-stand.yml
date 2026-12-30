@@ -1,0 +1,128 @@
+name: vm stand
+
+on:
+  pull_request:
+    paths:
+      - 'hack/vm-stand/**'
+      - 'hack/containers-stand/lib.sh'
+      - '.github/workflows/vm-stand.yml'
+      - 'deploy/agent.yaml'
+      - 'deploy/install.sh'
+      - 'deploy/systemd/keel-privileged.service'
+      - 'crates/keel/src/setup.rs'
+      - 'crates/keel/src/policy_text.rs'
+      - 'crates/keel/src/agent/check/**'
+      - 'crates/kernel/src/backup/**'
+      - 'products/vm/src/**'
+      - 'products/vm/crates/vm-agent/**'
+      - 'products/vm/crates/vm-libvirt/**'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-stand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: keel with machines
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    env:
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Build keel with vm, without its frontend
+        run: |
+          mkdir -p frontend/dist/shell "$STAND_KEEL/deploy"
+          echo '<!doctype html>' >frontend/dist/shell/index.html
+          cargo build -p keel-bin --no-default-features --features vm
+          cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/"
+          cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
+            deploy/config-sample.yaml deploy/systemd "$STAND_KEEL/deploy/"
+          strip --strip-debug "$STAND_KEEL/keel"
+          tar -C "$STAND_KEEL" -czf stand-keel.tar.gz .
+
+      - name: Hand keel to the stands
+        uses: actions/upload-artifact@v4
+        with:
+          name: stand-keel
+          path: stand-keel.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  stand:
+    name: ${{ matrix.scenario }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [setup, neighbour, bridge, bridge-static, bridge-ifupdown]
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take keel
+        uses: actions/download-artifact@v4
+        with:
+          name: stand-keel
+
+      - name: Unpack keel
+        run: mkdir -p "$STAND_KEEL" && tar -C "$STAND_KEEL" -xzf stand-keel.tar.gz
+
+      - name: Cache the Debian 13 cloud image
+        uses: actions/cache@v4
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Prepare a server for machines
+        run: hack/vm-stand/run.sh ${{ matrix.scenario }}
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.scenario }}
+          path: |
+            ${{ env.STAND_OUT }}
+            !${{ env.STAND_OUT }}/facts
+          if-no-files-found: ignore
