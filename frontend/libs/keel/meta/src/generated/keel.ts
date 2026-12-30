@@ -85,7 +85,7 @@ export type Kind =
   | 'stream'
   | 'download'
   | 'upload';
-export type WidgetKind = 'stat' | 'list' | 'props' | 'chart';
+export type WidgetKind = 'stat' | 'list' | 'props' | 'chart' | 'offer';
 export type FilterOp = 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte';
 export type FilterValue = string | string[];
 export type ErrorCode =
@@ -172,6 +172,10 @@ export type HomeBody =
       range: HomeRange;
       lines: HomeLine[];
       kind: 'chart';
+    }
+  | {
+      offer: HomeOffer;
+      kind: 'offer';
     };
 export type NoticeTone = 'warning' | 'info' | 'danger';
 export type PageColumnType = 'text' | 'number' | 'boolean';
@@ -695,6 +699,23 @@ export interface HomeLine {
 export interface HomePoint {
   at: string;
   value: number;
+}
+export interface HomeOffer {
+  text?: string | null;
+  items: HomeOfferItem[];
+  more?: string | null;
+}
+export interface HomeOfferItem {
+  id: string;
+  name: string;
+  note: string;
+  icon: string;
+  hue: number;
+  action: string;
+  screen: string;
+  params: Record<string, unknown>;
+  main: boolean;
+  disabled: boolean;
 }
 export interface HomeCard {
   func: string;

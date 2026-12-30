@@ -277,6 +277,9 @@ impl Reader<'_> {
                         .await?;
                 Ok(HomeBody::Chart { range, lines })
             }
+            WidgetKind::Offer => Ok(HomeBody::Offer {
+                offer: self.read(&widget.func, json!({}), DATA).await?,
+            }),
         }
     }
 

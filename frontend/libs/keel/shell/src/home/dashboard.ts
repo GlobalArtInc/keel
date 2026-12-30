@@ -13,6 +13,7 @@ import type {
   Envelope,
   HomeBody,
   HomeCard,
+  HomeOffer,
   HomePayload,
   HomeQuery,
 } from '@globalart/keel/meta';
@@ -35,7 +36,8 @@ export type WidgetBody =
   | { kind: 'stat'; stat: StatReading }
   | { kind: 'props'; data: unknown }
   | { kind: 'chart'; chart: ChartReading }
-  | { kind: 'list'; list: CompactData };
+  | { kind: 'list'; list: CompactData }
+  | { kind: 'offer'; offer: HomeOffer };
 
 export interface LoadingState {
   phase: 'loading';
@@ -152,5 +154,7 @@ function bodyOf(body: HomeBody): WidgetBody {
       return { kind: 'list', list: { page: body.page, labels: body.labels } };
     case 'chart':
       return { kind: 'chart', chart: readingOf(body.range, body.lines) };
+    case 'offer':
+      return { kind: 'offer', offer: body.offer };
   }
 }

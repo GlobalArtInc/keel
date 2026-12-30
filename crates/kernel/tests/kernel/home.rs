@@ -688,3 +688,113 @@ async fn at_most_six_calls_of_one_request_run_at_once_the_badges_among_them() {
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }
+
+struct Dismissed;
+
+#[async_trait]
+impl PreferenceSource for Dismissed {
+    async fn dashboard(&self, _: Id, _: &Db) -> Result<Option<DashboardLayout>> {
+        Ok(Some(DashboardLayout {
+            hidden: vec!["offers.gone".into()],
+            ..DashboardLayout::default()
+        }))
+    }
+
+    async fn preferences(&self, _: Id, _: &Db) -> Result<Preferences> {
+        Ok(Preferences::default())
+    }
+}
+
+static OFFERS: ModuleDef = ModuleDef {
+    id: "offers",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: offers_init,
+};
+
+fn offered() -> Value {
+    json!({
+        "text": "Pick one",
+        "items": [{ "id": "one", "name": "One", "note": "Files", "icon": "cloud", "hue": 200,
+            "action": "Install", "screen": "offers.new", "params": { "app": "one" },
+            "main": true, "disabled": false }]
+    })
+}
+
+fn offers_init(r: &mut Registrar) -> Result<()> {
+    r.provide::<dyn PreferenceSource>(Arc::new(Dismissed))
+        .function(get("offers.new", Level::Admin, |_| async { Ok(offered()) }))
+        .function(get("offers.gone", Level::Admin, |_| async {
+            Ok(offered())
+        }))
+        .function(get("offers.broken", Level::Admin, |_| async {
+            Ok(json!({ "items": 1 }))
+        }))
+        .contribute(
+            DashboardWidget::new(WidgetKind::Offer, "offers.new")
+                .title("offers.title")
+                .level(Level::Admin),
+        )
+        .contribute(DashboardWidget::new(WidgetKind::Offer, "offers.gone").level(Level::Admin))
+        .contribute(DashboardWidget::new(WidgetKind::Offer, "offers.broken").level(Level::Admin))
+        .i18n("en", r#"{ "offers": { "title": "Start" } }"#);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_offer_card_carries_its_items_is_hidden_by_the_layout_and_fails_on_a_wrong_answer() {
+    let harness = Harness::new().module(&OFFERS).boot().await;
+    let http = harness.http().await;
+    let answered = home(&http, Who::Admin, json!({ "wait": true })).await;
+    assert_eq!(
+        card(&answered, "offers.new")["state"],
+        json!({ "phase": "ready", "body": { "kind": "offer", "offer": offered() } })
+    );
+    assert_eq!(
+        card(&answered, "offers.gone")["state"],
+        json!({ "phase": "hidden" })
+    );
+    assert_eq!(
+        card(&answered, "offers.broken")["state"]["phase"],
+        json!("failed")
+    );
+    let user = home(&http, Who::A1, json!({ "wait": true })).await;
+    assert_eq!(user["cards"], json!([]));
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+static MISOFFERED: ModuleDef = ModuleDef {
+    id: "misoffered",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        r.function(
+            function::<ListQuery, Page<Row>>("misoffered.rows")
+                .kind(Kind::List)
+                .level(Level::Admin)
+                .unowned()
+                .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) }),
+        )
+        .contribute(DashboardWidget::new(WidgetKind::Offer, "misoffered.rows"));
+        Ok(())
+    },
+};
+
+#[tokio::test]
+async fn an_offer_card_over_a_list_function_stops_the_boot() {
+    let refused = match Harness::new().module(&MISOFFERED).try_boot().await {
+        Ok(_) => panic!("an offer over a list booted"),
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        refused.contains(
+            "offer dashboard widget points at misoffered.rows, which is not a get function"
+        ),
+        "{refused}"
+    );
+}

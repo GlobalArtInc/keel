@@ -513,7 +513,11 @@ would not show can be asked for. The answer is a plain `HomePayload { cards, bad
   answered; a `list` body the first page under the fixed filters and the limit of the widget (5
   without one) and the `labels` of its remote columns, the choices per options function for the
   values of those rows; a `chart` body the `range` and a line per entry of `query.series`, over one
-  day of raw samples, seven days or thirty days by the hour;
+  day of raw samples, seven days or thirty days by the hour; an `offer` body the `HomeOffer` the
+  `get` function answered: an optional `text`, the `items` (each an `id`, a `name`, a `note`, an
+  `icon` with its `hue`, the label of its button as `action`, the `screen` and the `params` it opens,
+  and the flags `main` and `disabled`) and an optional `more`, the label of the link to the screen of
+  the widget, all words already in the language of the caller;
 - `badges` maps the screen of a shortcut to its text; a badge that failed, is late or has no text is
   absent;
 - `descriptors` holds the projection of each card's function, as `/functions/<name>` answers it.

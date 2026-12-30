@@ -14,6 +14,7 @@ import type {
   Envelope,
   HomeBody,
   HomeLine,
+  HomeOfferItem,
   HomePayload,
   HomeQuery,
   HomeRange,
@@ -47,6 +48,8 @@ const NOTES = 'demo.notes';
 const NEW_SITE = 'demo.site.create';
 const TASK_LIST = 'task.list';
 const NOTE_LIST = 'note.list';
+const OFFER = 'hosting.app.offer';
+const CATALOG = 'hosting.app.catalog';
 const WATCHED_BY_THE_RAIL = {
   [PROBLEM_LIST]: pageEnvelope([]),
   [TASK_LIST]: pageEnvelope([]),
@@ -70,6 +73,7 @@ const EN: Messages = {
         settings: 'Home settings',
         open: 'Open {title}',
         restore: 'Show all hidden cards',
+        hide: 'Hide',
         empty: 'Every card is hidden',
         tiles_empty: 'Every tile is hidden',
         tiles: 'Tiles',
@@ -98,6 +102,7 @@ const EN: Messages = {
     },
   },
   dns: { widget: { zones: { title: 'Zones' } } },
+  hosting: { app: { offer: { title: 'Install your first application' } } },
   notify: {
     problem: {
       list: { title: 'Problems' },
@@ -215,6 +220,40 @@ function lineOf(key: string, label: string, values: number[]): HomeLine {
 
 function chartOf(range: HomeRange, lines: HomeLine[]): HomeState {
   return ready({ kind: 'chart', range, lines });
+}
+
+const OFFER_WIDGET: BootWidget = {
+  kind: 'offer',
+  func: OFFER,
+  title: 'hosting.app.offer.title',
+  screen: CATALOG,
+};
+
+function offerDescriptor(): Descriptor {
+  return { ...aboutDescriptor(), name: OFFER, ui: undefined } as Descriptor;
+}
+
+function offerItem(id: string, over: Partial<HomeOfferItem> = {}): HomeOfferItem {
+  return {
+    id,
+    name: id,
+    note: `about ${id}`,
+    icon: 'cloud',
+    hue: 200,
+    action: 'Install',
+    screen: 'hosting.app.install',
+    params: { app: id },
+    main: false,
+    disabled: false,
+    ...over,
+  };
+}
+
+function offerOf(items: HomeOfferItem[]): HomeState {
+  return ready({
+    kind: 'offer',
+    offer: { text: 'Name a domain', items, more: 'All applications' },
+  });
 }
 
 function served(
@@ -1285,6 +1324,78 @@ describe('the home dashboard', () => {
         hidden: [ACCOUNTS_WIDGET],
       }),
     ]);
+  });
+});
+
+describe('the offer on the home page', () => {
+  afterEach(() => {
+    TestBed.inject(PhxToastService).closeAll();
+    TestBed.resetTestingModule();
+  });
+
+  it('stands above the tiles, is hidden into the layout and returns from the settings', async () => {
+    const tiles: BootShortcut[] = [{ screen: NEW_SITE, label: 'demo.new_site', icon: 'globe' }];
+    const boot = withWidgets(KEEL_BOOT.one, [OFFER_WIDGET], tiles);
+    const mock = client(boot, [offerDescriptor()], {
+      states: {
+        [OFFER]: offerOf([
+          offerItem('wordpress', { disabled: true, note: 'Not enough memory' }),
+          offerItem('gitea', { main: true }),
+        ]),
+      },
+      answers: PREF_SAVED,
+    });
+    const harness = await render(boot, mock);
+    const element = html(harness);
+    const block = element.querySelector('keel-home-offer');
+    const below = element.querySelector('keel-home-tiles') as Node;
+    expect(block?.compareDocumentPosition(below)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(block?.querySelector('h2')?.textContent?.trim()).toBe('Install your first application');
+    expect(block?.querySelector<HTMLAnchorElement>('a.more')?.getAttribute('href')).toBe(
+      `/f/${CATALOG}`,
+    );
+    expect(element.querySelector('phx-widget-card')).toBeNull();
+    expect(element.querySelector('[data-empty="cards"]')).toBeNull();
+    const button = (id: string): HTMLButtonElement | null =>
+      element.querySelector(`[data-offer="${id}"] button`);
+    expect(button('wordpress')?.disabled).toBe(true);
+    expect(button('wordpress')?.classList).not.toContain('appearance_primary');
+    expect(button('gitea')?.classList).toContain('appearance_primary');
+    expect(element.querySelector('[data-offer="wordpress"]')?.textContent).toContain(
+      'Not enough memory',
+    );
+
+    element.querySelector<HTMLButtonElement>('keel-home-offer button.hide')?.click();
+    await settle(harness);
+    expect(element.querySelector('keel-home-offer')).toBeNull();
+    expect(
+      mock
+        .callsOf(PREF_SET)
+        .map((call) => (call.params as { value: { hidden: string[] } }).value.hidden),
+    ).toEqual([[OFFER]]);
+
+    await choose(harness, `phx-dropdown-item[data-card="${OFFER}"]`);
+    await settle(harness);
+    expect(element.querySelector('keel-home-offer')).not.toBeNull();
+    expect(mock.homes).toEqual([{}, only(OFFER)]);
+
+    button('gitea')?.click();
+    await harness.fixture.whenStable();
+    expect(TestBed.inject(Router).url).toBe('/f/hosting.app.install?app=gitea');
+  });
+
+  it.each([
+    ['has nothing to offer', offerOf([])],
+    ['is still being read', LATE],
+    ['could not be read', BROKEN],
+  ])('draws nothing when it %s', async (_, state) => {
+    const boot = withWidgets(KEEL_BOOT.one, [OFFER_WIDGET, { kind: 'props', func: ABOUT }]);
+    const mock = client(boot, [offerDescriptor(), aboutDescriptor()], {
+      states: { [OFFER]: state, [ABOUT]: VERSION },
+    });
+    const element = html(await render(boot, mock));
+    expect(element.querySelector('keel-home-offer')).toBeNull();
+    expect(cardFuncs(element)).toEqual([ABOUT]);
   });
 });
 

@@ -93,6 +93,7 @@ pub enum WidgetKind {
     List,
     Props,
     Chart,
+    Offer,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
