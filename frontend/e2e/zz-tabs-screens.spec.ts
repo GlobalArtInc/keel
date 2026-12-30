@@ -249,7 +249,9 @@ keelTest.describe('banner screens', { tag: '@panel' }, () => {
       zone: null,
     });
     await answer('hosting.mail.key.get', { keys: [], signing: 'none', startsByItself: false });
-    await answer('hosting.mail.domain.check', { rows: [] });
+    await answer('hosting.mail.domain.check', {
+      rows: [{ record: 'spf', status: 'error', key: 'hosting.mail.check.spf.missing', params: {} }],
+    });
     for (const value of SCHEMES) {
       await page.setViewportSize({ width: 1440, height: 700 });
       await scheme(page, value);
