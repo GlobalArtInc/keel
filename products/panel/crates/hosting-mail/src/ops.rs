@@ -10,7 +10,7 @@ use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, connect, socket};
 
 use crate::keys::{KEYS_MAX, Key, Keys, Name, under};
 use crate::seal::Seal;
-use crate::wiring::{Doubt, MILTER, UNIT, Wiring};
+use crate::wiring::{Doubt, MILTER, Reason, UNIT, Wiring};
 
 const KEY_MAKE: &str = "hosting.mail.key.make";
 const KEY_PLACE: &str = "hosting.mail.key.place";
@@ -124,6 +124,15 @@ pub(crate) struct State {
 
 type Rows = BTreeMap<String, (Name, BTreeSet<u32>)>;
 
+impl KeyName {
+    fn of(name: &Name) -> Self {
+        Self {
+            domain: name.domain().to_owned(),
+            selector: name.selector().to_owned(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Server {
     base: PathBuf,
@@ -197,10 +206,22 @@ impl Server {
     }
 
     fn set(&self, args: Signers) -> Result<Written, AgentOpError> {
-        let keys = Keys::open(&self.base)?;
-        let doubt = match self.asking(Wiring::read) {
-            Ok(wiring) => wiring.doubt(),
-            Err(fault) => Some(Doubt::unread(&fault)),
+        let keys = Keys::open(&self.base);
+        let (doubt, is_wired) = match self.asking(Wiring::read) {
+            Ok(wiring) => (wiring.doubt(), wiring.has_our_service()),
+            Err(fault) => (Some(Doubt::unread(&fault)), true),
+        };
+        let is_beside = !is_wired
+            && doubt
+                .as_ref()
+                .is_some_and(|doubt| doubt.reason == Reason::OwnFilter);
+        let keys = match keys {
+            Err(error) if is_beside && error.key() == ERROR_NOT_FOUND => {
+                let rows = rows_of(args.signers)?;
+                let skipped = rows.values().map(|(name, _)| KeyName::of(name)).collect();
+                return Ok(Written { skipped, doubt });
+            }
+            keys => keys?,
         };
         if let Some(Doubt { reason, detail }) = &doubt
             && keys.empty(TABLE)?
@@ -309,16 +330,13 @@ fn rows_of(signers: Vec<Signer>) -> Result<Rows, AgentOpError> {
 fn write(keys: &Keys, rows: &Rows, is_safe: bool) -> Result<Vec<KeyName>, AgentOpError> {
     let (mut table, mut skipped) = (String::new(), Vec::new());
     for (domain, (name, uids)) in rows {
-        let selector = name.selector();
         if keys.has(name) {
+            let selector = name.selector();
             for uid in uids {
                 table.push_str(&format!("{uid}:{domain} {selector}\n"));
             }
         } else {
-            skipped.push(KeyName {
-                domain: domain.clone(),
-                selector: selector.to_owned(),
-            });
+            skipped.push(KeyName::of(name));
         }
     }
     if is_safe {
@@ -373,7 +391,7 @@ mod tests {
 
     use super::*;
     use crate::wiring::tests::{MAIN, SERVICES};
-    use crate::wiring::{KEYS, Reason, SEAL};
+    use crate::wiring::{KEYS, SEAL};
 
     const POSTCONF: &str = "#!/bin/sh
 here=${0%/usr/sbin/*}
@@ -798,6 +816,47 @@ here=${0%/usr/sbin/*}
         assert!(server.state().unwrap().keys.is_empty());
         assert_eq!(key_of(server.set(signers(&rows))), ERROR_NOT_FOUND);
     }
+
+    #[test]
+    fn beside_a_filter_without_a_folder_nobody_signs_and_nothing_fails() {
+        let room = Room::new();
+        let server = room.server();
+        fs::remove_dir_all(room.path(KEYS)).unwrap();
+        fs::remove_file(room.path(SEAL)).unwrap();
+        let rows = signers(&[signer("alpha.test", "one", &[0, 1000])]);
+        let filtered = MAIN.replace("non_smtpd_milters =", "non_smtpd_milters = inet:a");
+        let unwired = "submission/inet/syslog_name = postfix/submission\n";
+        room.write("main", &filtered, 0o644);
+        room.write("services", unwired, 0o644);
+
+        let written = server.set(rows.clone()).unwrap();
+        assert_eq!(written.skipped, [named("alpha.test", "one")]);
+        let doubt = written.doubt.unwrap();
+        assert_eq!(doubt.reason, Reason::OwnFilter);
+        let state = server.state().unwrap();
+        assert_eq!((state.doubt, state.keys), (Some(doubt), Vec::new()));
+        let nobody = server.set(signers(&[])).unwrap();
+        assert!(nobody.skipped.is_empty() && nobody.doubt.is_some());
+        assert!(!room.path(KEYS).exists());
+        let bad = signers(&[signer("alpha.test", "one", &[1])]);
+        assert_eq!(key_of(server.set(bad)), ERROR_ARGS);
+        let name = || named("alpha.test", "one");
+        assert_eq!(key_of(server.make(name())), ERROR_NOT_FOUND);
+        assert_eq!(key_of(server.remove(name())), ERROR_NOT_FOUND);
+
+        let skipping = "receive_override_options = no_header_body_checks";
+        let skipped = MAIN.replace("receive_override_options =", skipping);
+        for (main, services) in [
+            (MAIN, unwired),
+            (skipped.as_str(), unwired),
+            (filtered.as_str(), SERVICES),
+        ] {
+            room.write("main", main, 0o644);
+            room.write("services", services, 0o644);
+            assert_eq!(key_of(server.set(rows.clone())), ERROR_NOT_FOUND, "{main}");
+        }
+    }
+
     #[test]
     fn a_key_that_is_not_read_is_told_without_its_half_and_named_in_the_journal() {
         let room = Room::new();

@@ -58,6 +58,7 @@ PANEL_MAIL_PASSWD_DIR=/etc/dovecot/keel
 PANEL_MAIL_PASSWD=$PANEL_MAIL_PASSWD_DIR/keel-panel-passwd
 PANEL_MAILDIRS=/var/lib/keel-panel-mail
 PANEL_MAIL_USER=vmail
+PANEL_MAIL_OWN_FILTER=/etc/keel-mail-filter/own-filter
 PANEL_MAIL_DROP_IN=/etc/dovecot/conf.d/90-keel-panel.conf
 PANEL_FTP_CONF=/etc/vsftpd.conf
 PANEL_FTP_PAM=keel-panel-ftp
@@ -109,6 +110,7 @@ node_kept=0
 node_done=0
 node_update=0
 mail_unsigned=0
+mail_filtered=0
 node_resumed=0
 node_switched=0
 node_from=""
@@ -1288,6 +1290,8 @@ prepare_panel_signer() {
   if ! "$OPT/bin/current" panel setup mail </dev/null; then
     mail_unsigned=1
     say "warning: the mail works, and what the programs of this server send goes unsigned; the reason is above" >&2
+  elif [ -e "$PANEL_MAIL_OWN_FILTER" ]; then
+    mail_filtered=1
   fi
 }
 
@@ -1484,6 +1488,8 @@ report() {
           say "                FTP accounts through the PAM service $PANEL_FTP_PAM ($PANEL_FTP_CONF.orig keeps the previous $PANEL_FTP_CONF)"
           if [ "$mail_unsigned" -eq 1 ]; then
             say "                the mail the programs of this server send goes unsigned: put right what keel panel setup mail names and run it again"
+          elif [ "$mail_filtered" -eq 1 ]; then
+            say "                the mail the programs of this server send goes through a filter of this server, so keel does not sign it"
           fi
           ;;
         dns)

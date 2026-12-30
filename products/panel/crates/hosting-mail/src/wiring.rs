@@ -9,6 +9,7 @@ pub const KEYS: &str = "/var/lib/keel-panel-dkim";
 pub const SEAL: &str = "/etc/keel/mail-keys.key";
 pub const SEAL_LENGTH: usize = 32;
 pub const UNIT: &str = "keel-mail-filter.service";
+pub const OWN_FILTER: &str = "/etc/keel-mail-filter/own-filter";
 pub const MAIN_CF: &str = "/etc/postfix/main.cf";
 pub const MASTER_CF: &str = "/etc/postfix/master.cf";
 pub const POSTCONF: &str = "postconf";
@@ -25,13 +26,12 @@ const ORIGIN: &str = "regexp:/etc/keel-mail-filter/origin";
 const MIME_CHECKS: &str = "mime_header_checks";
 const NESTED_CHECKS: &str = "nested_header_checks";
 const OVERRIDES: &str = "receive_override_options";
-const FILTERS: [&str; 6] = [
+const FILTERS: [&str; 5] = [
     LOCAL_MILTERS,
     CLEANUP_NAME,
     HEADER_CHECKS,
     MIME_CHECKS,
     NESTED_CHECKS,
-    OVERRIDES,
 ];
 const MAIL_NAME: &str = "mail_name";
 const HOST_NAME: &str = "myhostname";
@@ -47,6 +47,12 @@ pub struct Entry {
     pub place: Range<usize>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Other {
+    pub found: String,
+    pub is_filter: bool,
+}
+
 pub struct Wiring {
     main: String,
     services: Vec<Entry>,
@@ -58,6 +64,7 @@ pub struct Wiring {
 pub(crate) enum Reason {
     Unread,
     OwnFilter,
+    RulesSkipped,
     NotWired,
     OtherService,
     SenderLine,
@@ -97,7 +104,12 @@ impl Doubt {
 
 impl Wiring {
     pub fn read(setup: &Setup<'_>) -> Result<Self, Fault> {
-        let names = [&["-x"][..], &FILTERS[..], &[MAIL_NAME, HOST_NAME][..]].concat();
+        let names = [
+            &["-x"][..],
+            &FILTERS[..],
+            &[OVERRIDES, MAIL_NAME, HOST_NAME][..],
+        ]
+        .concat();
         let main = setup.ask(POSTCONF, &names, FOR_A_QUESTION)?.whole()?.out;
         let services = setup.ask(POSTCONF, &["-xP"], FOR_A_QUESTION)?.whole()?.out;
         Ok(Self {
@@ -106,8 +118,12 @@ impl Wiring {
         })
     }
 
-    pub fn other_filter(&self) -> Option<String> {
+    pub fn other_filter(&self) -> Option<Other> {
         other_filter(&lines_of(self.main.as_bytes()), &self.services)
+    }
+
+    pub(crate) fn has_our_service(&self) -> bool {
+        self.named(OURS).next().is_some()
     }
 
     pub fn leads_to_the_signer(&self) -> bool {
@@ -129,8 +145,12 @@ impl Wiring {
     }
 
     pub(crate) fn doubt(&self) -> Option<Doubt> {
-        if let Some(found) = self.other_filter() {
-            return Some(Doubt::new(Reason::OwnFilter, &found));
+        if let Some(Other { found, is_filter }) = self.other_filter() {
+            let reason = match is_filter {
+                true => Reason::OwnFilter,
+                false => Reason::RulesSkipped,
+            };
+            return Some(Doubt::new(reason, &found));
         }
         if !self.leads_to_the_signer() {
             let detail = format!(
@@ -168,7 +188,7 @@ impl Wiring {
     }
 
     fn named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Entry> {
-        self.services.iter().filter(move |entry| entry.name == name)
+        named(&self.services, name)
     }
 
     fn value(&self, name: &str) -> String {
@@ -204,41 +224,77 @@ fn reason(found: &str, name: &str) -> String {
     format!("{found}, so {why}")
 }
 
-pub fn other_filter(main: &[Line<'_>], entries: &[Entry]) -> Option<String> {
-    let named =
-        |name: &str| -> Vec<&Entry> { entries.iter().filter(|entry| entry.name == name).collect() };
-    let pickups = named(PICKUP);
-    let sets_its_own = |pickup: &&Entry| pickup.option(OVERRIDES).is_some();
-    let is_overridden = !pickups.is_empty() && pickups.iter().all(sets_its_own);
+pub fn other_filter(main: &[Line<'_>], entries: &[Entry]) -> Option<Other> {
+    let filter = own_filter(main, entries);
+    let is_filter = filter.is_some();
+    let found = filter.or_else(|| skipped_rules(main, entries))?;
+    Some(Other { found, is_filter })
+}
+
+fn own_filter(main: &[Line<'_>], entries: &[Entry]) -> Option<String> {
     for name in FILTERS {
         let value = value_of(main, name);
-        if !is_free(name, &value) && !(name == OVERRIDES && is_overridden) {
-            return Some(reason(&format!("{MAIN_CF} sets {name} = {value}"), name));
+        if !is_free(name, &value) {
+            return Some(set_in_main(name, &value));
         }
     }
-    let cleanups = named(CLEANUP);
-    if let Some((name, _)) = cleanups.iter().find_map(|entry| entry.options.first()) {
-        let found = format!("{MASTER_CF} gives the service {CLEANUP} its own {name}");
-        return Some(reason(&found, name));
+    let is_filter = |name: &&str| *name != OVERRIDES;
+    if let Some(name) = named(entries, CLEANUP).flat_map(names_of).find(is_filter) {
+        return Some(given_to_cleanup(name));
     }
-    for pickup in pickups {
-        for name in FILTERS.into_iter().filter(|name| *name != LOCAL_MILTERS) {
-            let is_fine = |value: &str| match name {
+    named(entries, PICKUP).find_map(|pickup| {
+        FILTERS.into_iter().find_map(|name| {
+            let value = pickup.option(name)?;
+            let is_fine = match name {
+                LOCAL_MILTERS => true,
                 CLEANUP_NAME => value == OURS,
                 _ => is_free(name, value),
             };
-            if let Some(value) = pickup.option(name)
-                && !is_fine(value)
-            {
-                let found = format!(
-                    "{MASTER_CF} gives the service {PICKUP}/{} {name}={value}",
-                    pickup.kind
-                );
-                return Some(reason(&found, name));
-            }
-        }
+            (!is_fine).then(|| given_to_pickup(pickup, name, value))
+        })
+    })
+}
+
+fn skipped_rules(main: &[Line<'_>], entries: &[Entry]) -> Option<String> {
+    let mut pickups = named(entries, PICKUP).peekable();
+    let is_overridden =
+        pickups.peek().is_some() && pickups.all(|pickup| pickup.option(OVERRIDES).is_some());
+    let value = value_of(main, OVERRIDES);
+    if !is_free(OVERRIDES, &value) && !is_overridden {
+        return Some(set_in_main(OVERRIDES, &value));
     }
-    None
+    if named(entries, CLEANUP).any(|cleanup| cleanup.option(OVERRIDES).is_some()) {
+        return Some(given_to_cleanup(OVERRIDES));
+    }
+    named(entries, PICKUP).find_map(|pickup| {
+        let value = pickup.option(OVERRIDES)?;
+        (!is_free(OVERRIDES, value)).then(|| given_to_pickup(pickup, OVERRIDES, value))
+    })
+}
+
+fn named<'a>(entries: &'a [Entry], name: &'a str) -> impl Iterator<Item = &'a Entry> {
+    entries.iter().filter(move |entry| entry.name == name)
+}
+
+fn names_of(entry: &Entry) -> impl Iterator<Item = &str> {
+    entry.options.iter().map(|(name, _)| name.as_str())
+}
+
+fn set_in_main(name: &str, value: &str) -> String {
+    reason(&format!("{MAIN_CF} sets {name} = {value}"), name)
+}
+
+fn given_to_cleanup(name: &str) -> String {
+    let found = format!("{MASTER_CF} gives the service {CLEANUP} its own {name}");
+    reason(&found, name)
+}
+
+fn given_to_pickup(pickup: &Entry, name: &str, value: &str) -> String {
+    let found = format!(
+        "{MASTER_CF} gives the service {PICKUP}/{} {name}={value}",
+        pickup.kind
+    );
+    reason(&found, name)
 }
 
 pub fn names_ours(text: &[u8]) -> bool {
@@ -362,6 +418,11 @@ submission/inet/syslog_name = postfix/submission
             ),
             (
                 Reason::OwnFilter,
+                "receive_override_options =",
+                "header_checks = regexp:/etc/a\nreceive_override_options = no_header_body_checks",
+            ),
+            (
+                Reason::RulesSkipped,
                 "receive_override_options =",
                 "receive_override_options = no_header_body_checks",
             ),

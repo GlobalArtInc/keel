@@ -17,11 +17,13 @@ SOCKET=/run/$FILTER/milter.sock
 KEYS=/var/lib/keel-panel-dkim
 TABLE=$KEYS/signers
 READY=/etc/$FILTER/ready
+OWN_MARK=/etc/$FILTER/own-filter
 MAIL=/var/lib/keel-panel-mail
 PROMPT=15
 BOUND=45
 FOREIGN_MILTER='{ inet:127.0.0.1:11999, connect_timeout=2s, default_action=accept }'
 OWN_FILTER='goes through a filter of its own already'
+OWN_FACT='Mail goes through a filter of the server, the panel does not sign it'
 SKIPS_RULES='postfix skips the rules that tell the signer who has sent a letter'
 CONNECT='import socket, sys
 socket.socket(socket.AF_UNIX).connect(sys.argv[1])'
@@ -76,6 +78,7 @@ ask() {
   ANSWER=$(python3 -I ask-agent.py "$1" "$2" 2>>"$STAND_LOG") || return 1
   log "$1 $2: $ANSWER"
 }
+refused_as() { jq -e --arg key "$1" '.ok == false and .error.key == $key' <<<"$ANSWER"; }
 state_is() { ask hosting.mail.sign.state '{}' && jq -e ".ok and (.data | $1)" <<<"$ANSWER"; }
 has_box() {
   postmap -q "box@$1" hash:/etc/postfix/keel/keel-panel-mailboxes \
@@ -292,9 +295,10 @@ changes_nothing() {
   snapshot >out/before
   set_up && grep -qxF 'nothing to change' work/setup.log && is_as_it_was
 }
+changes_nothing_beside() { changes_nothing && grep -qF "$OWN_FILTER" work/setup.log; }
 refuses_over() {
   snapshot >out/before
-  ! set_up && grep -qF "${1:-$OWN_FILTER}" work/setup.log && is_as_it_was
+  ! set_up && grep -qF "$1" work/setup.log && is_as_it_was
 }
 
 row_is() {
@@ -304,7 +308,10 @@ row_is() {
   jq -e "$1" <<<"$row"
 }
 is_unfinished() { row_is '.state == "unfinished" and .installs'; }
-shows_on() { row_is '.state == "on" and .installs != true and .stateText == null'; }
+is_on() { row_is '.state == "on" and .installs != true and .stateText == null'; }
+says_own_filter() { row_is ".facts | contains(\"$OWN_FACT\")"; }
+shows_on() { is_on && ! says_own_filter; }
+shows_own_filter() { is_on && says_own_filter; }
 
 keep_journal() {
   journalctl --no-pager -b >out/logs/journal.log 2>&1 || true

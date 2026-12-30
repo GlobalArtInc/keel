@@ -1,4 +1,5 @@
 use std::net::{IpAddr, UdpSocket};
+use std::path::Path;
 use std::time::Duration;
 
 use keel::prelude::*;
@@ -8,6 +9,7 @@ use keel_host::api::{HostExecutor, Origin, component_programs, component_service
 use keel_system::notify::api::Channels;
 
 use crate::host::{DOVECOT, POSTFIX};
+use crate::wiring::OWN_FILTER;
 use crate::{PRODUCT, domain, mailbox};
 
 pub(crate) const COMPONENT: &str = "hosting.mail";
@@ -47,12 +49,22 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
         }
     }
     if sends {
+        if has_own_filter() {
+            facts = facts.holds("hosting.mail.component.own_filter", 1);
+        }
         facts = facts.affects("hosting.mail.component.queue", 1);
         if carries_the_panel(call.db()).await {
             facts = facts.affects("hosting.mail.component.panel", 1);
         }
     }
     Ok(facts)
+}
+
+fn has_own_filter() -> bool {
+    Path::new(OWN_FILTER).try_exists().unwrap_or_else(|error| {
+        tracing::warn!(path = OWN_FILTER, error = %error, "it is not known whether the mail goes through a filter of the server, so nothing is said about one");
+        false
+    })
 }
 
 async fn carries_the_panel(db: &Db) -> bool {

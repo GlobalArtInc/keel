@@ -8,7 +8,8 @@ use keel::policy_text::{Unfit, with_class};
 use keel::sdk::serde_json::json;
 use keel::setup::{Fault, Found, Refresh, Rights, Service, Setup};
 use keel_hosting_mail::wiring::{
-    self, KEYS, MAIN_CF, MASTER_CF, POSTCONF, SEAL, SEAL_LENGTH, Wiring, lines_of,
+    self, KEYS, MAIN_CF, MASTER_CF, OWN_FILTER, Other, POSTCONF, SEAL, SEAL_LENGTH, Wiring,
+    lines_of,
 };
 use rand::TryRng;
 use rand::rngs::SysRng;
@@ -46,15 +47,16 @@ const ETC: (&str, Rights) = (
         mode: 0o755,
     },
 );
+const FOLDER: (&str, Rights) = (
+    "/etc/keel-mail-filter",
+    Rights {
+        user: "root",
+        group: "root",
+        mode: 0o755,
+    },
+);
 const FOLDERS: [(&str, Rights); 3] = [
-    (
-        "/etc/keel-mail-filter",
-        Rights {
-            user: "root",
-            group: "root",
-            mode: 0o755,
-        },
-    ),
+    FOLDER,
     (
         KEYS,
         Rights {
@@ -99,7 +101,7 @@ const FILES: [(&str, &str, &Service); 4] = [
 const SYSTEMCTL: &str = "systemctl";
 const RUNUSER: &str = "runuser";
 const CONFIGTEST: [&str; 8] = ["-u", USER, "--", "rspamadm", "configtest", "-s", "-c", CONF];
-const LEFT_ALONE: &str = "The setup changes nothing, and that mail goes on as before";
+const LEFT_ALONE: &str = "The setup leaves postfix as it is, and that mail goes on as before";
 
 pub(super) struct Signer {
     files: Vec<Change>,
@@ -110,40 +112,72 @@ pub(super) struct Signer {
 }
 
 pub(super) fn keep_the_stock_one_off(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    let is_beside = other_filter(setup)?.is_some_and(|other| other.is_filter);
+    let ours = match is_beside {
+        true => "the mail of the programs goes through a filter of this server, and keel runs none of its own".to_owned(),
+        false => format!("keel runs {}", UNIT.unit),
+    };
     setup.say(&format!(
-        "==> mask {STOCK_UNIT}, so that the package {RSPAMD} does not start it; keel runs {}",
-        UNIT.unit
+        "==> mask {STOCK_UNIT}, so that the package {RSPAMD} does not start it; {ours}"
     ));
     setup.done(SYSTEMCTL, &["mask", STOCK_UNIT], FOR_A_CHANGE)
 }
 
 pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    let own_filter = setup.file(OWN_FILTER)?;
     let Some(other) = other_filter(setup)? else {
-        return Ok(());
+        if own_filter.content().is_some() {
+            setup.give_way();
+        }
+        return setup.remove(&own_filter);
     };
     let (main, master) = (setup.file(MAIN_CF)?, setup.file(MASTER_CF)?);
     let before = master.content().unwrap_or_default();
     let after = master_cf::unwired(before, main.content().unwrap_or_default())?;
-    if after == before && !setup.is_stale(&POSTFIX_UNIT)? {
+    let is_wired = after != before || setup.is_stale(&POSTFIX_UNIT)?;
+    let mut marks = vec![setup.file(READY)?];
+    if !other.is_filter {
+        marks.push(own_filter);
+    }
+    let is_on = other.is_filter && !setup.is_off(&UNIT)?;
+    if !is_wired && !is_on && marks.iter().all(|mark| mark.content().is_none()) {
         return Ok(());
     }
     setup.give_way();
-    let ready = setup.file(READY)?;
-    setup.remove(&ready)?;
-    setup.write(&master, &after, PLAIN, Some(&POSTFIX_UNIT))?;
-    setup.refresh(&POSTFIX_UNIT)?;
-    let done = match setup.is_check() {
-        true => format!(
+    for mark in &marks {
+        setup.remove(mark)?;
+    }
+    if after != before {
+        setup.write(&master, &after, PLAIN, Some(&POSTFIX_UNIT))?;
+    }
+    if is_wired {
+        setup.refresh(&POSTFIX_UNIT)?;
+    }
+    if is_on {
+        setup.switch_off(&UNIT)?;
+    }
+    if other.is_filter {
+        return Ok(());
+    }
+    let done = match (is_wired, setup.is_check()) {
+        (false, _) => LEFT_ALONE.to_owned(),
+        (true, true) => format!(
             "keel panel setup mail, run by root, takes the signer of keel out of {MASTER_CF}, and then that mail goes on as root has set it"
         ),
-        false => format!(
+        (true, false) => format!(
             "The setup has taken the signer of keel out of {MASTER_CF}, so that mail goes on as root has set it"
         ),
     };
-    Err(own_milter(&other, &done))
+    Err(own_milter(&other.found, &done))
 }
 
-fn other_filter(setup: &Setup<'_>) -> Result<Option<String>, Fault> {
+pub(super) fn stand_aside(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    setup.own_folder(FOLDER.0, FOLDER.1)?;
+    let mark = setup.file(OWN_FILTER)?;
+    setup.write(&mark, b"", PLAIN, None).map(drop)
+}
+
+fn other_filter(setup: &Setup<'_>) -> Result<Option<Other>, Fault> {
     let (main, master) = (setup.file(MAIN_CF)?, setup.file(MASTER_CF)?);
     let written = wiring::other_filter(
         &lines_of(main.content().unwrap_or_default()),
@@ -158,9 +192,10 @@ fn other_filter(setup: &Setup<'_>) -> Result<Option<String>, Fault> {
 }
 
 impl Signer {
-    pub(super) fn of(setup: &mut Setup<'_>, has_postfix: bool) -> Result<Self, Fault> {
-        if let Some(other) = other_filter(setup)? {
-            return Err(own_milter(&other, LEFT_ALONE));
+    pub(super) fn of(setup: &mut Setup<'_>, has_postfix: bool) -> Result<Option<Self>, Fault> {
+        let other = other_filter(setup)?;
+        if let Some(other) = other.as_ref().filter(|other| !other.is_filter) {
+            return Err(own_milter(&other.found, LEFT_ALONE));
         }
         let master = setup.file(MASTER_CF)?;
         let (wired, is_wired) = match master.content() {
@@ -175,6 +210,12 @@ impl Signer {
             }
             None => (master_cf::SERVICE.as_bytes().to_vec(), false),
         };
+        if let Some(Other { found, .. }) = other {
+            setup.say(&format!(
+                "note: {found}. That mail goes on as root has set it, and keel does not sign it. If nothing needs that setting, remove it and run keel panel setup mail again"
+            ));
+            return Ok(None);
+        }
         let mut files = Vec::new();
         for (file, text, service) in FILES {
             files.push(Change {
@@ -190,13 +231,13 @@ impl Signer {
             after: wired,
             service: &POSTFIX_UNIT,
         });
-        Ok(Self {
+        Ok(Some(Self {
             files,
             policy: allowed(setup)?,
             ready: setup.file(READY)?,
             is_wired,
             is_unmarked: false,
-        })
+        }))
     }
 
     pub(super) fn prepare(&mut self, setup: &mut Setup<'_>) -> Result<Vec<Change>, Fault> {
@@ -251,7 +292,7 @@ pub(super) fn accepted(setup: &Setup<'_>) -> Result<(), Fault> {
     accepts(setup, RUNUSER, &CONFIGTEST, "mail_filter_check")?;
     let wiring = Wiring::read(setup)?;
     if let Some(other) = wiring.other_filter() {
-        return Err(own_milter(&other, LEFT_ALONE));
+        return Err(own_milter(&other.found, LEFT_ALONE));
     }
     match wiring.leads_to_the_signer() {
         true => Ok(()),

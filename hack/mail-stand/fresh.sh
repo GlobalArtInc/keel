@@ -17,8 +17,9 @@ is checked by dkimverify through that BIND.
 It says which letters are signed, that every letter arrives whatever happens to the signer, who
 may reach its socket and keys, that the agent makes keys which sign and empties the table when postfix
 could be told a false sender, that a second setup changes nothing, that a filter root adds later
-gets the mail of the programs back, that a setup cut short is finished by the next one, and that
-uninstall.sh leaves the mail working.
+gets the mail of the programs back and leaves Mail finished, that the signer comes back once root
+has removed that filter, that a setup cut short is finished by the next one, and that uninstall.sh
+leaves the mail working.
 
 Before that it backs the panel up as the user keel, by hand and by the schedule, and restores it:
 both backups name the sealing key and another file of root as left out.
@@ -349,7 +350,6 @@ sealed_as() { named "$1" "$2" | jq -c --arg sealed "$3" '. + {$sealed}'; }
 public_is() {
   jq -e --arg key "$(public_key "$1" "$2")" '.ok and .data.publicKey == $key' <<<"$ANSWER"
 }
-refused_as() { jq -e --arg key "$1" '.ok == false and .error.key == $key' <<<"$ANSWER"; }
 makes_a_key() { ask hosting.mail.key.make "$(named alpha.test three)" && public_is alpha.test three; }
 is_made_once() {
   cp "$AGENTS_KEY" work/first.key
@@ -480,7 +480,17 @@ gives_way() {
     && grep -qF 'has taken the signer of keel out' work/setup.log && [ ! -e "$READY" ] \
     && ! grep -F keel-cleanup "$MASTER_CF" && cmp work/master-without-keel "$MASTER_CF"
 }
-wires_as_before() { set_up && cmp work/master.cf "$MASTER_CF"; }
+leaves_it_to_root() {
+  without_keel >work/master-without-keel
+  set_up && grep -qF "$OWN_FILTER" work/setup.log && [ ! -e "$READY" ] \
+    && rights "$OWN_MARK" 'root:root 644' \
+    && ! systemctl is-active "$UNIT" && ! systemctl is-enabled "$UNIT" \
+    && ! grep -F keel-cleanup "$MASTER_CF" && cmp work/master-without-keel "$MASTER_CF"
+}
+wires_as_before() {
+  set_up && cmp work/master.cf "$MASTER_CF" && [ -e "$READY" ] && [ ! -e "$OWN_MARK" ] \
+    && is_running "$UNIT"
+}
 is_wired_again() {
   verdict "$1" "a setup after root has removed it" "master.cf is as before" "it is not" \
     wires_as_before
@@ -497,13 +507,13 @@ checks_of_root_later() {
   printf '/^X-Own:/ REPLACE X-Own: changed by the server\n' >"$OWN_CHECKS"
   postconf -e "header_checks = regexp:$OWN_CHECKS"
   verdict H1 "a setup after root has set header_checks" \
-    "refused, master.cf is as without keel" "it is not" gives_way "$OWN_FILTER"
+    "it ends well, master.cf is as without keel, the signer is off" "it is not" leaves_it_to_root
   mail_from site-a box@beta.test <<<$'From: web@alpha.test\nX-Own: as sent' || true
-  expect_unsigned H1 "a letter after that refusal"
+  expect_unsigned H1 "a letter after that"
   verdict H1 "the rule of root" "applied to that letter" "it is not" own_rule_is_applied
-  verdict H1 "the row Mail" "unfinished" "it is not" eventually 60 is_unfinished
-  verdict H1 "another setup" "refused, nothing changes" "it is not, or something changes" \
-    refuses_over
+  verdict H1 "the row Mail" "on, nothing to install, it tells of the filter" "it is not" \
+    eventually 60 shows_own_filter
+  verdict H1 "another setup" "it changes nothing" "it changes something" changes_nothing_beside
   postconf -X header_checks
   is_wired_again H2
 }
@@ -515,10 +525,10 @@ filter_of_root_later() {
   local since
   postconf -e "non_smtpd_milters = $FOREIGN_MILTER"
   verdict K1 "a setup after root has set a filter of its own" \
-    "refused, master.cf is as without keel" "it is not" gives_way "$OWN_FILTER"
+    "it ends well, master.cf is as without keel, the signer is off" "it is not" leaves_it_to_root
   since=$(date +%s)
   mail_of_a
-  expect_unsigned K1 "a letter after that refusal"
+  expect_unsigned K1 "a letter after that"
   verdict K1 "the filter of root" "postfix asks it about that letter" "it does not" \
     eventually 15 asked_the_filter_of_root "$since"
   postconf -X non_smtpd_milters
@@ -531,6 +541,7 @@ rules_skipped_later() {
     "refused, master.cf is as without keel" "it is not" gives_way "$SKIPS_RULES"
   mail_from site-b box@beta.test <<<"X-Keel-Origin: $(id -u site-a)"$'\nFrom: web@alpha.test' || true
   expect_unsigned L1 "another site with an X-Keel-Origin of the owner after that"
+  verdict L1 "the row Mail" "unfinished" "it is not" eventually 60 is_unfinished
   sed -i '/^  -vo receive_override_options=/d' "$MASTER_CF"
   verdict L2 "a setup after root has removed it" "it ends well" "it does not" set_up
   mail_of_a
@@ -551,15 +562,16 @@ is_cut_short() {
   sed -e 's/^/setup: /' work/cut.log
   rm -rf /run/keel-setup
   systemctl restart postfix.service
-  [ "$status" -eq 137 ] && [ ! -e "$READY" ] && ! systemctl is-active "$UNIT"
+  [ "$status" -eq 137 ] && [ ! -e "$READY" ] && [ ! -e "$OWN_MARK" ] \
+    && ! systemctl is-active "$UNIT"
 }
 starts_the_signer() { set_up && is_running "$UNIT" && [ -e "$READY" ]; }
 leaves_it_off() { set_up && [ -e "$READY" ] && ! systemctl is-active "$UNIT"; }
 turns_it_on() { "$KEEL" panel setup mail --turn-on </dev/null && is_running "$UNIT"; }
 cut_short() {
   postconf -e "non_smtpd_milters = $FOREIGN_MILTER"
-  verdict N1 "a setup beside a filter of root" "refused, master.cf is as without keel" "it is not" \
-    gives_way "$OWN_FILTER"
+  verdict N1 "a setup beside a filter of root" "it ends well, master.cf is as without keel" \
+    "it is not" leaves_it_to_root
   postconf -X non_smtpd_milters
   verdict N1 "a setup killed once master.cf is written, and a restart" \
     "it leaves the signer off and no mark" "it does not" is_cut_short

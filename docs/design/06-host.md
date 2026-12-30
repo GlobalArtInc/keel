@@ -560,9 +560,10 @@ whole: whether the configuration is in place is known to the check alone, and Ke
 every read of a list. `bind` also needs the index `keel-dns-zones.conf` in `/etc/bind/keel` or in the
 root `named` of the policy, and is `partial` without it, so a BIND that root installed by hand is
 offered for finishing. The installer, `keel dns setup` and the manual way that came before them all
-make the index, and no package does. `mail` also needs `/etc/keel-mail-filter/ready`, the mark that the
-signer of the mail that the programs of the server send is set up, and is `partial` without it. The
-setup writes the mark last. So a server whose mail an earlier release set up is offered for finishing,
+make the index, and no package does. `mail` also needs one of two marks in `/etc/keel-mail-filter` and is
+`partial` without them: `ready`, the signer of the mail that the programs of the server send is set up, or
+`own-filter`, that mail goes through a filter of the server and keel does not sign it
+([09-operations.md](09-operations.md)). The setup writes the mark last. So a server whose mail an earlier release set up is offered for finishing,
 also when root has installed rspamd there, and so is one whose setup was cut short. The agent only looks whether the file is there and reads nothing of the
 configuration; when it cannot tell, it logs that and takes the program as prepared. `web` is
 `installed` with nginx and any PHP-FPM, whatever modules PHP has, since a module may have been removed
@@ -2404,6 +2405,16 @@ and answers the error: no letter is signed until a table is written. The file is
 rspamd keeps in memory a map whose file is gone. When it cannot be emptied either, as on a disk that was
 made read-only, the error says that the old table stays in force.
 
+**Beside a filter of the server** ([09-operations.md](09-operations.md)) the setup makes neither the
+directory nor the sealing key, and nothing leads to the signer. There `hosting.mail.sign.set` checks the
+table it was given, writes nothing and answers with the reason `own_filter` and every entry in `skipped`,
+since nobody signs and nothing is wrong; `hosting.mail.sign.state` says the same reason and no keys. Only
+when postfix has a filter and no service `keel-cleanup` is the missing directory taken so. In every other
+case it is `host.error.not_found`, as it is for the operations on a key. The setup leaves `agent.yaml` as
+it is there, so on a server of an earlier release the class `mail_signing` may be missing, and then the
+agent refuses all five with `host.error.policy`, as any operation of a class that is not granted. The mark
+`/etc/keel-mail-filter/own-filter`, which everybody may read, tells the panel which server that is.
+
 **The table is only as good as the wiring of postfix.** The signer believes the header that
 `keel-cleanup` puts on a letter. Root may change postfix at any time, so `hosting.mail.sign.set` asks
 `postconf` for the wiring in force before it looks at the table it was given. When the wiring is not safe,
@@ -2413,7 +2424,8 @@ or postfix cannot be asked, the agent empties the table, which ends every signat
 | `reason` | When |
 |---|---|
 | `unread` | `postconf` is missing, fails or does not end |
-| `own_filter` | what the setup refuses with `own_milter`: a filter or checks of root for this mail, or `no_header_body_checks` |
+| `own_filter` | the mail goes through a filter of the server, beside which the setup wires nothing |
+| `rules_skipped` | what the setup refuses with `own_milter`: `no_header_body_checks` without such a filter |
 | `not_wired` | `pickup` does not lead to `keel-cleanup`, or a service of that name does not use the rules, the socket and the daemon name of keel, without which the signer signs nothing |
 | `other_service` | another service than `pickup` names `keel-cleanup`; a letter from the network would get there with a header of its own making |
 | `sender_line` | `mail_name` holds a control character, or `myhostname` is empty or holds a space or a control character: the rules would not know the line in which postfix names the sender, and a forged one would be the only one left |

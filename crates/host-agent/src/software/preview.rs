@@ -9,7 +9,7 @@ use super::catalogue::{Inventory, Kind, Presence, Program};
 use super::grant::Grant;
 use super::recipe::check;
 use super::{
-    Order, clients_server, dns_unprepared, has_guard, inventory_within, known, mail_unsigned,
+    Order, clients_server, dns_unprepared, has_guard, inventory_within, known, mail_unfinished,
     mariadb_unfinished, missing, names_containers, supported, worker,
 };
 use crate::node;
@@ -201,7 +201,7 @@ fn surveyed(
                 .with_containers(names_containers(policy))
                 .with_guard(has_guard(policy))
                 .with_dns_unprepared(dns_unprepared(policy))
-                .with_mail_unsigned(mail_unsigned(policy)),
+                .with_mail_unfinished(mail_unfinished(policy)),
             None,
         ),
         Kind::Packages | Kind::Php => (inventory, None),
