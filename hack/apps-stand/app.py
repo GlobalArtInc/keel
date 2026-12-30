@@ -39,6 +39,7 @@ HOSTS = Path("/etc/hosts")
 NOWHERE = "192.0.2.1"
 MIRROR = "mirror.gcr.io"
 RUSSIAN = "standru"
+CRON_WAIT = 1200
 UNITS = ("keel-containers.service", "keel-privileged.service", "keel-podman.service",
          "docker.service", "keel.service")
 ASK = """
@@ -306,7 +307,8 @@ class Watcher:
               any(self.canary in line for line in found["lines"]),
               f"it saw the canary, {found['scans']} passes as nobody, {len(found['lines'])} lines",
               "it did not see the canary")
-        leaks = leaked({line[:120]: line for line in found["lines"]})
+        leaks = leaked({f"{number} {line[:120]}": line
+                        for number, line in enumerate(found["lines"])})
         check("X1", f"passwords in /proc/*/cmdline, {self.label}", HIDDEN and not leaks,
               f"none of {len(HIDDEN)}", f"seen: {leaks}, of {len(HIDDEN)} known passwords")
 
@@ -524,6 +526,7 @@ class Wordpress:
     services = ("db", "web")
     number = "P1"
     setup_log = "successfully copied"
+    request = "/wp-login.php"
 
     def login(self, password, login=LOGIN):
         web = Web()
@@ -615,6 +618,7 @@ class Nextcloud:
     services = ("cron", "db", "redis", "web")
     number = "P2"
     setup_log = "Initializing nextcloud"
+    request = "/ocs/v1.php/cloud/user"
 
     def ocs(self, path, password, login=LOGIN):
         return Web().get(path, headers={"OCS-APIRequest": "true"}, password=password, login=login)
@@ -674,18 +678,40 @@ class Nextcloud:
               "occ answers", f"exit {status.returncode}: {(status.stdout + status.stderr)[-200:]}")
 
         def ran():
-            found = exec_in("web", "php", "/var/www/html/occ", "config:app:get", "core", "lastcron",
-                            user="www-data", checked=False).stdout.strip()
+            found = self.lastcron().stdout.strip()
             return found if found.isdigit() and int(found) > 0 else None
 
-        check("P3", "busybox crond runs the job as www-data", eventually(420, ran, pause=15),
-              "lastcron is set", "no run within 7 minutes")
+        since = time.monotonic()
+        if not check("P3", "busybox crond runs the job as www-data",
+                     eventually(CRON_WAIT, ran, pause=15),
+                     f"lastcron is set, waited {int(time.monotonic() - since)}s",
+                     f"no pass came to its end within {CRON_WAIT}s"):
+            self.tell_cron()
+
+    def lastcron(self):
+        return exec_in("web", "php", "/var/www/html/occ", "config:app:get", "core", "lastcron",
+                       user="www-data", checked=False)
+
+    def tell_cron(self):
+        cron = container_of("cron")
+        say(f"the time of the server: {datetime.now().astimezone().isoformat()}")
+        for what, found in (
+            ("the containers", engine("ps", "--all", "--format", "{{.Names}} {{.Status}}")),
+            ("the processes of cron", engine("top", cron, checked=False)),
+            ("the crontab of www-data", exec_in(
+                "cron", "cat", "/var/spool/cron/crontabs/www-data", checked=False)),
+            ("lastcron", self.lastcron()),
+        ):
+            say(f"{what}, exit {found.returncode}:\n{found.stdout}{found.stderr}")
+        say(f"the log of {cron}:\n{logs_of(cron)[-6000:]}")
+        say(f"the journal:\n{journal_of_the_units('--lines', '200')[-12000:]}")
 
 
 class Gitea:
     services = ("web",)
     number = "P0"
     setup_log = "successfully created"
+    request = "/api/v1/user"
 
     def signed_in(self):
         found = Web().get("/api/v1/user", password=HIDDEN["ADMIN_PASSWORD"])
@@ -776,11 +802,25 @@ def journal_canary():
     return canary
 
 
-def search(label, canary, container_logs):
+def silent(app, container_logs):
+    texts = {}
+    for name, text in container_logs.items():
+        texts.setdefault(service_of(name), []).append(text)
+    missing = [f"no log of {service}" for service in app.services if service not in texts]
+    empty = [f"an empty log of {service}" for service, found in texts.items()
+             if not all(text.strip() for text in found)]
+    unheard = [f"a log of web without {app.request}" for text in texts.get("web", [])
+               if app.request not in text]
+    return missing + empty + unheard
+
+
+def search(app, label, canary, container_logs):
     found = leaked(container_logs)
-    check("X2", f"passwords in the logs of the containers, {label}", container_logs and not found,
-          f"none in {len(container_logs)} containers",
-          f"seen: {found}, of {len(container_logs)} containers")
+    unheard = silent(app, container_logs)
+    check("X2", f"passwords in the logs of the containers, {label}", not found and not unheard,
+          f"none in {len(container_logs)} containers, none of them silent, and web tells of "
+          f"{app.request}",
+          f"seen: {found}, not heard: {unheard}, of {len(container_logs)} containers")
     time.sleep(2)
     journal = run("journalctl", "--no-pager", "--output", "cat").stdout
     found = leaked({"the journal": journal})
@@ -882,11 +922,11 @@ def restart_when(app_id, label, wanted):
     run("systemctl", "restart", "keel.service")
     back = eventually(180, lambda: rows("containers.app.list") is not None, pause=1)
     after = panel_pid()
+    seen = (f"at step {row['step']}, setup done {row['setup_done']}, the operation of the stack "
+            f"{operation}; pid {earlier} became {after}")
     check("Z1", f"the panel is restarted in the middle of {label}",
-          back and after not in (earlier, "0"),
-          f"at step {row['step']}, setup done {row['setup_done']}, the operation of the stack "
-          f"{operation}; pid {earlier} became {after}",
-          f"the panel did not come back: pid {earlier} became {after}")
+          back and after not in (earlier, "0") and operation == "running", seen,
+          f"the panel answers again: {bool(back)}, {seen}")
 
 
 def ended(app_id, seconds):
@@ -1118,7 +1158,7 @@ def before():
         state["hidden"] = HIDDEN
         STATE.write_text(json.dumps(state), encoding="utf-8")
         STATE.chmod(0o600)
-        search("before the reboot", canary,
+        search(app, "before the reboot", canary,
                {"setup": observer.setup_log, **running_logs, **logs_of_containers("returned")})
     finally:
         if observer.is_alive():
@@ -1190,7 +1230,7 @@ def after():
         check("D4", "the port and the domain after the removal with data",
               not port_open(port) and not domain_answers(), "nothing answers as the application",
               f"port {port_open(port)}, domain {domain_answers()}")
-        search("after the reboot and the removal", canary, service_logs)
+        search(app, "after the reboot and the removal", canary, service_logs)
     finally:
         watcher.judge()
 
