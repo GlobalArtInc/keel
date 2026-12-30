@@ -8,13 +8,14 @@ import { SHELL_PRODUCTS } from './products';
 const DEMO_VIEWS = resolve(__dirname, '../../../products/demo/views.json');
 
 describe('the products of the shell application', () => {
-  it('lists demo, dns, kube, panel and containers, the dns chunk resolving no custom view, the kube and containers chunks their own screens and the panel chunk the file manager, the configuration editor and the screens of a mail domain', async () => {
+  it('lists demo, dns, kube, panel, containers and guard, the dns chunk resolving no custom view, the kube and containers chunks their own screens and the panel chunk the file manager, the configuration editor the screens of a mail domain and the guard chunk the firewall screen', async () => {
     expect(SHELL_PRODUCTS.map((product) => product.id)).toEqual([
       'demo',
       'dns',
       'kube',
       'panel',
       'containers',
+      'guard',
     ]);
     const resolved: string[][] = [];
     for (const product of SHELL_PRODUCTS.slice(1)) {
@@ -57,6 +58,7 @@ describe('the products of the shell application', () => {
         'containers.stack.get',
         'containers.server.create',
       ],
+      ['guard.firewall'],
     ]);
   });
 

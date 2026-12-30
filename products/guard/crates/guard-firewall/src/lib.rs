@@ -34,6 +34,8 @@ fn init(r: &mut Registrar) -> Result<()> {
     for op in ops::all(guards, &watch) {
         r.contribute(op);
     }
+    r.i18n("en", include_str!("../i18n/en.json"))
+        .i18n("ru", include_str!("../i18n/ru.json"));
     panel::register(r);
     let eye = Arc::new(Eye::default());
     let started = Arc::clone(&eye);

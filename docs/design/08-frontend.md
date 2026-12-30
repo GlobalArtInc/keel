@@ -642,10 +642,14 @@ is not `success` also draws its value as a small tag beside the value of the pri
 `link` column, and stays among the unfolded details; a `tag` column with `beside` draws its value
 there too, in the pill and hue of its cell, whenever the value is not empty; the values of the `text`
 columns with `under` are written on a muted line below the primary value, joined by ` · ` and cut
-after two lines, an open card dropping the line and keeping every value whole among its details; a wide screen and the card of the
+after two lines, an open card dropping the line and keeping every value whole among its details; a
+tag stands on the line of the primary value and goes below it when the two do not fit, and the
+`under` line takes the whole width of the card below both, so a long tag never narrows it; a
+`beside` column whose cell the screen draws itself is drawn beside the primary value by the same
+template; a wide screen and the card of the
 home screen show neither; a `status` column with `text_from` takes the
 word of a cell from that member of the row when it is a non-empty string, the tone still coming from
-`map` by the value and the tag keeping the word of the value; a `link` column opens its target as an object tab through
+`map` by the value and the tag showing the same word; a `link` column opens its target as an object tab through
 `PhxTabsService`, the anchor of the cell carrying the address of that screen so that a click with
 Ctrl, Cmd or Shift and a middle click open a browser tab, and a column with a `total` shows the
 page's footer aggregate.

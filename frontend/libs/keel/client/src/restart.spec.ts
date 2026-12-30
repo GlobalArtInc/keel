@@ -117,6 +117,20 @@ describe('KeelRestart', () => {
     expect(server.asked).toBe(6);
   });
 
+  it('a screen that holds the cover keeps it off the page until it lets go, once', async () => {
+    const { restart } = await start();
+    const first = restart.hold();
+    const second = restart.hold();
+    restart.expect();
+    expect(restart.visible()).toBe(false);
+
+    first();
+    first();
+    expect(restart.visible()).toBe(false);
+    second();
+    expect(restart.visible()).toBe(true);
+  });
+
   it('an announced restart that never shows in the probe or the stream ends the waiting after a minute', async () => {
     const { restart, refetched } = await start();
     restart.expect();

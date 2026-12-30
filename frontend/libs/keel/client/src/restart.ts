@@ -2,6 +2,7 @@ import {
   DestroyRef,
   Injectable,
   InjectionToken,
+  computed,
   effect,
   inject,
   signal,
@@ -54,6 +55,7 @@ export class KeelRestart {
   private readonly boot = inject(KeelBoot);
   private readonly probe = inject(KEEL_READY_PROBE);
   private readonly shown = signal(false);
+  private readonly holds = signal(0);
   private readonly planned = signal(false);
   private readonly silent = signal(false);
   private readonly returned = new Subject<void>();
@@ -70,7 +72,7 @@ export class KeelRestart {
   private windowTimer: ReturnType<typeof setTimeout> | null = null;
   private stallTimer: ReturnType<typeof setTimeout> | null = null;
 
-  readonly visible = this.shown.asReadonly();
+  readonly visible = computed(() => this.shown() && this.holds() === 0);
   readonly expected = this.planned.asReadonly();
   readonly stalled = this.silent.asReadonly();
   readonly recovered$: Observable<void> = this.returned.asObservable();
@@ -97,6 +99,17 @@ export class KeelRestart {
     if (!this.dropped && this.windowTimer === null) {
       this.windowTimer = setTimeout(() => this.end(), EXPECT_WINDOW_MS);
     }
+  }
+
+  hold(): () => void {
+    let isHeld = true;
+    this.holds.update((holds) => holds + 1);
+    return () => {
+      if (isHeld) {
+        isHeld = false;
+        this.holds.update((holds) => holds - 1);
+      }
+    };
   }
 
   retry(): void {

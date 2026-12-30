@@ -76,6 +76,26 @@ const SITE_DESCRIPTOR: Descriptor = {
   },
 };
 
+const SHOPS = 'demo.shop.list';
+
+const SHOP_DESCRIPTOR: Descriptor = {
+  ...DESCRIPTOR,
+  name: SHOPS,
+  ui: {
+    title: 'demo.shop.list.title',
+    columns: [
+      {
+        key: 'name',
+        type: 'link',
+        primary: true,
+        to: { screen: 'demo.shop.get', params: { id: '$id' } },
+      },
+      { key: 'state', type: 'status', map: { behind: 'warning' }, beside: true },
+      { key: 'note', type: 'text', under: true },
+    ],
+  },
+};
+
 const DKIM = `p=${'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA'.repeat(9)}`;
 
 const ADDRESS = 'https://shop.example.com/catalogue/spring-sales';
@@ -121,6 +141,17 @@ const SITE_ANSWER: Envelope = {
   meta: { requestId: 'r' },
 };
 
+const SHOP_ROWS = [
+  { id: 'h1', name: 'spring-sales.shop.example.com', state: 'behind', note: 'Opened in May' },
+  { id: 'h2', name: 'blog.example.com', state: null, note: null },
+];
+
+const SHOP_ANSWER: Envelope = {
+  ok: true,
+  data: { data: SHOP_ROWS, total: SHOP_ROWS.length, totals: null },
+  meta: { requestId: 'r' },
+};
+
 const NARROW = applicationConfig({
   providers: [
     {
@@ -144,6 +175,11 @@ const MESSAGES = {
     site: {
       list: { title: 'Sites' },
       column: { name: 'Name', aliases: 'Aliases' },
+    },
+    shop: {
+      list: { title: 'Shops' },
+      column: { name: 'Name', state: 'Status', note: 'Note' },
+      state: { behind: 'Behind the warehouse' },
     },
     employee: {
       list: { title: 'Employees' },
@@ -217,6 +253,7 @@ const meta: Meta = {
         [FUNC]: ANSWER,
         [KEYS]: KEY_ANSWER,
         [SITES]: SITE_ANSWER,
+        [SHOPS]: SHOP_ANSWER,
         'settings.pref.get': NO_PREF,
       },
     }),
@@ -333,6 +370,29 @@ export const CardWithALongLinkedName: Story = {
     });
     await expectWhole([link]);
     await expectBroken(link);
+  },
+};
+
+export const CardWithAWrappedTag: Story = {
+  name: 'A narrow card keeps a wrapped tag apart from its lines and a lone link tall',
+  decorators: [NARROW],
+  render: narrowOf(SHOP_DESCRIPTOR, 320),
+  play: async ({ canvasElement }) => {
+    const links = await waitFor(() => {
+      const found = canvasElement.querySelectorAll('.card__primary a.link');
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    const [name, tag, under] = ['.dressed__name', '.beside', '.under'].map((selector) => {
+      const found = canvasElement.querySelector(`.card__primary ${selector}`);
+      if (found === null) {
+        throw new Error(`a card without ${selector}`);
+      }
+      return found.getBoundingClientRect();
+    });
+    await expect(Math.round(tag.top - name.bottom)).toBe(4);
+    await expect(Math.round(under.top - tag.bottom)).toBe(4);
+    await expect(links[1].getBoundingClientRect().height).toBeGreaterThanOrEqual(30);
   },
 };
 

@@ -10,7 +10,7 @@ use super::host::{Done, Loses, change, look};
 use super::refusal::{self, CHANGED, PENDING};
 use super::rows::{Row, Table, in_force, is_apart, name, revision};
 use super::words::Words;
-use super::{MANAGE, READ};
+use super::{MANAGE, READ, TITLE};
 use crate::ops::Seen;
 
 const LIST: &str = "guard.port.list";
@@ -118,6 +118,7 @@ fn list() -> FunctionDef {
         .access(Level::Admin, READ)
         .unowned()
         .max_page_size(ROWS_MAX)
+        .ui(columns())
         .source(Ports)
 }
 
@@ -138,6 +139,24 @@ impl ListSource for Ports {
     }
 }
 
+fn columns() -> List {
+    let reach = Column::new("openTo", ColumnType::Status)
+        .beside()
+        .text_from("openText")
+        .map([
+            ("everyone", Tone::Warning),
+            ("addresses", Tone::Info),
+            ("server", Tone::Neutral),
+            ("container", Tone::Neutral),
+        ]);
+    List::new(TITLE)
+        .column(Column::new("name", ColumnType::Text).primary())
+        .column(Column::new("ports", ColumnType::Text).under())
+        .column(Column::new("program", ColumnType::Text).under())
+        .column(reach)
+        .column(Column::new("markText", ColumnType::Text).under())
+}
+
 fn open() -> FunctionDef {
     function::<Opening, Done>(OPEN)
         .kind(Kind::Action)
@@ -153,7 +172,7 @@ fn open() -> FunctionDef {
             let words = Words::of(&call)?;
             let id = id_of(&what);
             if rules.iter().any(|rule| rule.id == id || rule.what == what) {
-                let name = name(&words, &what);
+                let name = name(&seen, &words, &what);
                 return Err(KeelError::conflict(ALREADY_OPEN).param("name", name));
             }
             is_apart(&seen, &words, &what, rules.iter().map(|rule| &rule.what))?;

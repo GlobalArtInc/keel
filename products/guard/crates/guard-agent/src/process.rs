@@ -9,7 +9,12 @@ use rustix::io::Errno;
 const DELETED: &str = " (deleted)";
 const ROOT: [u32; 2] = [0, 0];
 const SUDO: &str = "/usr/bin/sudo";
+const SYSTEM: &str = "/system.slice/";
 const TERMINAL_FIELD: usize = 4;
+const NAME_LIMIT: usize = 15;
+const KEEL_HOME: &str = "/opt/keel";
+const KEEL: &str = "keel";
+const POSTFIX: &str = "postfix";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Process {
@@ -44,17 +49,42 @@ impl Process {
     }
 
     pub(crate) fn is_named(&self, programs: &[&str]) -> bool {
-        let name = self
-            .exe
-            .as_ref()
-            .and_then(|exe| exe.file_name()?.to_str())
-            .map(|name| name.trim_end_matches(DELETED));
-        name.is_some_and(|name| programs.contains(&name))
+        self.file_name()
+            .is_some_and(|name| programs.contains(&name))
+    }
+
+    pub(crate) fn program(&self) -> String {
+        let is_cut = self.name.len() == NAME_LIMIT;
+        let name = match self.file_name() {
+            _ if self.is_postfix() => POSTFIX,
+            Some(KEEL) if self.is_at(KEEL_HOME) => KEEL,
+            Some(whole) if is_cut && whole.starts_with(&self.name) => whole,
+            _ => self.name.as_str(),
+        };
+        name.to_owned()
+    }
+
+    fn file_name(&self) -> Option<&str> {
+        let name = self.exe.as_ref()?.file_name()?.to_str()?;
+        Some(name.trim_end_matches(DELETED))
+    }
+
+    fn is_at(&self, folder: &str) -> bool {
+        self.exe.as_ref().is_some_and(|exe| exe.starts_with(folder))
+    }
+
+    fn is_postfix(&self) -> bool {
+        let unit = self.unit().filter(|_| self.group.starts_with(SYSTEM));
+        let kind = unit.as_deref().and_then(|unit| {
+            let name = unit.strip_suffix(".service")?;
+            Some(name.split_once('@').map_or(name, |(kind, _)| kind))
+        });
+        kind == Some(POSTFIX)
     }
 
     pub(crate) fn is_in_unit(&self, unit: &str) -> bool {
         self.group
-            .strip_prefix("/system.slice/")
+            .strip_prefix(SYSTEM)
             .and_then(|group| group.strip_prefix(unit))
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     }

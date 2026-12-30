@@ -22,7 +22,9 @@
         "crates/system/i18n/tasks": ["task"],
         "crates/system/i18n/update": ["update"],
         "crates/system/i18n/webhooks": ["webhook"],
-        "products/import/i18n": ["import"]
+        "products/import/i18n": ["import"],
+        "products/guard/i18n": ["product.guard"],
+        "products/guard/crates/guard-firewall/i18n": ["guard"]
       },
       "retired": [
         "license",

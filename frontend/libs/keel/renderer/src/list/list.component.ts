@@ -131,6 +131,7 @@ import {
   hiddenInMaster,
   hiddenToFit,
   needsOf,
+  ownWordOf,
   pageColumnOf,
   remoteOf,
   statusOf,
@@ -212,6 +213,7 @@ import {
   KeelListCellDirective,
   KeelListEmptyDirective,
   withRowItems,
+  type KeelListCellContext,
   type KeelRowItem,
 } from './slots';
 import { pillsOf, type PinnedPill } from './pinned';
@@ -763,36 +765,47 @@ function selectingClick(event: Event): MouseEvent | null {
                     }}</span>
                   }
                 </ng-template>
-                @let under = column.key === besideKey() ? underOf(row) : '';
-                @if (under !== '') {
-                  <span class="dressed__stack">
-                    <ng-container *ngTemplateOutlet="dressedName" />
-                    <span class="under">{{ under }}</span>
+                @if (column.key === besideKey()) {
+                  @let under = underOf(row);
+                  @let tags = besideTagsOf(row);
+                  <span class="dressed__stack" [class.dressed__stack_under]="under !== ''">
+                    <span class="dressed__line">
+                      <span class="dressed__name">
+                        <ng-container *ngTemplateOutlet="dressedName" />
+                      </span>
+                      @for (tag of tags; track tag.key) {
+                        @if (ownCellOf(tag.key); as own) {
+                          <span class="beside-cell" [attr.data-beside]="tag.key">
+                            <ng-container
+                              *ngTemplateOutlet="own; context: { $implicit: tag.value, row: row }"
+                            />
+                          </span>
+                        } @else if (tag.tone !== null) {
+                          <span
+                            class="beside"
+                            [attr.data-beside]="tag.key"
+                            [attr.data-tone]="tag.tone"
+                            >{{ tag.label }}</span
+                          >
+                        } @else {
+                          <span
+                            class="tag tag_beside"
+                            [attr.data-beside]="tag.key"
+                            [attr.data-hue]="tagSlot(tag.key, tag.value)"
+                            [style.color]="tagInk(tag.key, tag.value)"
+                            [style.background-color]="tagGround(tag.key, tag.value)"
+                            [attr.title]="tag.label"
+                            >{{ tag.label }}</span
+                          >
+                        }
+                      }
+                    </span>
+                    @if (under !== '') {
+                      <span class="under" [class.under_apart]="tags.length > 0">{{ under }}</span>
+                    }
                   </span>
                 } @else {
                   <ng-container *ngTemplateOutlet="dressedName" />
-                }
-                @if (column.key === besideKey()) {
-                  @for (tag of besideTagsOf(row); track tag.key) {
-                    @if (tag.tone !== null) {
-                      <span
-                        class="beside"
-                        [attr.data-beside]="tag.key"
-                        [attr.data-tone]="tag.tone"
-                        >{{ tag.label }}</span
-                      >
-                    } @else {
-                      <span
-                        class="tag tag_beside"
-                        [attr.data-beside]="tag.key"
-                        [attr.data-hue]="tagSlot(tag.key, tag.value)"
-                        [style.color]="tagInk(tag.key, tag.value)"
-                        [style.background-color]="tagGround(tag.key, tag.value)"
-                        [attr.title]="tag.label"
-                        >{{ tag.label }}</span
-                      >
-                    }
-                  }
                 }
               </span>
             </ng-template>
@@ -1247,17 +1260,39 @@ function selectingClick(event: Event): MouseEvent | null {
       flex-direction: column;
       align-items: flex-start;
       min-width: 0;
+    }
+    .dressed__stack_under {
       padding-block: 6px;
     }
     .dressed__stack > * {
       max-width: 100%;
     }
-    .dressed__stack > .wrapped {
+    .dressed__line {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px ${CELL_ICON_GAP}px;
+      align-items: center;
+      align-self: stretch;
+    }
+    .dressed__name {
+      display: flex;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .dressed__name > * {
+      max-width: 100%;
+    }
+    .dressed__stack_under .dressed__name > .wrapped {
       margin: 0;
     }
-    :host ::ng-deep .card__primary .dressed__stack > .link,
-    :host ::ng-deep .card__primary .dressed__stack > .plain {
+    :host ::ng-deep .card__primary .dressed__stack_under .dressed__name > .link,
+    :host ::ng-deep .card__primary .dressed__stack_under .dressed__name > .plain {
       padding-block: 0;
+    }
+    .beside-cell {
+      display: flex;
+      min-width: 0;
+      max-width: 100%;
     }
     .under {
       display: -webkit-box;
@@ -1268,6 +1303,9 @@ function selectingClick(event: Event): MouseEvent | null {
       -webkit-line-clamp: 2;
       line-clamp: 2;
       -webkit-box-orient: vertical;
+    }
+    .under_apart {
+      margin-top: 4px;
     }
     :host ::ng-deep .card_open .under {
       display: none;
@@ -1289,26 +1327,20 @@ function selectingClick(event: Event): MouseEvent | null {
       font-weight: 400;
     }
     .beside {
-      flex: none;
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: 100%;
       padding: 0 8px;
-      margin-inline-start: auto;
       font: var(--phx-text-14-single);
       line-height: 22px;
       color: var(--phx-ink-muted);
-      white-space: nowrap;
+      overflow-wrap: anywhere;
       background-color: var(--phx-tonal-hover);
       border-radius: var(--phx-radius-small);
     }
     .tag_beside {
       flex: none;
       max-width: 50%;
-      margin-inline-start: auto;
-    }
-    .beside + .beside,
-    .beside + .tag_beside,
-    .tag_beside + .beside,
-    .tag_beside + .tag_beside {
-      margin-inline-start: 0;
     }
     .beside[data-tone='warning'] {
       color: var(--phx-ink);
@@ -2258,6 +2290,10 @@ export class KeelListComponent {
     return column.key === this.besideKey() || (!isRelative(column) && isDressed(column));
   }
 
+  protected ownCellOf(key: string): TemplateRef<KeelListCellContext> | null {
+    return this.ownCells().find((cell) => cell.key() === key)?.template ?? null;
+  }
+
   protected besideTagsOf(row: unknown): BesideTag[] {
     if (!isObject(row)) {
       return [];
@@ -2278,7 +2314,7 @@ export class KeelListComponent {
       );
       return status === NO_STATUS || status === 'success'
         ? []
-        : [{ key: column.key, label, tone: status, value }];
+        : [{ key: column.key, label: ownWordOf(column, row as Row) ?? label, tone: status, value }];
     });
   }
 

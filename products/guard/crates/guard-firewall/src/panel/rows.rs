@@ -26,6 +26,15 @@ const KNOWN: [(u16, &str); 5] = [
     (11211, "memcached"),
     (27017, "mongodb"),
 ];
+const DHCP: &str = "dhcp";
+const DHCP_CLIENTS: [&str; 4] = ["systemd-networkd", "dhclient", "dhcpcd", "NetworkManager"];
+const LLMNR: &str = "llmnr";
+const NAMED: [(Protocol, u16, &str); 4] = [
+    (Protocol::Udp, 68, DHCP),
+    (Protocol::Udp, 546, DHCP),
+    (Protocol::Tcp, 5355, LLMNR),
+    (Protocol::Udp, 5355, LLMNR),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
@@ -45,6 +54,7 @@ pub(super) enum Mark {
     Silent,
     Loopback,
     OwnRequest,
+    Dhcp,
     Database,
 }
 
@@ -121,6 +131,7 @@ pub(super) struct Move {
 pub(super) struct Line<'a> {
     pub(super) id: String,
     what: What,
+    service: Option<&'static str>,
     ports: Ports,
     rule: Option<&'a Rule>,
     listeners: Vec<&'a Listener>,
@@ -184,8 +195,8 @@ pub(super) fn is_apart<'a>(
     match others.find(|other| meets(&own, &ports_of(seen, other))) {
         None => Ok(()),
         Some(other) => Err(KeelError::conflict(OVERLAPS)
-            .param("name", name(words, what))
-            .param("other", name(words, other))),
+            .param("name", name(seen, words, what))
+            .param("other", name(seen, words, other))),
     }
 }
 
@@ -214,7 +225,7 @@ impl<'a> Table<'a> {
         };
         let closed = self.lines.iter().filter(|line| {
             let mut listeners = line.listeners.iter();
-            !line.is_own_request() && listeners.any(|one| is_closed(one))
+            !line.is_own_request() && !line.is_dhcp() && listeners.any(|one| is_closed(one))
         });
         closed.map(|line| self.name(line)).collect()
     }
@@ -223,14 +234,15 @@ impl<'a> Table<'a> {
         let mut told = BTreeSet::new();
         let every = after.lines.iter().chain(&self.lines);
         every
-            .filter(|line| !line.is_own_request() && told.insert(line.id.as_str()))
+            .filter(|line| !line.is_own_request() && !line.is_dhcp())
+            .filter(|line| told.insert(line.id.as_str()))
             .filter_map(|line| {
                 let (from, before) = self.side(line);
                 let (to, after) = after.side(line);
                 let is_changed = self.openings.is_some() && from != to;
                 (is_changed || before != after).then(|| Move {
                     id: line.id.clone(),
-                    service: known(&line.what),
+                    service: line.service,
                     name: self.name(line),
                     before,
                     after,
@@ -247,7 +259,7 @@ impl<'a> Table<'a> {
     }
 
     pub(super) fn name(&self, line: &Line<'_>) -> String {
-        name(self.words, &line.what)
+        name(self.seen, self.words, &line.what)
     }
 
     fn row(&self, line: &Line<'_>) -> Row {
@@ -271,7 +283,7 @@ impl<'a> Table<'a> {
         let (is_overlapped, overlaps) = self.overlaps(line);
         Row {
             id: line.id.clone(),
-            service: known(&line.what),
+            service: line.service,
             name: self.name(line),
             ports: text_of(listed, !is_service),
             opens: text_of(&line.ports, !is_service),
@@ -286,7 +298,7 @@ impl<'a> Table<'a> {
             is_rule: line.rule.is_some(),
             is_loopback_only: line.is_loopback_only(),
             is_offered: self.is_offered(line),
-            can_edit: is_settled && !line.is_container && !is_overlapped,
+            can_edit: is_settled && !line.is_container && !line.is_dhcp() && !is_overlapped,
             can_close: is_settled && line.rule.is_some(),
         }
     }
@@ -301,7 +313,7 @@ impl<'a> Table<'a> {
             match opening.source {
                 Source::Rule(rule) if line.rule != Some(rule) => {
                     is_overlapped = true;
-                    names.insert(name(self.words, &rule.what));
+                    names.insert(name(self.seen, self.words, &rule.what));
                 }
                 Source::Container => {
                     names.insert(named(self.words, &opening.ports));
@@ -314,7 +326,7 @@ impl<'a> Table<'a> {
 
     fn is_offered(&self, line: &Line<'_>) -> bool {
         let is_reached = !line.is_loopback_only() && !line.is_container;
-        self.openings.is_none() && is_reached && !line.is_own_request()
+        self.openings.is_none() && is_reached && !line.is_own_request() && !line.is_dhcp()
     }
 
     fn is_open(&self, listener: &Listener) -> bool {
@@ -330,8 +342,8 @@ impl<'a> Table<'a> {
         let reached = match &self.openings {
             _ if line.is_container => Reached::only(Reach::Container),
             _ if is_quiet => Reached::only(Reach::Server),
-            None => Reached::only(Reach::Everyone),
-            Some(openings) => Reached::at(openings, &line.ports),
+            Some(openings) if !line.is_dhcp() => Reached::at(openings, &line.ports),
+            _ => Reached::only(Reach::Everyone),
         };
         let count = reached.addresses.union(&reached.always_from).count();
         let open_text = format!("{OPEN_TO}.{}", reached.open_to.id());
@@ -357,6 +369,8 @@ impl<'a> Table<'a> {
             Some(Mark::Silent)
         } else if line.is_loopback_only() {
             Some(Mark::Loopback)
+        } else if line.is_dhcp() {
+            Some(Mark::Dhcp)
         } else if line.is_own_request() {
             Some(Mark::OwnRequest)
         } else if listeners.any(|one| is_open_base(one) && self.is_open(one)) {
@@ -417,6 +431,7 @@ impl From<&Rule> for Own {
 impl<'a> Line<'a> {
     fn new(seen: &'a Seen, id: String, what: What, rule: Option<&'a Rule>) -> Self {
         let ports = ports_of(seen, &what);
+        let service = known(seen, &what);
         let is_container = rule.is_some() && is_within(&ports, &published(seen));
         let listeners = seen.listeners.iter();
         let listeners = listeners
@@ -425,6 +440,7 @@ impl<'a> Line<'a> {
         Self {
             id,
             what,
+            service,
             ports,
             rule,
             listeners,
@@ -436,6 +452,7 @@ impl<'a> Line<'a> {
         Self {
             id: self.id.clone(),
             what: self.what.clone(),
+            service: self.service,
             ports: self.ports.clone(),
             rule: None,
             listeners: self.listeners.clone(),
@@ -451,6 +468,10 @@ impl<'a> Line<'a> {
     fn is_own_request(&self) -> bool {
         let mut listeners = self.listeners.iter();
         self.rule.is_none() && !self.listeners.is_empty() && listeners.all(|one| one.is_own_request)
+    }
+
+    fn is_dhcp(&self) -> bool {
+        self.service == Some(DHCP)
     }
 
     fn place(&self) -> (usize, u16, Protocol) {
@@ -484,14 +505,19 @@ impl Mark {
             Self::Silent => "silent",
             Self::Loopback => "loopback",
             Self::OwnRequest => "own_request",
+            Self::Dhcp => "dhcp",
             Self::Database => "database",
         }
     }
 }
 
-pub(super) fn name(words: &Words, what: &What) -> String {
-    match (known(what), what) {
-        (Some(service), _) => words.say(&format!("{NAMES}.{service}"), json!({})),
+pub(super) fn name(seen: &Seen, words: &Words, what: &What) -> String {
+    let said = |service: &str| words.say(&format!("{NAMES}.{service}"), json!({}));
+    match (known(seen, what), what) {
+        (Some(LLMNR), What::Ports { protocol, .. }) => {
+            format!("{} ({})", said(LLMNR), protocol.as_str().to_uppercase())
+        }
+        (Some(service), _) => said(service),
         (None, What::Service(service)) => service.as_str().to_owned(),
         (None, What::Ports { protocol, ports }) => {
             let ports: Ports = ports.iter().map(|range| (*protocol, *range)).collect();
@@ -509,11 +535,27 @@ fn is_changeable(seen: &Seen) -> bool {
     seen.is_manageable && seen.is_proven && seen.conflict.is_empty()
 }
 
-fn known(what: &What) -> Option<&'static str> {
+fn known(seen: &Seen, what: &What) -> Option<&'static str> {
     match what {
         What::Service(service) => Some(service.as_str()),
-        What::Ports { .. } => database(what),
+        What::Ports { .. } => database(what).or_else(|| {
+            let (protocol, port) = single(what)?;
+            NAMED
+                .into_iter()
+                .find(|(carrier, number, _)| (*carrier, *number) == (protocol, port))
+                .map(|(.., name)| name)
+                .filter(|name| *name != DHCP || is_left_to_dhcp(seen, what))
+        }),
     }
+}
+
+fn is_left_to_dhcp(seen: &Seen, what: &What) -> bool {
+    let ports = ports_of(seen, what);
+    let mut heard = seen.listeners.iter().filter(|one| holds(&ports, one));
+    heard.all(|one| {
+        let program = one.program.as_deref();
+        program.is_some_and(|program| DHCP_CLIENTS.contains(&program))
+    })
 }
 
 fn is_database(what: &What) -> bool {
@@ -521,20 +563,21 @@ fn is_database(what: &What) -> bool {
 }
 
 fn database(what: &What) -> Option<&'static str> {
-    let What::Ports {
-        protocol: Protocol::Tcp,
-        ports,
-    } = what
-    else {
-        return None;
-    };
-    let [one] = ports[..] else {
-        return None;
-    };
+    let (_, port) = single(what).filter(|(protocol, _)| *protocol == Protocol::Tcp)?;
     KNOWN
         .into_iter()
-        .find(|(port, _)| (*port, *port) == (one.from(), one.to()))
+        .find(|(number, _)| *number == port)
         .map(|(_, name)| name)
+}
+
+fn single(what: &What) -> Option<(Protocol, u16)> {
+    let What::Ports { protocol, ports } = what else {
+        return None;
+    };
+    match ports[..] {
+        [one] if one.from() == one.to() => Some((*protocol, one.from())),
+        _ => None,
+    }
 }
 
 fn alone(listener: &Listener) -> Option<What> {

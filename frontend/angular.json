@@ -185,6 +185,29 @@
         }
       }
     },
+    "guard": {
+      "projectType": "library",
+      "root": "products/guard",
+      "sourceRoot": "products/guard/src",
+      "prefix": "guard",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:ng-packagr",
+          "options": {
+            "project": "products/guard/ng-package.json"
+          },
+          "configurations": {
+            "production": {
+              "tsConfig": "products/guard/tsconfig.lib.prod.json"
+            },
+            "development": {
+              "tsConfig": "products/guard/tsconfig.lib.json"
+            }
+          },
+          "defaultConfiguration": "production"
+        }
+      }
+    },
     "shell": {
       "projectType": "application",
       "root": "apps/shell",

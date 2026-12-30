@@ -270,6 +270,9 @@ export class KeelShellComponent {
   }
 
   private async exists(func: string): Promise<boolean> {
+    if (this.boot.views().includes(func)) {
+      return true;
+    }
     try {
       await this.descriptors.get(func);
       return true;

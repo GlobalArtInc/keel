@@ -49,6 +49,10 @@ agent.yaml
 /crates/system/i18n/webhooks/ru.json
 /products/import/i18n/en.json
 /products/import/i18n/ru.json
+/products/guard/i18n/en.json
+/products/guard/i18n/ru.json
+/products/guard/crates/guard-firewall/i18n/en.json
+/products/guard/crates/guard-firewall/i18n/ru.json
 /products/demo/i18n/en.json
 /products/demo/i18n/ru.json
 /products/demo/i18n/note/en.json

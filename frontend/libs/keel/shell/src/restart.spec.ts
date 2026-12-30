@@ -70,10 +70,14 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   fixture.detectChanges();
 }
 
-async function open(url: string, descriptors: Descriptor[] = []): Promise<Page> {
+async function open(
+  url: string,
+  descriptors: Descriptor[] = [],
+  views: string[] = [],
+): Promise<Page> {
   const server = new Server();
   const client = new KeelMockClient({
-    boot: BOOT,
+    boot: { ...BOOT, views },
     descriptors,
     catalogue: { lang: 'en', messages: MESSAGES },
     answers: {
@@ -248,6 +252,14 @@ describe('the restart cover of the shell', () => {
     const reloads = jest.spyOn(TestBed.inject(KeelWorkspace), 'refresh');
     await recover(page);
     expect(TestBed.inject(Router).url).toBe(`/f/${PRODUCTS.name}`);
+    expect(reloads).toHaveBeenCalledTimes(1);
+  });
+
+  it('a route of a view is kept though a view has no function behind it', async () => {
+    const page = await open('/f/keel.some.view', [], ['keel.some.view']);
+    const reloads = jest.spyOn(TestBed.inject(KeelWorkspace), 'refresh');
+    await recover(page);
+    expect(TestBed.inject(Router).url).toBe('/f/keel.some.view');
     expect(reloads).toHaveBeenCalledTimes(1);
   });
 });
