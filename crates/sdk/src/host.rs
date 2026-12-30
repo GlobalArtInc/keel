@@ -1,7 +1,7 @@
 use std::fmt;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -80,6 +80,10 @@ pub trait AgentScope {
     fn resolve(&self, root: &str, name: &str) -> Result<PathBuf, AgentOpError>;
 
     fn caller_uid(&self) -> u32;
+
+    fn system_root(&self) -> &Path {
+        Path::new("/")
+    }
 
     fn timeout(&self, _tool: &str) -> Duration {
         DEFAULT_TIMEOUT

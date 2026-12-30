@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use keel::prelude::*;
@@ -9,13 +10,13 @@ use keel::types::{ErrorCode, net};
 use keel_hosting_web::api::{DnsProvider, Invoke, Placement, SiteZone, ZoneRecord};
 
 use crate::domains::{self, Batch, ZoneSeen};
-use crate::{MANAGE, READ, domain};
+use crate::{MANAGE, READ, domain, key};
 
 const LIST: &str = "hosting.mail.record.list";
 pub(crate) const PUBLISH: &str = "hosting.mail.record.publish";
 const NO_KEY: &str = "hosting.mail.record.no_key";
 const INTERNAL: &str = "keel.error.internal";
-const SERIALISE: &str =
+pub(crate) const SERIALISE: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('hosting_mail:records:' || $1, 0))";
 const SAVEPOINT: &str = "SAVEPOINT hosting_mail_record";
 const RELEASE: &str = "RELEASE SAVEPOINT hosting_mail_record";
@@ -117,11 +118,7 @@ pub(crate) fn is_dmarc(record: &ZoneRecord) -> bool {
     record.name == DMARC_NAME
 }
 
-pub(crate) fn needed(
-    domain: &str,
-    public: &[IpAddr],
-    key: Option<SigningKey<'_>>,
-) -> Vec<ZoneRecord> {
+pub(crate) fn needed(domain: &str, public: &[IpAddr], keys: &[SigningKey<'_>]) -> Vec<ZoneRecord> {
     let mut records = vec![
         ZoneRecord {
             kind: "MX",
@@ -131,7 +128,7 @@ pub(crate) fn needed(
         },
         text(APEX.to_owned(), spf(public)),
     ];
-    records.extend(key.map(signature));
+    records.extend(keys.iter().copied().map(signature));
     records.push(text(DMARC_NAME.to_owned(), DMARC.to_owned()));
     records
 }
@@ -141,6 +138,37 @@ pub(crate) fn signature((selector, public): SigningKey<'_>) -> ZoneRecord {
         format!("{selector}.{DKIM_SUFFIX}"),
         format!("v=DKIM1; k=rsa; p={public}"),
     )
+}
+
+pub(crate) fn key_host(domain: &str, selector: &str) -> String {
+    full_name(domain, &format!("{selector}.{DKIM_SUFFIX}"))
+}
+
+pub(crate) fn holds(found: &[String], public: &str) -> bool {
+    matches!(found, [record] if is_of(record, public))
+}
+
+fn is_of(record: &str, public: &str) -> bool {
+    let mut named = BTreeMap::new();
+    for part in record.split(';').map(str::trim) {
+        if part.is_empty() {
+            continue;
+        }
+        let Some((name, value)) = part.split_once('=') else {
+            return false;
+        };
+        let value: String = value.split_whitespace().collect();
+        if named.insert(name.trim(), value).is_some() {
+            return false;
+        }
+    }
+    named.remove("p").as_deref() == Some(public)
+        && named.iter().all(|(name, value)| {
+            matches!(
+                (*name, value.as_str()),
+                ("v", "DKIM1") | ("k", "rsa") | ("t", "s") | ("n", _)
+            )
+        })
 }
 
 pub(crate) fn dmarc_host(domain: &str) -> String {
@@ -194,9 +222,21 @@ pub(crate) async fn place_within_limit(
     }
 }
 
-fn listed(domain: &str, public: &[IpAddr], key: Option<SigningKey<'_>>) -> Listed {
-    let note = key.is_none().then(|| NO_KEY.to_owned());
-    let records = needed(domain, public, key)
+pub(crate) fn is_there(placement: Option<Placement>) -> bool {
+    matches!(placement, Some(Placement::Added | Placement::Same))
+}
+
+pub(crate) fn of(key: &key::Model) -> SigningKey<'_> {
+    (&key.selector, &key.public_key)
+}
+
+fn signing(keys: &[key::Model]) -> Vec<SigningKey<'_>> {
+    keys.iter().map(of).collect()
+}
+
+fn listed(domain: &str, public: &[IpAddr], keys: &[SigningKey<'_>]) -> Listed {
+    let note = keys.is_empty().then(|| NO_KEY.to_owned());
+    let records = needed(domain, public, keys)
         .into_iter()
         .map(|record| Needed {
             name: full_name(domain, &record.name),
@@ -222,6 +262,7 @@ pub(crate) fn list() -> FunctionDef {
             let row = domains::held(&call, &call.params().id).await?;
             let addresses = call.require::<dyn ServerAddresses>()?;
             let public = public(&addresses.list(call.db()).await?);
+            let keys = key::standing(call.db(), &row.id).await?;
             let (zone, zone_hidden) = match domains::zone_held(&call, &row).await? {
                 ZoneSeen::Here(id) => (Some(id), false),
                 ZoneSeen::Elsewhere => (None, false),
@@ -230,7 +271,7 @@ pub(crate) fn list() -> FunctionDef {
             Ok(Listed {
                 zone,
                 zone_hidden,
-                ..listed(&row.name, &public, None)
+                ..listed(&row.name, &public, &signing(&keys))
             })
         })
 }
@@ -255,18 +296,25 @@ pub(crate) fn publish() -> FunctionDef {
             let public = public(&addresses.list(tx).await?);
             let dns = call.require::<dyn DnsProvider>()?;
             let invoke = |func: &str, params: Value| call.invoke(func, params);
+            let now = call.require::<dyn Clock>()?.now();
             let mut published = Published::default();
             for row in rows {
                 let zone = domains::site_zone(&call, &row)?;
                 tx.execute(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     SERIALISE,
-                    [row.id.into()],
+                    [row.id.as_str().into()],
                 ))
                 .await?;
-                for record in needed(&row.name, &public, None) {
+                let keys = key::standing(tx, &row.id).await?;
+                for record in needed(&row.name, &public, &signing(&keys)) {
                     let placement =
                         place_within_limit(tx, dns.as_ref(), &invoke, &zone, &record).await?;
+                    if is_there(placement)
+                        && let Some(key) = keys.iter().find(|key| record == signature(of(key)))
+                    {
+                        key::published(tx, &key.id, now).await?;
+                    }
                     published.count(placement);
                 }
             }
@@ -283,7 +331,7 @@ mod tests {
         let public: Vec<IpAddr> = ["192.0.2.10", "2001:db8::10"]
             .map(|address| address.parse().expect("an address"))
             .into();
-        let plain = listed("example.org", &public, None);
+        let plain = listed("example.org", &public, &[]);
         assert_eq!(plain.note.as_deref(), Some(NO_KEY));
         let shown: Vec<String> = plain
             .records
@@ -298,10 +346,34 @@ mod tests {
                 "_dmarc.example.org TXT v=DMARC1; p=none",
             ]
         );
-        let signed = listed("example.org", &[], Some(("s1", "QUJD")));
+        let signed = listed("example.org", &[], &[("s1", "QUJD")]);
         assert_eq!(signed.note, None);
         assert_eq!(signed.records[1].value, "v=spf1 mx -all");
         assert_eq!(signed.records[2].name, "s1._domainkey.example.org");
         assert_eq!(signed.records[2].value, "v=DKIM1; k=rsa; p=QUJD");
+    }
+
+    #[test]
+    fn a_record_holds_a_key_when_it_is_alone_and_says_nothing_else() {
+        let own = signature(("s1", "QUJD")).value;
+        for (found, expected) in [
+            (vec![own.as_str()], true),
+            (vec!["k=rsa; p=QU JD"], true),
+            (vec!["v=DKIM1; k=rsa; n=made by hand; t=s; p=QUJD;"], true),
+            (vec![], false),
+            (vec![own.as_str(), own.as_str()], false),
+            (vec![own.as_str(), "another text"], false),
+            (vec!["v=DKIM1; k=rsa; p=QUJE"], false),
+            (vec!["v=DKIM1; k=rsa; p="], false),
+            (vec!["v=DKIM1; k=rsa"], false),
+            (vec!["v=DKIM1; k=ed25519; p=QUJD"], false),
+            (vec!["v=DKIM1; t=y; p=QUJD"], false),
+            (vec!["v=DKIM1; p=QUJE; p=QUJD"], false),
+            (vec!["v=DKIM1; p=QUJD; and more"], false),
+        ] {
+            let found: Vec<String> = found.into_iter().map(str::to_owned).collect();
+            assert_eq!(holds(&found, "QUJD"), expected, "{found:?}");
+        }
+        assert_eq!(key_host("example.org", "s1"), "s1._domainkey.example.org");
     }
 }

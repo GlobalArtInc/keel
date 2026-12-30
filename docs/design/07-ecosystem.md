@@ -935,7 +935,14 @@ zones and counts the refused ones as `full`. `hosting.mail.domain.check` compare
 with the public addresses of the server. When the system resolver is the server itself, on loopback
 or on one of its addresses, its good answers prove nothing outside: the reverse record is then
 `unknown`, and so are the others when the zone is held here. A truncated answer is `unknown` as
-well. `holding` and `add_addresses` serve a site whose zone is
+well. The DKIM record of a key is placed when the key is made and withdrawn with its domain, listed and
+published with the others ([06-host.md](06-host.md#what-the-panel-signs)). Its row of the check is good
+only when DNS holds this very key, the server says that it signs with it and the table in force names the
+domain. It is an error when the record is missing, differs or is not alone, with the right value beside,
+when the signer is down or when the table leaves the domain out, and `unknown` when DNS or the server does
+not answer, or the mail goes through a filter of root. A DMARC policy stricter than `none` is warned about
+as long as the domain is not signed. The reverse record is compared with the `myhostname` of postfix, and
+is `unknown` while the server does not say it. `holding` and `add_addresses` serve a site whose zone is
 there already, "The record of a published site" below.
 
 `holder` names the longest zone around the name that is not of the site's account, and the account

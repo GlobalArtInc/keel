@@ -60,7 +60,7 @@ async fn facts(call: Call<()>) -> Result<ComponentFacts> {
     Ok(facts)
 }
 
-fn has_own_filter() -> bool {
+pub(crate) fn has_own_filter() -> bool {
     Path::new(OWN_FILTER).try_exists().unwrap_or_else(|error| {
         tracing::warn!(path = OWN_FILTER, error = %error, "it is not known whether the mail goes through a filter of the server, so nothing is said about one");
         false

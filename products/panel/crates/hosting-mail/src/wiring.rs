@@ -94,6 +94,13 @@ impl Doubt {
         }
     }
 
+    pub(crate) fn marked() -> Self {
+        let detail = format!(
+            "the setup has found a filter of this server and left the mark {OWN_FILTER}, so it has wired nothing of keel"
+        );
+        Self::new(Reason::OwnFilter, &detail)
+    }
+
     pub(crate) fn unread(fault: &Fault) -> Self {
         Self::new(
             Reason::Unread,

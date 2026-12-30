@@ -650,7 +650,8 @@ stopped, and its configuration is not touched.
   about ten seconds. A process of the signer that hangs is killed and replaced by its main process in
   about half a minute.
   When the signer cannot tell who sent a letter, it leaves the letter unsigned. The setup makes no keys of domains: while there is no
-  `signers`, every letter goes unsigned.
+  `signers`, every letter goes unsigned. The panel makes them and writes the table by itself within a few
+  minutes ([06-host.md](06-host.md#what-the-panel-signs)).
 - `/etc/keel/mail-keys.key`, `0600` of root, is the key that seals the private keys of the domains. It is
   made once, from 32 bytes of the generator of the kernel, and never written again. A backup of the panel
   leaves it out and says so ("Backup and restore").
@@ -1193,7 +1194,8 @@ warning by `keel backup`, `keel backup inspect` and `keel restore`, in the log o
   its mode is. `hosting-mail` names `mail-keys.key`: the database holds the keys of the mail domains sealed
   with it, so an archive never has both. After a restore on a server that has another `mail-keys.key` or
   none, the domain keys are made anew and their DNS records change, unless root copies the file over from
-  the old server, before the restore or after it;
+  the old server before the panel starts there with the restored database: from then on a key that does not
+  open is retired, and the panel does not go back to it although its row keeps the sealed copy;
 - a file or directory, such as `node.yaml`, that root owns and neither others nor a group but that of root
   may read, when the backup is denied it, and also when root runs the backup and could read it.
 

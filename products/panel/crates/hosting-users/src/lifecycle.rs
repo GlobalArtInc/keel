@@ -33,6 +33,7 @@ pub(crate) async fn interrupted(ctx: &Context) -> Result<()> {
 pub(crate) async fn unfinished(ctx: Context) -> Result<()> {
     let effects = Effects::started(&ctx)?;
     ctx.spawn(effects.follow(ctx.db()));
+    ctx.spawn(Effects::started(&ctx)?.finish_removals(ctx.db()));
     ctx.spawn(confirm::follow(
         ctx.require::<dyn HostExecutor>()?,
         ctx.require::<dyn Clock>()?,

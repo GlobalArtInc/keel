@@ -727,3 +727,41 @@ async fn an_update_of_the_panel_compares_nobody_with_the_host() {
     );
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_removal_that_waited_reaches_only_the_account_it_was_meant_for() {
+    let site = Site::new();
+    for (name, uid) in [
+        ("hp_back", FIRST_UID + 1),
+        ("hp_other", FIRST_UID + 2),
+        ("hp_owed", FIRST_UID + 3),
+    ] {
+        let home = site.home(&name["hp_".len()..]);
+        fs::create_dir_all(&home).expect("a home");
+        site.add_account(name, uid, &home);
+    }
+    let harness = panel(&site).await;
+    for (id, name, uid, confirmed) in [
+        ("a", "hp_back", FIRST_UID + 1, false),
+        ("b", "hp_gone", FIRST_UID + 4, false),
+        ("c", "hp_other", FIRST_UID + 5, true),
+        ("d", "hp_owed", FIRST_UID + 3, true),
+    ] {
+        let home = site.home(&name["hp_".len()..]).display().to_string();
+        let owed = format!(
+            "INSERT INTO hosting_user_removal (id, name, uid, home, locked, confirmed, error, created_at) VALUES ('{id}', '{name}', {uid}, '{home}', true, {confirmed}, 'host.error.io', now())"
+        );
+        execute(&harness, &owed).await;
+    }
+    eventually("the removals that can end are over", async || {
+        rows(&harness, "SELECT id FROM hosting_user_removal").await == ["a"]
+    })
+    .await;
+    let removed: Vec<String> = changes(&site)
+        .into_iter()
+        .filter(|call| call.starts_with("userdel "))
+        .collect();
+    assert_eq!(removed.len(), 1, "{removed:?}");
+    assert!(removed[0].ends_with(" hp_owed"), "{removed:?}");
+    harness.finish().await;
+}

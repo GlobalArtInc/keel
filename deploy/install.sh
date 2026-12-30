@@ -152,8 +152,8 @@ vsftpd at the virtual FTP accounts the panel writes, prepares the roots of
 $AGENT_POLICY it uses, and enables and starts
 ${PANEL_UNITS[*]} and $PANEL_PHP_UNITS.
 Then keel panel setup mail installs rspamd, sets up the signer of the mail that
-the programs of this server send and starts keel-mail-filter.service; the
-rspamd.service of the package is masked.
+the programs of this server send and starts keel-mail-filter.service, unless the
+server has a filter of its own; the rspamd.service of the package is masked.
 
 A product that serves DNS brings bind: dns installs ${DNS_PACKAGES[*]}
 from the distribution, creates $DNS_ZONES and $DNS_INCLUDE_DIR, an empty

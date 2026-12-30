@@ -2,11 +2,13 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
-use crate::domains::{apply_after_commit, drop_rows};
+use crate::domains::{apply_after_commit, drop_rows, forget_after_commit};
 use crate::host::{Changed, Mail};
+use crate::shown;
+use crate::signing::Signing;
 use crate::{STATE_PENDING, domain, mailbox};
 
-pub(crate) fn contribution(mail: Arc<Mail>) -> AccountLifecycle {
+pub(crate) fn contribution(mail: Arc<Mail>, signing: Arc<Signing>) -> AccountLifecycle {
     let suspending = Arc::clone(&mail);
     let resuming = Arc::clone(&mail);
     AccountLifecycle::new()
@@ -20,7 +22,8 @@ pub(crate) fn contribution(mail: Arc<Mail>) -> AccountLifecycle {
         })
         .on_delete(move |call: Call<Id>| {
             let mail = Arc::clone(&mail);
-            async move { remove(&call, mail).await }
+            let signing = Arc::clone(&signing);
+            async move { remove(&call, mail, signing).await }
         })
 }
 
@@ -54,10 +57,11 @@ async fn switch(call: &Call<Id>, mail: Arc<Mail>, suspended: bool) -> Result<()>
     Ok(())
 }
 
-async fn remove(call: &Call<Id>, mail: Arc<Mail>) -> Result<()> {
+async fn remove(call: &Call<Id>, mail: Arc<Mail>, signing: Arc<Signing>) -> Result<()> {
     let account = call.params().to_string();
-    let (domains, gone) =
-        drop_rows(call.tx()?, domain::Column::AccountId.eq(account.as_str())).await?;
+    let going = domain::Column::AccountId.eq(account.as_str());
+    let keys = shown::withdrawn(call, going.clone()).await?;
+    let (domains, gone) = drop_rows(call.tx()?, going).await?;
     if domains == 0 {
         return Ok(());
     }
@@ -68,6 +72,7 @@ async fn remove(call: &Call<Id>, mail: Arc<Mail>) -> Result<()> {
         ))
         .await?;
     }
+    forget_after_commit(call, signing, keys);
     apply_after_commit(call, mail, gone);
     Ok(())
 }

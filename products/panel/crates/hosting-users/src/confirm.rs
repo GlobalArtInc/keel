@@ -30,6 +30,7 @@ pub(crate) fn source() -> BackupSource {
     BackupSource::new(SOURCE, |_| async { Ok(()) })
         .restore(|_| async { Ok(()) })
         .forget("hosting_user", "confirmed")
+        .forget("hosting_user_removal", "confirmed")
 }
 
 pub(crate) async fn follow(host: Arc<dyn HostExecutor>, clock: Arc<dyn Clock>, db: Db) {

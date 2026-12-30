@@ -8,8 +8,12 @@ use keel::sdk::futures::future::BoxFuture;
 use keel::sdk::{ServerAddress, ServerAddresses, tokio};
 use keel::types::net;
 
-use crate::lookup_dns::{Dns, Family, Resolver, Unanswered};
+use crate::key::{self, STATE_SIGNING};
+use crate::lookup_dns::{Answer, Dns, Family, Resolver, Unanswered};
+use crate::ops::State;
 use crate::records::{self, MX_PRIORITY, Pick, SigningKey};
+use crate::signing::Signing;
+use crate::wiring::Reason;
 use crate::{READ, domain, domains};
 
 pub(crate) const CHECK: &str = "hosting.mail.domain.check";
@@ -18,6 +22,7 @@ const ADDRESS_UNKNOWN: &str = "hosting.mail.check.address_unknown";
 const UNANSWERED: &str = "hosting.mail.check.unanswered";
 const ASKED_ITSELF: &str = "hosting.mail.check.asked_itself";
 const PTR: &str = "ptr";
+const DKIM: &str = "dkim";
 const LIMIT: Duration = Duration::from_secs(10);
 const SPF_LOOKUPS_MAX: u32 = 10;
 const SPF_VOIDS_MAX: u32 = 2;
@@ -106,9 +111,60 @@ impl Server {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Signs {
+    Yes,
+    No,
+    LeftOut,
+    Filtered,
+    #[default]
+    Unknown,
+}
+
+impl Signs {
+    fn of(
+        state: Option<&State>,
+        is_in_force: Option<bool>,
+        domain: &str,
+        key: Option<SigningKey<'_>>,
+    ) -> Self {
+        let Some(state) = state else {
+            return Self::Unknown;
+        };
+        match state.doubt.as_ref().map(|doubt| doubt.reason) {
+            Some(Reason::OwnFilter) => return Self::Filtered,
+            Some(Reason::Unread) => return Self::Unknown,
+            Some(
+                Reason::RulesSkipped | Reason::NotWired | Reason::OtherService | Reason::SenderLine,
+            ) => return Self::No,
+            None if !state.running || !state.listening => return Self::No,
+            None => {}
+        }
+        let Some((selector, public)) = key else {
+            return Self::LeftOut;
+        };
+        let held = state
+            .keys
+            .iter()
+            .find(|held| held.domain == domain && held.selector == selector);
+        match held.map(|held| held.public_key.as_deref()) {
+            Some(Some(found)) if found == public => match is_in_force {
+                Some(true) => Self::Yes,
+                Some(false) => Self::LeftOut,
+                None => Self::Unknown,
+            },
+            Some(None) => Self::Unknown,
+            Some(Some(_)) | None => Self::LeftOut,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Expected<'a> {
     key: Option<SigningKey<'a>>,
+    is_signing: bool,
+    signs: Signs,
+    zone_is_here: bool,
     hostname: Option<&'a str>,
 }
 
@@ -142,13 +198,14 @@ impl Drop for Turn {
     }
 }
 
-pub(crate) fn definition(running: Running) -> FunctionDef {
+pub(crate) fn definition(running: Running, signing: Arc<Signing>) -> FunctionDef {
     function::<Pick, Checked>(CHECK)
         .kind(Kind::Get)
         .access(Level::User, READ)
         .owned::<domain::Entity>()
         .handler(move |call: Call<Pick>| {
             let running = running.clone();
+            let signing = Arc::clone(&signing);
             async move {
                 let row = domains::held(&call, &call.params().id).await?;
                 let _turn = running.claim(&row.id)?;
@@ -156,9 +213,23 @@ pub(crate) fn definition(running: Running) -> FunctionDef {
                     .require::<dyn ServerAddresses>()?
                     .list(call.db())
                     .await?;
+                let keys = key::standing(call.db(), &row.id).await?;
+                let own = keys.first();
+                let key = own.map(records::of);
+                let state = signing.state().await;
+                let state = state.as_deref();
+                let expected = Expected {
+                    key,
+                    is_signing: own.is_some_and(|key| key.state == STATE_SIGNING),
+                    signs: Signs::of(state, signing.seen().signs_for(&row.id), &row.name, key),
+                    zone_is_here: domains::holds_zone(&call, &row).await,
+                    hostname: state
+                        .and_then(|state| state.hostname.as_deref())
+                        .filter(|name| !name.is_empty()),
+                };
                 let dns = Resolver::system(LIMIT)?;
                 let server = Server::of(&standing);
-                let mut rows = examine(&dns, &row.name, &server, &Expected::default()).await;
+                let mut rows = examine(&dns, &row.name, &server, &expected).await;
                 if dns.asks_itself(&standing) {
                     let zone_is_here = domains::zone_is_here(&call, &row).await?;
                     doubt_own_answers(&mut rows, zone_is_here);
@@ -174,13 +245,20 @@ async fn examine(
     server: &Server,
     expected: &Expected<'_>,
 ) -> Vec<Finding> {
-    let (mx, spf, dmarc, ptr) = tokio::join!(
+    let policy = records::dmarc_host(domain);
+    let (mx, spf, dkim, policies, ptr) = tokio::join!(
         mx(dns, domain, server),
         spf(dns, domain, server),
-        dmarc(dns, domain, expected.key.is_some()),
+        dkim(dns, domain, expected),
+        dns.txt(&policy, is_dmarc),
         ptr(dns, server, expected.hostname),
     );
-    vec![mx, spf, dkim(expected.key), dmarc, ptr]
+    let signs = match dkim.status {
+        Status::Ok => Some(true),
+        Status::Warning | Status::Error => Some(false),
+        Status::Unknown => None,
+    };
+    vec![mx, spf, dkim, dmarc(policies, signs), ptr]
 }
 
 fn doubt_own_answers(rows: &mut [Finding], zone_is_here: bool) {
@@ -657,29 +735,69 @@ async fn verdict(
     walk.follow(domain, policy).await
 }
 
-fn dkim(key: Option<SigningKey<'_>>) -> Finding {
-    match key.map(records::signature) {
-        None => Finding::new("dkim", Status::Warning, "hosting.mail.check.dkim.no_key"),
-        Some(record) => Finding::new("dkim", Status::Unknown, "hosting.mail.check.dkim.unchecked")
-            .expected(record.value),
+async fn dkim(dns: &dyn Dns, domain: &str, expected: &Expected<'_>) -> Finding {
+    if expected.signs == Signs::Filtered {
+        return Finding::new(DKIM, Status::Unknown, "hosting.mail.check.dkim.own_filter");
+    }
+    let Some((selector, public)) = expected.key else {
+        return Finding::new(DKIM, Status::Warning, "hosting.mail.check.dkim.no_key");
+    };
+    let record = records::signature((selector, public)).value;
+    let row = |status, key: &str| Finding::new(DKIM, status, key).expected(record.clone());
+    let published = dns
+        .txt(&records::key_host(domain, selector), |_| true)
+        .await;
+    let is_unsigned = match expected.signs {
+        Signs::No => Some("hosting.mail.check.dkim.signer_down"),
+        Signs::LeftOut => Some("hosting.mail.check.dkim.left_out"),
+        Signs::Yes | Signs::Filtered | Signs::Unknown => None,
+    }
+    .filter(|_| expected.is_signing);
+    match (published, is_unsigned) {
+        (Ok(found), _) if found.is_empty() => row(
+            Status::Error,
+            if expected.zone_is_here {
+                "hosting.mail.check.dkim.missing_here"
+            } else {
+                "hosting.mail.check.dkim.missing"
+            },
+        ),
+        (Ok(found), _) if !records::holds(&found, public) => {
+            row(Status::Error, "hosting.mail.check.dkim.wrong").found(&found.join(" | "))
+        }
+        (_, Some(why)) => row(Status::Error, why),
+        (Err(Unanswered), None) => row(Status::Unknown, UNANSWERED),
+        (Ok(_), None) if !expected.is_signing => {
+            row(Status::Warning, "hosting.mail.check.dkim.waiting")
+        }
+        (Ok(_), None) if expected.signs != Signs::Yes => {
+            row(Status::Unknown, "hosting.mail.check.dkim.unknown")
+        }
+        (Ok(found), None) => row(Status::Ok, "hosting.mail.check.dkim.ok")
+            .param("selector", selector)
+            .found(&found.join(" | ")),
     }
 }
 
-async fn dmarc(dns: &dyn Dns, domain: &str, signs: bool) -> Finding {
+fn dmarc(published: Answer<String>, signs: Option<bool>) -> Finding {
     let row =
         |status, key: &str| Finding::new("dmarc", status, key).expected(records::DMARC.to_owned());
-    let Ok(published) = dns.txt(&records::dmarc_host(domain), is_dmarc).await else {
+    let Ok(published) = published else {
         return row(Status::Unknown, UNANSWERED);
     };
     match published.as_slice() {
         [] => row(Status::Error, "hosting.mail.check.dmarc.missing"),
         [record] => match requested(record) {
             None => row(Status::Error, "hosting.mail.check.dmarc.broken"),
-            Some(policy) if policy != "none" && !signs => {
+            Some(policy) if policy != "none" && signs == Some(false) => {
                 row(Status::Warning, "hosting.mail.check.dmarc.strict").param("policy", policy)
             }
             Some(policy) => row(
-                Status::Ok,
+                if policy != "none" && signs.is_none() {
+                    Status::Unknown
+                } else {
+                    Status::Ok
+                },
                 match policy {
                     "reject" => "hosting.mail.check.dmarc.reject",
                     "quarantine" => "hosting.mail.check.dmarc.quarantine",
@@ -781,6 +899,7 @@ async fn ptr(dns: &dyn Dns, server: &Server, hostname: Option<&str>) -> Finding 
         Some(wrong) => wrong,
         None if silent => row(Status::Unknown, UNANSWERED),
         None if server.hidden_v4 => row(Status::Unknown, ADDRESS_UNKNOWN),
+        None if hostname.is_none() => row(Status::Unknown, "hosting.mail.check.ptr.unknown"),
         None => row(Status::Ok, "hosting.mail.check.ptr.ok"),
     };
     if seen.is_empty() {
@@ -807,7 +926,9 @@ mod tests {
     use keel::types::ErrorCode;
 
     use super::*;
-    use crate::lookup_dns::{Answer, Wanted};
+    use crate::lookup_dns::Wanted;
+    use crate::ops::HeldKey;
+    use crate::wiring::Doubt;
 
     type Entry = (&'static str, &'static str, &'static str);
 
@@ -1109,10 +1230,7 @@ mod tests {
             ("ptr", &[("2001:db8::10", "PTR", "")], Error, "ptr.missing"),
             (
                 "ptr",
-                &[
-                    ("192.0.2.10", "PTR", "other.example.net"),
-                    ("other.example.net", "A", "192.0.2.99"),
-                ],
+                &[("mail.example.org", "A", "192.0.2.99")],
                 Error,
                 "ptr.mismatch",
             ),
@@ -1130,14 +1248,14 @@ mod tests {
             ),
         ];
         for &(record, changed, status, key) in cases {
-            let found = answered(changed, &public, &Expected::default(), record).await;
+            let found = answered(changed, &public, &named(), record).await;
             assert_eq!(found, (status, key.to_owned()), "{record} {changed:?}");
         }
     }
 
     #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]
     async fn an_unknown_address_is_never_taken_for_a_good_one() {
-        let plain = Expected::default();
+        let plain = named();
         let unknown = (Status::Unknown, "address_unknown".to_owned());
         let inside = server(&[("10.0.0.5", None)]);
         let half = server(&[("10.0.0.5", None), ("2001:db8::10", None)]);
@@ -1159,36 +1277,148 @@ mod tests {
             let found = answered(&[], &mapped, &plain, record).await;
             assert_eq!(found.0, Status::Ok, "{record}");
         }
+    }
 
-        let signed = Expected {
-            key: Some(("s1", "QUJD")),
-            hostname: None,
-        };
-        for (policy, key) in [
-            ("v=DMARC1; p=reject", "dmarc.reject"),
-            ("v=DMARC1; p=quarantine", "dmarc.quarantine"),
-        ] {
-            let strict = [("_dmarc.example.org", "TXT", policy)];
-            let found = answered(&strict, &mapped, &signed, "dmarc").await;
-            assert_eq!(found, (Status::Ok, key.to_owned()), "{policy}");
+    fn named() -> Expected<'static> {
+        Expected {
+            hostname: Some("mail.example.org"),
+            ..Expected::default()
         }
-        let found = answered(&[], &mapped, &signed, "dkim").await;
-        assert_eq!(found, (Status::Unknown, "dkim.unchecked".to_owned()));
+    }
+
+    fn signed() -> Expected<'static> {
+        Expected {
+            key: Some(("s1", "QUJD")),
+            is_signing: true,
+            signs: Signs::Yes,
+            ..Expected::default()
+        }
+    }
+
+    #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_signature_is_good_only_when_its_record_and_the_signer_both_are() {
+        use Status::{Error, Ok, Unknown, Warning};
+
+        const HOST: &str = "s1._domainkey.example.org";
+        const OWN: Entry = (HOST, "TXT", "v=DKIM1; k=rsa; p=QUJD");
+        const OTHER: Entry = (HOST, "TXT", "v=DKIM1; k=rsa; p=QUJE");
+        const SILENCE: Entry = (HOST, "TXT", SILENT);
+        let public = server(&[("192.0.2.10", None), ("2001:db8::10", None)]);
+        let but = |change: fn(&mut Expected<'static>)| {
+            let mut expected = signed();
+            change(&mut expected);
+            expected
+        };
+        let own_zone = but(|expected| expected.zone_is_here = true);
+        let waiting = but(|expected| expected.is_signing = false);
+        let down = but(|expected| expected.signs = Signs::No);
+        let left_out = but(|expected| expected.signs = Signs::LeftOut);
+        let filtered = but(|expected| expected.signs = Signs::Filtered);
+        let unknown = but(|expected| expected.signs = Signs::Unknown);
+        for (expected, records, status, key, policy) in [
+            (signed(), vec![OWN], Ok, "dkim.ok", Ok),
+            (signed(), vec![], Error, "dkim.missing", Warning),
+            (own_zone, vec![], Error, "dkim.missing_here", Warning),
+            (signed(), vec![OTHER], Error, "dkim.wrong", Warning),
+            (signed(), vec![OWN, OTHER], Error, "dkim.wrong", Warning),
+            (signed(), vec![SILENCE], Unknown, "unanswered", Unknown),
+            (waiting, vec![OWN], Warning, "dkim.waiting", Warning),
+            (down, vec![OWN], Error, "dkim.signer_down", Warning),
+            (left_out, vec![OWN], Error, "dkim.left_out", Warning),
+            (filtered, vec![OWN], Unknown, "dkim.own_filter", Unknown),
+            (unknown, vec![OWN], Unknown, "dkim.unknown", Unknown),
+        ] {
+            let strict = ("_dmarc.example.org", "TXT", "v=DMARC1; p=reject");
+            let records = [records, vec![strict]].concat();
+            let found = answered(&records, &public, &expected, "dkim").await;
+            assert_eq!(found, (status, key.to_owned()));
+            let found = answered(&records, &public, &expected, "dmarc").await;
+            let said = if policy == Warning {
+                "dmarc.strict"
+            } else {
+                "dmarc.reject"
+            };
+            assert_eq!(found, (policy, said.to_owned()), "{key}");
+        }
+        let dns = Fake::but(&[OTHER]);
+        let row = dkim(&dns, "example.org", &signed()).await;
+        assert_eq!(row.expected.as_deref(), Some(OWN.2));
+        assert_eq!(row.found.as_deref(), Some(OTHER.2));
+    }
+
+    #[test]
+    fn the_server_signs_when_its_signer_runs_and_holds_this_very_key() {
+        let key = Some(("s1", "QUJD"));
+        let state = || State {
+            running: true,
+            listening: true,
+            hostname: Some("mail.example.org".to_owned()),
+            keys: vec![HeldKey {
+                domain: "example.org".to_owned(),
+                selector: "s1".to_owned(),
+                public_key: Some("QUJD".to_owned()),
+            }],
+            doubt: None,
+        };
+        let but = |change: fn(&mut State)| {
+            let mut state = state();
+            change(&mut state);
+            Signs::of(Some(&state), Some(true), "example.org", key)
+        };
+        let doubted = |reason| {
+            let doubt = Doubt {
+                reason,
+                detail: String::new(),
+            };
+            let state = State {
+                doubt: Some(doubt),
+                ..state()
+            };
+            Signs::of(Some(&state), Some(true), "example.org", key)
+        };
+        for (is_in_force, signs) in [
+            (Some(true), Signs::Yes),
+            (Some(false), Signs::LeftOut),
+            (None, Signs::Unknown),
+        ] {
+            let found = Signs::of(Some(&state()), is_in_force, "example.org", key);
+            assert_eq!(found, signs, "{is_in_force:?}");
+        }
+        assert_eq!(but(|state| state.running = false), Signs::No);
+        assert_eq!(but(|state| state.listening = false), Signs::No);
+        assert_eq!(but(|state| state.keys.clear()), Signs::LeftOut);
+        let other = but(|state| state.keys[0].public_key = Some("QUJE".to_owned()));
+        assert_eq!(other, Signs::LeftOut);
+        assert_eq!(but(|state| state.keys[0].public_key = None), Signs::Unknown);
+        assert_eq!(doubted(Reason::OwnFilter), Signs::Filtered);
+        assert_eq!(doubted(Reason::Unread), Signs::Unknown);
+        for reason in [
+            Reason::RulesSkipped,
+            Reason::NotWired,
+            Reason::OtherService,
+            Reason::SenderLine,
+        ] {
+            assert_eq!(doubted(reason), Signs::No, "{reason:?}");
+        }
+        let of = |state, domain| Signs::of(state, Some(true), domain, key);
+        assert_eq!(of(None, "example.org"), Signs::Unknown);
+        assert_eq!(of(Some(&state()), "example.net"), Signs::LeftOut);
     }
 
     #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]
     async fn the_reverse_name_is_the_name_mail_is_sent_as() {
         let public = server(&[("192.0.2.10", None)]);
         for (hostname, status, key) in [
-            ("Mail.example.org.", Status::Ok, "ptr.ok"),
-            ("mx.example.org", Status::Error, "ptr.other"),
+            (Some("Mail.example.org."), Status::Ok, "ptr.ok"),
+            (Some("mx.example.org"), Status::Error, "ptr.other"),
+            (None, Status::Unknown, "ptr.unknown"),
         ] {
             let expected = Expected {
-                key: None,
-                hostname: Some(hostname),
+                hostname,
+                ..Expected::default()
             };
             let found = answered(&[], &public, &expected, PTR).await;
-            assert_eq!(found, (status, key.to_owned()), "{hostname}");
+            assert_eq!(found, (status, key.to_owned()), "{hostname:?}");
         }
     }
 
@@ -1199,7 +1429,7 @@ mod tests {
         let kept = ["mx.ok", "spf.ok", "dkim.no_key", "dmarc.missing"];
         let doubted = ["asked_itself", "asked_itself", kept[2], kept[3]];
         for (zone_is_here, first) in [(false, kept), (true, doubted)] {
-            let mut rows = examine(&lost, "example.org", &public, &Expected::default()).await;
+            let mut rows = examine(&lost, "example.org", &public, &named()).await;
             doubt_own_answers(&mut rows, zone_is_here);
             let keys: Vec<&str> = rows
                 .iter()

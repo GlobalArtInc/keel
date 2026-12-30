@@ -19,7 +19,9 @@ on:
       - 'crates/kernel/src/backup/**'
       - 'crates/kernel/src/keel/components/**'
       - 'products/panel/src/setup/**'
+      - 'products/panel/crates/hosting-mail/migrations/**'
       - 'products/panel/crates/hosting-mail/src/**'
+      - 'products/panel/crates/hosting-users/src/**'
   workflow_dispatch:
 
 permissions:
@@ -108,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, update]
+        scenario: [fresh, panel, update]
 
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache

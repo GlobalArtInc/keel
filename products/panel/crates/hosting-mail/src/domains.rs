@@ -11,6 +11,9 @@ use keel::types::ErrorCode;
 use keel_hosting_web::api::{DnsProvider, HeldZone, Placement, SiteZone};
 
 use crate::host::{Changed, Mail};
+use crate::ops::KeyName;
+use crate::shown::{self, DomainRow, Rows};
+use crate::signing::Signing;
 use crate::{MANAGE, READ, STATE_ERROR, STATE_PENDING, check, domain, mailbox, names, records};
 
 const LIST: &str = "hosting.mail.domain.list";
@@ -64,8 +67,8 @@ pub(crate) struct Deleted {
     pub(crate) deleted: u64,
 }
 
-pub(crate) fn list() -> FunctionDef {
-    function::<ListQuery, Page<domain::Model>>(LIST)
+pub(crate) fn list(signing: Arc<Signing>) -> FunctionDef {
+    function::<ListQuery, Page<DomainRow>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
         .owned::<domain::Entity>()
@@ -78,6 +81,12 @@ pub(crate) fn list() -> FunctionDef {
                     .primary(),
             )
             .column(state_column())
+            .column(Column::new("signing", ColumnType::Status).map([
+                (shown::SIGNING, Tone::Success),
+                (shown::NEW, Tone::Warning),
+                (shown::NONE, Tone::Neutral),
+                (shown::STOPPED, Tone::Danger),
+            ]))
             .column(Column::new("error", ColumnType::Text).message())
             .column(
                 Column::new("accountId", ColumnType::Text)
@@ -120,7 +129,7 @@ pub(crate) fn list() -> FunctionDef {
             .empty("hosting.mail.domain.empty", Some("create"))
             .invalidate_on(["hosting.mail.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(entity_source::<domain::Entity>())
+        .source(Rows(signing))
 }
 
 pub(crate) fn state_column() -> Column {
@@ -133,7 +142,7 @@ pub(crate) fn state_column() -> Column {
         .filter_options([STATE_PENDING, crate::STATE_ACTIVE, STATE_ERROR])
 }
 
-pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
+pub(crate) fn create(mail: Arc<Mail>, signing: Arc<Signing>) -> FunctionDef {
     function::<DomainCreate, Created>(CREATE)
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
@@ -144,6 +153,7 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
             .show_if("$principal.level != 'user'"))
         .handler(move |call: Call<DomainCreate>| {
             let mail = Arc::clone(&mail);
+            let signing = Arc::clone(&signing);
             async move {
                 let params = call.params();
                 let tx = call.tx()?;
@@ -178,7 +188,7 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
                 .await?;
                 let addresses = call.require::<dyn ServerAddresses>()?;
                 let public = records::public(&addresses.list(tx).await?);
-                let (dmarc, mail_records): (Vec<_>, Vec<_>) = records::needed(&name, &public, None)
+                let (dmarc, mail_records): (Vec<_>, Vec<_>) = records::needed(&name, &public, &[])
                     .into_iter()
                     .partition(records::is_dmarc);
                 let mut placed = dns.place(&invoke, &zone, &mail_records).await?;
@@ -207,6 +217,8 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
                     ..Changed::default()
                 };
                 call.after_commit(move |ctx| async move { mail.apply(&ctx, changed).await });
+                let id = row.id.clone();
+                call.after_commit(move |ctx| async move { signing.key_for(ctx.db()?, &id).await });
                 Ok(Created {
                     domain: row,
                     needs_records,
@@ -215,7 +227,7 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
         })
 }
 
-pub(crate) fn delete(mail: Arc<Mail>) -> FunctionDef {
+pub(crate) fn delete(mail: Arc<Mail>, signing: Arc<Signing>) -> FunctionDef {
     function::<Batch, Deleted>(DELETE)
         .kind(Kind::Action)
         .access(Level::User, MANAGE)
@@ -223,9 +235,13 @@ pub(crate) fn delete(mail: Arc<Mail>) -> FunctionDef {
         .owned::<domain::Entity>()
         .handler(move |call: Call<Batch>| {
             let mail = Arc::clone(&mail);
+            let signing = Arc::clone(&signing);
             async move {
                 let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-                let (deleted, gone) = drop_rows(call.tx()?, domain::Column::Id.is_in(ids)).await?;
+                let going = domain::Column::Id.is_in(ids);
+                let keys = shown::withdrawn(&call, going.clone()).await?;
+                let (deleted, gone) = drop_rows(call.tx()?, going).await?;
+                forget_after_commit(&call, signing, keys);
                 apply_after_commit(&call, mail, gone);
                 Ok(Deleted { deleted })
             }
@@ -304,6 +320,12 @@ pub(crate) fn apply_after_commit<P>(call: &Call<P>, mail: Arc<Mail>, gone: Vec<S
     call.after_commit(move |ctx| async move { mail.apply(&ctx, changed).await });
 }
 
+pub(crate) fn forget_after_commit<P>(call: &Call<P>, signing: Arc<Signing>, keys: Vec<KeyName>) {
+    if !keys.is_empty() {
+        call.after_commit(move |ctx| async move { signing.forget(ctx.db()?, &keys).await });
+    }
+}
+
 pub(crate) async fn held<P>(call: &Call<P>, id: &Id) -> Result<domain::Model> {
     call.account_scope()
         .apply(domain::Entity::find())
@@ -313,11 +335,14 @@ pub(crate) async fn held<P>(call: &Call<P>, id: &Id) -> Result<domain::Model> {
         .ok_or_else(|| KeelError::not_found(NOT_FOUND))
 }
 
-pub(crate) fn site_zone<P>(call: &Call<P>, row: &domain::Model) -> Result<SiteZone> {
-    let account: Id = row
-        .account_id
+pub(crate) fn account_of(row: &domain::Model) -> Result<Id> {
+    row.account_id
         .parse()
-        .map_err(|_| KeelError::internal(INTERNAL))?;
+        .map_err(|_| KeelError::internal(INTERNAL))
+}
+
+pub(crate) fn site_zone<P>(call: &Call<P>, row: &domain::Model) -> Result<SiteZone> {
+    let account = account_of(row)?;
     Ok(SiteZone {
         name: row.name.clone(),
         account,
@@ -342,6 +367,20 @@ pub(crate) async fn zone_held<P: Send + Sync>(
     seen(dns.holding(&invoke, &zone).await, &row.name)
 }
 
+pub(crate) async fn holds_zone<P: Send + Sync>(call: &Call<P>, row: &domain::Model) -> bool {
+    match zone_held(call, row).await {
+        Ok(seen) => matches!(seen, ZoneSeen::Here(_)),
+        Err(error) => {
+            tracing::warn!(
+                domain = row.name,
+                error = %error,
+                "it is not known whether the panel holds the zone of a mail domain, so its DKIM record counts as one to copy"
+            );
+            false
+        }
+    }
+}
+
 fn seen(answer: Result<Option<HeldZone>>, name: &str) -> Result<ZoneSeen> {
     match answer {
         Ok(held) => Ok(held
@@ -357,10 +396,7 @@ fn seen(answer: Result<Option<HeldZone>>, name: &str) -> Result<ZoneSeen> {
 }
 
 pub(crate) async fn zone_is_here<P>(call: &Call<P>, row: &domain::Model) -> Result<bool> {
-    let account: Id = row
-        .account_id
-        .parse()
-        .map_err(|_| KeelError::internal(INTERNAL))?;
+    let account = account_of(row)?;
     let requested = (account != call.principal().account_id).then_some(account);
     match call
         .invoke(CLAIM, json!({ "name": row.name, "account": requested }))
