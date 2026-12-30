@@ -31,6 +31,7 @@ OUTPUTS = (
     "kube_client",
     "guard_rules",
     "schedule_stand",
+    "access_stand",
     "frontend",
 )
 
@@ -73,11 +74,14 @@ PATH_RULES = (
     (r"contracts/.*", ("keel-dev",), ("frontend", "lint", "binary", "browser")),
     (r"(?:deploy|hack)/iso/.*|hack/check-iso\.sh", (), ()),
     (r"deploy/(?:agent\.yaml|systemd/keel-privileged\.service)", DEPLOYED, ("binary", "schedule_stand")),
+    (r"deploy/uninstall\.sh", DEPLOYED, ("binary", "access_stand")),
     (r"deploy/.*", DEPLOYED, ("binary",)),
     (r"deny\.toml", (), ("lint",)),
     (r"\.github/workflows/(?:release|refresh-channel)\.yml", (), ("rest", "binary")),
     (r"\.github/workflows/(?!ci\.yml$)[^/]+", (), ()),
-    (r"hack/access-stand/(?:run|schedule)\.sh", (), ("schedule_stand",)),
+    (r"hack/access-stand/run\.sh", (), ("schedule_stand", "access_stand")),
+    (r"hack/access-stand/schedule\.sh", (), ("schedule_stand",)),
+    (r"hack/access-stand/ssh\.sh", (), ("access_stand",)),
     (r"hack/(?:[^/]+-stand/.*|size-cap|check-size\.sh|check-size-test\.sh)", (), ()),
 )
 
@@ -94,6 +98,7 @@ CRATE_FILE_RULES = (
         r"|crates/host-agent/src/(?:duty\.rs|ops/(?:(?:extension|leaving|user)\.rs|jobs/.*))",
         ("schedule_stand",),
     ),
+    (r"crates/keel/src/setup\.rs|products/panel/src/setup/(?:mod\.rs|ssh(?:\.rs|/.*))", ("access_stand",)),
 )
 
 
@@ -389,6 +394,12 @@ def self_test():
         "the jobs of the agent": (on("crates/host-agent/src/ops/jobs/mod.rs"), over_the_agent),
         "the accounts of the agent": (on("crates/host-agent/src/ops/user.rs"), over_the_agent),
         "another part of the agent": (on("crates/host-agent/src/ops/quota.rs"), over_the_agent - {"schedule_stand"}),
+        "the stand of the access": (on("hack/access-stand/ssh.sh"), {"access_stand"}),
+        "the setup of the access": (
+            on("products/panel/src/setup/ssh/config.rs"),
+            every_crate | {"panel", "access_stand"},
+        ),
+        "the uninstaller": (on("deploy/uninstall.sh"), over_kernel | {"access_stand"}),
         "the installation ISO": (
             on("deploy/iso/target/usr/local/sbin/keel-setup", "hack/iso/vm.py", "hack/check-iso.sh"),
             set(),

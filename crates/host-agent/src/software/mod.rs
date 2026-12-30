@@ -30,7 +30,7 @@ use crate::protocol::{
     ERROR_UNSUPPORTED, Failure, Request,
 };
 use apt::Action;
-use catalogue::{CONTAINERS, GUARD, Inventory, Kind, Module, PROGRAMS, Presence, Program};
+use catalogue::{CONTAINERS, GUARD, Inventory, Kind, Module, Presence, Program, programs};
 use grant::{Grant, Missing};
 use store::{Job, Phase, State, now};
 
@@ -66,6 +66,10 @@ const NAMED_DIR: &str = "etc/bind/keel";
 const GUARD_UNIT: &str = "etc/systemd/system/keel-guard.service";
 const GUARD_ENABLED: &str = "etc/systemd/system/sysinit.target.wants/keel-guard.service";
 const ZONES_INDEX: &str = "keel-dns-zones.conf";
+const PANEL: &str = "panel";
+const ACCESS: &str = "access";
+const ACCESS_RULES: &str = "etc/ssh/sshd_config.d/keel-panel-access.conf";
+const ACCESS_UNREAD: &str = "run/keel-setup/ssh.service.stale";
 const MAIL_MARKS: [&str; 2] = [
     "etc/keel-mail-filter/ready",
     "etc/keel-mail-filter/own-filter",
@@ -171,10 +175,10 @@ fn list(policy: &Policy, desk: &Desk) -> Result<Value, Failure> {
         .with_containers(names_containers(policy))
         .with_guard(has_guard(policy))
         .with_dns_unprepared(dns_unprepared(policy))
-        .with_mail_unfinished(mail_unfinished(policy));
+        .with_mail_unfinished(mail_unfinished(policy))
+        .with_access(access(policy));
     let grant = Grant::of(policy);
-    let programs: Vec<Value> = PROGRAMS
-        .iter()
+    let programs: Vec<Value> = programs()
         .map(|program| described(policy, program, &inventory, &grant, reason.as_deref()))
         .collect();
     let job = running(policy, desk)?.map(|running| running.id);
@@ -261,6 +265,30 @@ fn mail_unfinished(policy: &Policy) -> bool {
             }
         }
     })
+}
+
+fn access(policy: &Policy) -> Presence {
+    let is_there = |name: &str, otherwise: bool| {
+        let path = policy.tools().system_root.join(name);
+        path.try_exists().unwrap_or_else(|error| {
+            tracing::warn!(
+                path = %path.display(),
+                %error,
+                "it is not known whether the setup of the access over SSH has ended, so it is taken as unfinished"
+            );
+            otherwise
+        })
+    };
+    let is_named = policy.class(PANEL, ACCESS).is_some();
+    match (
+        is_named,
+        is_there(ACCESS_RULES, !is_named),
+        is_there(ACCESS_UNREAD, true),
+    ) {
+        (true, true, false) => Presence::Installed,
+        (false, false, false) => Presence::Absent,
+        _ => Presence::Partial,
+    }
 }
 
 fn missing(policy: &Policy, grant: &Grant<'_>, program: &Program) -> Option<Missing> {
@@ -828,6 +856,28 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    #[test]
+    fn access_is_finished_with_its_class_its_rules_and_an_sshd_that_has_read_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let tools = format!("  tools: {{ system_root: {} }}\n", root.display());
+        let section =
+            "  products:\n    panel: { user_prefix: hp_, classes: { access: { shell: allow } } }\n";
+        let without = Policy::parse(&format!("policy:\n{tools}")).unwrap();
+        let named = Policy::parse(&format!("policy:\n{section}{tools}")).unwrap();
+        let put = |name: &str| {
+            fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            fs::write(root.join(name), "").unwrap();
+        };
+        assert_eq!(access(&without), Presence::Absent);
+        assert_eq!(access(&named), Presence::Partial);
+        put(ACCESS_RULES);
+        assert_eq!(access(&without), Presence::Partial);
+        assert_eq!(access(&named), Presence::Installed);
+        put(ACCESS_UNREAD);
+        assert_eq!(access(&named), Presence::Partial);
+    }
 
     #[test]
     fn the_firewall_is_set_up_with_its_section_and_a_unit_that_starts_with_the_server() {

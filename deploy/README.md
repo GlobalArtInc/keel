@@ -413,13 +413,13 @@ release lists exactly those `install.sh` installs: `curl`, `ca-certificates`, `o
 `rspamd`, which `keel panel setup mail` installs.
 `software: { allow: [...], deny: [...] }` lists the programs `host.software.*` may change. `allow`
 allows what it names, and the shipped list, untouched and beside an empty `deny`, allows the whole
-catalogue, `guard` with it, which it does not name: taking `containers` out of it forbids that program and
-`guard` too, unless `guard` is added. A file of an earlier release has no `deny`, and there the
+catalogue, `guard` and `ssh` with it, which it does not name: taking `containers` out of it forbids that
+program and these two, unless they are added. A file of an earlier release has no `deny`, and there the
 untouched `allow` of eight programs still allows the whole catalogue. A file without `allow` allows all
 of them while its `packages` are a list a release shipped, and otherwise only those whose packages it
 names. `deny` is stronger than both, in every file: with `software: { deny: [containers] }`, or `deny:
 [containers]` beside `allow`, nobody installs Podman from the panel. An agent of an earlier release does
-not read a file with `deny` or with `containers` or `guard` in `allow`, so take them out before going back to one;
+not read a file with `deny` or with `containers`, `guard` or `ssh` in `allow`, so take them out before going back to one;
 an agent before 0.8.0 does not read the key `software` at all. The file has no secret and travels
 verbatim in the support bundle.
 
@@ -493,7 +493,10 @@ runs the installer on a clean machine and checks every package, unit and root, a
 Installation, Products installs and prepares nginx and PHP; the command `keel product enable panel`
 installs none of this. The web, the mail and the FTP server are
 then prepared by `keel panel setup web`, `mail` and `ftp`, run as root (see "Install KeelPanel" in
-[docs/operator/README.md](../docs/operator/README.md)).
+[docs/operator/README.md](../docs/operator/README.md)). The installer does not run `keel panel setup ssh`, which
+closes SSH to the accounts of the sites except by the keys of keel
+([09-operations.md](../docs/design/09-operations.md)); a build with the feature `access` carries it, and no
+release does yet.
 
 An operator who enables `panel` that way, with `keel product enable panel`, prepares with
 `keel panel setup web`, or by hand, as root and before the restart that command performs, the one
@@ -1033,6 +1036,21 @@ mail alone is taken out of postfix, together with `keel-mail-filter.service`, `/
 `/var/lib/keel-mail-filter`: the mail goes on unsigned. `rspamd.service`, which keel masked, stays masked;
 `systemctl unmask rspamd.service` gives it back. `--purge` also removes the keys in
 `/var/lib/keel-panel-dkim` and the user `keel-mail-filter`.
+
+After `keel panel setup ssh` the rules in `/etc/ssh/sshd_config.d/keel-panel-access.conf` and the groups
+`keel-panel-clients` and `keel-panel-shell` stay without `--purge`: with the rules gone the accounts of the
+sites could log in by the keys in their own directories again. `--purge` removes them with
+`/var/lib/keel-access/keys`, warns of that, and makes sshd read its files again the way the setup does, when
+`sshd -t` passes and the files name every address sshd listens on; if it does not run afterwards, it is started
+again. Before that it says what the files give root, for the changes of an administrator that sshd has not read
+yet take effect too. When the files do not name an address, when `ss` is not there to show the addresses, or when
+root runs the script over SSH and the files keep root out or may do so, sshd is left alone and the script says what
+to do. The accounts of the sites log in by the general rules at once all the same, since the groups the rules name
+are gone; sshd forgets the rules when it reads its files the next time. A file of rules somebody has changed is
+moved to `keel-panel-access.changed` beside it, or to that name with a number when it is taken, where sshd does not
+read it, and sshd is left alone too: the lines of somebody else hold until it reads its files, and may be what lets
+root in. A directory of
+`/var/lib/keel-access/roots` is removed only when it is empty, since the files of a site may be mounted there.
 
 The firewall of keel is turned off by both: the agent is stopped first, as it puts the rules back every
 fifteen seconds, then `keel-guard.service`, the links in `/var/lib/keel-guard` that say which rules are in

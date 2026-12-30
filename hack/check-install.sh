@@ -1492,6 +1492,114 @@ remove_signer_under "$mail_dir"
 check "a second uninstall.sh reloads postfix and then removes them" test "$(signer_left "$mail_dir")" = "none 1 2"
 rm -rf "$mail_dir"
 
+remove_access_under() {
+  bash -c '
+eval "$(sed "\$d" deploy/uninstall.sh)"
+set -Eeuo pipefail
+dir=$1
+ACCESS_RULES=$dir/rules.conf
+ACCESS_LIB=$dir/lib
+ACCESS_KEYS=$dir/lib/keys
+if [ -e "$dir/root" ] || [ -e "$dir/lists" ] || [ -e "$dir/named" ]; then SSH_CONNECTION="10.0.0.1 40000 10.0.0.2 22"; else unset SSH_CONNECTION; fi
+login_of_this_session() { echo 0; }
+command() { [ "$*" != "-v ss" ] || [ ! -e "$dir/unseen" ]; }
+has_systemd() { return 0; }
+systemctl() {
+  echo "$*" >>"$dir/calls"
+  case "$*" in
+    *is-active*ssh.socket) [ -e "$dir/socket" ] || [ -e "$dir/kills" ] ;;
+    *is-active*ssh.service)
+      [ ! -e "$dir/stopped" ] || return 3
+      [ ! -e "$dir/dies" ] && [ ! -e "$dir/lost" ] || ! grep -q "^reload ssh.service$" "$dir/calls"
+      ;;
+    *MainPID*) echo $$ ;;
+    *KillMode*) if [ -e "$dir/kills" ]; then echo control-group; else echo process; fi ;;
+    *Listen*) echo "[::]:2222 (Stream)" ;;
+    *ControlGroup*) echo /system.slice/ssh.service ;;
+  esac
+}
+ss() {
+  local made_by=/system.slice/ssh.service others= address=127.0.0.1:2223
+  if [ -e "$dir/left" ] || [ -e "$dir/taken" ]; then made_by=/init.scope; fi
+  if [ -e "$dir/socket" ]; then others=",(\"systemd\",pid=1,fd=40)"; fi
+  printf "LISTEN 0 128 *:22 *:* users:((\"sshd\",pid=$$,fd=3)%s) cgroup:%s\n" "$others" "$made_by"
+  if [ -e "$dir/uncovered" ]; then
+    printf "LISTEN 0 128 %s 0.0.0.0:* users:((\"sshd\",pid=$$,fd=4)) cgroup:%s\n" "$address" "$made_by"
+  fi
+  printf "LISTEN 0 128 0.0.0.0:2224 0.0.0.0:* users:((\"other\",pid=7,fd=4)) cgroup:/\n"
+}
+sshd() {
+  [ ! -e "$dir/broken" ] || return 255
+  if [ "$1" != -T ]; then return; fi
+  printf "port 22\nlistenaddress [::]:22\nlistenaddress 0.0.0.0:22\n"
+  if [ -e "$dir/root" ] && [[ $3 == *,addr=10.0.0.1,* ]]; then echo "permitrootlogin no"; else echo "permitrootlogin yes"; fi
+  echo "passwordauthentication yes"
+  if [ -e "$dir/lists" ]; then printf "allowusers anna\nallowusers root@10.0.0.1\n"; fi
+  if [ -e "$dir/named" ]; then printf "allowusers anna\nallowusers root\ndenygroups guests\n"; fi
+  if [ -e "$dir/taken" ]; then echo "listenaddress 127.0.0.1:2224"; fi
+}
+sshd_answers() {
+  printf "asked %s\n" "$1" >>"$dir/calls"
+  [ ! -e "$dir/lost" ] || return 1
+  [ ! -e "$dir/dies" ] || grep -q "^start ssh.service$" "$dir/calls"
+}
+sshd_greets() {
+  [ "$1" != ::1 ] || return 1
+  [ ! -e "$dir/dies" ] || ! grep -q "^reload ssh.service$" "$dir/calls"
+}
+getent() { [ "$2" = keel-panel-clients ]; }
+groupdel() { echo "groupdel $*" >>"$dir/calls"; }
+remove_access
+' bash "$1" >"$1/told" 2>"$1/said"
+}
+access_left() {
+  printf '%s %s\n' "$(cd "$1" && find rules* lib 2>/dev/null | sort | tr '\n' ',')" \
+    "$(grep -E '^(reload|restart|stop|start|asked|groupdel) ' "$1/calls" | tr '\n' ',')"
+}
+for state in ready stopped broken socket left kills dies lost uncovered taken unseen root lists named changed; do
+  ssh_dir=$(mktemp -d)
+  mkdir -p "$ssh_dir/lib/keys" "$ssh_dir/lib/roots/shop/files"
+  cp products/panel/src/setup/ssh/keel-panel-access.conf "$ssh_dir/rules.conf"
+  touch "$ssh_dir/lib/keys/shop" "$ssh_dir/calls" "$ssh_dir/$state"
+  if [ "$state" = changed ]; then
+    echo 'PermitRootLogin yes' >>"$ssh_dir/rules.conf"
+    echo kept >"$ssh_dir/rules.changed"
+  fi
+  remove_access_under "$ssh_dir"
+  still=0
+  kept=''
+  case $state in
+    lost) turned='reload ssh.service,asked 127.0.0.1 22,asked 127.0.0.1 22,' ;;
+    ready|named) turned='reload ssh.service,asked 127.0.0.1 22,' ;;
+    socket) turned='stop ssh.service,asked 127.0.0.1 2222,' ;;
+    left) turned='restart ssh.service,asked 127.0.0.1 22,' ;;
+    dies) turned='reload ssh.service,asked 127.0.0.1 22,start ssh.service,asked 127.0.0.1 22,' ;;
+    stopped) turned='' ;;
+    changed) turned='' still=1 kept=,rules.changed,rules.changed.2 ;;
+    *) turned='' still=1 ;;
+  esac
+  check "uninstall.sh --purge takes the rules of SSH back ($state) and never empties the directory of a site" test "$(access_left "$ssh_dir")" = "lib,lib/roots,lib/roots/shop,lib/roots/shop/files$kept, ${turned}groupdel keel-panel-clients,"
+  check "and warns about the entry the sites get back ($state)" grep -qF 'log in over SSH the way the rest of sshd_config allows again' "$ssh_dir/said"
+  check "and says when sshd has not read its files again ($state)" test "$(grep -c 'sshd has not been made to read its files again' "$ssh_dir/said")" = "$still"
+  check "and says before it reads them what they say of root ($state)" test "$(grep -c 'for root they say permitrootlogin yes, passwordauthentication yes' "$ssh_dir/told")" = "$([ -z "$turned" ] && echo 0 || echo 1)"
+  case $state in
+    uncovered) check "and names the address sshd would close" grep -qF 'it listens on 127.0.0.1:2223, which' "$ssh_dir/said" ;;
+    taken) check "and names the address sshd could not open" grep -qF 'its files name 127.0.0.1:2224, and' "$ssh_dir/said" ;;
+    unseen) check "and names the package of ss" grep -qF 'apt-get install iproute2' "$ssh_dir/said" ;;
+    root) check "and says that root would be shut out" grep -qF 'its files say permitrootlogin no, which' "$ssh_dir/said" ;;
+    lists) check "and names the list root may not be on" grep -qF 'its files say allowusers anna, allowusers root@10.0.0.1, which' "$ssh_dir/said" ;;
+    named) check "and names the lists in the note" grep -qF 'yes, allowusers anna, allowusers root, denygroups guests' "$ssh_dir/told" ;;
+    changed)
+      check "and keeps the lines of somebody else beside, over no other file" test "$(cat "$ssh_dir/rules.changed") $(tail -n 1 "$ssh_dir/rules.changed.2")" = 'kept PermitRootLogin yes'
+      check "and names the file" grep -qF "kept as $ssh_dir/rules.changed.2," "$ssh_dir/said"
+      ;;
+  esac
+  rm -rf "$ssh_dir"
+done
+check "uninstall.sh removes the rules of SSH with --purge alone" test "$(grep -c '^ *remove_access$' deploy/uninstall.sh) $(uninstall_line '    remove_access')" = "1 $(($(uninstall_line '    remove_mail_keys') + 1))"
+check "uninstall.sh knows the sum of the rules the setup writes" grep -qE "^ACCESS_RULES_SUMS=\(.*\b$(sha256sum <products/panel/src/setup/ssh/keel-panel-access.conf | cut -d' ' -f1)\b.*\)\$" deploy/uninstall.sh
+check "uninstall.sh names the rules the setup writes" grep -qF "const DROP_IN: &str = \"$(sed -n 's/^ACCESS_RULES=//p' deploy/uninstall.sh)\"" products/panel/src/setup/ssh.rs
+
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
 check "the installer of a node never names Postgres" test "$(grep -ciE 'postgres|psql|pg_|run_keel|keel-update|keel\.service' <<<"$node_part")" = "0"
 check "the installer of a node evaluates nothing it is given" test "$(grep -cE '\beval\b|bash -c|sh -c' <<<"$node_part")" = "0"

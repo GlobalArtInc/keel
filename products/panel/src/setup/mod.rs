@@ -1,5 +1,7 @@
 mod ftp;
 mod mail;
+#[cfg(feature = "access")]
+mod ssh;
 mod web;
 
 use std::ffi::OsString;
@@ -39,6 +41,11 @@ enum Part {
         about = "Install postfix, dovecot and rspamd when they are missing, point them at the mailboxes of keel, sign the mail of the programs of this server unless it has a filter of its own, and start what this run installed"
     )]
     Mail(MailAsked),
+    #[cfg(feature = "access")]
+    #[command(
+        about = "Make sshd let the accounts of the sites in by the keys of keel alone and leave everybody else as they are"
+    )]
+    Ssh(SshAsked),
     #[command(
         about = "Install nginx and PHP when they are missing, make the directories of the sites and start them when this run installed them"
     )]
@@ -57,6 +64,25 @@ struct MailAsked {
     before_packages: bool,
 }
 
+#[cfg(feature = "access")]
+#[derive(Debug, Args)]
+struct SshAsked {
+    #[arg(long, help = "Show what would be changed and change nothing")]
+    check: bool,
+    #[arg(
+        long,
+        requires = "check",
+        help = "Print what the check has found as one line of JSON"
+    )]
+    json: bool,
+    #[arg(
+        long,
+        value_name = "ACCOUNTS",
+        help = "Say which accounts of the sites keep the shell they have now: all, none or their names with a comma between"
+    )]
+    keep_shell: Option<ssh::Kept>,
+}
+
 fn run(args: &[OsString]) -> ExitCode {
     let whole = std::iter::once(OsString::from(NAME)).chain(args.iter().cloned());
     match Cli::try_parse_from(whole) {
@@ -72,6 +98,19 @@ fn run(args: &[OsString]) -> ExitCode {
                 true => setup::perform(asked, mail::before_packages),
                 false => setup::perform(asked, mail::steps),
             },
+            #[cfg(feature = "access")]
+            Part::Ssh(SshAsked {
+                check,
+                json,
+                keep_shell,
+            }) => {
+                let asked = Asked {
+                    check,
+                    json,
+                    turn_on: false,
+                };
+                setup::perform(asked, |setup| ssh::steps(setup, keep_shell.as_ref()))
+            }
         },
         Err(error) => {
             let _ = error.print();
@@ -119,6 +158,11 @@ mod tests {
             code(&["setup", "ftp", "--before-packages"]),
             ExitCode::from(2)
         );
+        let ssh = code(&["setup", "ssh", "--help"]);
+        assert_eq!(ssh == ExitCode::SUCCESS, cfg!(feature = "access"));
+        for wrong in ["--json", "--turn-on", "--keep-shell", "--keep-shell=a,"] {
+            assert_eq!(code(&["setup", "ssh", wrong]), ExitCode::from(2));
+        }
         assert_eq!(code(&["setup", "post"]), ExitCode::from(2));
         assert_eq!(code(&["setup"]), ExitCode::from(2));
     }

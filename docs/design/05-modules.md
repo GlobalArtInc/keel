@@ -2439,6 +2439,10 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | `hosting-services` | `hosting_service` | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
+The access of the accounts of the sites over SSH is behind the cargo feature `access` of `keel-panel` and
+of `keel-bin`, on by default and not yet in the release builds. So far it is the command
+`keel panel setup ssh` ([09-operations.md](09-operations.md)); no module has the keys yet.
+
 `hosting.site.create` makes the document root before it writes the server block, so a new site opens
 with a page. `HostingHomes::prepare(origin, user, path, page)` of `hosting-users` makes each missing
 level of `path` from the home down through `host.home.mkdir`, as the account and with mode `0755`,

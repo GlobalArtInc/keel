@@ -23,6 +23,11 @@ MAIL_FILTER_FILES=(/etc/keel-mail-filter /var/lib/keel-mail-filter)
 MAIL_FILTER_USER=keel-mail-filter
 MAIL_KEYS=/var/lib/keel-panel-dkim
 MASTER_CF=/etc/postfix/master.cf
+ACCESS_RULES=/etc/ssh/sshd_config.d/keel-panel-access.conf
+ACCESS_RULES_SUMS=(db24e584b48582e81be1b43b1f619f7359023bf86c475905868c13f420cfa5b5)
+ACCESS_LIB=/var/lib/keel-access
+ACCESS_KEYS=/var/lib/keel-access/keys
+ACCESS_GROUPS=(keel-panel-clients keel-panel-shell)
 CONTAINER_SLICE=keel-containers.slice
 CONTAINER_PARENT_SLICE=keel.slice
 CONTAINER_CGROUP=/sys/fs/cgroup/keel.slice/keel-containers.slice
@@ -91,6 +96,16 @@ On a server with the mail of the panel it takes the signer out of
 and ${MAIL_FILTER_FILES[*]}. The mail goes on
 unsigned. The packages, rspamd among them, stay, rspamd.service stays masked when
 keel masked it, and the keys in $MAIL_KEYS go with --purge alone.
+
+On a server prepared by keel panel setup ssh the rules of sshd in
+$ACCESS_RULES and the groups
+${ACCESS_GROUPS[*]} stay without --purge: the accounts of the
+sites go on without a password and without the keys in their own directories. With
+--purge the rules, the groups and $ACCESS_KEYS go, and those
+accounts log in the way the rest of sshd_config allows. sshd reads its files again when
+that closes none of its addresses and does not shut out root who runs this over SSH.
+Rules with the lines of somebody else in them are kept beside under a name sshd does
+not read.
 
 With --purge: also removes $ETC, $LIB, $SOFTWARE, $SCHEDULE, $GUARD_LIB,
 $AGENT, $NODE_STATE, $RUN, $AGENT_RUN, $MAIL_KEYS,
@@ -248,6 +263,9 @@ confirm() {
   fi
   if names_mail_filter; then
     say "  The mail the programs of this server send is not signed any more."
+  fi
+  if [ -e "$ACCESS_RULES" ] && [ "$purge" -eq 1 ]; then
+    say "  The rules of keel for SSH go: the accounts of the sites log in the way the rest of sshd_config allows, by the keys in their own directories too."
   fi
   if [ "$is_node" -eq 1 ] && [ "$purge" -eq 1 ]; then
     say "  This server is a node, and its key goes too: it comes back only by a new invitation of the panel. No database is dropped on a node."
@@ -531,6 +549,280 @@ remove_mail_keys() {
   fi
 }
 
+listeners_of_sshd() {
+  ss -H -l -t -n -p --cgroup | grep -F "pid=$(systemctl show --property=MainPID --value ssh.service)," || true
+}
+
+addresses_in() {
+  awk '{ for (i = 1; i <= NF; i++) if ($i ~ /:/) { print $i; break } }' | sed 's/^\*:\(.*\)$/0.0.0.0:\1\n[::]:\1/'
+}
+
+addresses_in_the_files_of_sshd() {
+  sshd -T -C user=root,host=192.0.2.1,addr=192.0.2.1,laddr=192.0.2.2,lport=22 | sed -n 's/^listenaddress //p'
+}
+
+way_to_reread_sshd() {
+  local own
+  if systemctl is-active --quiet ssh.socket; then
+    echo stop
+    return
+  fi
+  own=cgroup:$(systemctl show --property=ControlGroup --value ssh.service)
+  if [ -n "$(listeners_of_sshd | grep -vF "$own")" ]; then
+    echo restart
+  else
+    echo reload
+  fi
+}
+
+is_free_for_sshd() {
+  local host=${1%:*} port=${1##*:} other
+  case $1 in
+    *[%\ ]*) return 1 ;;
+  esac
+  while read -r other; do
+    if [ "${other##*:}" != "$port" ]; then
+      continue
+    fi
+    other=${other%:*}
+    case "$host ${other%%\%*}" in
+      "0.0.0.0 "*|"[::] "*|*" 0.0.0.0"|*" [::]"|"$host $host") return 1 ;;
+    esac
+  done <<<"$2"
+  host=${host#\[}
+  host=${host%\]}
+  case $host in
+    0.0.0.0|::) return 0 ;;
+    *) [[ $(ip -o route get "$host" 2>/dev/null) == local* ]] ;;
+  esac
+}
+
+what_sshd_would_lose() {
+  local all pid own others named address any opened=
+  if ! all=$(ss -H -l -t -n -p --cgroup) || ! pid=$(systemctl show --property=MainPID --value ssh.service); then
+    echo "ss or systemctl does not say where it listens"
+    return
+  fi
+  own=$(grep -F "pid=$pid," <<<"$all" || true)
+  others=$(grep -vF "pid=$pid," <<<"$all" | addresses_in || true)
+  if [ -z "$own" ]; then
+    echo "ss does not show where it listens"
+    return
+  fi
+  if [ "$1" = stop ]; then
+    address=$(grep -vF 'pid=1,' <<<"$own" | addresses_in | sed -n 1p || true)
+    if [ -n "$address" ]; then
+      echo "it listens on $address and ssh.socket does not"
+    fi
+    return
+  fi
+  if ! named=$(addresses_in_the_files_of_sshd) || [ -z "$named" ]; then
+    echo "its files name no address to listen on"
+    return
+  fi
+  while read -r address; do
+    if is_free_for_sshd "$address" "$others"; then
+      opened+=$address$'\n'
+    elif [ "$1" = restart ]; then
+      echo "its files name $address, and that address is taken or is not of this server"
+      return
+    fi
+  done <<<"$named"
+  while read -r address; do
+    case $address in
+      *%*) any=$address ;;
+      \[*) any="[::]:${address##*:}" ;;
+      *) any="0.0.0.0:${address##*:}" ;;
+    esac
+    if ! grep -qxF -e "$address" -e "$any" <<<"$opened"; then
+      echo "it listens on $address, which its files do not name or could not open again"
+      return
+    fi
+  done <<<"$(addresses_in <<<"$own")"
+}
+
+addresses_of_sshd() {
+  if [ "$1" = stop ]; then
+    systemctl show --property=Listen --value ssh.socket
+  else
+    listeners_of_sshd | addresses_in
+  fi | sed -nE 's/^\[?([^] ]+)\]?:([0-9]+)( .*)?$/\1 \2/p' | sed -e 's/^0\.0\.0\.0 /127.0.0.1 /' -e 's/^:: \(.*\)/::1 \1\n127.0.0.1 \1/' | sort -u
+}
+
+sshd_greets() {
+  timeout 4 bash -c 'read -r line <"/dev/tcp/$1/$2" && [[ $line == SSH-* ]]' bash "$1" "$2" 2>/dev/null
+}
+
+those_that_greet() {
+  local address port
+  while read -r address port; do
+    if sshd_greets "$address" "$port"; then
+      echo "$address $port"
+    fi
+  done <<<"$1"
+}
+
+sshd_answers() {
+  local deadline=$((SECONDS + 10))
+  sleep 0.5
+  until [ "$(those_that_greet "$1")" = "$1" ] && systemctl is-active --quiet ssh.service; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+start_sshd_again() {
+  if [ "$1" = stop ]; then
+    systemctl stop ssh.service || true
+    systemctl reset-failed ssh.service ssh.socket || true
+    systemctl restart ssh.socket
+  elif ! systemctl is-active --quiet ssh.service && [ -z "$(those_that_greet "$2")" ]; then
+    systemctl reset-failed ssh.service || true
+    systemctl start ssh.service
+  fi
+}
+
+login_of_this_session() {
+  cat /proc/self/loginuid
+}
+
+root_in_the_files_of_sshd() {
+  local from=192.0.2.1 there=192.0.2.2 port=22
+  if [[ ${SSH_CONNECTION:-} =~ ^([0-9a-fA-F:.]+)\ [0-9]+\ ([0-9a-fA-F:.]+)\ ([0-9]+)$ ]]; then
+    from=${BASH_REMATCH[1]} there=${BASH_REMATCH[2]} port=${BASH_REMATCH[3]}
+  fi
+  sshd -T -C "user=root,host=$from,addr=$from,laddr=$there,lport=$port" | grep -E '^(permitrootlogin|passwordauthentication|(allow|deny)(users|groups)) '
+}
+
+in_one_line() {
+  paste -sd, | sed 's/,/, /g'
+}
+
+what_may_shut_root_out() {
+  local list names own
+  if grep -x 'permitrootlogin no' <<<"$1"; then
+    return
+  fi
+  for list in denyusers allowusers denygroups allowgroups; do
+    names=$(sed -n "s/^$list //p" <<<"$1")
+    if [ -z "$names" ]; then
+      continue
+    fi
+    case $list in
+      *users) own=root ;;
+      *) own=$(id -Gn root | tr ' ' '\n') || own= ;;
+    esac
+    case $list in
+      deny*) if [ -n "$own" ] && ! grep -qxF -e "$own" <<<"$names" && ! grep -q '[^A-Za-z0-9_.-]' <<<"$names"; then continue; fi ;;
+      *) if [ -n "$own" ] && grep -qxF -e "$own" <<<"$names"; then continue; fi ;;
+    esac
+    grep "^$list " <<<"$1" | in_one_line
+    return
+  done
+}
+
+is_root_in_over_ssh() {
+  [ -n "${SSH_CONNECTION:-}" ] && [ "$(login_of_this_session)" = 0 ]
+}
+
+leave_sshd() {
+  say "warning: sshd has not been made to read its files again: $1. The accounts of the sites log in the way the rest of sshd_config allows at once all the same, for the groups the rules of keel name go; sshd forgets the rules when it reads its files the next time. $2" >&2
+}
+
+reread_sshd() {
+  local way lost root shut addresses
+  if ! has_systemd; then
+    return
+  fi
+  if ! systemctl is-active --quiet ssh.service; then
+    say "warning: ssh.service does not run. An sshd that runs without it keeps the rules of keel until it ends, and they apply to nobody any more, for the groups they name go" >&2
+    return
+  fi
+  if ! command -v ss >/dev/null; then
+    leave_sshd "ss is not on this server, so nobody knows which of its addresses that would close" "Run apt-get install iproute2 and see that the files of sshd name every address ss -ltnp shows for it, for it reads them at the next start of the server at the latest"
+    return
+  fi
+  if ! way=$(way_to_reread_sshd) || ! sshd -t || ! root=$(root_in_the_files_of_sshd); then
+    leave_sshd "sshd -t or sshd -T does not end well" "Put its files right and run systemctl ${way:-reload} ssh.service with this session open"
+    return
+  fi
+  if [ "$way" != reload ] && [ "$(systemctl show --property=KillMode --value ssh.service)" != process ]; then
+    leave_sshd "ssh.socket has started it, and a stop of ssh.service would end the open sessions" "Run systemctl $way ssh.service when there are none"
+    return
+  fi
+  if ! lost=$(what_sshd_would_lose "$way") || [ -n "$lost" ]; then
+    leave_sshd "that could close SSH, for ${lost:-nobody knows where it listens}" "Name every address in use in /etc/ssh/sshd_config with Port or ListenAddress, or in ssh.socket when that one starts sshd, then run systemctl $way ssh.service with this session open and see that you can log in"
+    return
+  fi
+  if is_root_in_over_ssh && { ! shut=$(what_may_shut_root_out "$root") || [ -n "$shut" ]; }; then
+    leave_sshd "its files say ${shut:-what nobody could tell}, which keeps root out or may do so, and this is a session of root over SSH: sshd may not have read that, and then root could not log in any more" "If root needs to log in, put that right in /etc/ssh/sshd_config and the files it includes and run systemctl $way ssh.service with this session open. If root is to stay out, log in as a user of your own and run sudo systemctl $way ssh.service"
+    return
+  fi
+  if ! addresses=$(addresses_of_sshd "$way") || ! addresses=$(those_that_greet "$addresses") || [ -z "$addresses" ]; then
+    leave_sshd "it does not answer where it listens" "Run systemctl $way ssh.service with this session open and see that you can log in"
+    return
+  fi
+  say "note: sshd reads all of its files again, so what somebody has changed there since it read them last takes effect too; for root they say $(in_one_line <<<"$root")"
+  if systemctl "$way" ssh.service && sshd_answers "$addresses"; then
+    return
+  fi
+  say "warning: sshd does not answer after systemctl $way ssh.service at every address where it did, or ssh.service has ended" >&2
+  if ! start_sshd_again "$way" "$addresses" || ! sshd_answers "$addresses"; then
+    say "warning: ssh.service does not run sshd the way it should. Keep this session open, do not start ssh.service while ss -ltnp shows an sshd, and see journalctl -u ssh.service" >&2
+  fi
+}
+
+are_rules_of_keel() {
+  local sum
+  sum=$(sha256sum <"$ACCESS_RULES") && [[ " ${ACCESS_RULES_SUMS[*]} " == *" ${sum%% *} "* ]]
+}
+
+set_rules_aside() {
+  local kept=${ACCESS_RULES%.conf}.changed number=1 way turn="make sshd read its files again"
+  while [ -e "$kept" ] || [ -L "$kept" ]; do
+    number=$((number + 1))
+    kept=${ACCESS_RULES%.conf}.changed.$number
+  done
+  mv -nT "$ACCESS_RULES" "$kept"
+  if has_systemd && command -v ss >/dev/null && way=$(way_to_reread_sshd); then
+    turn="run systemctl $way ssh.service"
+  fi
+  say "moved $ACCESS_RULES to $kept"
+  say "warning: somebody has changed the rules of keel for SSH, so they are kept as $kept, which sshd does not read, and sshd has not been made to read its files again. What sshd has read of the lines of somebody else holds until it reads its files the next time, at the next start of the server at the latest, and not after that. If somebody needs them to log in, root among them, put them into another file of ${ACCESS_RULES%/*} whose name ends in .conf, see that sshd -t ends well and that the files of sshd name every address ss -ltnp shows for it, and $turn with this session open" >&2
+}
+
+remove_access() {
+  local group entry
+  if [ -e "$ACCESS_RULES" ]; then
+    begin "removing the rules of SSH for the accounts of the sites"
+    if are_rules_of_keel; then
+      rm "$ACCESS_RULES"
+      say "removed $ACCESS_RULES"
+      reread_sshd
+    else
+      set_rules_aside
+    fi
+    say "warning: the accounts of the sites log in over SSH the way the rest of sshd_config allows again, by the keys in their own directories too" >&2
+  fi
+  for group in "${ACCESS_GROUPS[@]}"; do
+    if getent group "$group" >/dev/null; then
+      groupdel "$group"
+      say "removed the group $group"
+    fi
+  done
+  if [ ! -e "$ACCESS_LIB" ]; then
+    return
+  fi
+  rm -rf --one-file-system "$ACCESS_KEYS"
+  for entry in "$ACCESS_LIB"/roots/* "$ACCESS_LIB/roots" "$ACCESS_LIB"; do
+    if [ -e "$entry" ] && ! rmdir "$entry"; then
+      say "warning: $entry is not empty and stays: the files of a site may be mounted in it" >&2
+    fi
+  done
+}
+
 report_containers() {
   say ""
   say "The containers of keel, their images and volumes are kept, and so are"
@@ -712,6 +1004,9 @@ report() {
     say "keel is removed from $(hostname) together with its data. The Postgres server stays installed."
   else
     say "keel is removed from $(hostname). Kept: $ETC, $LIB, $SOFTWARE, $SCHEDULE, $AGENT, the unix user keel and the database keel."
+    if [ -e "$ACCESS_RULES" ]; then
+      say "Kept as well: $ACCESS_RULES and the groups ${ACCESS_GROUPS[*]}, so that the accounts of the sites do not get back the entry over SSH they had before keel."
+    fi
     say "Run uninstall.sh --purge to remove them as well."
   fi
   if [ "$is_node" -eq 1 ]; then
@@ -750,6 +1045,7 @@ main() {
     fi
     remove_data
     remove_mail_keys
+    remove_access
     remove_user
   fi
   report
