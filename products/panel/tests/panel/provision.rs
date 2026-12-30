@@ -1098,10 +1098,10 @@ async fn an_administrator_alone_gives_the_shell_in_each_of_the_three_forms() {
     let harness = panel(&site).await;
     let kept = create(&harness, Who::A1, "kept").await;
     state_becomes(&harness, &kept, "active").await;
-    let with_shell = |form: &str| match form {
-        CREATE => json!({ "name": "made", "shell": true }),
-        EDIT => json!({ "id": kept, "shell": true }),
-        _ => json!({ "login": "lent", "password": PASSWORD, "shell": true }),
+    let with_shell = |form: &str, shell: bool| match form {
+        CREATE => json!({ "name": "made", "shell": shell }),
+        EDIT => json!({ "id": kept, "shell": shell }),
+        _ => json!({ "login": "lent", "password": PASSWORD, "shell": shell }),
     };
     for (who, form) in [
         (Who::A1, CREATE),
@@ -1110,20 +1110,26 @@ async fn an_administrator_alone_gives_the_shell_in_each_of_the_three_forms() {
         (Who::Reseller, EDIT),
         (Who::Reseller, PROVISION),
     ] {
-        let reply = harness.call(who, form, with_shell(form)).await;
-        let error = reply.error().expect("the shell is refused");
-        assert_eq!(error.code, ErrorCode::ForbiddenField, "{who} {form}");
-        assert_eq!(error.fields.len(), 1, "{who} {form}: {error:?}");
-        assert_eq!(error.fields[0].path, "shell", "{who} {form}");
+        for shell in [true, false] {
+            let reply = harness.call(who, form, with_shell(form, shell)).await;
+            let error = reply.error().expect("the shell is refused");
+            assert_eq!(
+                error.code,
+                ErrorCode::ForbiddenField,
+                "{who} {form} {shell}"
+            );
+            assert_eq!(error.fields.len(), 1, "{who} {form} {shell}: {error:?}");
+            assert_eq!(error.fields[0].path, "shell", "{who} {form} {shell}");
+        }
     }
     let above = harness
-        .call(Who::A1, PROVISION, with_shell(PROVISION))
+        .call(Who::A1, PROVISION, with_shell(PROVISION, true))
         .await;
     assert_eq!(above.error().expect("refused").key, "keel.error.level");
     assert_eq!(rows(&harness, SHELLS).await, ["hp_kept false"]);
 
     for form in [CREATE, EDIT, PROVISION] {
-        let reply = harness.call(Who::Admin, form, with_shell(form)).await;
+        let reply = harness.call(Who::Admin, form, with_shell(form, true)).await;
         assert_eq!(data(&reply)["shell"], json!(true), "{form}");
     }
     let plain = harness
@@ -1208,6 +1214,18 @@ async fn an_edit_without_the_shell_leaves_it_and_only_an_administrator_reads_it(
         )
         .await;
     assert_eq!(data(&named)["shell"], json!(true));
+    for who in [Who::A1, Who::Reseller] {
+        let by_shell = json!({ "sort": { "key": "shell", "dir": "desc" } });
+        let unsorted = harness.call(who, "hosting.user.list", by_shell).await;
+        refused(&unsorted, "sort.key", "keel.error.list.not_sortable");
+        let by_shell = json!({ "filters": [{ "key": "shell", "value": "true" }] });
+        let unfiltered = harness.call(who, "hosting.user.list", by_shell).await;
+        refused(
+            &unfiltered,
+            "filters[0].key",
+            "keel.error.list.not_filterable",
+        );
+    }
     let sorted = harness
         .call(
             Who::Admin,
