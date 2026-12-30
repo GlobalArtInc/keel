@@ -22,14 +22,6 @@ require apparmor_parser journalctl
 keep_every_refusal
 pull_or_bail "$IMG_ALPINE" C14
 
-hash_of() {
-  local found=("$KERNEL_POLICY/policy/profiles/$1".*/sha256)
-  [ "${#found[@]}" = 1 ] && cat "${found[0]}" 2>>"$STAND_LOG"
-}
-is_one_hash() { [[ $1 =~ ^[0-9a-f]{64}$ ]]; }
-is_the_same() { is_one_hash "$1" && [ "$1" = "$2" ]; }
-is_another() { is_one_hash "$1" && is_one_hash "$2" && [ "$1" != "$2" ]; }
-
 run_fact "$CLI" run -d --name "$NAME" --security-opt no-new-privileges "$IMG_ALPINE" sh -c "$WORKER"
 eventually 30 works "$NAME"
 label=$(label_of "$(main_process "$NAME")")
