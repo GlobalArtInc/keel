@@ -3224,12 +3224,45 @@ image, then the advisory lock of the node and the storage, then the row of the c
 its work and has the numbers of all its calls to the node before the first of them, so whoever goes on with
 it after a break repeats the same calls; a change that names another work than the one that goes on writes
 nothing. An attempt that was interrupted gets new numbers five times in a row, and the sixth interruption is
-a failure; waiting for a place in the queue of the node is none. A failure keeps its reason, and the work
-too while the node has not cancelled it: until then nobody begins anew. A ready copy raises the smallest disk of its image to the size of the disk
-inside. The file of a sum is shared by the images of that sum in a storage: it goes with the last of
+a failure; waiting for a place in the queue of the node is none, nor is taking that wait over. A failure keeps
+its reason, and the work too while the node has not cancelled it: until then nobody begins anew. A ready copy
+raises the smallest disk of its image to the size of the disk inside. The file of a sum is shared by the images of that sum in a storage: it goes with the last of
 them, and a copy that begins while the file is being removed waits until it is gone. The last copy of an
 image in `deleting` takes the image with it. An image is `ready` in the list when a copy is and none is on
 its way, whatever became of the others.
+
+`Delivery` in the `api` brings an image to a storage: `advance(image, node, storage, watch)` goes on from what
+the row and the node say, whoever began it, until the image is there. Two callers at once do one work: they
+send the same calls under the same numbers. The address of the download differs each time, since a server
+redirects to another mirror, and the node takes one number with one set of arguments only, so in a panel one
+caller at a time begins the download and the rest wait for it; a download another panel began and lost under
+another address is cancelled and begins anew. The driver asks the node for the state of the work and sends the
+step after the one that ended, however it ended, since the node judges it. A file of the wanted sum that lies in
+the storage already is taken without a download, and one the node calls broken fails the copy with
+`vm.image.error.damaged` before any download. A copy is ready only with the sum its attempt was made for;
+an answer with another sum is a failure of the copy.
+
+A call that breaks off is repeated with the same arguments. A node that is silent for longer than the patience
+of the caller ends `advance` with `Silent`, and nothing is changed; so does the wait for a file of the same sum
+that is being removed with another image. A node that is busy is waited for: a download it has no place for
+keeps its address for five minutes, then it is cancelled and gets new numbers and a new address. A work under
+which the node was started anew, or one the node calls cancelled while the copy is still on its way, is an
+interruption and begins anew. Any other refusal cancels the work and fails the copy with the key and the detail
+of the node; a detail that holds an address is left out, since the last address of a link may be signed. While
+the node cannot cancel the work, the failure keeps it, and the next `advance` cancels it before it begins anew;
+an interruption changes nothing then, `advance` ends with the error of the cancel, and the next one tries again.
+A caller that is told to stop leaves everything as it is.
+
+`advance` on a ready copy looks whether the file is there and brings it again when it is not. On a copy of a
+deleted image it cancels the work on the node first and only then lets go of its numbers, removes the file
+unless another image needs it, and ends with `Gone`; a node that does not offer the storage any more keeps the
+file, and the journal names the storage and the sum. Any other refusal of the node there is the error of the
+call, and the row stays.
+
+Nobody calls `advance` by itself yet. The section `vm_image` of `config.yaml` has `networks`, the networks an image
+may come from although they are not public (none by default, and the node has its own list, `images.networks`),
+`retry_ms`, the pauses between the repeats of a call, of which the last one goes on
+(`[1000, 2000, 4000, 8000, 15000]`), and `poll_ms`, the pause between two looks at a work (2000).
 
 `vm-machines` keeps the machines, and nothing creates one yet. A customer and a reseller reach the
 machines of their accounts and nobody else's; a machine of another account, a deleted one and one that
@@ -3264,7 +3297,7 @@ of addresses a machine refers to are not deleted, and their own functions say so
 | `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding and deleting a storage; `Clusters`, `Nodes`, `NodeDirectory` and `AfterPoll` in its `api` |
 | `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
 | `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
-| `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; the lists of images and of the catalogue and the forms; `Images` in its `api` |
+| `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |
 | `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.` |
 
 `vm-agent` is a library and no module: what the agent does on a node, the arguments and answers both

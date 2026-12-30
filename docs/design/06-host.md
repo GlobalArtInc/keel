@@ -3440,7 +3440,9 @@ misses a program, the root certificates, the request for `curl` or the memory fo
 **The address.** The panel looks the name up and follows the redirects; the node gets the last URL and the
 addresses, and checks both again, since the panel may be in the wrong hands. Both go by one rule, `fetch::allowed`:
 the panel applies it before every connection, to every address of every host on the way, and follows five
-redirects at most; the node adds its own addresses to it. The URL is `https://`, the name of a
+redirects at most; the node adds its own addresses to it. Each has a list of its own of networks that are let in
+although they are not public, `networks` of the section `vm_image` for the panel and `images.networks` of the policy
+for the node, and an image from such a network needs both. The URL is `https://`, the name of a
 host whose last label begins with a letter, no port but 443 and a path. The node looks no name up: `curl` gets
 the addresses with `--resolve`, and the kernel lets the job reach those and no other, so a name that
 changes its address in between changes nothing. It follows no redirect and asks no proxy. An address

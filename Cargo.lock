@@ -3465,9 +3465,11 @@ version = "0.8.0-rc.81"
 dependencies = [
  "ipnet",
  "keel",
+ "keel-system",
  "keel-vm-agent",
  "keel-vm-nodes",
  "reqwest",
+ "tracing",
 ]
 
 [[package]]
