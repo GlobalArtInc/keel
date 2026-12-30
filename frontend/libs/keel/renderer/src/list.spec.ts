@@ -465,6 +465,30 @@ describe('the list renderer', () => {
     });
   });
 
+  it('a page number typed by hand asks for that page once and with numbers', async () => {
+    const mock = longList();
+    const fixture = await render(mock);
+    await settle(fixture);
+    const input = must(
+      (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+        'phx-pagination input',
+      ),
+      'page number',
+    );
+
+    input.value = '3';
+    for (const type of ['input', 'change', 'blur']) {
+      input.dispatchEvent(new Event(type, { bubbles: type !== 'blur' }));
+      fixture.detectChanges();
+    }
+    await settle(fixture);
+
+    expect(mock.callsOf('dns.zone.list').map((call) => call.params)).toEqual([
+      { page: 1, pageSize: 25 },
+      { page: 3, pageSize: 25 },
+    ]);
+  });
+
   it('a saved sort or filter by a column that is gone stays out of the request', async () => {
     const mock = longList();
     const stale: WorkspaceListState = {

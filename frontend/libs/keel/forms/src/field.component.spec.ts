@@ -147,6 +147,21 @@ function typeInto(input: HTMLInputElement | undefined, text: string): void {
   input.dispatchEvent(new Event('input'));
 }
 
+function commitText(
+  fixture: ComponentFixture<KeelFieldComponent>,
+  input: HTMLInputElement | null,
+  text: string,
+): void {
+  if (input === null) {
+    throw new Error('no input to type into');
+  }
+  input.value = text;
+  for (const type of ['input', 'change', 'blur']) {
+    input.dispatchEvent(new Event(type, { bubbles: type !== 'blur' }));
+    fixture.detectChanges();
+  }
+}
+
 function button(fixture: ComponentFixture<KeelFieldComponent>, label: string): HTMLButtonElement {
   const found = [...element(fixture).querySelectorAll<HTMLButtonElement>('button')].find(
     (candidate) =>
@@ -517,6 +532,45 @@ describe('keel-field', () => {
     fixture.detectChanges();
     expect(field.control.value).toBe('2026-10-01');
     expect(field.control.touched).toBe(true);
+  });
+
+  it('a date typed over another one survives the change that comes before the blur', async () => {
+    const field = fieldOf({ type: 'string', format: 'date' }, { value: '2026-09-13' });
+    const fixture = await render(field);
+    const input = element(fixture).querySelector<HTMLInputElement>('phx-date-field input');
+
+    commitText(fixture, input, '2027-01-05');
+    expect(field.control.value).toBe('2027-01-05');
+    expect(input?.value).toBe('01/05/2027');
+  });
+
+  it('the same date typed again stays in the field and changes nothing', async () => {
+    const field = fieldOf({ type: 'string', format: 'date' }, { value: '2026-09-13' });
+    const fixture = await render(field);
+    const input = element(fixture).querySelector<HTMLInputElement>('phx-date-field input');
+
+    commitText(fixture, input, '2026-09-13');
+    expect(field.control.value).toBe('2026-09-13');
+    expect(input?.value).toBe('09/13/2026');
+    expect(field.control.dirty).toBe(false);
+  });
+
+  it('a date-time field keeps its instant through the same events and takes a new day', async () => {
+    const written = '2026-09-13T10:00:00Z';
+    const field = fieldOf({ type: ['string', 'null'], format: 'date-time' }, { value: written });
+    const fixture = await render(field);
+    const date = element(fixture).querySelector<HTMLInputElement>('phx-date-field input');
+    const time = element(fixture).querySelector<HTMLInputElement>('phx-time-field input');
+
+    commitText(fixture, date, date?.value ?? '');
+    commitText(fixture, time, time?.value ?? '');
+    expect(field.control.value).toBe(written);
+    expect(field.control.dirty).toBe(false);
+
+    commitText(fixture, date, '2026-10-01');
+    const before = new Date(written);
+    const after = new Date(2026, 9, 1, before.getHours(), before.getMinutes());
+    expect(field.control.value).toBe(after.toISOString().replace('.000Z', 'Z'));
   });
 
   it('a date field reads and shows dates in the language of the panel', async () => {
