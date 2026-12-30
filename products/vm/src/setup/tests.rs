@@ -67,8 +67,11 @@ grep -q "^$3 " "$system/packages" && echo installed || exit 1
 case $1 in
   is-enabled) [ -e "$system/on/$unit" ] && echo enabled || exit 1 ;;
   is-active) [ -e "$system/up/$unit" ] && echo active || exit 3 ;;
+  show) [ "$(cat "$system/worn")" = "$unit" ] && echo start-limit-hit || echo success ;;
   *)
     echo "systemctl $*" >>"$here/log"
+    [ "$1" != reset-failed ] || : >"$system/worn"
+    [ "$(cat "$system/worn")" != "$unit" ] || exit 1
     [ "$(cat "$system/broken")" != "$unit" ] || exit 1
     [ "$1" = disable ] || exit 0
     rm -f "$system/on/$unit"
@@ -141,6 +144,7 @@ impl Room {
         room.put("system/addresses", ADDRESS);
         room.put("system/packages", "bash bash install installed 5.2.37-2\n");
         room.put("system/broken", "");
+        room.put("system/worn", "");
         room.put("system/on/keel-privileged.service", "");
         room.put("system/up/keel-privileged.service", "");
         room.put(agent::POLICY, policy);
@@ -814,6 +818,17 @@ fn a_setup_cut_off_in_the_middle_is_finished_by_the_next_one() {
         assert_eq!(room.times("systemctl restart libvirtd.service"), restarts);
         assert_eq!(room.run(), ["nothing to change"]);
     }
+}
+
+#[test]
+fn a_daemon_the_system_started_too_often_is_restarted_all_the_same() {
+    let room = Room::ready();
+    room.put("system/worn", DAEMON);
+    room.run();
+    let forgotten = "systemctl reset-failed libvirtd.service libvirtd.socket libvirtd-ro.socket libvirtd-admin.socket";
+    assert_eq!(room.times(forgotten), 1);
+    assert_eq!(room.times("systemctl restart libvirtd.service"), 2);
+    assert_eq!(room.run(), ["nothing to change"]);
 }
 
 #[test]

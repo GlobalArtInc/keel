@@ -35,6 +35,14 @@ const AGENT: Service = Service {
 };
 const DAEMON: &str = "libvirtd.service";
 const RESTARTED: &str = "restart libvirtd.service";
+const STARTED_TOO_OFTEN: &str = "start-limit-hit";
+const FORGET_THE_STARTS: [&str; 5] = [
+    "reset-failed",
+    DAEMON,
+    "libvirtd.socket",
+    "libvirtd-ro.socket",
+    "libvirtd-admin.socket",
+];
 const GUESTS: &str = "libvirt-guests.service";
 const FROM_THE_NETWORK: [&str; 2] = ["libvirtd-tcp.socket", "libvirtd-tls.socket"];
 const KEPT: &str = "/etc/keel/agent.yaml.before-vm";
@@ -249,7 +257,7 @@ impl Work<'_> {
         source(setup)?;
         self.packages(setup, is_new)?;
         if is_new && setup.plan(RESTARTED) {
-            setup.done(SYSTEMCTL, &["restart", DAEMON], FOR_A_PROGRAM)?;
+            restarted(setup)?;
             self.unmark(INSTALLED)?;
         }
         if !is_new || !setup.is_check() {
@@ -694,6 +702,20 @@ fn old_libvirt(old: &str) -> Fault {
 fn installed(setup: &Setup<'_>) -> Result<Installed, Fault> {
     let answer = setup.ask(checks::PACKAGES, &EVERY_PACKAGE, FOR_A_PROGRAM)?;
     Ok(Installed::of(&answer.whole()?.out))
+}
+
+fn restarted(setup: &Setup<'_>) -> Result<(), Fault> {
+    let restart = || setup.done(SYSTEMCTL, &["restart", DAEMON], FOR_A_PROGRAM);
+    let Err(fault) = restart() else {
+        return Ok(());
+    };
+    let result = ["show", "--value", "--property", "Result", DAEMON];
+    let result = setup.ask(SYSTEMCTL, &result, FOR_A_PROGRAM)?;
+    if result.out.trim() != STARTED_TOO_OFTEN {
+        return Err(fault);
+    }
+    setup.done(SYSTEMCTL, &FORGET_THE_STARTS, FOR_A_PROGRAM)?;
+    restart()
 }
 
 fn is_on(setup: &Setup<'_>, question: &str, unit: &str) -> Result<bool, Fault> {
