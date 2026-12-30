@@ -792,6 +792,11 @@ let copy = AgentJob::new(format!("copy-{}", args.id), "/bin/sh", limits)
 scope.jobs().start(&copy)
 ```
 
+`AgentScope::account(name)` tells a handler the uid and the home of an account of the product from
+`passwd` and refuses whatever a job of an account would be refused for, except that the account is
+closed: the list of a suspended account is written as well. `AgentScope::has_account(name)` tells only
+whether the name is one the product may use and its uid lies in the range.
+
 `AgentScope::jobs()` has `start`, `state`, `log`, `cancel` and `forget`. There is no operation of
 the catalogue behind them: the kernel reaches a job only through an operation of a product, which
 decides what may run, and a product sees its own jobs only.
@@ -1048,7 +1053,7 @@ policy:
   products:
     bill: { drop_in_prefix: keel-bill- }
     dns: { drop_in_prefix: keel-dns- }
-    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
+    panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps }, schedule: { memory_mb: 512, tasks: 64, run_minutes: 360, account_memory_mb: 1024, account_tasks: 100 } }, drop_in_prefix: keel-panel- }
     vm: { classes: { vm: { storages: {}, bridges: {} } }, drop_in_prefix: keel-vm- }
   timeouts: { default_seconds: 120, tools: { apt_get: 1800, certbot: 600, keel: 600, mariadb: 3600, mariadb-dump: 3600, mail.archive: 3600 } }
   packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, php-curl, php-gd, php-intl, php-mbstring, php-mysql, php-xml, php-zip, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile, bind9, bind9-utils, bind9-dnsutils, rspamd] }
@@ -1058,7 +1063,9 @@ policy:
 This is `deploy/agent.yaml` as the release ships it; the installer writes the range it allotted
 over `uid_range`. An `agent.yaml` of an earlier release does not have the class `mail_signing` of
 `panel`: `keel panel setup mail` adds it, run by root or by the job that installs `mail`, keeps every other
-byte of the file and leaves the file as it was in `/etc/keel/agent.yaml.before-mail`.
+byte of the file and leaves the file as it was in `/etc/keel/agent.yaml.before-mail`. Nor does it have
+`schedule`; the agent then refuses the operations of
+[the tasks by the clock](#the-tasks-by-the-clock) and does everything else as before.
 
 | Key | Meaning |
 |-----|---------|
@@ -2646,6 +2653,66 @@ agent refuses the class `mail_signing`, the panel knows such a server by the mar
 
 The list of the mail domains shows in `signing` what a domain does: `signing`, `new`, `none` without a
 key, `stopped` when the table with it is not in force, and nothing while that is not known.
+
+### The tasks by the clock
+
+`hosting-schedule` keeps for each hosting account the list of what it runs by the clock. The crate is
+behind the cargo feature `access` of `bin/keel`, which is among the default ones and not yet in the
+release builds. So far the agent keeps the lists and tells about them; nothing runs them yet, and
+nothing in the panel calls the operations. Both are under the class `schedule` of `panel`:
+
+| Operation | Takes | Answers |
+|---|---|---|
+| `hosting.schedule.put` | `account`, `over`, `closed`, `tasks`: the whole list of one account | `fingerprint` of the list it wrote, `null` for an empty one, whose file goes |
+| `hosting.schedule.look` | `after`, a name | `accounts` in the order of their names, each with `uid`, `fingerprint`, `closed`, its `tasks` (`id`, `fingerprint`, `next`) and `crontab`, the number of lines cron runs for it; `next`, the name to go on after |
+
+A task has an `id`, `enabled`, a `kind`, `command` or `address`, its text in `command`, a `schedule`
+with its `timezone`, `runSeconds` and, when it wants less than the policy gives, `memoryMb`. `put` holds
+the lock of the host, takes the uid from `passwd` and checks the rest itself: at most 100 tasks, a text
+of at most 4096 bytes without control characters other than a tab, an address of `http` or `https`, a
+schedule that comes at least once, and limits within the class. The schedule and the limits are checked
+of a task that is enabled and new or changed: a list written under a wider class can still be closed, and
+its tasks turned off or removed. `closed` marks the list of a suspended account; its tasks have no `next`, and neither has one
+that is not `enabled`.
+
+`over` is the fingerprint of the list the caller means to replace, or `null` for none. With another list
+there the answer is `host.error.conflict` and nothing is written. The answer does not tell the
+fingerprint, since the journal keeps the text of a refusal. The caller asks `look` and compares: when
+the fingerprint is that of the list it wanted, an earlier call has written it although its answer was
+lost. For an empty list the same is told by no fingerprint.
+
+A list is `/var/lib/keel-schedule/accounts/<name>.json`, `0600` in directories of root with `0700`,
+replaced as a whole by a rename. It carries a `version`; how the runs went will lie in files beside it. A
+file that is a link, belongs to another, is open to others, has another version or does not parse is not
+replaced. `look` names it in `listUnknown` and answers for the others; a crontab that is not read is
+`crontabUnknown`. A name that has a crontab alone is told when it is an account of `panel`: when the
+policy refuses it, for its home for instance, the reason is in `crontabUnknown`, and names of the system
+and of other products are left out. The crontabs are read in `/var/spool/cron/crontabs`; another
+`tools.cron_spool` does not change that. One answer has at most 200 names and stops after 10 000 tasks, under the 4 MiB the
+panel takes from a node.
+
+The list goes with the account, by name: before an account is deleted, before one of that name is made,
+and also where `agent.yaml` has no `panel` or no class.
+
+A command and an address may carry a password. They are in the file alone: no answer, error or line of
+the journal repeats them, a refusal names the task by its id, and `look` tells no line of a crontab.
+
+**The schedule.** Five fields of numbers, `*`, lists, ranges and steps, with the English short names of
+months and days; no `@reboot`, no seconds, no `L`, `W` or `#`. A day of the month and a day of the week
+together mean either. Where both are limited, neither may start with `*`: cron reads `0 0 */2 * MON` as
+the Mondays among those days, others as those days and every Monday, so it is refused. `when::next` finds the next time for the form and for the agent alike. When the
+clocks change, a schedule of exactly one minute and one hour is made up for: a time the clock jumps over
+comes right after the jump, and one it repeats comes once. Any other schedule, `0,30 2 * * *` as well as
+`*/30 * * * *`, follows the clock: what falls into the missing hour is left out, and what falls into the
+repeated hour comes twice.
+
+| Key of `schedule` | Default | Meaning |
+|---|---|---|
+| `memory_mb` | 512 | memory of one run, at least 16 |
+| `tasks` | 64 | processes of one run, at least 16 |
+| `run_minutes` | 360 | the longest a run may take, at most 7 days |
+| `account_memory_mb` | 1024 | memory of all runs of an account together, not below `memory_mb` |
+| `account_tasks` | 100 | processes of all runs of an account together, not below `tasks` |
 
 ### PostgreSQL for clients
 

@@ -25,21 +25,16 @@ pub(super) struct Account {
 
 impl Account {
     pub(super) fn admitted(call: &Call<'_>, name: &str) -> Result<Self, Failure> {
-        call.account_name(name)?;
-        let range = call.uid_range()?;
-        let user = call
-            .accounts()
-            .user(name)?
-            .filter(|user| user.name == name)
-            .ok_or_else(|| {
-                Failure::new(
-                    ERROR_NOT_FOUND,
-                    format!("{name} is not an account of this host"),
-                )
-            })?;
-        call.ours(range, &user, name)?;
-        inside(range, user.gid, name)?;
+        let user = found(call, name)?;
         open(call, name)?;
+        Self::at_home(call, user)
+    }
+
+    pub(super) fn known(call: &Call<'_>, name: &str) -> Result<Self, Failure> {
+        Self::at_home(call, found(call, name)?)
+    }
+
+    fn at_home(call: &Call<'_>, user: User) -> Result<Self, Failure> {
         let home = home(call, &user)?;
         Ok(Self {
             name: user.name,
@@ -64,6 +59,35 @@ impl Account {
 
 pub(super) fn sets(variable: &str) -> bool {
     VARIABLES.contains(&variable)
+}
+
+pub(super) fn is_ours(call: &Call<'_>, name: &str) -> Result<bool, Failure> {
+    let Some(range) = call.policy.uid_range() else {
+        return Ok(false);
+    };
+    if call.account_name(name).is_err() {
+        return Ok(false);
+    }
+    let user = call.accounts().user(name)?;
+    Ok(user.is_some_and(|user| user.name == name && range.contains(user.uid)))
+}
+
+fn found(call: &Call<'_>, name: &str) -> Result<User, Failure> {
+    call.account_name(name)?;
+    let range = call.uid_range()?;
+    let user = call
+        .accounts()
+        .user(name)?
+        .filter(|user| user.name == name)
+        .ok_or_else(|| {
+            Failure::new(
+                ERROR_NOT_FOUND,
+                format!("{name} is not an account of this host"),
+            )
+        })?;
+    call.ours(range, &user, name)?;
+    inside(range, user.gid, name)?;
+    Ok(user)
 }
 
 fn open(call: &Call<'_>, name: &str) -> Result<(), Failure> {
@@ -179,7 +203,23 @@ mod tests {
             self.admitted_to("panel", name)
         }
 
+        fn known(&self, name: &str) -> Result<Account, Failure> {
+            self.asked("panel", |call| Account::known(call, name))
+        }
+
         fn admitted_to(&self, product: &str, name: &str) -> Result<Account, Failure> {
+            self.asked(product, |call| Account::admitted(call, name))
+        }
+
+        fn owns(&self, name: &str) -> bool {
+            self.asked("panel", |call| is_ours(call, name)).unwrap()
+        }
+
+        fn asked<T>(
+            &self,
+            product: &str,
+            ask: impl FnOnce(&Call<'_>) -> Result<T, Failure>,
+        ) -> Result<T, Failure> {
             let policy = Policy::parse(&format!(
                 "policy:\n  uid_range: {{ from: 100000, to: 100009 }}\n  file_roots: {{ homes: {root}/homes }}\n  products:\n    panel: {{ names: bare, home_roots: [homes] }}\n    dns: {{ user_prefix: dn_ }}\n  tools: {{ getent: {root}/getent }}\n",
                 root = self.root().display()
@@ -187,7 +227,7 @@ mod tests {
             .unwrap()
             .allotting(self.uid, self.uid + 9);
             let context = Context::new(policy, 0, PathBuf::new());
-            Account::admitted(&context.call(product).unwrap(), name)
+            ask(&context.call(product).unwrap())
         }
 
         fn refuses(&self, name: &str) -> &'static str {
@@ -255,12 +295,34 @@ mod tests {
         ] {
             host.tells(passwd, shadow);
             assert_eq!(host.refuses("alice"), key, "{passwd} {shadow}");
+            let is_known = host.known("alice").is_ok();
+            assert_eq!(is_known, passwd == line, "{passwd} {shadow}");
         }
         host.tells(&line, OPEN);
         fs::remove_file(host.root().join("shadow")).unwrap();
         let failure = host.admitted("alice").unwrap_err();
         assert_eq!(failure.key, ERROR_EXEC_FAILED);
         assert!(!failure.detail.contains("shadow"), "{}", failure.detail);
+    }
+
+    #[test]
+    fn a_name_is_of_the_product_when_its_rule_takes_it_and_the_uid_lies_in_the_range() {
+        let host = Host::new();
+        for (name, uid, gid, is_ours) in [
+            ("alice", host.uid, host.uid, true),
+            ("alice", host.uid, host.uid + 10, true),
+            ("alice", host.uid + 10, host.uid, false),
+            ("dn_alice", host.uid, host.uid, false),
+            ("Alice", host.uid, host.uid, false),
+        ] {
+            host.tells(&host.line(name, uid, gid, "elsewhere"), "");
+            assert_eq!(host.owns(name), is_ours, "{name} {uid} {gid}");
+        }
+        host.tells("", "");
+        assert!(!host.owns("alice"));
+        fs::remove_file(host.root().join("passwd")).unwrap();
+        let told = host.asked("panel", |call| is_ours(call, "alice"));
+        assert_eq!(told.unwrap_err().key, ERROR_EXEC_FAILED);
     }
 
     #[test]
@@ -301,6 +363,8 @@ mod tests {
         ] {
             host.tells(&host.line("alice", host.uid, host.uid, home), OPEN);
             assert_eq!(host.refuses("alice"), ERROR_POLICY, "{home}");
+            assert!(host.known("alice").is_err(), "{home}");
+            assert!(host.owns("alice"), "{home}");
         }
         host.tells(
             &host.line("alice", host.uid + 1, host.uid, "homes/alice"),

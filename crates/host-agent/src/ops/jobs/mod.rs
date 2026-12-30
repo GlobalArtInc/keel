@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use keel_types::{AgentJob, JobPhase, JobState, JobUser};
+use keel_types::{AgentAccount, AgentJob, JobPhase, JobState, JobUser};
 
 use self::account::Account;
 use self::handed::Handed;
@@ -96,6 +96,15 @@ impl Table {
 
 pub(super) fn empty_credentials(policy: &Policy) -> Result<(), Failure> {
     record::empty_credentials(&policy.tools().credentials)
+}
+
+pub(super) fn account_of(call: &Call<'_>, name: &str) -> Result<AgentAccount, Failure> {
+    let account = Account::known(call, name)?;
+    Ok(AgentAccount::new(&account.name, account.uid, account.home))
+}
+
+pub(super) fn has_account(call: &Call<'_>, name: &str) -> Result<bool, Failure> {
+    account::is_ours(call, name)
 }
 
 impl<'a> Jobs<'a> {

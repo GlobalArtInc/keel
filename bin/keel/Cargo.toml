@@ -12,7 +12,8 @@ name = "keel"
 path = "src/main.rs"
 
 [features]
-default = ["cluster", "containers", "demo", "demo-host", "dns", "kube", "panel", "vm"]
+default = ["access", "cluster", "containers", "demo", "demo-host", "dns", "kube", "panel", "vm"]
+access = ["panel", "keel-panel/access"]
 cluster = ["keel-system/cluster"]
 containers = ["dep:keel-containers"]
 demo = ["dep:keel-demo"]

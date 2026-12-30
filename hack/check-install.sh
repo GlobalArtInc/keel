@@ -113,7 +113,7 @@ check "deploy/agent.yaml lets the maildirs be archived to standard output" grep 
 check "deploy/agent.yaml carries the user file and the per-account files of vsftpd" grep -qF 'ftp: /etc/vsftpd/keel, ftp-users: /etc/vsftpd/keel-users' deploy/agent.yaml
 check "deploy/agent.yaml carries the transfer root the file manager stages uploads and downloads in" grep -qF 'transfer: /var/lib/keel-panel-transfer' deploy/agent.yaml
 check "deploy/agent.yaml names the check of vsftpd" grep -qF 'vsftpd.check: ["vsftpd", "/etc/vsftpd.conf", "-v"]' deploy/agent.yaml
-check "deploy/agent.yaml names the accounts of the panel bare, lets www-data search their homes and names the per-account files of vsftpd after them" grep -qF 'panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }' deploy/agent.yaml
+check "deploy/agent.yaml names the accounts of the panel bare, lets www-data search their homes and names the per-account files of vsftpd after them" grep -qF 'panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { mail_signing: {}, backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps }, schedule: { memory_mb: 512, tasks: 64, run_minutes: 360, account_memory_mb: 1024, account_tasks: 100 } }, drop_in_prefix: keel-panel- }' deploy/agent.yaml
 check "deploy/agent.yaml carries the archive root of the site backups" grep -qF 'backups: /var/lib/keel-panel-backups }' deploy/agent.yaml
 check "deploy/agent.yaml carries no plugins section while the release carries no plugin host" bash -c '! grep -q "^[[:space:]]*plugins:" deploy/agent.yaml'
 for version in 8.2 8.3 8.4; do
@@ -163,7 +163,7 @@ check "a stored update.channel is kept and named" test "$(updates_from stable 0.
 check "an unreachable setting asks for nothing when the channel is stable" test "$(updates_from refused 0.6.2)" = "refused stable"
 check "an unreachable setting does not stop install.sh" test "$(updates_from refused 0.8.0-rc.1 --channel beta)" = "refused beta"
 check "uninstall.sh removes the agent and control sockets" grep -qF 'SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")' deploy/uninstall.sh
-check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB"; do' deploy/uninstall.sh
+check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$SCHEDULE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB"; do' deploy/uninstall.sh
 uninstall_line() {
   grep -nFm1 "$1" deploy/uninstall.sh | cut -d: -f1
 }
@@ -1294,7 +1294,7 @@ uninstall_under() {
 eval "$(sed "\$d" deploy/uninstall.sh)"
 set -Eeuo pipefail
 dir=$1
-OPT=$dir/opt ETC=$dir/etc LIB=$dir/lib SOFTWARE=$dir/software AGENT=$dir/agent RUN=$dir/run AGENT_RUN=$dir/agent-run
+OPT=$dir/opt ETC=$dir/etc LIB=$dir/lib SOFTWARE=$dir/software SCHEDULE=$dir/schedule AGENT=$dir/agent RUN=$dir/run AGENT_RUN=$dir/agent-run
 UNIT_DIR=$dir/units
 UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
 NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
@@ -1374,7 +1374,7 @@ eval "$(sed "\$d" deploy/uninstall.sh)"
 set -Eeuo pipefail
 dir=$1
 shift
-OPT=$dir/opt ETC=$dir/etc LIB=$dir/lib SOFTWARE=$dir/software AGENT=$dir/agent RUN=$dir/run AGENT_RUN=$dir/agent-run
+OPT=$dir/opt ETC=$dir/etc LIB=$dir/lib SOFTWARE=$dir/software SCHEDULE=$dir/schedule AGENT=$dir/agent RUN=$dir/run AGENT_RUN=$dir/agent-run
 NODE_CONFIG=$ETC/node.yaml
 NODE_STATE=$dir/state
 UNIT_DIR=$dir/units
@@ -1391,8 +1391,8 @@ main "$@"
 }
 
 node_dir=$(mktemp -d)
-mkdir -p "$node_dir/etc" "$node_dir/state" "$node_dir/opt/bin" "$node_dir/bin"
-touch "$node_dir/etc/node.yaml" "$node_dir/state/identity.json"
+mkdir -p "$node_dir/etc" "$node_dir/state" "$node_dir/opt/bin" "$node_dir/bin" "$node_dir/schedule/accounts"
+touch "$node_dir/etc/node.yaml" "$node_dir/state/identity.json" "$node_dir/schedule/accounts/alice.json"
 printf '%s\n' '#!/usr/bin/env bash' 'shift' 'exec "$@"' >"$node_dir/bin/timeout"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "asked $*"' "exit \$(cat '$node_dir/answer')" >"$node_dir/opt/bin/current"
 chmod 0755 "$node_dir/bin/timeout" "$node_dir/opt/bin/current"
@@ -1415,8 +1415,10 @@ echo 0 >"$node_dir/answer"
 node_out=$(run_uninstall "$node_dir" --yes)
 check "uninstall.sh asks an empty node before it stops anything" test "$(grep -E '^(asked|call)' <<<"$node_out" | head -n 2 | tr '\n' ' ')" = "asked agent check --stage empty call remove_service "
 check "uninstall.sh tells to remove the node in the panel" grep -qF 'remove it there as well' <<<"$node_out"
+check "uninstall.sh keeps the tasks the accounts run by the clock" test -f "$node_dir/schedule/accounts/alice.json"
 check "uninstall.sh keeps the key of the node" test -f "$node_dir/state/identity.json" -a ! -e "$node_dir/opt"
 node_out=$(run_uninstall "$node_dir" --yes --purge --with-machines)
+check "uninstall.sh --purge removes the tasks the accounts run by the clock" test ! -e "$node_dir/schedule"
 check "uninstall.sh --with-machines goes on without the check" test "$(grep -c '^asked' <<<"$node_out") $(grep -c '^call remove_service' <<<"$node_out")" = "0 1"
 check "uninstall.sh --purge says that a node comes back by a new invitation alone" grep -qF 'only by a new invitation' <<<"$node_out"
 check "uninstall.sh --purge removes the key of a node and drops no database there" test ! -e "$node_dir/state" -a "$(grep -c '^call drop_database' <<<"$node_out")" = "0"

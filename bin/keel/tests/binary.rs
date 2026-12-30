@@ -272,7 +272,8 @@ mod privileged {
             + if cfg!(feature = "panel") { 8 } else { 0 }
             + if cfg!(feature = "containers") { 38 } else { 0 }
             + if cfg!(feature = "guard") { 5 } else { 0 }
-            + if cfg!(feature = "vm") { 30 } else { 0 };
+            + if cfg!(feature = "vm") { 30 } else { 0 }
+            + if cfg!(feature = "access") { 2 } else { 0 };
         assert!(
             text.contains(&format!("operations={operations} templates={templates}")),
             "{text}"
@@ -330,6 +331,69 @@ mod privileged {
             answer.contains(r#""key":"guard.refused.watch_only""#),
             "{answer}"
         );
+    }
+
+    #[cfg(feature = "access")]
+    #[test]
+    fn the_agent_keeps_schedules_for_a_policy_with_their_class_alone_and_logs_no_command() {
+        const PRODUCTS: &str = "  products:\n";
+        for (classes, is_granted) in [("{}", false), ("{ schedule: { memory_mb: 512 } }", true)] {
+            let tree = Tree::new();
+            let policy = fs::read_to_string(tree.path("agent.yaml")).expect("the policy");
+            let section = format!("{PRODUCTS}    panel: {{ names: bare, classes: {classes} }}\n");
+            fs::write(
+                tree.path("agent.yaml"),
+                policy.replacen(PRODUCTS, &section, 1),
+            )
+            .expect("the policy");
+            let log = tree.path("privileged.log");
+            let mut child = Command::new(KEEL)
+                .args([
+                    "privileged",
+                    "--socket",
+                    &tree.arg("run/agent.sock"),
+                    "--policy",
+                    &tree.arg("agent.yaml"),
+                    "--user",
+                    "tester",
+                    "--templates",
+                    &tree.arg("templates"),
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&log).expect("the log file"))
+                .spawn()
+                .expect("keel privileged starts");
+            let socket = tree.path("run/agent.sock");
+            wait_for(&socket, &log);
+            let stream = UnixStream::connect(&socket).expect("a connection");
+            let mut reader = BufReader::new(&stream);
+            let mut exchange = |op: &str, args: &str| {
+                let request = format!(
+                    r#"{{"id":1,"op":"hosting.schedule.{op}","actor":{{"login":"alice","level":"admin"}},"request_id":"schedule-{op}","product":"panel","args":{args}}}"#
+                );
+                (&stream)
+                    .write_all(format!("{request}\n").as_bytes())
+                    .expect("the request is sent");
+                let mut answer = String::new();
+                reader.read_line(&mut answer).expect("the answer is read");
+                answer
+            };
+            let looked = exchange("look", "{}");
+            let put = exchange(
+                "put",
+                r#"{"account":"root","closed":false,"tasks":[{"id":"01J9Q3W6B1R8N5X2K4T7M0V9Z1","enabled":true,"kind":"command","command":"dump -phunter2","schedule":"0 3 * * *","timezone":"Europe/Budapest","runSeconds":60}]}"#,
+            );
+            child.kill().expect("the agent is stopped");
+            child.wait().expect("the agent is reaped");
+            let policy = r#""key":"host.error.policy""#;
+            assert_eq!(looked.contains(r#""accounts":["#), is_granted, "{looked}");
+            assert_eq!(looked.contains(policy), !is_granted, "{looked}");
+            assert!(put.contains(policy), "{put}");
+            let text = fs::read_to_string(&log).expect("the log");
+            assert!(text.contains("schedule-put"), "{text}");
+            assert!(!text.contains("hunter2"), "{text}");
+        }
     }
 
     #[test]
