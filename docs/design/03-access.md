@@ -520,6 +520,18 @@ remove, unless `expiresAt` says otherwise, 365 at most, may be held to `ipAllow`
 once. `auth.assistant.list` lists these tokens and `auth.token.list` leaves them out. It ends as
 any token does: by `auth.token.revoke`, with its person, and with the way they signed in.
 
+Three answers serve the screen of these tokens, and none of them is open to an assistant.
+`auth.assistant.options`, under `auth.assistant.manage`, offers the people `auth.assistant.create`
+accepts as `principalId` and nobody else: the caller first, then those below them within their
+reach, each as an id and a login. Both functions judge by the same rule, so a caller of another
+scope than `Scope::Full` is refused here too, one without `keel.principal.read` or below
+`reseller` is offered themself alone, and the owner is never offered. The switch does not narrow
+the choices. `auth.assistant.state`, under the same permission, answers `{ enabled }`, whether
+`keel.assistant.enabled` is on, since only an administrator reads the setting itself; a setting that
+cannot be read is an error, never `false` or `true`. A row of `auth.assistant.list` carries
+`principalLogin`, which is `null` when the caller may not read that person: without
+`keel.principal.read`, or when the person has moved to an account outside the caller's reach.
+
 **What `change` and `remove` risk.** An assistant reads text that others wrote: DNS records,
 names, the words of errors. An instruction can be hidden in that text, and the assistant may
 follow it as if its person had given it. A token with `change` can then, without asking anybody,

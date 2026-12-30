@@ -370,6 +370,8 @@ async fn the_password_descriptor_matches_its_snapshots_and_marks_both_passwords_
                 "auth.address.verify",
                 "auth.assistant.create",
                 "auth.assistant.list",
+                "auth.assistant.options",
+                "auth.assistant.state",
                 "auth.grant.delete",
                 "auth.grant.list",
                 "auth.grant.set",

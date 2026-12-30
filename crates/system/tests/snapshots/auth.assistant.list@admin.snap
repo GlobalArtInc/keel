@@ -96,6 +96,12 @@ info:
           "principalId": {
             "type": "string"
           },
+          "principalLogin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "accountId": {
             "type": "string"
           },
@@ -277,7 +283,7 @@ info:
         "primary": true
       },
       {
-        "key": "principalId",
+        "key": "principalLogin",
         "type": "text"
       },
       {

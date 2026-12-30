@@ -33,7 +33,8 @@ info:
           }
         ],
         "x-keel": {
-          "level": "reseller"
+          "level": "reseller",
+          "options": "auth.assistant.options"
         }
       },
       "ipAllow": {

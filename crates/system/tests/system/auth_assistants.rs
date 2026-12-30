@@ -7,7 +7,8 @@ use keel_sdk::system::{ASSISTANT_ENABLED, Authenticated, Authenticator, Client, 
 use keel_sdk::types::{PeerScope, Scope};
 use keel_system::auth::{
     ASSISTANT_CREATE, ASSISTANT_DEFAULT_DAYS, ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS, ASSISTANT_LIST,
-    ASSISTANT_MANAGE, ASSISTANT_MAX_DAYS, ASSISTANT_TOKEN_PREFIX, MODULE,
+    ASSISTANT_MANAGE, ASSISTANT_MAX_DAYS, ASSISTANT_OPTIONS, ASSISTANT_STATE,
+    ASSISTANT_TOKEN_PREFIX, MODULE,
 };
 use keel_testkit::{ErrorCode, Harness, Reply, Who, tokio};
 
@@ -47,6 +48,41 @@ async fn issue(harness: &Harness, params: Value) -> (String, String) {
 async fn issue_for(harness: &Harness, who: Who) -> (String, String) {
     let id = harness.principal(who).id;
     issue(harness, json!({ "name": "desk", "principalId": id })).await
+}
+
+fn granted(harness: &Harness, who: Who) -> Principal {
+    let mut caller = harness.principal(who).clone();
+    caller.grants.insert(ASSISTANT_MANAGE.to_owned(), true);
+    caller
+}
+
+fn unread(mut caller: Principal) -> Principal {
+    caller
+        .grants
+        .insert("keel.principal.read".to_owned(), false);
+    caller
+}
+
+async fn offered(harness: &Harness, caller: &Principal, params: Value) -> (Vec<String>, bool) {
+    let reply = harness
+        .call_as_principal(caller, ASSISTANT_OPTIONS, params)
+        .await;
+    let answer = data(reply);
+    let choices = answer["data"].as_array().expect("choices");
+    let logins = choices
+        .iter()
+        .map(|choice| {
+            let login = choice["label"].as_str().expect("a login");
+            let who = Who::ALL
+                .into_iter()
+                .find(|who| who.login() == login)
+                .expect("a fixture");
+            let id = harness.principal(who).id;
+            assert_eq!(*choice, json!({ "value": id, "label": login }));
+            login.to_owned()
+        })
+        .collect();
+    (logins, answer["more"].as_bool().expect("a flag"))
 }
 
 async fn authenticate(
@@ -406,5 +442,161 @@ async fn a_token_ends_when_revoked_with_its_person_or_with_the_way_they_signed_i
             .await,
     );
     assert!(!stands(&harness, &token).await);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_people_offered_are_exactly_those_a_token_is_issued_for() {
+    let harness = boot().await;
+    let reseller = granted(&harness, Who::Reseller);
+    for (caller, expected) in [
+        (
+            harness.principal(Who::Owner).clone(),
+            vec!["service", "admin", "reseller", "a1", "a2", "unrelated"],
+        ),
+        (
+            harness.principal(Who::Admin).clone(),
+            vec!["admin", "service", "reseller", "a1", "a2", "unrelated"],
+        ),
+        (reseller.clone(), vec!["reseller", "a1", "a2"]),
+        (unread(reseller), vec!["reseller"]),
+    ] {
+        let (logins, more) = offered(&harness, &caller, json!({})).await;
+        assert_eq!(logins, expected, "{}", caller.login);
+        assert!(!more);
+        for who in Who::ALL {
+            let params = json!({ "name": "desk", "principalId": harness.principal(who).id });
+            let reply = harness
+                .call_as_principal(&caller, ASSISTANT_CREATE, params)
+                .await;
+            assert_eq!(
+                reply.data().is_some(),
+                expected.contains(&who.login()),
+                "{} for {who}: {:?}",
+                caller.login,
+                reply.error()
+            );
+        }
+    }
+    let user = granted(&harness, Who::A1);
+    let (logins, _) = offered(&harness, &user, json!({})).await;
+    assert_eq!(logins, ["a1"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_people_offered_are_paged_searched_and_looked_up_within_the_same_reach() {
+    let harness = boot().await;
+    let admin = harness.principal(Who::Admin);
+    let reseller = granted(&harness, Who::Reseller);
+    let id = |who: Who| harness.principal(who).id;
+    for (caller, params, expected, more) in [
+        (admin, json!({ "limit": 1 }), vec!["admin"], true),
+        (
+            admin,
+            json!({ "limit": 2, "cursor": id(Who::Admin) }),
+            vec!["service", "reseller"],
+            true,
+        ),
+        (
+            admin,
+            json!({ "cursor": id(Who::Reseller) }),
+            vec!["a1", "a2", "unrelated"],
+            false,
+        ),
+        (
+            admin,
+            json!({ "search": "A" }),
+            vec!["admin", "a1", "a2", "unrelated"],
+            false,
+        ),
+        (admin, json!({ "search": "_" }), vec![], false),
+        (
+            admin,
+            json!({ "values": [id(Who::Unrelated), id(Who::Owner), id(Who::Admin), "x"] }),
+            vec!["admin", "unrelated"],
+            false,
+        ),
+        (
+            &reseller,
+            json!({ "values": [id(Who::A2), id(Who::Unrelated), id(Who::Admin)] }),
+            vec!["a2"],
+            false,
+        ),
+        (&reseller, json!({ "search": "unrelated" }), vec![], false),
+    ] {
+        let told = params.to_string();
+        let answer = offered(&harness, caller, params).await;
+        let expected: Vec<String> = expected.into_iter().map(str::to_owned).collect();
+        assert_eq!(answer, (expected, more), "{told}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn neither_the_people_nor_the_state_is_told_without_the_permission_or_to_an_assistant() {
+    let harness = boot().await;
+    let mut narrowed = harness.principal(Who::Admin).clone();
+    narrowed.scope = Scope::ReadOnly;
+    let rights = [AssistantRight::Change, AssistantRight::Remove];
+    let assistant = harness.assistant(Who::Admin, &rights);
+    let reseller = harness.principal(Who::Reseller);
+    for (caller, func, key) in [
+        (reseller, ASSISTANT_OPTIONS, "keel.error.permission"),
+        (reseller, ASSISTANT_STATE, "keel.error.permission"),
+        (&assistant, ASSISTANT_OPTIONS, "keel.error.token_scope"),
+        (&assistant, ASSISTANT_STATE, "keel.error.token_scope"),
+        (&narrowed, ASSISTANT_OPTIONS, "auth.error.assistant_scope"),
+    ] {
+        let reply = harness.call_as_principal(caller, func, json!({})).await;
+        refused(&reply, ErrorCode::Forbidden, key);
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_holder_of_the_permission_below_the_administrator_is_told_whether_assistants_are_on() {
+    let harness = boot().await;
+    let holder = granted(&harness, Who::Reseller);
+    for on in [true, false] {
+        switch(&harness, on).await;
+        let reply = harness
+            .call_as_principal(&holder, ASSISTANT_STATE, json!({}))
+            .await;
+        assert_eq!(data(reply), json!({ "enabled": on }));
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_list_names_a_person_only_to_a_caller_who_may_read_them() {
+    let harness = boot().await;
+    issue_for(&harness, Who::A1).await;
+    let reseller = harness.principal(Who::Reseller);
+    let blind = unread(reseller.clone());
+    let own = unread(harness.principal(Who::A1).clone());
+    let named = async |caller: &Principal| {
+        let reply = harness
+            .call_as_principal(caller, ASSISTANT_LIST, json!({}))
+            .await;
+        let page = data(reply);
+        let rows = page["data"].as_array().expect("rows");
+        assert_eq!(rows.len(), 1, "{}", caller.login);
+        assert_eq!(rows[0]["principalId"], json!(harness.principal(Who::A1).id));
+        rows[0]["principalLogin"].clone()
+    };
+    assert_eq!(named(harness.principal(Who::Admin)).await, json!("a1"));
+    assert_eq!(named(reseller).await, json!("a1"));
+    assert_eq!(named(&own).await, json!("a1"));
+    assert_eq!(named(&blind).await, Value::Null);
+
+    let elsewhere = harness.principal(Who::Unrelated).account_id;
+    let person = harness.principal(Who::A1).id;
+    execute(
+        &harness,
+        &format!("UPDATE keel_principal SET account_id = '{elsewhere}' WHERE id = '{person}'"),
+    )
+    .await;
+    assert_eq!(named(reseller).await, Value::Null);
     harness.finish().await;
 }

@@ -1,11 +1,17 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use keel_sdk::chrono::{DateTime, Duration, Utc};
+use keel_sdk::escape_like;
 use keel_sdk::prelude::*;
+use keel_sdk::sea_orm::sea_query::extension::postgres::PgExpr;
+use keel_sdk::sea_orm::sea_query::{Condition, Expr};
 use keel_sdk::sea_orm::{ColumnTrait, QueryFilter};
-use keel_sdk::system::{PrincipalSource, assistant_enabled};
+use keel_sdk::system::{PermissionCatalogue, PrincipalSource, assistant_enabled};
 use keel_sdk::types::{AssistantScope, Scope};
 
+use super::entity::principal;
 use super::entity::token::{self, StoredAssistant, TokenScope};
-use super::functions::below_caller;
+use super::functions::{Nothing, below_caller};
 use super::reach;
 use super::retire::{Origin, lineage, origin};
 use super::token::functions::{PERMISSION_READ, TokenCreated, visible};
@@ -13,10 +19,13 @@ use super::token::{Issue, issue};
 
 pub const LIST: &str = "auth.assistant.list";
 pub const CREATE: &str = "auth.assistant.create";
+pub const OPTIONS: &str = "auth.assistant.options";
+pub const STATE: &str = "auth.assistant.state";
 pub const PERMISSION_MANAGE: &str = "auth.assistant.manage";
 pub const DEFAULT_DAYS: i64 = 90;
 pub const DEFAULT_DAYS_WITH_RIGHTS: i64 = 30;
 pub const MAX_DAYS: i64 = 365;
+const MAX_OPTIONS: u32 = 100;
 const ERROR_OFF: &str = "auth.error.assistant_off";
 const ERROR_SCOPE: &str = "auth.error.assistant_scope";
 const ERROR_EXPIRES: &str = "auth.error.assistant_expires";
@@ -27,7 +36,7 @@ const ERROR_EXPIRES: &str = "auth.error.assistant_expires";
 pub struct AssistantCreate {
     #[schemars(length(min = 1, max = 64))]
     pub name: String,
-    #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": OPTIONS })))]
     pub principal_id: Option<Id>,
     #[schemars(extend("x-keel" = json!({ "check": "cidr" })))]
     pub ip_allow: Option<Vec<String>>,
@@ -52,6 +61,7 @@ pub struct AssistantRow {
     pub id: String,
     pub name: String,
     pub principal_id: String,
+    pub principal_login: Option<String>,
     pub account_id: String,
     pub change: bool,
     pub remove: bool,
@@ -59,6 +69,13 @@ pub struct AssistantRow {
     pub expires_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel_sdk::serde")]
+#[schemars(crate = "keel_sdk::schemars")]
+pub struct AssistantState {
+    pub enabled: bool,
 }
 
 pub fn scope(row: &token::Model) -> Result<AssistantScope> {
@@ -87,18 +104,36 @@ impl ListSource for AssistantSource {
             .filter(token::Column::Assistant.is_not_null())
             .filter(token::Column::RevokedAt.is_null());
         let page = fetch_page(select, call, spec).await?;
+        let logins = logins_of(call, &page.data).await?;
         let rows = page
             .data
             .into_iter()
-            .map(row_of)
+            .map(|row| row_of(row, &logins))
             .collect::<Result<Vec<_>>>()?;
         Ok(Page::new(rows, page.total))
     }
 }
 
-fn row_of(row: token::Model) -> Result<AssistantRow> {
+async fn logins_of(
+    call: &Call<ListQuery>,
+    rows: &[token::Model],
+) -> Result<BTreeMap<String, String>> {
+    let ids: BTreeSet<&str> = rows.iter().map(|row| row.principal_id.as_str()).collect();
+    let permissions = call.require::<dyn PermissionCatalogue>()?;
+    reach::logins(
+        call.db(),
+        call.principal(),
+        call.account_scope(),
+        permissions.as_ref(),
+        &ids,
+    )
+    .await
+}
+
+fn row_of(row: token::Model, logins: &BTreeMap<String, String>) -> Result<AssistantRow> {
     let AssistantScope { change, remove, .. } = scope(&row)?;
     Ok(AssistantRow {
+        principal_login: logins.get(&row.principal_id).cloned(),
         id: row.id,
         name: row.name,
         principal_id: row.principal_id,
@@ -120,7 +155,7 @@ pub fn list() -> FunctionDef {
         .ui(List::new("auth.assistant.list.title")
             .search(["name"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
-            .column(Column::new("principalId", ColumnType::Text))
+            .column(Column::new("principalLogin", ColumnType::Text))
             .column(Column::new("expiresAt", ColumnType::Datetime).sortable())
             .column(Column::new("lastUsedAt", ColumnType::Datetime).sortable())
             .column(Column::new("ipAllow", ColumnType::Text))
@@ -160,9 +195,7 @@ pub fn create() -> FunctionDef {
         ))
         .handler(|call: Call<AssistantCreate>| async move {
             let params = call.params();
-            if call.principal().scope != Scope::Full {
-                return Err(KeelError::forbidden(ERROR_SCOPE));
-            }
+            may_issue(call.principal())?;
             let tx = call.tx()?;
             let settings = call.require::<dyn SettingsSource>()?;
             if !assistant_enabled(Some(settings.as_ref()), tx).await? {
@@ -175,9 +208,7 @@ pub fn create() -> FunctionDef {
             };
             let expires_at = expiry(params.expires_at, rights, now)?;
             let person = person(&call).await?;
-            if person.level > Level::Admin {
-                return Err(KeelError::forbidden("auth.error.token_owner"));
-            }
+            may_hold(person.level)?;
             let link = lineage(&call).await?;
             let Origin { method, signed_in } = origin(&call).await?;
             let (id, token) = issue(
@@ -202,6 +233,105 @@ pub fn create() -> FunctionDef {
                 token: token.into_inner(),
             })
         })
+}
+
+pub fn options() -> FunctionDef {
+    function::<OptionsQuery, Choices>(OPTIONS)
+        .kind(Kind::Options)
+        .access(Level::User, PERMISSION_MANAGE)
+        .unowned()
+        .handler(|call: Call<OptionsQuery>| async move {
+            let query = call.params();
+            let caller = call.principal();
+            may_issue(caller)?;
+            let limit = if query.values.is_empty() {
+                query.limit.clamp(1, MAX_OPTIONS)
+            } else {
+                MAX_OPTIONS
+            };
+            let mut data = Vec::new();
+            if asks_for_caller(query, caller) && may_hold(caller.level).is_ok() {
+                data.push(Choice::new(caller.id.to_string(), caller.login.as_str()));
+            }
+            let room = limit as usize - data.len();
+            let mut rows = others(&call, room as u64 + 1).await?;
+            let more = rows.len() > room;
+            rows.truncate(room);
+            data.extend(rows.into_iter().map(|row| Choice::new(row.id, row.login)));
+            Ok(Choices {
+                data,
+                more,
+                total: None,
+            })
+        })
+}
+
+fn asks_for_caller(query: &OptionsQuery, caller: &Principal) -> bool {
+    if query.values.is_empty() {
+        let login = caller.login.to_lowercase();
+        query.cursor.is_none() && login.contains(&query.search.to_lowercase())
+    } else {
+        query.values.contains(&caller.id.to_string())
+    }
+}
+
+async fn others(call: &Call<OptionsQuery>, limit: u64) -> Result<Vec<principal::Model>> {
+    let caller = call.principal();
+    if reach::password_of_another(caller).is_err() {
+        return Ok(Vec::new());
+    }
+    let query = call.params();
+    let own = caller.id.to_string();
+    let mut narrow = Condition::all().add(principal::Column::Id.ne(own.as_str()));
+    if query.values.is_empty() {
+        if !query.search.is_empty() {
+            let pattern = format!("%{}%", escape_like(&query.search));
+            narrow = narrow.add(Expr::col(principal::Column::Login).ilike(pattern.as_str()));
+        }
+        let cursor = query.cursor.as_deref().filter(|cursor| *cursor != own);
+        if let Some(cursor) = cursor {
+            narrow = narrow.add(principal::Column::Id.gt(cursor));
+        }
+    } else {
+        let values = query.values.iter().map(String::as_str);
+        narrow = narrow.add(principal::Column::Id.is_in(values));
+    }
+    let permissions = call.require::<dyn PermissionCatalogue>()?;
+    reach::page_below(
+        call.db(),
+        caller,
+        call.account_scope(),
+        permissions.as_ref(),
+        narrow,
+        limit,
+    )
+    .await
+}
+
+pub fn state() -> FunctionDef {
+    function::<Nothing, AssistantState>(STATE)
+        .kind(Kind::Get)
+        .access(Level::User, PERMISSION_MANAGE)
+        .unowned()
+        .handler(|call: Call<Nothing>| async move {
+            let settings = call.require::<dyn SettingsSource>()?;
+            let enabled = assistant_enabled(Some(settings.as_ref()), call.db()).await?;
+            Ok(AssistantState { enabled })
+        })
+}
+
+fn may_issue(caller: &Principal) -> Result<()> {
+    if caller.scope != Scope::Full {
+        return Err(KeelError::forbidden(ERROR_SCOPE));
+    }
+    Ok(())
+}
+
+fn may_hold(level: Level) -> Result<()> {
+    if level > Level::Admin {
+        return Err(KeelError::forbidden("auth.error.token_owner"));
+    }
+    Ok(())
 }
 
 fn expiry(
