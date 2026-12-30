@@ -42,6 +42,9 @@ const UNKNOWN: &str = "vm.machine.error.unknown";
 const WANTED: &str = "vm.machine.error.wanted";
 const WRITTEN: &str = "vm.machine.task.written";
 const BUSY: &str = "host.error.busy";
+const UNAVAILABLE: &str = "host.error.unavailable";
+const NO_STORAGE: &str = "vm.image.error.storage";
+const UNAVAILABLE_LIMIT: usize = 10;
 const OF_THE_PANEL: &str = "keel.";
 const SECOND: Duration = Duration::from_secs(1);
 const TOLD_EVERY: Duration = Duration::from_secs(10);
@@ -105,6 +108,12 @@ struct Drive<'a> {
     request: String,
     script: Script,
     watch: Attention<'a>,
+}
+
+#[derive(Default)]
+struct Tries {
+    failures: usize,
+    unavailable: usize,
 }
 
 enum Halt {
@@ -313,7 +322,7 @@ impl Watch for Attention<'_> {
             return Ok(None);
         }
         let open = operation::going(self.db, &self.operation).await?;
-        let is_undone = open.is_some_and(|open| open.is_undone());
+        let is_undone = open.is_none_or(|open| open.is_undone());
         Ok(is_undone.then_some(TaskStop::Cancelled))
     }
 
@@ -358,6 +367,7 @@ impl Drive<'_> {
         let script = &self.script;
         let mut stage = script.stage;
         loop {
+            self.heed().await?;
             self.change(Change::Step { step: stage }).await?;
             stage = match stage {
                 Stage::Image => self.image().await?,
@@ -374,6 +384,7 @@ impl Drive<'_> {
                     self.ask::<_, ()>(NET_CHECK, &script.check).await?;
                     self.ask::<_, ()>(NET_APPLY, &script.net).await?;
                     if !script.starts {
+                        self.heed().await?;
                         return self.done(None).await;
                     }
                     Stage::Start
@@ -476,23 +487,27 @@ impl Drive<'_> {
     }
 
     async fn start(&self) -> Step<()> {
+        let Script { net, start, .. } = &self.script;
         let mut is_unknown = self.script.is_unknown;
-        let mut failures = 0;
+        let mut tries = Tries::default();
         loop {
-            let asked = self.remote.op(MACHINE_START, &self.script.start);
-            let told: Result<MachineStarted> = self.attended(asked).await?;
+            let ruled: Result<()> = self.attended(self.remote.op(NET_APPLY, net)).await?;
+            let is_asked = ruled.is_ok();
+            let told: Result<MachineStarted> = match ruled {
+                Ok(()) => self.attended(self.remote.op(MACHINE_START, start)).await?,
+                Err(error) => Err(error),
+            };
             let error = match told {
                 Ok(MachineStarted { machine_type }) => return self.done(machine_type).await,
                 Err(error) => error,
             };
-            let is_silent = passing(error.key()) && error.key() != BUSY;
+            let is_silent = is_in_doubt(is_unknown, error.key(), is_asked);
             if is_silent != is_unknown {
                 self.change(Change::Silent { is_silent }).await?;
                 is_unknown = is_silent;
             }
-            self.bear(error)?;
-            self.pause(self.links.config.rung(failures)).await?;
-            failures += 1;
+            tries.bear(error)?;
+            self.pause(tries.rung(&self.links.config)).await?;
         }
     }
 
@@ -553,24 +568,13 @@ impl Drive<'_> {
         A: Serialize + Sync,
         R: DeserializeOwned,
     {
-        let mut failures = 0;
+        let mut tries = Tries::default();
         loop {
             match self.attended(self.remote.op(op, args)).await? {
                 Ok(told) => return Ok(told),
-                Err(error) => self.bear(error)?,
+                Err(error) => tries.bear(error)?,
             }
-            self.pause(self.links.config.rung(failures)).await?;
-            failures += 1;
-        }
-    }
-
-    fn bear(&self, error: KeelError) -> Step<()> {
-        if passing(error.key()) {
-            Ok(())
-        } else if error.key().starts_with(OF_THE_PANEL) {
-            Err(Halt::Broken(error))
-        } else {
-            Err(Halt::Refused(error))
+            self.pause(tries.rung(&self.links.config)).await?;
         }
     }
 
@@ -609,6 +613,37 @@ impl Drive<'_> {
     }
 }
 
+impl Tries {
+    fn bear(&mut self, error: KeelError) -> Step<()> {
+        let key = error.key();
+        self.failures += 1;
+        self.unavailable = if key == UNAVAILABLE {
+            self.unavailable + 1
+        } else {
+            0
+        };
+        if passing(key) || (1..=UNAVAILABLE_LIMIT).contains(&self.unavailable) {
+            Ok(())
+        } else if key.starts_with(OF_THE_PANEL) {
+            Err(Halt::Broken(error))
+        } else {
+            Err(Halt::Refused(error))
+        }
+    }
+
+    fn rung(&self, config: &MachineConfig) -> Duration {
+        config.rung(self.failures.saturating_sub(1))
+    }
+}
+
+fn is_in_doubt(was: bool, key: &str, is_asked: bool) -> bool {
+    if key == BUSY || key.starts_with(OF_THE_PANEL) {
+        was
+    } else {
+        passing(key) || (was && !is_asked)
+    }
+}
+
 fn is_final(error: &KeelError) -> bool {
     let code = error.code();
     let judged = [
@@ -616,7 +651,7 @@ fn is_final(error: &KeelError) -> bool {
         ErrorCode::NotFound,
         ErrorCode::Validation,
     ];
-    judged.contains(&code) && !passing(error.key())
+    error.key() == NO_STORAGE || (judged.contains(&code) && !passing(error.key()))
 }
 
 fn is_a_word(text: &str) -> bool {
@@ -652,8 +687,29 @@ mod tests {
     }
 
     #[test]
+    fn only_an_answer_to_the_start_itself_takes_the_doubt_about_it_away() {
+        let unreachable = "host.error.unreachable";
+        for (was, key, is_asked, is_doubted) in [
+            (false, unreachable, true, true),
+            (false, unreachable, false, true),
+            (false, BUSY, true, false),
+            (true, BUSY, true, true),
+            (true, "keel.error.internal", true, true),
+            (true, UNAVAILABLE, true, false),
+            (true, UNAVAILABLE, false, true),
+            (false, UNAVAILABLE, false, false),
+        ] {
+            let case = format!("{was} {key} {is_asked}");
+            assert_eq!(is_in_doubt(was, key, is_asked), is_doubted, "{case}");
+        }
+    }
+
+    #[test]
     fn a_refused_delivery_is_final_and_a_broken_one_is_not() {
+        let withdrawn = "the node does not offer the storage any more";
+        let withdrawn = KeelError::unavailable(NO_STORAGE).param("detail", withdrawn);
         for (error, is_judged) in [
+            (withdrawn, true),
             (KeelError::conflict("vm.image.error.no_digest"), true),
             (KeelError::not_found("keel.error.not_found"), true),
             (KeelError::conflict(BUSY), false),

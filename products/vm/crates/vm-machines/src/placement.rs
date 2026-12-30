@@ -15,7 +15,8 @@ const OVERHEAD_MIB: i64 = 128;
 const HOLD: &str = "SELECT pg_advisory_xact_lock(hashtextextended('vm:cluster:' || $1, 0))";
 const HELD: &str = "SELECT CAST(COALESCE(SUM(memory_mib + $2), 0) AS BIGINT) AS held, \
     CAST(COALESCE(SUM(memory_mib + $2) FILTER (WHERE state = $3 \
-        OR (state = $4 AND started_at IS NULL) OR started_at >= $5), 0) AS BIGINT) AS unborn \
+        OR (state = $4 AND started_at IS NULL) \
+        OR started_at + INTERVAL '10 seconds' >= $5), 0) AS BIGINT) AS unborn \
     FROM vm_machine WHERE node_id = $1 AND deleted_at IS NULL";
 
 pub(crate) struct Demand<'a> {

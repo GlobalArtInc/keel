@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::sync::mpsc;
 
 use keel::prelude::*;
 use keel::sdk::serde_json;
@@ -16,6 +17,7 @@ use keel_vm_machines::limits::MACHINES;
 use rustix::io::Errno;
 use tempfile::TempDir;
 use tokio::runtime::{self, Runtime};
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use crate::addresses::merge;
@@ -33,6 +35,8 @@ const STEPS: [&str; 6] = [
     MACHINE_START,
 ];
 const RUNNING: &str = "running t t done start - 0 created,started bound";
+const SILENT: &str = "unknown f f running start - 1 created reserved";
+const UNAVAILABLE: &str = "host.error.unavailable";
 const STOPPED: &str = "stopped f f done net - 0 created bound";
 const STORY: &str = "SELECT concat_ws(' ', machine.state, machine.started_at IS NOT NULL, \
     machine.machine_type IS NOT NULL, operation.state, coalesce(operation.step, '-'), \
@@ -206,7 +210,8 @@ async fn a_machine_is_made_whole_and_started_once_wherever_a_call_breaks() {
             let machine = site.machine(&name, json!({})).await;
             site.becomes(machine, RUNNING).await;
             let repeats = if side == "before" { 1 } else { 2 };
-            assert_eq!(calls(node, op) - asked, repeats, "{name}");
+            let at_the_start = usize::from(op == NET_APPLY);
+            assert_eq!(calls(node, op) - asked, repeats + at_the_start, "{name}");
             let told = if op == MACHINE_START && side != "busy" {
                 "unknown,running"
             } else {
@@ -319,8 +324,7 @@ async fn a_machine_whose_start_went_unanswered_is_unknown_until_the_node_tells_a
         let hypervisor = site.stand.node.hypervisor();
         hypervisor.before_call(HypervisorCall::Start, 1, act);
         let machine = site.machine("web", json!({})).await;
-        let silent = "unknown f f running start - 1 created reserved";
-        site.becomes(machine, silent).await;
+        site.becomes(machine, SILENT).await;
         let above = site.create(Who::A1, json!({ "name": "mail" })).await;
         assert_eq!(error(&above).code, ErrorCode::LimitExceeded);
         if is_cancelled {
@@ -329,7 +333,7 @@ async fn a_machine_whose_start_went_unanswered_is_unknown_until_the_node_tells_a
             site.tasks_are(&["cancelled"]).await;
             site.is_at("running start - f").await;
         }
-        assert_eq!(site.story(machine).await, silent);
+        assert_eq!(site.story(machine).await, SILENT);
 
         site.stand.node.plug();
         if is_cancelled {
@@ -345,6 +349,49 @@ async fn a_machine_whose_start_went_unanswered_is_unknown_until_the_node_tells_a
         };
         site.tasks_are(tasks).await;
     }
+}
+
+#[tokio::test]
+async fn the_rules_go_up_again_before_every_start_since_a_node_loses_them_when_it_boots() {
+    let site = Site::roomy().await.made_slow().await;
+    let node = Arc::clone(&site.stand.node);
+    node.break_at(MACHINE_START, 1, Break::Before);
+    let machine = site.machine("web", json!({})).await;
+    site.becomes(machine, SILENT).await;
+    node.firewall().flush();
+    node.busy_next(MACHINE_START);
+    let site = site.restarted().await;
+    site.becomes(machine, RUNNING).await;
+    assert_eq!(site.told(machine).await, "unknown,running");
+
+    node.break_at(NET_APPLY, 2, Break::Before);
+    let other = site.machine("mail", json!({})).await;
+    site.becomes(other, RUNNING).await;
+    assert_eq!(site.told(other).await, "unknown,running");
+    site.stands_on_the_node(&[machine, other]);
+}
+
+#[tokio::test]
+async fn a_node_that_lacks_something_is_asked_ten_more_times_and_then_has_refused() {
+    let site = Site::roomy().await;
+    let node = &site.stand.node;
+    for _ in 0..10 {
+        let down = AgentOpError::new(UNAVAILABLE, "the bridge br0 is down");
+        node.firewall().fail_next(down);
+    }
+    let machine = site.machine("web", json!({})).await;
+    site.becomes(machine, RUNNING).await;
+    assert_eq!(calls(node, NET_APPLY), 12);
+
+    let act = |hypervisor: &FakeHypervisor| hypervisor.confine(None);
+    let hypervisor = node.hypervisor();
+    hypervisor.before_call(HypervisorCall::Domain, 1, act);
+    let machine = site.machine("mail", json!({})).await;
+    let refused = format!("creating f f running start {UNAVAILABLE} 1 created reserved");
+    site.becomes(machine, &refused).await;
+    assert_eq!(calls(node, MACHINE_START), 12);
+    site.tasks_are(&["done", "failed"]).await;
+    site.nothing_is_undone();
 }
 
 #[tokio::test]
@@ -390,6 +437,54 @@ async fn a_task_cancelled_before_the_start_marks_the_operation_and_no_other_goes
     let written = "creating f f running - - 1 created reserved";
     assert_eq!(site.story(machine).await, written);
     assert_eq!(calls(&site.stand.node, MACHINE_PUT), 0);
+}
+
+#[tokio::test]
+async fn a_cancel_that_comes_in_the_middle_of_a_quick_step_is_not_lost() {
+    for starts in [true, false] {
+        let site = Site::at_work().await;
+        let node = &site.stand.node;
+        let (reached, at_the_node) = oneshot::channel();
+        let (let_go, held) = mpsc::channel();
+        let act = move |_: &FakeHypervisor| {
+            reached.send(()).expect("a test that waits for the node");
+            held.recv().expect("a test that lets the node go on");
+        };
+        let hypervisor = node.hypervisor();
+        hypervisor.before_call(HypervisorCall::Domain, 1, act);
+        site.machine("web", json!({ "start": starts })).await;
+        at_the_node.await.expect("the question about the addresses");
+        let task = json!({ "id": site.row(TASK).await });
+        data(&site.stand.panel.call(Who::Admin, "task.cancel", task).await);
+        let_go.send(()).expect("a node that waits");
+        site.tasks_are(&["cancelled"]).await;
+        site.is_at("running net - t").await;
+        assert_eq!(calls(node, MACHINE_START), 0);
+        site.nothing_is_undone();
+    }
+}
+
+#[tokio::test]
+async fn an_operation_that_is_closed_ends_the_task_that_waits_with_it() {
+    let (site, _) = Site::at_work().await.left_before_the_disk().await;
+    let closed = "UPDATE vm_operation SET state = 'failed', ended_at = now()";
+    execute(&site.stand.panel, closed).await;
+    site.tasks_are(&["done"]).await;
+    site.is_at("failed disk - f").await;
+}
+
+#[tokio::test]
+async fn a_storage_the_node_offers_no_more_is_a_refusal() {
+    let site = Site::at_work().await;
+    site.without_work().await;
+    let machine = site.machine("web", json!({})).await;
+    let node = &site.stand.node;
+    node.change_policy(|policy| policy["storages"] = json!({}));
+    site.stand.poll().await;
+    let site = site.restarted().await;
+    let refused = "creating f f running image vm.image.error.storage 1 created reserved";
+    site.becomes(machine, refused).await;
+    site.tasks_are(&["failed"]).await;
 }
 
 #[tokio::test]

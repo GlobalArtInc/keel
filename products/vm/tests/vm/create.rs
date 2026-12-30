@@ -436,7 +436,7 @@ async fn a_machine_the_node_did_not_run_at_its_last_answer_is_not_in_what_it_say
     assert_eq!(error(&reply).key, NO_ROOM);
     for state in [
         "state = 'unknown'",
-        "state = 'running', started_at = seen_at FROM vm_node",
+        "state = 'running', started_at = seen_at - INTERVAL '10 seconds' FROM vm_node",
     ] {
         execute(&site.stand.panel, &format!("UPDATE vm_machine SET {state}")).await;
         let reply = site.create(Who::A1, next.clone()).await;

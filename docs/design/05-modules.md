@@ -3352,12 +3352,13 @@ has the threads, stays within the limits of its own policy, and has a prepared s
 closed. Its memory is what the cluster leaves to machines less the memory of every machine on it that is not deleted,
 the ones that are off too, and 128 MiB for each. It is never more than what the node says is free less the memory of
 the machines on it that were not running yet when it said so: the ones that are still being created, also when the
-answer to their start is not known, and the ones that started after the last answer of the node. The node with the
-most memory left is taken, then the one with the smaller number; on it a storage that has the image, then the one
-with the most room, then the first by name. An administrator may name the node or the storage, and then that one alone
-is asked. The refusal of a named node is on its field with the reason in words, and so is the refusal of a named storage
-when the storage is all that stands in the way. When none fits otherwise, the answer is `vm.machine.error.no_room`; only an
-administrator gets `nodes` with it, the reason of each.
+answer to their start is not known, and the ones that started after the last answer of the node or up to ten seconds
+before it, since a node measures before it answers. The node with the most memory left is taken, then the one with the
+smaller number; on it a storage that has the image, then the one with the most room, then the first by name. An
+administrator may name the node or the storage, and then that one alone is asked. The refusal of a named node is on its
+field with the reason in words, and so is the refusal of a named storage when the storage is all that stands in the way.
+When none fits otherwise, the answer is `vm.machine.error.no_room`; only an administrator gets `nodes` with it, the
+reason of each.
 
 A password is made by the panel, four groups of four letters and digits without the ones that look alike, and is
 told in the answer once. It is made and hashed before the transaction opens, and travels to the handler sealed with
@@ -3380,11 +3381,17 @@ image is written before `vm.disk.create`, and another sum gets another number fo
 with `host.error.io`, as when the image is gone from it, sends the operation back to `image`, three times at most; the
 fourth is a refusal.
 
+`vm.net.apply` is sent again before every attempt to start, with the same number, since a node that has booted has no
+rules and does not start a machine without them.
+
 A call that breaks off or finds the node busy is repeated without an end, with the pauses of `retry_ms`; between them the
-task looks once a second whether it is to stop. Any other answer of the node is a refusal: its key and detail are written
-to the row and the task fails with them. A machine whose start went unanswered is `unknown` until the node says anything,
-and keeps its addresses and limits; a node that is busy has answered. An error of the panel itself fails the task and
-leaves the operation as it is.
+task looks once a second whether it is to stop, and it looks before every step too, so that quick calls do not outrun a
+cancel. `host.error.unavailable` may pass by itself, as when a bridge comes up after a boot: the call is repeated ten
+times in a row with the same number, and the next such answer is a refusal. Any other answer of the node is a refusal at
+once, and so is a storage the node does not offer any more: the key and detail are written to the row and the task fails
+with them. A machine is `unknown` when its start, or the `vm.net.apply` before it, went unanswered, and keeps its
+addresses and limits; only an answer to the start itself ends that, and a node that is busy has not given one. An error
+of the panel itself fails the task and leaves the operation as it is.
 
 The end is one transaction: the machine is `running` or `stopped`, its type is kept, its addresses are `bound`, its
 secrets are deleted, the operation is `done`, and a machine that started has that in its history. The event
