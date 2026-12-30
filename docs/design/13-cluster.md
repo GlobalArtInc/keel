@@ -1545,6 +1545,27 @@ The code of a product may fail, so it is asked on a thread of its own, all produ
 - an id is cut to 64 characters and a text to 512. `params` over 4 KiB of JSON are left out;
 - the first 64 checks of a product are shown, and a `fail` with the id `checks` says how many there were.
 
+### What KeelVM asks
+
+The rows come from the same facts and the same `agent.yaml` as `vm.host.probe`
+([the class `vm`](06-host.md#the-class-vm)), and nothing is asked at the stage `empty`: what holds a node
+is an [AgentHold](#agenthold-why-a-node-is-busy).
+
+| Check | Stages | `fail` | `warn` |
+|-------|--------|--------|--------|
+| `kvm` | `bare`, `ready`, `start`, `running` | there is no `/dev/kvm` | |
+| `libvirt` | `ready`, `start`, `running` | it does not answer on the socket of the policy, or is older than 12.8.0 | |
+| `isolation` | `running` | libvirt keeps the machines apart with neither AppArmor nor SELinux, or does not say | |
+| `storages` | `running` | the policy names none; one of them is not there, is open to the writes of others, is not mounted or not [prepared](06-host.md#the-storage-and-the-disks), or does not clone files | a clone of 4 KiB takes over a second, or cannot be tried |
+| `bridges` | `running` | the policy names none; one of them is not there, or is to carry VLANs and does not filter them or begins its ports in another VLAN than 1 | |
+| `hold` | `running` | | an upgrade of the system would take the packages of libvirt and QEMU along, or dpkg does not say |
+| `policy` | `ready`, `start`, `running` | the section of `vm` breaks a rule; it stands in the place of every row but `kvm` | |
+
+A volume that is not mounted leaves an empty directory without the mark, so `storages` is a `fail` and not
+an empty storage. libvirt is asked on a thread of its own and given up on half a second before the time of
+the products is over, so the other rows are there when it hangs. The storages and the bridges are named in
+the param `names`, the versions in `libvirt` and `qemu`.
+
 ## Updating a node
 
 Written with its step.
