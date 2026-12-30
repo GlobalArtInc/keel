@@ -8,7 +8,6 @@ use crate::programs::{Program, Programs};
 use crate::system::Seat;
 
 const CONNECTION: &str = "SSH_CONNECTION";
-const SUDO: &str = "sudo";
 const CONSOLES: [&str; 3] = ["tty", "ttyS", "hvc"];
 const DEEPEST: usize = 64;
 
@@ -62,7 +61,12 @@ fn console(base: &Path, programs: &Programs, line: &[Step]) -> Result<Seat, Stri
         .and_then(|unit| unit.strip_prefix("session-")?.strip_suffix(".scope"))
         .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
         .ok_or("the process is in no login session")?;
-    let args = ["show-session", session, "--property=Remote,TTY"];
+    let args = [
+        "show-session",
+        session,
+        "--property=Remote",
+        "--property=TTY",
+    ];
     let answer = programs.run(Program::Loginctl, &args, "")?.whole()?;
     let field = |name: &str| {
         answer
@@ -105,7 +109,7 @@ fn own_terminal(base: &Path, line: &[Step]) -> Result<(u32, u32), String> {
         if above == own {
             continue;
         }
-        if !(step.process.is_root() && step.process.is_named(&[SUDO])) {
+        if !step.process.is_sudo() {
             break;
         }
         own = above;

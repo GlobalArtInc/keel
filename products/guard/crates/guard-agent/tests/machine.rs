@@ -576,22 +576,30 @@ fn a_system_that_does_not_name_itself_is_not_known() {
 
 const CONSOLE: i32 = (1 << 8) | 3;
 const WINDOW: i32 = (136 << 8) | 5;
+const LOGINCTL: &str = "usr/bin/loginctl";
+const LOCAL: &str = "'TTY=tty1' 'Remote=no'";
 
-fn logged_in(remote: &str, terminal: &str) -> Tree {
+fn logged_in(properties: &str) -> Tree {
     let tree = Tree::new();
     let session = "/user.slice/user-0.slice/session-3.scope";
     tree.process(103, 102, 0, session, "/opt/keel/bin/keel", &[]);
     tree.process(102, 101, 0, session, "/usr/bin/bash", &[]);
     tree.process(101, 1, 0, session, "/usr/bin/login", &[]);
-    for pid in [101, 102, 103] {
+    tree.terminal(101, 0);
+    for pid in [102, 103] {
         tree.terminal(pid, CONSOLE);
     }
     tree.link("dev/tty1", "/dev/null");
-    let asked = "show-session 3 --property=Remote,TTY";
-    let answer = format!("echo Remote={remote}; echo TTY={terminal}");
     tree.program(
-        "usr/bin/loginctl",
-        &format!("[ \"$*\" = '{asked}' ] && {{ {answer}; }}"),
+        LOGINCTL,
+        &format!(
+            r#"echo "$*" >"$0.asked"
+for property in {properties}; do
+  for asked; do
+    if [ "$asked" = "--property=${{property%%=*}}" ]; then echo "$property"; fi
+  done
+done"#
+        ),
     );
     tree
 }
@@ -603,8 +611,12 @@ fn a_seat_is_a_connection_of_ssh_or_the_console_itself() {
     let console = Seat::Console {
         terminal: "tty1".to_owned(),
     };
-    let tree = logged_in("no", "tty1");
+    let tree = logged_in(LOCAL);
     assert_eq!(seat(&tree).unwrap(), console);
+    assert_eq!(
+        fs::read_to_string(tree.at(LOGINCTL).with_extension("asked")).unwrap(),
+        "show-session 3 --property=Remote --property=TTY\n"
+    );
 
     let connection = |text: &str| format!("LANG=C\0SSH_CONNECTION={text}\0TERM=x\0");
     tree.put(
@@ -624,16 +636,25 @@ fn a_seat_is_a_connection_of_ssh_or_the_console_itself() {
     tree.put("proc/102/environ", &connection("somewhere"));
     assert!(seat(&tree).is_err());
 
-    for (remote, terminal) in [("yes", "tty1"), ("", "tty1"), ("no", ""), ("no", "pts/5")] {
-        assert!(
-            seat(&logged_in(remote, terminal)).is_err(),
-            "{remote} {terminal}"
-        );
+    for properties in [
+        "'TTY=tty1' 'Remote=yes'",
+        "'TTY=tty1' 'Remote='",
+        "'TTY=tty1' 'Remote=No'",
+        "'TTY=tty1'",
+        "'TTY=pts/5' 'Remote=no'",
+        "'TTY=' 'Remote=no'",
+        "'Remote=no'",
+        "",
+    ] {
+        assert!(seat(&logged_in(properties)).is_err(), "{properties}");
     }
-    let gone = logged_in("no", "tty1");
+    let failing = logged_in(LOCAL);
+    failing.program(LOGINCTL, "echo TTY=tty1; echo Remote=no; exit 1");
+    assert!(seat(&failing).is_err());
+    let gone = logged_in(LOCAL);
     fs::remove_dir_all(gone.at("proc/101")).unwrap();
     assert!(seat(&gone).is_err());
-    let service = logged_in("no", "tty1");
+    let service = logged_in(LOCAL);
     service.put("proc/103/cgroup", "0::/system.slice/cron.service\n");
     assert!(seat(&service).is_err());
 }
@@ -641,13 +662,29 @@ fn a_seat_is_a_connection_of_ssh_or_the_console_itself() {
 #[test]
 fn a_window_of_a_multiplexer_is_no_console_and_the_one_of_sudo_is() {
     let _turn = turn();
-    for (between, is_console) in [("/usr/bin/tmux", false), ("/usr/bin/sudo", true)] {
-        let tree = logged_in("no", "tty1");
+    for (between, users, is_console) in [
+        ("/usr/bin/tmux", "0 0 0 0", false),
+        ("/usr/bin/sudo", "0 0 0 0", true),
+        ("/usr/bin/sudo", "1000 0 0 0", true),
+        ("/usr/bin/sudo", "1000 1000 1000 1000", false),
+        ("/usr/bin/sudo", "0 1000 0 1000", false),
+        ("/home/person/sudo", "1000 0 0 0", false),
+        ("/usr/bin/su", "1000 0 0 0", false),
+    ] {
+        let tree = logged_in(LOCAL);
         tree.terminal(103, WINDOW);
         fs::remove_dir_all(tree.at("proc/102")).unwrap();
         let session = "/user.slice/user-0.slice/session-3.scope";
         tree.process(102, 101, 0, session, between, &[]);
+        tree.put(
+            "proc/102/status",
+            &format!("Name:\tbetween\nPPid:\t101\nUid:\t{users}\n"),
+        );
         tree.terminal(102, CONSOLE);
-        assert_eq!(tree.machine().seat(103).is_ok(), is_console, "{between}");
+        assert_eq!(
+            tree.machine().seat(103).is_ok(),
+            is_console,
+            "{between} {users}"
+        );
     }
 }
