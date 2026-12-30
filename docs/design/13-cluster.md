@@ -1553,18 +1553,24 @@ is an [AgentHold](#agenthold-why-a-node-is-busy).
 
 | Check | Stages | `fail` | `warn` |
 |-------|--------|--------|--------|
-| `kvm` | `bare`, `ready`, `start`, `running` | there is no `/dev/kvm` | |
-| `libvirt` | `ready`, `start`, `running` | it does not answer on the socket of the policy, or is older than 12.8.0 | |
+| `prepared` | `start`, `running` | | the section names neither a storage nor a bridge, as the shipped one: nobody prepared the server for machines. It is the only row, and libvirt is not asked |
+| `kvm` | `bare`, `ready`, `start`, `running` | there is no `/dev/kvm` | the same at `start` |
+| `libvirt` | `ready`, `start`, `running` | it does not answer on the socket of the policy, or is older than 12.8.0 | the same at `start` |
 | `isolation` | `running` | libvirt keeps the machines apart with neither AppArmor nor SELinux, or does not say | |
-| `storages` | `running` | the policy names none; one of them is not there, is open to the writes of others, is not mounted or not [prepared](06-host.md#the-storage-and-the-disks), or does not clone files | a clone of 4 KiB takes over a second, or cannot be tried |
-| `bridges` | `running` | the policy names none; one of them is not there, or is to carry VLANs and does not filter them or begins its ports in another VLAN than 1 | |
+| `storages` | `running` | the policy names none; one of them is not there, is open to the writes of others, is not mounted or not [prepared](06-host.md#the-storage-and-the-disks), does not clone files, or does not answer in time | a clone of 4 KiB takes over a second, or cannot be tried |
+| `bridges` | `running` | the policy names none; one of them is not there, or is to carry VLANs and does not filter them or begins its ports in another VLAN than 1 or 0 | |
 | `hold` | `running` | | an upgrade of the system would take the packages of libvirt and QEMU along, or dpkg does not say |
 | `policy` | `ready`, `start`, `running` | the section of `vm` breaks a rule; it stands in the place of every row but `kvm` | |
 
+At `start` neither a lost `/dev/kvm` nor a silent libvirt is a `fail`: the update of Keel and of the other
+products would wait for the machines, and the machines gain nothing by it. Without an `agent.yaml` that can
+be read, `start` and `running` have the row `kvm` alone.
+
 A volume that is not mounted leaves an empty directory without the mark, so `storages` is a `fail` and not
-an empty storage. libvirt is asked on a thread of its own and given up on half a second before the time of
-the products is over, so the other rows are there when it hangs. The storages and the bridges are named in
-the param `names`, the versions in `libvirt` and `qemu`.
+an empty storage. libvirt is asked for its versions and for the isolation on two threads, and each storage is
+looked at on one of its own; all of them are given up on half a second before the time of the products is
+over, so what hangs is named in its own row and the other rows are there. The storages and the bridges are
+named in the param `names`, the versions in `libvirt` and `qemu`.
 
 ## Updating a node
 

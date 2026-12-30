@@ -1,4 +1,6 @@
-use std::sync::mpsc;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -6,15 +8,18 @@ use keel::prelude::*;
 
 use crate::errors::IO;
 use crate::facts::StorageFacts;
-use crate::hypervisor::{Confinement, HypervisorError, HypervisorVersion, Sent};
+use crate::hypervisor::{Confinement, Hypervisor, HypervisorError, HypervisorVersion, Sent};
 use crate::ops::host::keeps_vlans_apart;
 use crate::policy::{BridgePolicy, NodePolicy, OLDEST_LIBVIRT};
 use crate::volumes::Storage;
 use crate::{Parts, programs};
 
 const NO_KVM: &str = "/dev/kvm is not there: turn the virtualization of the processor (VT-x or AMD-V) on in the BIOS; on a virtual server ask its provider for nested virtualization";
+const UNPREPARED: &str =
+    "this server was not prepared for machines: agent.yaml names neither a storage nor a bridge";
 const NO_STORAGE: &str = "agent.yaml names no storage, so the disks of machines have no place";
 const NO_BRIDGE: &str = "agent.yaml names no bridge, so machines have no network";
+const SILENT: &str = "it did not answer in time, look whether its disk hangs";
 const PACKAGES: &str = "dpkg-query";
 const EVERY_PACKAGE: [&str; 2] = [
     "-W",
@@ -26,10 +31,8 @@ const SLOW: Duration = Duration::from_secs(1);
 const HELD_SOURCES: [&str; 2] = ["libvirt", "qemu"];
 const DAEMON: &str = "libvirt-daemon";
 
-type Said = (
-    HypervisorVersion,
-    Result<Option<Confinement>, HypervisorError>,
-);
+type Said<T> = Result<T, HypervisorError>;
+type Fault = (CheckStatus, String);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Installed {
@@ -55,16 +58,28 @@ fn answered(
     context: &CheckContext<'_>,
     installed: impl FnOnce(Duration) -> Result<Installed, AgentOpError>,
 ) -> Vec<AgentCheck> {
-    let policy = context
-        .scope()
-        .map_or_else(NodePolicy::without_section, NodePolicy::of);
-    match (context.stage(), policy) {
+    let stage = context.stage();
+    let policy = match context.scope() {
+        Some(scope) => NodePolicy::of(scope),
+        None if stage == CheckStage::Start => return vec![softened(kvm(parts))],
+        None if stage == CheckStage::Running => return vec![kvm(parts)],
+        None => NodePolicy::without_section(),
+    };
+    let version = |policy: &NodePolicy| {
+        let answer = asked(parts, policy, |libvirt| libvirt.version());
+        libvirt(&heard(&answer, before(context.deadline())))
+    };
+    match (stage, policy) {
         (CheckStage::Empty, _) => Vec::new(),
         (CheckStage::Bare, _) => vec![kvm(parts)],
-        (_, Err(error)) => vec![kvm(parts), AgentCheck::fail("policy", error.detail())],
-        (CheckStage::Ready | CheckStage::Start, Ok(policy)) => {
-            let said = asked(parts, &policy, context.deadline());
-            vec![kvm(parts), libvirt(&said)]
+        (CheckStage::Start, Err(error)) => vec![softened(kvm(parts)), unread(&error)],
+        (_, Err(error)) => vec![kvm(parts), unread(&error)],
+        (CheckStage::Ready, Ok(policy)) => vec![kvm(parts), version(&policy)],
+        (_, Ok(policy)) if policy.storages.is_empty() && policy.bridges.is_empty() => {
+            vec![AgentCheck::warn("prepared", UNPREPARED)]
+        }
+        (CheckStage::Start, Ok(policy)) => {
+            vec![softened(kvm(parts)), softened(version(&policy))]
         }
         (CheckStage::Running, Ok(policy)) => {
             let installed = installed(context.deadline() / 2);
@@ -79,33 +94,55 @@ fn running(
     installed: Result<Installed, AgentOpError>,
     limit: Duration,
 ) -> Vec<AgentCheck> {
-    let said = asked(parts, policy, limit);
+    let until = before(limit);
+    let version = asked(parts, policy, |libvirt| libvirt.version());
+    let confined = asked(parts, policy, move |libvirt| {
+        libvirt.confinement(until.saturating_duration_since(Instant::now()))
+    });
+    let looked = looked_at(parts, policy);
     vec![
         kvm(parts),
-        libvirt(&said),
-        isolation(parts, said),
-        storages(parts, policy),
+        libvirt(&heard(&version, until)),
+        isolation(parts, heard(&confined, until)),
+        storages(&looked, until),
         bridges(parts, policy),
         hold(installed),
     ]
 }
 
-fn asked(parts: &Parts, policy: &NodePolicy, limit: Duration) -> Result<Said, HypervisorError> {
-    let limit = limit.saturating_sub(LEFT_TO_ANSWER);
+fn softened(mut row: AgentCheck) -> AgentCheck {
+    row.status = row.status.min(CheckStatus::Warn);
+    row
+}
+
+fn before(limit: Duration) -> Instant {
+    Instant::now() + limit.saturating_sub(LEFT_TO_ANSWER)
+}
+
+fn asked<T: Send + 'static>(
+    parts: &Parts,
+    policy: &NodePolicy,
+    question: impl FnOnce(&dyn Hypervisor) -> Said<T> + Send + 'static,
+) -> Receiver<Said<T>> {
     let (connect, policy) = (parts.hypervisor.clone(), policy.clone());
     let (sender, answer) = mpsc::channel();
-    let begun = Instant::now();
     thread::spawn(move || {
-        let hypervisor = connect(&policy);
-        let said = hypervisor.version().map(|version| {
-            let left = limit.saturating_sub(begun.elapsed());
-            (version, hypervisor.confinement(left))
-        });
-        let _ = sender.send(said);
+        let _ = sender.send(question(connect(&policy).as_ref()));
     });
     answer
-        .recv_timeout(limit)
-        .unwrap_or(Err(HypervisorError::Timeout(Sent::Unknown)))
+}
+
+fn heard<T>(answer: &Receiver<Said<T>>, until: Instant) -> Said<T> {
+    within(answer, until).unwrap_or(Err(HypervisorError::Timeout(Sent::Unknown)))
+}
+
+fn within<T>(answer: &Receiver<T>, until: Instant) -> Option<T> {
+    let left = until.saturating_duration_since(Instant::now());
+    answer.recv_timeout(left).ok()
+}
+
+fn unread(error: &AgentOpError) -> AgentCheck {
+    AgentCheck::fail("policy", error.detail())
 }
 
 fn kvm(parts: &Parts) -> AgentCheck {
@@ -115,11 +152,11 @@ fn kvm(parts: &Parts) -> AgentCheck {
     }
 }
 
-fn libvirt(said: &Result<Said, HypervisorError>) -> AgentCheck {
+fn libvirt(said: &Said<HypervisorVersion>) -> AgentCheck {
     let id = "libvirt";
     match said {
         Err(error) => AgentCheck::fail(id, format!("libvirt does not answer: {error}")),
-        Ok((version, _)) => {
+        Ok(version) => {
             let told = format!("libvirt {} and QEMU {}", version.libvirt, version.qemu);
             let row = match is_recent(&version.libvirt) {
                 true => AgentCheck::ok(id, told),
@@ -131,9 +168,9 @@ fn libvirt(said: &Result<Said, HypervisorError>) -> AgentCheck {
     }
 }
 
-fn isolation(parts: &Parts, said: Result<Said, HypervisorError>) -> AgentCheck {
+fn isolation(parts: &Parts, confined: Said<Option<Confinement>>) -> AgentCheck {
     let id = "isolation";
-    match said.and_then(|(_, confined)| confined) {
+    match confined {
         Ok(Some(model)) => AgentCheck::ok(
             id,
             format!("libvirt keeps the machines apart with {}", model.model()),
@@ -153,18 +190,33 @@ fn isolation(parts: &Parts, said: Result<Said, HypervisorError>) -> AgentCheck {
     }
 }
 
-fn storages(parts: &Parts, policy: &NodePolicy) -> AgentCheck {
-    let faults = policy.storages.iter().filter_map(|(name, path)| {
-        let begun = Instant::now();
-        let found = parts.facts.storage(path);
-        let took = begun.elapsed();
-        let opened = Storage::open(policy, name).map(drop);
-        let (status, fault) = storage_fault(found, took, opened)?;
+fn looked_at(parts: &Parts, policy: &NodePolicy) -> Vec<(String, Receiver<Option<Fault>>)> {
+    let policy = Arc::new(policy.clone());
+    let look = |(name, path): (&String, &PathBuf)| {
+        let (sender, answer) = mpsc::channel();
+        let (facts, policy) = (parts.facts.clone(), policy.clone());
+        let (storage, path) = (name.clone(), path.clone());
+        thread::spawn(move || {
+            let begun = Instant::now();
+            let found = facts.storage(&path);
+            let took = begun.elapsed();
+            let opened = Storage::open(&policy, &storage).map(drop);
+            let _ = sender.send(storage_fault(found, took, opened));
+        });
+        (name.clone(), answer)
+    };
+    policy.storages.iter().map(look).collect()
+}
+
+fn storages(looked: &[(String, Receiver<Option<Fault>>)], until: Instant) -> AgentCheck {
+    let faults = looked.iter().filter_map(|(name, answer)| {
+        let silent = || Some((CheckStatus::Fail, SILENT.to_owned()));
+        let (status, fault) = within(answer, until).unwrap_or_else(silent)?;
         Some((status, format!("{name}: {fault}")))
     });
     row(
         "storages",
-        policy.storages.keys(),
+        looked.iter().map(|(name, _)| name),
         faults.collect(),
         NO_STORAGE,
     )
@@ -174,7 +226,7 @@ fn storage_fault(
     found: StorageFacts,
     took: Duration,
     opened: Result<(), AgentOpError>,
-) -> Option<(CheckStatus, String)> {
+) -> Option<Fault> {
     let fault = match (found, opened) {
         (StorageFacts { present: false, .. }, _) => {
             "its directory is not there, or is a link or a file".to_owned()
@@ -232,7 +284,7 @@ fn bridges(parts: &Parts, policy: &NodePolicy) -> AgentCheck {
 fn row<'a>(
     id: &str,
     names: impl Iterator<Item = &'a String>,
-    faults: Vec<(CheckStatus, String)>,
+    faults: Vec<Fault>,
     none: &str,
 ) -> AgentCheck {
     let names: Vec<&str> = names.map(String::as_str).collect();
@@ -313,11 +365,10 @@ fn is_recent(libvirt: &str) -> bool {
 #[cfg(all(test, feature = "testing"))]
 mod tests {
     use std::fs;
-    use std::sync::Arc;
 
     use super::*;
     use crate::scope::{Scope, Site};
-    use crate::testing::{FakeFacts, FakeHypervisor, HypervisorCall};
+    use crate::testing::{Break, FakeFacts, FakeHypervisor, HypervisorCall};
 
     const LIMIT: Duration = Duration::from_secs(20);
     const HELD: &str = "libvirt-daemon libvirt hold installed 12.9.0-1~bpo13+1\nqemu-utils qemu hold installed 1:11.1.4+ds-1~bpo13+2\n";
@@ -390,8 +441,44 @@ mod tests {
             assert_eq!(node.rows(stage, Some(&scope)), fine, "{stage:?}");
         }
         assert_eq!(node.rows(CheckStage::Ready, None).len(), 2);
+        for stage in [CheckStage::Start, CheckStage::Running] {
+            let rows = node.rows(stage, None);
+            assert_eq!(rows, [("kvm".to_owned(), CheckStatus::Ok)], "{stage:?}");
+        }
         let broken = Scope(json!({ "storages": { "local": "srv" } }));
         assert_eq!(node.failing(&broken), ["policy"]);
+    }
+
+    #[test]
+    fn a_new_version_starts_on_a_node_that_lost_its_virtualization_or_its_libvirt() {
+        let (node, site) = (Node::new(), Site::new());
+        let scope = site.scope();
+        node.facts.change(|facts| facts.kvm = false);
+        node.hypervisor.disconnect();
+        for (stage, status) in [
+            (CheckStage::Ready, CheckStatus::Fail),
+            (CheckStage::Start, CheckStatus::Warn),
+        ] {
+            let rows = node.rows(stage, Some(&scope));
+            let ids = ["kvm", "libvirt"].map(|id| (id.to_owned(), status));
+            assert_eq!(rows, ids, "{stage:?}");
+        }
+    }
+
+    #[test]
+    fn a_server_nobody_prepared_for_machines_is_one_warning_and_libvirt_is_not_asked() {
+        let (node, site) = (Node::new(), Site::new());
+        let gone = HypervisorError::Timeout(Sent::No);
+        node.facts.change(|facts| facts.kvm = false);
+        node.hypervisor
+            .fail_next(HypervisorCall::Version, gone, Break::Before);
+        let shipped = Scope(json!({ "storages": {}, "bridges": {} }));
+        for stage in [CheckStage::Start, CheckStage::Running] {
+            let rows = node.rows(stage, Some(&shipped));
+            assert_eq!(rows, [("prepared".to_owned(), CheckStatus::Warn)]);
+        }
+        node.facts.change(|facts| facts.kvm = true);
+        assert_eq!(node.failing(&site.scope()), ["libvirt"]);
     }
 
     #[test]
@@ -418,8 +505,12 @@ mod tests {
         assert_eq!(node.failing(&scope), ["bridges"]);
         node.facts.change(|facts| facts.bridges.clear());
         assert_eq!(node.failing(&scope), ["bridges"]);
-        let empty = Scope(json!({}));
-        assert_eq!(node.failing(&empty), ["storages", "bridges"]);
+        let mut half = site.scope();
+        half.0["bridges"] = json!({});
+        assert_eq!(node.failing(&half), ["bridges"]);
+        half.0["storages"] = json!({});
+        half.0["bridges"] = json!({ "lan": { "untagged": true } });
+        assert_eq!(node.failing(&half), ["storages", "bridges"]);
     }
 
     #[test]
@@ -434,16 +525,34 @@ mod tests {
         ] {
             assert_eq!(is_recent(version), is_fine, "{version:?}");
         }
-        let node = Node::new();
-        let policy = NodePolicy::without_section().unwrap();
-        let begun = Instant::now();
-        node.hypervisor
-            .before_call(HypervisorCall::Version, 1, |_| {
-                thread::sleep(Duration::from_secs(5));
-            });
-        let late = asked(&node.parts, &policy, Duration::from_millis(600));
-        assert_eq!(late, Err(HypervisorError::Timeout(Sent::Unknown)));
-        assert!(begun.elapsed() < Duration::from_secs(4));
+        for (slow, failing) in [
+            (HypervisorCall::Version, "libvirt"),
+            (HypervisorCall::Confinement, "isolation"),
+        ] {
+            let (node, site) = (Node::new(), Site::new());
+            let begun = Instant::now();
+            node.hypervisor
+                .before_call(slow, 1, |_| thread::sleep(Duration::from_secs(10)));
+            let installed = Ok(Installed::of(HELD));
+            let limit = LEFT_TO_ANSWER + Duration::from_secs(2);
+            let rows = running(&node.parts, &site.policy(), installed, limit);
+            let failed = rows.iter().filter(|row| row.status != CheckStatus::Ok);
+            let failed: Vec<&str> = failed.map(|row| row.id.as_str()).collect();
+            assert_eq!(failed, [failing]);
+            assert!(begun.elapsed() < Duration::from_secs(8));
+        }
+    }
+
+    #[test]
+    fn a_storage_whose_disk_hangs_is_named_and_does_not_hold_the_others_up() {
+        let (fine, answer) = mpsc::channel();
+        fine.send(None).unwrap();
+        let (_hangs, silence) = mpsc::channel();
+        let looked = [("fast".to_owned(), answer), ("slow".to_owned(), silence)];
+        let row = storages(&looked, Instant::now());
+        assert_eq!(row.status, CheckStatus::Fail);
+        assert_eq!(row.detail, format!("slow: {SILENT}"));
+        assert_eq!(row.params["names"], json!(["fast", "slow"]));
     }
 
     #[test]
