@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{
     Mutex as Lock, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard,
-    OwnedSemaphorePermit, RwLock, Semaphore,
+    OwnedSemaphorePermit, RwLock, RwLockReadGuard, Semaphore,
 };
 
 use super::turns::{Object, Turn, Turns};
@@ -19,8 +19,14 @@ pub(super) struct Locks {
     turns: Arc<Turns>,
     changes: Arc<Semaphore>,
     host: Arc<Lock<()>>,
-    accounts: Arc<RwLock<()>>,
+    accounts: Arc<RwLock<u64>>,
     reads: Mutex<BTreeMap<String, Arc<Semaphore>>>,
+}
+
+#[derive(Default)]
+pub(super) struct AccountsSeen {
+    lock: Arc<RwLock<u64>>,
+    turns: Option<u64>,
 }
 
 pub(crate) struct Claim {
@@ -43,8 +49,8 @@ enum Gate {
     Turn(Arc<Turns>, BTreeSet<Object>),
     Place(Arc<Semaphore>),
     Host(Arc<Lock<()>>),
-    Shared(Arc<RwLock<()>>),
-    Alone(Arc<RwLock<()>>),
+    Shared(Arc<RwLock<u64>>),
+    Alone(Arc<RwLock<u64>>),
 }
 
 pub(crate) struct Held {
@@ -56,8 +62,16 @@ enum Guard {
     Turn(Turn),
     Place { _permit: OwnedSemaphorePermit },
     Host { _guard: OwnedMutexGuard<()> },
-    Shared { _guard: OwnedRwLockReadGuard<()> },
-    Alone { _guard: OwnedRwLockWriteGuard<()> },
+    Shared { _guard: OwnedRwLockReadGuard<u64> },
+    Alone { _guard: Alone },
+}
+
+struct Alone(OwnedRwLockWriteGuard<u64>);
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        *self.0 = self.0.wrapping_add(1);
+    }
 }
 
 impl Default for Locks {
@@ -129,6 +143,13 @@ impl Locks {
         )
     }
 
+    pub(super) fn accounts_seen(&self) -> AccountsSeen {
+        AccountsSeen {
+            lock: Arc::clone(&self.accounts),
+            turns: self.accounts.try_read().ok().map(|turns| *turns),
+        }
+    }
+
     fn turn(&self, objects: impl IntoIterator<Item = Object>) -> Step {
         let objects: BTreeSet<Object> = objects.into_iter().collect();
         let mut names = objects.iter().map(ToString::to_string);
@@ -155,6 +176,21 @@ impl Locks {
     pub(super) fn entries(&self) -> (usize, usize) {
         let reads = self.reads.lock().unwrap();
         (self.turns.count(), reads.len())
+    }
+}
+
+impl AccountsSeen {
+    pub(super) fn unchanged(&self) -> Result<RwLockReadGuard<'_, u64>, Failure> {
+        self.lock
+            .try_read()
+            .ok()
+            .filter(|turns| self.turns == Some(**turns))
+            .ok_or_else(|| {
+                Failure::new(
+                    ERROR_BUSY,
+                    "an account is being deleted, waits for its deletion or was deleted since the operation began, so nothing starts as an account; ask again",
+                )
+            })
     }
 }
 
@@ -256,7 +292,7 @@ impl Step {
                 _guard: Arc::clone(lock).read_owned().await,
             },
             Gate::Alone(lock) => Guard::Alone {
-                _guard: Arc::clone(lock).write_owned().await,
+                _guard: Alone(Arc::clone(lock).write_owned().await),
             },
         })
     }
@@ -349,6 +385,26 @@ mod tests {
         let _held = poll(&mut call(locks.objects(object("vm", "a")))).unwrap();
         assert!(poll(&mut call(locks.objects(object("vm", "a")))).is_none());
         assert!(poll(&mut call(locks.objects(object("backup", "a")))).is_some());
+    }
+
+    #[test]
+    fn a_start_as_an_account_never_waits_and_is_refused_until_an_operation_begins_after_the_deletion()
+     {
+        let locks = Locks::default();
+        let before = locks.accounts_seen();
+        let starting = before.unchanged().unwrap();
+        let mut deletion = call(locks.host().then(locks.accounts_alone()));
+        assert!(poll(&mut deletion).is_none());
+        assert_eq!(before.unchanged().unwrap_err().key, ERROR_BUSY);
+        drop(starting);
+        let deleting = poll(&mut deletion).unwrap();
+        let during = locks.accounts_seen();
+        assert_eq!(during.unchanged().unwrap_err().key, ERROR_BUSY);
+        drop(deleting);
+        for seen in [&before, &during] {
+            assert_eq!(seen.unchanged().unwrap_err().key, ERROR_BUSY);
+        }
+        assert!(locks.accounts_seen().unchanged().is_ok());
     }
 
     #[test]

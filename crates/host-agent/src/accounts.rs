@@ -3,6 +3,8 @@ use crate::process;
 use crate::protocol::{ERROR_EXEC_FAILED, Failure};
 
 const NOT_FOUND: i32 = 2;
+const SHADOW_FIELDS: usize = 9;
+const EXPIRES: usize = 7;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct User {
@@ -18,6 +20,12 @@ pub(crate) struct Group {
     pub(crate) name: String,
     pub(crate) gid: u32,
     pub(crate) members: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Expiry {
+    Never,
+    Day(u32),
 }
 
 pub(crate) struct Accounts<'a> {
@@ -45,6 +53,21 @@ impl<'a> Accounts<'a> {
 
     pub(crate) fn groups(&self) -> Result<Vec<Group>, Failure> {
         self.lookup("group", None, parse_group)
+    }
+
+    pub(crate) fn expiry(&self, name: &str) -> Result<Option<Expiry>, Failure> {
+        self.lookup("shadow", Some(name), parse_expiry)
+            .map(|found| {
+                found
+                    .into_iter()
+                    .find_map(|(found, expiry)| (found == name).then_some(expiry))
+            })
+            .map_err(|failure| {
+                Failure::new(
+                    &failure.key,
+                    format!("the day the account {name} expires could not be looked up"),
+                )
+            })
     }
 
     fn lookup<T>(
@@ -105,6 +128,18 @@ fn parse_group(line: &str) -> Option<Group> {
     })
 }
 
+fn parse_expiry(line: &str) -> Option<(String, Expiry)> {
+    let fields: Vec<&str> = line.split(':').collect();
+    if fields.len() != SHADOW_FIELDS {
+        return None;
+    }
+    let expiry = match fields[EXPIRES] {
+        "" => Expiry::Never,
+        day => Expiry::Day(day.parse().ok()?),
+    };
+    Some((fields[0].to_owned(), expiry))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +175,20 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(parse_group("x:y"), None);
+    }
+
+    #[test]
+    fn the_day_an_account_expires_is_read_and_a_line_that_does_not_tell_it_is_no_answer() {
+        for (line, expiry) in [
+            ("hp_a:!:20000:0:99999:7:::", Some(Expiry::Never)),
+            ("hp_a:!:20000:0:99999:7::1:", Some(Expiry::Day(1))),
+            ("hp_a:!:20000:0:99999:7::0:", Some(Expiry::Day(0))),
+            ("hp_a:!:20000:0:99999:7::-1:", None),
+            ("hp_a:!:20000:0:99999:7::soon:", None),
+            ("hp_a:!:20000:0:99999:7:1", None),
+        ] {
+            let told = parse_expiry(line);
+            assert_eq!(told, expiry.map(|day| ("hp_a".to_owned(), day)), "{line}");
+        }
     }
 }

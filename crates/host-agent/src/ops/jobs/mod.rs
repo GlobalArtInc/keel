@@ -1,3 +1,4 @@
+mod account;
 mod end;
 mod handed;
 mod record;
@@ -10,8 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use keel_types::{AgentJob, JobPhase, JobState};
+use keel_types::{AgentJob, JobPhase, JobState, JobUser};
 
+use self::account::Account;
 use self::handed::Handed;
 use self::record::{Credentials, Record, Started};
 use self::unit::{Placement, Shown};
@@ -33,6 +35,10 @@ const SWEEP_LIMIT: usize = 16;
 const LOG_LINES: usize = 200;
 const LOG_LIMIT: usize = 64 * 1024;
 const STDERR_LIMIT: usize = 2 * 1024;
+const STOPS_IN_THE_WAY: &str = "is destructive";
+const START_TRIES: usize = 50;
+const START_PAUSE: Duration = Duration::from_millis(100);
+const NOT_LOADED: i32 = 5;
 
 type Key = (String, String);
 
@@ -134,8 +140,16 @@ impl<'a> Jobs<'a> {
             slot.record.remove()?;
         }
         self.sweep();
+        let admitted = match &job.user {
+            JobUser::Account { name } => {
+                let unchanged = self.call.accounts_seen.unchanged()?;
+                Some((Account::admitted(self.call, name)?, unchanged))
+            }
+            _ => None,
+        };
+        let account = admitted.as_ref().map(|(account, _)| account);
         self.admit(&slot)?;
-        slot.launch(job, digest, &program, handed)
+        slot.launch(job, digest, &program, handed, account)
     }
 
     fn program(&self, job: &AgentJob) -> Result<PathBuf, Failure> {
@@ -161,16 +175,20 @@ impl<'a> Jobs<'a> {
         let started = slot.started()?;
         slot.booted()?;
         let journalctl = &self.call.policy.tools().journalctl;
+        let mut arguments = vec![
+            "--quiet".to_owned(),
+            format!("--unit={}", slot.unit),
+            format!("--since=@{}", started.started_at.timestamp()),
+            format!("--lines={}", lines.min(LOG_LINES)),
+            "--output=cat".to_owned(),
+            "--no-pager".to_owned(),
+        ];
+        if let Some(journal) = &started.journal {
+            arguments.push(format!("--namespace={journal}"));
+        }
         let output = process::tool(
             journalctl,
-            [
-                "--quiet".to_owned(),
-                format!("--unit={}", slot.unit),
-                format!("--since=@{}", started.started_at.timestamp()),
-                format!("--lines={}", lines.min(LOG_LINES)),
-                "--output=cat".to_owned(),
-                "--no-pager".to_owned(),
-            ],
+            &arguments,
             &[],
             self.call.policy.timeout(tool::JOURNALCTL),
         )?;
@@ -374,10 +392,15 @@ impl Slot<'_> {
     }
 
     fn systemctl<const N: usize>(&self, args: [&str; N]) -> Result<Output, Failure> {
+        let output = self.said_by_systemctl(args)?;
+        process::checked(&self.call.policy.tools().systemctl, output)
+    }
+
+    fn said_by_systemctl<const N: usize>(&self, args: [&str; N]) -> Result<Output, Failure> {
         self.booted()?;
         let systemctl = &self.call.policy.tools().systemctl;
         let timeout = self.call.policy.timeout(tool::SYSTEMCTL);
-        process::checked(systemctl, process::tool(systemctl, args, &[], timeout)?)
+        process::tool(systemctl, args, &[], timeout)
     }
 
     fn ask(&self) -> Result<Shown, Failure> {
@@ -446,9 +469,10 @@ impl Slot<'_> {
         digest: String,
         program: &Path,
         handed: Handed,
+        account: Option<&Account>,
     ) -> Result<JobState, Failure> {
         let tools = self.call.policy.tools();
-        let started = Started::now(digest, self.unit.clone());
+        let started = Started::now(digest, self.unit.clone(), job.journal.clone());
         let prepared = self.record.begin(&started).and_then(|()| {
             let hosts = unit::hosts(job)
                 .map(|text| self.record.place_hosts(&text))
@@ -456,29 +480,30 @@ impl Slot<'_> {
             let arguments = unit::arguments(
                 job,
                 &Placement {
+                    product: self.call.product_id,
                     label: &self.label,
                     program,
                     credentials: &Credentials::dir(&tools.credentials, &self.label),
                     files: &handed.paths(),
                     folder: handed.folder(),
                     hosts: hosts.as_deref(),
+                    account,
                 },
             )?;
-            let credentials =
-                Credentials::place(&tools.credentials, &self.label, &job.credentials)?;
+            let credentials = Credentials::place(&tools.credentials, &self.label, job)?;
             Ok((arguments, credentials))
         });
         let (arguments, credentials) = match prepared {
             Ok(prepared) => prepared,
             Err(failure) => return Err(self.withdrawn(failure)),
         };
-        let ran = process::tool(
-            &tools.systemd_run,
-            &arguments,
-            &[],
-            self.call.policy.timeout(tool::SYSTEMD_RUN),
-        );
+        let ran = self.run(&arguments);
         drop(credentials);
+        let doubtful = match &ran {
+            Ok(output) => !output.status.success(),
+            Err(failure) => failure.key != ERROR_UNAVAILABLE,
+        };
+        let may_have_run = account.is_some() && doubtful && self.end_a_doubtful_start();
         let failure = match ran {
             Ok(output) if output.status.success() => {
                 return Ok(JobState::new(JobPhase::Running, started.started_at));
@@ -489,7 +514,11 @@ impl Slot<'_> {
                     self.keep_handed(handed);
                     return Err(failure);
                 }
-                failure
+                if finds_a_stop_in_the_way(&output) {
+                    failure.rekeyed(ERROR_BUSY)
+                } else {
+                    failure
+                }
             }
             Err(failure) if failure.key == ERROR_TIMEOUT => {
                 self.keep_handed(handed);
@@ -497,6 +526,9 @@ impl Slot<'_> {
             }
             Err(failure) => failure,
         };
+        if may_have_run {
+            return Err(failure);
+        }
         if failure.key != ERROR_UNAVAILABLE {
             match self.ask() {
                 Ok(Shown::Running(_)) => {
@@ -521,12 +553,50 @@ impl Slot<'_> {
         Err(self.withdrawn(failure))
     }
 
+    fn run(&self, arguments: &[String]) -> Result<Output, Failure> {
+        let systemd_run = &self.call.policy.tools().systemd_run;
+        let limit = self.call.policy.timeout(tool::SYSTEMD_RUN);
+        for _ in 1..START_TRIES {
+            let ran = process::tool(systemd_run, arguments, &[], limit)?;
+            if !finds_a_stop_in_the_way(&ran) {
+                return Ok(ran);
+            }
+            std::thread::sleep(START_PAUSE);
+        }
+        process::tool(systemd_run, arguments, &[], limit)
+    }
+
+    fn end_a_doubtful_start(&self) -> bool {
+        let shown = self.ask();
+        let stopped = self
+            .said_by_systemctl(["stop", &self.unit])
+            .and_then(|output| match output.status.code() {
+                Some(NOT_LOADED) => Ok(output),
+                _ => process::checked(&self.call.policy.tools().systemctl, output),
+            });
+        if let Err(failure) = stopped {
+            tracing::warn!(job = %self.label, detail = %failure.detail, "a job of an account did not start as it should, and its service was not stopped");
+        }
+        match shown.and_then(|shown| Ok((shown, self.record.ended()?))) {
+            Ok((shown, ended)) => shown != Shown::Absent || ended.is_some(),
+            Err(failure) => {
+                tracing::warn!(job = %self.label, detail = %failure.detail, "a job of an account did not start as it should, and whether it ran is not known, so its record stays");
+                true
+            }
+        }
+    }
+
     fn withdrawn(&self, failure: Failure) -> Failure {
         if let Err(left) = self.record.remove() {
             tracing::error!(job = %self.label, detail = %left.detail, "could not remove the record of a job that did not start");
         }
         failure
     }
+}
+
+fn finds_a_stop_in_the_way(output: &Output) -> bool {
+    output.status.code().is_some_and(|code| code != 0)
+        && String::from_utf8_lossy(&output.stderr).contains(STOPS_IN_THE_WAY)
 }
 
 fn refused(program: &Path, output: &Output) -> Failure {
@@ -558,7 +628,7 @@ fn attempt(lock: &Mutex<()>) -> Option<MutexGuard<'_, ()>> {
 mod tests {
     use std::fs;
     use std::io;
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
     use std::time::SystemTime;
 
@@ -569,6 +639,7 @@ mod tests {
     use crate::agent::Agent;
     use crate::attest::{self, Message};
     use crate::ops::Context;
+    use crate::ops::locks::{self, Claim};
     use crate::protocol::{ERROR_ARGS, ERROR_IO, ERROR_POLICY};
     use crate::stub::write_tool;
 
@@ -593,6 +664,7 @@ case $1 in
   list-units) for file in ROOT/units/*; do echo "${file##*/} loaded active running a job"; done ;;
 esac
 "#;
+    const GETENT: &str = "#!/bin/sh\ncat \"ROOT/$1\"\n";
     const JOURNALCTL: &str = "#!/bin/sh\necho \"journalctl $*\" >> ROOT/calls\ncat ROOT/journal\n";
     const STARTS: &str = "printf 'LoadState=loaded\\nActiveState=active\\nStatusText=copying 40%%\\n' > \"ROOT/units/$unit\"\n";
 
@@ -615,13 +687,22 @@ esac
                 context: Self::context(dir.path(), seconds),
                 dir,
             };
-            for name in ["units", "booted"] {
+            for name in ["units", "booted", "homes", "homes/alice"] {
                 fs::create_dir(site.root().join(name)).unwrap();
+                fs::set_permissions(site.root().join(name), fs::Permissions::from_mode(0o755))
+                    .unwrap();
             }
+            let uid = Self::uid(site.root());
+            site.write(
+                "passwd",
+                &format!("alice:x:{uid}:{uid}::ROOT/homes/alice:/usr/sbin/nologin\n"),
+            );
+            site.write("shadow", "alice:!:20000:0:99999:7:::\n");
             for (name, body) in [
                 ("systemd-run", SYSTEMD_RUN),
                 ("systemctl", SYSTEMCTL),
                 ("journalctl", JOURNALCTL),
+                ("getent", GETENT),
             ] {
                 write_tool(&site.root().join(name), &site.rooted(body));
             }
@@ -633,10 +714,15 @@ esac
 
         fn policy(root: &Path, seconds: u64) -> Policy {
             Policy::parse(&format!(
-                "policy:\n  tools: {{ systemd_run: {root}/systemd-run, systemctl: {root}/systemctl, journalctl: {root}/journalctl, agent_dir: {root}/state, jobs: {root}/state/jobs, credentials: {root}/credentials, units: {root}/system }}\n  timeouts: {{ tools: {{ systemd_run: {seconds} }} }}\n  products:\n    vm: {{}}\n    demo: {{}}\n    odd-name: {{}}\n",
+                "policy:\n  uid_range: {{ from: 100000, to: 100009 }}\n  file_roots: {{ homes: {root}/homes }}\n  tools: {{ systemd_run: {root}/systemd-run, systemctl: {root}/systemctl, journalctl: {root}/journalctl, getent: {root}/getent, agent_dir: {root}/state, jobs: {root}/state/jobs, credentials: {root}/credentials, units: {root}/system }}\n  timeouts: {{ tools: {{ systemd_run: {seconds} }} }}\n  products:\n    vm: {{}}\n    demo: {{}}\n    odd-name: {{}}\n    panel: {{ names: bare, home_roots: [homes] }}\n",
                 root = root.display()
             ))
             .unwrap()
+            .allotting(Self::uid(root), Self::uid(root))
+        }
+
+        fn uid(root: &Path) -> u32 {
+            fs::metadata(root).unwrap().uid()
         }
 
         fn context(root: &Path, seconds: u64) -> Context {
@@ -674,6 +760,15 @@ esac
 
         fn start(&self, job: &AgentJob) -> Result<JobState, Failure> {
             self.with("vm", |jobs| jobs.start(job))
+        }
+
+        fn start_as_alice(&self, id: &str) -> Result<JobState, Failure> {
+            self.with("panel", |jobs| jobs.start(&as_alice(id)))
+        }
+
+        fn deletion(&self) -> Claim {
+            let locks = &self.context.locks;
+            locks.host().then(locks.accounts_alone())
         }
 
         fn state(&self, id: &str) -> JobState {
@@ -744,6 +839,16 @@ esac
             "/usr/bin/cp",
             JobLimits::new(1 << 30, Duration::from_secs(60)),
         )
+    }
+
+    fn as_alice(id: &str) -> AgentJob {
+        let mut job = job(id)
+            .user(JobUser::Account {
+                name: "alice".to_owned(),
+            })
+            .network(JobNetwork::Full);
+        job.limits = job.limits.tasks(16);
+        job
     }
 
     #[test]
@@ -863,6 +968,22 @@ esac
     }
 
     #[test]
+    fn a_start_systemd_refuses_for_a_stop_in_the_way_is_tried_again() {
+        let site = Site::new();
+        let closing = "echo 'Transaction for a.service/start is destructive (sync@keel-tasks.service has a stop job queued).' >&2\nexit 1\n";
+        site.write(
+            "run",
+            &format!("if [ $(grep -c systemd-run ROOT/calls) -lt 3 ]; then\n{closing}fi\n{STARTS}"),
+        );
+        site.start(&job("a").journal("keel-tasks")).unwrap();
+        assert_eq!(site.calls("systemd-run"), 3);
+        site.write("run", closing);
+        let refused = site.start(&job("b").journal("keel-tasks")).unwrap_err();
+        assert_eq!(refused.key, ERROR_BUSY);
+        assert!(!site.record("b").exists());
+    }
+
+    #[test]
     fn a_start_cut_short_keeps_the_record_and_the_open_files_until_the_job_is_known_to_be_over() {
         let site = Site::patient(2);
         let disk = site.root().join("disk");
@@ -890,6 +1011,141 @@ esac
             assert_eq!(site.handed(), 0, "{id}");
         }
         assert_eq!(site.calls("systemd-run"), 2);
+    }
+
+    #[test]
+    fn a_job_of_an_account_starts_while_the_account_is_open_and_leaves_nothing_when_refused() {
+        let site = Site::new();
+        site.write("shadow", "alice:!:20000:0:99999:7::1:\n");
+        assert_eq!(site.start_as_alice("a").unwrap_err().key, ERROR_POLICY);
+        for made in ["state", "system", "credentials"] {
+            assert!(!site.root().join(made).exists(), "{made}");
+        }
+        assert_eq!(site.calls("systemd-run"), 0);
+        site.write("shadow", "alice:!:20000:0:99999:7:::\n");
+        site.write(
+            "run",
+            &format!("ls -d ROOT/credentials/* >> ROOT/seen\n{STARTS}"),
+        );
+        site.start_as_alice("a").unwrap();
+        let uid = Site::uid(site.root());
+        let argv = site.read("argv");
+        for argument in [
+            "--property=User=alice".to_owned(),
+            format!("--property=Slice=keel-panel-{uid}.slice"),
+        ] {
+            assert!(argv.lines().any(|line| line == argument), "{argv}");
+        }
+        assert!(
+            site.read("seen")
+                .ends_with("credentials/keel-job-panel-a\n")
+        );
+        assert_eq!(site.credentials(), 0);
+        site.write("shadow", "alice:!:20000:0:99999:7::1:\n");
+        assert_eq!(site.start_as_alice("a").unwrap().phase, JobPhase::Running);
+        assert_eq!(site.calls("systemd-run"), 1);
+    }
+
+    #[test]
+    fn nothing_starts_as_an_account_during_a_deletion_nor_by_an_operation_that_began_before_its_end()
+     {
+        let site = Site::new();
+        let patience = Duration::from_secs(30);
+        let before = site.context.call("panel").unwrap();
+        let deletion = locks::held(&site.deletion(), patience).unwrap();
+        let during = site.context.call("panel").unwrap();
+        assert_eq!(site.start_as_alice("a").unwrap_err().key, ERROR_BUSY);
+        site.start(&job("a")).unwrap();
+        drop(deletion);
+        for call in [&before, &during] {
+            let refused = Jobs::of(call).start(&as_alice("a")).unwrap_err();
+            assert_eq!(refused.key, ERROR_BUSY);
+        }
+        assert_eq!(site.calls("systemd-run"), 1);
+        assert!(!site.root().join("state/jobs/panel").exists());
+        site.start_as_alice("a").unwrap();
+        let _deletion = locks::held(&site.deletion(), patience).unwrap();
+        assert_eq!(site.start_as_alice("a").unwrap().phase, JobPhase::Running);
+        assert_eq!(site.calls("systemd-run"), 2);
+    }
+
+    #[test]
+    fn a_deletion_waits_until_a_job_of_an_account_started_and_not_until_it_ended() {
+        let site = Site::new();
+        site.write(
+            "run",
+            &format!("while [ ! -e ROOT/go ]; do sleep 0.01; done\n{STARTS}"),
+        );
+        std::thread::scope(|scope| {
+            let starting = scope.spawn(|| site.start_as_alice("a"));
+            while site.calls("systemd-run") == 0 {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let early = locks::held(&site.deletion(), Duration::from_millis(200));
+            assert_eq!(early.err().unwrap().key, ERROR_BUSY);
+            site.write("go", "");
+            starting.join().unwrap().unwrap();
+        });
+        locks::held(&site.deletion(), Duration::from_secs(30)).unwrap();
+        let state = site.with("panel", |jobs| jobs.state("a")).unwrap();
+        assert_eq!(state.phase, JobPhase::Running);
+    }
+
+    #[test]
+    fn a_start_as_an_account_that_did_not_end_well_is_stopped_and_never_runs_its_program_twice() {
+        let site = Site::patient(2);
+        site.write(
+            "stop",
+            "[ -z \"$(ls ROOT/credentials)\" ] || exit 1\nrm -f \"ROOT/units/$unit\"\necho \"stopped $unit\" >> ROOT/seen\n",
+        );
+        let there = format!("{STARTS}exit 1\n");
+        for (id, run, key, kept) in [
+            ("timeout", "exec sleep 30\n", ERROR_TIMEOUT, true),
+            ("signal", "kill -KILL $$\n", ERROR_EXEC_FAILED, true),
+            ("exit", "exit 1\n", ERROR_EXEC_FAILED, false),
+            ("there", there.as_str(), ERROR_EXEC_FAILED, true),
+            (
+                "over",
+                "echo 'exit-code exited 3' > ROOT/state/jobs/panel/over/ended\nexit 1\n",
+                ERROR_EXEC_FAILED,
+                true,
+            ),
+        ] {
+            site.write("run", run);
+            assert_eq!(site.start_as_alice(id).unwrap_err().key, key, "{id}");
+            let stop = format!("stopped keel-job-panel-{id}.service\n");
+            assert!(site.read("seen").ends_with(&stop), "{id}");
+            assert_eq!(site.credentials(), 0, "{id}");
+            let record = site.root().join("state/jobs/panel").join(id);
+            assert_eq!(record.exists(), kept, "{id}");
+            if kept {
+                let runs = site.calls("systemd-run");
+                let again = site.start_as_alice(id).unwrap();
+                assert_ne!(again.phase, JobPhase::Running, "{id}");
+                assert_eq!(site.calls("systemd-run"), runs, "{id}");
+            }
+        }
+        assert_eq!(site.calls("systemctl stop --no-block"), 0);
+        site.start(&job("temporary")).unwrap_err();
+        assert_eq!(site.calls("systemctl stop"), 5);
+    }
+
+    #[test]
+    fn a_start_as_an_account_warns_of_a_service_that_did_not_stop_and_not_of_one_never_there() {
+        let site = Site::new();
+        site.write("run", "exit 1\n");
+        for (id, code, warned) in [("absent", NOT_LOADED, false), ("stays", 1, true)] {
+            site.write("stop", &format!("echo 'a reason' >&2\nexit {code}\n"));
+            let journal = Journal::default();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(journal.clone())
+                .finish();
+            tracing::subscriber::with_default(subscriber, || {
+                site.start_as_alice(id).unwrap_err();
+            });
+            let logged = String::from_utf8(held(&journal.0).clone()).unwrap();
+            assert_eq!(logged.contains("was not stopped"), warned, "{id}: {logged}");
+        }
     }
 
     #[test]
@@ -1303,6 +1559,26 @@ esac
         assert!(site.read("calls").ends_with(&format!(
             "journalctl --quiet --unit=keel-job-vm-a.service --since=@{started} --lines=200 --output=cat --no-pager\n"
         )));
+    }
+
+    #[test]
+    fn the_journal_of_a_job_is_kept_in_its_record_and_a_job_without_one_leaves_the_record_of_old() {
+        let site = Site::new();
+        site.write("journal", "a step\n");
+        site.start(&job("a").journal("keel-tasks")).unwrap();
+        site.start(&job("b")).unwrap();
+        for (id, command) in [
+            ("a", " --no-pager --namespace=keel-tasks\n"),
+            ("b", " --no-pager\n"),
+        ] {
+            site.with("vm", |jobs| jobs.log(id, 10)).unwrap();
+            let calls = site.read("calls");
+            assert!(calls.ends_with(command), "{id}: {calls}");
+        }
+        let record = fs::read(site.record("b").join("job.json")).unwrap();
+        let record: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&record).unwrap();
+        let fields: Vec<&str> = record.keys().map(String::as_str).collect();
+        assert_eq!(fields, ["digest", "started_at", "unit", "version"]);
     }
 
     #[test]

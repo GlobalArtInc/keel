@@ -563,6 +563,40 @@ jobs:
       - name: The operations on a live engine
         run: products/containers/crates/containers-agent/tests/live.sh ${{ matrix.engine }}
 
+  agent-jobs:
+    name: jobs of the agent on Debian 12 and 13
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && contains(needs.scope.outputs.crates, 'keel-host-agent') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Build the test of the jobs as one static file
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          cargo test --no-run --target x86_64-unknown-linux-musl \
+            -p keel-host-agent --test jobs_systemd --message-format json >"$RUNNER_TEMP/built.json"
+          jobs=$(jq -r 'select(.target.name? == "jobs_systemd") | .executable // empty' "$RUNNER_TEMP/built.json")
+          test -x "$jobs"
+          echo "JOBS=$jobs" >>"$GITHUB_ENV"
+
+      - name: The jobs of the agent against the systemd of each
+        run: hack/jobs-stand/run.sh "$JOBS"
+
   guard-rules:
     name: firewall rules on the kernel of Debian 13
     needs: scope

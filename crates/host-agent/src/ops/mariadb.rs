@@ -1245,6 +1245,7 @@ mod tests {
             naming: policy.naming(product).unwrap(),
             product_id: product,
             jobs: &crate::ops::jobs::Table::default(),
+            accounts_seen: Default::default(),
         };
         body(&call)
     }

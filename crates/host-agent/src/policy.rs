@@ -999,6 +999,12 @@ impl Policy {
         self.uid_range
     }
 
+    #[cfg(test)]
+    pub(crate) fn allotting(mut self, from: u32, to: u32) -> Self {
+        self.uid_range = Some(UidRange { from, to });
+        self
+    }
+
     pub(crate) fn product(&self, id: &str) -> Option<&Product> {
         self.products.get(id).map(|section| &section.product)
     }

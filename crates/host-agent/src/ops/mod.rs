@@ -199,6 +199,7 @@ struct Call<'a> {
     naming: &'a Naming,
     product_id: &'a str,
     jobs: &'a jobs::Table,
+    accounts_seen: locks::AccountsSeen,
 }
 
 struct Listing<'c> {
@@ -578,6 +579,7 @@ impl Context {
             naming,
             product_id,
             jobs: &self.jobs,
+            accounts_seen: self.locks.accounts_seen(),
         })
     }
 }

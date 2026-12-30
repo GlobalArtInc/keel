@@ -73,6 +73,7 @@ impl Live {
             naming: policy.naming("panel").unwrap(),
             product_id: "panel",
             jobs: &crate::ops::jobs::Table::default(),
+            accounts_seen: Default::default(),
         };
         let statement: Statement = serde_json::from_value(args).unwrap();
         exec_held(&call, statement)

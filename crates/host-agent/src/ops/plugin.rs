@@ -117,6 +117,7 @@ pub(super) fn account(context: &Arc<Context>, args: Account) -> Result<Value, Fa
         naming: &naming,
         product_id: SECTION,
         jobs: &context.jobs,
+        accounts_seen: context.locks.accounts_seen(),
     };
     user::create(context, &call, Create::plain(name))
 }

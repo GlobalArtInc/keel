@@ -23,6 +23,7 @@ pub struct AgentJob {
     pub files: Vec<JobFile>,
     pub folder: Option<PathBuf>,
     pub hosts: Vec<(String, IpAddr)>,
+    pub journal: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,9 @@ pub enum JobUser {
     Temporary,
     Root {
         writable: Vec<PathBuf>,
+    },
+    Account {
+        name: String,
     },
 }
 
@@ -117,6 +121,7 @@ impl AgentJob {
             files: Vec::new(),
             folder: None,
             hosts: Vec::new(),
+            journal: None,
         }
     }
 
@@ -180,6 +185,11 @@ impl AgentJob {
 
     pub fn hosts(mut self, hosts: Vec<(String, IpAddr)>) -> Self {
         self.hosts = hosts;
+        self
+    }
+
+    pub fn journal(mut self, name: impl Into<String>) -> Self {
+        self.journal = Some(name.into());
         self
     }
 }
@@ -254,6 +264,7 @@ mod tests {
         assert_eq!(job.args, ["a", "b"]);
         assert_eq!(job.env["STEP"], "2");
         assert_eq!((job.tool, job.folder, job.hosts), (None, None, Vec::new()));
+        assert_eq!(job.journal, None);
     }
 
     #[test]

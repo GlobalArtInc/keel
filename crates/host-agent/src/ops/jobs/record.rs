@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
-use keel_types::JobCredential;
+use keel_types::{AgentJob, JobUser};
 use nix::fcntl::OFlag;
 use nix::unistd::geteuid;
 use serde::{Deserialize, Serialize};
@@ -42,15 +42,18 @@ pub(super) struct Started {
     pub(super) digest: String,
     pub(super) unit: String,
     pub(super) started_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) journal: Option<String>,
 }
 
 impl Started {
-    pub(super) fn now(digest: String, unit: String) -> Self {
+    pub(super) fn now(digest: String, unit: String, journal: Option<String>) -> Self {
         Self {
             version: VERSION,
             digest,
             unit,
             started_at: Utc::now(),
+            journal,
         }
     }
 }
@@ -184,12 +187,9 @@ impl Credentials {
         root.join(label)
     }
 
-    pub(super) fn place(
-        root: &Path,
-        label: &str,
-        credentials: &[JobCredential],
-    ) -> Result<Option<Self>, Failure> {
-        if credentials.is_empty() {
+    pub(super) fn place(root: &Path, label: &str, job: &AgentJob) -> Result<Option<Self>, Failure> {
+        let of_an_account = matches!(job.user, JobUser::Account { .. });
+        if job.credentials.is_empty() && !of_an_account {
             return Ok(None);
         }
         if let Some(parent) = root.parent() {
@@ -200,7 +200,7 @@ impl Credentials {
         clear(&dir)?;
         made(&dir, DIR_MODE)?;
         let placed = Self { dir };
-        for credential in credentials {
+        for credential in &job.credentials {
             let path = placed.dir.join(&credential.name);
             written(&path, &credential.bytes)
                 .map_err(|error| Failure::io(path.display(), &error))?;

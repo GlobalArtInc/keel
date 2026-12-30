@@ -716,7 +716,8 @@ other by a lock of the accounts, which both take last: a deletion waits for the 
 list that comes later waits for the deletion. `host.home.way` works as a process of the account too, but
 does not take that lock: it keeps what it holds until its process is gone, which has no limit, and such
 a wait must not hold up the deletion of any account. A deletion ends a look as every other process of
-the account.
+the account. The start of a job of an account takes the lock beside the lists and without a wait, see
+"A job of an account".
 
 Every call is answered within its limit, which covers the wait and the work:
 
@@ -800,24 +801,71 @@ decides what may run, and a product sees its own jobs only.
 | `id` | 1 to 64 lowercase letters, digits and `-`, no `-` at either end; the unit is `keel-job-<product>-<id>.service` |
 | program, `args`, `env` | an absolute path, no shell in between, or a program of the product inside `keel` itself, `AgentJob::tool` ([13-cluster.md](13-cluster.md#agenttool-a-program-of-the-product)); at most 32 KiB each and 128 KiB together. Variables that steer a program of root, such as `LD_*`, are refused. They are visible to every user of the host (`systemctl show`, the unit file), so a secret never goes there |
 | `limits` | memory and run time are mandatory, the run time at most 7 days; processor, number of tasks (at least 16, and one more for every file) and size of a written file are optional |
-| `user` | `Temporary`, the default: a user that exists while the job runs, without capabilities and devices; or `Root { writable }`, which may write under the at most 64 paths it names |
+| `user` | `Temporary`, the default: a user that exists while the job runs, without capabilities and devices; `Root { writable }`, which may write under the at most 64 paths it names; or `Account { name }`, an account of the product, see "A job of an account" |
 | `network` | `None`, the default; `Only(addresses)`, at most 64, none of them loopback, unspecified, multicast or IPv4-mapped; or `Full`. An address the host itself holds on an interface is not refused, and a job given one reaches the services of the host that listen there |
 | `credential` | a name and at most 64 KiB, read by the program from `$CREDENTIALS_DIRECTORY` |
 | `folder` | at most one directory where a job of a temporary user writes files that stay, such as the target of a backup. It belongs to root and to a group other than that of root, is not writable by everybody, and no part of its path is a link, `.` or `..`. The job is a member of that group while it runs and may do whatever the group may, so the product names a folder whose group was made for it and opens nothing else on the host. The agent does not check that: it takes any group but that of root. The group needs a name on the host, since systemd does not start a service in a group known by its number alone. What the job makes is open to the group (`UMask=0007`) and belongs to it when the folder carries the setgid bit; without the bit the next job, which is another user, cannot read it. There is no such folder below `/home`, `/root`, `/tmp` and `/var/tmp`, which are hidden from a job or its own. A job of root has its writable paths instead and is refused with a folder |
 | `hosts` | names of hosts with the address each leads to, at most 16 names and 64 pairs, for a job with a list of addresses: the servers of names are not on the list, so a name leads nowhere without this. A name is one of the DNS, `localhost` excepted, and an address is one from the list. The names become the `/etc/hosts` of the job, with `localhost` in front; the host's own is not changed and not read. A name that is not there may still be answered by the resolver of the host where the host asks one through its socket, as with `nss-resolve`; what the job reaches is limited by the list either way |
+| `journal` | a journal of its own for the output, a namespace of journald: `keel-` and at most 24 lowercase letters, digits and `-`. `log` reads it there, and it is not in the journal of the host. How much of it is kept is up to the `journald@<name>.conf` of whoever names it. Debian 13 writes such a journal out when the last job in it ends and refuses a start meanwhile, so the agent tries again for five seconds and then answers `host.error.busy` |
 | `file` | at most 32; a regular file or a block device opened for the job, from descriptor 3 in the order given, so that a temporary user works on a disk it could not open. The program works on the descriptor itself: opening `/proc/self/fd/3` checks the rights on the file again, so for a temporary user it fails on a file of root with mode 0600 and works where the mode gives the access to everyone. The directories on the way to the file are not checked then, so a file with such a mode is kept in a directory of root with mode 0700. The agent opens the file in its own view of the host, where `/home` and `/root` are hidden and `/tmp` is its own, and follows no link in any part of the path. It needs systemd 253; Debian 12 has 252 and refuses the start |
 | `socket` | a listening socket the job is connected to, counted and numbered among the files; whose it may be is in [13-cluster.md](13-cluster.md#agenttool-a-program-of-the-product). It lies in one of the directories `tools.job_sockets` of the policy names, `/run/keel-link` alone by default; any other is refused with `host.error.args` |
 
-Whatever the user, the file system is read-only but for the paths named, `/home` is hidden, `/tmp`
-and `/var/tmp` are the job's own and go with it, and privileges cannot be gained. Where the host
-keeps `/tmp` in memory, as Debian 13 does, what a job writes there counts as its memory until its
-end is recorded; one that fills its limit with it leaves the last step no room and reads as `lost`,
-so large files go to `/var/tmp`, or to a writable path when they are to stay. For a job of root this
-limits accidents and is no boundary: root finds ways around it, so what comes from a customer is
-worked on by a temporary user, and the writable paths of a job of root lie where only root writes. A
-list of addresses needs BPF, and systemd says nothing where the kernel does not give it: the service
-would run with the whole network. So a job with a list first tries an address outside of it, and
-where that goes through the start is refused with `host.error.unavailable`.
+For a temporary user and for root the file system is read-only but for the paths named, `/home` is
+hidden, `/tmp` and `/var/tmp` are the job's own and go with it, and privileges cannot be gained.
+Where the host keeps `/tmp` in memory, as Debian 13 does, what a job writes there counts as its
+memory until its end is recorded; one that fills its limit with it leaves the last step no room and
+reads as `lost`, so large files go to `/var/tmp`, or to a writable path when they are to stay. For a
+job of root this limits accidents and is no boundary: root finds ways around it, so what comes from
+a customer is worked on by a temporary user, and the writable paths of a job of root lie where only
+root writes. A list of addresses needs BPF, and systemd says nothing where the kernel does not give
+it: the service would run with the whole network. So a job with a list first tries an address
+outside of it, and where that goes through the start is refused with `host.error.unavailable`.
+
+#### A job of an account
+
+`JobUser::Account { name }` runs a program as a hosting account, the way its own processes run. The
+caller gives the name alone; the agent takes the uid, the group and the home from `passwd` at the
+start and refuses unless it knows all of this:
+
+- the name is one the product may use, as for `host.user.*`, and the uid and the primary group lie
+  in the `uid_range`;
+- the account is not closed: the day it expires is not set or is still to come. Its password lock
+  says nothing, since an account of the agent never had a password. A suspension and
+  `host.user.delete` both set that day to one long past;
+- the home lies directly in a home root of the product, is no link and belongs to the account.
+
+The job is the account with the groups `/etc/group` gives it, as in its sites, starts in the home
+and has `HOME`, `USER`, `LOGNAME`, `SHELL=/bin/sh`, `PATH=/usr/local/bin:/usr/bin:/bin` and
+`LANG=C.UTF-8`; `env` adds to them and names none of them. The shell of the account is not asked, so
+one with `nologin` runs jobs. The job sees the file system as the account does and no process of
+another user, has no capability and no swap, half the usual weight of processor and disk, and lies in
+the slice `keel-<product>-<uid>.slice`, where a product limits an account as a whole. The number of
+its tasks is mandatory. Its end takes every process it left behind, in the background too. It cannot
+report a `status`: what a customer runs would extend its own run time by the same way.
+
+Privileges can be gained through a file that gives them, unlike in the other jobs: `sendmail` hands a
+letter to the queue through a program with the group of Postfix. Every property that forbids it to a
+service without root, a narrower network among them, is absent, so the `network` is `Full` and nothing
+else. `file`, `socket`, `folder` and `hosts` are refused, since the agent would open them as root, and
+so is a tool of the product: other processes of the account could steer it and speak for it. A
+`credential` is read by the account, by its other processes as well while the job runs.
+
+A start holds the lock of the accounts from the first look at the account until systemd answered, not
+while the job runs. It never waits for that lock: during a deletion, while one waits, and in an
+operation that began before the end of one, it is refused with `host.error.busy`, and a later call
+finds out what became of the account. So an operation that holds the lock itself is refused or goes
+on, but never waits for itself, and a deletion finds the processes of every job started before it. An
+operation that read of an account after it began never starts a job as the next one with that name or
+uid. What was decided before is not covered: an operation that waited for a deletion begins after it
+with a fresh look, and a name its caller chose earlier is by then whoever has it.
+
+A start that did not end well is stopped under the same lock, and one systemd gets to later finds its
+directory of credentials gone and does not run. When the service was there, has ended or could not
+be asked for, the start answers its error and the record stays, so the same `start` answers what
+became of the job and never runs the program twice. A suspension does not take the lock: who
+suspends an account cancels its jobs afterwards.
+
+#### Secrets and records
 
 A secret is written to `/run/keel-agent/credentials`, readable by root, for the time of the start
 and deleted whatever became of it; the agent empties the directory when it starts. It is in no
@@ -826,10 +874,10 @@ systemd may log them.
 
 The record of a job is `/var/lib/keel-agent/jobs/<product>/<id>`, root's alone:
 
-- `job.json`, the time of the start and a digest of what was asked, without the values of the
-  credentials. A second `start` with the same job answers the state of the first, which makes it
-  safe to repeat after a lost answer as long as the record is kept; another job under the same id is
-  `host.error.exists`;
+- `job.json`, the time of the start, the journal of the job when it has its own, and a digest of
+  what was asked, without the values of the credentials. A second `start` with the same job answers
+  the state of the first, which makes it safe to repeat after a lost answer as long as the record is
+  kept; another job under the same id is `host.error.exists`;
 - `hosts`, the `/etc/hosts` of a job that names hosts, mode 0644;
 - `cancelled`, the mark of `cancel`;
 - `ended` and `report`, written by root as the last step of the service: how it ended, and the last
@@ -858,7 +906,7 @@ the job and the same `start` never runs it twice. A product has at most 64 unfin
 `host.error.busy` beyond. `forget` removes the record of a job that ended; one nobody forgets goes
 after 7 days, a lost one 14 days after its start. The operations on one job exclude each other, but
 for `log`, which only reads; they take no lock of "Locks and the answer limit" by themselves, that
-is up to the operation that calls them.
+is up to the operation that calls them, but for the start of a job of an account.
 
 A task of the kernel drives a job: it starts it under an id derived from its own, keeps the id in
 its checkpoint, asks for the state every few seconds and reports the status text as its progress.
