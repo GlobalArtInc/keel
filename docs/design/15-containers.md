@@ -2193,10 +2193,16 @@ erases it.
 
 | Function | Parameters | Answer |
 |----------|------------|--------|
-| `containers.app.catalog` | none | the applications with their fields, memory in MiB, `fits` and `whyNot` |
+| `containers.app.catalog` | none | the applications with their fields, memory in MiB, the memory limit of every service in MiB (`limits`), `fits` and `whyNot` |
 | `containers.app.defaults` | `app` | the free name, the hosting users, the address, `warnings` and `blockers` |
 | `containers.app.install` | `app`, `domain`, `user`, `fields`, `name`, `letsEncrypt`, `dnsRecord`, `ip`, `ip6` | `id`, `name`, `url`, `task` |
 | `containers.app.retry` | `id` | `id`, `step` it goes on from, `task` |
 | `containers.app.remove` | `id`, `data`, `confirm` | `id`, `task`, `left` |
-| `containers.app.list`, `.get` | a list query; `id` | the state, the step, the failure, the addresses, whether the password waits, whether the stack was changed by hand (null when the caller may not read stacks), `canRetry` and `canRemove` |
+| `containers.app.list`, `.get` | a list query; `id` | the state, the step, the failure, the addresses, whether the password waits, whether the stack was changed by hand (null when the caller may not read stacks), `canRetry`, `canRemove` and `removal`, `keep` or `data` while a removal runs or after it failed |
+| `containers.app.get` | `id` | also `installedAt`; the certificate with `state`, `note` and `until` (null when the caller may not read publications); `dnsRecord`, true once an installation that asked for a record has ended; `stage`; `operation`, the task that applies the stack while the installation is at `setup` or `start` (null when the caller may not read stacks) |
+
+`stage` is what the installation is doing, read from the step: `check` at `prepare`; `download` or
+`prepare` at `setup`, as an image of the first phase is missing on the server or not; `start` once the
+first phase is over; `open` at `publish`; `done` at the end. The engine is asked only for the
+difference between `download` and `prepare`, and when it does not answer the stage is `prepare`.
 | `containers.app.password` | `id` | `login` and `password`, once |

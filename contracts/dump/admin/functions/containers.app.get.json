@@ -61,6 +61,16 @@
       "canRemove": {
         "type": "boolean"
       },
+      "removal": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ContainersAppTaking"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "error": {
         "anyOf": [
           {
@@ -123,6 +133,29 @@
             "type": "null"
           }
         ]
+      },
+      "installedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "dnsRecord": {
+        "type": "boolean"
+      },
+      "stage": {
+        "$ref": "#/$defs/ContainersAppStage"
+      },
+      "operation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskLink"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -140,9 +173,18 @@
       "adminLogin",
       "passwordWaiting",
       "volumes",
-      "backedUp"
+      "backedUp",
+      "dnsRecord",
+      "stage"
     ],
     "$defs": {
+      "ContainersAppTaking": {
+        "type": "string",
+        "enum": [
+          "keep",
+          "data"
+        ]
+      },
       "ContainersAppMessage": {
         "type": "object",
         "properties": {
@@ -174,6 +216,13 @@
               "string",
               "null"
             ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -196,6 +245,17 @@
         "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
         "minLength": 26,
         "maxLength": 26
+      },
+      "ContainersAppStage": {
+        "type": "string",
+        "enum": [
+          "check",
+          "download",
+          "prepare",
+          "start",
+          "open",
+          "done"
+        ]
       }
     }
   }

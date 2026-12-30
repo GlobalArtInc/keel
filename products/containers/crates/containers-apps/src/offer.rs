@@ -11,7 +11,7 @@ use crate::install::UNKNOWN_APP;
 use crate::machine::{Machine, ready};
 use crate::manifest::{App, Category, FieldKind};
 use crate::place::Taken;
-use crate::shelf::Shelf;
+use crate::shelf::{Limit, Shelf};
 use crate::words::Message;
 
 const CATALOG: &str = "containers.app.catalog";
@@ -49,6 +49,7 @@ struct Offer {
     website: String,
     license: String,
     memory: Memory,
+    limits: Vec<Limit>,
     disk: u64,
     fields: Vec<Field>,
     fits: bool,
@@ -92,7 +93,7 @@ struct Defaults {
 }
 
 impl Offer {
-    fn of(app: &App, why_not: Option<Message>) -> Self {
+    fn of(app: &App, limits: &[Limit], why_not: Option<Message>) -> Self {
         Self {
             id: app.id.clone(),
             name: app.name.clone(),
@@ -109,6 +110,7 @@ impl Offer {
                 least: app.memory.least,
                 advised: app.memory.advised,
             },
+            limits: limits.to_vec(),
             disk: app.disk,
             fields: app
                 .fields
@@ -150,7 +152,8 @@ pub(crate) fn catalog(shelf: &Arc<Shelf>) -> FunctionDef {
                     error.map(|error| Message::told(&error, texts.as_ref(), lang))
                 };
                 let apps = shelf.apps().iter();
-                Ok(apps.map(|app| Offer::of(app, why_not(app))).collect())
+                let offer = |app: &App| Offer::of(app, shelf.limits(&app.id), why_not(app));
+                Ok(apps.map(offer).collect())
             }
         })
 }

@@ -1,4 +1,5 @@
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde_json;
 use keel::sdk::system::{SecretCipher, Texts};
@@ -8,11 +9,14 @@ use keel_containers_publish::api::HOSTING_OFF;
 
 use crate::access::STACK_GET;
 use crate::entity::{
-    FAILED, INSTALLING, KEPT, Options, REMOVING, RUNNING, app, listing, may_be_removed,
+    DONE, FAILED, INSTALLING, KEPT, Options, PREPARE, PUBLISH, REMOVING, RUNNING, SETUP, START,
+    app, listing, may_be_removed,
 };
 use crate::kept::described;
+use crate::manifest::App;
 use crate::password::is_waiting;
 use crate::place::volumes_of;
+use crate::run::not_pulled;
 use crate::words::Message;
 use crate::{READ, install};
 
@@ -50,6 +54,35 @@ struct Listed {
     changed_by_hand: Option<bool>,
     can_retry: bool,
     can_remove: bool,
+    removal: Option<Taking>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersAppTaking",
+    rename_all = "lowercase"
+)]
+enum Taking {
+    Keep,
+    Data,
+}
+
+#[derive(Clone, Copy, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "ContainersAppStage",
+    rename_all = "lowercase"
+)]
+enum Stage {
+    Check,
+    Download,
+    Prepare,
+    Start,
+    Open,
+    Done,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -73,6 +106,10 @@ struct Shown {
     backed_up: bool,
     certificate: Option<Certificate>,
     task: Option<TaskLink>,
+    installed_at: Option<DateTime<Utc>>,
+    dns_record: bool,
+    stage: Stage,
+    operation: Option<TaskLink>,
 }
 
 #[derive(Clone, Serialize, JsonSchema)]
@@ -81,6 +118,7 @@ struct Shown {
 struct Certificate {
     state: String,
     note: Option<String>,
+    until: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -90,10 +128,11 @@ struct Stack {
 }
 
 #[derive(Deserialize)]
-#[serde(crate = "keel::sdk::serde")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 struct Published {
     domain: Option<String>,
     certificate: Option<String>,
+    certificate_until: Option<DateTime<Utc>>,
     note: Option<String>,
 }
 
@@ -125,6 +164,7 @@ impl ListSource for Apps {
                 changed_by_hand: changed_by_hand.await?,
                 can_retry: options.may_be_retried(&row.state, row.setup_done),
                 can_remove: may_be_removed(&row.state),
+                removal: taking(&options, &row.state),
                 id: row.id,
                 app: row.app,
                 name: row.name,
@@ -220,7 +260,13 @@ async fn show(call: &Call<Pick>) -> Result<Shown> {
         &options,
     )
     .await?;
+    let stage = stage(call, &row, &app).await;
+    let operation = operation(call, &row, &options).await?;
     Ok(Shown {
+        installed_at: row.installed_at,
+        dns_record: options.dns_record && row.installed_at.is_some(),
+        stage,
+        operation,
         error: error.map(|reason| Message::of(reason, texts.as_ref(), lang)),
         sign_in: (row.state == RUNNING).then(|| format!("{url}{}", app.publish.sign_in)),
         password_waiting: is_waiting(&row, now),
@@ -235,6 +281,7 @@ async fn show(call: &Call<Pick>) -> Result<Shown> {
         row: Listed {
             can_retry: options.may_be_retried(&row.state, row.setup_done),
             can_remove: may_be_removed(&row.state),
+            removal: taking(&options, &row.state),
             id: row.id,
             app: row.app,
             name: row.name,
@@ -245,6 +292,58 @@ async fn show(call: &Call<Pick>) -> Result<Shown> {
             changed_by_hand,
         },
     })
+}
+
+fn taking(options: &Options, state: &str) -> Option<Taking> {
+    let removal = options
+        .removal
+        .filter(|_| [REMOVING, FAILED].contains(&state))?;
+    Some(if removal.data {
+        Taking::Data
+    } else {
+        Taking::Keep
+    })
+}
+
+async fn stage(call: &Call<Pick>, row: &app::Model, app: &App) -> Stage {
+    match row.step.as_str() {
+        PREPARE => Stage::Check,
+        SETUP if !row.setup_done => match not_pulled(call, &app.setup).await {
+            Ok(Some(_)) => Stage::Download,
+            Ok(None) => Stage::Prepare,
+            Err(error) => {
+                tracing::warn!(app = row.id, %error, "whether the images are pulled is not known");
+                Stage::Prepare
+            }
+        },
+        SETUP | START => Stage::Start,
+        PUBLISH => Stage::Open,
+        DONE => Stage::Done,
+        step => {
+            tracing::warn!(app = row.id, step, "the step is not known");
+            Stage::Prepare
+        }
+    }
+}
+
+async fn operation(
+    call: &Call<Pick>,
+    row: &app::Model,
+    options: &Options,
+) -> Result<Option<TaskLink>> {
+    let is_applying = row.state == INSTALLING && [SETUP, START].contains(&row.step.as_str());
+    let is_told = is_applying && call.principal().scope.admits(STACK_GET);
+    let (Some(task), Some(stack), true) = (options.ordered, row.stack_id.as_deref(), is_told)
+    else {
+        return Ok(None);
+    };
+    match call.invoke(STACK_GET, json!({ "id": stack })).await {
+        Ok(_) => Ok(Some(TaskLink { id: task })),
+        Err(error) if [ErrorCode::NotFound, ErrorCode::Forbidden].contains(&error.code()) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 async fn changed_by_hand<P>(
@@ -284,6 +383,7 @@ async fn certificate(call: &Call<Pick>, row: &app::Model) -> Result<Option<Certi
         Some(Certificate {
             state: one.certificate?,
             note: one.note,
+            until: one.certificate_until,
         })
     }))
 }

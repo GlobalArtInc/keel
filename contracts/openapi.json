@@ -10546,6 +10546,16 @@
                         "canRemove": {
                           "type": "boolean"
                         },
+                        "removal": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ContainersAppTaking"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "error": {
                           "anyOf": [
                             {
@@ -10608,6 +10618,29 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "installedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "dnsRecord": {
+                          "type": "boolean"
+                        },
+                        "stage": {
+                          "$ref": "#/components/schemas/ContainersAppStage"
+                        },
+                        "operation": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskLink"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -10625,7 +10658,9 @@
                         "adminLogin",
                         "passwordWaiting",
                         "volumes",
-                        "backedUp"
+                        "backedUp",
+                        "dnsRecord",
+                        "stage"
                       ]
                     },
                     "meta": {
@@ -81521,6 +81556,13 @@
               "string",
               "null"
             ]
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -81578,6 +81620,23 @@
           "volume",
           "image",
           "dns_record"
+        ]
+      },
+      "ContainersAppLimit": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "service",
+          "memory"
         ]
       },
       "ContainersAppMemory": {
@@ -81648,6 +81707,12 @@
           "memory": {
             "$ref": "#/components/schemas/ContainersAppMemory"
           },
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainersAppLimit"
+            }
+          },
           "disk": {
             "type": "integer",
             "format": "uint64",
@@ -81682,6 +81747,7 @@
           "website",
           "license",
           "memory",
+          "limits",
           "disk",
           "fields",
           "fits"
@@ -81722,6 +81788,16 @@
           },
           "canRemove": {
             "type": "boolean"
+          },
+          "removal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContainersAppTaking"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -81734,6 +81810,24 @@
           "version",
           "canRetry",
           "canRemove"
+        ]
+      },
+      "ContainersAppStage": {
+        "type": "string",
+        "enum": [
+          "check",
+          "download",
+          "prepare",
+          "start",
+          "open",
+          "done"
+        ]
+      },
+      "ContainersAppTaking": {
+        "type": "string",
+        "enum": [
+          "keep",
+          "data"
         ]
       },
       "ContainersContainerHealth": {

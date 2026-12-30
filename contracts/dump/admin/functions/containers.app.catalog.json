@@ -48,6 +48,12 @@
           "memory": {
             "$ref": "#/$defs/ContainersAppMemory"
           },
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ContainersAppLimit"
+            }
+          },
           "disk": {
             "type": "integer",
             "format": "uint64",
@@ -82,6 +88,7 @@
           "website",
           "license",
           "memory",
+          "limits",
           "disk",
           "fields",
           "fits"
@@ -104,6 +111,23 @@
         "required": [
           "least",
           "advised"
+        ]
+      },
+      "ContainersAppLimit": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "memory": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "service",
+          "memory"
         ]
       },
       "ContainersAppField": {
