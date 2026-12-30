@@ -163,7 +163,7 @@ check "a stored update.channel is kept and named" test "$(updates_from stable 0.
 check "an unreachable setting asks for nothing when the channel is stable" test "$(updates_from refused 0.6.2)" = "refused stable"
 check "an unreachable setting does not stop install.sh" test "$(updates_from refused 0.8.0-rc.1 --channel beta)" = "refused beta"
 check "uninstall.sh removes the agent and control sockets" grep -qF 'SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")' deploy/uninstall.sh
-check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$SCHEDULE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB"; do' deploy/uninstall.sh
+check "uninstall.sh removes the key of the agent, the records and the credentials of the jobs with the data" grep -qF 'for path in "$ETC" "$RUN" "$SOFTWARE" "$SCHEDULE" "$AGENT" "$AGENT_RUN" "$GUARD_LIB" "${TASK_LOGS[@]}"; do' deploy/uninstall.sh
 uninstall_line() {
   grep -nFm1 "$1" deploy/uninstall.sh | cut -d: -f1
 }
@@ -1301,6 +1301,10 @@ NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
 NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
 NODE_STATE=$dir/state
 JOBS_DROP_IN_DIR=$dir/jobs.d
+TASK_LIMITS_DIR=$UNIT_DIR/keel-panel-.slice.d
+TASK_LIMITS=$TASK_LIMITS_DIR/limits.conf
+TASK_JOURNAL=$dir/journald@keel-tasks.conf
+TASK_LOGS=("$dir/logs/"*.keel-tasks)
 GUARD_LIB=$dir/guard
 SOCKETS=("$dir/agent.sock")
 has_systemd() { return 0; }
@@ -1338,9 +1342,12 @@ ln -s versions/a "$node_dir/guard/current"
 ln -s versions/b "$node_dir/guard/next"
 ln -s versions/b "$node_dir/guard/asked"
 touch "$node_dir/table"
+mkdir -p "$node_dir/units/keel-panel-.slice.d" "$node_dir/logs/a.keel-tasks" "$node_dir/logs/a"
+touch "$node_dir/units/keel-panel-.slice.d/limits.conf" "$node_dir/journald@keel-tasks.conf"
 touch "$node_dir/units/keel-privileged.service.d/keel-node.conf" "$node_dir/state/identity.json" "$node_dir/units/keel-guard.service"
 check "uninstall.sh runs on a node" uninstall_under "$node_dir" keep
 check "uninstall.sh removes the drop-in of a node and keeps its key" test ! -e "$node_dir/units/keel-privileged.service.d" -a -f "$node_dir/state/identity.json"
+check "uninstall.sh removes the limits of the tasks of the accounts and keeps their output" test ! -e "$node_dir/units/keel-panel-.slice.d" -a ! -e "$node_dir/journald@keel-tasks.conf" -a -d "$node_dir/logs/a.keel-tasks"
 check "uninstall.sh removes the unit of the firewall" test ! -e "$node_dir/units/keel-guard.service"
 check "uninstall.sh keeps the versions of the rules and nothing that puts one of them in force" test "$(cd "$node_dir/guard" && echo * versions/*)" = "versions versions/a versions/b"
 check "uninstall.sh says that the firewall goes off and what is kept" test "$(grep -cE '^==> turning the firewall of keel off$|^The versions of the rules of the firewall are kept in |^None of them is in force: ' "$node_dir/out")" = "3"
@@ -1362,6 +1369,7 @@ check "uninstall.sh runs where the firewall is off" uninstall_under "$node_dir" 
 check "uninstall.sh does not speak of turning off a firewall that is off" test "$(grep -cE '^==> turning the firewall|^warning: ' "$node_dir/out")" = "0"
 check "uninstall.sh --purge runs on a node" uninstall_under "$node_dir" purge
 check "uninstall.sh --purge removes the rules of the firewall" test ! -e "$node_dir/guard"
+check "uninstall.sh --purge removes the output of the tasks and no other journal" test ! -e "$node_dir/logs/a.keel-tasks" -a -d "$node_dir/logs/a"
 check "uninstall.sh --purge removes the key of a node" test ! -e "$node_dir/state"
 check "uninstall.sh names the paths install.sh --node makes" test "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/install.sh)" = "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/uninstall.sh)"
 rm -rf "$node_dir"
@@ -1380,6 +1388,7 @@ NODE_STATE=$dir/state
 UNIT_DIR=$dir/units
 LINK=$dir/keel
 GUARD_LIB=$dir/guard
+TASK_LOGS=("$dir/logs/"*.keel-tasks)
 id() { echo 0; }
 nft() { return 1; }
 has_containers_setup() { return 1; }

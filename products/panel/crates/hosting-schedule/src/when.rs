@@ -1,8 +1,10 @@
+use croner::Cron;
 use croner::parser::{CronParser, Seconds, Year};
-use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::chrono_tz::Tz;
 
 pub(crate) const LINE_MAX: usize = 256;
+const COUNT_MAX: u32 = 1000;
 const DAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
@@ -41,6 +43,18 @@ pub enum Unfit {
     Never,
 }
 
+pub(crate) struct Times {
+    cron: Cron,
+    zone: Tz,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Due {
+    pub(crate) many: u32,
+    pub(crate) before: Option<DateTime<Utc>>,
+    pub(crate) last: DateTime<Utc>,
+}
+
 struct Field {
     name: &'static str,
     least: u8,
@@ -49,34 +63,71 @@ struct Field {
 }
 
 pub fn next(schedule: &str, timezone: &str, after: DateTime<Utc>) -> Result<DateTime<Utc>, Unfit> {
-    let zone: Tz = timezone.parse().map_err(|_| Unfit::Timezone)?;
-    let given: Vec<&str> = schedule
-        .split([' ', '\t'])
-        .filter(|f| !f.is_empty())
-        .collect();
-    if schedule.len() > LINE_MAX || given.len() != FIELDS.len() {
-        return Err(Unfit::Fields);
+    Times::of(schedule, timezone)?.after(after)
+}
+
+impl Times {
+    pub(crate) fn of(schedule: &str, timezone: &str) -> Result<Self, Unfit> {
+        let zone: Tz = timezone.parse().map_err(|_| Unfit::Timezone)?;
+        let given: Vec<&str> = schedule
+            .split([' ', '\t'])
+            .filter(|f| !f.is_empty())
+            .collect();
+        if schedule.len() > LINE_MAX || given.len() != FIELDS.len() {
+            return Err(Unfit::Fields);
+        }
+        if let Some((field, _)) = FIELDS
+            .iter()
+            .zip(&given)
+            .find(|(field, text)| !field.takes(text))
+        {
+            return Err(Unfit::Field(field.name));
+        }
+        let days = [given[2], given[4]];
+        if !days.contains(&"*") && days.iter().any(|field| field.starts_with('*')) {
+            return Err(Unfit::Days);
+        }
+        let cron = CronParser::builder()
+            .seconds(Seconds::Disallowed)
+            .year(Year::Disallowed)
+            .build()
+            .parse(&given.join(" "))
+            .map_err(|_| Unfit::Fields)?;
+        Ok(Self { cron, zone })
     }
-    if let Some((field, _)) = FIELDS
-        .iter()
-        .zip(&given)
-        .find(|(field, text)| !field.takes(text))
-    {
-        return Err(Unfit::Field(field.name));
+
+    pub(crate) fn after(&self, after: DateTime<Utc>) -> Result<DateTime<Utc>, Unfit> {
+        self.cron
+            .find_next_occurrence(&after.with_timezone(&self.zone), false)
+            .map(|next| next.with_timezone(&Utc))
+            .map_err(|_| Unfit::Never)
     }
-    let days = [given[2], given[4]];
-    if !days.contains(&"*") && days.iter().any(|field| field.starts_with('*')) {
-        return Err(Unfit::Days);
+
+    pub(crate) fn due(
+        &self,
+        after: DateTime<Utc>,
+        now: DateTime<Utc>,
+        recent: TimeDelta,
+    ) -> Result<Option<Due>, Unfit> {
+        let (mut due, mut at): (Option<Due>, _) = (None, after);
+        loop {
+            let next = self.after(at)?;
+            if next > now || next <= at {
+                return Ok(due);
+            }
+            let many = due.map_or(0, |due| due.many).saturating_add(1);
+            due = Some(Due {
+                many,
+                before: due.map(|due| due.last),
+                last: next,
+            });
+            at = if many == COUNT_MAX {
+                next.max(now - recent)
+            } else {
+                next
+            };
+        }
     }
-    CronParser::builder()
-        .seconds(Seconds::Disallowed)
-        .year(Year::Disallowed)
-        .build()
-        .parse(&given.join(" "))
-        .map_err(|_| Unfit::Fields)?
-        .find_next_occurrence(&after.with_timezone(&zone), false)
-        .map(|next| next.with_timezone(&Utc))
-        .map_err(|_| Unfit::Never)
 }
 
 impl Field {
@@ -199,6 +250,38 @@ mod tests {
         }
         for zone in ["", "Mars/Olympus", "europe/budapest", "+02:00"] {
             assert_eq!(next("0 0 * * *", zone, at(monday)), Err(Unfit::Timezone));
+        }
+    }
+
+    #[test]
+    fn what_is_due_is_counted_up_to_a_thousand_and_its_last_time_is_exact() {
+        let times = Times::of("*/5 * * * *", ZONE).unwrap();
+        let recent = TimeDelta::minutes(15);
+        let due = |after: &str, now: &str| {
+            let due = times.due(at(after), at(now), recent).unwrap();
+            due.map(|due| (due.many, due.last.format("%d %H:%M").to_string()))
+        };
+        for (after, now, told) in [
+            ("2027-01-04T00:00:00Z", "2027-01-04T00:04:59Z", None),
+            (
+                "2027-01-04T00:00:00Z",
+                "2027-01-04T00:05:00Z",
+                Some((1, "04 00:05")),
+            ),
+            (
+                "2027-01-04T00:00:00Z",
+                "2027-01-04T00:17:00Z",
+                Some((3, "04 00:15")),
+            ),
+            ("2027-01-04T01:00:00Z", "2027-01-04T00:17:00Z", None),
+            (
+                "2026-01-04T00:00:00Z",
+                "2027-01-04T00:01:00Z",
+                Some((1003, "04 00:00")),
+            ),
+        ] {
+            let told = told.map(|(many, last)| (many, last.to_owned()));
+            assert_eq!(due(after, now), told, "{after} {now}");
         }
     }
 

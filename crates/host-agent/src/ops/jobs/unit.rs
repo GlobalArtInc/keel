@@ -58,6 +58,8 @@ const STATUS_TEXT: &str = "StatusText=";
 const START_PRE: &str = "ExecStartPre=";
 const UNENFORCED_EXIT: &str = "code=exited ; status=77 ";
 const PROBE: &str = "/bin/bash -c \"if echo x > /dev/udp/127.0.0.1/9; then exit 77; fi\"";
+const BURST: &str = "LogRateLimitBurst=1000";
+const BURST_OF_ITS_OWN: &str = "LogRateLimitBurst=20000";
 const ALWAYS: [&str; 22] = [
     "Restart=no",
     "KillMode=control-group",
@@ -79,7 +81,7 @@ const ALWAYS: [&str; 22] = [
     "NotifyAccess=main",
     "LimitCORE=0",
     "LogRateLimitIntervalSec=30",
-    "LogRateLimitBurst=1000",
+    BURST,
     "MemorySwapMax=0",
 ];
 const OF_AN_ACCOUNT: [&str; 13] = [
@@ -92,7 +94,7 @@ const OF_AN_ACCOUNT: [&str; 13] = [
     "NotifyAccess=none",
     "LimitCORE=0",
     "LogRateLimitIntervalSec=30",
-    "LogRateLimitBurst=1000",
+    BURST,
     "MemorySwapMax=0",
     "CPUWeight=50",
     "IOWeight=50",
@@ -598,7 +600,13 @@ fn option(mode: JobFileMode) -> Result<&'static str, Failure> {
 pub(super) fn arguments(job: &AgentJob, at: &Placement<'_>) -> Result<Vec<String>, Failure> {
     let label = at.label;
     let mut properties: Vec<String> = match at.account {
-        Some(_) => OF_AN_ACCOUNT.map(str::to_owned).to_vec(),
+        Some(_) => OF_AN_ACCOUNT
+            .map(|property| match &job.journal {
+                Some(_) if property == BURST => BURST_OF_ITS_OWN,
+                _ => property,
+            })
+            .map(str::to_owned)
+            .to_vec(),
         None => ALWAYS
             .map(|property| match at.folder {
                 Some(_) if property == PRIVATE_UMASK => GROUP_UMASK,
@@ -783,6 +791,11 @@ pub(super) fn first_bytes(text: &str, limit: usize) -> &str {
         end -= 1;
     }
     &text[..end]
+}
+
+pub(super) fn turned_over(text: &str) -> String {
+    let lines = text.split_terminator('\n').rev();
+    lines.flat_map(|line| [line, "\n"]).collect()
 }
 
 pub(super) fn last_bytes(text: &str, limit: usize) -> &str {
@@ -1039,7 +1052,7 @@ mod tests {
             "--property=NotifyAccess=none",
             "--property=LimitCORE=0",
             "--property=LogRateLimitIntervalSec=30",
-            "--property=LogRateLimitBurst=1000",
+            "--property=LogRateLimitBurst=20000",
             "--property=MemorySwapMax=0",
             "--property=CPUWeight=50",
             "--property=IOWeight=50",
@@ -1066,6 +1079,8 @@ mod tests {
             "true",
         ];
         assert_eq!(arguments(&ours, &placed).unwrap(), wanted);
+        let in_the_journal_of_the_host = arguments(&of_an_account(), &placed).unwrap();
+        assert!(in_the_journal_of_the_host.contains(&format!("--property={BURST}")));
         assert_eq!(arguments(&ours, &at(&[])).unwrap_err().key, ERROR_ARGS);
         assert_eq!(arguments(&job(), &placed).unwrap_err().key, ERROR_ARGS);
     }
@@ -1415,5 +1430,12 @@ mod tests {
         assert_eq!(last_bytes("жжж", 3), "ж");
         assert_eq!(first_bytes("ab", 3), "ab");
         assert_eq!(last_bytes("ab", 3), "ab");
+    }
+
+    #[test]
+    fn the_newest_line_that_came_first_is_the_last() {
+        for (told, text) in [("", ""), ("b\n\na\n", "a\n\nb\n"), ("a", "a\n")] {
+            assert_eq!(turned_over(told), text);
+        }
     }
 }

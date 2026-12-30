@@ -36,6 +36,7 @@ jobs:
       shell: ${{ steps.scope.outputs.shell }}
       frontend: ${{ steps.scope.outputs.frontend }}
       contracts: ${{ steps.scope.outputs.contracts }}
+      schedule: ${{ steps.scope.outputs.schedule }}
       kernel_snapshots: ${{ steps.scope.outputs.kernel_snapshots }}
       snapshots: ${{ steps.scope.outputs.snapshots }}
       installer: ${{ steps.scope.outputs.installer }}
@@ -105,6 +106,8 @@ jobs:
           fi
           installer=false
           if grep -qE '^(deploy/([^/]+|systemd/.*)|hack/(check-(deps|install|release)\.sh|ci-scope\.py|release\.py)|products/guard/.*|bin/keel/.*)$' <<<"$changed"; then installer=true; fi
+          schedule=false
+          if grep -qE '^(hack/access-stand/(run|schedule)\.sh|products/panel/crates/hosting-schedule/src/.*|crates/host-agent/src/(duty\.rs|ops/((extension|leaving|user)\.rs|jobs/.*))|deploy/(agent\.yaml|systemd/keel-privileged\.service))$' <<<"$changed"; then schedule=true; fi
           kernel_snapshots=false
           if [[ " $crates " == *" keel-kernel "* || " $crates " == *" keel-types "* ]]; then kernel_snapshots=true; fi
           snapshots=$(jq -r --arg crates "$crates" '
@@ -128,6 +131,7 @@ jobs:
             echo "frontend=$frontend"
             echo "docs=$docs"
             echo "contracts=$contracts"
+            echo "schedule=$schedule"
             echo "kernel_snapshots=$kernel_snapshots"
             echo "snapshots=$snapshots"
             echo "installer=$installer"
@@ -562,6 +566,38 @@ jobs:
 
       - name: The operations on a live engine
         run: products/containers/crates/containers-agent/tests/live.sh ${{ matrix.engine }}
+
+  schedule-stand:
+    name: tasks of the accounts on Debian 12 and 13
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.pull != 'true' && needs.scope.outputs.schedule == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Build keel as one static file
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          mkdir -p frontend/dist/shell
+          echo '<!doctype html>' >frontend/dist/shell/index.html
+          cargo build --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features access
+
+      - name: The tasks by the clock against the systemd of each
+        run: hack/access-stand/run.sh schedule "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/debug/keel"
 
   agent-jobs:
     name: jobs of the agent on Debian 12 and 13

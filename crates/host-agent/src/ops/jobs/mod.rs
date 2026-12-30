@@ -189,6 +189,7 @@ impl<'a> Jobs<'a> {
             format!("--unit={}", slot.unit),
             format!("--since=@{}", started.started_at.timestamp()),
             format!("--lines={}", lines.min(LOG_LINES)),
+            "--reverse".to_owned(),
             "--output=cat".to_owned(),
             "--no-pager".to_owned(),
         ];
@@ -202,7 +203,8 @@ impl<'a> Jobs<'a> {
             self.call.policy.timeout(tool::JOURNALCTL),
         )?;
         let output = process::checked(journalctl, output)?;
-        Ok(unit::last_bytes(&process::stdout(&output), LOG_LIMIT).to_owned())
+        let text = unit::turned_over(&process::stdout(&output));
+        Ok(unit::last_bytes(&text, LOG_LIMIT).to_owned())
     }
 
     pub fn cancel(&self, id: &str) -> Result<JobState, Failure> {
@@ -1560,13 +1562,13 @@ esac
         let started = site.start(&job("a")).unwrap().started_at.timestamp();
         fs::write(
             site.root().join("journal"),
-            [vec![b'x'; LOG_LIMIT], b"\xff last\n".to_vec()].concat(),
+            [&b"\xff last\n"[..], &vec![b'x'; LOG_LIMIT], b"\n"].concat(),
         )
         .unwrap();
         let log = site.with("vm", |jobs| jobs.log("a", 5000)).unwrap();
-        assert!(log.len() <= LOG_LIMIT && log.ends_with("\u{fffd} last\n"));
+        assert!(log.len() <= LOG_LIMIT && log.ends_with("x\n\u{fffd} last\n"));
         assert!(site.read("calls").ends_with(&format!(
-            "journalctl --quiet --unit=keel-job-vm-a.service --since=@{started} --lines=200 --output=cat --no-pager\n"
+            "journalctl --quiet --unit=keel-job-vm-a.service --since=@{started} --lines=200 --reverse --output=cat --no-pager\n"
         )));
     }
 

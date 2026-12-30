@@ -189,7 +189,9 @@ One installation per host; nothing is namespaced by product:
 | `/run/systemd/system/keel-job-.service.d/` | the step that records how a job ended                             |
 | `/run/keel-update/`         | `result.json`, how the last update request ended; owned by root   |
 | `/var/lib/keel-software/`   | jobs and logs of the software installer; owned by root            |
-| `/var/lib/keel-schedule/`   | the tasks the hosting accounts run by the clock; root's alone     |
+| `/var/lib/keel-schedule/`   | the tasks the hosting accounts run by the clock, what of them runs, and the results the panel has not taken yet; root's alone |
+| `/etc/systemd/system/keel-panel-.slice.d/limits.conf` | memory and processes of all tasks of one account together, from the class `schedule` of `agent.yaml` |
+| `/etc/systemd/journald@keel-tasks.conf` | the size of the journal `keel-tasks`, where the output of these tasks goes |
 | `/var/lib/keel-agent/`      | `archive.key`, the key the host agent signs its archives with, and `jobs/`, the records of its jobs; root's alone |
 | `/var/lib/keel-agent/contact.json` | on a node, when the panel last recorded it and whether it revoked it |
 | `/var/lib/keel-agent/update/` | on a node, `trial.json`, `held.json` and `last.json`: the update on trial, the held version and the last update |

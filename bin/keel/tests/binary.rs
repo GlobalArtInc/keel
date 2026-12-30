@@ -273,7 +273,7 @@ mod privileged {
             + if cfg!(feature = "containers") { 38 } else { 0 }
             + if cfg!(feature = "guard") { 5 } else { 0 }
             + if cfg!(feature = "vm") { 30 } else { 0 }
-            + if cfg!(feature = "access") { 2 } else { 0 };
+            + if cfg!(feature = "access") { 7 } else { 0 };
         assert!(
             text.contains(&format!("operations={operations} templates={templates}")),
             "{text}"

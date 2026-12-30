@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use rustix::fs::{self as at, Dir, Mode, OFlags};
 use rustix::io::Errno;
 
-use crate::store::{is_name, opened, whole};
+use crate::folder::{opened, whole};
+use crate::store::is_name;
 
 const SPOOL: &str = "var/spool/cron/crontabs";
 const FILE_MAX: u64 = 1024 * 1024;

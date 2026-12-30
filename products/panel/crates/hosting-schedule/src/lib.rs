@@ -1,7 +1,13 @@
+mod book;
 mod crontabs;
+mod duty;
+mod folder;
 mod limits;
 mod ops;
+mod results;
+mod runs;
 mod store;
+mod systemd;
 mod tasks;
 pub mod when;
 
@@ -19,9 +25,11 @@ pub static MODULE: ModuleDef = ModuleDef {
 };
 
 fn init(r: &mut Registrar) -> Result<()> {
-    for op in ops::all() {
+    let server = ops::Server::new();
+    for op in server.ops() {
         r.contribute(op);
     }
-    r.contribute(ops::leaving());
+    r.contribute(server.leaving());
+    r.contribute(server.duty());
     Ok(())
 }

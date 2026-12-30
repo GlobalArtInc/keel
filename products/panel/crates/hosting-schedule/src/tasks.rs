@@ -70,6 +70,11 @@ impl Task {
         when::next(&self.schedule, &self.timezone, now)
     }
 
+    pub(crate) fn fits(&self, limits: &Limits, now: DateTime<Utc>) -> Result<(), String> {
+        limits.admits(self.run_seconds, self.memory_mb)?;
+        self.next(now).map(drop).map_err(|why| why.to_string())
+    }
+
     pub(crate) fn fingerprint(&self) -> String {
         let kind = match self.kind {
             Kind::Command => "command",
@@ -119,9 +124,7 @@ impl List {
             .collect();
         let is_asked = |task: &&Task| task.enabled && !kept.contains(&task.fingerprint());
         for task in self.tasks.iter().filter(is_asked) {
-            limits
-                .admits(task.run_seconds, task.memory_mb)
-                .and_then(|()| task.next(now).map(drop).map_err(|why| why.to_string()))
+            task.fits(limits, now)
                 .map_err(|why| format!("the task {} is refused: {why}", task.id))?;
         }
         Ok(())
@@ -133,6 +136,10 @@ impl List {
 
     pub(crate) fn tasks(&self) -> &[Task] {
         &self.tasks
+    }
+
+    pub(crate) fn task(&self, id: Id) -> Option<&Task> {
+        self.tasks.iter().find(|task| task.id == id)
     }
 
     pub(crate) fn fingerprint(&self) -> String {

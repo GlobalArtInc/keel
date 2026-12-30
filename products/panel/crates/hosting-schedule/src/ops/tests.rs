@@ -1,6 +1,6 @@
+use std::cell::{Cell, RefCell};
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use keel::sdk::serde_json;
@@ -13,13 +13,79 @@ use crate::tasks::tests::{FIRST, SECOND, task};
 const LISTS: &str = "var/lib/keel-schedule/accounts";
 const SPOOL: &str = "var/spool/cron/crontabs";
 const SECRET: &str = "hunter2";
-const UID: u32 = 100_001;
+pub(crate) const UID: u32 = 100_001;
 
 type Leave<'a> = &'a dyn Fn(&AgentAccount) -> Result<(), AgentOpError>;
 
-struct Host {
-    base: TempDir,
-    policy: Value,
+pub(crate) struct Host {
+    pub(crate) base: TempDir,
+    pub(crate) policy: Value,
+    pub(crate) server: Server,
+    pub(crate) clock: Arc<Mutex<DateTime<Utc>>>,
+    pub(crate) up: Cell<Duration>,
+    pub(crate) jobs: Jobs,
+    pub(crate) uid: Cell<u32>,
+    pub(crate) is_the_agent: Cell<bool>,
+}
+
+#[derive(Default)]
+pub(crate) struct Jobs {
+    clock: Arc<Mutex<DateTime<Utc>>>,
+    pub(crate) started: RefCell<Vec<AgentJob>>,
+    pub(crate) states: RefCell<BTreeMap<String, JobState>>,
+    pub(crate) refusal: RefCell<Option<(&'static str, bool)>>,
+    pub(crate) output: RefCell<String>,
+}
+
+impl AgentJobs for Jobs {
+    fn start(&self, job: &AgentJob) -> Result<JobState, AgentOpError> {
+        let state = JobState::new(JobPhase::Running, *held(&self.clock));
+        let refusal = *self.refusal.borrow();
+        if refusal.is_none_or(|(_, is_left)| is_left) {
+            let mut states = self.states.borrow_mut();
+            states.insert(job.id.clone(), state.clone());
+        }
+        if let Some((key, _)) = refusal {
+            return Err(AgentOpError::new(key, "it did not start"));
+        }
+        self.started.borrow_mut().push(job.clone());
+        Ok(state)
+    }
+
+    fn state(&self, id: &str) -> Result<JobState, AgentOpError> {
+        let state = self.states.borrow().get(id).cloned();
+        state.ok_or_else(|| AgentOpError::new(ERROR_NOT_FOUND, "no such job"))
+    }
+
+    fn log(&self, _: &str, _: usize) -> Result<String, AgentOpError> {
+        Ok(self.output.borrow().clone())
+    }
+
+    fn cancel(&self, id: &str) -> Result<JobState, AgentOpError> {
+        let state = self.state(id)?;
+        if state.phase == JobPhase::Running {
+            self.end(id, JobPhase::Cancelled, None);
+        }
+        self.state(id)
+    }
+
+    fn forget(&self, id: &str) -> Result<(), AgentOpError> {
+        if self.state(id)?.phase == JobPhase::Running {
+            return Err(AgentOpError::new(ERROR_BUSY, "it runs"));
+        }
+        self.states.borrow_mut().remove(id);
+        Ok(())
+    }
+}
+
+impl Jobs {
+    pub(crate) fn end(&self, id: &str, phase: JobPhase, reason: Option<&str>) {
+        let mut states = self.states.borrow_mut();
+        let state = states.get_mut(id).unwrap();
+        state.phase = phase;
+        state.reason = reason.map(str::to_owned);
+        state.ended_at = Some(*held(&self.clock));
+    }
 }
 
 impl AgentScope for Host {
@@ -39,34 +105,66 @@ impl AgentScope for Host {
         990
     }
 
+    fn system_root(&self) -> &Path {
+        self.base.path()
+    }
+
     fn account(&self, name: &str) -> Result<AgentAccount, AgentOpError> {
         match name {
             "astray" => Err(AgentOpError::new(ERROR_POLICY, "its home lies elsewhere")),
             "root" => Err(AgentOpError::new(ERROR_POLICY, "root is not of a product")),
             "gone" => Err(AgentOpError::new(ERROR_NOT_FOUND, "gone is not there")),
             "lost" => Err(AgentOpError::new(ERROR_IO, "passwd is not read")),
-            name => Ok(AgentAccount::new(name, UID, format!("/home/{name}"))),
+            name => Ok(AgentAccount::new(
+                name,
+                self.uid.get(),
+                format!("/home/{name}"),
+            )),
         }
     }
 
     fn has_account(&self, name: &str) -> Result<bool, AgentOpError> {
         Ok(name == "astray")
     }
+
+    fn caller(&self) -> AgentCaller {
+        if self.is_the_agent.get() {
+            AgentCaller::Agent
+        } else {
+            AgentCaller::Kernel
+        }
+    }
+
+    fn jobs(&self) -> &dyn AgentJobs {
+        &self.jobs
+    }
 }
 
 impl Host {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let base = tempfile::tempdir().unwrap();
         for folder in ["var/lib", SPOOL] {
             fs::create_dir_all(base.path().join(folder)).unwrap();
         }
+        let clock = Arc::new(Mutex::new(Utc::now()));
+        let told = clock.clone();
+        let jobs = Jobs {
+            clock: clock.clone(),
+            ..Jobs::default()
+        };
         Self {
+            server: Server::at(base.path(), move || *held(&told)),
             base,
             policy: json!({}),
+            clock,
+            up: Cell::default(),
+            jobs,
+            uid: Cell::new(UID),
+            is_the_agent: Cell::new(false),
         }
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.base.path().join(LISTS).join(name)
     }
 
@@ -79,17 +177,22 @@ impl Host {
         meta.permissions().mode() & 0o7777
     }
 
-    fn call(&self, name: &str, args: Value) -> Result<Value, AgentOpError> {
-        let ops = Server::at(self.base.path()).ops();
+    pub(crate) fn call(&self, name: &str, args: Value) -> Result<Value, AgentOpError> {
+        let ops = self.server.ops();
         let op = ops.iter().find(|op| op.name() == name).unwrap();
         op.run(self, args)
     }
 
-    fn put(&self, account: &str, over: Option<&str>, tasks: &[Value]) -> Result<String, String> {
+    pub(crate) fn put(
+        &self,
+        account: &str,
+        over: Option<&str>,
+        tasks: &[Value],
+    ) -> Result<String, String> {
         self.put_as(account, over, tasks, false)
     }
 
-    fn put_as(
+    pub(crate) fn put_as(
         &self,
         account: &str,
         over: Option<&str>,
@@ -107,7 +210,7 @@ impl Host {
         self.call(LOOK, json!({ "after": after })).unwrap()
     }
 
-    fn seen(&self, account: &str) -> Value {
+    pub(crate) fn seen(&self, account: &str) -> Value {
         let page = self.look(None);
         let accounts = page["accounts"].as_array().unwrap();
         let seen = accounts.iter().find(|seen| seen["account"] == account);
@@ -143,7 +246,7 @@ fn a_list_is_kept_for_root_alone_replaced_over_its_own_fingerprint_and_removed_w
     let saved: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         saved,
-        json!({ "version": 1, "account": "alice", "uid": UID, "closed": false, "tasks": [first] })
+        json!({ "version": 1, "account": "alice", "uid": UID, "home": "/home/alice", "closed": false, "tasks": [first] })
     );
 
     let second = task(SECOND, json!({}));
@@ -160,9 +263,9 @@ fn a_list_is_kept_for_root_alone_replaced_over_its_own_fingerprint_and_removed_w
     assert_eq!(seen["fingerprint"], json!(closed));
     assert_eq!((&seen["closed"], &seen["uid"]), (&json!(true), &json!(UID)));
     assert_eq!(seen["tasks"][0]["next"], Value::Null);
-    fs::write(host.file(".new"), "half").unwrap();
+    fs::write(host.file("alice.json.new"), "half").unwrap();
     let print = host.put("alice", Some(&closed), &both[..1]).unwrap();
-    assert!(!host.file(".new").exists());
+    assert!(!host.file("alice.json.new").exists());
     assert_eq!(host.seen("alice")["fingerprint"], json!(print));
     assert_eq!(host.put("alice", Some(&print), &[]), Ok("none".to_owned()));
     assert_eq!(fs::read_dir(host.file("")).unwrap().count(), 0);
@@ -302,7 +405,7 @@ fn a_list_that_is_not_ours_is_named_unknown_left_alone_and_hides_no_other() {
         fs::write(&path, text).unwrap();
         fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
     }
-    fs::write(host.file(".new"), SECRET).unwrap();
+    fs::write(host.file("bob.json.new"), SECRET).unwrap();
     let page = host.look(None);
     let accounts = page["accounts"].as_array().unwrap();
     assert_eq!(accounts.len(), 10, "{page}");
@@ -419,7 +522,7 @@ fn a_hundred_accounts_of_a_hundred_tasks_fit_one_answer_and_more_go_by_name() {
 #[test]
 fn an_account_that_leaves_takes_its_list_along_by_name_with_and_without_the_section() {
     let host = Host::new();
-    let leaving = Server::at(host.base.path()).leaving();
+    let leaving = host.server.leaving();
     assert_eq!((leaving.product(), leaving.class()), (PRODUCT, CLASS));
     let bare = leaving.left_without_section().unwrap();
     let with = |account: &AgentAccount| leaving.leave(&host, account);
@@ -433,15 +536,16 @@ fn an_account_that_leaves_takes_its_list_along_by_name_with_and_without_the_sect
             AgentAccount::absent("alice"),
         ] {
             host.put("alice", None, &[task(FIRST, json!({}))]).unwrap();
-            fs::write(host.file(".new"), "half").unwrap();
-            fs::write(host.file("broken.json"), "half").unwrap();
+            for file in ["alice.json.new", "alice.broken", "broken.json"] {
+                fs::write(host.file(file), "half").unwrap();
+            }
             let bob = host.put("bob", None, &[task(FIRST, json!({}))]).unwrap();
             leave(&account).unwrap();
             leave(&account).unwrap();
             leave(&AgentAccount::absent("broken")).unwrap();
-            for gone in ["alice.json", ".new", "broken.json"] {
-                assert!(!host.file(gone).exists(), "{gone} {account:?}");
-            }
+            let left = fs::read_dir(host.file("")).unwrap();
+            let left: Vec<_> = left.map(|file| file.unwrap().file_name()).collect();
+            assert_eq!(left, ["bob.json"], "{account:?}");
             assert_eq!(host.seen("bob")["fingerprint"], json!(bob));
             host.put("bob", Some(&bob), &[]).unwrap();
         }

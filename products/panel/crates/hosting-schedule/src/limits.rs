@@ -1,3 +1,6 @@
+use std::ops::RangeInclusive;
+use std::thread;
+
 use keel::prelude::*;
 use keel::types::without_value;
 
@@ -8,15 +11,18 @@ const MEMORY_MAX: u64 = 1024 * 1024;
 const TASKS_LEAST: u64 = 16;
 const TASKS_MAX: u64 = 65_536;
 const RUN_MAX: u64 = 7 * 24 * 60;
+const AT_ONCE_MAX: u64 = 48;
+const AT_ONCE_BY_THE_CORES: RangeInclusive<usize> = 4..=16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(crate = "keel::sdk::serde", default, deny_unknown_fields)]
 pub(crate) struct Limits {
-    memory_mb: u64,
-    tasks: u64,
+    pub(crate) memory_mb: u64,
+    pub(crate) tasks: u64,
     run_minutes: u64,
-    account_memory_mb: u64,
-    account_tasks: u64,
+    pub(crate) account_memory_mb: u64,
+    pub(crate) account_tasks: u64,
+    at_once: Option<u64>,
 }
 
 impl Default for Limits {
@@ -27,6 +33,7 @@ impl Default for Limits {
             run_minutes: 360,
             account_memory_mb: 1024,
             account_tasks: 100,
+            at_once: None,
         }
     }
 }
@@ -44,6 +51,7 @@ impl Limits {
             ("memory_mb", limits.memory_mb, MEMORY_LEAST, MEMORY_MAX),
             ("tasks", limits.tasks, TASKS_LEAST, TASKS_MAX),
             ("run_minutes", limits.run_minutes, 1, RUN_MAX),
+            ("at_once", limits.at_once.unwrap_or(1), 1, AT_ONCE_MAX),
             (
                 "account_memory_mb",
                 limits.account_memory_mb,
@@ -62,6 +70,17 @@ impl Limits {
             }
         }
         Ok(limits)
+    }
+
+    pub(crate) fn at_once(&self) -> usize {
+        match self.at_once {
+            Some(at_once) => usize::try_from(at_once).unwrap_or(1),
+            None => {
+                let (least, most) = AT_ONCE_BY_THE_CORES.into_inner();
+                let cores = thread::available_parallelism().map_or(1, usize::from);
+                (2 * cores).clamp(least, most)
+            }
+        }
     }
 
     pub(crate) fn admits(&self, run_seconds: u64, memory_mb: Option<u64>) -> Result<(), String> {
@@ -89,6 +108,8 @@ mod tests {
         assert_eq!(Limits::of(&json!({})), Ok(Limits::default()));
         let shipped = json!({ "memory_mb": 512, "tasks": 64, "run_minutes": 360, "account_memory_mb": 1024, "account_tasks": 100 });
         assert_eq!(Limits::of(&shipped), Ok(Limits::default()));
+        assert!((4..=16).contains(&Limits::default().at_once()));
+        assert_eq!(Limits::of(&json!({ "at_once": 3 })).unwrap().at_once(), 3);
         let short = Limits::of(&json!({ "run_minutes": 10 })).unwrap();
         for (seconds, memory, fits) in [
             (1, None, true),
@@ -110,6 +131,8 @@ mod tests {
             json!({ "run_minutes": 0 }),
             json!({ "run_minutes": 10_081 }),
             json!({ "run_minutes": "1h" }),
+            json!({ "at_once": 0 }),
+            json!({ "at_once": 49 }),
             json!({ "minutes": 10 }),
             json!(null),
         ] {
