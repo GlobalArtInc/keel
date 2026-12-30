@@ -239,6 +239,94 @@ fn listeners_connections_and_their_owners_are_read_from_proc() {
 }
 
 #[test]
+fn a_program_is_named_by_what_it_is_and_not_by_the_file_alone() {
+    let _turn = turn();
+    let tree = Tree::new();
+    tree.put("etc/keel/config.yaml", "listen: 0.0.0.0:1500\n");
+    let faked = "/user.slice/user-1000.slice/user@1000.service/app.slice/postfix.service";
+    let programs = [
+        (
+            "master",
+            "/system.slice/system-postfix.slice/postfix@-.service",
+            "/usr/lib/postfix/sbin/master",
+            "postfix",
+        ),
+        (
+            "master",
+            "/system.slice/postfix.service",
+            "/usr/lib/postfix/sbin/master",
+            "postfix",
+        ),
+        (
+            "postfix_exporte",
+            "/system.slice/postfix_exporter.service",
+            "/usr/bin/postfix_exporter",
+            "postfix_exporter",
+        ),
+        ("master", faked, "/home/person/master", "master"),
+        (
+            "current",
+            "/system.slice/keel.service",
+            "/opt/keel/versions/1.2.0/keel",
+            "keel",
+        ),
+        (
+            "current",
+            "/system.slice/keel.service",
+            "/opt/keel/versions/1.1.0/keel (deleted)",
+            "keel",
+        ),
+        (
+            "current",
+            "/system.slice/shop.service",
+            "/srv/shop/keel",
+            "current",
+        ),
+        (
+            "systemd-network",
+            "/system.slice/systemd-networkd.service",
+            "/usr/lib/systemd/systemd-networkd",
+            "systemd-networkd",
+        ),
+        (
+            "systemd-resolve",
+            "/system.slice/systemd-resolved.service",
+            "/usr/lib/systemd/systemd-resolved (deleted)",
+            "systemd-resolved",
+        ),
+        (
+            "redis-server",
+            "/system.slice/redis-server.service",
+            "/usr/bin/redis-check-rdb",
+            "redis-server",
+        ),
+        (
+            "gunicorn: maste",
+            "/system.slice/shop.service",
+            "/usr/bin/python3.13",
+            "gunicorn: maste",
+        ),
+    ];
+    let lines: Vec<String> = (100..)
+        .zip(&programs)
+        .map(|(inode, _)| format!("00000000:{:04X} 00000000:0000 0A {inode}", 8000 + inode))
+        .collect();
+    tree.sockets("tcp", &Vec::from_iter(lines.iter().map(String::as_str)));
+    for (number, (name, group, exe, _)) in (100..).zip(&programs) {
+        tree.process(number, 1, 990, group, exe, &[number]);
+        let status = format!("Name:\t{name}\nPPid:\t1\nUid:\t990\t990\t990\t990\n");
+        tree.put(&format!("proc/{number}/status"), &status);
+    }
+
+    let listeners = tree.machine().facts().unwrap().listeners;
+    let named: Vec<_> = listeners
+        .iter()
+        .map(|one| one.program.as_deref().unwrap())
+        .collect();
+    assert_eq!(named, programs.map(|(.., expected)| expected));
+}
+
+#[test]
 fn what_is_broken_in_proc_is_an_error_and_a_process_that_ended_is_not() {
     let _turn = turn();
     let tree = Tree::new();

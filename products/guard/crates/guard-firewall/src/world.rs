@@ -180,9 +180,17 @@ impl World {
     }
 
     pub(crate) fn hear(&self, address: &str, program: &str, is_container: bool) {
+        self.listen(Protocol::Tcp, address, program, is_container);
+    }
+
+    pub(crate) fn hear_datagrams(&self, address: &str, program: &str) {
+        self.listen(Protocol::Udp, address, program, false);
+    }
+
+    fn listen(&self, protocol: Protocol, address: &str, program: &str, is_container: bool) {
         let address: SocketAddr = address.parse().unwrap();
         self.kernel.0.borrow_mut().facts.listeners.push(Listener {
-            protocol: Protocol::Tcp,
+            protocol,
             address: address.ip(),
             port: address.port().try_into().unwrap(),
             program: Some(program.to_owned()),

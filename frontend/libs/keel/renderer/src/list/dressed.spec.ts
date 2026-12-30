@@ -1,12 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BreakpointObserver } from '@angular/cdk/layout';
-import { ApplicationRef } from '@angular/core';
+import { ApplicationRef, Component, input, type Type } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KEEL_EVENT_SOURCE, KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, Column, Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelListComponent, needsOf, toColumn, type Row } from '@globalart/keel/renderer';
+import {
+  KeelListCellDirective,
+  KeelListComponent,
+  needsOf,
+  toColumn,
+  type Row,
+} from '@globalart/keel/renderer';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { of } from 'rxjs';
@@ -154,12 +160,28 @@ const PREFS: Descriptor[] = [PREF_GET, PREF_SET].map((name) => ({
   ui: null,
 }));
 
-async function render(
+@Component({
+  imports: [KeelListComponent, KeelListCellDirective],
+  template: `
+    <keel-list [descriptor]="descriptor()" [compact]="compact()">
+      <ng-template keelListCell="state" let-value>
+        <mark>own {{ value }}</mark>
+      </ng-template>
+    </keel-list>
+  `,
+})
+class OwnStateComponent {
+  readonly descriptor = input.required<Descriptor>();
+  readonly compact = input<number | null>(null);
+}
+
+async function render<T = KeelListComponent>(
   descriptor: Descriptor,
   compact: number | null = null,
   narrow = false,
   pref: Record<string, string[]> | null = null,
-): Promise<ComponentFixture<KeelListComponent>> {
+  shown = KeelListComponent as unknown as Type<T>,
+): Promise<ComponentFixture<T>> {
   TestBed.configureTestingModule({
     imports: [KeelListComponent],
     providers: [
@@ -186,7 +208,7 @@ async function render(
   });
   await TestBed.inject(KeelBoot).load();
   await TestBed.inject(KeelI18n).load('en');
-  const fixture = TestBed.createComponent(KeelListComponent);
+  const fixture = TestBed.createComponent(shown);
   fixture.componentRef.setInput('descriptor', descriptor);
   fixture.componentRef.setInput('compact', compact);
   fixture.detectChanges();
@@ -296,6 +318,16 @@ describe('the cells and actions of a list with icons, empty words and row only a
     expect(rows[1]?.querySelector('.beside')?.getAttribute('data-tone')).toBe('default');
   });
 
+  it('a narrow list draws the cell of its owner beside the main value', async () => {
+    const descriptor = besides(COLUMNS[0] as Column);
+    const fixture = await render(descriptor, null, true, null, OwnStateComponent);
+    const element: HTMLElement = fixture.nativeElement;
+    const drawn = [...element.querySelectorAll('.card__primary')].map(
+      (card) => card.querySelector('[data-beside="state"]')?.textContent?.trim() ?? null,
+    );
+    expect(drawn).toEqual([null, 'own off']);
+  });
+
   it('a narrow list tags a plain main value too', async () => {
     const plain: Column = { key: 'name', type: 'text', primary: true };
     expect(await tagged(besides(plain), true)).toEqual([null, 'off']);
@@ -305,7 +337,7 @@ describe('the cells and actions of a list with icons, empty words and row only a
     expect(await tagged(besides(COLUMNS[0] as Column), false)).toEqual([null, null]);
   });
 
-  it('the status word of a row comes from text_from, the tag keeps the word of the value', async () => {
+  it('the status word of a row comes from text_from, in the cell and in the tag alike', async () => {
     const primary = COLUMNS[0] as Column;
     const worded: Column = { ...(COLUMNS[1] as Column), beside: true, text_from: 'stateText' };
     const descriptor: Descriptor = {
@@ -323,7 +355,10 @@ describe('the cells and actions of a list with icons, empty words and row only a
       'off with Password and every method that needs it',
     );
     TestBed.resetTestingModule();
-    expect(await tagged(descriptor, true)).toEqual([null, 'off']);
+    expect(await tagged(descriptor, true)).toEqual([
+      null,
+      'off with Password and every method that needs it',
+    ]);
   });
 
   const stated = (state: Partial<Column> = {}, ...more: Column[]): Descriptor => ({
@@ -460,6 +495,15 @@ describe('the cells and actions of a list with icons, empty words and row only a
       (card) => card.querySelector('.under')?.textContent,
     );
     expect(lines).toEqual(['on', 'off · off with Password and every method that needs it']);
+  });
+
+  it('a narrow list keeps the tags on the line of the main value and the line under both', async () => {
+    const [first] = await cards(recorded(...RECORD));
+    const line = first?.querySelector('.dressed__line');
+    expect(line?.querySelector('.dressed__name')?.textContent?.trim()).toBe('Password');
+    expect(line?.querySelector('[data-beside="icon"]')).not.toBeNull();
+    expect(line?.querySelector('.under')).toBeNull();
+    expect(first?.querySelector('.dressed__stack > .under')).not.toBeNull();
   });
 
   it('a column under the main value needs no tag beside it', async () => {

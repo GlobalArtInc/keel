@@ -348,7 +348,7 @@ fn answered<P>(call: &Call<P>, seen: &Seen, answers: &[Answer]) -> Result<Vec<Ru
         let what = what_of(&answer.id, &at)?;
         if told.contains(&what) {
             let twice = KeelError::validation(TWICE).field(at);
-            return Err(twice.param("name", name(&words, &what)));
+            return Err(twice.param("name", name(seen, &words, &what)));
         }
         is_apart(seen, &words, &what, &told)?;
         told.push(what.clone());

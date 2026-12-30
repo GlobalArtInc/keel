@@ -780,7 +780,7 @@ export function totalsOf(
   return found;
 }
 
-function ownWordOf(column: Column, row: Row): string | null {
+export function ownWordOf(column: Column, row: Row): string | null {
   const word = column.text_from ? row[column.text_from] : null;
   return typeof word === 'string' && word !== '' ? word : null;
 }

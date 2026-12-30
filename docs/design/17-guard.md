@@ -3,7 +3,8 @@
 Status: the specification of the first release. The rules crate `keel-guard-rules` is in the
 repository, and so is `keel-guard-agent`, everything the agent does with them, both with tests that
 load their tables into the kernel of a Debian 13 machine. So are the module, the functions of the
-panel and the product bundle, built only with the cargo feature `guard`; the screens are not.
+panel, the screen "Server → Firewall" and the product bundle, built only with the cargo feature
+`guard`.
 
 KeelGuard, product id `guard`, filters what reaches the server itself over TCP and UDP. It is off
 until a person turns it on, and turning the product on does not turn the firewall on.
@@ -232,6 +233,20 @@ all belong to containers is shown as opened by a container. A database inside a 
 of its own. A rule whose port moved into a container since stays and stands in the way of no other
 change: the agent refuses only a new or changed rule for such a port.
 
+**The program of a row** is what a person calls it, for the eye alone: `postfix` for the units
+`postfix.service` and `postfix@*.service`, `keel` for the binary of the panel, the name of the file
+where the kernel cut the name of the process at 15 characters and the file goes on from there, and the
+name of the process otherwise. The file is not taken blindly: a server may be a link to another program, and a script runs
+under its interpreter. What the agent decides by, as with `sshd` and `sudo`, never reads this name.
+
+**The ports of DHCP replies**, UDP 68 and 546, are open to a DHCP server whatever the rules say,
+section 1. So the row of a DHCP client, or of such a port where nothing listens, is never told closed: it
+has the mark `dhcp`, is not offered an answer when the firewall is turned on, cannot be edited, and is
+neither in what a change does nor in what turning off opens. A rule somebody made for such a port is
+still there to be closed. The clients are `systemd-networkd`, `dhclient`, `dhcpcd` and `NetworkManager`;
+any other program on these ports gets only the replies of DHCP past the rules, so its row is a port like
+any other.
+
 **A refusal** of the agent keeps its key and gets a code and its parameters. `guard.refused.locks_out`
 is a conflict whose `losses` list everyone who would lose the way in, as `{ who, address }`; the same
 request with those of them in `accept` that the person agreed to lose is tried. Nothing accepts a loss
@@ -245,7 +260,38 @@ on its own.
 | unavailable | `unknown`, `broken`, `disk`, `not_loaded` |
 | internal | `answer` and any key the panel does not know |
 
-## 9. What the stand proves and leaves out
+## 9. The screen
+
+"Server → Firewall", `monitor/firewall`, is the view `guard.firewall` of the module, for the level
+Admin with `guard.firewall.read`. The product has no menu group of its own. The list is the shared
+list of `guard.port.list`; the view adds what a descriptor cannot say: the state with its buttons,
+the notices, the dialogs, the card of a trial and the consent to a loss.
+
+- "Turn off" is offered whenever the firewall is on, also where nothing may be changed: with `watch` and
+  on a system that is not proved.
+- The card of a trial is drawn from the answer to the change itself. Where the answer was lost, or it
+  was no trial, the state is read again while nothing answers or the server is busy.
+- While a trial runs the screen shows the card alone and asks `guard.firewall.get` at once and then
+  every 2 seconds. The countdown is counted in the browser from `left` and the moment the request was
+  sent, by the steady clock and by the clock of the day, whichever went further: it is never longer than
+  the one on the server, also after the computer slept. It goes on while nothing answers, and then the
+  card offers no button and says that the former rules return by themselves, unless "Keep" was pressed
+  and not refused: then it says that the change may stay. When the time is up it claims neither.
+- "Keep" is offered once `isEntered` says that a new connection was seen and while time is left. A lost
+  answer, `guard.refused.busy`, `host.error.busy` and `not_entered` are asked again until the time is up.
+- "Revert now" ends a confirmation that is on its way, and nothing confirms after it. The confirmation
+  may have reached the server first; `no_trial` then says so, and the screen tells in plain words that
+  the change stays.
+- A dialog cannot be closed while its change is on its way, and a refusal is shown in it. A change whose
+  dialog or page is gone, as after the back button, asks for no consent.
+- An action without an answer is told as such, never as done. Turning off and going back wait for the
+  answer as long as a change does, for the agent may be waiting for its lock.
+- The cover of a restarting panel stays off the page while the card is shown: a trial that closes the
+  way in looks to the shell like a restart.
+- A refusal `locks_out` opens the consent, one tick for every party, and the same request goes again
+  with those in `accept`.
+
+## 10. What the stand proves and leaves out
 
 `hack/guard-stand/run.sh` runs the firewall on two Debian 13 machines and judges it from the second
 one, over IPv4 and IPv6. The second machine is also the router of the server, with router

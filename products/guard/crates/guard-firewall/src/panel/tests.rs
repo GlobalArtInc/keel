@@ -372,7 +372,7 @@ async fn the_screen_sees_what_listens_the_trial_and_the_way_back() {
         ("nodes", "server"),
     ]);
     let unanswered = bench.call(ON, json!({ "ports": ports })).await;
-    let names = json!({ "names": "guard.service.postgresql" });
+    let names = json!({ "names": "PostgreSQL" });
     let expected = ("guard.error.unanswered".to_owned(), names);
     assert_eq!(unanswered.unwrap_err(), expected);
     let addresses = json!(["198.51.100.7", "2001:db8:40::1/64", "198.51.100.7/32"]);
@@ -422,7 +422,7 @@ async fn the_screen_sees_what_listens_the_trial_and_the_way_back() {
     let one = json!({ "id": again["id"] });
     bench.from(NEW_ADMIN, KEEP, one).await.unwrap();
     let preview = bench.call(PREVIEW, json!({})).await.unwrap();
-    let opened = json!(["guard.service.nodes", "guard.service.postgresql"]);
+    let opened = json!(["Connected servers", "PostgreSQL"]);
     assert_eq!(preview["items"], opened);
 
     *bench.server.policy.lock().unwrap() = json!({ "firewall": "watch" });
@@ -489,7 +489,7 @@ async fn no_rule_is_put_over_another_and_a_row_tells_what_every_rule_opens() {
             "everyone",
             json!(null),
             own,
-            json!(["guard.service.web"]),
+            json!(["Sites"]),
             (false, true),
         ),
         (
@@ -497,7 +497,7 @@ async fn no_rule_is_put_over_another_and_a_row_tells_what_every_rule_opens() {
             "everyone",
             json!("database"),
             json!(null),
-            json!(["guard.service.port"]),
+            json!(["Port 5000-6000"]),
             (false, false),
         ),
         (
@@ -592,5 +592,112 @@ async fn a_port_is_given_to_an_address_taken_away_and_closed() {
         (&json!("server"), &json!(false))
     );
     assert_eq!(bench.refused(CLOSE, closing).await, "guard.refused.changed");
+    bench.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_of_dhcp_is_never_told_closed_because_its_replies_always_pass() {
+    let bench = Bench::boot().await;
+    bench.server.with(|world| {
+        world.hear_datagrams("192.0.2.1:68", "systemd-networkd");
+        world.hear_datagrams("[fe80::1]:546", "systemd-networkd");
+        world.hear_datagrams("0.0.0.0:5355", "systemd-resolved");
+        world.hear("0.0.0.0:5355", "systemd-resolved", false);
+    });
+    let brief = |row: &Value| {
+        json!([
+            row["service"],
+            row["openTo"],
+            row["mark"],
+            row["isOffered"],
+            row["canEdit"],
+            row["canClose"]
+        ])
+    };
+    let ids = ["udp-68", "udp-546", "tcp-5355", "udp-5355"];
+    for (id, service, mark, is_offered) in [
+        (ids[0], "dhcp", json!("dhcp"), false),
+        (ids[1], "dhcp", json!("dhcp"), false),
+        (ids[2], "llmnr", json!(null), true),
+        (ids[3], "llmnr", json!(null), true),
+    ] {
+        let expected = json!([service, "everyone", mark, is_offered, false, false]);
+        assert_eq!(brief(&bench.row(id).await), expected, "{id}");
+    }
+
+    let ports = answers(&[
+        ("ssh", "everyone"),
+        ("panel", "everyone"),
+        ("nodes", "everyone"),
+        ("tcp-5355", "server"),
+        ("udp-5355", "server"),
+    ]);
+    let tried = bench.call(ON, json!({ "ports": ports })).await.unwrap();
+    let shown = bench.call(GET, json!({})).await.unwrap();
+    let changes = shown["trial"]["changes"].as_array().unwrap().iter();
+    let changes: Vec<Value> = changes.map(|one| one["id"].clone()).collect();
+    assert_eq!(changes, ["tcp-5355", "udp-5355"]);
+    bench.server.with(|world| world.enter(1500));
+    let one = json!({ "id": tried["id"] });
+    bench.from(NEW_ADMIN, KEEP, one).await.unwrap();
+    for id in [ids[0], ids[1]] {
+        let expected = json!(["dhcp", "everyone", "dhcp", false, false, false]);
+        assert_eq!(brief(&bench.row(id).await), expected, "{id}");
+    }
+    let preview = bench.call(PREVIEW, json!({})).await.unwrap();
+    let closed = [bench.row(ids[2]).await, bench.row(ids[3]).await];
+    let names = closed.each_ref().map(|row| row["name"].as_str().unwrap());
+    assert_eq!(preview["items"], json!(names));
+    assert!(names[0].ends_with(" (TCP)") && names[1].ends_with(" (UDP)"));
+    assert!(closed.iter().all(|row| row["openTo"] == "server"));
+
+    let opening = json!({
+        "protocol": "udp",
+        "ports": "68",
+        "openTo": "addresses",
+        "addresses": ["198.51.100.7"],
+    });
+    bench.call(OPEN, opening).await.unwrap();
+    let ruled = bench.row(ids[0]).await;
+    let expected = json!(["dhcp", "everyone", "dhcp", false, false, true]);
+    assert_eq!(brief(&ruled), expected);
+    let closing = json!({ "id": ids[0], "revision": ruled["revision"] });
+    let closed = bench.call(CLOSE, closing).await.unwrap();
+    let shown = bench.call(GET, json!({})).await.unwrap();
+    assert_eq!(
+        (&closed["state"], &shown["trial"]["changes"]),
+        (&json!("trial"), &json!([]))
+    );
+    bench.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_port_of_dhcp_that_another_program_hears_is_a_port_like_any_other() {
+    let bench = Bench::boot().await;
+    bench.server.with(|world| {
+        world.hear_datagrams("0.0.0.0:68", "dhclient");
+        world.hear_datagrams("[fe80::1]:546", "systemd-networkd");
+        world.hear_datagrams("[2001:db8::1]:546", "tunnel");
+    });
+    let brief = |row: &Value| json!([row["service"], row["openTo"], row["mark"], row["isOffered"]]);
+    let left = brief(&bench.row("udp-68").await);
+    assert_eq!(left, json!(["dhcp", "everyone", "dhcp", false]));
+    let heard = brief(&bench.row("udp-546").await);
+    assert_eq!(heard, json!([null, "everyone", null, true]));
+
+    let ports = answers(&[
+        ("ssh", "everyone"),
+        ("panel", "everyone"),
+        ("nodes", "everyone"),
+        ("udp-546", "server"),
+    ]);
+    bench.call(ON, json!({ "ports": ports })).await.unwrap();
+    let shown = bench.call(GET, json!({})).await.unwrap();
+    let preview = bench.call(PREVIEW, json!({})).await.unwrap();
+    let closed = bench.row("udp-546").await;
+    let changes = shown["trial"]["changes"].as_array().unwrap();
+    assert_eq!((changes.len(), &changes[0]["id"]), (1, &json!("udp-546")));
+    assert_eq!(closed["openTo"], "server");
+    assert_eq!(preview["items"], json!([closed["name"]]));
     bench.harness.finish().await;
 }

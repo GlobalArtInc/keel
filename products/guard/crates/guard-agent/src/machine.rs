@@ -340,7 +340,7 @@ impl System for Machine {
                 protocol: socket.protocol,
                 address: socket.local.ip(),
                 port,
-                program: owners.first().map(|owner| owner.name.clone()),
+                program: owners.first().map(|owner| owner.program()),
                 unit: owners.first().and_then(|owner| owner.unit()),
                 is_container: owners
                     .iter()
