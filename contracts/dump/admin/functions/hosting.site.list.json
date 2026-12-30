@@ -358,6 +358,12 @@
         "icon": "plus"
       },
       {
+        "id": "install_app",
+        "role": "button",
+        "screen": "hosting.app.catalog",
+        "icon": "layout-grid"
+      },
+      {
         "id": "edit",
         "role": "edit",
         "screen": "hosting.site.edit",

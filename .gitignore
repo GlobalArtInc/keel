@@ -83,6 +83,8 @@ agent.yaml
 /products/kube/i18n/ru.json
 /products/panel/crates/dns-peer/i18n/en.json
 /products/panel/crates/dns-peer/i18n/ru.json
+/products/panel/crates/hosting-apps/i18n/en.json
+/products/panel/crates/hosting-apps/i18n/ru.json
 /products/panel/crates/hosting-backup/i18n/en.json
 /products/panel/crates/hosting-backup/i18n/ru.json
 /products/panel/crates/hosting-db/i18n/en.json

@@ -16,6 +16,7 @@ keel-dbclient = { workspace = true }
 keel-dns-local = { workspace = true }
 keel-dns-peer = { workspace = true }
 keel-host = { workspace = true }
+keel-hosting-apps = { workspace = true }
 keel-hosting-backup = { workspace = true }
 keel-hosting-db = { workspace = true }
 keel-hosting-ftp = { workspace = true }

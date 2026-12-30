@@ -1,0 +1,17 @@
+[package]
+name = "keel-hosting-apps"
+description = "The hosting-apps module of KeelPanel: the ready applications a server can carry and the way into installing them"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-host = { workspace = true }
+keel-hosting-users = { workspace = true }
+keel-hosting-web = { workspace = true }
+tracing = { workspace = true }

@@ -1,3 +1,4 @@
+mod apps;
 mod backup;
 mod backup_databases;
 mod backup_return;
