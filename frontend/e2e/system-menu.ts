@@ -36,6 +36,13 @@ export const SYSTEM_SCREENS: readonly SystemScreen[] = [
   {
     area: 'system',
     branch: 'access/users',
+    title: 'Assistant access',
+    func: 'auth.assistant.list',
+    view: 'list',
+  },
+  {
+    area: 'system',
+    branch: 'access/users',
     title: 'Sessions',
     func: 'auth.session.list',
     view: 'list',

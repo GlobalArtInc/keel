@@ -532,6 +532,17 @@ cannot be read is an error, never `false` or `true`. A row of `auth.assistant.li
 `principalLogin`, which is `null` when the caller may not read that person: without
 `keel.principal.read`, or when the person has moved to an account outside the caller's reach.
 
+The screen is Settings, Access, Assistant access. It keeps the generic list and form and adds
+what a descriptor cannot say. The list view puts the switch of `keel.assistant.enabled` above the
+tokens, a toggle for an administrator and the state alone for anybody else who may issue; while
+access is off the tokens stay listed and revocable and the create action is disabled. A row carries
+`rights` for its chips and offers, besides Revoke with its own confirmation, the audit log searched
+by `assistant:<token id>`, added by the view since `auth` does not require `audit`. The form view
+shortens the lifetime to 30 days when `change` or `remove` is turned on, unless a lifetime was
+chosen by hand. The token is shown once with `<origin>/mcp` and a configuration to paste. The panel
+cannot tell whether an assistant would trust its certificate, so that page states the need and
+claims nothing about the certificate in use.
+
 **What `change` and `remove` risk.** An assistant reads text that others wrote: DNS records,
 names, the words of errors. An instruction can be hidden in that text, and the assistant may
 follow it as if its person had given it. A token with `change` can then, without asking anybody,

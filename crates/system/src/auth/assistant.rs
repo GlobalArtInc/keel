@@ -25,6 +25,9 @@ pub const PERMISSION_MANAGE: &str = "auth.assistant.manage";
 pub const DEFAULT_DAYS: i64 = 90;
 pub const DEFAULT_DAYS_WITH_RIGHTS: i64 = 30;
 pub const MAX_DAYS: i64 = 365;
+const RIGHT_READ: &str = "read";
+const RIGHT_CHANGE: &str = "change";
+const RIGHT_REMOVE: &str = "remove";
 const MAX_OPTIONS: u32 = 100;
 const ERROR_OFF: &str = "auth.error.assistant_off";
 const ERROR_SCOPE: &str = "auth.error.assistant_scope";
@@ -35,10 +38,11 @@ const ERROR_EXPIRES: &str = "auth.error.assistant_expires";
 #[schemars(crate = "keel_sdk::schemars", rename_all = "camelCase")]
 pub struct AssistantCreate {
     #[schemars(length(min = 1, max = 64))]
+    #[schemars(extend("x-ui" = json!({ "help": "auth.assistant.help.name" })))]
     pub name: String,
-    #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": OPTIONS })))]
+    #[schemars(extend("x-keel" = json!({ "level": "reseller", "options": OPTIONS }), "x-ui" = json!({ "help": "auth.assistant.help.principalId" })))]
     pub principal_id: Option<Id>,
-    #[schemars(extend("x-keel" = json!({ "check": "cidr" })))]
+    #[schemars(extend("x-keel" = json!({ "check": "cidr" }), "x-ui" = json!({ "help": "auth.assistant.help.ipAllow", "placeholder": "auth.assistant.placeholder.ipAllow" })))]
     pub ip_allow: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(extend("x-ui" = json!({ "help": "auth.assistant.help.change" })))]
@@ -65,6 +69,7 @@ pub struct AssistantRow {
     pub account_id: String,
     pub change: bool,
     pub remove: bool,
+    pub rights: Vec<String>,
     pub ip_allow: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
@@ -140,11 +145,24 @@ fn row_of(row: token::Model, logins: &BTreeMap<String, String>) -> Result<Assist
         account_id: row.account_id,
         change,
         remove,
+        rights: rights_of(change, remove),
         ip_allow: row.ip_allow.0,
         expires_at: row.expires_at,
         last_used_at: row.last_used_at,
         created_at: row.created_at,
     })
+}
+
+fn rights_of(change: bool, remove: bool) -> Vec<String> {
+    [
+        Some(RIGHT_READ),
+        change.then_some(RIGHT_CHANGE),
+        remove.then_some(RIGHT_REMOVE),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::to_owned)
+    .collect()
 }
 
 pub fn list() -> FunctionDef {
@@ -156,19 +174,25 @@ pub fn list() -> FunctionDef {
             .search(["name"])
             .column(Column::new("name", ColumnType::Text).sortable().primary())
             .column(Column::new("principalLogin", ColumnType::Text))
+            .column(Column::new("rights", ColumnType::Tags))
             .column(Column::new("expiresAt", ColumnType::Datetime).sortable())
-            .column(Column::new("lastUsedAt", ColumnType::Datetime).sortable())
-            .column(Column::new("ipAllow", ColumnType::Text))
+            .column(
+                Column::new("lastUsedAt", ColumnType::Datetime)
+                    .sortable()
+                    .empty_text("auth.assistant.never"),
+            )
             .action(
                 Action::new("create", ActionRole::New)
                     .screen(CREATE)
                     .icon("plus"),
             )
             .action(
-                Action::new("revoke", ActionRole::Button)
+                Action::new("revoke", ActionRole::Delete)
                     .function("auth.token.revoke")
+                    .icon("trash-2")
                     .params([("id", "$id")])
-                    .confirm(),
+                    .confirm()
+                    .row_only(),
             )
             .row_actions(["revoke"])
             .empty("auth.assistant.empty", Some("create"))
@@ -182,17 +206,11 @@ pub fn create() -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::User, PERMISSION_MANAGE)
         .unowned()
-        .ui(Form::new("auth.assistant.create.title").page(
-            "main",
-            [
-                "name",
-                "principalId",
-                "ipAllow",
-                "change",
-                "remove",
-                "expiresAt",
-            ],
-        ))
+        .ui(Form::new("auth.assistant.create.title")
+            .page("main", ["name", "principalId"])
+            .page("rights", ["change", "remove"])
+            .page("lifetime", ["expiresAt", "ipAllow"])
+            .submit("auth.assistant.create.submit"))
         .handler(|call: Call<AssistantCreate>| async move {
             let params = call.params();
             may_issue(call.principal())?;

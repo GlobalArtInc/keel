@@ -288,6 +288,12 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .label("auth.token.list.title"),
         )
         .menu(
+            MenuNode::new("access/users/assistants", "auth.assistant.list")
+                .icon("bot")
+                .order(35)
+                .label("auth.assistant.list.title"),
+        )
+        .menu(
             MenuNode::new("access/users/methods", "auth.method.list")
                 .icon("log-in")
                 .order(45)
@@ -586,6 +592,12 @@ mod tests {
                     "auth.token.list",
                     Some("key"),
                     Some("auth.token.list.title")
+                ),
+                (
+                    "access/users/assistants",
+                    "auth.assistant.list",
+                    Some("bot"),
+                    Some("auth.assistant.list.title")
                 ),
                 (
                     "access/users/methods",

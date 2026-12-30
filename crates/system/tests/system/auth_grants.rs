@@ -9,8 +9,9 @@ const SECRET_READ: &str = "probe.secret.read";
 const NOBODY: &str = "probe.nobody";
 const PRINCIPAL_READ: &str = "keel.principal.read";
 const PRINCIPALS_NODE: &str = "access/users/principals";
-const AUTH_NODES: [&str; 5] = [
+const AUTH_NODES: [&str; 6] = [
     "access/users/tokens",
+    "access/users/assistants",
     "access/users/sessions",
     "access/users/methods",
     "access/users/ip-rules",

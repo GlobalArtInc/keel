@@ -1405,7 +1405,8 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   hold with `auth.error.grant_not_held`, a target at or above the caller through the `not_below`
   rule, and every write bumps the target's `acl_gen` in the same transaction so its descriptors and
   menu change at once ([03-access.md](03-access.md)). The module's menu nodes are
-  the tabs `access/users/sessions`, `access/users/tokens`, `access/users/ip-rules` and
+  the tabs `access/users/sessions`, `access/users/tokens`, `access/users/assistants`,
+  `access/users/ip-rules` and
   `access/users/grants`. `su` goes only down
   the ladder, as a separate session with an `actor`; audit records both sides.
 - One-time login keys: `auth.key.issue { principal | externalId, ttl <= 300, redirect }` returns

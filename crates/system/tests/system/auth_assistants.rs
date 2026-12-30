@@ -237,6 +237,16 @@ async fn a_token_lives_ninety_days_by_default_thirty_with_a_right_and_a_year_at_
             (true, true, ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS),
         ]
     );
+    let rights: Vec<Value> = rows.iter().map(|row| row["rights"].clone()).collect();
+    assert_eq!(
+        rights,
+        [
+            json!(["read"]),
+            json!(["read", "change"]),
+            json!(["read", "remove"]),
+            json!(["read", "change", "remove"]),
+        ]
+    );
     assert_eq!(
         (ASSISTANT_DEFAULT_DAYS, ASSISTANT_DEFAULT_DAYS_WITH_RIGHTS),
         (90, 30)

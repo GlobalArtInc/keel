@@ -27,6 +27,8 @@ import {
   ATTEMPT_LIFETIME_MS,
   ATTEMPT_PREFIX,
   KEEL_PAGE_ADDRESS,
+  KeelAssistantFormComponent,
+  KeelAssistantListComponent,
   KeelMethodFormComponent,
   KeelSecurityComponent,
   KeelSettingsValueComponent,
@@ -661,6 +663,8 @@ describe('the security page of the shell', () => {
       'auth.totp.enroll',
       'auth.method.create',
       'auth.method.update',
+      'auth.assistant.list',
+      'auth.assistant.create',
     ]);
     TestBed.configureTestingModule({ providers: [provideKeelShellViews()] });
     const views = TestBed.runInInjectionContext(injectKeelViews);
@@ -670,6 +674,8 @@ describe('the security page of the shell', () => {
       KeelSecurityComponent,
       KeelMethodFormComponent,
       KeelMethodFormComponent,
+      KeelAssistantListComponent,
+      KeelAssistantFormComponent,
     ]);
   });
 
