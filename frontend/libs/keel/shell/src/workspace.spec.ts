@@ -590,6 +590,12 @@ describe('the open pages workspace', () => {
       active: null,
       lists: {},
     }),
+    JSON.stringify({
+      v: 2,
+      tabs: [{ ...v1Tab('/f/dns.zone.list'), fixed: 'yes' }],
+      active: null,
+      lists: {},
+    }),
   ])(
     'a stored state that does not parse or has another version gives an empty workspace (%s)',
     async (raw) => {
@@ -683,7 +689,7 @@ describe('the open pages workspace', () => {
     expect(tabs().activeId()).toBe('/f/dns.zone.edit?id=z1');
   });
 
-  it('the home tab is pinned on the root with a dashboard and survives closing all', async () => {
+  it('the home tab is fixed on the root with a dashboard and survives closing all', async () => {
     payload.set(bootAs(ADMIN, WIDGETS));
     const keel = workspace();
     await go('/');
@@ -691,9 +697,10 @@ describe('the open pages workspace', () => {
     expect(ids()).toEqual(['home', '/f/dns.zone.list']);
     expect(tab('home')).toMatchObject({
       label: 'Overview',
-      pinned: true,
+      fixed: true,
       icon: 'layout-dashboard',
     });
+    expect(tab('home').pinned).toBeUndefined();
 
     keel.closeAll();
     await settle();
@@ -954,7 +961,7 @@ describe('the open pages workspace', () => {
     ).toEqual(['globe', undefined]);
   });
 
-  it('a screen opened from a pinned tab stands alone with its icon and leads back to it', async () => {
+  it('a screen opened from the home tab stands alone with its icon and leads back to it', async () => {
     const iconed: BootMenuGroup[] = [
       {
         id: 'dns',
@@ -1042,6 +1049,76 @@ describe('the open pages workspace', () => {
     await settle();
     expect(ids()).toEqual(['/f/dns.record.list']);
     expect(url()).toBe('/f/dns.record.list');
+  });
+
+  it('a page opened from a pinned tab stands beside it and close all keeps the pinned tab alone', async () => {
+    payload.set(bootAs(ADMIN, WIDGETS));
+    const keel = workspace();
+    await go('/');
+    await go('/f/dns.record.list');
+    await go('/f/dns.zone.list');
+    keel.pin({ tab: tab('/f/dns.zone.list'), pinned: true });
+    await open('dns.zone.edit', { id: 'z1' });
+    expect(groups()).toEqual([
+      ['home', undefined],
+      ['/f/dns.zone.list', '/f/dns.zone.list'],
+      ['/f/dns.zone.edit?id=z1', '/f/dns.zone.list'],
+      ['/f/dns.record.list', undefined],
+    ]);
+    expect(storedTabs(ADMIN).map((item) => item.pinned)).toEqual([
+      undefined,
+      true,
+      undefined,
+      undefined,
+    ]);
+
+    keel.closeAll();
+    await settle();
+    expect(ids()).toEqual(['home', '/f/dns.zone.list']);
+    expect(url()).toBe('/');
+  });
+
+  it('the limit passes over a pinned block and counts only the tabs outside it', async () => {
+    let clock = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => ++clock);
+    const keel = workspace();
+    await go('/f/dns.zone.list?page=1');
+    await open('dns.zone.edit', { id: 'z1' });
+    keel.pin({ tab: tab('/f/dns.zone.list?page=1'), pinned: true });
+    for (let page = 2; page <= 22; page++) {
+      await go(`/f/dns.zone.list?page=${page}`);
+    }
+    expect(ids()).toHaveLength(22);
+    expect(ids().slice(0, 2)).toEqual(['/f/dns.zone.list?page=1', '/f/dns.zone.edit?id=z1']);
+    expect(ids()).not.toContain('/f/dns.zone.list?page=2');
+  });
+
+  it('a stored home that was pinned comes back fixed and a pin stays on the first tab of a block', async () => {
+    payload.set(bootAs(ADMIN, WIDGETS));
+    const group = '/f/dns.zone.list';
+    store(ADMIN, [
+      { ...v1Tab('/f/dns.record.list'), fixed: true },
+      {
+        id: 'home',
+        label: 'Overview',
+        pinned: true,
+        data: { url: '/', func: null, lastActive: 1 },
+      },
+      { ...v1Tab(group), group, pinned: true },
+      { ...v1Tab('/f/dns.zone.edit?id=z1'), group, pinned: true },
+    ]);
+    workspace();
+    await settle();
+    expect(
+      tabs()
+        .tabs()
+        .map(({ id, pinned, fixed }) => [id, pinned, fixed]),
+    ).toEqual([
+      ['/f/dns.record.list', undefined, undefined],
+      ['home', undefined, true],
+      [group, true, undefined],
+      ['/f/dns.zone.edit?id=z1', undefined, undefined],
+    ]);
   });
 
   it('close others keeps the block of the tab and close all keeps only the pinned', async () => {

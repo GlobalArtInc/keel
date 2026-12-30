@@ -886,8 +886,8 @@ or the wizard leaves without a toast, after the question about unsaved input whe
 while the Cancel button of the form leaves without asking. Leaving is `KeelNavigation.leave()`: with a workspace
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
-section or a pinned tab, where `canLeave()` is false and the X is not shown; without a workspace
-it goes back in the history. A host that passes `params` receives the outputs only. A submit that
+section, a pinned tab or `home`, where `canLeave()` is false and the X is not shown; without a
+workspace it goes back in the history. A host that passes `params` receives the outputs only. A submit that
 answers a `TaskRef` leaves in the same way as soon as it is accepted, without a toast of its own,
 and what was typed is not kept: after a failed task it is entered again.
 
@@ -1150,8 +1150,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   is the path and the query parameters sorted by key, without `selected` and `_at` (the choice of a
   row and the step beside it, not another page); the full last URL, both included, is the tab's
   `url`. The root
-  `/` with widgets is a pinned `home` tab, and the login, logout and unknown routes, the modals and
-  the drawers create none. A tab is titled by its menu entry; a function of a menu section, an entry
+  `/` with widgets is the `home` tab, fixed at the left as an icon that cannot be closed, moved or
+  pinned, and the login, logout and unknown routes, the modals and the drawers create none. A tab is titled by its menu entry; a function of a menu section, an entry
   of it at any depth or the `all` list of its switcher, lives in one workspace
   tab whose id is the section's
   path (with its `_tab` number, below) and whose title is the section's label, so moving inside the
@@ -1171,19 +1171,30 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   the screen, by the same rule, once the screen loads. A stored tab that carries the function name
   is renamed on restore by the same rule. A screen of a turned off component renames its tab even
   when it had a label. A tab whose section has left the menu is still the tab of its last URL, so
-  activating it does not open a second one. The pinned
-  `home` tab follows the catalogue, so it has its words even when it was made before the language
-  arrived. A block of tabs, the chain of a page and its child, is as wide as its titles and shrinks
-  only when the strip has no room left. A tab of the block keeps a gap for its close button after
-  the title, and a crowded strip takes that gap before it cuts the title.
+  activating it does not open a second one. The `home` tab follows the catalogue, so it has its
+  words even when it was made before the language arrived.
+- A tab is as wide as its whole name, up to 200 px. What does not fit the strip is not squeezed: it
+  is only in the list behind the counter at the right end, and the active tab always stays in the
+  strip. The counter is the number of open tabs without `home`, and its list names each of them,
+  a child after its section (`DNS › example.org`), filters them by a text field, opens one, closes
+  one and closes all. In a block, the chain of a page and its child, the first tab folds to its icon
+  while it is not active, and a child carries none, so the two keep their names apart.
+- A block is dragged with a mouse or a pen (Escape cancels), moved by Alt with Left or Right or from
+  the tab menu, and pinned from that menu. A pinned block stands behind `home` at the left; its
+  first tab is a single icon without a close button (its name when it has no icon), the other tabs
+  of the block stay ordinary. A
+  tab moves only among the pinned or only among the rest. The order and the pins are the order and
+  the `pinned` of the stored tabs, so they survive a reload; `pinned` counts on the first tab of a
+  block alone, and a `home` stored as pinned is read as fixed.
 - A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
   carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the
   child of that tab: it has the same `group` and stands right behind it, so the neighbouring tabs of
   one group form a block, a chain with at most one child per tab. Another screen opened from the
   same tab replaces the child in place, which closes the old child, everything behind it and their
-  saved list states. A pinned tab has no children: a page opened from the home screen stands alone
-  and still keeps its opener, so its arrow or cross leads back home. A screen of a section goes into
+  saved list states. The `home` tab has no children: a page opened from the home screen stands alone
+  and still keeps its opener, so its arrow or cross leads back home. A page opened from a pinned tab
+  joins its block like any other. A screen of a section goes into
   the tab of the section, with one exception: the section has `own_menu` and the opener, or a tab
   before it in its block, belongs to that section (Settings and Secondary servers pressed inside
   DNS). Such a screen is a child tab of its own, with the identity and the title (`ui.title`) of any
@@ -1197,10 +1208,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   stands and is not opened or moved.
 - Closing a tab closes everything behind it in its block; when the open screen was among them the
   shell goes to the tab before the closed one in the block, else to the neighbour, and the last one
-  leads to `/`. "Close others" keeps the block of the tab, "close all" keeps the pinned. At most 20
-  unpinned tabs stay open: room for another is made by closing, with its saved list states, the
-  whole block used longest ago that holds neither the active tab nor the opener; when there is no
-  such block the limit is exceeded.
+  leads to `/`. "Close others" keeps the block of the tab, "close to the right" closes what stands
+  after that block, and both, like "close all", keep `home` and the first tab of every pinned block.
+  Each of them asks about unsaved input once, however many tabs hold it. At most 20 tabs stay open
+  outside the pinned blocks and `home`: room for another is made by closing, with its saved list
+  states, the whole block used longest ago that is not pinned and holds neither the active tab nor
+  the opener; when there is no such block the limit is exceeded.
 - `KeelWorkspace.openInNewTab` opens another tab of a menu entry right behind the block of the
   active tab. The second and later tabs of a section carry the reserved query parameter `_tab=<n>`,
   the smallest free number from 2 (`TAB_PARAM` of the renderer). It is part of the tab id and stays

@@ -1,5 +1,9 @@
 import type { PhxTab } from '@globalart/phoenix-ui';
 
+export function anchored(tab: PhxTab): boolean {
+  return tab.fixed === true || tab.pinned === true;
+}
+
 export function blocksOf<T extends PhxTab>(tabs: readonly T[]): T[][] {
   const blocks: T[][] = [];
   for (const tab of tabs) {

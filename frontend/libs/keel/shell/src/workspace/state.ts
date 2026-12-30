@@ -1,7 +1,9 @@
 import type { WorkspaceListState } from '@globalart/keel/renderer';
 import type { PhxColumnFilter, PhxSort, PhxTab } from '@globalart/phoenix-ui';
+import { blocksOf } from './blocks';
 
 export const WORKSPACE_VERSION = 2;
+export const HOME_TAB_ID = 'home';
 
 export interface WorkspaceTabData {
   url: string;
@@ -80,6 +82,7 @@ export function isWorkspaceTab(value: unknown): value is WorkspaceTab {
     typeof value['id'] === 'string' &&
     typeof value['label'] === 'string' &&
     (value['pinned'] === undefined || typeof value['pinned'] === 'boolean') &&
+    (value['fixed'] === undefined || typeof value['fixed'] === 'boolean') &&
     (value['parent'] === undefined || typeof value['parent'] === 'string') &&
     (value['group'] === undefined || typeof value['group'] === 'string') &&
     isTabData(value['data'])
@@ -141,6 +144,20 @@ function joinedBlocks(tabs: readonly WorkspaceTab[]): WorkspaceTab[] {
   return [...placed.values()];
 }
 
+function withAnchors(tabs: readonly WorkspaceTab[]): WorkspaceTab[] {
+  return blocksOf(tabs).flatMap((block) =>
+    block.map((tab, index) => {
+      const bare = { ...tab };
+      delete bare.fixed;
+      delete bare.pinned;
+      if (tab.id === HOME_TAB_ID) {
+        return { ...bare, fixed: true };
+      }
+      return index === 0 && tab.pinned === true ? { ...bare, pinned: true } : bare;
+    }),
+  );
+}
+
 function parseJson(raw: string): unknown {
   try {
     return JSON.parse(raw);
@@ -157,6 +174,6 @@ export function parseState(raw: string | null): WorkspaceState {
   return {
     ...value,
     v: WORKSPACE_VERSION,
-    tabs: value.v === WORKSPACE_VERSION ? value.tabs : joinedBlocks(value.tabs),
+    tabs: withAnchors(value.v === WORKSPACE_VERSION ? value.tabs : joinedBlocks(value.tabs)),
   };
 }

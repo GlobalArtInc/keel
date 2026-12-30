@@ -15,8 +15,10 @@ interface Zone {
 const ZONE_LIST = '/f/dns.zone.browse';
 const RECORD_LIST = 'dns.record.list';
 const OPEN_NEW = 'Open in a new tab';
-const HIDDEN = 'Show hidden tabs';
-const CLOSE_ALL = 'Close all tabs';
+const OPEN_TABS = /^Open tabs: \d+$/;
+const FIND_TAB = 'Find a tab';
+const CLOSE_ALL_TABS = 'Close all tabs';
+const UNSAVED_ZONE = 'unsaved-zone.e2e.test';
 const NARROW = { width: 900, height: 700 };
 const MANY = 14;
 
@@ -26,6 +28,33 @@ function openPages(page: Page): Locator {
 
 function block(page: Page): Locator {
   return page.locator('phx-tab-bar .cluster_joined [role="tab"]');
+}
+
+function dnsTabs(page: Page): Locator {
+  return page.locator('phx-tab-bar').getByRole('tab', { name: 'DNS', exact: true });
+}
+
+async function fromTabMenu(page: Page, tab: Locator, item: string): Promise<void> {
+  await tab.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
+
+async function dragBefore(page: Page, moved: Locator, target: Locator): Promise<void> {
+  const from = await moved.boundingBox();
+  const to = await target.boundingBox();
+  if (from === null || to === null) {
+    throw new Error('a tab to drag is not on the screen');
+  }
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 4, to.y + to.height / 2, { steps: 12 });
+  await page.mouse.up();
+}
+
+async function startAZone(page: Page): Promise<void> {
+  await zones(page).locator('[data-action="create"]').click();
+  const form = page.locator('keel-form[data-form="dns.zone.create"]');
+  await form.getByRole('textbox').first().fill(UNSAVED_ZONE);
 }
 
 function dnsItem(page: Page): Locator {
@@ -58,7 +87,8 @@ async function openRecords(page: Page, zone: string): Promise<void> {
 }
 
 async function openAnother(page: Page): Promise<void> {
-  await page.mouse.move(NARROW.width / 2, NARROW.height / 2);
+  const size = page.viewportSize() ?? NARROW;
+  await page.mouse.move(size.width / 2, size.height / 2);
   await areaLink(page, 'dns/zones').hover();
   await dnsItem(page).hover();
   await dnsItem(page).getByRole('button', { name: OPEN_NEW }).click();
@@ -131,7 +161,9 @@ test.describe('workspace', () => {
     await expect(block(page)).toHaveCount(2);
     await expect(openPages(page)).toHaveCount(count);
 
-    await block(page).first().hover();
+    await expect(block(page).last().locator('.tab__icon')).toHaveCount(0);
+    await expect(block(page).first().locator('.tab__label')).toHaveCount(0);
+    await block(page).first().click();
     await block(page).first().locator('.tab__close-button').click();
     await expect(block(page)).toHaveCount(0);
     await expect(openPages(page)).toHaveCount(count - 2);
@@ -163,7 +195,7 @@ test.describe('workspace', () => {
     await expect(zoneRow(page, first.name)).toHaveCount(1);
   });
 
-  test('what does not fit is in the list of hidden tabs, closed one by one or all at once', async ({
+  test('what does not fit is found in the list of open tabs and closed there', async ({
     page,
     keel,
     zonePair,
@@ -177,18 +209,92 @@ test.describe('workspace', () => {
       await openAnother(page);
       await expect(page).toHaveURL(new RegExp(`_tab=${tab}$`));
     }
-    const more = page.getByRole('button', { name: HIDDEN });
-    await expect(more).toBeVisible();
-    await more.click();
-    const rows = page.locator('phx-dropdown-item.hidden-tab');
-    const hidden = await rows.count();
-    expect(hidden).toBeGreaterThan(1);
-    await rows.first().locator('.hidden-tab__close').click();
-    await expect(rows).toHaveCount(hidden - 1);
+    await openRecords(page, first.name);
+    const child = await block(page).last().getAttribute('aria-label');
+    expect(child).not.toBeNull();
+    await dnsTabs(page).first().click();
+    await expect(block(page)).toHaveCount(0);
 
-    await page.getByText(CLOSE_ALL, { exact: true }).click();
-    await expect(more).toHaveCount(0);
-    await expect(openPages(page).filter({ hasText: 'DNS' })).toHaveCount(0);
+    const tally = page.getByRole('button', { name: OPEN_TABS });
+    await tally.click();
+    const names = page.locator('phx-dropdown-item.open-tab[aria-keyshortcuts] .open-tab__name');
+    const listed = await names.count();
+    expect(listed).toBeGreaterThanOrEqual(MANY + 1);
+    const box = page.getByRole('textbox', { name: FIND_TAB });
+    await box.fill(child ?? '');
+    await expect(names).toHaveText([`DNS \u203a ${child}`]);
+    await box.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`${RECORD_LIST.replace(/\./g, '\\.')}\\?zone_id=`));
+    await expect(block(page)).toHaveCount(2);
+
+    await tally.click();
+    const rows = page.locator('phx-dropdown-item.open-tab[aria-keyshortcuts]');
+    await expect(rows).toHaveCount(listed);
+    await rows.first().hover();
+    await rows.first().locator('.open-tab__close').click();
+    await expect(rows).toHaveCount(listed - 1);
+
+    await page.getByRole('menuitem', { name: CLOSE_ALL_TABS }).click();
+    await expect(dnsTabs(page)).toHaveCount(0);
+  });
+
+  test('a dragged tab stays where it was dropped after a reload', async ({ page, keel }) => {
+    await keel.asReseller();
+    await page.goto(ZONE_LIST);
+    await openAnother(page);
+    await expect(page).toHaveURL(/_tab=2$/);
+    await expect(dnsTabs(page)).toHaveCount(2);
+
+    await dragBefore(page, dnsTabs(page).last(), dnsTabs(page).first());
+    await dnsTabs(page).last().click();
+    await expect(page).toHaveURL(/dns\.zone\.browse$/);
+
+    await page.reload();
+    await expect(dnsTabs(page)).toHaveCount(2);
+    await dnsTabs(page).first().click();
+    await expect(page).toHaveURL(/_tab=2$/);
+  });
+
+  test('a pinned tab stands in front and stays through Close all', async ({ page, keel }) => {
+    await keel.asReseller();
+    await page.goto(ZONE_LIST);
+    await openAnother(page);
+    await expect(page).toHaveURL(/_tab=2$/);
+
+    await fromTabMenu(page, dnsTabs(page).last(), 'Pin');
+    await expect(dnsTabs(page).first().locator('.tab__title')).toHaveCount(0);
+    await fromTabMenu(page, dnsTabs(page).last(), 'Close all');
+    await expect(dnsTabs(page)).toHaveCount(1);
+
+    await page.reload();
+    await expect(dnsTabs(page)).toHaveCount(1);
+    await dnsTabs(page).click();
+    await expect(page).toHaveURL(/_tab=2$/);
+  });
+
+  test('Close to the right asks about unsaved forms once', async ({ page, keel }) => {
+    await keel.asReseller();
+    await page.goto(ZONE_LIST);
+    const first = dnsTabs(page).first();
+    for (const number of [2, 3]) {
+      await openAnother(page);
+      await expect(page).toHaveURL(new RegExp(`_tab=${number}$`));
+      await startAZone(page);
+      await first.click();
+      await expect(page).toHaveURL(/dns\.zone\.browse$/);
+    }
+    const count = await openPages(page).count();
+    const dialog = page.getByRole('alertdialog');
+
+    await fromTabMenu(page, first, 'Close to the right');
+    await expect(dialog).toContainText('in 2 tabs');
+    await dialog.getByRole('button', { name: 'Stay', exact: true }).click();
+    await expect(openPages(page)).toHaveCount(count);
+
+    await fromTabMenu(page, first, 'Close to the right');
+    await dialog.getByRole('button', { name: 'Leave', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(dnsTabs(page)).toHaveCount(1);
   });
 
   test('every screen starts with a surface right where the strip ends', async ({
