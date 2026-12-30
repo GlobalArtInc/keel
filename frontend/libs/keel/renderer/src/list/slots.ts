@@ -18,9 +18,9 @@ export class KeelListCellDirective {
 
   static ngTemplateContextGuard(
     _directive: KeelListCellDirective,
-    _context: unknown,
-  ): _context is KeelListCellContext {
-    return true;
+    context: unknown,
+  ): context is KeelListCellContext {
+    return context !== null;
   }
 }
 

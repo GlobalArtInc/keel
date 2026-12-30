@@ -124,7 +124,7 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
 async function render(
   func: string,
   answers: Record<string, CannedAnswer>,
-  principal: BootPrincipal | null = BOOT.principal,
+  principal: BootPrincipal | null = BOOT.principal ?? null,
 ) {
   const client = new KeelMockClient({
     boot: { ...BOOT, principal },
@@ -205,8 +205,7 @@ describe('assistant access', () => {
       [ASSISTANT_LIST]: ok({ data: [], total: 0 }),
       [ASSISTANT_STATE]: {
         ok: false,
-        error: { code: 'unavailable', key: 'keel.error.unavailable' },
-        meta: { requestId: 'req-refused' },
+        error: { code: 'unavailable', key: 'keel.error.unavailable', requestId: 'req-refused' },
       },
     });
     const empty = view.find('phx-empty').textContent;
