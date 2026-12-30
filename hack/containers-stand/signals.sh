@@ -9,6 +9,14 @@ label_of() { tr -d '\0' <"/proc/$1/attr/current" | sed -E 's/ \([a-z]+\)$//'; }
 is_enforced() { grep -qxF "$1 (enforce)" "$KERNEL_POLICY/profiles"; }
 is_under() { [[ $1 == "$2"* ]] && is_enforced "${1%%//&*}"; }
 
+hash_of() {
+  local found=("$KERNEL_POLICY/policy/profiles/$1".*/sha256)
+  [ "${#found[@]}" = 1 ] && cat "${found[0]}" 2>>"$STAND_LOG"
+}
+is_one_hash() { [[ $1 =~ ^[0-9a-f]{64}$ ]]; }
+is_the_same() { is_one_hash "$1" && [ "$1" = "$2" ]; }
+is_another() { is_one_hash "$1" && is_one_hash "$2" && [ "$1" != "$2" ]; }
+
 inside() {
   timeout 60 "$CLI" exec "$1" sh -c "exec 2>&1; $2" sh "${@:3}"
 }

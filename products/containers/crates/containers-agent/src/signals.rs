@@ -38,7 +38,8 @@ impl Signals {
         let left = server.system.policy_revision()?;
         self.revision = left.filter(|left| left.saturating_sub(found) <= 1);
         tracing::info!(
-            "the AppArmor profile of the containers is loaded, their processes can signal each other"
+            profile = name_of(PROFILE),
+            "the AppArmor profile is loaded for the containers that run under its name"
         );
         Ok(())
     }
@@ -48,6 +49,11 @@ impl Signals {
         self.said = failure;
         is_news
     }
+}
+
+fn name_of(profile: &str) -> Option<&str> {
+    let mut lines = profile.lines();
+    lines.find_map(|line| line.strip_prefix("profile ")?.split_whitespace().next())
 }
 
 #[cfg(test)]
@@ -71,12 +77,15 @@ mod tests {
     }
 
     #[test]
+    fn the_name_is_read_from_the_head_of_the_profile() {
+        let text = "#include <tunables/global>\n\nprofile one-0.62.2 flags=(complain) {\n  signal peer=two,\n}\n";
+        assert_eq!(name_of(text), Some("one-0.62.2"));
+        assert_eq!(name_of("#include <tunables/global>\n"), None);
+    }
+
+    #[test]
     fn both_rules_for_a_stacked_label_name_the_profile_itself() {
-        let head = PROFILE.lines().find_map(|line| {
-            let line = line.strip_prefix("profile ")?;
-            line.split_once(" flags=")
-        });
-        let (name, _) = head.unwrap();
+        let name = name_of(PROFILE).unwrap();
         for rule in ["signal (send,receive)", "ptrace (trace,read)"] {
             for peer in [name.to_owned(), format!("{name}//&*")] {
                 let rule = format!("  {rule} peer={peer},");

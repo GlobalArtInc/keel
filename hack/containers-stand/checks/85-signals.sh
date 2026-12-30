@@ -14,7 +14,8 @@ PostgreSQL and Redis. Both times it asks that a signal inside a container arrive
 to another container or to a process of the server does not: by its number and by the user numbers
 alone, and to a process of the server by AppArmor alone. With Podman and before the reboot the text of Podman takes the
 place of the one Keel loads: first with the service stopped, and the containers start under it as
-on a server that had them before, then under the running service.
+on a server that had them before, then under the running service. The hash of the profile in the
+kernel tells whose text is there.
 EOT
 }
 
@@ -213,28 +214,53 @@ started_again() {
   local name
   for name in "$@"; do eventually 30 works "$name"; done
 }
+puts_the_text_of_podman() {
+  local expected=$1 earlier found later
+  for _ in 1 2 3; do
+    earlier=$(revision) || return 1
+    load_the_text_of_podman
+    found=$(hash_of "$own") || return 1
+    later=$(revision) || return 1
+    log "the revision $earlier, then $later with the profile $found"
+    if [ "$later" = "$((earlier + 1))" ]; then
+      is_the_same "$expected" "$found"
+      return
+    fi
+  done
+  return 1
+}
+has_the_profile() { is_the_same "$1" "$(hash_of "$own")"; }
 two_texts() {
-  local where="a container from before the text of Keel"
+  local where="a container from before the text of Keel" of_podman of_keel
   if ! has_the_text_of_keel; then
     not_proven C14 "the text of Podman and the text of Keel" "Keel has no text of its own"
     return
   fi
   run_fact systemctl stop "$SERVICE"
   load_the_text_of_podman
+  of_podman=$(hash_of "$own") || of_podman=none
   started_again "$a" "$b"
   main_a=$(main_process "$a")
   is_refused_inside "$where: a process signals its neighbour" signals_a_neighbour "$a"
   is_refused_inside "$where: a process that runs from the start signals its child" \
     an_old_process_signals "$a"
   run_fact systemctl start "$SERVICE"
+  of_keel=$(hash_of "$own") || of_keel=none
+  log "the profile of Podman $of_podman, of Keel $of_keel"
+  verdict C14 "the profile in the kernel after the start of the service" \
+    "it is not the one of Podman any more" "it is still the one of Podman, or there is none" \
+    is_another "$of_podman" "$of_keel"
   signals_inside C14 "$a" "the same container after the start of the service"
   verdict C14 "the container after that" "its first process is the same" "it is another" \
     is_the_same_run
   stops "the other one from before, with an init and idle since, stopped by the engine"
 
-  load_the_text_of_podman
+  verdict C14 "the text of Podman loaded under the running service" "it is in the kernel" \
+    "it is not there, so the repair below proves nothing" puts_the_text_of_podman "$of_podman"
   passes C14 "under the running service what exec starts signals again within 35 seconds" \
     eventually 35 what_exec_starts_passes "$b"
+  verdict C14 "the profile in the kernel after that" "it is the one of Keel again" "it is another" \
+    has_the_profile "$of_keel"
   verdict C14 "the policy of the kernel in the next 35 seconds" "nobody loads it again" \
     "it is loaded again and again" is_at_rest
   if an_old_process_signals "$b" >>"$STAND_LOG" 2>&1; then
