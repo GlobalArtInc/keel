@@ -2140,12 +2140,12 @@ The text with the changes made by hand is the compose file that was applied last
 after it. The variables and the files are those of the row, with the ones of the draft over them: a
 value of the draft wins, and what the draft took away stays. The text cannot come back when:
 
-* nothing was ever applied, or the row or the containers cannot be read;
+* the stack the application has now was never applied, or the row or the containers cannot be read;
 * a value or a file was made a secret by hand, and nobody can read it back. A secret the installation
   generated is known from the row;
 * the applied file needs a variable or a file that is neither in the row nor in the draft;
-* with the values of the draft the applied file opens a port that no container of the stack holds. So
-  it is after an apply that closed the port and failed later on.
+* with the values of the draft the applied file opens a port that no container of the stack holds, as
+  a rule after an apply that closed the port and failed later on.
 
 A port beyond the loopback needs consent (`open` of `containers.stack.apply`), and nobody is there to
 give it when an application comes back. So the row keeps, next to the text, the ports this text opens:
@@ -2163,6 +2163,12 @@ was kept is taken again only while it is still the one applied last and while no
 services stands without a port that was agreed to; otherwise the decision is made anew. A decision
 that nothing can be kept stands until the stack is saved again. What could not be read is not
 remembered. The next return forgets the revision, because a new stack counts from one.
+
+Two rare cases keep a consent for a port that an apply had set out to close. After a removal that
+broke off, a failed apply that leaves no container of a service with an agreed port cannot be told
+from the removal itself, so the decision stands. And a removal made before the server is read again
+after a failed apply goes by the containers as they were, at the latest until the next poll that
+succeeds.
 
 `containers.stack.remove` and `containers.stack.delete` refuse the stack of an application and name
 the application. The removal of the application passes, because it takes the stack from the row in
