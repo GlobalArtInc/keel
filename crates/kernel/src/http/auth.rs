@@ -109,7 +109,10 @@ pub(super) async fn authenticate(
     {
         return reply::error(KeelError::forbidden("keel.error.cross_site"), &request_id);
     }
-    let client = client(headers, request.extensions(), trusted);
+    let mut client = client(headers, request.extensions(), trusted);
+    if on_behalf.is_none() {
+        client.arrival = proxy::arrival(headers, request.extensions(), trusted, authority);
+    }
     let Identified {
         principal,
         client,
@@ -329,6 +332,7 @@ pub(super) fn client(headers: &HeaderMap, extensions: &Extensions, trusted: &[Ip
             .map(str::to_owned),
         session: None,
         token: None,
+        arrival: None,
     }
 }
 
@@ -660,6 +664,10 @@ mod tests {
         let trusted: Vec<IpNet> = vec!["127.0.0.0/8".parse().expect("a net")];
         let behind = client(&forwarded, &extensions, &trusted);
         assert_eq!(behind.ip, Some("203.0.113.9".parse().expect("an address")));
+        assert_eq!(
+            behind.arrival, None,
+            "an assistant has no connection of its person"
+        );
         let malformed = client(
             &headers(&[("x-forwarded-for", "nowhere")]),
             &extensions,

@@ -23,6 +23,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 #[serde(deny_unknown_fields)]
 pub struct Change {
     pub id: VersionId,
+    #[serde(default)]
+    pub over: Option<VersionId>,
     pub rules: Rules,
     #[serde(default)]
     pub arrival: Option<Arrival>,
@@ -30,7 +32,7 @@ pub struct Change {
     pub accept: BTreeSet<Party>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Changed {
     Applied,
@@ -45,7 +47,7 @@ pub struct Keep {
     pub arrival: Option<Arrival>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
     pub is_loaded: bool,
 }
@@ -293,6 +295,9 @@ impl<S: System> Guard<S> {
         let stand = self.settle(&store)?;
         if let Some(answer) = repeated(&store, &stand, change)? {
             return Ok(answer);
+        }
+        if stand.current != change.over {
+            return Err(Refused::Changed);
         }
         tidy(&store);
         store.ask(&change.id)?;

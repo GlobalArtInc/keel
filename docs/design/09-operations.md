@@ -756,7 +756,11 @@ IPv6, as it does to a listener on `[::]`, and the authority for the brand patch,
 `host[:port]`; the peer address and the `Host` header, or the `:authority` of HTTP/2 when there is no
 `Host`, stand otherwise, an entry of `X-Forwarded-For` that is not a bare IP address leaves the peer
 address, and a malformed header is logged at debug level. The IP rules, the lockout and the audit record follow through the
-client address the transport resolved. A proxy may speak HTTP/1.1 or HTTP/2 to the installation: a
+client address the transport resolved. The `arrival` of a request (the authentication seam in
+[05-modules.md](05-modules.md)) reads the same headers from the same peers alone, but takes the very last
+entry of `X-Forwarded-For`, a trusted proxy too, since it answers who connected to the site and not
+who the client is, and the port of the site from `Origin` when it names the host of that authority,
+else from the authority, else 443. A proxy may speak HTTP/1.1 or HTTP/2 to the installation: a
 WebSocket passes over either, over HTTP/2 as an extended `CONNECT` ("Byte streams" in
 [10-contracts.md](10-contracts.md)).
 

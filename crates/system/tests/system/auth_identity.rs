@@ -476,7 +476,7 @@ async fn only_a_session_of_the_persons_own_changes_the_ways_and_any_other_reads_
             ip: None,
             user_agent: None,
             session: Some(id_hash.clone()),
-            token: None,
+            ..Client::default()
         };
         let options = CallOptions {
             client: Some(client),

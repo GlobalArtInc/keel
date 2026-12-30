@@ -3,9 +3,9 @@ use std::net::IpAddr;
 use std::num::NonZeroU16;
 
 use keel_guard_rules::foreign::Conflict;
-use keel_guard_rules::rules::Rules;
+use keel_guard_rules::rules::{PortRange, Protocol, Rules, Service};
 use keel_guard_rules::table::VersionId;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::entry::{Arrival, Way};
 use crate::guard::{Guard, Running};
@@ -13,7 +13,7 @@ use crate::refused::Refused;
 use crate::store::{Store, Why};
 use crate::system::{Facts, Listener, Release, System};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "way", rename_all = "snake_case")]
 pub enum WayIn {
     Direct { address: IpAddr, port: NonZeroU16 },
@@ -22,7 +22,14 @@ pub enum WayIn {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServicePorts {
+    pub service: Service,
+    pub protocol: Protocol,
+    pub ports: Vec<PortRange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrialLook {
     pub id: VersionId,
     pub left: u32,
@@ -31,7 +38,7 @@ pub struct TrialLook {
     pub ssh_seen: BTreeSet<IpAddr>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RolledBack {
     pub id: VersionId,
     pub why: Why,
@@ -44,12 +51,14 @@ pub struct Look {
     pub is_proven: bool,
     pub is_on: bool,
     pub is_loaded: bool,
+    pub current: Option<VersionId>,
     pub rules: Option<Rules>,
     pub trial: Option<TrialLook>,
     pub rolled_back: Option<RolledBack>,
     pub way: WayIn,
     pub conflicts: BTreeSet<Conflict>,
     pub listeners: Vec<Listener>,
+    pub services: Vec<ServicePorts>,
     pub ssh: BTreeSet<NonZeroU16>,
     pub is_ssh_installed: bool,
     pub panel: BTreeSet<NonZeroU16>,
@@ -75,12 +84,14 @@ impl<S: System> Guard<S> {
             release,
             is_on: false,
             is_loaded: true,
+            current: None,
             rules: None,
             trial: None,
             rolled_back: None,
             way: way_in(way),
             conflicts: self.conflicts()?,
             listeners: Vec::new(),
+            services: services(&facts),
             ssh: facts.ssh.ports.clone(),
             is_ssh_installed: facts.ssh.is_installed,
             panel: facts.panel.clone(),
@@ -117,6 +128,7 @@ impl<S: System> Guard<S> {
         look.is_on = stand.current.is_some();
         look.is_loaded = stand.is_loaded || stand.trial.is_some() || stand.dead.is_some();
         look.rules = stand.current.as_ref().and_then(&mut rules_of);
+        look.current = stand.current;
         look.trial = stand.trial.map(
             |Running {
                  id, left, opened, ..
@@ -140,6 +152,19 @@ impl<S: System> Guard<S> {
         });
         Ok(())
     }
+}
+
+fn services(facts: &Facts) -> Vec<ServicePorts> {
+    let server = facts.server();
+    let ports_of = |service| {
+        let ports = server.ports(service).into_iter();
+        ports.map(move |(protocol, ports)| ServicePorts {
+            service,
+            protocol,
+            ports,
+        })
+    };
+    Service::EVERY.into_iter().flat_map(ports_of).collect()
 }
 
 fn way_in(way: Option<Way>) -> WayIn {

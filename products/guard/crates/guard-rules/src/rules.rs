@@ -75,7 +75,7 @@ impl PortRange {
         }
     }
 
-    pub(crate) fn contains(self, port: u16) -> bool {
+    pub fn contains(self, port: u16) -> bool {
         (self.from..=self.to).contains(&port)
     }
 }
@@ -98,6 +98,30 @@ pub enum Service {
     Mail,
     Dns,
     Ftp,
+}
+
+impl Service {
+    pub const EVERY: [Self; 7] = [
+        Self::Ssh,
+        Self::Panel,
+        Self::Nodes,
+        Self::Web,
+        Self::Mail,
+        Self::Dns,
+        Self::Ftp,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ssh => "ssh",
+            Self::Panel => "panel",
+            Self::Nodes => "nodes",
+            Self::Web => "web",
+            Self::Mail => "mail",
+            Self::Dns => "dns",
+            Self::Ftp => "ftp",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,7 +265,7 @@ impl Server {
             .into()
     }
 
-    fn ports(&self, service: Service) -> Vec<(Protocol, Vec<PortRange>)> {
+    pub fn ports(&self, service: Service) -> Vec<(Protocol, Vec<PortRange>)> {
         let found = |ports: &BTreeSet<NonZeroU16>| {
             let ports = ports.iter().map(|port| PortRange::one(port.get()));
             vec![(Protocol::Tcp, ports.collect())]

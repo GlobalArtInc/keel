@@ -2,7 +2,8 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,6 +57,20 @@ pub struct Client {
     pub user_agent: Option<String>,
     pub session: Option<String>,
     pub token: Option<String>,
+    #[serde(skip)]
+    pub arrival: Option<Arrival>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    pub peer: SocketAddr,
+    pub forwarded: Option<Forwarded>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Forwarded {
+    pub address: IpAddr,
+    pub port: NonZeroU16,
 }
 
 #[derive(Clone, Debug)]
@@ -1237,7 +1252,7 @@ mod tests {
             ip: Some("127.0.0.1".parse().expect("an address")),
             user_agent: Some("probe/1".into()),
             session: Some("abc".into()),
-            token: None,
+            ..Client::default()
         };
         let handle = CallBuilder::new(crate::tests::principal(Level::User), "req-1")
             .client(Some(client.clone()))

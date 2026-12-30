@@ -8,8 +8,8 @@ use keel::sdk::schemars::{Schema, SchemaGenerator, json_schema};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel_guard_agent::{
-    Arrival, Change, Guard, Keep, Listener, Look, Party, Refused, Release, RolledBack, System,
-    TrialLook, WayIn,
+    Arrival, Change, Guard, Keep, Listener, Look, Party, Refused, Release, RolledBack,
+    ServicePorts, System, TrialLook, WayIn,
 };
 use keel_guard_rules::foreign::Conflict;
 use keel_guard_rules::rules::{Rule, Rules};
@@ -21,13 +21,13 @@ use crate::policy::{Firewall, Policy, PolicyError};
 use crate::told::Told;
 
 pub(crate) const LOOK: &str = "guard.firewall.look";
-const CHANGE: &str = "guard.firewall.change";
-const KEEP: &str = "guard.firewall.keep";
-const REVERT: &str = "guard.firewall.revert";
-const OFF: &str = "guard.firewall.off";
+pub(crate) const CHANGE: &str = "guard.firewall.change";
+pub(crate) const KEEP: &str = "guard.firewall.keep";
+pub(crate) const REVERT: &str = "guard.firewall.revert";
+pub(crate) const OFF: &str = "guard.firewall.off";
 const FIREWALL: &str = "firewall";
 const SWITCH: &str = "firewall.off";
-const BAD_ANSWER: &str = "guard.refused.answer";
+pub(crate) const BAD_ANSWER: &str = "guard.refused.answer";
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", transparent)]
@@ -54,6 +54,8 @@ struct Asked {
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 struct Wanted {
     id: VersionId,
+    #[serde(default)]
+    over: Option<VersionId>,
     rules: Vec<Rule>,
     #[serde(default)]
     arrival: Option<Arrival>,
@@ -71,8 +73,9 @@ struct One {
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
 struct Nothing {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
+#[schemars(crate = "keel::sdk::schemars", rename = "GuardState")]
 pub enum State {
     Off,
     On,
@@ -94,34 +97,37 @@ impl State {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
-struct Ssh {
-    is_installed: bool,
-    ports: BTreeSet<NonZeroU16>,
+pub(crate) struct Ssh {
+    pub(crate) is_installed: bool,
+    pub(crate) ports: BTreeSet<NonZeroU16>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
-struct Seen {
-    state: State,
-    is_on: bool,
-    is_manageable: bool,
-    policy: Option<Told>,
-    system: Option<Release>,
-    is_proven: bool,
-    rules: Option<Rules>,
-    trial: Option<TrialLook>,
-    rolled_back: Option<RolledBack>,
-    way: WayIn,
-    conflict: BTreeSet<Conflict>,
-    listeners: Vec<Listener>,
-    ssh: Ssh,
-    panel: BTreeSet<NonZeroU16>,
-    nodes: BTreeSet<NonZeroU16>,
-    is_ftp_silent: bool,
-    problems: Vec<Told>,
-    watch: Option<Watched>,
+pub(crate) struct Seen {
+    pub(crate) state: State,
+    pub(crate) is_on: bool,
+    pub(crate) is_manageable: bool,
+    pub(crate) policy: Option<Told>,
+    pub(crate) always_from: BTreeSet<IpNet>,
+    pub(crate) system: Option<Release>,
+    pub(crate) is_proven: bool,
+    pub(crate) current: Option<VersionId>,
+    pub(crate) rules: Option<Rules>,
+    pub(crate) trial: Option<TrialLook>,
+    pub(crate) rolled_back: Option<RolledBack>,
+    pub(crate) way: WayIn,
+    pub(crate) conflict: BTreeSet<Conflict>,
+    pub(crate) listeners: Vec<Listener>,
+    pub(crate) services: Vec<ServicePorts>,
+    pub(crate) ssh: Ssh,
+    pub(crate) panel: BTreeSet<NonZeroU16>,
+    pub(crate) nodes: BTreeSet<NonZeroU16>,
+    pub(crate) is_ftp_silent: bool,
+    pub(crate) problems: Vec<Told>,
+    pub(crate) watch: Option<Watched>,
 }
 
 pub(crate) fn all<S: System + 'static>(
@@ -143,6 +149,7 @@ pub(crate) fn all<S: System + 'static>(
             let rules = Rules::new(wanted.rules).map_err(|error| told(&error.into()))?;
             let change = Change {
                 id: wanted.id,
+                over: wanted.over,
                 rules,
                 arrival: wanted.arrival,
                 accept: wanted.accept,
@@ -214,14 +221,17 @@ impl Seen {
                 .as_ref()
                 .is_ok_and(|policy| policy.firewall == Firewall::Manage),
             policy: policy.as_ref().err().map(Told::from),
+            always_from: policy.map(|policy| policy.always_from).unwrap_or_default(),
             system: look.release,
             is_proven: look.is_proven,
+            current: look.current,
             rules: look.rules,
             trial: look.trial,
             rolled_back: look.rolled_back,
             way: look.way,
             conflict: look.conflicts,
             listeners: look.listeners,
+            services: look.services,
             ssh: Ssh {
                 is_installed: look.is_ssh_installed,
                 ports: look.ssh,

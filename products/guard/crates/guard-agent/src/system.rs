@@ -6,11 +6,11 @@ use ipnet::IpNet;
 use keel_guard_rules::foreign::Signs;
 use keel_guard_rules::loaded::Table;
 use keel_guard_rules::rules::{Ftp, PortRange, Protocol, Published, Server};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const PROVEN: (&str, &str) = ("debian", "13");
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Release {
     pub id: String,
     pub version: String,
@@ -23,7 +23,7 @@ impl Release {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listener {
     pub protocol: Protocol,
     pub address: IpAddr,

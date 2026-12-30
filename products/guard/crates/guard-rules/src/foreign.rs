@@ -69,14 +69,14 @@ const PLAIN_TARGETS: [&str; 15] = [
 ];
 const DROPPING_TARGETS: [&str; 3] = ["DROP", "REJECT", "TARPIT"];
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Place {
     pub family: String,
     pub table: String,
     pub chain: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "found", rename_all = "snake_case")]
 pub enum Conflict {
     Ufw,

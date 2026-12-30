@@ -2,8 +2,8 @@
 
 Status: the specification of the first release. The rules crate `keel-guard-rules` is in the
 repository, and so is `keel-guard-agent`, everything the agent does with them, both with tests that
-load their tables into the kernel of a Debian 13 machine. So are the module and the product bundle, built only with the cargo feature
-`guard`; the functions of the panel and the screens are not.
+load their tables into the kernel of a Debian 13 machine. So are the module, the functions of the
+panel and the product bundle, built only with the cargo feature `guard`; the screens are not.
 
 KeelGuard, product id `guard`, filters what reaches the server itself over TCP and UDP. It is off
 until a person turns it on, and turning the product on does not turn the firewall on.
@@ -189,3 +189,41 @@ and `keel guard off` as root still works. The duty runs in all three cases and k
 confirmed rules up to date; an unreadable section adds nothing by `always_from`. Turning off has an
 object of its own in the agent and does not wait behind a change. `keel guard keep` asks `yes` on the
 terminal itself, so the answer cannot be piped in.
+
+## 8. The functions of the panel
+
+Two permissions, `guard.firewall.read` and `guard.firewall.manage`, both of the level Admin: customers
+and resellers see nothing of the firewall. Every change is written to the audit log.
+
+| Function | Permission | What it does |
+|---|---|---|
+| `guard.firewall.get` | read | the state, the trial with the seconds left and what it changes, the change that went back and why, the other firewalls, the entry of the administrator, the ports of the panel and of SSH, the problems |
+| `guard.firewall.off_preview` | read | the ports turning off opens to everyone |
+| `guard.firewall.on` | manage | turns on with an answer for every service that listens, or tries again the change that went back, by its id |
+| `guard.firewall.keep`, `.revert` | manage | confirms a change, or goes back and dismisses the notice of a change that went back |
+| `guard.firewall.off` | manage | turns off |
+| `guard.port.list` | read | every rule and every port that listens without one: the programs, who may reach it, a mark |
+| `guard.port.open`, `.edit`, `.close` | manage | one rule each |
+
+**Who asks.** The kernel fills `arrival` of [05-modules.md](05-modules.md) from the connection of the
+request, and the functions hand it to the agent as it is. No function takes it as a parameter: a
+request that names one is refused. A call without a connection of its own, as from a task or on behalf
+of somebody else, has no `arrival`, and `guard.firewall.keep` refuses it before it reaches the agent.
+
+**Two administrators.** `current` of `guard.firewall.look` is the version in force, and a change names
+in `over` the version it was drawn from. The agent refuses a change drawn from another one, and checks
+the version again under the lock it writes under. A row of the list carries a `revision`, the digest of its rule, and `edit`
+and `close` name it, so a rule that somebody changed after the list was read is not written over.
+
+**A refusal** of the agent keeps its key and gets a code and its parameters. `guard.refused.locks_out`
+is a conflict whose `losses` list everyone who would lose the way in, as `{ who, address }`; the same
+request with those of them in `accept` that the person agreed to lose is tried. Nothing accepts a loss
+on its own.
+
+| Code | Keys under `guard.refused.` |
+|---|---|
+| forbidden | `policy`, `watch_only` |
+| validation | `rules` |
+| conflict | `system`, `busy`, `pending`, `no_trial`, `rolled_back`, `id_taken`, `changed`, `conflict`, `published`, `panel_unknown`, `ssh_unknown`, `no_entry`, `not_entered`, `locks_out` |
+| unavailable | `unknown`, `broken`, `disk`, `not_loaded` |
+| internal | `answer` and any key the panel does not know |

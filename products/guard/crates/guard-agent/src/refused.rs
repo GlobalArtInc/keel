@@ -23,6 +23,8 @@ pub enum Refused {
     RolledBack(Why),
     #[error("the same id came before with other rules")]
     IdTaken,
+    #[error("the rules in force are not the ones the change was drawn from")]
+    Changed,
     #[error("another firewall is in the way: {0:?}")]
     Conflict(BTreeSet<Conflict>),
     #[error("the rules are not valid: {0}")]
@@ -65,6 +67,7 @@ impl Refused {
             Self::NoTrial => "guard.refused.no_trial",
             Self::RolledBack(_) => "guard.refused.rolled_back",
             Self::IdTaken => "guard.refused.id_taken",
+            Self::Changed => "guard.refused.changed",
             Self::Conflict(_) => "guard.refused.conflict",
             Self::Rules(_) => "guard.refused.rules",
             Self::Published { .. } => "guard.refused.published",
@@ -107,6 +110,7 @@ impl Refused {
             | Self::Busy
             | Self::NoTrial
             | Self::IdTaken
+            | Self::Changed
             | Self::Conflict(_)
             | Self::PanelUnknown
             | Self::SshUnknown
