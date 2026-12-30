@@ -242,6 +242,10 @@ async fn next(
         {
             write(copy::Model {
                 state: CopyState::Waiting.as_str().to_owned(),
+                numbers: Numbers {
+                    target: copy.digest,
+                    ..copy.numbers
+                },
                 digest: None,
                 task_id: None,
                 ..copy

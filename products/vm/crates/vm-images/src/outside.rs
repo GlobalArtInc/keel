@@ -21,6 +21,7 @@ const REDIRECTS: &str = "vm.image.error.redirects";
 const REDIRECTS_LIMIT: usize = 5;
 const ADDRESSES_LIMIT: usize = 16;
 const HTTPS_PORT: u16 = 443;
+const AGENT: &str = concat!("keel/", env!("CARGO_PKG_VERSION"));
 const CONNECT: Duration = Duration::from_secs(10);
 const ANSWER: Duration = Duration::from_secs(30);
 
@@ -83,12 +84,13 @@ pub(crate) async fn place_of(
             }
             301 | 302 | 303 | 307 | 308 => {
                 url = location
-                    .and_then(|location| joined(&url, &location))
+                    .and_then(|location| joined(&url, location.expose()))
                     .ok_or_else(|| astray(FETCH, false, "the server redirects to no address"))?;
             }
             _ => {
                 let why = format!("the server answers with the status {status}");
-                return Err(astray(FETCH, false, &why));
+                let passes = matches!(status, 429 | 500..=599);
+                return Err(astray(FETCH, passes, &why));
             }
         }
     }
@@ -122,6 +124,7 @@ impl Outside for Internet {
             .map(|address| SocketAddr::new(*address, HTTPS_PORT))
             .collect();
         let answer = Client::builder()
+            .user_agent(AGENT)
             .no_proxy()
             .https_only(true)
             .redirect(Policy::none())
@@ -147,7 +150,7 @@ impl Outside for Internet {
             status: answer.status().as_u16(),
             location: location
                 .and_then(|location| location.to_str().ok())
-                .map(str::to_owned),
+                .map(|location| Hidden::from(location.to_owned())),
         })
     }
 }
@@ -206,7 +209,7 @@ mod tests {
             let (.., status, location) = self.hops.iter().find(|hop| hop.0 == url).unwrap();
             Ok(Hop {
                 status: *status,
-                location: (!location.is_empty()).then(|| (*location).to_owned()),
+                location: (!location.is_empty()).then(|| Hidden::from((*location).to_owned())),
             })
         }
     }
@@ -257,7 +260,35 @@ mod tests {
 
         let private = Paper::of(&[(first, "10.0.0.1", 200, "")]);
         private.place(&["10.0.0.0/8"]).await.unwrap();
-        let broken = Paper::of(&[(first, PUBLIC, 404, "")]);
-        assert!(!broken.place(&[]).await.unwrap_err().passes);
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_busy_or_broken_server_passes_and_any_other_refusal_does_not() {
+        let answers = [
+            (404, false),
+            (428, false),
+            (429, true),
+            (499, false),
+            (500, true),
+            (599, true),
+            (600, false),
+        ];
+        for (status, passes) in answers {
+            let paper = Paper::of(&[("https://a.example/13", PUBLIC, status, "")]);
+            let astray = paper.place(&[]).await.unwrap_err();
+            assert_eq!((astray.key, astray.passes), (FETCH, passes), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_hop_does_not_print_where_it_leads() {
+        let hop = Hop {
+            status: 302,
+            location: Some(Hidden::from("https://b.example/x?s=hunter2".to_owned())),
+        };
+        let printed = format!("{hop:?}");
+        assert!(printed.contains("302"), "{printed}");
+        assert!(!printed.contains("example"), "{printed}");
+        assert!(!printed.contains("hunter2"), "{printed}");
     }
 }

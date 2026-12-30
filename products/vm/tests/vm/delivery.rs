@@ -246,6 +246,47 @@ async fn a_file_two_images_share_goes_with_the_last_of_them_and_a_new_copy_waits
 }
 
 #[tokio::test]
+async fn a_lost_copy_of_a_deleted_image_still_takes_its_file_off_the_node() {
+    let stand = Stand::new().await;
+    let image = stand.image("old").await;
+    stand.ready(image).await;
+    let lost = json!({ "lost": { "digest": "a".repeat(64) } });
+    assert_eq!(stand.told(image, lost).await, "changed");
+    stand.drop_images().await;
+    assert_eq!(stand.told(image, json!("drop")).await, "changed");
+    let copy = stand.copy(image).await.expect("a copy");
+    assert!(copy["numbers"]["drop"].is_string(), "{copy}");
+    assert_eq!(copy["numbers"]["target"], json!("a".repeat(64)));
+}
+
+#[tokio::test]
+async fn a_neighbour_on_its_way_keeps_the_shared_file_and_a_failed_one_does_not() {
+    let stand = Stand::new().await;
+    let [old, older, base] = [
+        stand.image("old").await,
+        stand.image("older").await,
+        stand.image("base").await,
+    ];
+    for image in [old, older] {
+        stand.ready(image).await;
+    }
+    let work = stand.claimed(base).await["work"].clone();
+    let step = json!({ "step": { "work": work, "state": "fetching" } });
+    assert_eq!(stand.told(base, step).await, "changed");
+    stand.drop_images().await;
+    assert_eq!(stand.told(old, json!("drop")).await, "changed");
+    assert_eq!(stand.copy(old).await, None);
+
+    let failed = json!({ "failed": {
+        "work": work, "error": "vm.image.error.digest", "held": false,
+    } });
+    assert_eq!(stand.told(base, failed).await, "changed");
+    assert_eq!(stand.told(older, json!("drop")).await, "changed");
+    let copy = stand.copy(older).await.expect("a copy");
+    assert!(copy["numbers"]["drop"].is_string(), "{copy}");
+}
+
+#[tokio::test]
 async fn a_storage_the_node_does_not_have_gets_no_copy() {
     let stand = Stand::new().await;
     let image = stand.image("base").await;

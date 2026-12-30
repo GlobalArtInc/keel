@@ -2,6 +2,7 @@ use std::net::IpAddr;
 
 use keel::prelude::*;
 
+use keel_vm_agent::ops::seed::Hidden;
 pub use keel_vm_agent::spec::Firmware;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -154,7 +155,7 @@ impl ImageRef {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hop {
     pub status: u16,
-    pub location: Option<String>,
+    pub location: Option<Hidden>,
 }
 
 #[async_trait]
