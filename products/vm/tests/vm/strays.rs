@@ -46,9 +46,7 @@ impl Stand {
     }
 
     async fn is_there(&self, is_there: bool) {
-        self.node
-            .facts()
-            .change(|facts| facts.storage.present = is_there);
+        self.offers(if is_there { &["local"] } else { &[] });
         let expected = [u8::from(is_there).to_string()];
         eventually("the news of the storage", async || {
             self.poll().await;
@@ -59,7 +57,8 @@ impl Stand {
 }
 
 #[tokio::test]
-async fn a_file_a_deleted_image_left_in_a_storage_that_was_away_goes_after_a_day_with_a_record() {
+async fn a_file_a_deleted_image_left_in_a_storage_that_was_not_offered_goes_after_a_day_with_a_record()
+ {
     let stand = Stand::tended().await;
     let kept = FakeImage::new("kept", DISK_MIB);
     stand.image("kept", &kept).await;

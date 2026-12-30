@@ -129,6 +129,7 @@ pub struct Room {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomFault {
+    Away,
     Unprepared,
     Full,
 }
@@ -138,7 +139,14 @@ impl Room {
         used_percent(self.total_mib, self.free_mib.saturating_sub(promised_mib))
     }
 
+    pub fn is_away(&self) -> bool {
+        self.total_mib <= 0
+    }
+
     pub fn faults(&self, promised_mib: i64) -> Vec<RoomFault> {
+        if self.is_away() {
+            return vec![RoomFault::Away];
+        }
         let mut faults = Vec::new();
         if !self.prepared {
             faults.push(RoomFault::Unprepared);
@@ -212,6 +220,47 @@ pub struct Polled {
     pub node: Id,
     pub boot_id: Option<String>,
     pub at: DateTime<Utc>,
+}
+
+#[async_trait]
+pub trait StorageHolder: Send + Sync {
+    async fn let_go(&self, tx: &Db, storages: &[Id]) -> Result<()>;
+    async fn is_letting_go(&self, db: &Db, storage: &Id) -> Result<bool>;
+}
+
+#[derive(Clone)]
+pub struct StorageHold {
+    table: &'static str,
+    holder: Arc<dyn StorageHolder>,
+}
+
+impl StorageHold {
+    pub fn new(table: &'static str, holder: impl StorageHolder + 'static) -> Self {
+        Self {
+            table,
+            holder: Arc::new(holder),
+        }
+    }
+
+    pub fn table(&self) -> &str {
+        self.table
+    }
+
+    pub(crate) async fn let_go(&self, tx: &Db, storages: &[Id]) -> Result<()> {
+        self.holder.let_go(tx, storages).await
+    }
+
+    pub(crate) async fn is_letting_go(&self, db: &Db, storage: &Id) -> Result<bool> {
+        self.holder.is_letting_go(db, storage).await
+    }
+}
+
+impl fmt::Debug for StorageHold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StorageHold")
+            .field("table", &self.table)
+            .finish()
+    }
 }
 
 type Handler = Arc<dyn Fn(Polled) -> BoxFuture<'static, Result<()>> + Send + Sync>;
@@ -339,6 +388,7 @@ mod tests {
         assert!(room(1000, 101).closed(1));
         assert!(room(1000, 100).closed(0));
         assert!(room(0, 0).closed(0));
+        assert_eq!(room(0, 0).faults(0), [RoomFault::Away]);
         assert!(room(1, i64::MIN).closed(i64::MAX));
         let filled = Room {
             filled: true,

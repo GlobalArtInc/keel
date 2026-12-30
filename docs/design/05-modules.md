@@ -3160,11 +3160,30 @@ knows the local one alone. `NodeDirectory` answers from the last answer and neve
 cluster with their architecture, the memory left for machines and every reason a node takes none, the
 room on its storages, its bridges. `Room::faults` and `Room::closed` take what is promised to disks that
 do not exist yet, since the node cannot know it, and close a storage to disks that is full or that the
-node has not prepared. A node whose libvirt is older than `keel_vm_agent::policy::OLDEST_LIBVIRT`, or
+node has not prepared. A storage the policy of the node names and the node cannot use, because its directory is
+missing or open to others, stays among the rooms without any space, and `Room::is_away` tells it from one the
+policy names no more, which has no room at all: what waits for the first may come back, the second is given up.
+A node whose libvirt is older than `keel_vm_agent::policy::OLDEST_LIBVIRT`, or
 names a version nobody can read, takes no machines, since the agent would start none there.
 
-An administrator adds a storage to a cluster by a name its nodes gave; the panel makes no directory. The
-problems of a node are `vm.node.unreachable`, `vm.node.hypervisor` for a libvirt that is silent or too
+An administrator adds a storage to a cluster by a name its nodes gave; the panel makes no directory. After the
+commit `vm.node.storage.create` has the storage prepared, `vm.storage.prepare`, on every node that offers it, and
+asks these nodes again, so it takes disks without waiting for the next poll. After every answer of a node the
+module asks the same for each storage of the panel that is not prepared there, once for a storage and a start of
+the node: `vm_node_storage_state` keeps the boot id of the try and the refusal, which the list of storages shows
+as the reason. A try that breaks off or finds the node busy is none and is repeated after the next poll.
+
+`vm.node.storage.delete` refuses a storage something of value lies on and lets go of one that holds only what the
+panel can bring again. A module whose table refers to `vm_node_storage` and that can give its rows up contributes
+`StorageHold::new(table, holder)`; a reference from any other table, as from the disks of machines, is the refusal
+`vm.node.error.storage_used`, and then none of the chosen storages is touched. A storage with such rows gets
+`deleting`, takes nothing new, and every holder is told to let go in the same transaction. After each poll of a node
+of its cluster the module looks whether its rows are gone, and only then, or when a new one came meanwhile, calls
+`vm.node.storage.finish`, which looks again under the lock of the row: the storage goes when nothing refers to it, a
+new row of a holder is let go too, and a disk that got there keeps the storage and takes the mark off. A storage whose volume is away waits for it in
+`deleting`, and so does one that is not prepared, until the policy of the node names it no more.
+
+The problems of a node are `vm.node.unreachable`, `vm.node.hypervisor` for a libvirt that is silent or too
 old and for a node without KVM, `vm.node.isolation` for a libvirt without AppArmor and SELinux,
 `vm.node.storage.space` from 80 percent, `vm.node.storage.full` in its place from 90,
 `vm.node.storage.clones` and `vm.node.storage.missing`; `vm.network.missing` names a network whose
@@ -3173,8 +3192,8 @@ the nodes of a cluster at once and sorts them: ready, silent, without the bridge
 does not filter VLANs, with a bridge whose ports begin in a VLAN the machine would keep, with a policy
 that does not allow the VLAN; it sums them up and says what to do.
 The list of networks gives the same summary from the last answers and asks nobody. The list of storages
-says for each storage the worst of the following: a node that answered does not offer it, a node has not
-prepared it, it takes no new disks, it is almost full.
+says for each storage that it is being deleted or the worst of the following: a node that answered does not offer
+it, a node has not prepared it, it takes no new disks, it is almost full.
 
 A storage at the edge of 80 or 90 percent does not change its mind with every poll: the warning goes
 below 78 percent, and a full storage takes disks again below 88. `vm_node_storage_state` keeps both as
@@ -3429,7 +3448,7 @@ of addresses a machine refers to are not deleted, and their own functions say so
 
 | Crate | Module | What it keeps |
 |-------|--------|---------------|
-| `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding and deleting a storage; `Clusters`, `Nodes`, `NodeDirectory` and `AfterPoll` in its `api` |
+| `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding, preparing and deleting a storage; `Clusters`, `Nodes`, `NodeDirectory`, `AfterPoll` and `StorageHold` in its `api` |
 | `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
 | `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
 | `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; `vm_image_stray`, the files of nobody that are being removed from the nodes; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |

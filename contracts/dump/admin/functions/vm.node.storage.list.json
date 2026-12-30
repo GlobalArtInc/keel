@@ -125,6 +125,12 @@
               "boolean",
               "null"
             ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -274,6 +280,7 @@
         "key": "state",
         "type": "status",
         "map": {
+          "deleting": "warning",
           "filled": "danger",
           "low": "warning",
           "missing": "danger",
@@ -302,6 +309,11 @@
         "key": "createdAt",
         "type": "datetime",
         "sortable": true
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "message": true
       }
     ],
     "actions": [

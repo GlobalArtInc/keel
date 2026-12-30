@@ -15,6 +15,9 @@ pub struct Model {
     pub low: bool,
     pub filled: bool,
     pub seen_at: DateTimeUtc,
+    pub tried_boot: Option<String>,
+    pub error: Option<String>,
+    pub error_detail: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1,10 +1,12 @@
 mod answer;
 pub mod api;
 mod cluster;
+mod deletion;
 mod directory;
 mod functions;
 mod node;
 mod poll;
+mod preparation;
 mod problems;
 mod record;
 mod screen;
@@ -14,7 +16,7 @@ mod storages;
 
 use keel::prelude::*;
 
-use api::{AfterPoll, Clusters, NodeDirectory, Nodes};
+use api::{AfterPoll, Clusters, NodeDirectory, Nodes, StorageHold};
 use cluster::StoredClusters;
 use directory::StoredNodes;
 use poll::Station;
@@ -37,7 +39,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let polled = Arc::clone(&station);
     r.provide::<dyn Clusters>(Arc::new(StoredClusters))
         .provide::<dyn NodeDirectory>(Arc::new(StoredNodes))
-        .provide::<dyn Nodes>(station)
+        .provide::<dyn Nodes>(Arc::clone(&station) as Arc<dyn Nodes>)
         .function(functions::list())
         .function(screen::get())
         .function(screen::check())
@@ -47,8 +49,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::cluster_edit())
         .function(functions::cluster_options())
         .function(storages::list())
-        .function(storages::create())
-        .function(storages::delete())
+        .function(storages::create(&station))
+        .function(deletion::delete(&station))
+        .function(deletion::finish(&station))
+        .function(preparation::tried())
         .function(storages::offered())
         .contribute(problems::source())
         .section(
@@ -78,7 +82,15 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("ru", include_str!("../i18n/ru.json"))
         .attach(move |ctx| async move { attached.attach(&ctx) })
         .ready(move |ctx| async move {
-            let subscribers: Vec<AfterPoll> = ctx.contributions::<AfterPoll>().cloned().collect();
+            polled.hold_with(ctx.contributions::<StorageHold>().cloned().collect())?;
+            let tended = Arc::clone(&polled);
+            let own = AfterPoll::new("vm.node.storage", move |told| {
+                let station = Arc::clone(&tended);
+                async move { station.tend(&told.node).await }
+            });
+            let subscribers: Vec<AfterPoll> = std::iter::once(own)
+                .chain(ctx.contributions::<AfterPoll>().cloned())
+                .collect();
             ctx.spawn(poll::run(polled, subscribers));
             Ok(())
         });
