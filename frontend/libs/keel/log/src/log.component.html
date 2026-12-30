@@ -141,6 +141,7 @@
       data-field="from"
       [label]="text().from"
       [zone]="zone()"
+      [locale]="locale()"
       [value]="from()"
       (change)="from.set($event)"
     />
@@ -148,6 +149,7 @@
       data-field="to"
       [label]="text().to"
       [zone]="zone()"
+      [locale]="locale()"
       [value]="to()"
       [clearable]="true"
       (change)="to.set($event)"

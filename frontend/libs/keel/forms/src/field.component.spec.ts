@@ -1,6 +1,6 @@
-import { ApplicationRef } from '@angular/core';
+import { ApplicationRef, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { KeelClient, KeelI18n } from '@globalart/keel/client';
+import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import {
   CONTROLS,
   KeelFieldComponent,
@@ -517,6 +517,42 @@ describe('keel-field', () => {
     fixture.detectChanges();
     expect(field.control.value).toBe('2026-10-01');
     expect(field.control.touched).toBe(true);
+  });
+
+  it('a date field reads and shows dates in the language of the panel', async () => {
+    const principal = signal({ lang: 'ru' });
+    TestBed.configureTestingModule({
+      providers: [{ provide: KeelBoot, useValue: { principal } }],
+    });
+    const field = fieldOf({ type: 'string', format: 'date' }, { value: '2026-09-13' });
+    const fixture = await render(field);
+    const input = element(fixture).querySelector<HTMLInputElement>('phx-date-field input');
+    expect(input?.value).toBe('13.09.2026');
+
+    typeInto(input ?? undefined, '05.01.2027');
+    input?.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+    expect(field.control.value).toBe('2027-01-05');
+    expect(input?.value).toBe('05.01.2027');
+
+    principal.set({ lang: 'en' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(input?.value).toBe('01/05/2027');
+  });
+
+  it('a date-time field shows its day in the language of the panel', async () => {
+    TestBed.configureTestingModule({
+      providers: [{ provide: KeelBoot, useValue: { principal: signal({ lang: 'ru' }) } }],
+    });
+    const field = fieldOf(
+      { type: ['string', 'null'], format: 'date-time' },
+      { value: '2027-01-05T12:00:00Z' },
+    );
+    const fixture = await render(field);
+    const input = element(fixture).querySelector<HTMLInputElement>('phx-datetime-field input');
+    expect(input?.value).toBe('05.01.2027');
   });
 
   it('a date-time field takes its instant in UTC and writes it in UTC, empty being null', async () => {

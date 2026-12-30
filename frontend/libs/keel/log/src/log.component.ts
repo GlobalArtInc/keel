@@ -112,6 +112,7 @@ export class KeelLogComponent {
 
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
+  protected readonly locale = computed(() => this.dates.locale());
   private readonly zoneRef = inject(NgZone);
   private readonly document = inject(DOCUMENT);
 

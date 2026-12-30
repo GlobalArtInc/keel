@@ -23,7 +23,7 @@ import {
   TouchedChangeEvent,
   ValueChangeEvent,
 } from '@angular/forms';
-import { KeelI18n } from '@globalart/keel/client';
+import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import { entityPrefix, lookup, type Choice, type FieldError } from '@globalart/keel/meta';
 import {
   PHX_LABELS,
@@ -396,6 +396,7 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
               @case ('phx-date-field') {
                 <phx-date-field
                   [value]="date()"
+                  [locale]="locale()"
                   (change)="setDate($event)"
                   [placeholder]="placeholder()"
                   [disabled]="disabled()"
@@ -406,6 +407,7 @@ const ACCOUNT_KIND_PREFIX = 'keel.account.kind.';
               @case ('phx-datetime-field') {
                 <phx-datetime-field
                   [value]="datetime()"
+                  [locale]="locale()"
                   (change)="setDatetime($event)"
                   [placeholder]="placeholder()"
                   [disabled]="disabled()"
@@ -695,6 +697,7 @@ export class KeelFieldComponent {
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
   private readonly i18n = inject(KeelI18n);
+  private readonly dates = inject(KeelDates);
   private readonly parentLabels = inject(PHX_LABELS, { skipSelf: true });
   private readonly version = signal(0);
 
@@ -853,6 +856,7 @@ export class KeelFieldComponent {
     const value = this.state().value;
     return typeof value === 'number' ? value : null;
   });
+  protected readonly locale = computed(() => this.dates.locale());
   protected readonly date = computed<PhxDateValue>(() => {
     const value = this.state().value;
     return typeof value === 'string' ? parseIsoDate(value) : null;
