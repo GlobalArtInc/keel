@@ -88,7 +88,7 @@ impl NodePolicy {
         Self::read(&json!({}))
     }
 
-    fn read(section: &Value) -> Result<Self, AgentOpError> {
+    pub fn read(section: &Value) -> Result<Self, AgentOpError> {
         let known = [
             "hypervisor",
             "state",

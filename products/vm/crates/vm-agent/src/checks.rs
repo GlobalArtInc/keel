@@ -1,3 +1,4 @@
+use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
@@ -6,38 +7,51 @@ use std::time::{Duration, Instant};
 
 use keel::prelude::*;
 
-use crate::errors::IO;
+use crate::errors::{CLONES, IO};
 use crate::facts::StorageFacts;
-use crate::hypervisor::{Confinement, Hypervisor, HypervisorError, HypervisorVersion, Sent};
+use crate::files::top;
+use crate::hypervisor::{
+    Confinement, Domain, Hypervisor, HypervisorError, HypervisorVersion, Sent,
+};
 use crate::ops::host::keeps_vlans_apart;
 use crate::policy::{BridgePolicy, NodePolicy, OLDEST_LIBVIRT};
-use crate::volumes::Storage;
+use crate::records::Machines;
+use crate::volumes::{Storage, failed, mark, vacant};
 use crate::{Parts, programs};
 
-const NO_KVM: &str = "/dev/kvm is not there: turn the virtualization of the processor (VT-x or AMD-V) on in the BIOS; on a virtual server ask its provider for nested virtualization";
-const UNPREPARED: &str =
-    "this server was not prepared for machines: agent.yaml names neither a storage nor a bridge";
-const NO_STORAGE: &str = "agent.yaml names no storage, so the disks of machines have no place";
-const NO_BRIDGE: &str = "agent.yaml names no bridge, so machines have no network";
+pub const NO_KVM: &str = "/dev/kvm is not there: turn the virtualization of the processor (VT-x or AMD-V) on in the BIOS; on a virtual server ask its provider for nested virtualization";
+const UNPREPARED: &str = "nobody prepared this server for machines: agent.yaml names neither a storage nor a bridge; keel vm setup prepares it";
+pub const NO_STORAGE: &str = "agent.yaml names no storage, so the disks of machines have no place: mount an XFS volume of its own and run keel vm setup --storage <name>=<its directory>";
+pub const NO_BRIDGE: &str = "agent.yaml names no bridge, so machines have no network: keel vm setup --bridge <name>:untagged takes one, and keel vm setup --check prints the lines that make one";
 const SILENT: &str = "it did not answer in time, look whether its disk hangs";
-const PACKAGES: &str = "dpkg-query";
-const EVERY_PACKAGE: [&str; 2] = [
+pub const PACKAGES: &str = "dpkg-query";
+pub const EVERY_PACKAGE: [&str; 2] = [
     "-W",
     "-f=${Package} ${source:Package} ${db:Status-Want} ${db:Status-Status} ${Version}\\n",
 ];
+
 const PRODUCT: &str = "vm";
 const LEFT_TO_ANSWER: Duration = Duration::from_millis(500);
 const SLOW: Duration = Duration::from_secs(1);
 const HELD_SOURCES: [&str; 2] = ["libvirt", "qemu"];
 const DAEMON: &str = "libvirt-daemon";
+const DRIVER: &str = "libvirt-daemon-driver-qemu";
+const AGENT_OF_A_GUEST: &str = "qemu-guest-agent";
+const OTHER_PROCESSORS: &str = "qemu-user";
 
 type Said<T> = Result<T, HypervisorError>;
 type Fault = (CheckStatus, String);
 
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Installed {
-    libvirt: Option<String>,
-    loose: Vec<String>,
+pub struct Installed {
+    pub libvirt: Option<String>,
+    pub loose: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Residents {
+    pub own: Vec<Domain>,
+    pub strangers: Vec<String>,
 }
 
 pub fn checks() -> AgentChecks {
@@ -88,7 +102,7 @@ fn answered(
     }
 }
 
-fn running(
+pub fn running(
     parts: &Parts,
     policy: &NodePolicy,
     installed: Result<Installed, AgentOpError>,
@@ -155,7 +169,10 @@ fn kvm(parts: &Parts) -> AgentCheck {
 fn libvirt(said: &Said<HypervisorVersion>) -> AgentCheck {
     let id = "libvirt";
     match said {
-        Err(error) => AgentCheck::fail(id, format!("libvirt does not answer: {error}")),
+        Err(error) => AgentCheck::fail(
+            id,
+            format!("libvirt does not answer: {error}; keel vm setup installs it"),
+        ),
         Ok(version) => {
             let told = format!("libvirt {} and QEMU {}", version.libvirt, version.qemu);
             let row = match is_recent(&version.libvirt) {
@@ -251,10 +268,13 @@ fn storage_fault(
     Some((CheckStatus::Fail, fault))
 }
 
-fn bridge_fault(parts: &Parts, name: &str, granted: &BridgePolicy) -> Option<String> {
+pub fn bridge_fault(parts: &Parts, name: &str, granted: &BridgePolicy) -> Option<String> {
     let found = parts.facts.bridge(name);
     if !found.present {
-        return Some("there is no such bridge".to_owned());
+        return Some(
+            "there is no such bridge; keel vm setup --check prints the lines that make one"
+                .to_owned(),
+        );
     }
     match found.default_vlan {
         _ if granted.vlans.is_empty() => None,
@@ -309,7 +329,7 @@ fn hold(installed: Result<Installed, AgentOpError>) -> AgentCheck {
             ),
         ),
         Ok(found) if found.libvirt.is_none() => {
-            AgentCheck::warn(id, "the package libvirt-daemon is not installed")
+            AgentCheck::warn(id, "libvirt is not installed from the packages of Debian")
         }
         Ok(found) if found.loose.is_empty() => {
             AgentCheck::ok(id, "the packages of libvirt and QEMU are held")
@@ -317,7 +337,7 @@ fn hold(installed: Result<Installed, AgentOpError>) -> AgentCheck {
         Ok(found) => AgentCheck::warn(
             id,
             format!(
-                "an upgrade of the system would take these packages along: {}; apt-mark hold keeps them",
+                "an upgrade of the system would take these packages along: {}; keel vm setup holds them",
                 found.loose.join(" ")
             ),
         ),
@@ -325,17 +345,19 @@ fn hold(installed: Result<Installed, AgentOpError>) -> AgentCheck {
 }
 
 impl Installed {
-    fn of(listing: &str) -> Self {
+    pub fn of(listing: &str) -> Self {
         let mut found = Self::default();
         for line in listing.lines() {
             let fields: Vec<&str> = line.split(' ').collect();
             let [package, source, wanted, "installed", version] = fields[..] else {
                 continue;
             };
-            if package == DAEMON {
+            if package == DAEMON || package == DRIVER && found.libvirt.is_none() {
                 found.libvirt = Some(version.to_owned());
             }
-            if HELD_SOURCES.contains(&source) && wanted != "hold" {
+            let runs_no_machine =
+                package == AGENT_OF_A_GUEST || package.starts_with(OTHER_PROCESSORS);
+            if HELD_SOURCES.contains(&source) && !runs_no_machine && wanted != "hold" {
                 found.loose.push(package.to_owned());
             }
         }
@@ -345,12 +367,12 @@ impl Installed {
     }
 }
 
-fn needed() -> String {
+pub fn needed() -> String {
     let oldest = OLDEST_LIBVIRT.map(|part| part.to_string()).join(".");
     format!("KeelVM needs libvirt {oldest} or a newer one")
 }
 
-fn is_recent(libvirt: &str) -> bool {
+pub fn is_recent(libvirt: &str) -> bool {
     let is_of_upstream = |one: char| one.is_ascii_digit() || one == '.';
     let end = libvirt
         .find(|one| !is_of_upstream(one))
@@ -362,13 +384,76 @@ fn is_recent(libvirt: &str) -> bool {
     numbers.is_some_and(|numbers| numbers >= OLDEST_LIBVIRT.to_vec())
 }
 
+pub fn residents(parts: &Parts, policy: &NodePolicy) -> Result<Residents, AgentOpError> {
+    let kept = Machines::of(policy).ids()?;
+    let (own, strangers): (Vec<Domain>, Vec<Domain>) = (parts.hypervisor)(policy)
+        .domains()?
+        .into_iter()
+        .partition(|domain| kept.contains(&domain.id));
+    Ok(Residents {
+        own,
+        strangers: strangers.into_iter().map(|domain| domain.name).collect(),
+    })
+}
+
+pub fn is_prepared(policy: &NodePolicy, storage: &str) -> bool {
+    Storage::open(policy, storage).is_ok()
+}
+
+pub fn fits(parts: &Parts, policy: &NodePolicy, storage: &str) -> Result<(), AgentOpError> {
+    let path = policy.storage(storage)?;
+    let volumes = parts.disk.volumes.as_ref();
+    let unknown = |error: io::Error| failed(&error);
+    let Some(top) = top(path).map_err(unknown)? else {
+        return Err(AgentOpError::new(
+            IO,
+            "the directory is not there, mount an XFS volume of its own at it",
+        ));
+    };
+    if volumes.is_of_the_system(&top).map_err(unknown)? {
+        return Err(AgentOpError::new(
+            IO,
+            "it lies on the volume of the system, which the disks of machines would fill: mount an XFS volume of its own there",
+        ));
+    }
+    let clones = parts.facts.storage(path).clones;
+    if !volumes.is_xfs(&top).map_err(unknown)? || clones == Some(false) {
+        return Err(AgentOpError::new(
+            CLONES,
+            "it is not an XFS volume that clones files (mkfs.xfs -m reflink=1), and nothing else is taken",
+        ));
+    }
+    if let Some(told) = volumes.impassable(path).map_err(unknown)? {
+        return Err(AgentOpError::new(IO, told));
+    }
+    let Err(unprepared) = Storage::open(policy, storage) else {
+        return Ok(());
+    };
+    match mark(&top)? {
+        Some(_) => Err(unprepared),
+        None => vacant(&top),
+    }
+}
+
+pub fn prepare(parts: &Parts, policy: &NodePolicy, storage: &str) -> Result<(), AgentOpError> {
+    Storage::prepare(parts.disk.volumes.as_ref(), policy, storage)
+}
+
 #[cfg(all(test, feature = "testing"))]
 mod tests {
-    use std::fs;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
 
     use super::*;
+    use crate::MachineId;
+    use crate::errors::EXISTS;
+    use crate::files::temporary;
+    use crate::hypervisor::{DomainReason, DomainState};
+    use crate::ops::disk;
     use crate::scope::{Scope, Site};
-    use crate::testing::{Break, FakeFacts, FakeHypervisor, HypervisorCall};
+    use crate::testing::{Break, FakeFacts, FakeHypervisor, FakeVolumes, HypervisorCall};
+    use crate::volumes::{MARK, PROBES, WORK};
 
     const LIMIT: Duration = Duration::from_secs(20);
     const HELD: &str = "libvirt-daemon libvirt hold installed 12.9.0-1~bpo13+1\nqemu-utils qemu hold installed 1:11.1.4+ds-1~bpo13+2\n";
@@ -377,21 +462,28 @@ mod tests {
         parts: Parts,
         hypervisor: FakeHypervisor,
         facts: FakeFacts,
+        volumes: FakeVolumes,
     }
 
     impl Node {
         fn new() -> Self {
             let hypervisor = FakeHypervisor::default();
             let facts = FakeFacts::default();
+            let volumes = FakeVolumes::default();
             let connected = hypervisor.clone();
-            let parts = Parts::new(
+            let mut parts = Parts::new(
                 Arc::new(move |_| Box::new(connected.clone())),
                 Arc::new(facts.clone()),
             );
+            parts.disk = disk::Ports {
+                volumes: Arc::new(volumes.clone()),
+                ..disk::Ports::default()
+            };
             Self {
                 parts,
                 hypervisor,
                 facts,
+                volumes,
             }
         }
 
@@ -559,7 +651,7 @@ mod tests {
     fn a_storage_that_is_not_mounted_or_not_prepared_fails_and_a_slow_one_is_a_warning() {
         let (node, site) = (Node::new(), Site::new());
         let scope = site.scope();
-        fs::remove_file(site.path("local").join(".keel-storage")).unwrap();
+        fs::remove_file(site.path("local").join(MARK)).unwrap();
         assert_eq!(node.failing(&scope), ["storages"]);
         fs::remove_dir_all(site.path("local")).unwrap();
         crate::testing::new_directory(&site.path("local"));
@@ -594,15 +686,79 @@ mod tests {
     #[test]
     fn packages_an_upgrade_would_take_along_are_named() {
         let listing = format!(
-            "{HELD}libvirt0 libvirt install installed 12.9.0-1~bpo13+1\nqemu-guest-agent qemu install config-files 1:10.0.13\nbash bash install installed 5.2.37-2\n"
+            "{HELD}libvirt0 libvirt install installed 12.9.0-1~bpo13+1\nqemu-block-extra qemu install config-files 1:10.0.13\nqemu-guest-agent qemu install installed 1:10.0.13\nqemu-user-static qemu install installed 1:10.0.13\nbash bash install installed 5.2.37-2\n"
         );
         let installed = Installed::of(&listing);
         assert_eq!(installed.libvirt.as_deref(), Some("12.9.0-1~bpo13+1"));
         assert_eq!(installed.loose, ["libvirt0"]);
+        let driver = "libvirt-daemon-driver-qemu libvirt hold installed 11.3.0-3+deb13u3\n";
+        let without_the_daemon = Installed::of(driver).libvirt;
+        assert_eq!(without_the_daemon.as_deref(), Some("11.3.0-3+deb13u3"));
+        let both = Installed::of(&format!("{driver}{HELD}")).libvirt;
+        assert_eq!(both, installed.libvirt);
         for listing in [listing.as_str(), ""] {
             let site = Site::new();
             let rows = Node::new().told(CheckStage::Running, Some(&site.scope()), listing);
             assert_eq!(rows[5].status, CheckStatus::Warn, "{listing:?}");
         }
+    }
+
+    #[test]
+    fn a_volume_fits_when_it_is_its_own_clones_files_and_holds_nothing_of_others() {
+        let (node, site) = (Node::new(), Site::new());
+        let policy = site.policy();
+        let fitting = || fits(&node.parts, &policy, "local");
+        let path = site.path("local");
+        assert_eq!(fitting(), Ok(()));
+        fs::write(path.join(MARK), "other").unwrap();
+        assert_eq!(fitting().unwrap_err().key(), IO);
+        fs::remove_file(path.join(MARK)).unwrap();
+        fs::create_dir(path.join("lost+found")).unwrap();
+        fs::write(path.join(temporary(MARK)), "").unwrap();
+        assert_eq!(fitting(), Ok(()));
+        fs::write(path.join(WORK).join(PROBES[0]), "").unwrap();
+        assert_eq!(fitting(), Ok(()));
+        for foreign in ["notes", "images/photo.jpg"] {
+            fs::write(path.join(foreign), "").unwrap();
+            assert_eq!(fitting().unwrap_err().key(), EXISTS, "{foreign}");
+            fs::remove_file(path.join(foreign)).unwrap();
+        }
+        let rights = |mode| fs::set_permissions(path.join("images"), Permissions::from_mode(mode));
+        rights(0o777).unwrap();
+        assert_eq!(fitting().unwrap_err().key(), IO);
+        rights(0o711).unwrap();
+        assert_eq!(fitting(), Ok(()));
+        node.volumes.are_of_the_system(true);
+        assert_eq!(fitting().unwrap_err().key(), IO);
+        node.volumes.are_of_the_system(false);
+        node.facts
+            .change(|facts| facts.storage.clones = Some(false));
+        assert_eq!(fitting().unwrap_err().key(), CLONES);
+        node.facts.change(|facts| facts.storage.clones = Some(true));
+        node.volumes.are_not_xfs();
+        assert_eq!(fitting().unwrap_err().key(), CLONES);
+        fs::remove_dir_all(&path).unwrap();
+        assert_eq!(fitting().unwrap_err().key(), IO);
+    }
+
+    #[test]
+    fn a_machine_without_a_record_is_a_stranger_and_a_silent_libvirt_is_not_an_empty_one() {
+        let (node, site) = (Node::new(), Site::new());
+        let id = MachineId::from("01ARZ3NDEKTSV4RRFFQ69G5FAV".parse::<Id>().unwrap());
+        let domain = Domain {
+            id,
+            name: "somebody".to_owned(),
+            state: DomainState::Running,
+            reason: DomainReason::Unknown,
+            autostart: true,
+        };
+        node.hypervisor.insert(domain, &[]);
+        let found = residents(&node.parts, &site.policy()).unwrap();
+        assert_eq!(found.strangers, ["somebody"]);
+        assert!(found.own.is_empty());
+        let silent = HypervisorError::Timeout(Sent::No);
+        node.hypervisor
+            .fail_next(HypervisorCall::Domains, silent, Break::Before);
+        assert!(residents(&node.parts, &site.policy()).is_err());
     }
 }

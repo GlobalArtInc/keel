@@ -1077,6 +1077,37 @@ rm /var/lib/keel-guard/current
 nft delete table inet keel_guard
 ```
 
+## A server for machines
+
+`keel vm setup`, run as root on Debian 13 with `/dev/kvm`, prepares the server for the machines of KeelVM. It
+installs libvirt and QEMU from `trixie-backports`, prepares the storages and names them and the bridges in
+`/etc/keel/agent.yaml`, with the file as it was before the first change kept beside it as
+`agent.yaml.before-vm`. A second run changes nothing.
+
+```
+keel vm setup --check                                    # says what would be done and changes nothing
+keel vm setup                                            # takes the volumes and the only bridge it finds
+keel vm setup --storage fast=/srv/fast                   # adds a storage
+keel vm setup --bridge br0:untagged:120,200-299          # names a bridge and the VLANs machines may use
+```
+
+- **A storage** is an XFS volume of its own; the command neither makes nor formats one. Mount it at
+  `/var/lib/keel-vm/<name>`, and it is found without a flag.
+- **A bridge** with the network card in it has to be there. Without one the command prints the lines for
+  netplan, systemd-networkd or `/etc/network/interfaces` that make it; keep the console of the server at hand
+  when you put them in. Over a bond or a VLAN it says in words what to do, since lines for a card would break it.
+- Without a volume or a bridge the command still ends well and says what to add. When anything else is missing
+  after its work, such as the isolation of the machines, it ends with an error.
+- Proxmox VE is refused, although it is a Debian 13: it keeps machines and packages of its own.
+- Machines libvirt keeps for somebody else are not touched. The command then also leaves `libvirt-guests`,
+  the autostart and `apt-mark hold` alone and says so.
+- A libvirt older than 12.8.0 is not upgraded; the command stops before it changes anything and prints the
+  commands that do it.
+- When apt does not work with the source the command adds, as when the server names `trixie-backports` with
+  another `Signed-By`, the command takes the source away again and says what to change.
+
+`keel agent check --stage running --product vm` tells afterwards whether the server is ready.
+
 ## Trying the installer in a container
 
 The container refusal exists because the update path unit and the host agent do not work there; for a

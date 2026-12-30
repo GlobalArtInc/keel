@@ -1574,6 +1574,66 @@ looked at on one of its own; all of them are given up on half a second before th
 over, so what hangs is named in its own row and the other rows are there. The storages and the bridges are
 named in the param `names`, the versions in `libvirt` and `qemu`.
 
+### How a server is prepared for machines
+
+```
+keel vm setup [--check [--json]] [--source]
+              [--storage <name>=<directory>]... [--bridge <name>[:untagged][:<VLANs>]]...
+```
+
+Root runs it on Debian 13, as often as he likes: what is as it should be is not touched, and a run that was
+cut off is finished by the next one. It is a [setup of a product](09-operations.md#setups-of-products) with
+flags of its own. `--source` adds the source of the packages and ends, for a caller that installs them
+itself. A name and a value from the command line obey the rules of [the class `vm`](06-host.md#the-class-vm)
+before anything else happens.
+
+| Step | What it does | What it leaves alone |
+|------|--------------|----------------------|
+| source | writes `/etc/apt/sources.list.d/keel-vm.sources` with `trixie-backports`, signed by the keyring of Debian, and a pin in `/etc/apt/preferences.d/keel-vm` for the packages of libvirt, QEMU and SeaBIOS, the one QEMU needs from there | the source, when the server has that suite already; every other package stays with the stable release. When `apt-get update` fails, or with `--source` apt cannot read its sources, both files are taken away again |
+| packages | installs libvirt with its QEMU driver and its clients, QEMU for x86, `qemu-utils`, `ovmf`, `apparmor`, `nftables` and `xfsprogs`, without what they recommend, so libvirt gets no network of its own; restarts `libvirtd` once after it was installed | a libvirt that is there is not upgraded; it is told by `libvirt-daemon` or `libvirt-daemon-driver-qemu` |
+| services | turns `libvirt-guests` off, closes the sockets libvirt has for the network and restarts `libvirtd` when one was open, which leaves the machines running, takes the autostart of libvirt off the machines of KeelVM, holds the packages of libvirt and QEMU but `qemu-guest-agent` and `qemu-user`, which run no machine here | all of it, when libvirt keeps a machine the agent has no record of |
+| storages | gives the directory to root with the mode 0711 and [prepares](06-host.md#the-storage-and-the-disks) it | a volume is neither made nor formatted; one that holds files of others is refused |
+| policy | adds the storages and the bridges to the section `vm` of `agent.yaml`, every other byte as it was, keeps the file as it was before the first change as `agent.yaml.before-vm` and restarts the agent | a name that is described already |
+
+Without `--storage` it takes the XFS volumes mounted right under `/var/lib/keel-vm`, by the name of the
+directory. Without `--bridge`, and while the policy names none, it takes the only bridge with a network card
+in it, for untagged traffic; a bridge of Docker, Podman or libvirt does not count, and of two it takes none
+and names both. It makes no bridge. Where there is none, it prints the lines that make one out of the
+addresses, the routes and the MAC of the card, for netplan, systemd-networkd or ifupdown, whichever the
+server uses, with `--check` as well. When a bond, a VLAN or anything else that is not a card itself carries
+the default route, it says the same in words: ready lines would replace those that make the bond.
+
+A restart of `libvirtd` that is due is marked in `/run/keel-setup` before what makes it due, the installation
+or the closing of a socket, and the mark goes after the restart. So a run cut off between the two leaves the
+next one something to do, and a daemon that still listens at a closed socket does not pass for a finished
+setup. When machines of others have come in between, the daemon is not restarted for the socket, and the
+command says that it still listens.
+
+A server without a volume or a bridge is a success: the section is there, and the last lines say what is
+missing and which command adds it. After a run these lines are the rows of the stage `running`. When any
+other row of it is a `fail`, `libvirt` or `isolation` for one, all the work is done and the command ends with
+an error (`not_ready`).
+
+What else stops it, stops it before the first change, with a key in `refusal`:
+
+| Key | When |
+|-----|------|
+| `not_debian`, `no_virtualization` | the server does not run Debian 13 or runs Proxmox VE, told by its packages or by `/etc/pve`; has no `/dev/kvm` |
+| `policy`, `section`, `policy_layout`, `new_policy` | `agent.yaml` is not read, its section `vm` breaks a rule, is written in a way nothing can be added to, or would break a rule with what was asked for |
+| `source` | only after the source was added: apt does not work with it, as when the server names `trixie-backports` with another `Signed-By`; the source and the pin are taken away again, and nothing is installed |
+| `old_libvirt` | a libvirt older than 12.8.0 is installed; the text has the commands that upgrade it. The same key comes after `apt-get update` when apt offers no newer one: then the source is there, and nothing is installed |
+| `libvirt_silent` | libvirt is installed and does not answer in 30 seconds, so nobody knows whose machines it keeps. The same key comes when the one just installed does not answer |
+| `storage` | the directory is not there, lies on the volume of the system, is not on XFS that clones files, is open to others, holds something or belongs to another storage |
+| `bridge` | there is no such bridge, or it does not filter the VLANs it is to carry |
+| `described` | `agent.yaml` has this name with another directory or other VLANs; the line is changed by hand |
+
+Machines of others and the network `virbr0` of libvirt stay as they are and run on. The command says that
+they are there, and that an upgrade of the system may take libvirt along, since nothing is held then.
+
+`--check --json` prints the JSON of every setup and two lists more: `storages` with `name`, `path`,
+`freeMib` and `totalMib`, and `bridges` with `name`, `untagged` and `vlans`, both as they would be in the
+policy. A refusal leaves them empty.
+
 ## Updating a node
 
 Written with its step.
