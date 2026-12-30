@@ -1,0 +1,105 @@
+{
+  "keel": 1,
+  "name": "vm.address.block",
+  "module": "vm_address",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "AddressBlock",
+    "type": "object",
+    "properties": {
+      "pool": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "vm.address.pool.options"
+        }
+      },
+      "address": {
+        "type": "string",
+        "x-keel": {
+          "check": "ip"
+        }
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "x-ui": {
+          "help": "vm.address.hint.reason"
+        }
+      }
+    },
+    "required": [
+      "pool",
+      "address",
+      "reason"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "VmAddress",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "ip": {
+        "type": "string"
+      },
+      "subnet": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "accountId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "restUntil": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "ip",
+      "subnet",
+      "state"
+    ]
+  },
+  "ui": {
+    "title": "vm.address.block.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "pool",
+          "address",
+          "reason"
+        ]
+      }
+    ]
+  }
+}

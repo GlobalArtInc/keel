@@ -206,7 +206,7 @@ run() {
   check "root runs keel privileged and nothing else of keel" test "$(root_processes_of_keel)" = "$KEEL privileged --socket $RUN/agent.sock --policy $POLICY"
   check "keel serve runs as the user keel" test "$(ps -eo user:32,args | awk -v bin="$KEEL" '$2 == bin && $3 == "serve" { print $1 }')" = "keel"
   check "$POLICY carries the allotted uid range" grep -qE '^  uid_range: \{ from: [0-9]+, to: [0-9]+ \}$' "$POLICY"
-  check "$POLICY carries the sections of bill, dns and panel" test "$(grep -cE '^    (bill|dns|panel): ' "$POLICY")" = "3"
+  check "$POLICY carries the sections of bill, dns, panel and vm" test "$(grep -cE '^    (bill|dns|panel|vm): ' "$POLICY")" = "4"
   check "$POLICY is readable by root and the group keel alone" test "$(stat -c '%a %U %G' "$POLICY")" = "640 root keel"
   runuser -u keel -- "$KEEL" ctl keel.principal.list --out json >"$dir/principals-before.json"
   check "no administrator was created over the socket" json_has "$dir/principals-before.json" 'doc["ok"] is True and doc["data"]["total"] == 0'

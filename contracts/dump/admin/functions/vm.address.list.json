@@ -1,0 +1,353 @@
+{
+  "keel": 1,
+  "name": "vm.address.list",
+  "module": "vm_address",
+  "kind": "list",
+  "mode": "read",
+  "access": {
+    "level": "user"
+  },
+  "key": "id",
+  "params": {
+    "$ref": "keel://ListQuery"
+  },
+  "result": {
+    "title": "Page_VmAddress",
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/VmAddress"
+        }
+      },
+      "total": {
+        "type": "integer",
+        "format": "uint64",
+        "minimum": 0
+      },
+      "totals": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": true
+      },
+      "heading": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "footer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "notice": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Notice"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "columns": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PageColumns"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "data",
+      "total"
+    ],
+    "$defs": {
+      "VmAddress": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "subnet": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "accountId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "restUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "ip",
+          "subnet",
+          "state"
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      },
+      "PageColumns": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PageColumn"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "PageColumn": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/PageColumnType"
+          },
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "hidden"
+        ]
+      },
+      "PageColumnType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "boolean"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "vm.address.list.title",
+    "search": [
+      "ip"
+    ],
+    "scope": [
+      "pool_id"
+    ],
+    "columns": [
+      {
+        "key": "ip",
+        "type": "text",
+        "sortable": true,
+        "primary": true
+      },
+      {
+        "key": "state",
+        "type": "status",
+        "map": {
+          "blocked": "danger",
+          "bound": "success",
+          "free": "neutral",
+          "reserved": "info",
+          "resting": "neutral"
+        },
+        "filter": {
+          "options": [
+            "free",
+            "reserved",
+            "bound",
+            "resting",
+            "blocked"
+          ]
+        },
+        "beside": true
+      },
+      {
+        "key": "restUntil",
+        "type": "datetime",
+        "access": {
+          "level": "admin"
+        }
+      },
+      {
+        "key": "subnet",
+        "type": "text"
+      },
+      {
+        "key": "accountId",
+        "type": "text",
+        "filter": {
+          "remote": "keel.account.options"
+        },
+        "access": {
+          "level": "reseller"
+        }
+      },
+      {
+        "key": "reason",
+        "type": "text",
+        "access": {
+          "level": "admin"
+        }
+      }
+    ],
+    "actions": [
+      {
+        "id": "reserve",
+        "role": "new",
+        "screen": "vm.address.reserve",
+        "icon": "plus"
+      },
+      {
+        "id": "block",
+        "role": "button",
+        "screen": "vm.address.block",
+        "icon": "ban"
+      },
+      {
+        "id": "release",
+        "role": "group",
+        "function": "vm.address.release",
+        "icon": "undo-2",
+        "confirm": {
+          "items": "ip"
+        }
+      },
+      {
+        "id": "history",
+        "role": "child",
+        "screen": "vm.address.history",
+        "icon": "history",
+        "params": {
+          "address_id": "$id"
+        }
+      }
+    ],
+    "row_actions": [
+      "history",
+      "release"
+    ],
+    "empty": {
+      "title": "vm.address.empty"
+    },
+    "invalidate_on": [
+      "vm.address.*"
+    ]
+  }
+}

@@ -1,0 +1,231 @@
+{
+  "keel": 1,
+  "name": "vm.address.pool.edit",
+  "module": "vm_address",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "key": "id",
+  "params": {
+    "title": "PoolEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "network": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "options": "vm.network.options"
+        }
+      },
+      "subnet": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
+      },
+      "gateway": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-ui": {
+          "help": "vm.address.pool.hint.gateway"
+        }
+      },
+      "keptOut": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 100,
+        "x-ui": {
+          "control": "tags",
+          "help": "vm.address.pool.hint.keptOut"
+        }
+      },
+      "resolvers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 8,
+        "x-keel": {
+          "check": "ip"
+        },
+        "x-ui": {
+          "control": "tags",
+          "help": "vm.address.pool.hint.resolvers"
+        }
+      },
+      "restHours": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 720,
+        "x-ui": {
+          "help": "vm.address.pool.hint.restHoursChange"
+        }
+      },
+      "audience": {
+        "$ref": "#/$defs/Audience"
+      },
+      "accounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        },
+        "maxItems": 200,
+        "x-keel": {
+          "options": "keel.account.options"
+        },
+        "x-ui": {
+          "control": "transfer"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "restHours",
+      "audience"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "Audience": {
+        "type": "string",
+        "enum": [
+          "everyone",
+          "accounts",
+          "admins"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "VmAddressPool",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "networkId": {
+        "type": "string"
+      },
+      "subnet": {
+        "type": "string"
+      },
+      "gateway": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keptOut": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "resolvers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "audience": {
+        "type": "string"
+      },
+      "restHours": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "networkId",
+      "subnet",
+      "keptOut",
+      "resolvers",
+      "audience",
+      "restHours",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "vm.address.pool.edit.title",
+    "read": "vm.address.pool.get",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "network",
+          "subnet",
+          "gateway",
+          "keptOut",
+          "resolvers",
+          "restHours",
+          "audience",
+          "accounts"
+        ]
+      }
+    ],
+    "fields": {
+      "accounts": {
+        "show_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        }
+      },
+      "network": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      },
+      "subnet": {
+        "readonly_if": {
+          "eq": [
+            "$mode",
+            "edit"
+          ]
+        }
+      }
+    }
+  }
+}

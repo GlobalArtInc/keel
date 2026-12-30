@@ -1,0 +1,11 @@
+ALTER TABLE vm_node_storage_state
+    DROP COLUMN low,
+    DROP COLUMN filled,
+    DROP COLUMN prepared;
+ALTER TABLE vm_node
+    DROP COLUMN asked,
+    DROP COLUMN answered,
+    DROP COLUMN failures,
+    DROP COLUMN error,
+    DROP COLUMN error_detail,
+    DROP COLUMN measured;

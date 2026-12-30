@@ -1,0 +1,212 @@
+{
+  "keel": 1,
+  "name": "vm.address.pool.create",
+  "module": "vm_address",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "PoolCreate",
+    "type": "object",
+    "properties": {
+      "network": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "vm.network.options"
+        }
+      },
+      "subnet": {
+        "type": "string",
+        "x-keel": {
+          "check": "cidr"
+        },
+        "x-ui": {
+          "help": "vm.address.pool.hint.subnet"
+        }
+      },
+      "gateway": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
+        "x-keel": {
+          "check": "ip"
+        },
+        "x-ui": {
+          "help": "vm.address.pool.hint.gateway"
+        }
+      },
+      "keptOut": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 100,
+        "default": [],
+        "x-ui": {
+          "control": "tags",
+          "help": "vm.address.pool.hint.keptOut"
+        }
+      },
+      "resolvers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 8,
+        "default": [],
+        "x-keel": {
+          "check": "ip"
+        },
+        "x-ui": {
+          "control": "tags",
+          "help": "vm.address.pool.hint.resolvers"
+        }
+      },
+      "restHours": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 720,
+        "default": 24,
+        "x-ui": {
+          "help": "vm.address.pool.hint.restHours"
+        }
+      },
+      "audience": {
+        "$ref": "#/$defs/Audience"
+      },
+      "accounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        },
+        "maxItems": 200,
+        "default": [],
+        "x-keel": {
+          "options": "keel.account.options"
+        },
+        "x-ui": {
+          "control": "transfer"
+        }
+      }
+    },
+    "required": [
+      "network",
+      "subnet",
+      "audience"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "Audience": {
+        "type": "string",
+        "enum": [
+          "everyone",
+          "accounts",
+          "admins"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "VmAddressPool",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "networkId": {
+        "type": "string"
+      },
+      "subnet": {
+        "type": "string"
+      },
+      "gateway": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "keptOut": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "resolvers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "audience": {
+        "type": "string"
+      },
+      "restHours": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "networkId",
+      "subnet",
+      "keptOut",
+      "resolvers",
+      "audience",
+      "restHours",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "ui": {
+    "title": "vm.address.pool.create.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "network",
+          "subnet",
+          "gateway",
+          "keptOut",
+          "resolvers",
+          "restHours",
+          "audience",
+          "accounts"
+        ]
+      }
+    ],
+    "fields": {
+      "accounts": {
+        "show_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "audience",
+            "accounts"
+          ]
+        }
+      }
+    }
+  }
+}

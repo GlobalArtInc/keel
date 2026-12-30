@@ -290,9 +290,9 @@ jobs:
         if: matrix.part == 'import'
         run: cargo test -p keel-import
 
-      - name: Test the kube and containers bundles
+      - name: Test the kube, containers and vm bundles
         if: matrix.part == 'products'
-        run: cargo test -p 'keel-kube*' -p 'keel-containers*'
+        run: cargo test -p 'keel-kube*' -p 'keel-containers*' -p 'keel-vm*'
 
       - name: Test the kernel and the crates beside it
         if: matrix.part == 'kernel'
@@ -315,7 +315,7 @@ jobs:
 
       - name: Test the rest of the workspace
         if: matrix.part == 'rest'
-        run: cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude 'keel-containers*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features keel-dns-records/fuzz,keel-dns-zones/fuzz
+        run: cargo test --workspace --exclude keel-panel --exclude keel-system --exclude keel-dns --exclude keel-import --exclude 'keel-kube*' --exclude 'keel-containers*' --exclude 'keel-vm*' --exclude keel-kernel --exclude keel-types --exclude keel-sdk --exclude keel-client --exclude keel-host --exclude keel-host-agent --features keel-dns-records/fuzz,keel-dns-zones/fuzz
 
       - name: The testkit against the Postgres it starts itself
         if: matrix.part == 'rest'
@@ -659,6 +659,10 @@ jobs:
       - name: The binary with the firewall bundle alone
         if: matrix.sets == 'containers-plugins'
         run: cargo test -p keel-bin --no-default-features --features guard
+
+      - name: The binary with the vm bundle alone
+        if: matrix.sets == 'containers-plugins'
+        run: cargo build -p keel-bin --no-default-features --features vm
 
       - name: The binary with the plugin host
         if: matrix.sets == 'containers-plugins'

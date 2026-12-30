@@ -1,0 +1,230 @@
+{
+  "keel": 1,
+  "name": "vm.machine.get",
+  "module": "vm",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.read"
+  },
+  "key": "id",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "VmMachine",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "state": {
+        "$ref": "#/$defs/VmMachineState",
+        "x-ui": {
+          "badge": "stateTone"
+        }
+      },
+      "stateTone": {
+        "type": "string"
+      },
+      "operation": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/VmOperation"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "previousError": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "system": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "vcpu": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "memory": {
+        "type": "string"
+      },
+      "disks": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "interfaces": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cluster": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "node": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "owner": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "level": "reseller"
+        }
+      },
+      "cpuLevel": {
+        "type": "string"
+      },
+      "firmware": {
+        "type": "string"
+      },
+      "restartNeeded": {
+        "type": "boolean"
+      },
+      "protected": {
+        "type": "boolean"
+      },
+      "epoch": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "int64",
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "deletedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time",
+        "x-keel": {
+          "level": "admin"
+        }
+      },
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "state",
+      "stateTone",
+      "vcpu",
+      "memory",
+      "disks",
+      "interfaces",
+      "cpuLevel",
+      "firmware",
+      "restartNeeded",
+      "protected",
+      "createdAt",
+      "id"
+    ],
+    "$defs": {
+      "VmMachineState": {
+        "type": "string",
+        "enum": [
+          "creating",
+          "running",
+          "stopped",
+          "paused",
+          "moving",
+          "suspended",
+          "error",
+          "unknown"
+        ]
+      },
+      "VmOperation": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/VmOperationKind"
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "kind",
+          "since"
+        ]
+      },
+      "VmOperationKind": {
+        "type": "string",
+        "enum": [
+          "create",
+          "start",
+          "shutdown",
+          "restart",
+          "stop",
+          "resume",
+          "edit",
+          "grow",
+          "reinstall",
+          "delete",
+          "move",
+          "snapshot",
+          "revert",
+          "snapshot_delete",
+          "restore",
+          "recover"
+        ]
+      }
+    }
+  },
+  "ui": {
+    "title": "vm.machine.get.title"
+  }
+}

@@ -416,7 +416,8 @@ pub(super) mod tests {
                 "keel-demo",
                 "keel-dns",
                 "keel-kube",
-                "keel-panel"
+                "keel-panel",
+                "keel-vm"
             ]
         );
         let containers = read(&out.join("keel-containers.en.json"));

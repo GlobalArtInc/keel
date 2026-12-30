@@ -1,0 +1,15 @@
+[package]
+name = "keel-vm-networks"
+description = "The vm-networks module of KeelVM: the bridges and VLANs machines are attached to and who sees them"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-system = { workspace = true, features = ["notify"] }
+keel-vm-nodes = { workspace = true }

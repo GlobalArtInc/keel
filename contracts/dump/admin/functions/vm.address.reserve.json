@@ -1,0 +1,118 @@
+{
+  "keel": 1,
+  "name": "vm.address.reserve",
+  "module": "vm_address",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "AddressReserve",
+    "type": "object",
+    "properties": {
+      "pool": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "vm.address.pool.options"
+        }
+      },
+      "address": {
+        "type": "string",
+        "x-keel": {
+          "check": "ip"
+        },
+        "x-ui": {
+          "help": "vm.address.hint.free"
+        }
+      },
+      "account": {
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "keel.account.options"
+        }
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 200,
+        "default": null,
+        "x-ui": {
+          "help": "vm.address.hint.reason"
+        }
+      }
+    },
+    "required": [
+      "pool",
+      "address",
+      "account"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "VmAddress",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "ip": {
+        "type": "string"
+      },
+      "subnet": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "accountId": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "restUntil": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "ip",
+      "subnet",
+      "state"
+    ]
+  },
+  "ui": {
+    "title": "vm.address.reserve.title",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "pool",
+          "address",
+          "account",
+          "reason"
+        ]
+      }
+    ]
+  }
+}

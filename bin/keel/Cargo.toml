@@ -12,7 +12,7 @@ name = "keel"
 path = "src/main.rs"
 
 [features]
-default = ["cluster", "containers", "demo", "demo-host", "dns", "kube", "panel"]
+default = ["cluster", "containers", "demo", "demo-host", "dns", "kube", "panel", "vm"]
 cluster = ["keel-system/cluster"]
 containers = ["dep:keel-containers"]
 demo = ["dep:keel-demo"]
@@ -22,6 +22,7 @@ guard = ["dep:keel-guard"]
 kube = ["dep:keel-kube"]
 panel = ["dep:keel-panel"]
 plugins = ["keel-system/plugins"]
+vm = ["dep:keel-vm"]
 
 [dependencies]
 keel = { workspace = true }
@@ -32,6 +33,7 @@ keel-guard = { workspace = true, optional = true }
 keel-kube = { workspace = true, optional = true }
 keel-panel = { workspace = true, optional = true }
 keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "update", "backup", "peers", "svc", "stats"] }
+keel-vm = { workspace = true, optional = true }
 
 [dev-dependencies]
 keel-testkit = { workspace = true }

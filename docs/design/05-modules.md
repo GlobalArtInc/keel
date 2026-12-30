@@ -217,7 +217,7 @@ Between process start and the first served request the kernel runs these steps, 
    that no bundle ships an asset id twice, and that no `ConfigTemplate` id is contributed twice
    across the loaded set. Menu groups are ordered by their `order` across all enabled bundles, whatever
    the composition; equal ones stand by product in composition order, then as declared. The first-party
-   groups take `panel` 10, `dns` 20, `containers` 30, `kube` 40 and `demo` 90, and the platform groups
+   groups take `panel` 10, `dns` 20, `vm` 25, `containers` 30, `kube` 40 and `demo` 90, and the platform groups
    come last, in the order `access`, `monitor`, `system`. A menu section is checked too: it is declared exactly once, its path is `group/section`, or `group/section/branch` for a branch, under an existing group, its icon is in the embedded set, its label exists at least for `en`, and a node of three segments `group/section/item` names a declared section, one of four, `group/section/branch/item`, a declared branch; a node path has no empty segment and no more than four segments, and no node takes the path of a section or a branch. The section above a branch has `own_menu()`, and a branch has neither `own_menu()` nor a switcher. A switcher stands on a section with `own_menu()`, its choices come from a registered `options` function, its `all`, `edit` and `create` are registered functions, at least one entry of the section, in a branch or not, takes its parameter and, when it has `.narrow`, at least one takes the parameter of that, and its labels exist at least for `en`. `.grows` stands only on a branch of a section with a switcher: its choices come from a registered `options` function that takes the parameter of the switcher in its `scope`, they open a registered `list` that takes both parameters, and the two parameters differ. Every problem is collected and reported
    in one error, which fails the boot when it comes from a compiled module.
 7. `attach(ctx)` and `start(ctx)`: in graph order each module's attach hook runs before its start
@@ -3093,6 +3093,176 @@ resuming undoes it; deleting it removes, through the `AccountLifecycle` of each 
 accounts, certificates, sites, databases, mail and backups before its hosting users. The two
 custom views, the file manager and the configuration editor, are in
 [08-frontend.md](08-frontend.md).
+
+## KeelVM
+
+KeelVM, the product `vm`, is `products/vm` with its module crates under `products/vm/crates/`. It
+manages KVM virtual machines; the bundle names the `host` module and its own modules. The cargo
+feature `vm` is among the default ones of `bin/keel` and not yet in the release builds. The whole menu
+is one area, Machines: the section `vm/machines` with `own_menu()`, which `vm-nodes` declares, with
+the item Machines, the branches Cluster, Images and Networks and the item Storages. `vm-nodes` keeps what the machines will run on and asks the nodes about themselves. Its
+functions are for the operator, `Level::Admin` without permission keys, since clusters and nodes
+belong to the installation; those of `vm-networks` are too. Who sees a network is inherited down the
+accounts: a network shown to a reseller is seen by its customers as well, and one for administrators
+is usable by the root account alone. The bridge and the VLAN of a network do not change after it is
+created, since the descriptions of machines carry them. Who sees a network is checked when a machine
+is attached: hiding the network later, or moving the account to another reseller, detaches nothing.
+
+`vm-nodes` asks every node `vm.host.probe` every 30 seconds in a loop of its own, one round per node, so
+a slow node delays no other; `Nodes::poke` asks at once, and `Nodes::check`, which the button "Check
+again" of `vm.node.check` calls, waits for the answer. A node is `online` after an answer and
+`unreachable` after three misses in a row; a libvirt that does not answer is a problem of a node that is
+`online`. An answer comes from outside: a name or a number no policy could hold refuses it whole, as a
+miss with `vm.node.error.answer`, and so do more than 64 storages, 256 bridges or 2048 separate ranges
+of VLANs on all bridges together. The agent refuses a policy with more by the same three numbers. The
+clock of a node is never used, `seen_at` is the time of the panel.
+
+Every question takes a number from the row of the node, and an answer is kept only while no later
+question has been answered, so of two questions at the same time the older cannot undo the newer. An
+answer that changes the free memory or the room alone is kept by one statement and leaves neither an
+event nor a line in the audit. A change of the state, of the boot id or of what the node is goes through
+the internal function `vm.node.observe` under the lock of the row of the node; `vm.node.online` and
+`vm.node.unreachable` are its only events. The rows are locked in one order: the node, the storages by id,
+their states. A node or a storage deleted while its node was thinking does not come back.
+
+A module that has something to do after a node answered contributes `AfterPoll::new(id, handler)`. The
+handlers of a node run one after another with 20 seconds each, beside the polls and not in their way:
+answers that come meanwhile are told as one, the last, and a miss is not told. A handler that fails,
+panics or is late goes to the journal. `Nodes::host` is the only place that chooses a node, and today it
+knows the local one alone. `NodeDirectory` answers from the last answer and never asks: the nodes of a
+cluster with their architecture, the memory left for machines and every reason a node takes none, the
+room on its storages, its bridges. `Room::faults` and `Room::closed` take what is promised to disks that
+do not exist yet, since the node cannot know it, and close a storage to disks that is full or that the
+node has not prepared. A node whose libvirt is older than `keel_vm_agent::policy::OLDEST_LIBVIRT`, or
+names a version nobody can read, takes no machines, since the agent would start none there.
+
+An administrator adds a storage to a cluster by a name its nodes gave; the panel makes no directory. The
+problems of a node are `vm.node.unreachable`, `vm.node.hypervisor` for a libvirt that is silent or too
+old and for a node without KVM, `vm.node.isolation` for a libvirt without AppArmor and SELinux,
+`vm.node.storage.space` from 80 percent, `vm.node.storage.full` in its place from 90,
+`vm.node.storage.clones` and `vm.node.storage.missing`; `vm.network.missing` names a network whose
+bridge a node lacks. While a node is silent, what its last answer said stands. `vm.network.check` asks
+the nodes of a cluster at once and sorts them: ready, silent, without the bridge, with a bridge that
+does not filter VLANs, with a bridge whose ports begin in a VLAN the machine would keep, with a policy
+that does not allow the VLAN; it sums them up and says what to do.
+The list of networks gives the same summary from the last answers and asks nobody. The list of storages
+says for each storage the worst of the following: a node that answered does not offer it, a node has not
+prepared it, it takes no new disks, it is almost full.
+
+A storage at the edge of 80 or 90 percent does not change its mind with every poll: the warning goes
+below 78 percent, and a full storage takes disks again below 88. `vm_node_storage_state` keeps both as
+`low` and `filled`, written by the statement that keeps the room, and the problems and `Room` read them
+there.
+
+`vm-addresses` gives addresses out. An address has a row from the first time it is given, and an
+address without a row is free; the lowest free one is found by one query under the advisory lock of
+its pool, so two machines never get the same. The network address, the IPv4 broadcast address, the
+gateway and what the pool keeps out are never given; a `/31`, a `/32`, a `/127` and a `/128` have no
+network address and are given whole. An IPv6 address takes the place its machine already has in the
+IPv4 pool of the network, when that place is free. Every holding is a row of `vm_address_lease`, and
+an `AddressRef` names it: a release or a bind that comes late, after the address went to another
+machine, changes nothing. A released address rests, 24 hours unless its pool says otherwise, counted
+from the moment the node confirmed that the machine is gone; `vm.address.expire` frees the rested
+ones every hour, and an address whose time has come is given out without waiting for it. An address
+that answers though nobody holds it is `blocked` until an administrator releases it. A block says
+which addresses it blocked and whose reservation it took; one already blocked keeps its reason and is
+not among them. `Addresses` runs in a transaction and has no call to emit an event from, so its caller
+publishes the event with `BlockedAddress::announce`.
+
+`Addresses` works in the transaction of its caller, and the locks are taken in one order: the
+account, the networks by id, then the pools, those of IPv4 before those of IPv6 and by id within a
+family, then the rows of addresses by id. `take`, `bind`, `release` and `block` lock the pool of an
+address before its row, and `by_holder` answers in this order, so a caller that goes through several
+pools keeps it. `vm.address.expire` takes no pool: it skips the rows somebody else holds and so waits
+for nobody. The gateway of a pool stays while
+a machine holds an address of the pool, since its description carries the gateway. When an account is
+deleted, what was reserved for it goes to rest; an address held by a machine stays until the machine
+is gone. The history keeps the address and the subnet as text, so it outlives the pool, and the id of
+the account, which outlives the account; the login is not kept, since an account has no name of its
+own ([03-access.md](03-access.md)) and its principals go with it. The search in the history goes by the
+beginning of the address, which is what its index serves.
+
+`vm-images` keeps the disk images machines are created from: entries of a catalogue of official cloud
+images, shipped in the crate as `catalog.json`, and images by link, which need the SHA-256 or SHA-512
+digest of their file and an `https` address: the name of a host and a path, on port 443, without a
+login, an address literal, spaces or quotes, which is what the download of the node accepts. A name or a
+version takes no control or invisible character and no space at its ends. A catalogue image has no
+digest until the delivery reads the list of sums of the distribution, and the entry names the algorithm
+of that list, SHA-256 or SHA-512. An entry and an image made from it carry the architecture in their
+name unless it is `x86_64`, and an entry for an architecture no node has is offered last and says so.
+The digest of an image and of a copy is either: 64 hexadecimal digits or 128, told apart by the length.
+Who sees an image follows the rule of networks. A customer and a reseller see in the list and the
+options only the images they may use that are ready on some node, without the address, the digest and
+the audience; the operator sees all, with the number of nodes that have the image ready in at least one
+storage, and is told when no node has the architecture of an image; a node that has not told its own yet
+keeps the mark away. `Images` in the `api` tells the images an account may use, ready or not, with all
+its copies, and takes a shared lock on the image inside a transaction. A copy belongs to an image, a
+node and a storage of that node, since a clone cannot cross a file system. An image no node holds is
+deleted at once; one with a copy goes to `deleting` and its copies to `dropping`, hidden from every
+account and leaving its name free, so that the delivery can remove the files once the nodes answer.
+Deleting an image machines were created from is allowed, since their disks are clones of their own.
+
+`vm-machines` keeps the machines, and nothing creates one yet. A customer and a reseller reach the
+machines of their accounts and nobody else's; a machine of another account, a deleted one and one that
+never existed answer alike, `keel.error.not_found`, in the card and in the history. The node, the
+storage, the epoch and who asked for an operation are told to administrators alone, and the cluster is
+told to the rest only when there are several. An administrator still reads the card and the history of
+a deleted machine, whose row stays with `deleted_at`. `hold` is shown as the state `suspended`, which
+the database does not keep as one. A machine keeps the name of its image beside the reference, so the
+name outlives the image. The totals under the list count everything the list was narrowed to and not
+the page, so the function computes them itself: the kernel would count the rows it sees.
+
+The limits of an account are `vm.machine.max`, zero unless somebody sets it, `vm.vcpu`, `vm.memory`,
+`vm.disk` and `vm.ipv4`, unlimited unless set. The kernel says what is allowed, the tightest value on the
+way from the account to the root, and it holds for every account alone: machines of two customers of a
+reseller are not added up. `Quota::reserve` checks what is asked for against all of them before anything
+is written, under the advisory lock of the account, which is taken before every other lock of the
+product and held until the transaction ends. A limit that would not grow is not checked, so an account
+above a lowered limit may still do what takes no more of it. The root account has no limits, since its
+limits cannot be set. A deleted machine is not counted; `Quota::trash_allows` keeps what its disks still
+take, `vm_trash`, within `vm.disk` of the account.
+
+`operation::begin` locks the row of the machine and refuses a second operation with the kind of the one
+that runs; the index `vm_operation_open` keeps the same rule in the database. A MAC address is unique
+among the machines that are not deleted: `vm_machine.gone` follows `deleted_at` by itself, and the
+foreign key of `vm_interface` carries it to the card, where the unique index reads it. A card holds up to
+32 addresses in `vm_interface_address`, whose rows are what `vm.ipv4` counts. `vm_machine_secret` is
+sealed with the key of the installation, and no function answers with it. A network, a storage and a pool
+of addresses a machine refers to are not deleted, and their own functions say so.
+
+| Crate | Module | What it keeps |
+|-------|--------|---------------|
+| `vm-nodes` | `vm_node` | `vm_node_cluster` with the CPU level and the memory kept for the node, `vm_node` with its state, its last answer and the numbers of its questions, `vm_node_storage` and `vm_node_storage_state` for the storages machines live on and their room on each node; an installation starts with the cluster `main` and the node `node-1`; the lists of nodes, clusters and storages, the screen of a node, the edit form of a cluster, adding and deleting a storage; `Clusters`, `Nodes`, `NodeDirectory` and `AfterPoll` in its `api` |
+| `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
+| `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
+| `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; the lists of images and of the catalogue and the forms; `Images` in its `api` |
+| `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.` |
+
+`vm-agent` is a library and no module: what the agent does on a node, the arguments and answers both
+sides share, and the policy of the class `vm` ([06-host.md](06-host.md)). It reaches libvirt and the
+system through two traits, `Hypervisor` and `Facts`. The first is the client of libvirt, `vm-libvirt`, on
+a node and `FakeHypervisor` in the tests; a node whose libvirt does not run answers a probe with
+`host.error.unreachable` in place of the versions.
+
+The tests of the product need no node with KVM. `vm-agent` with the feature `testing`, which only
+tests ask for, carries `FakeNode`: it runs the same `AgentOp`s as the agent, with the same locks and
+answer limits, over a temporary directory, a hypervisor and jobs kept in memory. Its module
+`testing::HOST` takes the place of `host` in the manifest, and the section `host: { node }` names the
+node, which outlives the panel, so a test may stop the panel and start another one on the same
+database. `break_at(op, nth, Break::Before | Break::After)` loses the connection around the nth call
+of an operation from now on, before it ran or before its answer came back, `busy_next(op)` answers one
+call with `host.error.busy` in place of running it, and `unplug` and `plug` cut all of them.
+`calls()` lists what reached the node, the calls it was too busy for among them.
+
+The fakes behind the node are no kinder than what they stand for. An error of the hypervisor says
+whether the request was sent, and after `outcome_unknown()` an operation asks for the state before it
+does anything again; `fail_next(call, error, side)` loses one call either way. A machine asked to shut
+down or to reboot stays as it is until the test calls `power_off`, as a guest may ignore the request,
+and a guest is silent but for `guest_answers`. A disk takes a smaller size, as with libvirt, so an
+operation that must not shrink one checks for itself. A job is refused an id, a program or a file the
+agent would refuse; asked to cancel, it stays `running` until the test ends it. The id of a job comes
+from `job_id(op, step)` and from nowhere else: an `Id` is printed in capitals, which the agent does
+not take.
 
 ## Example: module, bundle and composition
 

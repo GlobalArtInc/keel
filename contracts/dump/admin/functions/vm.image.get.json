@@ -1,0 +1,126 @@
+{
+  "keel": 1,
+  "name": "vm.image.get",
+  "module": "vm_image",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "admin"
+  },
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "ImageView",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "family": {
+        "type": "string"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "arch": {
+        "type": "string"
+      },
+      "catalog": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "url": {
+        "type": "string"
+      },
+      "digest": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "format": {
+        "type": "string"
+      },
+      "minDiskMib": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "login": {
+        "type": "string"
+      },
+      "firmware": {
+        "type": "string"
+      },
+      "audience": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "accounts": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Id"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "family",
+      "arch",
+      "url",
+      "format",
+      "minDiskMib",
+      "login",
+      "firmware",
+      "audience",
+      "state",
+      "createdAt",
+      "updatedAt",
+      "accounts"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

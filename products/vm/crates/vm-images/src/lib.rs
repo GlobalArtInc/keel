@@ -1,0 +1,57 @@
+mod access;
+pub mod api;
+mod audience;
+mod catalog;
+mod copy;
+mod functions;
+mod image;
+mod listing;
+mod viewer;
+
+use keel::prelude::*;
+
+use access::StoredImages;
+use api::Images;
+use catalog::Catalog;
+
+static MIGRATIONS: migrator::Migrations =
+    migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_vm_image");
+
+pub static MODULE: ModuleDef = ModuleDef {
+    id: "vm_image",
+    version: env!("CARGO_PKG_VERSION"),
+    sdk: VERSION,
+    requires: &["vm_node"],
+    migrations: Some(&MIGRATIONS),
+    init,
+};
+
+fn init(r: &mut Registrar) -> Result<()> {
+    let images = Arc::new(StoredImages::default());
+    let attached = Arc::clone(&images);
+    let catalog = Arc::new(Catalog::load()?);
+    r.provide::<dyn Images>(Arc::clone(&images) as Arc<dyn Images>)
+        .function(listing::list(Arc::clone(&images)))
+        .function(listing::options(images))
+        .function(functions::get())
+        .function(functions::add(Arc::clone(&catalog)))
+        .function(functions::edit())
+        .function(functions::delete())
+        .function(catalog::list(Arc::clone(&catalog)))
+        .function(catalog::options(catalog))
+        .section(MenuSection::new("vm/machines/images", "vm.image.menu.images", "layers").order(30))
+        .menu(
+            MenuNode::new("vm/machines/images/list", "vm.image.list")
+                .icon("layers")
+                .order(10),
+        )
+        .menu(
+            MenuNode::new("vm/machines/images/catalog", "vm.image.catalog.list")
+                .icon("book-open")
+                .order(20),
+        )
+        .i18n("en", include_str!("../i18n/en.json"))
+        .i18n("ru", include_str!("../i18n/ru.json"))
+        .attach(move |ctx| async move { attached.attach(&ctx) });
+    Ok(())
+}

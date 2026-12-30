@@ -924,6 +924,7 @@ policy:
     bill: { drop_in_prefix: keel-bill- }
     dns: { drop_in_prefix: keel-dns- }
     panel: { user_prefix: hp_, names: bare, home_roots: [www], home_group: www-data, account_roots: [ftp-users], classes: { backup: { archives: backups, homes: www, maildirs: maildirs, dumps: dumps } }, drop_in_prefix: keel-panel- }
+    vm: { classes: { vm: { storages: {}, bridges: {} } }, drop_in_prefix: keel-vm- }
   timeouts: { default_seconds: 120, tools: { apt_get: 1800, certbot: 600, keel: 600, mariadb: 3600, mariadb-dump: 3600, mail.archive: 3600 } }
   packages: { allow: [curl, ca-certificates, openssl, zstd, postgresql, nginx, php-fpm, php-curl, php-gd, php-intl, php-mbstring, php-mysql, php-xml, php-zip, mariadb-server, mariadb-client, postfix, dovecot-core, dovecot-imapd, dovecot-lmtpd, vsftpd, libpam-pwdfile, bind9, bind9-utils, bind9-dnsutils] }
   software: { allow: [nginx, php, vsftpd, mariadb, postgresql, bind, postfix, dovecot, containers], deny: [] }
@@ -2497,6 +2498,874 @@ is its own.
   only configured. The server is treated as one that was there before: a failure does not stop it or
   take it out of the start of the host, and a server that starts with the host and is still down after
   dpkg is started again.
+### The class `vm`
+
+KeelVM asks for one class, `vm`, whatever the operation. The shipped section grants the class and
+offers nothing, so a node carries no machine until its administrator names a storage and a bridge:
+
+```yaml
+    vm: { classes: { vm: { storages: { local: /var/lib/keel-vm/local }, bridges: { br0: { untagged: true, vlans: ["120", "200-299"] } }, limits: { vcpus: 64, memory_mib: 262144, disk_mib: 8388608 }, starts: { at_once: 4, pause_seconds: 5 } } }, drop_in_prefix: keel-vm- }
+```
+
+| Field | Meaning | Values | Without it |
+|-------|---------|--------|------------|
+| `hypervisor` | the socket of libvirt | an absolute path | `/run/libvirt/libvirt-sock` |
+| `state` | where the agent keeps what it knows about the machines of the node | an absolute path without a link in it | `/var/lib/keel-agent/vm` |
+| `storages` | the directories machines may live in, by name | a name is 1 to 32 lowercase letters, digits and `-`, no `-` at either end | none |
+| `bridges` | the bridges machines may join, by the name of the interface | a name is 1 to 15 lowercase letters, digits, `_`, `.` and `-`, a letter first | none |
+| `bridges.*.untagged` | whether a machine may join without a VLAN | `true`, `false` | `false` |
+| `bridges.*.vlans` | the VLANs a machine may join with | quoted numbers and ranges, `"120"` or `"200-299"`, from 1 to 4094 | none |
+| `limits.vcpus` | the most processors of one machine | 1 and more | 64 |
+| `limits.memory_mib` | the most memory of one machine | 1 and more | 262144, 256 GiB |
+| `limits.disk_mib` | the most one disk may grow to | 1 and more | 8388608, 8 TiB |
+| `starts.at_once` | how many machines may be starting | 1 to 64 | 4 |
+| `starts.pause_seconds` | how long a start keeps its place after it is done | 0 to 60 | 5 |
+| `images.size_mib` | the most the file of one image may take, as it comes and after it is converted | 1 and more | 32768, 32 GiB |
+| `images.networks` | the networks images may be downloaded from although they are not public, or are the node itself | a list of quoted networks, `"10.20.0.0/16"`, without bits set behind the prefix | none |
+| the counts | how many storages, bridges and VLANs a node offers | at most 64 storages, 256 bridges and 2048 separate ranges of VLANs on all bridges together; ranges that touch or overlap are one | |
+
+A path is absolute, is not `/` and has no `.` or `..` in it. The directories of the storages and
+`state` are different ones, and none lies in another. An unknown field is refused at every level.
+Any broken rule fails every operation of the class with `host.error.policy`, and the text names the
+field and its limit but never a path: a call and its answer speak of a storage by its name alone.
+The limits hold for one machine and one disk. They are the ceiling of the node, above whatever the
+panel allows a customer, so a panel somebody broke into does not pass them.
+
+A bridge that carries VLANs is an ordinary Linux bridge and must have `vlan_filtering` set to 1:
+libvirt puts the tag on the port of the machine, and a bridge that does not filter ignores the tags
+and joins all of the machines into one network.
+
+The `vlan_default_pvid` of such a bridge, the VLAN each new port begins in, must be 1, as the kernel sets it,
+or 0. libvirt takes the port of a machine out of VLAN 1 and of no other, so with 10 the machine would hear the
+network 10 beside its own. On any other bridge `vm.net.apply`, `vm.net.check` and `vm.machine.start` refuse a
+machine with a VLAN: `host.error.unavailable`, with the command that changes the option. The command also moves
+each port whose untagged VLAN is the old default, the uplink and the bridge itself among them, to the new one.
+The probe tells the panel that VLAN, and the screens of the node and of the network give the same command.
+
+| Operation | What it answers |
+|-----------|-----------------|
+| `vm.host.probe` | the boot id, the kernel, the architecture, the threads that are online, the memory, whether `/dev/kvm` is there, whether AppArmor is on in the kernel and whether libvirt keeps the machines apart with it or with SELinux (`confined`), the versions of libvirt and QEMU or the key of the error they answered with, the limits, and each storage and bridge of the policy as it was found |
+| `vm.host.inventory` | the machines libvirt or the agent knows, 1 to 200 a page in the order of their ids: whether libvirt has it (`defined`), state, its reason, autostart, whether the description could be read (`described`), the MACs of the interfaces, the addresses, the ownership, the epoch, the revision, the `set` and the `making` of its record, and as `strange` what lies in its folders and [has no record](14-backups.md#sets-of-files) |
+| `vm.machine.put` | writes the record of a machine: epoch, revision and description. Answers with what was kept. `vm.machine.error.files` when there is no record and the files in the storages [do not tell their set](14-backups.md#sets-of-files), or when a storage names a set the record has never run with |
+| `vm.machine.quarantine` | takes the right to start the machine away and leaves it as it is, running or not. A machine without a record is `host.error.not_found`, and its epoch is used up all the same |
+| `vm.machine.start` | starts a machine that is off: describes it to libvirt anew and answers with the exact `machineType`. A machine that has a process already is a success, paused or not |
+| `vm.machine.shutdown` | presses the power button and does not wait for the guest to end |
+| `vm.machine.stop` | takes the power away, from a machine that hangs too |
+| `vm.machine.reset` | presses the reset button of a machine that runs |
+| `vm.machine.reboot` | asks the guest of a machine that runs to reboot |
+| `vm.machine.resume` | lets a paused machine run on |
+| `vm.machine.forget` | removes the description of a machine that is off from libvirt, then its UEFI variables, its seed, its unfinished disks with their jobs, its empty folder and at last its record; `host.error.exists` while the machine is not off or a storage has a disk or a snapshot of it |
+| `vm.seed.write` | writes the disk a guest reads its name, network and secrets from at its first start |
+| `vm.storage.prepare` | makes a mounted XFS volume a storage: four directories and the mark |
+| `vm.disk.create` | makes a disk of the record from an image of its storage, as a clone, or from nothing; `vm.machine.error.files` when the storage names a [set](14-backups.md#sets-of-files) the record has never run with |
+| `vm.disk.grow` | makes a disk bigger, of a machine that runs or is off; `vm.disk.error.shrink` for a smaller size |
+| `vm.disk.trash` | moves the disks of a machine that is off to the trash, where they stay for 24 hours; `host.error.exists` while it has a snapshot, `host.error.busy` while a disk of any of its sets is open |
+| `vm.disk.usage` | the room of a storage and what the machines, the images, the drafts, the works on images and the trash take of it |
+| `vm.job.start` | starts one of the four jobs an [image](#the-images) goes through: `image-fetch`, `image-digest`, `image-inspect`, `image-convert` |
+| `vm.job.status` | how far the work on an image is: its step, the state of the job, the bytes written and how it ended |
+| `vm.job.cancel` | stops the work on an image and removes its files |
+| `vm.job.list` | the works on images the node knows, those that go on first, 1024 at most |
+| `vm.image.publish` | checks the converted image and gives it its name in the storage |
+| `vm.image.drop` | removes an image from a storage; one that is not there is removed already |
+| `vm.image.list` | the images of a storage with the size of the disk and the room they take, 1024 at most, and those the node does not take |
+| `vm.net.apply` | puts up the rules of the network for a machine, as its record says |
+| `vm.net.drop` | takes them away once the machine is off; `host.error.exists` while it is not |
+| `vm.net.check` | asks the network whether somebody uses an address of the record already: `vm.address.error.busy`, and the text is the address |
+
+`vm.machine.start` answers within 55 seconds, `vm.machine.stop` within 35, the other four that change the
+power within 15, `vm.net.apply` and `vm.net.drop` within 50, those of the jobs and the images within 15,
+`vm.net.check`, `vm.machine.forget` and those of the storages and the disks within 10, the others within 5.
+`vm.host.probe`, `vm.host.inventory`, `vm.job.status`, `vm.job.list` and `vm.image.list` only read;
+`vm.net.check` changes nothing either, but holds the lock of its machine. A probe does not fail for
+a missing thing: the field stays empty, which is how the panel sees what is wrong with the node. Of a
+storage it says whether the path is a directory and not a link (`present`), whether nobody but root can
+change what lies there (`private`), the room, whether the file system clones files (`clones`), and whether
+the storage is [prepared](#the-storage-and-the-disks) (`prepared`). A storage is private when it and every
+directory above it are root's, are no links and are writable by nobody else; a sticky directory such as
+`/tmp` does not pass. For `clones` the probe clones a nameless file of 4 KiB, which leaves nothing behind;
+`null` means it could not try. Of a bridge it says whether it is there, whether it filters VLANs and which
+VLAN its ports begin in (`defaultVlan`). That is `null` when the kernel names none, and the panel then has
+no reason to show, while the node refuses a machine with a VLAN there. `confined` is what libvirt says of
+itself: AppArmor may be on in the kernel and switched off in libvirt, and then nothing on the node keeps a
+QEMU somebody broke out of away from the disks of the other machines. It is `null` when libvirt did not say
+so within 0.9 seconds.
+
+The id of a machine and its uuid in libvirt are one number in two spellings, so a machine somebody
+made by hand has an id too. An inventory without libvirt is an error and never an empty page, which
+would read as a node without machines. A machine that is gone before it is described is left out. One
+libvirt does not describe, or describes in a way the agent cannot read, is listed without MACs and
+its `described` is `false`. A page ends after 3 seconds with what it has, one machine at least, and
+`next` says where to go on.
+
+A machine with a record that libvirt does not have is listed with `defined: false` and `stopped`: it
+was put and not described yet, or somebody removed the description. `ownership` is `owned`,
+`quarantined` or `damaged`, and `null` for a machine without a record, one somebody made by hand.
+
+The addresses are for the eye alone and grant nothing: those of the record and the complete entries
+the node has for the MACs of the machine in its own table of neighbours, at most 32. The node does not
+ask the guest for them. A guest still decides what it answers there, and until the rules of the
+network hold it to its own address it can claim one of somebody else.
+
+The states of a machine are fewer than those of libvirt. `blocked` is `running`, `pmsuspended` is
+`paused`, and `nostate` or a number the agent does not know is `unknown`. Every state but `stopped`
+has a process behind it, `crashed` and `unknown` too: such a machine is powered off and never started
+a second time.
+
+#### How the agent speaks to libvirt
+
+The module `libvirt` of `vm-agent` puts the client of the daemon's own protocol, `vm-libvirt`, behind the
+trait `Hypervisor`; nothing else in the product knows that client. An operation has a connection of its
+own, opened at the first question and closed politely at the end, so nothing dead survives a restart of
+libvirt between two operations. On Debian `libvirtd` leaves after two minutes without a client and
+without a running machine, and its socket starts it again: the first call after that waits for the start.
+
+| What | Limit |
+|------|-------|
+| opening the connection | 2 seconds |
+| a method of the trait | 4 seconds in all: the opening, finding the machine, every question on the way and the call itself |
+| the list of the machines | 2.5 seconds in all: an inventory closes a page after 3, and needs some of them for the descriptions |
+| a description | 1.5 seconds in all, since an inventory asks for one after another |
+| a command to the agent of a guest | what the caller says, in all |
+| the disk errors of a paused machine | half a second out of the limit of the method |
+
+An error says what may have happened. `Sent::No` means the change did not leave the agent: the connection
+did not open, the machine was not found in time, the version did not come. `Sent::Unknown` means it may
+have been carried out, may still be, or never will: nothing but a look at the machine later tells, and
+"it is off" a moment afterwards does not prove that it stays off. A connection with a question that was
+left without a readable answer is dropped, and the next call opens a new one.
+
+| libvirt says | The operation gets | Key |
+|--------------|--------------------|-----|
+| 42, no such machine | `Missing` | `host.error.not_found` |
+| 55, not in this state | `WrongState` | `host.error.exists` |
+| 68, a lock of the machine did not come in time; 112, the agent of the guest did not | `Timeout(Sent::Unknown)` | `host.error.timeout` |
+| any other error | `Refused` with a sentence of our own and the number | `host.error.io` |
+| nothing within the limit | `Timeout` with whether the request had left | `host.error.timeout` |
+| the connection is lost | `Disconnected` with whether the request had left | `host.error.unreachable` |
+| an answer that cannot be read | `Disconnected` with `Sent::Unknown` | `host.error.unreachable` |
+| no connection for whatever reason | `Timeout(Sent::No)` when the time ran out, else `Disconnected` with `Sent::No` | `host.error.timeout`, `host.error.unreachable` |
+
+Only the number of an error is looked at: the words change from version to version. They name paths and
+other machines too, so they go to the journal of the agent, cut to 1024 characters with control
+characters escaped, and never into an answer.
+
+**A start.** `WrongState` from `start` proves neither that the machine is off nor that it runs. Mostly libvirt
+has a process for it already, or is making one at this moment, but it answers the same when something the
+machine needs is switched off, a network of its own for one. Whoever hears it looks at the state: a machine
+with a process was started, and one that is off was not. `Refused` says that this call started nothing, and
+nothing about a call before it. While libvirt starts a machine its state is `paused` with the reason
+`unknown`, so such a pause may be the middle of a start whose answer was lost, and not the work of somebody. A
+`destroy` that comes while a start still waits for its turn is `WrongState`, and the machine starts after it.
+
+**A power-off.** `destroy` looks at the state first. libvirt kills the process before it takes the lock of the
+machine, and while it finds its machines again after its own restart it holds that lock itself: it takes note
+of the end, and then tells the call that powered the machine off that the machine is not running. So
+`WrongState` for a machine that was on before the call and is off after it becomes a success. A machine that
+was off before stays `WrongState`.
+
+**A pause.** A machine paused by its disk is `noSpace` when libvirt names a disk without space, and
+`diskError` otherwise. It is `diskError` as well when libvirt does not answer that question. The next machine is
+then asked about over a new connection, so one that is stuck does not hide the others; five of them use up
+the time of a list, and what comes behind them is `diskError` too.
+
+**A stuck machine.** When the QEMU of a machine leaves a question without an answer, libvirt still lists the
+machine and tells its state, but every other question about it, its description among them, waits behind that
+one for up to 30 seconds. The agent gives up earlier: such a description is `Timeout(Sent::Unknown)`. A
+libvirt that answers nobody is `Timeout(Sent::No)` here, since the machine is looked for first. An inventory
+tells the two apart: a stuck machine is listed without MACs and its `described` is `false`, while a libvirt
+that answers nobody ends the page. `destroy` ends a stuck machine too, but libvirt asks the process to leave
+and kills it only 10 seconds later, so the answer is `Timeout(Sent::Unknown)`. Until the process is gone libvirt
+lets nobody near the machine: a look at it and the list of all machines are a `Timeout` too, and so is any
+inventory.
+
+The reason a machine is off lives in the memory of libvirt and is `unknown` after its restart.
+
+What the agent asks for and what it leaves out:
+
+- a machine is addressed by its uuid alone, never by its name. Whether it is ours is for the record to
+  say, and the operations look there before they change anything;
+- a description is always checked against the schema of libvirt, and a disk only grows. For the latter
+  libvirt 12.3 is needed;
+- an end and a reboot are asked for with the power button, not through the agent of the guest: a guest
+  that hangs could hold that call for longer than an operation lives. `reset` and `reboot` go to a running
+  machine alone;
+- removing a description takes a saved memory, snapshots and checkpoints somebody made by hand with it, which
+  libvirt would otherwise refuse to leave. The file of the UEFI variables stays: it lies in the folder of the
+  machine and goes with that;
+- a libvirt older than 12.8 starts nothing, `Refused` with both versions. The older ones let anybody on the
+  node become root and die when somebody types into a console at the wrong moment. Everything else works
+  with them, and a probe names the version.
+
+#### What the node remembers
+
+The records under `state` decide whether a machine may be started, so they are root's alone: the
+directories below have mode 0700, the files 0600, and no secret is in them. The agent makes `state`
+with mode 0700 too, but leaves the rights of one that was there as they are, so that a policy with
+`/var/lib` written by mistake does not close it to the whole server.
+
+| File | Holds |
+|------|-------|
+| `machines/<id>.json` | the record of a machine: `id`, `epoch`, `specRev`, `ownership`, `spec`, `bootId`, the boot the record was last written in, `machineType`, the exact type of its first start, and `set`, `making` and `retired`, the [sets of its files](14-backups.md#sets-of-files). A later `put` keeps the type and the sets |
+| `forgotten/<id>.json` | the epoch and the revision a machine was forgotten under, and `at`, when this epoch was used up. It stays for good |
+| `operations/<number>.json` | what became of the operation with this number: `op`, `digest`, `outcome`, `at` |
+| `operations/key` | 32 random bytes that key the digests, made at the first change |
+| `works/<number>.json` | how far the work on an image is: `order` with the storage, the digest, the format, the step, the boot and the size limit, `end` and `at` |
+
+A file is written beside its place, synced, renamed, and the directory is synced, so a power cut leaves
+the old file or the new one. Before every read and write the agent checks the directory, `state` and
+every directory above it: one that is a link, that belongs to somebody else than root or that others may
+write fails the operation with `host.error.io`. A sticky directory such as `/tmp` passes above `state`
+only. Names are made of ids and nothing else, and a link in the place of a file is not opened.
+
+A record that cannot be read is `damaged`: cut short, empty, a link, of another version, of another
+machine, or writable by others. It is not a machine that is absent. `put`, `quarantine`, `forget` and
+whatever asks for the current record answer `vm.machine.error.damaged` and change nothing, since
+nobody knows the epoch any more. A human on the node decides: with the file moved away the machine has
+no record, and the panel puts it again.
+
+**The epoch** says whose the machine is and grows with every change of the owner. Every change carries
+`operation`, `machine` and `epoch`, and an epoch older than the known one is refused with
+`vm.machine.error.epoch`. Neither the epoch nor the revision of the description ever goes back:
+
+| The node has | `put` needs |
+|--------------|-------------|
+| a record `owned` | the same epoch or a newer one |
+| a record `quarantined` | a newer epoch: a quarantine uses its epoch up, and a `put` that comes late does not lift it |
+| a machine forgotten | a newer epoch: `forget` uses its epoch up too, also for a machine that never was here, so a `put` that comes after it brings nothing back |
+| no record, and a `quarantine` came for the machine | a newer epoch: the `put` this quarantine was to stop may still be on its way |
+
+In every case the revision is the same or a newer one, `vm.machine.error.revision` otherwise, and one
+revision has one description. An epoch that is used up without a record lives on in `forgotten/`, and
+it only grows there.
+
+`put` takes a description made of types, without a path or XML. The number of processors, the memory,
+every disk, the storage of every disk and the bridge and the VLAN of every interface are checked against
+the policy before anything is written; `host.error.policy` says which limit was not kept. The rest is
+`host.error.args`: a name has 1 to 128 characters, no slash, no control character and none that XML
+1.0 does not have; a MAC is that of a single card and does not begin with `fe`, which libvirt keeps for
+the end of the host. An address is that of a single host: not the unspecified one, no loopback,
+link-local, multicast or broadcast address and no IPv4 address written as IPv6, and none appears twice
+in one machine.
+
+The first `put` of a machine needs its storages [prepared](#the-storage-and-the-disks), `host.error.io`
+otherwise: it looks there for files of the machine that [lost their record](14-backups.md#sets-of-files) and
+notes the set in each. A later one does without: a storage that is away for a while keeps no epoch from the
+node.
+
+`forget` refuses a machine that is not off with `host.error.exists`, and one libvirt has while the agent
+has no record of it with `host.error.not_found`. A machine neither of them has is forgotten already.
+Then it opens the storages of the disks: one that is not mounted looks empty, so without the mark of the
+storage the answer is `host.error.io`, and the epoch, the description and the record stay as they are. A
+storage that root took out of the policy is [lost](#the-storage-and-the-disks) and holds nothing back. For a
+machine whose record names more sets than the one in use every storage of the policy has to open. A
+machine that still has a disk there, in whatever set, or a snapshot is `host.error.exists`, and nothing is changed: without a record no
+operation would find the disk again, so `vm.disk.trash` comes first. After that `forget` uses the epoch up,
+removes the description, what libvirt left of the machine (its AppArmor profile under
+`/etc/apparmor.d/libvirt` and its logs under `/var/log/libvirt/qemu`, which libvirt keeps for good), the
+[seed](#the-seed), the UEFI variables, the unfinished disks of the machine with their jobs, its folders and
+the record, in this order: the places are known from the record alone, and the seed may hold
+secrets. A profile or a log that cannot be removed holds nothing back and is named in the journal. A seed that
+cannot be removed is `host.error.io` and a job that has not ended yet
+`host.error.busy`; the record stays and the repeat goes on. A folder with something in it the node did not
+put there stays, and the journal of the agent says so. Wherever it is stopped, the
+machine cannot be started under the old epoch, and the repeat goes on to the end. When libvirt does not
+say what became of the removal, the agent looks again and keeps the record as long as the description
+may be there.
+
+**A number is done once.** The panel numbers every change and repeats it under the same number after a
+lost answer. The agent writes `started` before the work, and after it the answer or the final refusal:
+
+| The number is | The repeat |
+|---------------|------------|
+| done, or refused for good | gets the same answer, nothing is done |
+| started: the agent was stopped, the error passes by itself (`host.error.unreachable`, `timeout`, `busy`, `frame`), or the node has to be mended first (`host.error.io`, `host.error.unavailable`, `vm.machine.error.damaged`) | is done again |
+| known with other arguments or another operation | `host.error.exists` |
+| at work at this moment | `host.error.busy` |
+| written in an entry that cannot be read | is done again, as if it had been started; the journal of the agent says so |
+| older than seven days | is done as a new one. Old entries go at most 16 at a time, when a new number comes |
+
+So every operation looks at what is done already before it does anything, and the epoch, not the
+journal, is what stops a call that comes too late. When the work is done and the end cannot be written,
+the answer is that of the work, and the failure goes to the journal of the agent.
+
+The arguments are in no entry and in no error, since some of them are secrets; an entry keeps their
+HMAC-SHA-256 under the key of the node. Without the key a digest of a short secret could be guessed by
+trying, and equal secrets under two numbers have two digests. A key of a wrong length or one the agent
+does not trust fails every change with `host.error.io`. The remedy is to move the whole directory
+`operations/` away, not the key alone: under a new key every number that is there would look like one
+with other arguments.
+
+A field that is absent counts as one that is `null`, so an agent that learned a new field of the type
+`Option` still knows the calls it took before its update. A new field of any other type, one with a
+default too, changes the digest.
+
+#### The description of a machine
+
+`xml::describe` of `vm-agent` writes the XML libvirt gets, from the types of the record and nothing the panel
+wrote as text: every value is escaped, and a path comes from the policy and from ids alone. There is no way
+to hand over arguments of QEMU, a device of the node, a shared folder or a disk of the network. The domain
+is called `keel-<id>`; the name of the machine is its title and nothing looks a machine up by it.
+
+| Part | What it is |
+|------|------------|
+| board | `q35` on x86-64, `virt` on arm64, always the exact type, `pc-q35-11.1`. The first start takes the newest one of the node and the record keeps it, so an update of QEMU does not change the hardware under a guest |
+| firmware | UEFI without Secure Boot, or BIOS on x86-64. The variables lie beside the first disk as `nvram.fd` |
+| processor | the level of the cluster, `x86-64-v2` to `v4`, as `kvm64` and the list of the instructions the level adds, each required: a node without one of them does not start the machine. `aes` and `pclmulqdq`, which libvirt calls `pclmuldq`, are required from v2 on as well. Never the processor of the host, which would tie a machine to one node. arm64 has no such levels and gets the processor of the host; it is for test nodes |
+| disks | virtio, qcow2, `cache="none"`, `discard="unmap"`. A disk without room pauses the machine (`error_policy="enospace"`) instead of telling the guest about a broken disk. The seed comes last, raw and read-only, while its file is there |
+| interfaces | virtio on the bridge, with the tag of the VLAN. The port has the name the [rules of the network](#the-network) know, so no machine runs beside them. The node gives it no address |
+| the rest | a screen without a port of the network, a tablet and a keyboard, a serial console, the channel of the guest agent, random numbers, a memory balloon, a watchdog that resets |
+| confinement | the AppArmor or SELinux driver by its name: a libvirt without it refuses the description |
+
+**What a guest sees beyond its level.** `amd-ssbd`, `amd-stibp`, `fsgsbase`, `ibpb`, `invpcid`, `md-clear`, `pcid`,
+`rdrand`, `rdseed`, `smap`, `smep`, `spec-ctrl`, `ssbd`, `stibp`, `umip` and `virt-ssbd` are optional: a guest has
+those its node has, and a node without them starts the machine too. A guest needs them to protect itself from leaks
+through speculation and to change its page tables quickly. The kernel of a guest uses `smep`, `smap` and `umip` to keep
+programs out of its memory and its tables, `rdrand` and `rdseed` for random numbers and `fsgsbase` to change threads
+quickly. The nodes of a cluster have processors of one model, so a machine that moves while
+it runs finds the same features again, as long as microcode, kernel, libvirt and QEMU are the same as well.
+Nodes that are updated one after another differ until the last is done, for an update can add a feature and
+can take one away. libvirt on a node that lacks one compares the description of the running machine and
+refuses before anything is copied.
+
+**No disk leads further.** A qcow2 names its parent in its own header, and a QEMU somebody broke out of may
+write any path there. libvirt reads that header at the next start, gives the named file to QEMU and lets it
+through the profile, the disk of another machine as well. Two things stand against it: once the machine is
+off and nothing can write to its disks, the agent reads the header of each and refuses one with a parent or a
+data file before it describes the machine to libvirt, and every disk of a description carries an empty
+`<backingStore/>`, with which libvirt looks no further.
+
+libvirt fills a description in, so a text it gives back is not the one it got. The agent puts a version of
+its own into `<metadata>`: the epoch, the revision and a digest of the rest. When the answer to a definition
+is lost, that version says whether it arrived.
+
+**Who owns the files.** libvirt gives a file to the user of QEMU for the time of a run and remembers whose it
+was:
+
+| File | While it runs | After it |
+|------|---------------|----------|
+| a disk | `libvirt-qemu`, 0640 | root, 0640 |
+| `nvram.fd` | `libvirt-qemu`, 0640 | root, 0640 |
+| `seed.iso` | `libvirt-qemu`, 0640 | stays with `libvirt-qemu`: libvirt does not give a read-only disk back, since another machine might be using it |
+
+libvirt would make `nvram.fd` itself, and then it has no owner to give it back to. So the agent makes it
+from the template libvirt names in its filled-in description, before the first start, and never again.
+A node that loses its power in the middle of a run may leave a disk and `nvram.fd` with `libvirt-qemu`; the
+next start asks for a regular file with one name and not for its owner, so it does not mind.
+
+#### The power
+
+Every operation takes the epoch, does its number once and holds the lock of its machine. `start`, `resume`,
+`reboot` and `reset` need a record that is `owned`; a quarantined machine is `vm.machine.error.epoch` and may
+only end, with `shutdown` or `stop`.
+
+`start` goes in this order, and libvirt is asked to change nothing before step 8:
+
+1. a place among the starts of the node;
+2. the epoch and the ownership;
+3. the state. A machine with a process ends the call here as a success, and nothing below is looked at;
+4. the description of the record against the policy of this moment, which may be narrower than it was;
+5. the storages by their marks and the header of every disk. It comes after the state, since a QEMU that still
+   runs could write another header once the agent has looked;
+6. the rules of the network and the options of the bridges, with the function `vm.net.apply` uses. Rules that
+   do not stand are `host.error.unavailable`: `vm.net.apply` puts them up, a start does not;
+7. AppArmor or SELinux in libvirt, `host.error.unavailable` without them;
+8. the description, the UEFI variables, no autostart: after a reboot of the node the panel decides what runs;
+9. step 6 once more, right before the start itself: a slow libvirt may take long over steps 7 and 8, and
+   something else on the node may have flushed the rules in that time.
+
+**Places.** A start takes one of `starts.at_once` places and keeps it for `starts.pause_seconds` after libvirt
+was asked, since a machine that boots loads the disks the most. Without a free place the answer is
+`host.error.busy`, before libvirt is asked and without a line in the journal of the numbers. A call that
+started nothing gives its place back at once. The places live in the memory of the agent.
+
+**A start that failed.** Only `vm.machine.error.refused` says that the machine did not start: libvirt itself
+answered with an error and the machine is off afterwards. After every error the agent looks at the state, for
+15 seconds at most:
+
+| libvirt | The machine | The answer |
+|---------|-------------|------------|
+| whatever it said | has a process | a success |
+| answered with an error | is off | `vm.machine.error.refused`, for good |
+| did not answer, or was not reached | is off | `host.error.unreachable`: the start may still come, and the repeat under the same number looks again |
+| whatever it said | is between the two, or cannot be seen | `host.error.unreachable` |
+
+A machine that is neither off nor running when a start comes is `host.error.busy`. A pause with the reason
+`unknown` is one of these, since it is what a start in progress looks like.
+
+`shutdown` and `stop` are done when the machine is off already. After an unclear answer `stop` looks for up to
+15 seconds, longer than libvirt gives a stuck process, and passes the error on if the machine is still there.
+A `stop` speaks of the moment it looked: while a `start` is `host.error.unreachable` the machine may be off and
+still come up later, and a `stop` in between is done for good without a word to libvirt. So the panel repeats
+the `start` until its number has a final answer and sends the `stop` after that.
+`reset` and `reboot` leave no state behind that tells whether they happened: after a lost answer the repeat
+does them again. `resume` of a machine that runs is a success.
+
+#### The seed
+
+A guest made from an image learns who it is from a small disk, the seed. `vm.seed.write` builds it
+in memory, an ISO 9660 image with Joliet names and the label `cidata`, and no program of the node
+sees the data. It lies beside the first disk of the record, at
+`machines/<id>/<set>/seed.iso`, and `keel_vm_agent::ops::seed::path` names it. The image has no date and no
+random part, so the same call makes the same bytes.
+
+| File | Holds |
+|------|-------|
+| `meta-data` | `instance-id`, `local-hostname` and `public-keys`, which go to the user the image signs in with |
+| `network-config` | version 2: each interface found by its MAC and named `eth0`, `eth1` and on in the order of the record, its addresses with those of IPv4 first, default routes and resolvers |
+| `user-data` | MIME parts in base64: the password of the agent's own `#cloud-config`, then that of the customer. Empty in a sealed seed |
+
+The MACs and the addresses are those of the record. The call names for each address its prefix, gateway
+and resolvers, and has to name every address of the record once and no other. The guest asks for no
+address and is told to take none from router advertisements; cloud-init has no way to say so to
+NetworkManager for an interface without an address of IPv6, which may take one there. A gateway outside every subnet of its interface, as
+with `/32` and `/128`, gets `on-link`; a link-local one of IPv6 needs none. With several gateways of one
+family the default routes get the metrics 100, 200 and on in the order of the record, so the first
+interface is the way out. The seed sets up no policy routing: answers for the address of a second interface
+leave by the first one too, where the rules of the network drop them, so that address is not reached from
+other subnets. A second interface is meant for an internal network.
+
+The three files are JSON, which is YAML as well. The YAML this repository writes elsewhere leaves
+`52:54:00:12:34:56` without quotes, and the reader of the guest takes that for a number in base 60;
+in JSON every text is quoted. Before that each field is held to its form: a host name to letters,
+digits, dots and hyphens, 64 at most; a key to one line of at most 4096 bytes with a known kind and a
+whole body, without options; the password to a hash of the kind `$6$`; what the customer wrote to 64 KiB
+with `#cloud-config` as its first line. The boundary between the parts has characters base64 does not
+have, so no data ends a part. Both parts are merged by the guest, and where they name the same key
+the customer's wins. A refusal is `host.error.args` with the name of the field and never its value.
+
+**Sealed.** Once the machine has started, the panel writes the seed again with `sealed: true`: the same
+`instance-id`, name and network without keys, password and user data. The id has to stay, since a new
+one makes the guest set itself up again. A sealed call with secrets is refused, and so is one that is
+not sealed and does not say `secrets`, if only as empty lists.
+
+A guest reads the seed at every boot, and a sealed one takes the settings of the customer away again:
+
+- The name stays what it is: `user-data` of a sealed seed is `preserve_hostname: true`. Without it a guest
+  the customer named with `hostname` would get the name of `meta-data` back. The one exception is a boot
+  after cloud-init dropped its cache, as it does when the guest gets another version of Python.
+- `bootcmd` runs at each boot from the seed with the secrets and at none after it. A reboot inside the
+  guest does not end QEMU, which goes on reading the seed it opened, so such a boot runs it again.
+- What the customer turned off comes back on if cloud-init does it at every boot: `growpart` is one.
+
+**The file** is written with owner root and mode 0640. When the machine starts, libvirt gives the file,
+a disk that is only read, to the user of QEMU, and does not take it back when the machine stops.
+Every machine of the node runs as that user, so until the seed is sealed only the AppArmor or SELinux
+profile of each machine keeps it from the others. That is accepted: the sealed seed is a new file of
+root, and a node whose libvirt has neither AppArmor nor SELinux counts as broken.
+
+The storage has to be [prepared](#the-storage-and-the-disks): one without its mark may be a volume that is
+not mounted, the secrets would land on the disk of the system, and the answer is `host.error.io`. The
+folder `machines/<id>/<set>/` has to be there: the first disk of the machine is made before the seed and
+brings it. Without it the answer is `host.error.not_found` and nothing is made. A folder that is a link, belongs
+to somebody else or may be written by others is `host.error.io`.
+
+A seed is always written beside its place as `.seed.iso.tmp` with mode 0600 and renamed, so a running
+machine keeps the seed it opened, secrets included, until its QEMU ends. What a power cut leaves of the
+temporary file goes with the next write, sealed or not. `vm.machine.forget` removes both names before the
+record, and `vm.disk.trash` before the folder goes to the trash.
+
+#### The storage and the disks
+
+A storage is a volume of XFS mounted at the directory the policy names. The administrator mounts it, and
+the panel asks once for `vm.storage.prepare`:
+
+| In the storage | Mode | Holds |
+|----------------|------|-------|
+| `machines/<id>/<set>/` | 0711, both levels | a [set of the files](14-backups.md#sets-of-files) of a machine: its disks, `<disk id>.qcow2`, and beside the first one its seed and its UEFI variables |
+| `machines/<id>/set.json` | 0600 | the set the machine runs with, for the day its record is lost |
+| `images/` | 0711 | the [images](#the-images), `<digest>.qcow2`, mode 0444 |
+| `work/<number>/` | 0700 | what the operation with this number has not finished: the draft of a disk or the files of the work on an image |
+| `trash/<id>-<number>/` | 0700 | the folder of a machine with its sets, or one disk of it, as the operation with this number took it away |
+| `.keel-reserve` | 0600 | 4 MiB of nothing, which the trash takes from when the volume has no room |
+| `.keel-storage` | 0600 | the mark: the name the storage has in the policy |
+
+A storage is a volume of its own: on the volume of `/` the disks of customers would fill the system, and
+`prepare` refuses it with `host.error.io`. QEMU runs as another user than root, so the directory of the
+storage and each one above it have to let others pass, 0711 or 0755. `prepare` refuses the first one that
+does not with `host.error.io` and its name, otherwise the disks would be made and no machine would start.
+
+The mark is written last, after the agent saw all that, that the directory is root's and closed to the writes
+of others, that the file system is XFS, and that a file of `work/` can be cloned. **Without the mark nothing
+in the storage is read or written.** A volume that is not mounted leaves an empty directory of the system
+behind: disks made there would fill the system, and a removal would find nothing and call it a success.
+Every operation on disks, images and seeds opens the storage by its mark first, and the answer without one is
+`host.error.io`, "the storage is not mounted or not prepared", which is not final. A mark with another name
+is refused the same way: two volumes were mounted in each other's place. A second `prepare` changes
+nothing. One that meets a volume with something on it and no mark refuses with `host.error.exists` and
+names what is in the way; `lost+found` and the empty directories of a `prepare` that was cut short are not.
+A volume that is not XFS or does not clone is `vm.disk.error.clones`. The agent never copies a disk instead
+of cloning it.
+
+No path is taken from the panel. A storage is a name of the policy, for a disk the one its record has, a disk is
+an id of the record, an image is its [digest](#the-images). Every directory and file on the way is opened from
+the one above it, and a link and another volume mounted inside the storage are `host.error.io`. So is a second
+name of a disk or an image when a disk is made or grown; the trash takes a disk all the same, or its machine
+could never be deleted, and the second name, which only root gives, keeps the data past the 24 hours. An image
+is taken from the storage of the disk alone, since a clone does not leave its volume. One that is not there is
+`host.error.io` too: it can be brought again, and the number of the call is not used up.
+
+A quarantined machine may belong to another node, so its disks are neither made nor grown:
+`vm.machine.error.epoch`, as for a `put` under the epoch of the quarantine. They do go to the trash, and they
+are counted.
+
+**Making a disk.** `from` is `{ "image": { "digest": … } }` or `"empty"`, and `sizeMib` is the size the record
+gives the disk, `host.error.args` otherwise.
+
+| Step | What a power cut before the next one leaves |
+|------|---------------------------------------------|
+| `work/<number>/` with `origin.json`: the machine, the disk, the boot, and the inode, size and times of the source | a directory without a disk |
+| `disk.qcow2` beside it, mode 0600, cloned from the image | a draft |
+| mode 0666, and a [job](#jobs) runs `qemu-img resize`, or `create` for a disk of nothing, on `/proc/self/fd/3` | a draft and a job |
+| the header is read again, mode 0640 with owner root, the file is synced | a finished draft |
+| `machines/<id>/set.json` names the set of the record | the draft, and a storage that knows the set |
+| the file is renamed into `machines/<id>/<set>/`, the set the record names, never over another one, and the directories are synced | the disk and an empty draft |
+| the job is forgotten, `work/<number>/` is removed | the disk |
+
+A repeat asks for the job of the number first. One that ended well in this boot, from the same source, is
+taken over; anything else is thrown away and begun from the clone. A disk that is there with the size asked
+for is a success, so a second number does not make a second one; with another size it is `host.error.exists`.
+The mode 0666 is what lets the temporary user of the job open its descriptor again, and it exists inside
+`work/` alone, which nobody but root enters. The agent waits 3 seconds for the job, then answers
+`host.error.busy`, and a repeat of the number waits for the same job. An operation that failed for another
+reason removes its draft before it answers, so a volume without room keeps neither a draft nor a job.
+
+Of a disk the agent reads the first 104 bytes, the header of qcow2, in its own code. A disk with a parent, a
+file of data beside it, encryption or an unknown feature is not taken: QEMU that somebody broke out of
+writes the header of its own disk, and a parent there would name any file of the node. This guards the
+operations on disks and nothing else. At the start of a machine libvirt reads the header by itself, follows
+the parent and opens that file to the guest, so the description of a machine has to stop it: every `<disk>`
+carries an empty `<backingStore/>`.
+
+**Growing a disk.** A disk of the size asked for is a success, a bigger one is `vm.disk.error.shrink`.
+
+- *The machine runs.* The agent looks in the description libvirt runs it with for the disk with this file,
+  takes its target from there and asks libvirt to grow it. When the answer is lost the header decides:
+  it has the new size, or the error stands and the repeat reads the header before it asks again. A machine
+  that was powered off in the meantime is `host.error.busy`, and the repeat takes the other way.
+- *The machine is off.* The disk is cloned to `work/`, grown there as above and renamed over the old one, so
+  a power cut leaves the one or the other, each whole. QEMU keeps locks on the bytes 100 to 263 of a disk it
+  has open; the agent takes these for the time of the operation. A disk it cannot lock is `host.error.busy`,
+  and a machine somebody starts past the agent meanwhile fails to open the disk. Between two calls the lock
+  is gone and the machine may have run, so `origin.json` is compared before the rename: a disk that was
+  written since is cloned anew. The kernel stamps a file with the time of its last tick, and two writes in
+  one tick look the same, so a disk written less than 50 ms ago is left to rest before its times are noted.
+
+**The trash.** `vm.disk.trash` refuses a machine that is not off with `host.error.exists` and one whose disk a
+process still has open, in whatever set and storage, with `host.error.busy`, before anything is changed. It
+cancels the jobs of the machine and removes its drafts, removes the seeds, and renames the folder. A folder that
+is not there is a success. There is no way back but by hand.
+
+With `disk` in the call one disk goes and nothing else, which is how a machine gets a new system disk: the
+jobs and the drafts of this disk, then the disk itself, renamed into a folder of the trash made for it. The
+seed, the other disks and the record stay. The disk is looked for by its id in every storage when the record
+does not name it any more, in the set of the record as ever.
+
+A machine without a record has nothing to say which storages were its own. So `vm.disk.trash` needs all of
+them to open, or its answer is `host.error.io`; a folder of the machine in one of them is left alone,
+`host.error.not_found`, and only when there is none anywhere the call is a success. `vm.machine.forget` opens
+no storage for such a machine and is a success: what it left there is for a person to find.
+
+**A storage that is lost.** While the policy names a storage the agent cannot open, a machine with a disk there
+is neither thrown away nor forgotten, `host.error.io`: the volume may be mounted again in a minute. One that
+died would keep its machines for good that way. Only root of the node takes a storage out of the policy, and
+that is its word that the volume is lost. From then on `vm.disk.trash`, of a machine or of one disk, and
+`vm.machine.forget` pass the storage over with a warning in the journal of the agent: nothing is left to
+remove there, and the call is a success. What does lie on such a volume stays on it, a seed with its secrets
+too, so one that still works is emptied of its machines first or wiped by hand.
+
+The 24 hours count from the clock of the node to the time of the folder, and nothing the panel sends makes
+them shorter. The clock itself does: one that jumps ahead, as after a boot with an empty battery before the
+time is synchronized, makes a folder thrown away minutes ago look a day old, and the next call removes it.
+One that is set back keeps the trash for longer. The agent does not notice either, so the clock of a node has
+to be right before the agent is asked for anything.
+
+What is older than 24 hours goes when `vm.disk.create`, `grow`, `trash` or `usage` is called, whichever comes
+first; the first three also move the [retired sets](14-backups.md#sets-of-files) of their machine there. The
+agent has no clock of its own to wake it, so a node nobody asks keeps its trash. One call removes
+for half a second at most, and a big folder goes piece by piece as `.going-…`. A folder inside it, as each
+set is, becomes one of these itself, `.going-<machine>-nested-<id>`, so `usage` still counts it for its machine,
+and goes in the same call while there is time. A folder with another kind of name is somebody else's and
+stays. One call at a time is at work on the trash of a storage: another one skips the cleaning, and waits 3
+seconds with what it brings, then answers `host.error.busy`.
+
+On a volume without room XFS refuses even to rename a folder when the directory it goes to needs one more
+block, and then neither the trash would be emptied nor a machine deleted. So the trash shortens
+`.keel-reserve` by 1 MiB and tries again, up to four times. The reserve is filled up again by the next call
+that finds 64 MiB free. It is in none of the sums of `usage`, only `freeMib` is less by it.
+
+`vm.disk.usage` adds up the blocks of the files. Blocks a clone shares with its image count for both, so the
+sum may be more than the volume holds, and `freeMib` is the number to trust. The trash is a part of
+`usedMib`. A machine counts with all its folders, a set or anything else, down to two levels below its own. A
+count that took longer than 3 seconds, or met what it could not read or a folder deeper than that, says
+`whole: false`.
+
+#### The network
+
+The node holds a guest to its MAC and its addresses, whatever the guest does. The rules are a table of
+nftables, `bridge keel_vm`; the agent reads and writes no other, and an `accept` in another table does
+not undo a `drop` in this one. The bridges, their ports to the outside and their VLANs are the work of
+the administrator. The agent sets one bit in one option of a bridge, `group_fwd_mask`, and puts a port of
+its own there for the second a question takes.
+
+Three operations take the id of a machine and its epoch and nothing else: the MACs, the addresses, the
+bridges and the VLANs are those of the record, checked again against the policy. `vm.net.apply` comes
+before every start, since the table is gone after a reboot of the node. Every call of `vm.net.apply` looks at
+the record, the policy and the bridges, a repeat with the number of a call that is done among them; such a
+repeat then looks whether the rules still stand and puts them up when they do not. The rules only forbid, so
+they go up even when a bridge is not fit for the machine, and the call answers for the bridge after that: one
+that is not there, or does not filter although the machine has a VLAN, is `host.error.unavailable`. Rules
+`nft` does not take are `host.error.io`. Neither is kept under the number: once the node is mended, the same
+call goes through.
+
+`vm.net.drop` comes after the machine is off, and one that is not is `host.error.exists`. A machine the node
+has no record of loses its rules just the same, so the call may come after `vm.machine.forget` too; with a
+record, an epoch older than that of the record is refused.
+
+The interface of a machine on the node is called `keel`, the last ten characters of the id in
+lowercase and the place of the interface in the record as one hexadecimal digit, 15 characters in all;
+`keel_vm_agent::firewall::interface_name` says it. The description for libvirt has to name exactly this
+one: the rules know a port by its name, and a port called anything else passes everything. Every
+interface has five chains of its own, reached by its name through a map. An interface whose name begins
+with `keel` and that has no rules passes nothing in either direction.
+
+| Chain | When | What it does |
+|-------|------|--------------|
+| `<interface>-guard` | from the common chain `guarding`, after its rule about first fragments described below | drops what comes from another bridge or another MAC, what is not ARP, IPv4 or IPv6, a frame with a tag of its own among them, the answers of a DHCP server, router advertisements and redirects of IPv4 and mail to port 25, then what the next chain does not know |
+| `<interface>-own` | from the chain before | lets through ARP with the MAC and the address of the guest inside, IPv4 from its addresses, and the questions of IPv6 that name no sender; hands on IPv6 from its addresses and drops the rest |
+| `<interface>-self` | from the chain before, for IPv6 | lets through neighbour discovery about the addresses of the guest, and what the common chain `speaking` lets through. The rest is dropped: router advertisements, redirects, neighbour discovery in fragments or behind other headers |
+| `<interface>-out` | after both | the place of the rules of the customer, then the rule for the rest |
+| `<interface>-in` | the last on the way to the guest | drops what is not for the MAC of the guest, for everyone or for the groups its addresses of IPv6 are asked in, what is of a family the guest has no address of, and in the common chain `rerouting` what could lead the guest elsewhere: router advertisements and redirects; then the place of the rules of the customer and the rule for the rest |
+
+Of a packet of IPv6 cut into fragments between two of its headers, the first fragment does not say what it
+carries, and it can lie about it: `nft` follows the headers to the end of the frame, a receiver only to the
+end the length in the packet names, so what lies between the two is read by the rules alone. A first
+fragment therefore passes only when TCP, UDP, ICMPv6, ESP, GRE or SCTP begins right behind its fragment
+header. Neither `nft` nor a receiver looks for another header of IPv6 behind these, and a receiver takes the
+protocol of the packet from the first fragment, whatever the others name. Otherwise a neighbour or somebody
+outside could get a router advertisement past the rules, and a guest that puts the packet together hands it to
+a program that reads it by itself, as systemd-networkd does; mail and the answers of a DHCPv6 server would
+leave a guest the same way. Fragments of any other protocol are lost by this, IPv4 or IPv6 inside IPv6 among
+them, and so are those with options behind the fragment header; whole packets pass. The fragments after the
+first pass too, since without the first they are nothing.
+
+This rule stands once for everything that comes from the guests: it is the first of the common chain
+`guarding`, which every frame of a guest goes through before the chains of its interface, but for those the
+bridge does not forward, and `unforwarded` drops these. In the chains of the interface it would have to stand
+on every way through them, since two interfaces can make one packet together: a report of a group may name
+the link-local address of a neighbour, so a first fragment that looks like one could leave through one
+interface and the rest, a router advertisement of that neighbour, through the other. For what goes to a guest
+the rule stands in `rerouting`.
+
+A packet cut into fragments has its ports, or the type of its ICMP, in the first fragment alone, but `nft`
+reads them in the later ones too. In IPv4 it finds data there: a datagram whose second fragment begins with
+`00 43` would be lost, and lost again every time it is repeated, and a long `ping` filled with `05` the same
+way. In IPv6 it takes the last 16 bits of the flow label for the port a packet goes to: a flow of UDP whose
+label ends with `0044` would lose every datagram that has to be cut. So a fragment with an offset goes from
+`<interface>-guard` straight on to `<interface>-own`, past the rules about ports and types, and `rerouting`
+lets it through. The bridge, the MAC, the VLAN and the address have to be right as in any other packet. It
+brings nothing past those rules: it begins 8 bytes into the data at the least, behind the ports and the
+type, and every fragment without an offset meets them all.
+
+The customer has no rules yet, and both rules for the rest accept. Nothing here asks for the tracking of
+connections: it would track all the traffic of the bridges in one table of the node, which a single guest
+can fill, and it drops an IPv6 fragment that is alone in its packet. Another table of the node may turn it
+on, and the order holds then too: the tracking puts fragments together at the priority -200, the guard
+stands at -350, so a fragment with the address of a neighbour is gone before it could end up in a packet
+of that neighbour.
+
+A guest with an address of IPv6 also has the link-local one made of its MAC (EUI-64) and no other. A
+system that makes up its own, as Windows and NetworkManager do, keeps the addresses of the record and
+loses the link-local one: it can neither ask from it whether a neighbour is still there (NUD) nor answer
+for it. It cannot be let through, since nothing tells a made-up address from that of the gateway, and a guest that
+calls itself by the link-local address of the gateway takes the traffic of its neighbours. Only the reports
+of groups (MLD) pass from any link-local address: nobody keeps their sender as a neighbour, and without
+them a bridge that sends a group only where it was reported (`mcast_snooping`) keeps from the guest the
+questions about its addresses.
+
+A guest without an address of IPv6 says and hears nothing in it, whatever MAC the frame is for, and an
+interface without any address passes nothing at all. No router advertisement and no redirect of either
+family (in IPv4 the types 9 and 5 of ICMP) reaches a guest: the panel gives a machine its addresses and its
+gateway, and a neighbour outside the node could give it another one. None leaves a guest either, or the node
+and the hosts that have no such rules could take a route through it. One under an authentication header (AH)
+does pass to a guest, and in IPv4 from it too, and whoever has agreed on no key with its sender drops it. The
+rest of ICMP in IPv4 passes both ways, with all that `ping` and `traceroute` wait for. A guest asks for no
+address, so `0.0.0.0` is let through only in the ARP question whether its own address is free. IGMP does not
+pass, and neither does IPv6 of a guest under AH, which neighbour discovery could hide behind.
+
+One machine is changed by one transaction of `nft`, fed through its input, so there is no moment with
+half of the rules. Every chain ends with a rule that carries a mark: the machine, the epoch and a digest of the
+chain. The rules stand when the table has every chain with its mark, its hook and its number of rules, the
+maps lead to them and nothing of the machine is left over; otherwise they are put up again.
+
+The chains common to all machines cut off every interface that has no rules. So when they do not stand, as
+after a loss of the table, the transaction that puts them up brings the rules of every machine the node has a
+record of, whichever machine was asked for. A machine whose record is damaged, or whose bridge the policy no
+longer offers, is named in the journal and passes nothing. A table with the flag `dormant` filters nothing: it
+counts as lost, and is deleted and put up again in one transaction.
+
+`nft` reads the whole table whatever it is asked for, and the kernel looks through all the unnamed sets
+(`{ … }`) of a table to find one, so the time grows with the square of their number. The rules of one
+interface therefore have three of them at most, and say the rest with a rule for each value. Checked with
+1000 interfaces on a node: a reading took a second, putting up the rules of all of them two, and putting them
+up over those that stand, as the first call after an update of the agent with other common rules does, from 6
+to 11. The agent gives a reading 5 seconds and a change 30, then the call is `host.error.timeout`. A call
+reads three times at most around one change, so `vm.net.apply` and `vm.net.drop` have 50 seconds, less than
+the 60 the panel waits.
+
+**The bridge.** A frame to `01:80:c2:00:00:0e` the kernel gives to the node before any rule sees it: it
+learns the sender and takes what is inside as if it had come to the interface of the machine. With a
+router advertisement in such a frame a guest gives the node a default route, and it reaches the services of
+the node under any address. `vm.net.apply` therefore adds the bit `0x4000` to `group_fwd_mask` of the
+bridges of the machine, keeps the other bits, reads the option again and logs the change. The frame then
+goes the way of all others: `guarding` and `<interface>-guard` see it first, and the chain `unforwarded`
+drops what would go to the node. The bridge learns nothing from a frame the guard drops. The option is
+looked at in every `vm.net.apply`, whether the rules stand or not.
+
+This has a price for LLDP, which uses that address. The bridge now passes it from each port to the others,
+so the switches behind two ports of one bridge see each other through the node; `<interface>-in` keeps it
+from the guests. And a program of the node that listens on a port of the bridge for the protocol of LLDP
+alone hears it no more; one that listens for all frames still does.
+
+With a spanning tree the kernel treats `01:80:c2:00:00:00` in the same way, and a guest could take part in
+the tree, so a bridge that runs one is refused with `host.error.unavailable` and the command that turns it
+off.
+
+**The question.** `vm.net.check` asks three times in a second for each address, with ARP or with the
+duplicate address detection of IPv6, naming no address of its own. An answer from a MAC of the machine
+itself does not count. `vm.address.error.busy` names the address alone, and the MAC that answered goes to
+the journal of the agent. The call holds the lock of the machine, so no start begins in the middle of it.
+
+For the time of a call the bridge has one more port for each network of the machine and each MAC the
+question comes from: `vmprobe` and eight random hexadecimal digits, one end of a veth pair, a member of the
+VLAN of the machine alone. The other end is in a network namespace that lives as long as the thread that asks. So
+the question hears no other VLAN, the bridge needs no membership of its own, and when the agent is killed
+the kernel takes the pair away with the namespace. The pair has no address, IPv6 is off on both ends, the
+MTU is that of the bridge, and the MAC of the port begins with `fe:ff`: a bridge takes the lowest MAC and
+the lowest MTU of its ports, and those of the node must not move because of a question. The rules for
+`keel*` do not cover this port, and nothing has to: no guest reaches it from inside, only the agent
+writes to it, and it reads nothing but answers for the addresses it asked about.
+
+When libvirt says that the machine is not active on the node, the question comes from the MAC of the
+interface the address is meant for, so a switch that admits known MACs or a number of them lets it
+through. While the machine runs or is paused, and when libvirt does not answer, it comes from a random local
+MAC, since the switches would send the frames of the machine to where its own MAC was seen last. The agent
+does not see the other nodes. Whoever calls `vm.net.check` has to know that the machine runs on none of
+them, or its frames go astray until it speaks again.
+
+A bridge that keeps a new port waiting is `host.error.unavailable` and not a free address. A machine whose
+firewall answers nobody is not found this way, nor is one behind a table that keeps the port out. A
+gateway that answers for its whole network (proxy ARP, proxy ND) makes every address of it look taken.
+
+What is left to the administrator besides `vlan_filtering` and `vlan_default_pvid`, for as long as machines run:
+
+- Nothing clears the rules of the node. The configuration Debian ships for nftables begins with
+  `flush ruleset`, and with it a restart of `nftables.service` leaves all machines without rules until the
+  next `vm.net.apply` of any of them.
+- No bridge is deleted and made again, and none gets a spanning tree. A new bridge begins with
+  `group_fwd_mask` 0, so the node takes the frames to `01:80:c2:00:00:0e` from the guests again until the next
+  `vm.net.apply` of a machine on that bridge. With a spanning tree it takes those to `01:80:c2:00:00:00`, and
+  `vm.net.apply` refuses the bridge but does not turn the tree off.
+
+Nothing on the node watches for either, and `vm.host.probe` and `vm.host.inventory` do not show them.
+Whoever compares the node with the panel therefore calls `vm.net.apply` for every machine that runs, each
+time. One number serves for all these calls of a machine and an epoch, so they add nothing to what the node
+remembers. A new epoch needs a new number: under the old one the call is `host.error.exists`.
+
+#### The images
+
+A machine is made from an image, `images/<digest>.qcow2` in its storage. The digest is that of the file as its
+publisher offers it, so the name says where the image came from, not what the converted file sums up to.
+The file is root's and never changes. Some publishers offer a SHA-256 and others a SHA-512, so a digest has 64
+or 128 hexadecimal digits in lowercase and its length names the algorithm; anything else is `host.error.args`,
+and a file of `images/` with another name is no image. One file under two digests is two images.
+
+An image is a file somebody else made, and a program that reads qcow2 has a long history of holes. **Root
+never reads the source.** Every step is a [job](#jobs) under a temporary user without a network, who gets
+the files as descriptors, has limits of memory, time, processes and file size, and may write one file:
+
+| Step | What runs | Reads | Writes | Ends after |
+|------|-----------|-------|--------|------------|
+| `image-fetch` | `curl`, the only one with a network, and that is the named addresses alone | nothing | `source` | 2 hours |
+| `image-digest` | `sha256sum` or `sha512sum`, both of `coreutils` and under the same limits | `source` | `digest` | 2 hours |
+| `image-inspect` | `qemu-img info` | `source` | `report` | 1 minute |
+| `image-convert` | `qemu-img convert` to qcow2 | `source` | `result` | 2 hours |
+
+The number of the `image-fetch` names the **work**. Its files lie in `work/<number>/` of the storage. `qemu-img`
+opens a file anew instead of taking the descriptor as it is, so the source gets the mode 0444 before the
+inspection and the result is made with 0666; nobody but root gets to them through the directory. Each step
+has one job in a work, named after the work and the step, so a repeat under the same number or another one
+finds the job that is there. A `lost` one, whose agent ended between writing it down and starting it, is
+started anew by the repeat, unless the node was started anew.
+
+A job says nothing to the panel by itself. **The next call judges the last job**: `image-digest` that the
+download ended well, `image-inspect` that the sum is the one asked for, `image-convert` that the report
+speaks for the image, and `vm.image.publish` that the conversion ended well. While the last job runs the
+answer is `host.error.busy`. A refusal ends the work: it is written down, the files are removed, and every
+later call for the work gets the same answer. Another attempt is a new work. The conversion of an image
+goes on while the agent is stopped, and the agent finds it again.
+
+| Key | The image or the server |
+|-----|-------------------------|
+| `vm.image.error.fetch` | the server is not reached, is slower than 10 KiB a second for a minute, has no valid certificate, answers with an error, sends the node elsewhere or breaks off |
+| `vm.image.error.size` | the file is over `images.size_mib`, or the disk over `limits.disk_mib` |
+| `vm.image.error.room` | the storage has no room, at whichever step, or the file is over the share of it one image may take |
+| `vm.image.error.digest` | the file sums up to something else |
+| `vm.image.error.format` | the file is of another format than named |
+| `vm.image.error.parent` | the image needs another file as its parent |
+| `vm.image.error.data_file` | the image keeps its data in another file, whichever it names |
+| `vm.image.error.encrypted` | the image is encrypted |
+| `vm.image.error.damaged` | `qemu-img` cannot read the image, or the result is not what the node takes |
+| `vm.image.error.interrupted` | the work was cancelled, its job was stopped or lost, or the node was started anew |
+
+Where the fault is the node's own, the work ends with `host.error.unavailable`: a job cannot be started, or it
+misses a program, the root certificates, the request for `curl` or the memory for it.
+
+**The address.** The panel looks the name up and follows the redirects; the node gets the last URL and the
+addresses, and checks both again, since the panel may be in the wrong hands. The URL is `https://`, the name of a
+host whose last label begins with a letter, no port but 443 and a path. The node looks no name up: `curl` gets
+the addresses with `--resolve`, and the kernel lets the job reach those and no other, so a name that
+changes its address in between changes nothing. It follows no redirect and asks no proxy. An address
+has to be public. Private, shared, link-local and reserved ones, those that carry an IPv4 address inside
+IPv6, the metadata services of the clouds and those of the interfaces of the node itself are
+`host.error.policy`. `images.networks` lets private ones and those of the node in. Loopback, multicast, the
+unspecified address and `::ffff:0:0/96` are refused whatever the policy says. A URL may carry a signature, so
+it reaches `curl` as a credential and is in no argument, record, error or line of the journal of the agent.
+
+**The formats** are `qcow2` and `raw`. The caller names one and `qemu-img` gets it named, since a raw disk that
+begins like a qcow2 image would otherwise be read as one. The job compares it with the first bytes of the file:
+a file that begins like qcow2 is not taken as `raw` either, so one digest has one meaning.
+
+**The report** is the one thing the agent reads that was made from the source. It is JSON of at most 64 KiB, and
+an image with a parent, a data file or encryption is refused on its word, as is one that is marked as damaged
+or whose disk is too big. A `qemu-img` somebody took over from inside the image can lie there, so the word is
+not trusted alone: the conversion is told to look for no parent and opens nothing that is not readable by every
+user of the node, and before the result gets its name the agent reads the first 4 KiB of it with code of its own.
+It takes version 3 without a parent, encryption, snapshots, a feature that has to be understood or
+an extension other than the table of the names of the features. The result is root's and has the mode 0444 by
+then, so what was checked is what is published.
+
+**The room.** One file, a source or a result, takes at most a fifth of what is free when its job starts, and
+at most `images.size_mib`. The files of a work lie there until it ends, whether a job of it runs or not, so
+a node keeps at most four works that did not end, and the `image-fetch` that would begin the fifth is
+`host.error.busy`. The draft of a disk takes none of the four places and waits for none. The room is measured
+and not set aside, so four works at once may take nearly all of it on a storage that is small for its
+images. A work ends when its image is published, when it is refused and when it is cancelled. One whose job
+failed keeps its place until the next call judges the job, one the panel lost sight of until it is cancelled
+or seven days old, and `vm.job.list` names them.
+
+**What is left behind.** The record of a work is written before its directory is made, and its end before
+its files are removed, so the files of a work always have a record that leads to them. After a power
+cut nothing says what of the files reached the disk, so a work does not outlive a boot: the next call
+answers `vm.image.error.interrupted`, unless the image has its name already. Each `image-fetch` first removes what
+at most 16 ended works left, cancels those nobody asked about for seven days and forgets the ended ones of that age.
+A cancel that comes before its work is kept too, and the work does not begin.
+A record that cannot be read stops its work with `host.error.io` and no other; `vm.job.cancel` removes its files.
+Works and the drafts of disks lie side by side in `work/`, and neither cleaning touches the other: a work is
+found by its record, a draft by its `origin.json`.
+
+The changes to images are done one after another on a node. Two works on the same digest publish one image: the
+second finds it there, stops its own conversion if that still runs, and tidies up. An image may be dropped while
+a disk is made from it, since the clone has the file open.
 
 ## Audit
 

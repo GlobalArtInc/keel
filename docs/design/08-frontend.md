@@ -1124,7 +1124,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   DNS section `dns/zones` is the area "DNS" and Containers and Kubernetes are areas too; a group that
   holds nothing besides such sections gives no other area. The areas of the products come first, in
   the order of their groups in `/boot` (`MenuGroup.order`, one scale across the products: `panel` 10,
-  `dns` 20, `containers` 30, `kube` 40, `demo` 90), the plain items of a group before the areas of its
+  `dns` 20, `vm` 25, `containers` 30, `kube` 40, `demo` 90), the plain items of a group before the areas of its
   sections. The platform comes last. For `admin` and `owner` the group `monitor` is the area Server,
   and the groups `access` and `system` are the one area Settings, `access` first; the ids and the menu
   paths stay `access/…` and `system/…`, and a platform group of another id goes to Settings, so no
