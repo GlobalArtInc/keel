@@ -4,7 +4,7 @@ import { ApplicationRef } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
-import type { Boot, BootPrincipal, Descriptor, Envelope } from '@globalart/keel/meta';
+import type { Boot, BootPrincipal, Descriptor, Envelope, Messages } from '@globalart/keel/meta';
 import { KeelNavigation, KeelScreenComponent } from '@globalart/keel/renderer';
 import {
   ASSISTANT_CREATE,
@@ -125,11 +125,12 @@ async function render(
   func: string,
   answers: Record<string, CannedAnswer>,
   principal: BootPrincipal | null = BOOT.principal ?? null,
+  messages: Messages = {},
 ) {
   const client = new KeelMockClient({
     boot: { ...BOOT, principal },
     descriptors: [LIST, CREATE],
-    catalogue: { lang: 'en', messages: {} },
+    catalogue: { lang: 'en', messages },
     answers,
   });
   TestBed.configureTestingModule({
@@ -280,6 +281,23 @@ describe('assistant access', () => {
     expect(onlyAddresses(['192.0.2.7', '192.0.2.8/32', '2001:db8::1/128'])).toBe(true);
     expect(onlyAddresses(['192.0.2.0/24'])).toBe(false);
     expect(onlyAddresses(['2001:db8::/32'])).toBe(false);
+  });
+
+  it('lists a single address without its host prefix and a network with it', async () => {
+    const rows = [
+      { ...ROW, ipAllow: ['198.51.100.7/32', '2001:db8::1/128'] },
+      { ...ROW, id: '01J8A0000000000000000000C2', ipAllow: ['2001:db8::/32'] },
+    ];
+    const view = await render(
+      ASSISTANT_LIST,
+      { ...listAnswers(true), [ASSISTANT_LIST]: ok({ data: rows, total: rows.length }) },
+      BOOT.principal ?? null,
+      { auth: { assistant: { net: { address: 'only {nets}', network: 'within {nets}' } } } },
+    );
+
+    expect(view.element.textContent).toContain('only 198.51.100.7, 2001:db8::1');
+    expect(view.element.textContent).toContain('within 2001:db8::/32');
+    expect(view.element.textContent).not.toContain('/128');
   });
 
   it('counts the lifetime against the clock', () => {

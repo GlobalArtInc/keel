@@ -29,6 +29,7 @@ import {
   describeError,
   injectKeelViewContext,
   invalidations,
+  type KeelListCellText,
   type KeelRowItem,
   type Row,
 } from '@globalart/keel/renderer';
@@ -56,6 +57,7 @@ import {
   netsOf,
   onlyAddresses,
   rightsOf,
+  shownNet,
   textOf,
   type AssistantRight,
   type ExpiryState,
@@ -120,14 +122,16 @@ const NONE = '—';
               }
               @case ('ready') {
                 <div class="switch">
-                  @if (switches) {
-                    <phx-toggle
-                      [checked]="enabled()"
-                      (checkedChange)="flip($event)"
-                      [disabled]="switching()"
-                      [ariaLabel]="word('power.name')"
-                    />
-                  }
+                  <div class="mark mark_toggle">
+                    @if (switches) {
+                      <phx-toggle
+                        [checked]="enabled()"
+                        (checkedChange)="flip($event)"
+                        [disabled]="switching()"
+                        [ariaLabel]="word('power.name')"
+                      />
+                    }
+                  </div>
                   <div class="switch__words">
                     <p class="switch__name">{{ word('power.name') }}</p>
                     <p class="line" data-power>{{ word(enabled() ? 'power.on' : 'power.off') }}</p>
@@ -141,14 +145,16 @@ const NONE = '—';
               }
             }
             <div class="leaves">
-              <phx-icon name="info" />
+              <div class="mark">
+                <phx-icon name="info" />
+              </div>
               <p class="line">
                 <strong>{{ word('leaves.title') }}.</strong> {{ word('leaves.text') }}
               </p>
             </div>
           </phx-panel>
         }
-        <ng-template keelListCell="name" let-value let-row="row">
+        <ng-template keelListCell="name" [keelListCellText]="nameText" let-value let-row="row">
           <span class="two" [class.muted]="off()">
             <span class="two__main">{{ value }}</span>
             <span class="two__sub">{{ netsLine(row) }}</span>
@@ -210,8 +216,16 @@ const NONE = '—';
     .switch,
     .leaves {
       display: flex;
-      gap: 24px;
+      gap: 12px;
       align-items: flex-start;
+    }
+    .mark {
+      display: flex;
+      flex: 0 0 32px;
+      justify-content: center;
+    }
+    .mark_toggle {
+      margin-top: -7px;
     }
     .switch__words {
       display: flex;
@@ -242,6 +256,7 @@ const NONE = '—';
       display: flex;
       flex-direction: column;
       min-width: 0;
+      padding: 4px 0;
     }
     .two__main {
       overflow-wrap: anywhere;
@@ -333,6 +348,12 @@ export class KeelAssistantListComponent {
     return items;
   });
 
+  protected readonly nameText: KeelListCellText = (row) => {
+    const name = textOf(row, 'name') ?? '';
+    const line = this.netsLine(row);
+    return name.length > line.length ? name : line;
+  };
+
   constructor() {
     invalidations(inject(KeelEvents).dataInvalidate$, () => [SWITCH_EVENTS])
       .pipe(takeUntilDestroyed())
@@ -412,7 +433,7 @@ export class KeelAssistantListComponent {
       return this.word('net.any');
     }
     const kind = onlyAddresses(nets) ? 'net.address' : 'net.network';
-    return this.i18n.t(`${WORD_PREFIX}${kind}`, { nets: nets.join(', ') });
+    return this.i18n.t(`${WORD_PREFIX}${kind}`, { nets: nets.map(shownNet).join(', ') });
   }
 
   protected userOf(row: Row): string {

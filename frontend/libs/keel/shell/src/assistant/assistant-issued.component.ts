@@ -13,7 +13,14 @@ import {
   PhxPropListComponent,
   type PhxProp,
 } from '@globalart/phoenix-ui';
-import { addressOf, configurationOf, expiryOf, inDays, type IssuedToken } from './assistant';
+import {
+  addressOf,
+  configurationOf,
+  expiryOf,
+  inDays,
+  shownNet,
+  type IssuedToken,
+} from './assistant';
 import { KeelAssistantRightsComponent } from './assistant-rights.component';
 
 export interface IssuedFact {
@@ -132,7 +139,7 @@ export class KeelAssistantIssuedComponent {
       {
         id: 'nets',
         label: this.word('ipAllow'),
-        value: nets.length === 0 ? this.word('placeholder.ipAllow') : nets.join(', '),
+        value: nets.length === 0 ? this.word('placeholder.ipAllow') : nets.map(shownNet).join(', '),
       },
     ];
   });

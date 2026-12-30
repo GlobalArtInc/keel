@@ -1,6 +1,7 @@
 import type { Column } from '@globalart/keel/meta';
 import type { PhxColumn } from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
+import type { KeelListCellText } from './slots';
 import { grownTexts, sizedColumns, textsOf } from './widths';
 
 const WORDS = { messages: {}, locale: 'en' };
@@ -93,6 +94,15 @@ describe('the width of a column by its text', () => {
       name: { length: 11, beside: 48 },
       owner: { length: 8, beside: 0 },
     });
+  });
+
+  it('measures the text an own cell tells instead of the value', () => {
+    const wire: Column[] = [{ key: 'name', type: 'text', primary: true }];
+    const rows: Row[] = [{ name: 'desk' }, { name: 'a very long name that no cell shows' }];
+    const lengthOf = (own: ReadonlyMap<string, KeelListCellText | null>): number =>
+      textsOf([column('name')], wire, rows, WORDS, own)['name'].length;
+    expect(lengthOf(new Map([['name', () => 'only from 198.51.100.7']]))).toBe(22);
+    expect(lengthOf(new Map([['name', null]]))).toBe(35);
   });
 
   it('never shrinks while the list is open', () => {

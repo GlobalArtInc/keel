@@ -66,11 +66,13 @@ export function netsOf(value: unknown): string[] {
     : [];
 }
 
+export function shownNet(net: string): string {
+  const host = net.includes(':') ? HOST_PREFIX_V6 : HOST_PREFIX_V4;
+  return net.endsWith(host) ? net.slice(0, -host.length) : net;
+}
+
 export function onlyAddresses(nets: readonly string[]): boolean {
-  return nets.every((net) => {
-    const host = net.includes(':') ? HOST_PREFIX_V6 : HOST_PREFIX_V4;
-    return !net.includes('/') || net.endsWith(host);
-  });
+  return nets.every((net) => !shownNet(net).includes('/'));
 }
 
 export function expiryAfter(now: Date, days: number): string {

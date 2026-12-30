@@ -354,6 +354,7 @@ export {
   expiryAfter,
   expiryOf,
   onlyAddresses,
+  shownNet,
 } from './assistant/assistant';
 export { KeelAssistantFormComponent } from './assistant/assistant-form.component';
 export { KeelAssistantListComponent } from './assistant/assistant-list.component';
