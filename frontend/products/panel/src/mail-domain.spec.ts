@@ -53,12 +53,35 @@ const SIGNING_KEY = {
   signingAt: '2026-12-29T21:20:00Z',
 };
 
-function signed(keys: unknown[], rows: CheckRow[]) {
-  return render('admin', CHECK, {
-    [RECORDS]: ok({ records: [...NEEDED, DKIM], zone: null }),
-    [CHECK]: ok({ rows }),
-    [KEY]: ok({ keys }),
-  });
+const WAITING_KEY = { ...SIGNING_KEY, state: 'new', signingAt: null };
+const NO_KEY = { keys: [], signing: 'none', startsByItself: false };
+
+function signed(
+  keys: unknown[],
+  signing: string | null,
+  rows: CheckRow[],
+  startsByItself = false,
+  check: Envelope = ok({ rows }),
+  setup: Setup = {},
+) {
+  return render(
+    'admin',
+    CHECK,
+    {
+      [RECORDS]: ok({ records: [...NEEDED, DKIM], zone: null }),
+      [CHECK]: check,
+      [KEY]: ok({ keys, signing, startsByItself }),
+    },
+    setup,
+  );
+}
+
+function neverChecked(client: KeelMockClient): void {
+  const call = client.call.bind(client);
+  jest
+    .spyOn(client, 'call')
+    .mockImplementation(((func: string, params?: unknown) =>
+      func === CHECK ? new Subject<Envelope>() : call(func, params)) as KeelMockClient['call']);
 }
 
 function ok(data: unknown): Envelope {
@@ -124,7 +147,7 @@ async function render(
   }
   const client = new KeelMockClient({
     ...fixtures,
-    answers: { [KEY]: ok({ keys: [] }), ...answers },
+    answers: { [KEY]: ok(NO_KEY), ...answers },
   });
   setup.client?.(client);
   TestBed.configureTestingModule({
@@ -159,6 +182,11 @@ function page(level: DumpLevel, zone: string | null, rows: CheckRow[], setup: Se
 function textOf(fixture: ComponentFixture<unknown>, selector: string): string | null {
   const element = (fixture.nativeElement as HTMLElement).querySelector(selector);
   return element?.textContent?.replace(/\s+/g, ' ').trim() ?? null;
+}
+
+function toneOf(fixture: ComponentFixture<unknown>, selector: string): string | null {
+  const element = (fixture.nativeElement as HTMLElement).querySelector(selector);
+  return element?.getAttribute('data-tone') ?? null;
 }
 
 function t(key: string, params?: Record<string, unknown>): string {
@@ -234,17 +262,17 @@ describe('the page of a mail domain', () => {
 
   it('shows the DKIM record that replaces a wrong one and does not copy it as missing', async () => {
     const writeText = clipboard();
-    const fixture = await signed(
-      [SIGNING_KEY],
-      [row('dkim', 'error', 'dkim.wrong'), row('dmarc', 'error', 'dmarc.missing')],
-    );
+    const fixture = await signed([SIGNING_KEY], 'signing', [
+      row('dkim', 'error', 'dkim.wrong'),
+      row('dmarc', 'error', 'dmarc.missing'),
+    ]);
     expect(textOf(fixture, '[data-record="dkim"] .record__value .record__text')).toBe(DKIM.value);
     click(fixture, '.copy-all');
     expect(writeText).toHaveBeenCalledWith(`_dmarc.${DOMAIN}\tTXT\tv=DMARC1; p=none`);
   });
 
   it('names the key that signs, since when and of which type', async () => {
-    const fixture = await signed([SIGNING_KEY], [row('dkim', 'ok', 'dkim.ok')]);
+    const fixture = await signed([SIGNING_KEY], 'signing', [row('dkim', 'ok', 'dkim.ok')]);
     expect(textOf(fixture, 'panel-mail-key [data-field="state"] dd')).toBe(
       t('hosting.mail.key.state.signing'),
     );
@@ -254,18 +282,47 @@ describe('the page of a mail domain', () => {
   });
 
   it('says why a key that waits for its record signs nothing yet', async () => {
-    const waiting = { ...SIGNING_KEY, state: 'new', signingAt: null };
-    const fixture = await signed([waiting], [row('dkim', 'error', 'dkim.missing')]);
+    const missing = [row('dkim', 'error', 'dkim.missing')];
+    const fixture = await signed([WAITING_KEY], 'new', missing, true);
     expect(textOf(fixture, 'panel-mail-key .state')).toBe(t('hosting.mail.key.state.new'));
     expect(textOf(fixture, 'panel-mail-key .hint')).toBe(t('hosting.mail.key.waiting'));
     expect(textOf(fixture, 'panel-mail-key dl')).toBeNull();
   });
 
-  it('does not say a key signs while the server signs nothing with it', async () => {
-    const fixture = await signed([SIGNING_KEY], [row('dkim', 'error', 'dkim.signer_down')]);
-    expect(textOf(fixture, 'panel-mail-key [data-field="state"] dd')).toBe(
-      t('hosting.mail.domain.signing.stopped'),
-    );
+  it('promises no signing while the setup is unfinished or the signer is down', async () => {
+    const fixture = await signed([WAITING_KEY], 'new', [row('dkim', 'warning', 'dkim.setup')]);
+    expect(textOf(fixture, 'panel-mail-key .state')).toBe(t('hosting.mail.key.state.new'));
+    expect(textOf(fixture, 'panel-mail-key .hint')).toBeNull();
+  });
+
+  it.each(['dkim.missing', 'dkim.wrong', 'dkim.signer_down', 'unanswered'])(
+    'says that nothing is signed now whatever the check answers: %s',
+    async (key) => {
+      const fixture = await signed([SIGNING_KEY], 'stopped', [row('dkim', 'error', key)]);
+      const state = '[data-field="state"] .state';
+      expect(textOf(fixture, state)).toBe(t('hosting.mail.domain.signing.stopped'));
+      expect(toneOf(fixture, state)).toBe('danger');
+    },
+  );
+
+  it('does not say a key signs while that is not known', async () => {
+    const failed: Envelope = {
+      ok: false,
+      error: { code: 'unavailable', key: 'keel.error.internal', requestId: 'r' },
+    };
+    const unanswered = ok({ rows: [row('dkim', 'unknown', 'dkim.unknown')] });
+    const cases: [Envelope, Setup][] = [
+      [unanswered, { client: neverChecked }],
+      [failed, {}],
+      [unanswered, {}],
+    ];
+    for (const [check, setup] of cases) {
+      const fixture = await signed([SIGNING_KEY], null, [], false, check, setup);
+      const state = '[data-field="state"] .state';
+      expect(textOf(fixture, state)).toBe(t('hosting.mail.check.status.unknown'));
+      expect(toneOf(fixture, state)).toBe('muted');
+      TestBed.resetTestingModule();
+    }
   });
 
   it('leads the administrator to the components while the setup of the mail is not finished', async () => {
@@ -291,7 +348,7 @@ describe('the page of a mail domain', () => {
       [CHECK]: ok({ rows: [] }),
       [KEY]: [
         { ok: false, error: { code: 'unavailable', key: 'keel.error.internal', requestId: 'r' } },
-        ok({ keys: [] }),
+        ok(NO_KEY),
       ],
     });
     click(fixture, 'phx-panel.signing phx-error button');

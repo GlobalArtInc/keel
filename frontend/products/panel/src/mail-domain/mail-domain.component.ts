@@ -56,7 +56,6 @@ import {
   shownRow,
   summaryOf,
   type MailCheck,
-  type MailKey,
   type MailKeys,
   type MailRecords,
   type Published,
@@ -549,7 +548,7 @@ export class MailDomainComponent {
 
   private readonly records = signal<MailRecords | null>(null);
   private readonly check = signal<MailCheck | null>(null);
-  private readonly signingKeys = signal<readonly MailKey[] | null>(null);
+  private readonly signingKeys = signal<MailKeys | null>(null);
   protected readonly keyFailure = signal<CallError | null>(null);
   protected readonly failure = signal<CallError | null>(null);
   protected readonly checkFailure = signal<CallError | null>(null);
@@ -587,7 +586,7 @@ export class MailDomainComponent {
   });
   protected readonly signingKey = computed(() => {
     const keys = this.signingKeys();
-    return keys === null ? null : shownKey(keys, this.check()?.rows ?? []);
+    return keys === null ? null : shownKey(keys);
   });
   protected readonly missing = computed(() => this.rows().filter((row) => row.missing).length);
   protected readonly hidden = computed(() => addressUnknown(this.check()?.rows ?? []));
@@ -725,7 +724,7 @@ export class MailDomainComponent {
       return;
     }
     if (envelope.ok) {
-      this.signingKeys.set(envelope.data.keys);
+      this.signingKeys.set(envelope.data);
     } else {
       this.signingKeys.set(null);
       this.keyFailure.set(envelope.error);

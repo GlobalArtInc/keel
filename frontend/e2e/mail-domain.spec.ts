@@ -12,6 +12,7 @@ const CHECK = 'hosting.mail.domain.check';
 const CREATE = 'hosting.mail.domain.create';
 const STUBBED = 'mail-stubbed.e2e.test';
 const STUBBED_PAGE = `/f/${CHECK}?id=01J9ZX0000000000000000000M`;
+const NO_KEY = { keys: [], signing: 'none', startsByItself: false };
 const PHONE = { width: 390, height: 844 };
 const WORKSPACE_PREFIX = 'keel.workspace.v2.';
 const SPF = 'v=spf1 mx ip4:203.0.113.10 ip6:2001:db8:1111:2222:3333:4444:5555:6666 -all';
@@ -164,7 +165,7 @@ keelTest.describe('the page of a mail domain', { tag: TAG }, () => {
         'hosting.mail.record.list',
         ok({ records: RECORDS, zone: null, zoneHidden: true }),
       );
-      await answer(page, 'hosting.mail.key.get', ok({ keys: [] }));
+      await answer(page, 'hosting.mail.key.get', ok(NO_KEY));
       await answer(
         page,
         CHECK,
@@ -195,7 +196,7 @@ keelTest.describe('the page of a mail domain', { tag: TAG }, () => {
     async ({ page, keel }) => {
       await keel.asUser();
       await answer(page, 'hosting.mail.record.list', ok({ records: RECORDS, zone: null }));
-      await answer(page, 'hosting.mail.key.get', ok({ keys: [] }));
+      await answer(page, 'hosting.mail.key.get', ok(NO_KEY));
       await answer(
         page,
         CHECK,

@@ -10,6 +10,7 @@ use keel::sdk::sea_orm::{
 use keel::types::ErrorCode;
 use keel_hosting_web::api::{DnsProvider, HeldZone, Placement, SiteZone};
 
+use crate::component::Survey;
 use crate::host::{Changed, Mail};
 use crate::ops::KeyName;
 use crate::shown::{self, DomainRow, Rows};
@@ -67,7 +68,7 @@ pub(crate) struct Deleted {
     pub(crate) deleted: u64,
 }
 
-pub(crate) fn list(signing: Arc<Signing>) -> FunctionDef {
+pub(crate) fn list(signing: Arc<Signing>, survey: Arc<Survey>) -> FunctionDef {
     function::<ListQuery, Page<DomainRow>>(LIST)
         .kind(Kind::List)
         .access(Level::User, READ)
@@ -129,7 +130,7 @@ pub(crate) fn list(signing: Arc<Signing>) -> FunctionDef {
             .empty("hosting.mail.domain.empty", Some("create"))
             .invalidate_on(["hosting.mail.*"]))
         .default_sort("name", SortDir::Asc)
-        .source(Rows(signing))
+        .source(Rows { signing, survey })
 }
 
 pub(crate) fn state_column() -> Column {

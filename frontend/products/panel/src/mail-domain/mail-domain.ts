@@ -91,6 +91,8 @@ export interface MailKey {
 
 export interface MailKeys {
   keys: MailKey[];
+  signing?: string | null;
+  startsByItself: boolean;
 }
 
 export interface ShownKey {
@@ -166,12 +168,16 @@ const MISSING: Readonly<Record<string, (record: MailRecord) => boolean>> = {
 };
 const DKIM_WRONG = `${PREFIX}dkim.wrong`;
 const DKIM_SETUP = `${PREFIX}dkim.setup`;
-const UNSIGNED: readonly string[] = [
-  DKIM_SETUP,
-  `${PREFIX}dkim.signer_down`,
-  `${PREFIX}dkim.left_out`,
-  `${PREFIX}dkim.own_filter`,
-];
+const KEY_STATES: Readonly<Record<string, Pick<ShownKey, 'tone' | 'word'>>> = {
+  signing: { tone: 'success', word: 'hosting.mail.key.state.signing' },
+  new: { tone: 'warning', word: 'hosting.mail.key.state.new' },
+  none: { tone: 'muted', word: 'hosting.mail.domain.signing.none' },
+  stopped: { tone: 'danger', word: 'hosting.mail.domain.signing.stopped' },
+};
+const KEY_UNKNOWN: Pick<ShownKey, 'tone' | 'word'> = {
+  tone: 'muted',
+  word: `${PREFIX}status.unknown`,
+};
 const CLIENT: Readonly<Record<string, string>> = {
   [`${PREFIX}ptr.missing`]: `${PREFIX}ptr.missing_client`,
   [`${PREFIX}ptr.other`]: `${PREFIX}ptr.other_client`,
@@ -263,22 +269,12 @@ export function summaryOf(rows: readonly ShownRow[]): Summary {
   return { tone: 'success', key: `${PREFIX}sum.ok` };
 }
 
-export function shownKey(keys: readonly MailKey[], rows: readonly CheckRow[]): ShownKey {
-  const key = keys[0];
-  if (key === undefined) {
-    return {
-      tone: 'muted',
-      word: 'hosting.mail.domain.signing.none',
-      details: null,
-      waiting: false,
-    };
-  }
-  if (key.state !== 'signing') {
-    return { tone: 'warning', word: 'hosting.mail.key.state.new', details: null, waiting: true };
-  }
-  return rows.some((row) => UNSIGNED.includes(row.key))
-    ? { tone: 'danger', word: 'hosting.mail.domain.signing.stopped', details: key, waiting: false }
-    : { tone: 'success', word: 'hosting.mail.key.state.signing', details: key, waiting: false };
+export function shownKey({ keys, signing, startsByItself }: MailKeys): ShownKey {
+  return {
+    ...(KEY_STATES[signing ?? ''] ?? KEY_UNKNOWN),
+    details: keys.find((key) => key.state === 'signing') ?? null,
+    waiting: signing === 'new' && startsByItself,
+  };
 }
 
 export function isLong(value: string): boolean {
