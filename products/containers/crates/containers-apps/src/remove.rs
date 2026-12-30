@@ -8,6 +8,7 @@ use keel::sdk::serde_json;
 use keel::types::{ErrorCode, TaskLink};
 use keel_containers_core::api::known;
 use keel_containers_publish::api::Websites;
+use keel_containers_rules::names::OperationId;
 
 use crate::access::{
     Asker, OF_THE_IMAGES, OF_THE_STACK, OF_THE_VOLUMES, OF_THE_WEBSITE, STACK_DELETE, STACK_GET,
@@ -234,6 +235,45 @@ fn is_needed(image: &str, seen: &[Image], members: &BTreeSet<String>) -> bool {
     let digest = image.split_once('@').map(|(_, digest)| digest);
     digest.is_some_and(|digest| {
         let mut seen = seen.iter().filter(|one| one.is_of(digest));
-        seen.any(|one| one.used_by.iter().any(|name| !members.contains(name)))
+        seen.any(|one| one.used_by.iter().any(|name| !is_member(name, members)))
     })
+}
+
+fn is_member(used_by: &str, members: &BTreeSet<String>) -> bool {
+    members.contains(used_by)
+        || used_by.rsplit_once('-').is_some_and(|(name, operation)| {
+            members.contains(name) && ends_an_engine_name(operation)
+        })
+}
+
+fn ends_an_engine_name(operation: &str) -> bool {
+    !operation.bytes().any(|byte| byte.is_ascii_uppercase())
+        && OperationId::new(operation.to_ascii_uppercase()).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_member_by_its_name_or_its_engine_name_is_of_the_application() {
+        let members = BTreeSet::from(["wordpress-db".to_owned()]);
+        let operation = "01kdp3v7q2m8x4c6n9r5t1w0ye";
+        for (used_by, wanted) in [
+            ("wordpress-db".to_owned(), true),
+            (format!("wordpress-db-{operation}"), true),
+            ("wordpress-db-backup".to_owned(), false),
+            (format!("wordpress-db-backup-{operation}"), false),
+            (format!("wordpress-{operation}"), false),
+            (format!("wordpress-db{operation}"), false),
+            (
+                format!("wordpress-db-{}", operation.to_ascii_uppercase()),
+                false,
+            ),
+            (format!("wordpress-db-{}", &operation[1..]), false),
+            (format!("wordpress-db-{operation}0"), false),
+        ] {
+            assert_eq!(is_member(&used_by, &members), wanted, "{used_by}");
+        }
+    }
 }

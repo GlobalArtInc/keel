@@ -50,6 +50,7 @@ pub(super) const SITES: &str =
 pub(super) const TOKEN_SCOPE: &str = "keel.error.token_scope";
 const COMPONENT_OFF: &str = "keel.error.component_off";
 const PASSWORD_VARIABLE: &str = "ADMIN_PASSWORD";
+const OPERATION: &str = "01kdp3v7q2m8x4c6n9r5t1w0ye";
 
 pub(super) struct Stand {
     transfer: TempDir,
@@ -92,7 +93,7 @@ impl World {
     }
 
     pub(super) fn runs(&self, name: &str, service: &str) {
-        let mut one = own(name, '6', true, 6);
+        let mut one = made_for(name, '6', 6);
         one["record"]["stack"] = json!("gitea");
         one["record"]["service"] = json!(service);
         held(&self.containers).push(one);
@@ -260,8 +261,14 @@ fn detailed(mut one: Value, restart: &str) -> Value {
     one
 }
 
+fn made_for(record: &str, digit: char, number: u32) -> Value {
+    let mut one = own(record, digit, true, number);
+    one["name"] = json!(format!("{record}-{OPERATION}"));
+    one
+}
+
 fn placed(port: &Value) -> Value {
-    let mut web = own("gitea-web", '4', true, 4);
+    let mut web = made_for("gitea-web", '4', 4);
     web["health"] = json!("healthy");
     web["record"] = record(4, "gitea-web", "running");
     web["record"]["stack"] = json!("gitea");
