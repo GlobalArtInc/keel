@@ -8,6 +8,7 @@
 <h3 align="center">One panel for your servers: hosting, DNS, containers and Kubernetes</h3>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/status-in%20development-d97706" alt="In development">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3a69e4" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Debian-13-3a69e4" alt="Debian 13">
   <img src="https://img.shields.io/badge/x86__64-3a69e4" alt="x86_64">
@@ -19,6 +20,12 @@
   <a href="docs/design/01-overview.md">Design</a> &nbsp;|&nbsp;
   <a href="docs/development/README.md">Development</a>
 </p>
+
+> [!WARNING]
+> **Keel is still in development and is not ready for servers you depend on.** Some parts are
+> unfinished, there are errors we have not found yet, and screens, settings and the API change from
+> one release to the next. Try it on a spare server, keep backups outside of it, and
+> [open an issue](https://github.com/GlobalArtInc/keel/issues) when something breaks.
 
 <p align="center">
   <img src="docs/images/home.webp" alt="The home page of Keel: shortcuts, counters, a chart of server load, tasks and problems">
