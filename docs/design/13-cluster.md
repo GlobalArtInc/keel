@@ -1600,8 +1600,19 @@ directory. Without `--bridge`, and while the policy names none, it takes the onl
 in it, for untagged traffic; a bridge of Docker, Podman or libvirt does not count, and of two it takes none
 and names both. It makes no bridge. Where there is none, it prints the lines that make one out of the
 addresses, the routes and the MAC of the card, for netplan, systemd-networkd or ifupdown, whichever the
-server uses, with `--check` as well. When a bond, a VLAN or anything else that is not a card itself carries
-the default route, it says the same in words: ready lines would replace those that make the bond.
+server uses, with `--check` as well. `netplan try` does not take a bridge that has parameters, so the lines
+go with `netplan apply`. On some clouds cloud-init writes its settings of the network again at every start,
+over the ones a person made: when a file of cloud-init is among the settings, the command that keeps
+cloud-init from the network comes before the lines. When a bond, a VLAN or anything else that is not a card
+itself carries the default route, it says the same in words: ready lines would replace those that make the
+bond. It does so as well, and names them, when the card has routes the lines would lose: any in any table
+that is neither the first default route nor one the kernel, a router advertisement or the DHCP the bridge
+asks brings back. The lines for ifupdown carry one address of a family, so with ifupdown it does so too for
+a second one, for a fixed IPv4 address beside a lease and for an IPv6 gateway without a fixed IPv6 address.
+An IPv6 address with a lease and a prefix of 128 is one of DHCPv6, so the bridge asks for it. A bridge that
+asks DHCP does so under a new identifier, and the lines warn that some servers give it another address. An
+entry of netplan may describe the card under another name, by `match` and `set-name`; the text says that this
+entry is the one to change then.
 
 A restart of `libvirtd` that is due is marked in `/run/keel-setup` before what makes it due, the installation
 or the closing of a socket, and the mark goes after the restart. So a run cut off between the two leaves the
