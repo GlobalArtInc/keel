@@ -180,7 +180,7 @@ async fn network(harness: &Harness, name: &str, audience: &str) -> Id {
     id(&harness.call(Who::Admin, "vm.network.create", params).await)
 }
 
-fn merge(params: &mut Value, changes: Value) {
+pub fn merge(params: &mut Value, changes: Value) {
     let Value::Object(changes) = changes else {
         panic!("changes by field");
     };

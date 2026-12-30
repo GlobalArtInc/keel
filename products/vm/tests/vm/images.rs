@@ -71,7 +71,7 @@ async fn copy_on(harness: &Harness, image: Id, storage: &str, state: &str) {
         .expect("a copy of an image");
 }
 
-fn refused(reply: &Reply, path: &str) -> Option<String> {
+pub fn refused(reply: &Reply, path: &str) -> Option<String> {
     let error = reply.error().expect("a refusal");
     assert_eq!(error.code, ErrorCode::Validation, "{error:?}");
     assert_eq!(error.fields[0].path, path, "{error:?}");

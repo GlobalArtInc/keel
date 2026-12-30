@@ -13,6 +13,10 @@ repository.workspace = true
 keel = { workspace = true }
 keel-host = { workspace = true }
 keel-system = { workspace = true, features = ["cron"] }
+keel-vm-addresses = { workspace = true }
 keel-vm-agent = { workspace = true }
+keel-vm-images = { workspace = true }
 keel-vm-networks = { workspace = true }
 keel-vm-nodes = { workspace = true }
+rand = { workspace = true }
+sha-crypt = { workspace = true }

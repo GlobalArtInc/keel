@@ -34,6 +34,9 @@ pub struct Model {
     pub restart_needed: bool,
     pub protected: bool,
     pub hold: bool,
+    pub seed_sealed: bool,
+    pub started_at: Option<DateTimeUtc>,
+    pub seal_task_id: Option<String>,
     pub created_at: DateTimeUtc,
     pub deleted_at: Option<DateTimeUtc>,
 }

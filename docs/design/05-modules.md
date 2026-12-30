@@ -3313,7 +3313,7 @@ public (none by default, and the node has its own list, `images.networks`), `ret
 repeats of a call, of which the last one goes on (`[1000, 2000, 4000, 8000, 15000]`), `poll_ms`, the pause between
 two looks at a work (2000), and `patience_seconds`, how long the task waits for a silent node (300).
 
-`vm-machines` keeps the machines, and nothing creates one yet. A customer and a reseller reach the
+`vm-machines` keeps the machines. A customer and a reseller reach the
 machines of their accounts and nobody else's; a machine of another account, a deleted one and one that
 never existed answer alike, `keel.error.not_found`, in the card and in the history. The node, the
 storage, the epoch and who asked for an operation are told to administrators alone, and the cluster is
@@ -3322,6 +3322,40 @@ a deleted machine, whose row stays with `deleted_at`. `hold` is shown as the sta
 the database does not keep as one. A machine keeps the name of its image beside the reference, so the
 name outlives the image. The totals under the list count everything the list was narrowed to and not
 the page, so the function computes them itself: the kernel would count the rows it sees.
+
+`vm.machine.create` writes a machine whole or leaves nothing. It does not speak to a node: what it leaves is
+the machine in the state `creating` with its disk, card, addresses and sealed secrets, the first line of its
+history, and an open operation `create` whose `numbers` already hold the number of every call the node will be
+sent, on the way forward and on the way back, so that a repeat after any break sends the same one. Nothing
+carries that operation out yet. The account of the machine is the one that is judged and not the one who calls:
+it has to be in service, itself and every account above it, its limits are taken, and the network, the image and the pools are looked for among what it
+may use, so an administrator cannot give a customer a network the customer does not see. What it may not use is
+`keel.error.not_found` on its own field, and so is what does not exist. A machine has a pool of IPv4 or of IPv6 at
+least, since a card without an address lets nothing through, and no less than 512 MiB of memory. An image is taken once it is ready on
+some node, since only then the size of its disk is known.
+
+The locks are taken in one order: the account, the cluster (`vm:cluster:<id>`), the network, the image, then the
+pools, IPv4 before IPv6. The cluster is read from the network before the network is locked, which is safe because
+a network never changes its cluster. The name is unique among the machines of the account that are not deleted,
+whatever its case, and the lock of the account keeps it so. It is the name of the host inside the machine too:
+letters, digits and hyphens, up to 63 of them.
+
+A node fits when it takes machines, has the architecture of the image and a bridge without faults for the network,
+has the threads, stays within the limits of its own policy, and has a prepared storage with clones that is not
+closed. Its memory is what the cluster leaves to machines less the memory of every machine on it that is not deleted,
+the ones that are off too, and 128 MiB for each. It is never more than what the node says is free less the memory of
+the machines on it that are still being created, since the node does not see those yet. The node with the
+most memory left is taken, then the one with the smaller number; on it a storage that has the image, then the one
+with the most room, then the first by name. An administrator may name the node or the storage, and then that one alone
+is asked. The refusal of a named node is on its field with the reason in words, and so is the refusal of a named storage
+when the storage is all that stands in the way. When none fits otherwise, the answer is `vm.machine.error.no_room`; only an
+administrator gets `nodes` with it, the reason of each.
+
+A password is made by the panel, four groups of four letters and digits without the ones that look alike, and is
+told in the answer once. It is made and hashed before the transaction opens, and travels to the handler sealed with
+the key of the installation. The keys, the hash and the user data are kept in `vm_machine_secret` and nowhere else; a
+key the node would not take is refused with the number of its line and without its text. The panel judges the keys, the
+user data and the name with the code of the agent.
 
 The limits of an account are `vm.machine.max`, zero unless somebody sets it, `vm.vcpu`, `vm.memory`,
 `vm.disk` and `vm.ipv4`, unlimited unless set. The kernel says what is allowed, the tightest value on the
@@ -3347,7 +3381,7 @@ of addresses a machine refers to are not deleted, and their own functions say so
 | `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
 | `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
 | `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; `vm_image_stray`, the files of nobody that are being removed from the nodes; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |
-| `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.` |
+| `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the creation of a machine with the choice of its node and storage; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.` |
 
 `vm-agent` is a library and no module: what the agent does on a node, the arguments and answers both
 sides share, and the policy of the class `vm` ([06-host.md](06-host.md)). It reaches libvirt and the

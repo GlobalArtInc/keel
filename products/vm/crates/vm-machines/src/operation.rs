@@ -35,6 +35,7 @@ pub(crate) mod row {
         pub created_at: DateTimeUtc,
         pub ended_at: Option<DateTimeUtc>,
         pub error: Option<String>,
+        pub detail: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -122,11 +123,12 @@ impl row::Model {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Begin<'a> {
     pub machine: &'a Id,
     pub kind: OperationKind,
     pub principal: Option<&'a Id>,
+    pub numbers: Value,
     pub at: DateTime<Utc>,
 }
 
@@ -150,7 +152,7 @@ pub async fn begin(tx: &Db, begin: Begin<'_>) -> Result<Id> {
         node_id: Set(Some(machine.node_id)),
         kind: Set(begin.kind.as_str().to_owned()),
         step: Set(None),
-        numbers: Set(json!({})),
+        numbers: Set(begin.numbers),
         state: Set(RUNNING.to_owned()),
         cancel_requested: Set(false),
         power_off: Set(false),
@@ -159,6 +161,7 @@ pub async fn begin(tx: &Db, begin: Begin<'_>) -> Result<Id> {
         created_at: Set(begin.at),
         ended_at: Set(None),
         error: Set(None),
+        detail: Set(None),
     }
     .insert(tx)
     .await?;

@@ -69,7 +69,7 @@ fn quota(harness: &Harness) -> Quota {
     )
 }
 
-async fn limit(harness: &Harness, account: Id, key: &str, value: u64) {
+pub async fn limit(harness: &Harness, account: Id, key: &str, value: u64) {
     execute(
         harness,
         &format!(
@@ -103,6 +103,7 @@ fn starting(machine: &Id, kind: OperationKind) -> Begin<'_> {
         machine,
         kind,
         principal: None,
+        numbers: json!({}),
         at: chrono::Utc::now(),
     }
 }

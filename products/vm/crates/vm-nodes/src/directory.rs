@@ -135,6 +135,7 @@ pub(crate) fn card(node: &node::Model, cluster: &cluster::Model) -> Result<NodeC
         name: node.name.clone(),
         boot_id: node.boot_id.clone(),
         seen_at: node.seen_at,
+        cpu_level: cluster.cpu_level.clone(),
         arch: facts.as_ref().map(|facts| facts.arch.clone()),
         threads: facts.as_ref().map_or(0, |facts| facts.threads),
         memory: MemoryCard {

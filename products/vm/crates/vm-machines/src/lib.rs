@@ -1,5 +1,6 @@
 pub mod api;
 mod card;
+mod create;
 mod disk;
 pub mod history;
 mod interface;
@@ -7,8 +8,11 @@ mod interface_address;
 pub mod limits;
 mod listing;
 mod machine;
+mod numbers;
 pub mod operation;
+mod placement;
 pub mod secret;
+mod seed;
 mod state;
 mod trash;
 mod view;
@@ -17,6 +21,7 @@ use keel::prelude::*;
 use keel_vm_agent::{Parts, checks, hold, operations};
 
 const READ: &str = "vm.machine.read";
+const MANAGE: &str = "vm.machine.manage";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_vm");
@@ -44,11 +49,14 @@ fn init(r: &mut Registrar) -> Result<()> {
     limits::register(r);
     r.contribute(hold());
     r.contribute(checks());
+    r.before(create::CREATE, create::prepare);
     r.permission(READ, &[Level::User, Level::Reseller])
+        .permission(MANAGE, &[Level::User, Level::Reseller])
         .function(listing::list())
         .function(listing::options())
         .function(listing::node_options())
         .function(card::get())
+        .function(create::create())
         .function(history::events())
         .menu(
             MenuNode::new("vm/machines/machines", "vm.machine.list")

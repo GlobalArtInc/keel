@@ -75228,6 +75228,247 @@
         }
       }
     },
+    "/api/v1/call/vm.machine.create": {
+      "post": {
+        "operationId": "vm.machine.create",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MachineCreate",
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "level": "reseller",
+                      "options": "keel.account.options"
+                    }
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/VmMachineSource"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63
+                  },
+                  "vcpu": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "memoryMib": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 512
+                  },
+                  "diskMib": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 1
+                  },
+                  "network": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "pool4": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "ip4": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "ipv4",
+                    "default": null
+                  },
+                  "pool6": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "ip6": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "ipv6",
+                    "default": null
+                  },
+                  "keys": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "password": {
+                    "type": "boolean"
+                  },
+                  "sshPassword": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "default": null
+                  },
+                  "userData": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Secret"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "secret": true
+                    }
+                  },
+                  "start": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "node": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin"
+                    }
+                  },
+                  "storage": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "x-keel": {
+                      "level": "admin"
+                    }
+                  }
+                },
+                "required": [
+                  "source",
+                  "name",
+                  "vcpu",
+                  "memoryMib",
+                  "diskMib",
+                  "network",
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "VmMachineCreated",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "login": {
+                          "type": "string"
+                        },
+                        "password": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "once": true
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "login"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/vm.machine.events": {
       "post": {
         "operationId": "vm.machine.events",
@@ -90502,6 +90743,26 @@
           "vcpu",
           "memory",
           "disk"
+        ]
+      },
+      "VmMachineSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "image": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "image"
+              }
+            },
+            "required": [
+              "kind",
+              "image"
+            ]
+          }
         ]
       },
       "VmMachineState": {

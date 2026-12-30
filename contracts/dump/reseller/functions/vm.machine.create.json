@@ -1,0 +1,214 @@
+{
+  "keel": 1,
+  "name": "vm.machine.create",
+  "module": "vm",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "MachineCreate",
+    "type": "object",
+    "properties": {
+      "account": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "level": "reseller",
+          "options": "keel.account.options"
+        }
+      },
+      "source": {
+        "$ref": "#/$defs/VmMachineSource"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63
+      },
+      "vcpu": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "memoryMib": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 512
+      },
+      "diskMib": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 1
+      },
+      "network": {
+        "$ref": "#/$defs/Id"
+      },
+      "pool4": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "ip4": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "ipv4",
+        "default": null
+      },
+      "pool6": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Id"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null
+      },
+      "ip6": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "ipv6",
+        "default": null
+      },
+      "keys": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "password": {
+        "type": "boolean"
+      },
+      "sshPassword": {
+        "type": [
+          "boolean",
+          "null"
+        ],
+        "default": null
+      },
+      "userData": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Secret"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "x-keel": {
+          "secret": true
+        }
+      },
+      "start": {
+        "type": "boolean",
+        "default": true
+      }
+    },
+    "required": [
+      "source",
+      "name",
+      "vcpu",
+      "memoryMib",
+      "diskMib",
+      "network",
+      "password"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "VmMachineSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "image": {
+                "$ref": "#/$defs/Id"
+              },
+              "kind": {
+                "type": "string",
+                "const": "image"
+              }
+            },
+            "required": [
+              "kind",
+              "image"
+            ]
+          }
+        ]
+      },
+      "Secret": {
+        "type": "string",
+        "writeOnly": true
+      }
+    }
+  },
+  "result": {
+    "title": "VmMachineCreated",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "login": {
+        "type": "string"
+      },
+      "password": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-keel": {
+          "once": true
+        }
+      }
+    },
+    "required": [
+      "id",
+      "login"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}
