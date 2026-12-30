@@ -31,13 +31,14 @@ pub(crate) const MOST: i64 = 1 << 53;
 const KINDS: [&str; 3] = [OWN, FOREIGN, VIOLATOR];
 const LANG: &str = "en";
 const UNSAID: &str = "?";
-const OF_THE_HOST: [&str; 27] = [
+const OF_THE_HOST: [&str; 28] = [
     "host.error.args",
     "host.error.busy",
     "host.error.config_broken",
     "host.error.conflict",
     "host.error.download",
     "host.error.exec_failed",
+    "host.error.exists",
     "host.error.foreign",
     "host.error.frame",
     "host.error.frozen",
