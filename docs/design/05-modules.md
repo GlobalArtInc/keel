@@ -946,8 +946,14 @@ being the `id_hash` of the session row for a cookie and `None` for a token, and 
 module keeps the bearer token of the call under (`token_hash` of an API token,
 `inbound_token_hash` of a peer token), `None` for a session cookie; `Err` ends it with that error;
 a credential none recognises answers `401 unauthenticated`. `auth` answers for `ks_` and `kat_`,
-`peers` for `kpt_`. `Client { ip, user_agent, session, token }` is what the transport learned
-about the request, read from the call through `CallExt::client()`, `None` on the socket. Once the
+`peers` for `kpt_`. `Client { ip, user_agent, session, token, arrival }` is what the transport learned
+about the request, read from the call through `CallExt::client()`, `None` on the socket. `arrival`
+is where the connection itself came from, for a module that has to know it to the port:
+`Arrival { peer, forwarded }`, `peer` being the address and port of the other side of the TCP
+connection and `forwarded` the last entry of `X-Forwarded-For` with the port of the site, which is
+there only when `trusted_proxies` names the peer ([09-operations.md](09-operations.md)). No parameter
+of a function sets it, and it is `None` where no person stands at the other end: on the socket, in a
+task, for an assistant and for a request with `X-Keel-On-Behalf-Of`. Once the
 credential is authenticated, the transport hands an `X-Keel-On-Behalf-Of` header as sent to the
 `OnBehalf { act_for(caller, header, db) }` contributions, and the first that answers a principal
 supplies the principal of the call; a header none accepts answers `403 keel.error.on_behalf`

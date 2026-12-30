@@ -9,7 +9,7 @@ use std::fs;
 use std::io;
 use std::net::SocketAddr;
 use std::num::NonZeroU16;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -291,15 +291,6 @@ fn through_proxy(address: &str, to: u16) -> Arrival {
     }
 }
 
-fn ask(name: &str, rules: Rules) -> Change {
-    Change {
-        id: id(name),
-        rules,
-        arrival: Some(arrival(ADMIN)),
-        accept: BTreeSet::new(),
-    }
-}
-
 fn guard_at(root: PathBuf, system: Fake) -> Guard<Fake> {
     let owner = nix::unistd::geteuid().as_raw();
     Guard::new(system, BTreeSet::new())
@@ -343,7 +334,19 @@ impl Room {
     }
 
     fn change(&self, name: &str, rules: Rules) -> Result<Changed, Refused> {
-        self.guard.change(&ask(name, rules))
+        self.guard.change(&self.ask(name, rules))
+    }
+
+    fn ask(&self, name: &str, rules: Rules) -> Change {
+        let current = fs::read_link(self.root.join("current")).ok();
+        let current = current.as_deref().and_then(Path::file_name);
+        Change {
+            id: id(name),
+            over: current.map(|name| id(name.to_str().unwrap())),
+            rules,
+            arrival: Some(arrival(ADMIN)),
+            accept: BTreeSet::new(),
+        }
     }
 
     fn enter(&self) {

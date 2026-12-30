@@ -1,5 +1,6 @@
 mod duty;
 mod ops;
+mod panel;
 mod policy;
 mod problems;
 mod told;
@@ -33,6 +34,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     for op in ops::all(guards, &watch) {
         r.contribute(op);
     }
+    panel::register(r);
     let eye = Arc::new(Eye::default());
     let started = Arc::clone(&eye);
     r.require::<dyn HostExecutor>()

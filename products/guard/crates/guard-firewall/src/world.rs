@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs;
+use std::net::SocketAddr;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -165,13 +166,30 @@ impl World {
             .collect();
         let change = json!({ "id": "a", "rules": rules, "arrival": { "peer": NEW_ADMIN } });
         self.ask(&manage, "guard.firewall.change", change).unwrap();
+        self.enter(1500);
+        let keep = json!({ "id": "a", "arrival": { "peer": NEW_ADMIN } });
+        self.ask(&manage, "guard.firewall.keep", keep).unwrap();
+    }
+
+    pub(crate) fn enter(&self, to: u16) {
         self.kernel.0.borrow_mut().opened.push(Opened {
             address: "198.51.100.10".parse().unwrap(),
             from: 50001,
-            to: 1500,
+            to,
         });
-        let keep = json!({ "id": "a", "arrival": { "peer": NEW_ADMIN } });
-        self.ask(&manage, "guard.firewall.keep", keep).unwrap();
+    }
+
+    pub(crate) fn hear(&self, address: &str, program: &str, is_container: bool) {
+        let address: SocketAddr = address.parse().unwrap();
+        self.kernel.0.borrow_mut().facts.listeners.push(Listener {
+            protocol: Protocol::Tcp,
+            address: address.ip(),
+            port: address.port().try_into().unwrap(),
+            program: Some(program.to_owned()),
+            unit: None,
+            is_container,
+            is_own_request: false,
+        });
     }
 
     pub(crate) fn tend(&self, class: &Value) -> Watched {

@@ -1883,7 +1883,7 @@ async fn the_audit_event_carries_the_client_the_subject_and_the_masked_result_of
         ip: Some("10.0.0.9".parse().expect("an address")),
         user_agent: Some("probe/1".into()),
         session: None,
-        token: None,
+        ..Client::default()
     };
     let with_client = |id: &str| CallOptions {
         client: Some(client.clone()),

@@ -231,7 +231,7 @@ mod tests {
                 ip: None,
                 user_agent: None,
                 session: session.map(str::to_owned),
-                token: None,
+                ..Client::default()
             };
             let options = CallOptions {
                 client: Some(client),

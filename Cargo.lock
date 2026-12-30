@@ -2820,6 +2820,8 @@ dependencies = [
  "keel-guard-rules",
  "keel-host",
  "keel-system",
+ "keel-testkit",
+ "sha2 0.11.0",
  "tempfile",
  "thiserror",
  "tracing",

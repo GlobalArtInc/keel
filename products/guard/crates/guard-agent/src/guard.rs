@@ -23,6 +23,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 #[serde(deny_unknown_fields)]
 pub struct Change {
     pub id: VersionId,
+    #[serde(default)]
+    pub over: Option<VersionId>,
     pub rules: Rules,
     #[serde(default)]
     pub arrival: Option<Arrival>,
@@ -30,7 +32,7 @@ pub struct Change {
     pub accept: BTreeSet<Party>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Changed {
     Applied,
@@ -45,7 +47,7 @@ pub struct Keep {
     pub arrival: Option<Arrival>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
     pub is_loaded: bool,
 }
@@ -294,6 +296,9 @@ impl<S: System> Guard<S> {
         if let Some(answer) = repeated(&store, &stand, change)? {
             return Ok(answer);
         }
+        if stand.current != change.over {
+            return Err(Refused::Changed);
+        }
         tidy(&store);
         store.ask(&change.id)?;
         let old = match &stand.current {
@@ -310,7 +315,7 @@ impl<S: System> Guard<S> {
             return Err(Refused::SshUnknown);
         }
         let server = facts.server();
-        refuse_published(&change.rules, &server)?;
+        refuse_published(old.as_ref(), &change.rules, &server)?;
         let way = change.arrival.map(|arrival| Way::of(arrival, &facts));
         if way == Some(None) {
             return Err(Refused::PanelUnknown);
@@ -567,8 +572,12 @@ fn repeated(store: &Store, stand: &Stand, change: &Change) -> Result<Option<Chan
     }
 }
 
-fn refuse_published(rules: &Rules, server: &Server) -> Result<(), Refused> {
+fn refuse_published(old: Option<&Version>, rules: &Rules, server: &Server) -> Result<(), Refused> {
+    let former = old.map_or(&[][..], |old| old.rules().as_slice());
     for rule in rules.as_slice() {
+        if former.contains(rule) {
+            continue;
+        }
         let What::Ports { protocol, ports } = &rule.what else {
             continue;
         };

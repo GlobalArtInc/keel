@@ -1,13 +1,58 @@
 use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroU16;
 
 use axum::extract::ConnectInfo;
-use axum::http::header::HOST;
+use axum::http::header::{HOST, ORIGIN};
 use axum::http::uri::Authority;
 use axum::http::{Extensions, HeaderMap, HeaderName, Uri};
 use ipnet::IpNet;
+use keel_sdk::system::{Arrival, Forwarded};
 
 pub(super) const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 pub(super) const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
+const HTTP: &str = "http";
+const HTTP_PORT: u16 = 80;
+const HTTPS_PORT: u16 = 443;
+
+pub(super) fn arrival(
+    headers: &HeaderMap,
+    extensions: &Extensions,
+    trusted: &[IpNet],
+    authority: Option<&str>,
+) -> Option<Arrival> {
+    let ConnectInfo(peer) = extensions.get::<ConnectInfo<SocketAddr>>().copied()?;
+    let forwarded = if is_trusted(Some(peer.ip()), trusted) {
+        last_forwarded(headers).and_then(|address| {
+            let port = site_port(headers, authority?)?;
+            Some(Forwarded { address, port })
+        })
+    } else {
+        None
+    };
+    Some(Arrival { peer, forwarded })
+}
+
+fn last_forwarded(headers: &HeaderMap) -> Option<IpAddr> {
+    let last = headers.get_all(X_FORWARDED_FOR).iter().next_back()?;
+    let entry = last.to_str().ok()?.rsplit(',').next()?.trim();
+    entry.parse().ok()
+}
+
+fn site_port(headers: &HeaderMap, authority: &str) -> Option<NonZeroU16> {
+    let site = authority.parse::<Authority>().ok()?;
+    let origin = headers.get(ORIGIN).and_then(|value| value.to_str().ok());
+    let origin = origin.and_then(|origin| origin.parse::<Uri>().ok());
+    let named = origin.as_ref().and_then(|origin| {
+        let own = origin.authority()?;
+        let default = match origin.scheme_str() {
+            Some(HTTP) => HTTP_PORT,
+            _ => HTTPS_PORT,
+        };
+        let is_site = own.host().eq_ignore_ascii_case(site.host());
+        is_site.then(|| own.port_u16().unwrap_or(default))
+    });
+    NonZeroU16::new(named.or(site.port_u16()).unwrap_or(HTTPS_PORT))
+}
 
 pub(super) fn peer(extensions: &Extensions) -> Option<IpAddr> {
     extensions
@@ -138,6 +183,54 @@ mod tests {
             forwarded_for(&v6, &trusted),
             Some("2001:db8::7".parse().expect("an address"))
         );
+    }
+
+    #[test]
+    fn an_arrival_is_the_connection_itself_and_only_a_trusted_proxy_names_who_stands_behind_it() {
+        let peer: SocketAddr = "127.0.0.1:40001".parse().expect("an address");
+        let mut extensions = Extensions::new();
+        let chain = headers(&[
+            ("x-forwarded-for", "198.51.100.7"),
+            ("x-forwarded-for", "203.0.113.9, 127.0.0.9"),
+        ]);
+        let trusted = nets(&["127.0.0.0/8"]);
+        let host = Some("panel.example");
+        assert_eq!(arrival(&chain, &extensions, &trusted, host), None);
+        extensions.insert(ConnectInfo(peer));
+        let behind = |headers: &HeaderMap, trusted: &[IpNet], authority| {
+            let arrival = arrival(headers, &extensions, trusted, authority).expect("an arrival");
+            assert_eq!(arrival.peer, peer);
+            arrival
+                .forwarded
+                .map(|one| format!("{} {}", one.address, one.port))
+        };
+        assert_eq!(behind(&chain, &[], host), None, "nobody trusts this peer");
+        let last = behind(&chain, &trusted, host);
+        assert_eq!(last.as_deref(), Some("127.0.0.9 443"));
+        let ported = behind(&chain, &trusted, Some("[2001:db8::1]:8443"));
+        assert_eq!(ported.as_deref(), Some("127.0.0.9 8443"));
+        let from_page = |origin: &'static str| {
+            let mut page = chain.clone();
+            page.insert(ORIGIN, HeaderValue::from_static(origin));
+            behind(&page, &trusted, host)
+        };
+        for (origin, port) in [
+            ("https://Panel.example:9443", 9443),
+            ("http://panel.example", 80),
+            ("https://elsewhere.example:9443", 443),
+            ("null", 443),
+        ] {
+            let named = format!("127.0.0.9 {port}");
+            assert_eq!(from_page(origin), Some(named), "{origin}");
+        }
+        for authority in [None, Some("panel.example:0"), Some("not an authority")] {
+            assert_eq!(behind(&chain, &trusted, authority), None, "{authority:?}");
+        }
+        for bad in ["", "203.0.113.9, unknown", "203.0.113.9:1234"] {
+            let bad = headers(&[("x-forwarded-for", bad)]);
+            assert_eq!(behind(&bad, &trusted, host), None, "{bad:?}");
+        }
+        assert_eq!(behind(&headers(&[]), &trusted, host), None);
     }
 
     #[test]

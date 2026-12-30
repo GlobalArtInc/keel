@@ -14,7 +14,7 @@ use crate::told::Told;
 const NAME: &str = "guard.tend";
 const PERIOD: Duration = Duration::from_secs(15);
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(crate = "keel::sdk::serde")]
 pub(crate) struct Watched {
     pub(crate) ago: u64,

@@ -1,7 +1,7 @@
 use keel_guard_rules::loaded::Opened;
 
 use super::{
-    ADMIN, NEW_ADMIN, PERSON, Room, arrival, ask, connection, everyone, id, narrow, socket,
+    ADMIN, NEW_ADMIN, PERSON, Room, arrival, connection, everyone, id, narrow, socket,
     through_proxy,
 };
 use crate::{Arrival, Keep, Refused, Seat, Why};
@@ -55,7 +55,7 @@ fn a_direct_connection_proves_itself_alone() {
 fn behind_a_proxy_of_the_server_the_address_and_the_port_of_the_site_prove() {
     let room = Room::on();
     let through = through_proxy("198.51.100.10", 443);
-    let mut change = ask("b", everyone(&["ssh", "nodes", "web"], &[]));
+    let mut change = room.ask("b", everyone(&["ssh", "nodes", "web"], &[]));
     change.arrival = Some(through);
     room.guard.change(&change).unwrap();
     room.with(|world| world.opened = vec![opened("198.51.100.10:50003", 22)]);

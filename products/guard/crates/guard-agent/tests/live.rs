@@ -49,6 +49,7 @@ fn rules(services: &[&str]) -> Rules {
 fn change(id: &str, services: &[&str], stream: &TcpStream) -> Change {
     Change {
         id: VersionId::new(id).unwrap(),
+        over: None,
         rules: rules(services),
         arrival: arrival(stream),
         accept: BTreeSet::from([Party::Panel]),
@@ -142,9 +143,9 @@ fn the_agent_turns_the_firewall_on_keeps_it_and_turns_it_off_on_a_real_server() 
     nft(&["add chain inet other input { type filter hook input priority 10; }"]);
     nft(&["add rule inet other input tcp dport 1503 drop"]);
     let last = dial(PANEL).unwrap();
-    let beside = guard
-        .change(&change("last", &["panel", "ssh", "web"], &last))
-        .unwrap_err();
+    let mut beside = change("last", &["panel", "ssh", "web"], &last);
+    beside.over = guard.look(None).unwrap().current;
+    let beside = guard.change(&beside).unwrap_err();
     assert_eq!(beside.key(), "guard.refused.conflict");
     guard.off().unwrap();
     assert!(dial(CLOSED).is_ok());

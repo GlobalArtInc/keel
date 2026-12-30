@@ -5,7 +5,7 @@ use keel_guard_rules::rules::{Protocol, Rules};
 use serde_json::json;
 
 use super::{
-    ADMIN, PERSON, Room, arrival, ask, connection, everyone, id, interface, listener, narrow, only,
+    ADMIN, PERSON, Room, arrival, connection, everyone, id, interface, listener, narrow, only,
     port, release, route, socket, through_proxy, usual, wide,
 };
 use crate::faults::planned::fill_the_disk;
@@ -68,6 +68,30 @@ fn what_only_opens_needs_no_trial_and_an_id_gives_one_answer() {
 }
 
 #[test]
+fn a_change_drawn_from_rules_that_are_no_longer_in_force_is_refused() {
+    let room = Room::on();
+    let drawn = room.ask("c", wide());
+    assert!(
+        room.change(
+            "b",
+            everyone(&["panel", "ssh", "nodes", "web", "mail"], &[])
+        )
+        .is_ok()
+    );
+    let state = room.state();
+    assert_eq!(state, "current=b | kept b");
+    let late = room.guard.change(&drawn).unwrap_err();
+    assert_eq!(late.key(), "guard.refused.changed");
+    let mut unaware = room.ask("c", wide());
+    unaware.over = None;
+    let blind = room.guard.change(&unaware).unwrap_err();
+    assert_eq!(blind.key(), "guard.refused.changed");
+    assert_eq!(room.state(), state);
+    let look = room.guard.look(None).unwrap();
+    assert_eq!(look.current, Some(id("b")));
+}
+
+#[test]
 fn a_full_disk_refuses_a_change_and_lets_a_confirmation_and_a_return_through() {
     let room = Room::on();
     fill_the_disk(true);
@@ -123,7 +147,7 @@ fn what_cannot_be_known_refuses_a_change() {
     assert_eq!(unheard_ssh, is("ssh_unknown"));
 
     let room = Room::on();
-    let mut silent = ask("b", narrow());
+    let mut silent = room.ask("b", narrow());
     silent.arrival = None;
     let refused_silent = room.guard.change(&silent).unwrap_err();
     assert_eq!(refused_silent.key(), is("panel_unknown"));
@@ -206,7 +230,7 @@ fn whoever_is_inside_now_is_not_locked_out_without_a_word() {
             (Party::Nodes, address(30)),
         ]
     );
-    let mut change = ask("b", nobody);
+    let mut change = room.ask("b", nobody);
     change.accept = BTreeSet::from([Party::Panel, Party::Ssh]);
     let refused = room.guard.change(&change).unwrap_err();
     assert_eq!(refused.params()["who"], "nodes");
@@ -248,7 +272,7 @@ fn who_comes_by_a_tunnel_of_the_server_may_lose_it_with_any_port_of_udp() {
         room.facts(prepare);
         room.facts(|facts| facts.connections.push(connection(22, "[::1]:41000")));
         assert_eq!(losses(&room, narrow()), both);
-        let mut change = ask("b", narrow());
+        let mut change = room.ask("b", narrow());
         change.accept = BTreeSet::from([Party::Panel, Party::Ssh]);
         assert!(room.guard.change(&change).is_ok());
 
@@ -282,7 +306,7 @@ fn who_comes_by_a_tunnel_of_the_server_may_lose_it_with_any_port_of_udp() {
 fn a_panel_or_ssh_closed_to_everyone_is_a_loss_even_with_nobody_inside() {
     let room = Room::on();
     room.facts(|facts| facts.connections.clear());
-    let mut change = ask("b", everyone(&["web"], &[]));
+    let mut change = room.ask("b", everyone(&["web"], &[]));
     change.arrival = Some(arrival("127.0.0.1:60000"));
     match room.guard.change(&change).unwrap_err() {
         Refused::LocksOut(losses) => {
@@ -398,6 +422,28 @@ fn a_port_of_a_container_is_published_only_where_the_proxy_hears_the_outside() {
     assert_eq!(refused.params()["port"], "8080");
     room.change("b", everyone(&["panel", "ssh"], &[5433]))
         .unwrap();
+}
+
+#[test]
+fn rules_whose_ports_moved_into_containers_stand_in_the_way_of_no_other_change() {
+    let room = Room::on();
+    let named = &["panel", "ssh", "nodes", "web"];
+    room.change("b", everyone(named, &[8080, 9090])).unwrap();
+    for port in [8080, 9090] {
+        room.facts(|facts| {
+            facts.listeners.push(Listener {
+                is_container: true,
+                ..listener(&format!("0.0.0.0:{port}"), Protocol::Tcp)
+            });
+        });
+    }
+    let more = &["panel", "ssh", "nodes", "web", "mail"];
+    room.change("c", everyone(more, &[8080, 9090])).unwrap();
+    let one_less = room.change("d", everyone(more, &[9090])).unwrap();
+    assert_eq!(one_less, Changed::Applied, "the engine keeps the port open");
+    let back = room.change("e", everyone(more, &[8080, 9090])).unwrap_err();
+    assert_eq!(back.key(), "guard.refused.published");
+    assert_eq!(back.params()["port"], "8080");
 }
 
 #[test]

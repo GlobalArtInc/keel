@@ -319,14 +319,21 @@ struct ClientSeen {
     ip: Option<String>,
     user_agent: Option<String>,
     session: Option<String>,
+    peer: Option<String>,
+    forwarded: Option<String>,
 }
 
 impl From<Client> for ClientSeen {
     fn from(client: Client) -> Self {
+        let arrival = client.arrival;
+        let forwarded = arrival.and_then(|arrival| arrival.forwarded);
         Self {
             ip: client.ip.map(|ip| ip.to_string()),
             user_agent: client.user_agent,
             session: client.session,
+            peer: arrival.map(|arrival| arrival.peer.to_string()),
+            forwarded: forwarded
+                .map(|one| SocketAddr::new(one.address, one.port.get()).to_string()),
         }
     }
 }
@@ -1552,14 +1559,22 @@ async fn a_session_credential_carries_its_row_and_the_call_reads_the_client_of_t
         json!({
             "ip": "127.0.0.1",
             "userAgent": "probe/1",
-            "session": format!("row-of-{}", user())
+            "session": format!("row-of-{}", user()),
+            "peer": "127.0.0.1:40001",
+            "forwarded": null
         })
     );
     let bearer = bench.get("/api/v1/call/probe.client", Some(&user())).await;
     assert_eq!(bearer.status, StatusCode::OK, "{}", bearer.body);
     assert_eq!(
         bearer.data()["client"],
-        json!({ "ip": null, "userAgent": null, "session": null })
+        json!({
+            "ip": null,
+            "userAgent": null,
+            "session": null,
+            "peer": null,
+            "forwarded": null
+        })
     );
     let guest = bench.get("/api/v1/call/probe.client", None).await;
     assert_eq!(guest.data()["client"]["session"], json!(null));
@@ -2005,6 +2020,38 @@ async fn x_forwarded_for_is_honoured_from_a_trusted_proxy_alone_and_the_rightmos
         json!("127.0.0.1"),
         "an untrusted peer cannot forward an address"
     );
+    direct.finish().await;
+}
+
+#[tokio::test]
+async fn an_arrival_names_who_a_trusted_proxy_took_the_request_from_and_nobody_for_an_acting_token()
+{
+    let arrival = async |bench: &Bench, headers: &[(&str, &str)]| {
+        let mut request = Request::post("/api/v1/call/probe.client")
+            .header(AUTHORIZATION, format!("Bearer {}", admin()))
+            .header(HOST, "panel.example:8443")
+            .header(FORWARDED_FOR, "203.0.113.9, 198.51.100.2");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let named = json!({ "arrival": { "peer": "203.0.113.9:1" }, "peer": "203.0.113.9:1" });
+        let request = request.body(Body::from(named.to_string()));
+        let answer = bench.send(connected(request.expect("a request"))).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        let client = &answer.data()["client"];
+        (client["peer"].clone(), client["forwarded"].clone())
+    };
+    let peer = json!("127.0.0.1:40001");
+    let behind = bench_with(Composition::new().module(&PROBE), behind_proxies()).await;
+    let named = arrival(&behind, &[]).await;
+    assert_eq!(named, (peer.clone(), json!("198.51.100.2:8443")));
+    let acting = format!("as=user:{CUSTOMER}");
+    let acting = arrival(&behind, &[(ON_BEHALF_OF, acting.as_str())]).await;
+    assert_eq!(acting, (json!(null), json!(null)));
+    behind.finish().await;
+
+    let direct = bench().await;
+    assert_eq!(arrival(&direct, &[]).await, (peer, json!(null)));
     direct.finish().await;
 }
 
