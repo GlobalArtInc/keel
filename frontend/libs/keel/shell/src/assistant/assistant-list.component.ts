@@ -221,11 +221,14 @@ const NONE = '—';
     }
     .mark {
       display: flex;
-      flex: 0 0 32px;
+      flex: 0 0 50px;
       justify-content: center;
     }
     .mark_toggle {
       margin-top: -7px;
+    }
+    keel-assistant-rights {
+      padding: 4px 0;
     }
     .switch__words {
       display: flex;
