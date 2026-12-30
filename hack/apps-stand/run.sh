@@ -10,34 +10,51 @@ DISK=${STAND_DISK:-32G}
 CATALOG=../../products/containers/crates/containers-apps/catalog
 KEEL_FILES=(keel deploy/install.sh deploy/uninstall.sh deploy/agent.yaml
   deploy/config-sample.yaml deploy/systemd/keel.service)
+PEBBLE=pebble-2.10.1-linux-amd64.tar.gz
+PEBBLE_URL=https://github.com/letsencrypt/pebble/releases/download/v2.10.1/pebble-linux-amd64.tar.gz
+PEBBLE_SUM=4f2fcb5bca8c85c9cf73ad140fccfc0d2be40bd81ab99879c79b7b8a0b4f70ed
+
+fetch_pebble() {
+  mkdir -p "$CACHE"
+  [ -f "$CACHE/$PEBBLE" ] || curl -fsSL -o "$CACHE/$PEBBLE" "$PEBBLE_URL"
+  printf '%s  %s\n' "$PEBBLE_SUM" "$CACHE/$PEBBLE" | sha256sum -c - \
+    || die "checksum of $PEBBLE does not match"
+}
 
 usage() {
   cat <<END
-usage: hack/apps-stand/run.sh <app>
+usage: hack/apps-stand/run.sh <app> <podman|docker>
        hack/apps-stand/run.sh --fetch
 
   app is a directory of $CATALOG
 
-Proves on a clean Debian 13 in QEMU that the description of one application of the catalog
-works: it installs a panel, turns the product containers on and installs the application with
-the functions containers.stack.* alone. setup.yaml is saved and applied, its one-off service
-ends with 0, compose.yaml is applied to the same stack, the administrator signs in with the
-generated password, the web installer and the registration are closed, the data survives a
-reboot, and the stack and its volumes are removed without leftovers. The generated passwords
-are searched for in the command lines of all processes, in the logs of the containers, in the
-journal and in the database of the panel.
+Proves on a clean Debian 13 in QEMU that a person can have one application of the catalog with
+the functions containers.app.*: it installs a panel on the given engine, turns the products
+panel and containers on, and installs the application with a domain and a certificate from an
+ACME test server inside the machine. The panel is restarted in both phases of the
+installation. Nothing answers on the port or the domain before the administrator exists; the
+administrator signs in over HTTPS with the generated password, which is shown once; the web
+installer and the registration are closed. The application is removed keeping its data and
+brought back, survives a reboot, and is removed with its data without leftovers. The
+generated passwords are searched for in the command lines of all processes, in the logs of
+the containers, in the journal and in the database of the panel with its task logs and audit.
 
-It needs \$STAND_KEEL, a directory with the binary keel, built with the products containers
-and demo, and the directory deploy. Output goes to \$STAND_OUT: results.md and logs/.
+It needs \$STAND_KEEL, a directory with the binary keel, built with the products containers,
+panel and demo, and the directory deploy. Output goes to \$STAND_OUT: results.md and logs/.
 END
 }
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
-  --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
+  --fetch) fetch_image; fetch_pebble; say "the image and pebble are cached under $CACHE"; exit 0 ;;
   '') usage >&2; exit 2 ;;
 esac
 app=$1
+engine=${2:-}
+case "$engine" in
+  podman|docker) ;;
+  *) usage >&2; exit 2 ;;
+esac
 [ -f "$CATALOG/$app/app.yaml" ] || die "the catalog has no application $app"
 for file in "${KEEL_FILES[@]}"; do
   [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
@@ -66,6 +83,7 @@ phase() {
 
 require_virtualisation
 fetch_image
+fetch_pebble
 make_key
 make_seed stand "$SEED"
 boot_machine "$OVERLAY" "$SEED" "$SERIAL" "$PIDFILE" "$MEM" \
@@ -78,19 +96,20 @@ fi
 
 tar -cf - turn-on.sh app.py watch.py \
   | inside 'rm -rf /root/stand && mkdir -p /root/stand/bin /root/stand/catalog && tar -C /root/stand -xf -'
+inside 'cat >/root/stand/pebble.tar.gz' <"$CACHE/$PEBBLE"
 tar -C ../containers-stand -cf - lib.sh | inside 'tar -C /root/stand -xf -'
 tar -C "$CATALOG" -cf - "$app" | inside 'tar -C /root/stand/catalog -xf -'
 tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -'
 
 broke=
-if ! phase "bash /root/stand/turn-on.sh $app"; then
+if ! phase "bash /root/stand/turn-on.sh $app $engine"; then
   broke=turn-on
-elif ! phase "python3 -I /root/stand/app.py before $app"; then
+elif ! phase "python3 -I /root/stand/app.py before $app $engine"; then
   broke=before
 elif ! reboot_machine "$SSH_PORT" 5; then
   serial_tail "$SERIAL"
   broke=reboot
-elif ! phase "python3 -I /root/stand/app.py after $app"; then
+elif ! phase "python3 -I /root/stand/app.py after $app $engine"; then
   broke=after
 fi
 
@@ -103,6 +122,6 @@ if [ -n "$broke" ]; then
   printf 'FAIL E0 harness — the phase %s did not reach its end; see the logs\n' "$broke" \
     >>"$OUT/results.txt"
 fi
-render_results "Apps stand: $app" "What broke"
-[ "$STAND_FAILS" -eq 0 ] || die "$STAND_FAILS promise(s) of the description broke for $app"
-say "the stand finished for $app; results in $OUT"
+render_results "Apps stand: $app on $engine" "What broke"
+[ "$STAND_FAILS" -eq 0 ] || die "$STAND_FAILS check(s) broke for $app on $engine"
+say "the stand finished for $app on $engine; results in $OUT"

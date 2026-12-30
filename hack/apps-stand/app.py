@@ -6,13 +6,14 @@ import pwd
 import re
 import secrets
 import socket
-import string
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import traceback
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
@@ -23,15 +24,17 @@ OUT = ROOT / "out"
 LOGS = OUT / "logs"
 PRIVATE = Path("/root/stand-private")
 STATE = PRIVATE / "state.json"
+ROOTS = PRIVATE / "roots.pem"
 DOMAIN = "app.example.com"
-PORT = 20000
 LOGIN = "keeper"
 EMAIL = "keeper@example.com"
 TITLE = "Keel stand"
+FIELDS = {"adminLogin": LOGIN, "adminEmail": EMAIL, "title": TITLE}
 WRONG = "wrong-password-of-the-stand"
 INTRUDER = "Intruder-password-of-the-stand-1"
-ALPHABET = string.ascii_letters + string.digits
 PAYLOAD = ("keel stand payload\n" * 170000).encode()
+NGINX = Path("/etc/nginx")
+CERTIFICATES = Path("/etc/ssl/keel")
 ASK = """
 import socket, sys
 link = socket.socket(socket.AF_UNIX)
@@ -47,8 +50,7 @@ while not line.endswith(b"\\n"):
 sys.stdout.buffer.write(line)
 """
 
-PHASE = sys.argv[1]
-APP = sys.argv[2]
+PHASE, APP, ENGINE = sys.argv[1:4]
 HIDDEN = {}
 
 
@@ -59,17 +61,18 @@ class Stop(Exception):
 class Refused(Exception):
     def __init__(self, func, error):
         super().__init__(f"{func}: {error.get('key')} {json.dumps(error.get('params', {}))}")
+        self.key = error.get("key")
 
 
 def redact(text):
-    for name, value in HIDDEN.items():
+    for name, value in list(HIDDEN.items()):
         text = text.replace(value, f"<{name}>")
     return text
 
 
 def log(text):
     with open(LOGS / f"app-{PHASE}.log", "a", encoding="utf-8") as handle:
-        handle.write(redact(text) + "\n")
+        handle.write(f"{datetime.now():%H:%M:%S} {redact(text)}\n")
 
 
 def say(text):
@@ -88,7 +91,7 @@ def emit(status, number, what, fact):
 
 def check(number, what, held, fact_held, fact_broke):
     emit("ok" if held else "FAIL", number, what, fact_held if held else fact_broke)
-    return held
+    return bool(held)
 
 
 def must(number, what, held, fact_held, fact_broke):
@@ -107,12 +110,17 @@ def run(*argv, input_text=None, timeout=600, checked=True, **options):
     return found
 
 
+def engine(*argv, checked=True, timeout=600):
+    return run(ENGINE, *argv, checked=checked, timeout=timeout)
+
+
 def eventually(seconds, probe, pause=2):
     deadline = time.monotonic() + seconds
     while True:
         try:
             found = probe()
-        except (OSError, http.client.HTTPException, Refused, Stop, ValueError, KeyError, TypeError) as error:
+        except (OSError, http.client.HTTPException, subprocess.SubprocessError, Refused, Stop,
+                ValueError, KeyError, TypeError) as error:
             log(f"not yet: {error!r}")
             found = None
         if found:
@@ -139,6 +147,23 @@ def rows(func):
     return ask(func)["data"]
 
 
+def sql(query):
+    found = run(
+        "runuser", "-u", "postgres", "--", "psql", "-d", "keel", "-AtX", "-v", "ON_ERROR_STOP=1",
+        "-c", query, cwd="/", env={**os.environ, "PGOPTIONS": "-c search_path=keel,public"},
+    )
+    return found.stdout.splitlines()
+
+
+def refused(number, what, key, func, params):
+    try:
+        ask(func, params)
+    except Refused as error:
+        return check(number, what, error.key == key, f"refused with {key}",
+                     f"refused with {error.key}")
+    return check(number, what, False, "", "it was accepted")
+
+
 def task_ends(task, seconds):
     def over():
         found = ask("task.get", {"id": task})
@@ -152,11 +177,6 @@ def task_ends(task, seconds):
     return found
 
 
-def told(task):
-    error = task.get("error") or {}
-    return f"the task is {task['state']}: {error.get('key')} {json.dumps(error.get('params', {}))}"
-
-
 def text_of(name):
     return (ROOT / "catalog" / APP / name).read_text(encoding="utf-8")
 
@@ -165,79 +185,51 @@ def manifest():
     return yaml.safe_load(text_of("app.yaml"))
 
 
-def new_values():
-    fields = {"adminLogin": LOGIN, "adminEmail": EMAIL, "title": TITLE}
-    values = {}
-    hidden = {}
-    for name, variable in manifest()["variables"].items():
-        source = variable["from"]
-        if source == "domain":
-            values[name] = DOMAIN
-        elif source == "port":
-            values[name] = str(PORT)
-        elif source == "field":
-            values[name] = fields[variable["field"]]
-        else:
-            values[name] = "".join(secrets.choice(ALPHABET) for _ in range(variable["length"]))
-            hidden[name] = values[name]
-    return values, hidden
+def compose(name="compose.yaml"):
+    return yaml.safe_load(text_of(name))
 
 
-def saved_from(file_name, values, hidden):
-    file = text_of(file_name)
-    referenced = set(re.findall(r"(?<!\$)\$\{?([A-Za-z_]\w*)", file))
-    variables = [
-        {"name": name, "value": values[name], "secret": name in hidden}
-        for name in values
-        if name in referenced
-    ]
-    files = [
-        {"name": one["name"], "content": text_of(one["name"]), "secret": False}
-        for one in manifest()["files"]
-        if f"./{one['name']}:" in file
-    ]
-    return file, variables, files
+def secret_keys():
+    variables = manifest()["variables"]
+    wanted = {name for name, variable in variables.items() if variable["from"] == "generated"}
+    keys = {}
+    for file in ("setup.yaml", "compose.yaml"):
+        for service in compose(file)["services"].values():
+            for key, value in (service.get("environment") or {}).items():
+                found = re.fullmatch(r"\$\{(\w+)\}", str(value))
+                if found and found[1] in wanted:
+                    keys[key] = found[1]
+    return wanted, keys
 
 
-def save_and_apply(server, name, file, variables, files, stack=None, seconds=2400):
-    params = {
-        "server": server,
-        "name": name,
-        "file": file,
-        "variables": variables,
-        "files": files,
-    }
-    if stack is not None:
-        params["stack"] = stack["id"]
-        params["revision"] = stack["revision"]
-    saved = ask("containers.stack.save", params)
-    if not saved["checked"]["applicable"]:
-        log(f"containers.stack.save: {json.dumps(saved['checked'])}")
+WANTED_SECRETS, SECRET_KEYS = secret_keys()
 
-    def begin():
-        plan = ask("containers.stack.plan", {"id": saved["id"]})
-        if not plan["plan"]:
-            log(f"containers.stack.plan: {json.dumps(plan['checked'])}")
-            return None
-        return ask(
-            "containers.stack.apply",
-            {"id": saved["id"], "revision": plan["revision"], "plan": plan["plan"]},
-        )
 
-    begun = eventually(180, begin, pause=5)
-    if begun is None:
-        raise Stop(f"the stack {name} could not be applied; see the log")
-    task = task_ends(begun["task"]["id"], seconds)
-    return {"id": saved["id"], "revision": saved["revision"]}, task
+def image_refs():
+    refs = set()
+    for file in ("setup.yaml", "compose.yaml"):
+        for service in compose(file)["services"].values():
+            name, _, digest = service["image"].partition("@")
+            head, _, tail = name.rpartition("/")
+            refs.add(f"{head}/{tail.partition(':')[0]}@{digest}")
+    return sorted(refs)
+
+
+def lines(*argv):
+    return sorted(engine(*argv).stdout.split())
 
 
 def inspect(name):
-    found = run("podman", "inspect", "--type", "container", name, checked=False)
+    found = engine("inspect", "--type", "container", name, checked=False)
     return json.loads(found.stdout)[0] if found.returncode == 0 else None
 
 
 def container_names():
-    return run("podman", "ps", "--all", "--format", "{{.Names}}").stdout.split()
+    return lines("ps", "--all", "--format", "{{.Names}}")
+
+
+def volume_names():
+    return lines("volume", "ls", "--quiet")
 
 
 def service_of(name):
@@ -254,20 +246,24 @@ def inspect_service(service):
     return inspect(container_of(service))
 
 
-def volume_names():
-    return sorted(run("podman", "volume", "ls", "--quiet").stdout.split())
-
-
 def exec_in(service, *argv, user=None, timeout=300, checked=True):
     who = ["--user", user] if user else []
-    return run("podman", "exec", *who, container_of(service), *argv, timeout=timeout, checked=checked)
+    return engine("exec", *who, container_of(service), *argv, timeout=timeout, checked=checked)
+
+
+def moment(text):
+    return datetime.fromisoformat(text).timestamp()
+
+
+def logs_of(name):
+    taken = engine("logs", name, checked=False)
+    return taken.stdout + taken.stderr
 
 
 def logs_of_containers(label):
     found = {}
     for name in container_names():
-        taken = run("podman", "logs", name, checked=False)
-        found[name] = taken.stdout + taken.stderr
+        found[name] = logs_of(name)
         path = LOGS / f"container-{label}-{name}.log"
         path.write_text(redact(found[name])[-200000:], encoding="utf-8")
     return found
@@ -289,10 +285,8 @@ class Watcher:
         self.label = label
         self.process = subprocess.Popen(
             [sys.executable, "-I", str(ROOT / "watch.py"), str(self.report)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE, text=True,
         )
-        self.process.stdin.write(json.dumps({**HIDDEN, "CANARY": self.canary}))
-        self.process.stdin.close()
         if self.process.stdout.readline().strip() != "watching":
             raise Stop("the watcher of command lines did not start")
         run(sys.executable, "-I", "-c", "import time; time.sleep(2)", self.canary)
@@ -301,60 +295,144 @@ class Watcher:
         self.process.terminate()
         self.process.wait(timeout=60)
         found = json.loads(self.report.read_text(encoding="utf-8"))
-        hits = found["hits"]
-        check("X0", f"the watcher of command lines, {self.label}", "CANARY" in hits,
-              f"it saw the canary, {found['scans']} passes as nobody", "it did not see the canary")
-        leaks = {name: lines for name, lines in hits.items() if name != "CANARY"}
-        check("X1", f"passwords in /proc/*/cmdline, {self.label}", not leaks,
-              "none", f"seen: {json.dumps(leaks)}")
+        check("X0", f"the watcher of command lines, {self.label}",
+              any(self.canary in line for line in found["lines"]),
+              f"it saw the canary, {found['scans']} passes as nobody, {len(found['lines'])} lines",
+              "it did not see the canary")
+        leaks = leaked({line[:120]: line for line in found["lines"]})
+        check("X1", f"passwords in /proc/*/cmdline, {self.label}", HIDDEN and not leaks,
+              f"none of {len(HIDDEN)}", f"seen: {leaks}, of {len(HIDDEN)} known passwords")
+
+
+class Observer(threading.Thread):
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.over = threading.Event()
+        self.services = {}
+        self.ids = {}
+        self.setup = None
+        self.setup_log = ""
+        self.done_started = None
+        self.web_created = None
+        self.published = None
+        self.peaks = {}
+        self.failures = 0
+
+    def run(self):
+        while not self.over.is_set():
+            try:
+                self.look()
+            except (OSError, subprocess.SubprocessError, Stop, ValueError, KeyError) as error:
+                self.failures += 1
+                log(f"the observer: {error!r}")
+            self.over.wait(0.3)
+
+    def look(self):
+        names = container_names()
+        found = engine("inspect", "--type", "container", *names).stdout if names else "[]"
+        for seen in json.loads(found):
+            name = seen["Name"].lstrip("/")
+            service = service_of(name)
+            self.services.setdefault(service, time.time())
+            self.ids.setdefault(service, set()).add(seen["Id"])
+            for entry in seen["Config"].get("Env") or []:
+                key, _, value = entry.partition("=")
+                if key in SECRET_KEYS and value:
+                    HIDDEN[SECRET_KEYS[key]] = value
+            state = seen["State"]
+            if service == "web" and self.web_created is None:
+                self.web_created = moment(seen["Created"])
+            if service == "done" and state["Status"] in ("running", "exited"):
+                self.done_started = moment(state["StartedAt"])
+            if service == "setup" and state["Status"] == "exited" and state["ExitCode"] == 0:
+                if self.setup is None:
+                    self.setup = moment(state["FinishedAt"])
+                    self.setup_log = logs_of(name)
+                    (LOGS / f"container-setup-{name}.log").write_text(
+                        redact(self.setup_log)[-200000:], encoding="utf-8")
+            self.measure(service, state.get("Pid"))
+        ports = engine("ps", "--all", "--format", "{{.Ports}}").stdout
+        if self.published is None and "->" in ports:
+            self.published = time.time()
+
+    def measure(self, service, pid):
+        if not pid:
+            return
+        try:
+            group = Path(f"/proc/{pid}/cgroup").read_text().strip().split("::", 1)[1]
+            peak = int((Path("/sys/fs/cgroup") / group.lstrip("/") / "memory.peak").read_text())
+        except (OSError, ValueError, IndexError):
+            return
+        self.peaks[service] = max(peak, self.peaks.get(service, 0))
+
+    def stop(self):
+        self.over.set()
+        self.join(timeout=120)
+
+    def tell_peaks(self):
+        for service, peak in sorted(self.peaks.items()):
+            emit("note", "M", f"the memory peak of {service}", f"{peak // (1 << 20)} MiB")
+
+
+MARKERS = {
+    "wordpress": ("/wp-login.php", "wp-submit"),
+    "nextcloud": ("/status.php", '"productname":"Nextcloud"'),
+    "gitea": ("/api/healthz", "Gitea"),
+}
+
+
+def port_open(port):
+    with socket.socket() as link:
+        link.settimeout(2)
+        return link.connect_ex(("127.0.0.1", port)) == 0
+
+
+def domain_answers():
+    path, marker = MARKERS[APP]
+    unverified = ssl._create_unverified_context()
+    links = (
+        http.client.HTTPConnection(DOMAIN, 80, timeout=5),
+        http.client.HTTPSConnection(DOMAIN, 443, timeout=5, context=unverified),
+    )
+    found = []
+    for link in links:
+        try:
+            link.request("GET", path)
+            answer = link.getresponse()
+            if marker in answer.read().decode(errors="replace"):
+                found.append(f"{type(link).__name__} {answer.status}")
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            link.close()
+    return found
 
 
 class Probe(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True)
         self.over = threading.Event()
-        self.answered = 0
-        self.tried = 0
+        self.port = None
+        self.tried = []
+        self.port_answered = None
+        self.domain_answered = None
 
     def run(self):
+        turn = 0
         while not self.over.is_set():
-            with socket.socket() as link:
-                link.settimeout(2)
-                if link.connect_ex(("127.0.0.1", PORT)) == 0:
-                    self.answered += 1
-            self.tried += 1
+            started = time.time()
+            if self.port is not None:
+                if port_open(self.port) and self.port_answered is None:
+                    self.port_answered = time.time()
+                self.tried.append(started)
+            if turn % 5 == 0 and self.domain_answered is None and domain_answers():
+                self.domain_answered = time.time()
+            turn += 1
             self.over.wait(0.2)
 
-
-class Peaks(threading.Thread):
-    def __init__(self):
-        super().__init__(daemon=True)
-        self.over = threading.Event()
-        self.found = {}
-
-    def run(self):
-        while not self.over.is_set():
-            listed = subprocess.run(
-                ["podman", "ps", "--quiet"], capture_output=True, text=True, check=False
-            ).stdout.split()
-            for one in listed:
-                seen = inspect(one)
-                if seen is None:
-                    continue
-                path = Path("/sys/fs/cgroup") / seen["State"].get("CgroupPath", "").lstrip("/")
-                try:
-                    peak = int((path / "memory.peak").read_text())
-                except (OSError, ValueError):
-                    continue
-                name = seen["Name"]
-                self.found[name] = max(peak, self.found.get(name, 0))
-            self.over.wait(3)
-
-    def tell(self):
+    def stop(self):
         self.over.set()
         self.join(timeout=60)
-        for name, peak in sorted(self.found.items()):
-            emit("note", "M", f"the memory peak of {service_of(name)}", f"{peak // (1 << 20)} MiB")
 
 
 class Answer:
@@ -375,14 +453,15 @@ class Web:
         self.cookies = {}
 
     def request(self, method, path, body=None, headers=None, password=None, login=LOGIN):
-        sent = {"Host": DOMAIN, "X-Forwarded-Proto": "https"}
+        sent = {}
         if self.cookies:
             sent["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
         if password is not None:
             pair = base64.b64encode(f"{login}:{password}".encode()).decode()
             sent["Authorization"] = f"Basic {pair}"
         sent.update(headers or {})
-        link = http.client.HTTPConnection("127.0.0.1", PORT, timeout=120)
+        trusted = ssl.create_default_context(cafile=str(ROOTS))
+        link = http.client.HTTPSConnection(DOMAIN, 443, timeout=120, context=trusted)
         try:
             link.request(method, path, body=body, headers=sent)
             found = link.getresponse()
@@ -409,18 +488,25 @@ class Web:
         return self.request("POST", path, body=json.dumps(data), headers=headers, **options)
 
 
-def owner(service, path):
-    return exec_in(service, "stat", "-c", "%u:%g", path).stdout.strip()
+def on_the_port(port, path, host):
+    link = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    try:
+        link.request("GET", path, headers={"Host": host, "X-Forwarded-Proto": "https"})
+        found = link.getresponse()
+        found.read()
+        return found.status
+    finally:
+        link.close()
 
 
 def owned_by(service, path, wanted):
-    found = owner(service, path)
+    found = exec_in(service, "stat", "-c", "%u:%g", path).stdout.strip()
     check("P3", f"the owner of {path} inside {service}", found == wanted, found,
           f"{found}, not {wanted}")
 
 
 def owner_on_server(volume):
-    point = run("podman", "volume", "inspect", "--format", "{{.Mountpoint}}", volume).stdout.strip()
+    point = engine("volume", "inspect", "--format", "{{.Mountpoint}}", volume).stdout.strip()
     names = sorted(os.listdir(point))[:1]
     status = os.stat(os.path.join(point, names[0]) if names else point)
     emit("note", "P3", f"the owner of the files of {volume} as the server counts",
@@ -445,13 +531,13 @@ class Wordpress:
     def signed_in(self):
         web, entered = self.login(HIDDEN["ADMIN_PASSWORD"])
         dashboard = web.get("/wp-admin/")
-        must("W2", "the administrator signs in with the generated password",
+        must("W2", "the administrator signs in over HTTPS with the generated password",
              entered and dashboard.status == 200 and "Dashboard" in dashboard.text(),
              "the dashboard answers", f"sign-in {entered}, the dashboard {dashboard.status}")
         nonce = web.get("/wp-admin/admin-ajax.php?action=rest-nonce").text().strip()
         return web, {"X-WP-Nonce": nonce}
 
-    def closed(self):
+    def closed(self, port):
         _, entered = self.login(WRONG)
         check("W2", "a wrong password", not entered, "refused", "it signs in")
         installer = Web().get("/wp-admin/install.php")
@@ -493,10 +579,10 @@ class Wordpress:
         state["post"] = post.json()["id"]
         state["media"] = urlsplit(media.json()["source_url"]).path
 
-    def read(self, state):
+    def read(self, state, when):
         post = Web().get(f"/?rest_route=/wp/v2/posts/{state['post']}")
         media = Web().get(state["media"])
-        check("R2", "the article and the file after the reboot",
+        check("R2", f"the article and the file {when}",
               post.status == 200 and "keel-stand-post" in post.text() and media.body == PAYLOAD,
               "both there, the file byte for byte",
               f"the article {post.status}, the file {media.status} of {len(media.body)} bytes")
@@ -507,10 +593,19 @@ class Wordpress:
         owner_on_server(f"{APP}_site")
         limit = exec_in("web", "php", "-r", "echo ini_get('upload_max_filesize');").stdout.strip()
         check("W5", "limits.ini", limit == "100M", "PHP takes uploads of 100M", f"the limit is {limit}")
+        answered = exec_in(
+            "web", "sh", "-c",
+            "curl -sS -o /dev/null -w '%{http_code}' -H \"Host: $KEEL_DOMAIN\" "
+            "-H 'X-Forwarded-Proto: https' http://127.0.0.1/wp-login.php", checked=False)
+        check("P4", "the request of the health check of web", answered.stdout.strip() == "200",
+              "HTTP 200", f"exit {answered.returncode}: {answered.stdout}{answered.stderr}")
+        title = Web().get("/?rest_route=/").json().get("name")
+        check("P1", "setup.php used the fields of the form", title == TITLE,
+              f"the site is called {title!r}", f"the site is called {title!r}, not {TITLE!r}")
 
 
 class Nextcloud:
-    services = ("db", "redis", "web", "cron")
+    services = ("cron", "db", "redis", "web")
     number = "P2"
     setup_log = "Initializing nextcloud"
 
@@ -520,11 +615,11 @@ class Nextcloud:
     def signed_in(self):
         found = self.ocs("/ocs/v1.php/cloud/user?format=json", HIDDEN["ADMIN_PASSWORD"])
         data = found.json()["ocs"]["data"] if found.status == 200 else {}
-        must("W2", "the administrator signs in with the generated password",
+        must("W2", "the administrator signs in over HTTPS with the generated password",
              data.get("id") == LOGIN and "admin" in data.get("groups", []),
              "a member of the group admin", f"answers {found.status}")
 
-    def closed(self):
+    def closed(self, port):
         wrong = self.ocs("/ocs/v1.php/cloud/user?format=json", WRONG)
         check("W2", "a wrong password", wrong.status == 401, "refused", f"answers {wrong.status}")
         Web().form("/index.php", {
@@ -540,9 +635,11 @@ class Nextcloud:
         register = Web().get("/index.php/apps/registration/")
         check("W3", "the registration", register.status == 404, "there is none",
               f"answers {register.status}")
-        stranger = Web().get("/index.php/login", headers={"Host": "stranger.example.org"})
-        check("W3", "a request for a domain that is not trusted", stranger.status == 400,
-              "refused", f"answers {stranger.status}")
+        trusted = on_the_port(port, "/index.php/login", DOMAIN)
+        stranger = on_the_port(port, "/index.php/login", "stranger.example.org")
+        check("W3", "a request for a domain that is not trusted",
+              trusted == 200 and stranger == 400,
+              "refused, the own domain answers 200", f"own {trusted}, stranger {stranger}")
 
     def write(self, state):
         found = self.ocs("/ocs/v2.php/cloud/capabilities?format=json", HIDDEN["ADMIN_PASSWORD"])
@@ -554,10 +651,10 @@ class Nextcloud:
         must("W4", "a file of 3 MiB is written", put.status in (201, 204),
              "over WebDAV", f"answers {put.status}")
 
-    def read(self, state):
+    def read(self, state, when):
         found = Web().get(f"/remote.php/dav/files/{LOGIN}/keel.txt",
                           password=HIDDEN["ADMIN_PASSWORD"])
-        check("R2", "the file after the reboot", found.status == 200 and found.body == PAYLOAD,
+        check("R2", f"the file {when}", found.status == 200 and found.body == PAYLOAD,
               "byte for byte", f"answers {found.status} with {len(found.body)} bytes")
 
     def files(self):
@@ -586,11 +683,11 @@ class Gitea:
     def signed_in(self):
         found = Web().get("/api/v1/user", password=HIDDEN["ADMIN_PASSWORD"])
         data = found.json() if found.status == 200 else {}
-        must("W2", "the administrator signs in with the generated password",
+        must("W2", "the administrator signs in over HTTPS with the generated password",
              data.get("login") == LOGIN and data.get("is_admin") is True,
              "an administrator", f"answers {found.status}")
 
-    def closed(self):
+    def closed(self, port):
         wrong = Web().get("/api/v1/user", password=WRONG)
         check("W2", "a wrong password", wrong.status == 401, "refused", f"answers {wrong.status}")
         shown = Web().get("/install")
@@ -619,19 +716,20 @@ class Gitea:
         home = PRIVATE / "git"
         home.mkdir(exist_ok=True)
         netrc = home / ".netrc"
-        netrc.write_text(f"machine 127.0.0.1 login {LOGIN} password {HIDDEN['ADMIN_PASSWORD']}\n")
+        netrc.write_text(f"machine {DOMAIN} login {LOGIN} password {HIDDEN['ADMIN_PASSWORD']}\n")
         netrc.chmod(0o600)
-        env = {**os.environ, "HOME": str(home), "GIT_TERMINAL_PROMPT": "0"}
+        env = {**os.environ, "HOME": str(home), "GIT_TERMINAL_PROMPT": "0",
+               "GIT_SSL_CAINFO": str(ROOTS)}
         return run("git", *argv, cwd=cwd, env=env)
 
     def remote(self):
-        return f"http://127.0.0.1:{PORT}/{LOGIN}/keel-stand.git"
+        return f"https://{DOMAIN}/{LOGIN}/keel-stand.git"
 
     def write(self, state):
-        made = Web().post_json("/api/v1/user/repos", {"name": "keel-stand"},
-                               password=HIDDEN["ADMIN_PASSWORD"])
-        must("W4", "a repository is made", made.status == 201, "over the API",
-             f"answers {made.status}")
+        made_one = Web().post_json("/api/v1/user/repos", {"name": "keel-stand"},
+                                   password=HIDDEN["ADMIN_PASSWORD"])
+        must("W4", "a repository is made", made_one.status == 201, "over the API",
+             f"answers {made_one.status}")
         with tempfile.TemporaryDirectory() as work:
             self.git("init", "--quiet", "--initial-branch=main", cwd=work)
             Path(work, "keel.txt").write_bytes(PAYLOAD)
@@ -639,12 +737,12 @@ class Gitea:
             self.git("-c", "user.name=Keel Stand", "-c", f"user.email={EMAIL}",
                      "commit", "--quiet", "-m", "keel stand", cwd=work)
             self.git("push", "--quiet", self.remote(), "main", cwd=work)
-        emit("ok", "W4", "git push over HTTP", "accepted")
+        emit("ok", "W4", "git push over HTTPS", "accepted")
 
-    def read(self, state):
+    def read(self, state, when):
         with tempfile.TemporaryDirectory() as work:
             self.git("clone", "--quiet", self.remote(), "copy", cwd=work)
-            check("R2", "the repository after the reboot",
+            check("R2", f"the repository {when}",
                   Path(work, "copy", "keel.txt").read_bytes() == PAYLOAD,
                   "cloned, the file byte for byte", "the file differs")
 
@@ -665,130 +763,339 @@ def web_is_healthy():
     return seen["State"].get("Health", {}).get("Status") == "healthy"
 
 
-def search(label, container_logs):
+def journal_canary():
+    canary = f"keel-journal-canary-{secrets.token_hex(8)}"
+    run("logger", canary)
+    return canary
+
+
+def search(label, canary, container_logs):
     found = leaked(container_logs)
-    check("X2", f"passwords in the logs of the containers, {label}", not found,
-          "none", f"seen: {found}")
-    journal = run("journalctl", "--boot", "--no-pager", "--output", "cat").stdout
+    check("X2", f"passwords in the logs of the containers, {label}", container_logs and not found,
+          f"none in {len(container_logs)} containers",
+          f"seen: {found}, of {len(container_logs)} containers")
+    time.sleep(2)
+    journal = run("journalctl", "--no-pager", "--output", "cat").stdout
     found = leaked({"the journal": journal})
-    check("X3", f"passwords in the journal, {label}", not found, "none", f"seen: {found}")
+    check("X3", f"passwords in the journal of the server, {label}",
+          canary in journal and not found, "none, and the canary is there",
+          f"seen: {found}, the canary there: {canary in journal}")
     dump = run("runuser", "-u", "postgres", "--", "pg_dumpall", cwd="/").stdout
+    calls = sql("select distinct function from audit_call where function like 'containers.app.%'")
+    steps = int(sql("select count(*) from task_step where message is not null")[0])
     found = leaked({"the dump": dump})
-    check("X4", f"passwords in the database of the panel, {label}",
-          "containers_stack" in dump and not found,
-          "none", f"seen: {found}, or the dump has no stacks")
+    check("X4", f"passwords in the database with the task logs and the audit, {label}",
+          {"containers.app.install", "containers.app.password"} <= set(calls) and steps > 0
+          and DOMAIN in dump and not found,
+          f"none; the audit has {sorted(calls)}, {steps} lines of task logs",
+          f"seen: {found}, the audit has {sorted(calls)}, {steps} lines of task logs")
 
 
-def remove_stack(stack, name, volumes):
-    begun = eventually(120, lambda: ask("containers.stack.remove", {"id": stack}), pause=5)
-    if begun is None:
-        raise Stop(f"containers.stack.remove of {name} was refused")
-    task = task_ends(begun["task"]["id"], 900)
-    must("D1", f"containers.stack.remove of {name}", task["state"] == "done", "done", told(task))
-    for volume in volumes:
-        def removed():
-            found = [row for row in rows("containers.volume.list") if row["name"] == volume]
-            return ask("containers.volume.remove", {"id": found[0]["id"]}) if found else None
-
-        begun = eventually(180, removed, pause=5)
-        if begun is None:
-            raise Stop(f"containers.volume.remove of {volume} was refused")
-        task = task_ends(begun["task"]["id"], 300)
-        must("D2", f"containers.volume.remove of {volume}", task["state"] == "done", "done",
-             told(task))
+def every_password_is_known(label):
+    missing = sorted(WANTED_SECRETS - set(HIDDEN))
+    check("X5", f"the passwords that are searched for, {label}", not missing,
+          f"all {len(WANTED_SECRETS)} generated ones, taken from the containers",
+          f"not found in any container: {missing}")
 
 
-def probe_without_prepare(server):
-    image = yaml.safe_load(text_of("setup.yaml"))["services"]["prepare"]["image"]
-    file = yaml.safe_dump({
-        "services": {
-            "write": {
-                "image": image, "restart": "no", "mem_limit": "64m",
-                "entrypoint": ["touch"], "command": ["/var/lib/gitea/probe", "/etc/gitea/probe"],
-                "volumes": ["data:/var/lib/gitea", "config:/etc/gitea"],
-            },
-            "done": {
-                "image": image, "restart": "no", "mem_limit": "32m",
-                "depends_on": {"write": {"condition": "service_completed_successfully"}},
-                "entrypoint": ["true"], "tmpfs": ["/var/lib/gitea", "/etc/gitea"],
-            },
-        },
-        "volumes": {"data": {}, "config": {}},
-    })
-    stack, task = save_and_apply(server, "probe", file, [], [])
-    emit("note", "P3", "uid 1000 writes into fresh volumes without the service prepare",
-         "it does" if task["state"] == "done" else f"it does not, {told(task)}")
-    remove_stack(stack["id"], "probe", ["probe_config", "probe_data"])
+def inventory():
+    nginx = run("grep", "-rlF", DOMAIN, str(NGINX), checked=False)
+    if nginx.returncode not in (0, 1):
+        raise Stop(f"grep over {NGINX} exited {nginx.returncode}")
+    return {
+        "containers": container_names(),
+        "volumes": volume_names(),
+        "networks": lines("network", "ls", "--format", "{{.Name}}"),
+        "images": [ref for ref in image_refs()
+                   if engine("image", "inspect", ref, checked=False).returncode == 0],
+        "sites": sorted(row["domain"] for row in rows("hosting.site.list")),
+        "certificates": sorted(row["domain"] for row in rows("hosting.certificate.list")),
+        "nginx files of the domain": sorted(nginx.stdout.split()),
+        "certificate files": sorted(os.listdir(CERTIFICATES)) if CERTIFICATES.is_dir() else [],
+        "stacks": sorted(row["name"] for row in rows("containers.stack.list")),
+        "publications": sorted(sql("select domain from containers_publication")),
+        "applications": sorted(row["name"] for row in rows("containers.app.list")),
+    }
 
 
-def install(app, server, values, hidden):
-    probe = Probe()
+def made(baseline):
+    now = inventory()
+    return {kind: sorted(set(found) - set(baseline[kind])) for kind, found in now.items()}
+
+
+def made_is_whole(number, what, found, kinds):
+    for kind in kinds:
+        check(number, f"{kind} {what}", found[kind], f"{found[kind]}", "none")
+
+
+def gone(number, baseline, kinds, listed):
+    def clean():
+        found = made(baseline)
+        return all(not set(found[kind]) - listed.get(kind, set()) for kind in kinds)
+
+    eventually(420, clean, pause=10)
+    found = made(baseline)
+    for kind in kinds:
+        rest = sorted(set(found[kind]) - listed.get(kind, set()))
+        named = sorted(set(found[kind]) & listed.get(kind, set()))
+        check(number, f"{kind} of the application after the removal", not rest,
+              f"left and named in the answer: {named}" if named else "none", f"left: {rest}")
+
+
+def app_row(app_id):
+    found = sql(
+        "select state, step, setup_done::int, port, coalesce(options->>'ordered', '') "
+        f"from containers_app where id = '{app_id}'")
+    if not found:
+        raise Stop("the application has no row")
+    state, step, setup_done, port, ordered = found[0].split("|")
+    return {"state": state, "step": step, "setup_done": setup_done == "1", "port": int(port),
+            "ordered": ordered}
+
+
+def panel_pid():
+    return run("systemctl", "show", "--value", "--property", "MainPID", "keel.service").stdout.strip()
+
+
+def restart_when(app_id, label, wanted):
+    def reached():
+        row = app_row(app_id)
+        if row["state"] != "installing":
+            return ("over", row)
+        return ("now", row) if wanted(row) else None
+
+    found = eventually(2400, reached, pause=0.2)
+    if found is None or found[0] != "now":
+        check("Z1", f"the panel is restarted in the middle of {label}", False, "",
+              f"that moment was never seen, the installation is {found and found[1]}")
+        return
+    row = found[1]
+    operation = ask("task.get", {"id": row["ordered"]})["state"] if row["ordered"] else "none"
+    earlier = panel_pid()
+    run("systemctl", "restart", "keel.service")
+    back = eventually(180, lambda: rows("containers.app.list") is not None, pause=1)
+    after = panel_pid()
+    check("Z1", f"the panel is restarted in the middle of {label}",
+          back and after not in (earlier, "0"),
+          f"at step {row['step']}, setup done {row['setup_done']}, the operation of the stack "
+          f"{operation}; pid {earlier} became {after}",
+          f"the panel did not come back: pid {earlier} became {after}")
+
+
+def ended(app_id, seconds):
+    def over():
+        found = ask("containers.app.get", {"id": app_id})
+        return found if found["state"] in ("running", "failed", "kept") else None
+
+    found = eventually(seconds, over, pause=3)
+    if found is None:
+        raise Stop(f"the application did not come to an end within {seconds}s")
+    return found
+
+
+def reason(found):
+    error = found.get("error") or {}
+    return f"{found['state']} at step {found['step']}: {json.dumps(error)}"
+
+
+def certified(app_id):
+    def issued():
+        found = ask("containers.app.get", {"id": app_id})
+        certificate = found["certificate"] or {}
+        return found if certificate.get("state") == "issued" else None
+
+    found = eventually(600, issued, pause=5)
+    seen = found or ask("containers.app.get", {"id": app_id})
+    must("T1", "the certificate of the domain from the ACME server of the stand",
+         found and found["url"] == f"https://{DOMAIN}"
+         and found["signIn"] == f"https://{DOMAIN}{manifest()['publish']['signIn']}",
+         found and f"issued, the card leads to {found['signIn']}",
+         f"certificate {seen['certificate']}, url {seen['url']}")
+    Web().get("/")
+    emit("ok", "T1", "HTTPS of the domain through the panel site",
+         "the chain verifies against the root of the ACME server alone")
+    return found
+
+
+def install(app, observer, probe):
+    offer = [one for one in ask("containers.app.catalog") if one["id"] == APP][0]
+    must("A1", "containers.app.catalog", offer["fits"],
+         f"offers {offer['name']} {offer['version']}, it fits", f"{offer.get('whyNot')}")
+    proposed = ask("containers.app.defaults", {"app": APP})
+    must("A1", "containers.app.defaults",
+         proposed["user"] and proposed["name"] == APP and not proposed["blockers"],
+         f"one hosting user, the name {proposed['name']}, no blockers, warnings "
+         f"{proposed['warnings']}", json.dumps(proposed))
+    must("C0", "the domain before the installation", not domain_answers(),
+         "no answer of the application", "something answers as the application")
+    observer.start()
     probe.start()
     started = time.monotonic()
-    stack, task = save_and_apply(server, APP, *saved_from("setup.yaml", values, hidden))
-    probe.over.set()
-    probe.join(timeout=30)
-    setup_logs = logs_of_containers("setup")
-    must("S1", "setup.yaml saved and applied by containers.stack", task["state"] == "done",
-         f"done in {int(time.monotonic() - started)}s with the pulls", told(task))
-    setup = inspect_service("setup")
-    done = inspect_service("done")
-    must("S2", "the one-off service setup",
-         setup is not None and setup["State"]["Status"] == "exited"
-         and setup["State"]["ExitCode"] == 0,
-         "ended with 0", f"{setup['State'] if setup else 'no container'}")
-    check("S2", "the apply waited for the end of setup",
-          done is not None and done["State"]["StartedAt"] >= setup["State"]["FinishedAt"],
-          "the service done started after it", "the service done did not start after it")
-    check(app.number, f"the installation of {APP} in the image",
-          any(app.setup_log in text for name, text in setup_logs.items()
-              if service_of(name) == "setup"),
-          f"its log says {app.setup_log!r}", f"its log does not say {app.setup_log!r}")
-    published = run("podman", "ps", "--all", "--format", "{{.Ports}}").stdout.strip()
-    check("C1", "during the first phase", probe.answered == 0 and "->" not in published,
-          f"no published port, {probe.tried} connections refused",
-          f"{probe.answered} connections answered, ports {published}")
-    database = inspect_service("db")
+    begun = ask("containers.app.install", {
+        "app": APP, "domain": DOMAIN, "user": proposed["user"],
+        "fields": {field["name"]: FIELDS[field["name"]] for field in offer["fields"]},
+        "letsEncrypt": True,
+    })
+    app_id = begun["id"]
+    probe.port = app_row(app_id)["port"]
+    refused("A3", "containers.app.password before the installation ended",
+            "containers.app.error.password_not_yet", "containers.app.password", {"id": app_id})
+    restart_when(app_id, "the first phase",
+                 lambda row: row["step"] == "setup" and not row["setup_done"] and observer.services)
+    restart_when(app_id, "the second phase",
+                 lambda row: row["step"] == "start" and "web" in observer.services)
+    found = ended(app_id, 2400)
+    check("Z2", "the installation goes to its end after two restarts of the panel",
+          found["state"] == "running",
+          f"running {int(time.monotonic() - started)}s after the call, the pulls included",
+          reason(found))
+    if found["state"] != "running":
+        ask("containers.app.retry", {"id": app_id})
+        found = ended(app_id, 2400)
+        must("Z3", "containers.app.retry of the broken installation", found["state"] == "running",
+             "running", reason(found))
+    certified(app_id)
+    eventually(120, lambda: probe.domain_answered and probe.port_answered, pause=1)
+    observer.stop()
+    probe.stop()
+    return app_id, probe.port
 
-    stack, task = save_and_apply(
-        server, APP, *saved_from("compose.yaml", values, hidden), stack=stack)
-    must("S3", "compose.yaml applied to the same stack", task["state"] == "done", "done", told(task))
+
+def order_of_the_phases(app, observer, probe):
+    must("S2", "the one-off service setup", observer.setup is not None, "ended with 0",
+         f"no run that ended with 0 was seen, {observer.failures} looks failed")
+    check("S2", "the apply waited for the end of setup",
+          observer.done_started is not None and observer.done_started >= observer.setup,
+          "the service done started after it", f"done started {observer.done_started}")
+    check(app.number, f"the installation of {APP} in the image", app.setup_log in observer.setup_log,
+          f"its log says {app.setup_log!r}", f"its log does not say {app.setup_log!r}")
+    before_admin = len([at for at in probe.tried if at < observer.setup])
+    check("C1", "the port before the administrator exists",
+          before_admin > 0 and probe.port_answered is not None
+          and probe.port_answered > observer.setup
+          and (observer.published is None or observer.published > observer.setup),
+          f"{before_admin} connections refused before setup ended, the first answer "
+          f"{(probe.port_answered or 0) - observer.setup:.1f}s after it",
+          f"tried {before_admin} times, setup ended {observer.setup}, the port answered "
+          f"{probe.port_answered}, a port was published {observer.published}")
+    check("C2", "the domain before the administrator exists",
+          probe.domain_answered is not None and probe.domain_answered > observer.setup,
+          f"no answer of the application, the first one "
+          f"{(probe.domain_answered or 0) - observer.setup:.1f}s after setup ended",
+          f"setup ended {observer.setup}, the domain answered {probe.domain_answered}")
+    check("S4", "the web service was made after the administrator",
+          observer.web_created is not None and observer.web_created > observer.setup,
+          "after setup ended", f"made {observer.web_created}, setup ended {observer.setup}")
     names = sorted(service_of(name) for name in container_names())
-    wanted = sorted(app.services)
-    check("S4", "the one-off services of the first phase", names == wanted,
+    check("S4", "the one-off services of the first phase", names == sorted(app.services),
           "their containers are gone", f"the containers are {names}")
-    if database is not None:
-        now = inspect_service("db")
-        check("S4", "the database between the phases",
-              now is not None and now["Id"] == database["Id"], "the same container", "made again")
-    return stack, setup_logs
+    if "db" in app.services:
+        check("S4", "the database between the phases", len(observer.ids.get("db", ())) == 1,
+              "the same container", f"{len(observer.ids.get('db', ()))} containers were seen")
+
+
+def password_is_shown_once(app_id):
+    waiting = ask("containers.app.get", {"id": app_id})["passwordWaiting"]
+    given = HIDDEN.get("ADMIN_PASSWORD")
+    shown = ask("containers.app.password", {"id": app_id})
+    HIDDEN["ADMIN_PASSWORD"] = shown["password"]
+    check("A4", "containers.app.password after the installation",
+          waiting and shown["login"] == LOGIN and given == shown["password"],
+          "the login of the form and the password the setup was given",
+          f"waiting {waiting}, login {shown['login']}, the same as given {given == shown['password']}")
+    refused("A4", "containers.app.password a second time",
+            "containers.app.error.password_gone", "containers.app.password", {"id": app_id})
+    now_waiting = ask("containers.app.get", {"id": app_id})["passwordWaiting"]
+    check("A4", "the card after the password was shown", now_waiting is False,
+          "nothing is waiting", f"passwordWaiting {now_waiting}")
+
+
+def keep_and_bring_back(app, app_id, port, baseline, state):
+    refused("D1", "containers.app.remove with data and a wrong domain",
+            "containers.app.error.confirm", "containers.app.remove",
+            {"id": app_id, "data": True, "confirm": "wrong.example.com"})
+    before = made(baseline)
+    made_is_whole("D0", "made by the installation", before, before)
+    answer = ask("containers.app.remove", {"id": app_id, "data": False})
+    task = task_ends(answer["task"]["id"], 900)
+    must("D1", "containers.app.remove keeping the data", task["state"] == "done", "done",
+         json.dumps(task.get("error")))
+    named = {one["name"] for one in answer["left"] if one["kind"] == "volume"}
+    images = [one["name"] for one in answer["left"] if one["kind"] == "image"]
+    check("D1", "what the answer names as left",
+          set(before["volumes"]) <= named and len(images) == len(before["images"]),
+          f"volumes {sorted(named)}, images {sorted(images)}", json.dumps(answer["left"]))
+    gone("D2", baseline, ("containers", "networks", "sites", "certificates",
+                          "nginx files of the domain", "certificate files", "stacks",
+                          "publications"), {})
+    now = made(baseline)
+    check("D2", "the volumes and the images after the removal keeping the data",
+          now["volumes"] == before["volumes"] and now["images"] == before["images"],
+          "all there", f"volumes {now['volumes']}, images {now['images']}")
+    kept = ask("containers.app.get", {"id": app_id})
+    check("D2", "the card of the removed application", kept["state"] == "kept" and kept["canRetry"],
+          "kept, can be brought back", f"{reason(kept)}, canRetry {kept['canRetry']}")
+    check("D2", "the port and the domain after the removal",
+          not port_open(port) and not domain_answers(), "nothing answers as the application",
+          f"port {port_open(port)}, domain {domain_answers()}")
+
+    observer = Observer()
+    observer.start()
+    ask("containers.app.retry", {"id": app_id})
+    found = ended(app_id, 1800)
+    observer.stop()
+    must("B1", "containers.app.retry brings the application back", found["state"] == "running",
+         "running", reason(found))
+    check("B1", "the return runs without the first phase",
+          "web" in observer.services and not {"setup", "prepare", "done"} & set(observer.services),
+          f"only {sorted(observer.services)} were seen", f"seen: {sorted(observer.services)}")
+    certified(app_id)
+    must("P4", "the health check of web after the return", eventually(300, web_is_healthy),
+         "healthy", "not healthy within 5 minutes")
+    app.signed_in()
+    app.read(state, "after the removal and the return")
 
 
 def before():
     PRIVATE.mkdir(mode=0o700, exist_ok=True)
-    values, hidden = new_values()
-    HIDDEN.update(hidden)
     app = APPS[APP]()
+    canary = journal_canary()
+    baseline = inventory()
+    check("D0", "the server before the installation",
+          not baseline["containers"] and not baseline["volumes"] and not baseline["images"]
+          and not baseline["sites"] and not baseline["certificates"],
+          "no container, volume, image of the application, site or certificate", json.dumps(baseline))
     watcher = Watcher("installation")
-    peaks = Peaks()
-    peaks.start()
+    observer = Observer()
+    probe = Probe()
     try:
-        server = eventually(120, lambda: rows("containers.server.list"))[0]["id"]
-        stack, setup_logs = install(app, server, values, hidden)
+        app_id, port = install(app, observer, probe)
+        order_of_the_phases(app, observer, probe)
         must("P4", "the health check of web", eventually(300, web_is_healthy), "healthy",
              "not healthy within 5 minutes")
-        state = {"hidden": hidden, "stack": stack["id"]}
+        password_is_shown_once(app_id)
+        every_password_is_known("installation")
+        listed = [(row["id"], row["state"]) for row in rows("containers.app.list")]
+        check("A5", "containers.app.list", listed == [(app_id, "running")], "one, running",
+              f"{listed}")
+        state = {"app": app_id, "port": port, "baseline": baseline}
         app.signed_in()
-        app.closed()
+        app.closed(port)
         app.write(state)
         app.files()
+        running_logs = logs_of_containers("running")
+        keep_and_bring_back(app, app_id, port, baseline, state)
+        state["hidden"] = HIDDEN
         STATE.write_text(json.dumps(state), encoding="utf-8")
         STATE.chmod(0o600)
-        search("installation", {**setup_logs, **logs_of_containers("running")})
-        if APP == "gitea":
-            probe_without_prepare(server)
+        search("before the reboot", canary,
+               {"setup": observer.setup_log, **running_logs, **logs_of_containers("returned")})
     finally:
-        peaks.tell()
+        if observer.is_alive():
+            observer.stop()
+        if probe.is_alive():
+            probe.stop()
+        observer.tell_peaks()
         watcher.judge()
 
 
@@ -796,6 +1103,8 @@ def after():
     state = json.loads(STATE.read_text(encoding="utf-8"))
     HIDDEN.update(state["hidden"])
     app = APPS[APP]()
+    app_id, port, baseline = state["app"], state["port"], state["baseline"]
+    canary = journal_canary()
     watcher = Watcher("after the reboot")
     try:
         booted = time.time() - float(Path("/proc/uptime").read_text().split()[0])
@@ -809,33 +1118,40 @@ def after():
 
         def ran_again():
             entries = inspect_service("web")["State"]["Health"].get("Log") or []
-            since = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(booted))
-            return any(entry["Start"][:19] >= since for entry in entries)
+            return any(moment(entry["Start"]) >= booted for entry in entries)
 
         check("P4", "the health checks after the reboot", eventually(120, ran_again), "run again",
               "no run since the boot")
+        found = eventually(120, lambda: ask("containers.app.get", {"id": app_id}))
+        check("R1", "the application after the reboot",
+              found["state"] == "running" and (found["certificate"] or {}).get("state") == "issued",
+              "running, the certificate issued", f"{reason(found)} {found['certificate']}")
         app.signed_in()
-        app.read(state)
-        search("after the reboot", logs_of_containers("rebooted"))
+        app.read(state, "after the reboot")
+        service_logs = logs_of_containers("rebooted")
 
-        expected = sorted(f"{APP}_{key}" for key in yaml.safe_load(text_of("compose.yaml"))["volumes"])
-        check("D0", "the volumes of the stack", volume_names() == expected,
-              f"{expected} and no nameless one", f"the volumes are {volume_names()}")
-        remove_stack(state["stack"], APP, expected)
-
-        def gone():
-            return not container_names() and not volume_names() and not rows("containers.stack.list")
-
-        check("D3", "after the removal", eventually(120, gone), "no container, volume or stack",
-              f"containers {container_names()}, volumes {volume_names()}")
-        networks = run("podman", "network", "ls", "--format", "{{.Name}}").stdout.split()
-        check("D3", "the networks after the removal", networks == ["podman"],
-              "the default one only", f"{networks}")
-        with socket.socket() as link:
-            link.settimeout(5)
-            answered = link.connect_ex(("127.0.0.1", PORT)) == 0
-        check("D3", "the port after the removal", not answered, "nothing listens",
-              "something answers")
+        before_removal = made(baseline)
+        made_is_whole("D0", "of the application before the removal with data", before_removal,
+                      before_removal)
+        answer = ask("containers.app.remove", {"id": app_id, "data": True, "confirm": DOMAIN})
+        left = answer["left"]
+        check("D3", "what the answer of the removal with data names as left", not left,
+              "nothing, no other container needs any of it", json.dumps(left))
+        task = task_ends(answer["task"]["id"], 900)
+        must("D3", "containers.app.remove with data", task["state"] == "done", "done",
+             json.dumps(task.get("error")))
+        listed = {
+            "volumes": {one["name"] for one in left if one["kind"] == "volume"},
+            "images": {ref for ref in image_refs() for one in left
+                       if one["kind"] == "image" and one["name"].split(":")[0] in ref},
+        }
+        gone("D4", baseline, tuple(before_removal), listed)
+        refused("D4", "containers.app.get of the removed application", "keel.error.not_found",
+                "containers.app.get", {"id": app_id})
+        check("D4", "the port and the domain after the removal with data",
+              not port_open(port) and not domain_answers(), "nothing answers as the application",
+              f"port {port_open(port)}, domain {domain_answers()}")
+        search("after the reboot and the removal", canary, service_logs)
     finally:
         watcher.judge()
 
@@ -845,14 +1161,10 @@ def process_of(pid):
     status = dict(
         line.split(":", 1) for line in (base / "status").read_text().splitlines() if ":" in line
     )
-    facts = {key: status.get(key, "").split() for key in ("State", "Uid", "Gid", "Groups", "CapEff", "Seccomp")}
+    facts = {key: status.get(key, "").split() for key in ("State", "Uid", "Gid", "CapEff", "Seccomp")}
     line = (base / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")[:200]
     wait = (base / "wchan").read_text()
-    stack = " / ".join(part.split()[-1] for part in (base / "stack").read_text().splitlines()[:8])
-    files = []
-    for one in sorted((base / "fd").iterdir(), key=lambda path: int(path.name))[:12]:
-        files.append(f"{one.name}={os.readlink(one)}")
-    return f"pid {pid}: {line} | {facts} | wchan {wait} | stack {stack} | fd {files}"
+    return f"pid {pid}: {line} | {facts} | wchan {wait}"
 
 
 def diagnose(name):
@@ -861,26 +1173,12 @@ def diagnose(name):
         return
     say(f"{name}: {json.dumps(seen['State'])[-1500:]}")
     host = seen.get("HostConfig", {})
-    kept = ("CapAdd", "CapDrop", "SecurityOpt", "UsernsMode", "IDMappings", "Memory", "PidsLimit",
-            "Ulimits", "CgroupParent", "Tmpfs")
+    kept = ("CapAdd", "CapDrop", "SecurityOpt", "UsernsMode", "Memory", "PidsLimit", "Tmpfs")
     say(f"{name}: {json.dumps({key: host.get(key) for key in kept})}")
-    say(f"{name}: user {seen['Config'].get('User')!r}, mounts {json.dumps(seen.get('Mounts'))}")
-    tail = run("podman", "logs", "--tail", "60", name, checked=False)
-    say(f"{name}: {tail.stdout}{tail.stderr}")
-    if not seen["State"].get("Running"):
-        return
-    group = Path("/sys/fs/cgroup") / seen["State"].get("CgroupPath", "").lstrip("/")
-    for procs in [group / "cgroup.procs", *group.glob("**/cgroup.procs")]:
-        for pid in procs.read_text().split():
-            try:
-                say(f"{name}: {process_of(pid)}")
-            except OSError as error:
-                say(f"{name}: pid {pid}: {error}")
-    inside = run(
-        "podman", "exec", name, "sh", "-c",
-        "id; cat /proc/self/uid_map; ls -land /var/lib/mysql /run/mysqld /tmp; ls -lan /var/lib/mysql | head; "
-        "timeout 20 gosu mysql id", checked=False, timeout=60)
-    say(f"{name}: exit {inside.returncode}\n{inside.stdout}{inside.stderr}")
+    say(f"{name}: {logs_of(name)[-6000:]}")
+    pid = seen["State"].get("Pid")
+    if seen["State"].get("Running") and pid:
+        say(f"{name}: {process_of(str(pid))}")
 
 
 def main():
@@ -896,9 +1194,10 @@ def main():
             except (OSError, subprocess.SubprocessError, Stop, ValueError, KeyError) as error_of_it:
                 say(f"{name}: no diagnosis: {error_of_it!r}")
         say(run("dmesg", checked=False).stdout[-4000:])
-        say(run("journalctl", "--boot", "--no-pager", "--lines", "80", "--unit", "keel.service",
+        say(run("journalctl", "--boot", "--no-pager", "--lines", "300", "--unit", "keel.service",
                 "--unit", "keel-privileged.service", "--unit", "keel-containers.service",
-                "--unit", "keel-podman.service", checked=False).stdout)
+                "--unit", "keel-podman.service", "--unit", "docker.service", "--unit",
+                "nginx.service", "--unit", "stand-pebble.service", checked=False).stdout)
         sys.exit(1)
 
 

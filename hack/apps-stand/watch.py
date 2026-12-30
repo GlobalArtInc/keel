@@ -7,7 +7,6 @@ import time
 
 
 def main():
-    wanted = json.load(sys.stdin)
     report = open(sys.argv[1], "w", encoding="utf-8")
     nobody = pwd.getpwnam("nobody")
     stopped = []
@@ -15,8 +14,7 @@ def main():
     os.setgroups([])
     os.setgid(nobody.pw_gid)
     os.setuid(nobody.pw_uid)
-    needles = {name: value.encode() for name, value in wanted.items()}
-    hits = {}
+    seen = set()
     scans = 0
     print("watching", flush=True)
     while not stopped:
@@ -28,18 +26,11 @@ def main():
                     line = handle.read()
             except OSError:
                 continue
-            found = [name for name, needle in needles.items() if needle in line]
-            if not found:
-                continue
-            shown = line
-            for needle in needles.values():
-                shown = shown.replace(needle, b"***")
-            text = shown.replace(b"\0", b" ").decode(errors="replace")[:300]
-            for name in found:
-                hits.setdefault(name, set()).add(text)
+            seen.add(line)
         scans += 1
         time.sleep(0.02)
-    json.dump({"scans": scans, "hits": {name: sorted(lines) for name, lines in hits.items()}}, report)
+    lines = [line.replace(b"\0", b" ").decode(errors="replace") for line in seen]
+    json.dump({"scans": scans, "lines": lines}, report)
     report.close()
 
 

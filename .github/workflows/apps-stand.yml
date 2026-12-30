@@ -54,9 +54,9 @@ jobs:
           mkdir -p frontend/dist/shell
           echo '<!doctype html><title>Keel</title>' > frontend/dist/shell/index.html
 
-      - name: Build the panel with the products containers and demo
+      - name: Build the panel with the products containers, panel and demo
         run: |
-          cargo build -p keel-bin --no-default-features --features containers,demo
+          cargo build -p keel-bin --no-default-features --features containers,panel,demo
           strip --strip-debug "${CARGO_TARGET_DIR:-target}/debug/keel"
 
       - name: Pack the panel
@@ -70,13 +70,14 @@ jobs:
 
   stand:
     needs: build
-    name: debian trixie, ${{ matrix.app }}
+    name: debian trixie, ${{ matrix.app }} on ${{ matrix.engine }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         app: [wordpress, nextcloud, gitea]
+        engine: [podman, docker]
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache
       STAND_OUT: ${{ github.workspace }}/stand-out
@@ -118,13 +119,13 @@ jobs:
           tar -xf apps-stand-keel.tar -C "$STAND_KEEL"
 
       - name: Install the application in a clean machine
-        run: hack/apps-stand/run.sh ${{ matrix.app }}
+        run: hack/apps-stand/run.sh ${{ matrix.app }} ${{ matrix.engine }}
 
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: apps-stand-${{ matrix.app }}
+          name: apps-stand-${{ matrix.app }}-${{ matrix.engine }}
           path: |
             ${{ env.STAND_OUT }}/results.md
             ${{ env.STAND_OUT }}/logs/
