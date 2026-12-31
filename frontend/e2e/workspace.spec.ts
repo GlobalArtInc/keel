@@ -358,9 +358,9 @@ test.describe('workspace', () => {
     await fillNewForm(page, 'dns.zone.browse', 'dns.zone.create');
     await first.click();
     await expect(page).toHaveURL(/dns\.zone\.browse$/);
-    await openAnother(page);
-    await expect(page).toHaveURL(/_tab=3$/);
-    await fillNewForm(page, 'dns.zone.browse', 'dns.zone.create');
+    await menuItem(page, 'dns.template.list').click();
+    await expect(page).toHaveURL(/dns\.template\.list$/);
+    await fillNewForm(page, 'dns.template.list', 'dns.template.create');
     await first.click();
     await expect(page).toHaveURL(/dns\.zone\.browse$/);
     const count = await openPages(page).count();

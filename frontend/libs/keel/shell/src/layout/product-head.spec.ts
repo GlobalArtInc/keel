@@ -396,7 +396,7 @@ describe('the menu of a product', () => {
     expect(menuShown(fixture)).toBe(KUBE);
     expect(areaLink(fixture, KUBE)?.getAttribute('aria-current')).toBe('true');
     const root = fixture.nativeElement as HTMLElement;
-    expect(root.querySelectorAll('phx-tab-bar [role="tab"]')).toHaveLength(1);
+    expect(root.querySelector('phx-tab-bar')?.querySelectorAll('[role="tab"]')).toHaveLength(1);
 
     const started = jest.fn();
     TestBed.inject(Router)

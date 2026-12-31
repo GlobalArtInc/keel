@@ -1437,7 +1437,6 @@ const TWO: BootMenuGroup[] = [
 const ZONES_TAB = '/dns/zones/dns.zone.list';
 const RECORDS_TAB = '/dns/zones/dns.record.list';
 const PODS_TAB = '/kube/resources/kube.pod.list';
-const NODES_TAB = '/kube/resources/kube.node.list';
 const DNS_AREA = 'dns/zones';
 const KUBE_AREA = 'kube/resources';
 
