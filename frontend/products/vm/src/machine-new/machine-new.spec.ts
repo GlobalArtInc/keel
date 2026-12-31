@@ -8,7 +8,7 @@ import type { Envelope } from '@globalart/keel/meta';
 import { KeelNavigation, KeelScreenComponent } from '@globalart/keel/renderer';
 import { KeelMockClient, fixturesOf, readDump } from '@globalart/keel/testing';
 import { PhxModalService, providePhoenixIcons } from '@globalart/phoenix-ui';
-import { NEVER } from 'rxjs';
+import { NEVER, Subject, type Observable } from 'rxjs';
 import {
   addressOptions,
   patchOf,
@@ -63,20 +63,26 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-function holdAddresses(client: KeelMockClient): void {
-  const call = client.call.bind(client);
-  let forms = 0;
-  jest
-    .spyOn(client, 'call')
-    .mockImplementation(((...args: Parameters<typeof call>) =>
-      args[0] === FORM && ++forms > 1 ? NEVER : call(...args)) as typeof call);
+function holdNetworkForm(held: Observable<Envelope>) {
+  return (client: KeelMockClient): void => {
+    const call = client.call.bind(client);
+    let forms = 0;
+    jest
+      .spyOn(client, 'call')
+      .mockImplementation(((...args: Parameters<typeof call>) =>
+        args[0] === FORM && ++forms === 2 ? held : call(...args)) as typeof call);
+  };
 }
 
-async function render(created: Envelope, prepare?: (client: KeelMockClient) => void) {
+async function render(
+  created: Envelope,
+  prepare?: (client: KeelMockClient) => void,
+  forms: Envelope[] = [ok(ANSWER), ok(FILLED), ok(ANSWER)],
+) {
   const client = new KeelMockClient({
     ...fixturesOf(readDump(DUMP, 'user')),
     answers: {
-      [FORM]: [ok(ANSWER), ok(FILLED), ok(ANSWER)],
+      [FORM]: forms,
       'vm.machine.image.options': ok({
         data: [
           { value: DEBIAN, label: 'debian-13' },
@@ -114,7 +120,7 @@ async function render(created: Envelope, prepare?: (client: KeelMockClient) => v
   const element = fixture.nativeElement as HTMLElement;
   const find = <T extends HTMLElement = HTMLElement>(selector: string): T | null =>
     element.querySelector<T>(selector);
-  const type = async (field: string, value: string): Promise<void> => {
+  const enter = (field: string, value: string): void => {
     const input = find<HTMLInputElement>(
       `[data-field="${field}"] input, [data-field="${field}"] textarea`,
     );
@@ -124,6 +130,9 @@ async function render(created: Envelope, prepare?: (client: KeelMockClient) => v
     input.value = value;
     input.dispatchEvent(new Event('input'));
     input.dispatchEvent(new Event('blur'));
+  };
+  const type = async (field: string, value: string): Promise<void> => {
+    enter(field, value);
     await settle(fixture);
   };
   const create = async (): Promise<void> => {
@@ -131,7 +140,7 @@ async function render(created: Envelope, prepare?: (client: KeelMockClient) => v
     await settle(fixture);
   };
   const i18n = TestBed.inject(KeelI18n);
-  return { fixture, client, element, find, type, create, i18n };
+  return { fixture, client, element, find, enter, type, create, i18n };
 }
 
 describe('the screen of a new machine', () => {
@@ -155,6 +164,7 @@ describe('the screen of a new machine', () => {
       values: expect.objectContaining({ network: NETWORK, memoryMib: 4096, diskMib: 40960 }),
     });
     expect(JSON.stringify(forms)).not.toContain('ssh-ed25519');
+    await page.create();
     await page.create();
     expect(page.client.callsOf(CREATE).map((call) => call.params)).toEqual([
       {
@@ -184,11 +194,39 @@ describe('the screen of a new machine', () => {
   });
 
   it('does not create while the addresses of the chosen network are on the way', async () => {
-    const page = await render(ok({ id: MACHINE, login: 'debian' }), holdAddresses);
+    const page = await render(ok({ id: MACHINE, login: 'debian' }), holdNetworkForm(NEVER));
     await page.type('name', 'web-02');
     expect(page.find<HTMLButtonElement>('button.save')?.disabled).toBe(true);
     await page.create();
     expect(page.client.callsOf(CREATE)).toEqual([]);
+  });
+
+  it('drops an answer that arrives while a newer change is waiting', async () => {
+    const held = new Subject<Envelope>();
+    const page = await render(ok({ id: MACHINE, login: 'debian' }), holdNetworkForm(held));
+    expect(held.observed).toBe(true);
+    page.enter('vcpu', '3');
+    expect(held.observed).toBe(false);
+    held.next(ok(FILLED));
+    await settle(page.fixture);
+    expect(page.client.callsOf(FORM).at(-1)?.params).toEqual(
+      expect.objectContaining({ changed: 'network' }),
+    );
+  });
+
+  it('keeps a refusal on its field when the next answer changes that field', async () => {
+    const taken = { address: '203.0.113.25' };
+    const cleared = { ...ANSWER, values: { pool4: null, ip4: null } };
+    const page = await render(refusal('vm.address.error.taken', 'ip4', taken), undefined, [
+      ok(ANSWER),
+      ok(FILLED),
+      ok(cleared),
+    ]);
+    await page.type('name', 'web-02');
+    await page.create();
+    expect(page.client.callsOf(FORM)).toHaveLength(3);
+    const said = page.i18n.t('vm.address.error.taken', taken);
+    expect(page.find('[data-field="address4"]')?.textContent).toContain(said);
   });
 
   it('keeps a request above the limit from being sent', async () => {

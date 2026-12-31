@@ -50,17 +50,18 @@ import {
 import {
   Subject,
   catchError,
-  debounceTime,
   distinctUntilChanged,
   filter,
   firstValueFrom,
   forkJoin,
   map,
   merge,
+  Observable,
   of,
   startWith,
   switchMap,
   tap,
+  timer,
 } from 'rxjs';
 import {
   ACCOUNT_OPTIONS,
@@ -507,7 +508,7 @@ export class MachineNewComponent {
   }
 
   protected async submit(): Promise<void> {
-    if (this.pending() || this.addressing()) {
+    if (this.created || this.pending() || this.addressing()) {
       return;
     }
     this.attempted.set(true);
@@ -571,6 +572,9 @@ export class MachineNewComponent {
     const controls: [string, AbstractControl][] = Object.entries(this.group.controls);
     for (const [name, held] of controls) {
       held.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+        if (this.applying) {
+          return;
+        }
         const field = name as MachineField;
         this.refused.update((placed) => without(placed, field));
         this.stale.update((placed) => without(placed, field));
@@ -595,21 +599,21 @@ export class MachineNewComponent {
           }
           this.addressing.set(this.changed === 'network');
         }),
-        debounceTime(RECOMPUTE_DEBOUNCE_MS),
-        switchMap(() => {
-          const sent = this.group.getRawValue();
-          const values = formValues(sent, this.scope);
-          const body = { values, changed: this.changed };
-          return answered<FormAnswer>(this.client, MACHINE_FORM, body).pipe(
-            map((answer): Recomputed => ({ sent, answer, error: null })),
-            catchError((error: unknown) =>
-              of<Recomputed>({ sent, answer: null, error: callError(error) }),
-            ),
-          );
-        }),
+        switchMap(() => timer(RECOMPUTE_DEBOUNCE_MS).pipe(switchMap(() => this.requested()))),
         takeUntilDestroyed(),
       )
       .subscribe((recomputed) => this.apply(recomputed));
+  }
+
+  private requested(): Observable<Recomputed> {
+    const sent = this.group.getRawValue();
+    const body = { values: formValues(sent, this.scope), changed: this.changed };
+    return answered<FormAnswer>(this.client, MACHINE_FORM, body).pipe(
+      map((answer): Recomputed => ({ sent, answer, error: null })),
+      catchError((error: unknown) =>
+        of<Recomputed>({ sent, answer: null, error: callError(error) }),
+      ),
+    );
   }
 
   private apply({ sent, answer, error }: Recomputed): void {
