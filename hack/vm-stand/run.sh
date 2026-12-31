@@ -26,7 +26,8 @@ setup: a server with Keel that has another product than vm. The check before the
 screen for the volume, a source of backports under another key, a setup that is killed and
 repeated, the packages without libvirt-daemon-system and a machine they run, the hold, a
 backup as keel, a reboot, and a boot without the disk of fstab.
-neighbour: libvirt of Debian 13 with a running machine of somebody else and virbr0.
+neighbour: libvirt of Debian 13 with a running machine of somebody else and virbr0. The installer brings
+the panel although keel vm setup stops there, and what its report says finishes the server.
 bridge, bridge-static, bridge-ifupdown: the lines keel vm setup --check prints for a bridge are
 put into the settings of the network as they are, over a lease in netplan, over a fixed address
 in netplan and over ifupdown; cloud-init writes its settings again at every start. The machine
@@ -55,7 +56,7 @@ case "$scenario" in
   install)
     mem=6144
     CPUS=4
-    wanted="K1 H1 H2 H3 L1 L2 N1 K3 K4 K5 $(numbered Q) Q-hold Q-access Q1 Q2 D1 D2 D3 D4 D5 D6
+    wanted="K1 H1 H2 H3 L1 L2 N1 K3 K4 K5 $(numbered Q) Q-hold Q-access Q1 Q2 Q3 D1 D2 D3 D4 D5 D6
       E1 M1 M2 M3 M4 M5 Z1 Z2 Z3 Z4 Z5"
     ;;
   setup)
@@ -66,7 +67,7 @@ case "$scenario" in
     ;;
   neighbour)
     mem=6144
-    wanted="K1 G1 G2 G3 G4 F1 F2 F3 F4 F5 N1 H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 $(numbered H)
+    wanted="K1 G1 G2 G3 G4 G5 G6 G7 F1 F2 F3 F4 F5 N1 H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 $(numbered H)
       H-hold H12 H13 J0 J1 $(numbered J)"
     ;;
   bridge|bridge-static|bridge-ifupdown)

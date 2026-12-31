@@ -4,8 +4,13 @@
 INTO_VOLUME=(--storage "local=$VOLUME")
 
 installs() {
+  local installer=alone/install.sh binary=$PWD/keel.tar.zst
+  if [ ! -e "$installer" ]; then
+    installer=bin/deploy/install.sh
+    binary=$PWD/bin/keel
+  fi
   STATUS=0
-  SAID=$(bash alone/install.sh --product vm --binary "$PWD/keel.tar.zst" --listen 127.0.0.1:1500 \
+  SAID=$(bash "$installer" --product vm --binary "$binary" --listen 127.0.0.1:1500 \
     --yes "$@" 2>&1 </dev/null | sed -E 's/(key=)[^[:space:]]+/\1***/') || STATUS=$?
   log "install.sh --product vm $* ended with $STATUS:"
   log "$SAID"
@@ -31,6 +36,17 @@ notices_who_gets_in() {
   useradd --system --groups libvirt stand-insider || return 1
   asks_the_checks
   row_is access warn || status=1
+  userdel stand-insider
+  return "$status"
+}
+lets_go_of_the_first_group() {
+  local status=0
+  useradd --system --gid libvirt stand-insider || return 1
+  asks_the_checks
+  row_is access warn || status=1
+  usermod --gid nogroup stand-insider || status=1
+  asks_the_checks
+  row_is access ok || status=1
   userdel stand-insider
   return "$status"
 }
@@ -64,6 +80,8 @@ phase_install() {
   verdict Q-access "keel agent check, access" "ok" "it is not" row_is access ok
   verdict Q1 "an account put into the group libvirt" "keel agent check warns of it" "it does not" \
     notices_who_gets_in
+  verdict Q3 "an account with libvirt as its first group" \
+    "keel agent check warns of it, and what it advises helps" "it does not" lets_go_of_the_first_group
   verdict Q2 "keel vm setup with the flags of the installer" "nothing to change" \
     "it says something else" has_nothing_to_change "${FLAGS[@]}"
 

@@ -576,28 +576,47 @@ brings_a_neighbour() {
   starts neighbour && virsh autostart neighbour
 }
 commands_that_upgrade() {
-  "$KEEL" vm setup --source && apt-get update -q \
+  keel vm setup --source && apt-get update -q \
     && apt-get install -y -q libvirt-daemon qemu-system-x86
 }
 restarts_the_services() {
   systemctl restart libvirtd.service virtlogd.service && eventually 30 virsh list
 }
+tells_how_to_finish() {
+  tail -n 1 <<<"$SAID" | xargs >out/to-finish
+  log "the command of the report: $(cat out/to-finish)"
+  says "This server is not ready for machines." && says "setup link:   https://127.0.0.1:1500/setup" \
+    && says "run keel vm setup --source, then apt-get update and apt-get install" \
+    && [ "$(cat out/to-finish)" = "keel vm setup --storage=local=$VOLUME --bridge=br0:untagged" ]
+}
+finishes_as_told() {
+  STATUS=0
+  SAID=$(timeout 2400 bash -c "$(cat out/to-finish)" 2>&1 </dev/null) || STATUS=$?
+  log "the command of the report ended with $STATUS:"
+  log "$SAID"
+  [ "$STATUS" = 0 ]
+}
 phase_neighbour() {
   runs_machines
   tools
-  place_keel
   run_fact apt-get install -y -q libvirt-daemon-system libvirt-clients qemu-system-x86 qemu-utils
   verdict G1 "libvirt before the setup" "the one of Debian 13" "another one" libvirt_is_of_debian
   verdict G2 "a machine of somebody else in the network virbr0" "it runs" "it does not" \
     brings_a_neighbour
   verdict G3 "that machine" "it answers" "it does not" eventually 600 neighbour_answers
-  verdict G4 "keel agent check before the setup" "one warning, prepared" "it is not so" \
-    rows_are '[["prepared","warn"]]'
   make_the_volume
   verdict N1 "a bridge br0 without a port, through netplan" "it is there" "it is not" make_the_bridge
 
-  remember
   remember_the_neighbour
+  verdict G4 "install.sh with the product vm beside the libvirt of Debian 13" "it ends well" \
+    "it does not" is_installed_at_once
+  verdict G5 "its report" "the setup link, why there are no machines yet and the command that finishes" \
+    "it says something else" tells_how_to_finish
+  verdict G6 "the panel" "it answers" "it does not" eventually 90 answers
+  verdict G7 "keel agent check after it" "one warning, prepared" "it is not so" \
+    rows_are '[["prepared","warn"]]'
+
+  remember
   verdict H1 "keel vm setup beside the libvirt of Debian 13" \
     "refused, with the commands that upgrade it" "it is not, or says something else" \
     is_refused "run keel vm setup --source, then apt-get update and apt-get install libvirt-daemon qemu-system-x86" \
@@ -611,8 +630,8 @@ phase_neighbour() {
     "it is not" runs_in_the_same_process
 
   remember_the_neighbour
-  verdict H7 "keel vm setup beside the newer libvirt" "it ends well" "it does not" \
-    ends_well "${FLAGS[@]}"
+  verdict H7 "the command of the report beside the newer libvirt" "it ends well" "it does not" \
+    finishes_as_told
   verdict H8 "what it says" "that machines of others are left alone" "it does not say it" \
     says "machines that are not of KeelVM"
   verdict H9 "what it says" "that virbr0 is left alone" "it does not say it" \
