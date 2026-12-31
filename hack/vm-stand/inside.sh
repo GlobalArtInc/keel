@@ -14,13 +14,14 @@ bridge br0 without a port of its own.
 neighbour, neighbour_rebooted: a server where libvirt of Debian runs a machine of somebody else.
 bridge <netplan|ifupdown>, advice, apply, bridged, bridge_rebooted: the lines keel vm setup
 --check prints for a bridge, put into the settings of the network as they are.
-machine: the panel makes machines on this server, machine.sh has the checks.
+machine, machine_rebooted: the panel makes machines on this server and starts them again after a
+reboot, machine.sh has the checks.
 EOF
 }
 
 case "${1:-}" in
   setup|setup_rebooted|volume_gone|volume_back|neighbour|neighbour_rebooted) ;;
-  bridge|advice|apply|apply_now|bridged|bridge_rebooted|machine) ;;
+  bridge|advice|apply|apply_now|bridged|bridge_rebooted|machine|machine_rebooted) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac

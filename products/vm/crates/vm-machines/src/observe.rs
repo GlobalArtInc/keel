@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::sea_query::{Expr, Func, Query, SimpleExpr};
 use keel::sdk::sea_orm::{
@@ -27,6 +26,7 @@ const OBSERVE: &str = "vm.machine.observe";
 const SEEN_RUNNING: &str = "vm.machine.seen.running";
 const SEEN_STOPPED: &str = "vm.machine.seen.stopped";
 const OPERATIONS: &str = "operations";
+const SURE_AFTER: TimeDelta = TimeDelta::minutes(2);
 const OBSERVED: [State; 3] = [State::Running, State::Stopped, State::Unknown];
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema, FromQueryResult)]
@@ -37,6 +37,7 @@ struct Known {
     epoch: i64,
     state: String,
     seen_boot: Option<String>,
+    off_seen_at: Option<DateTime<Utc>>,
     operations: i64,
 }
 
@@ -55,6 +56,7 @@ struct Seen {
 struct Sight {
     machine: Id,
     node: Id,
+    at: DateTime<Utc>,
     known: Known,
     seen: Seen,
 }
@@ -101,8 +103,10 @@ impl Known {
         seen.boot.is_some() && self.seen_boot == seen.boot
     }
 
-    fn is_news(&self, seen: &Seen) -> bool {
-        self.differs_from(seen) || (seen.boot.is_some() && !self.is_of_the_boot(seen))
+    fn is_news(&self, seen: &Seen, at: DateTime<Utc>) -> bool {
+        let runs_in_another_boot =
+            seen.is_running && seen.boot.is_some() && !self.is_of_the_boot(seen);
+        self.differs_from(seen) || runs_in_another_boot || self.stays_off(seen, at)
     }
 
     fn was_switched_on(&self, seen: &Seen) -> bool {
@@ -115,6 +119,15 @@ impl Known {
             && seen.is_deliberate
             && self.is_of_the_boot(seen)
     }
+
+    fn stays_off(&self, seen: &Seen, at: DateTime<Utc>) -> bool {
+        let is_sure = self.off_seen_at.is_some_and(|off| at - off >= SURE_AFTER);
+        is_sure && !self.differs_from(seen) && !seen.is_running && self.is_of_the_boot(seen)
+    }
+}
+
+pub(crate) fn is_off(machine: &MachineSeen, epoch: i64) -> bool {
+    Seen::of(machine, epoch, None).is_some_and(|seen| !seen.is_running)
 }
 
 fn observed(node: &Id) -> Select<machine::Entity> {
@@ -133,6 +146,7 @@ fn observed(node: &Id) -> Select<machine::Entity> {
             machine::Column::Epoch,
             machine::Column::State,
             machine::Column::SeenBoot,
+            machine::Column::OffSeenAt,
         ])
         .expr_as(SimpleExpr::SubQuery(None, Box::new(operations)), OPERATIONS)
         .filter(idle_and_made())
@@ -146,33 +160,28 @@ pub(crate) async fn look(
     polled: &Polled,
     inventory: &mut Inventory<'_>,
 ) -> Result<()> {
-    let Polled { node, boot_id, .. } = polled;
+    let Polled { node, boot_id, at } = polled;
+    let boot = boot_id.as_deref();
     let known = observed(node).into_model::<Known>().all(&links.db).await?;
     let ids: Vec<Id> = known.iter().map(Known::machine).collect::<Result<_>>()?;
     let Some(last) = ids.iter().copied().max() else {
         return Ok(());
     };
-    let Some(pages) = inventory.through(last).await? else {
+    let Some(machines) = inventory.machines(last, boot).await? else {
         return Ok(());
     };
-    if pages.iter().any(|page| page.boot_id != *boot_id) {
-        tracing::warn!(%node, "the node was started again while it was asked, and what it told of its machines is not used");
-        return Ok(());
-    }
-    let machines = pages.iter().flat_map(|page| &page.machines);
-    let machines: HashMap<Id, &MachineSeen> =
-        machines.map(|machine| (machine.id, machine)).collect();
     for (machine, known) in ids.into_iter().zip(known) {
         let Some(told) = machines.get(&machine) else {
             continue;
         };
-        let seen = Seen::of(told, known.epoch, boot_id.as_deref());
-        let Some(seen) = seen.filter(|seen| known.is_news(seen)) else {
+        let seen = Seen::of(told, known.epoch, boot);
+        let Some(seen) = seen.filter(|seen| known.is_news(seen, *at)) else {
             continue;
         };
         let params = serde_json::to_value(Sight {
             machine,
             node: *node,
+            at: *at,
             known,
             seen,
         })?;
@@ -199,6 +208,7 @@ async fn kept(call: &Call<Sight>) -> Result<()> {
     let Sight {
         machine,
         node,
+        at,
         known,
         seen,
     } = call.params();
@@ -221,18 +231,21 @@ async fn kept(call: &Call<Sight>) -> Result<()> {
         id: Set(machine.to_string()),
         ..Default::default()
     };
-    if seen.boot.is_some() {
+    if seen.is_running && seen.boot.is_some() {
         change.seen_boot = Set(seen.boot.clone());
     }
     let is_changed = known.differs_from(seen);
     if is_changed {
         change.state = Set(seen.state().as_str().to_owned());
+        let is_in_doubt = known.was_switched_off(seen) && row.is_meant_to_run();
+        change.off_seen_at = Set(is_in_doubt.then_some(now));
     }
     if is_changed && seen.is_running {
         change.started_at = Set(Some(now));
     }
-    if known.was_switched_off(seen) {
+    if known.stays_off(seen, *at) {
         change.want = Set(State::Stopped.as_str().to_owned());
+        change.off_seen_at = Set(None);
     }
     if known.was_switched_on(seen) && !row.hold {
         change.want = Set(State::Running.as_str().to_owned());
@@ -293,6 +306,7 @@ mod tests {
             epoch: 7,
             state: state.as_str().to_owned(),
             seen_boot: seen_boot.map(str::to_owned),
+            off_seen_at: None,
             operations: 1,
         }
     }
@@ -329,8 +343,8 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_went_off_is_meant_to_be_off_only_when_the_node_ran_on_and_somebody_did_it() {
-        for (state, seen_boot, reason, boot, is_accepted) in [
+    fn a_machine_that_went_off_is_in_doubt_only_when_the_node_ran_on_and_somebody_did_it() {
+        for (state, seen_boot, reason, boot, is_in_doubt) in [
             (
                 State::Running,
                 Some(BOOT),
@@ -384,7 +398,7 @@ mod tests {
             let seen = Seen::of(&machine, 7, boot).expect("a machine that is off");
             let known = known(state, seen_boot);
             let case = format!("{known:?} {seen:?}");
-            assert_eq!(known.was_switched_off(&seen), is_accepted, "{case}");
+            assert_eq!(known.was_switched_off(&seen), is_in_doubt, "{case}");
         }
     }
 
@@ -401,7 +415,36 @@ mod tests {
             let machine = told(DomainState::Running);
             let seen = Seen::of(&machine, 7, boot).expect("a machine that runs");
             let known = known(state, seen_boot);
-            assert_eq!(known.is_news(&seen), is_news, "{known:?} {seen:?}");
+            let told = known.is_news(&seen, DateTime::UNIX_EPOCH);
+            assert_eq!(told, is_news, "{known:?} {seen:?}");
+        }
+    }
+
+    #[test]
+    fn a_machine_is_off_for_good_once_the_same_boot_shows_it_off_two_minutes_later() {
+        let off = DateTime::UNIX_EPOCH;
+        let (early, late) = (TimeDelta::seconds(119), TimeDelta::seconds(120));
+        for (is_doubted, passed, state, boot, is_for_good) in [
+            (true, late, DomainState::Stopped, Some(BOOT), true),
+            (true, early, DomainState::Stopped, Some(BOOT), false),
+            (false, late, DomainState::Stopped, Some(BOOT), false),
+            (true, late, DomainState::Stopped, Some("after"), false),
+            (true, late, DomainState::Stopped, None, false),
+            (true, late, DomainState::Running, Some(BOOT), false),
+        ] {
+            let machine = MachineSeen {
+                reason: DomainReason::Unknown,
+                ..told(state)
+            };
+            let seen = Seen::of(&machine, 7, boot).expect("a machine that is on or off");
+            let known = Known {
+                off_seen_at: is_doubted.then_some(off),
+                ..known(State::Stopped, Some(BOOT))
+            };
+            let case = format!("{passed:?} {known:?} {seen:?}");
+            assert_eq!(known.stays_off(&seen, off + passed), is_for_good, "{case}");
+            let is_news = is_for_good || seen.is_running;
+            assert_eq!(known.is_news(&seen, off + passed), is_news, "{case}");
         }
     }
 }

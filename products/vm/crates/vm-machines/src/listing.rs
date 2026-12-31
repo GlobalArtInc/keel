@@ -16,7 +16,7 @@ use crate::create::CREATE;
 use crate::delete::{CANNOT_DELETE, delete_action};
 use crate::history::{EVENTS, MACHINE_SCOPE};
 use crate::operation::{self, OperationKind, row};
-use crate::power::{CANNOT_START, CANNOT_STOP};
+use crate::power::{CANNOT_START, CANNOT_STOP, LeftOff};
 use crate::state::State;
 use crate::view::{
     Words, cards, clusters, first_address, is_admin, living, nodes, system_of, systems,
@@ -65,6 +65,7 @@ struct MachineRow {
     node_id: Option<String>,
     account_id: Option<String>,
     operation: Option<Going>,
+    left_off: Option<LeftOff>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -269,6 +270,7 @@ async fn page(call: &Call<ListQuery>) -> Result<Page<MachineRow>> {
     let rows = machines
         .iter()
         .map(|machine| {
+            let open = going.get(&machine.id);
             Ok(MachineRow {
                 id: machine.id.clone(),
                 name: machine.name.clone(),
@@ -289,7 +291,8 @@ async fn page(call: &Call<ListQuery>) -> Result<Page<MachineRow>> {
                     .flatten(),
                 node_id: (level >= Level::Admin).then(|| machine.node_id.clone()),
                 account_id: (level >= Level::Reseller).then(|| machine.account_id.clone()),
-                operation: going.get(&machine.id).map(told).transpose()?,
+                operation: open.map(told).transpose()?,
+                left_off: LeftOff::of(machine, open),
             })
         })
         .collect::<Result<Vec<_>>>()?;

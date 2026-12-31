@@ -1,6 +1,7 @@
 mod addresses;
 mod advance;
 mod agent;
+mod autostart;
 mod create;
 mod delete;
 mod delivery;

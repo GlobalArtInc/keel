@@ -20,6 +20,7 @@ MACHINE=
 LOGIN=
 ADDRESS=
 BOOTED=
+OPERATIONS=
 CONSOLES=()
 
 call() {
@@ -175,14 +176,69 @@ switches_itself_off() {
   is_told "$MACHINE" '.data.state == "running" and .data.operation == null' || return 1
   operations=$(operations_of_it) || return 1
   guest sudo -n poweroff || log "the guest ended the session with $?"
-  went_off && [ "$(operations_of_it)" = "$operations" ] \
-    && [ "$(count_of vm_machine "id = '$MACHINE' AND want = 'stopped'")" = 1 ]
+  went_off && eventually "$FOR_AN_END" is_meant_to_be_off \
+    && [ "$(operations_of_it)" = "$operations" ]
 }
+is_meant_to_be_off() { [ "$(count_of vm_machine "id = '$MACHINE' AND want = 'stopped'")" = 1 ]; }
 is_started_again() {
   local before=$BOOTED
   call vm.machine.start "id=$MACHINE" && runs || return 1
   keeps_the_console "$1"
   lets_us_in && boot_of_the_guest && [ "$BOOTED" != "$before" ]
+}
+
+remembers() {
+  local operations
+  operations=$(operations_of_it) || return 1
+  printf '%s\n' "$MACHINE" "$LOGIN" "$ADDRESS" "$BOOTED" "$operations" >"$1.machine"
+}
+recalls() {
+  {
+    read -r MACHINE
+    read -r LOGIN
+    read -r ADDRESS
+    read -r BOOTED
+    read -r OPERATIONS
+  } <"$1.machine"
+}
+is_made_and_stopped() {
+  creates off 512 "$1" && runs || return 1
+  call vm.machine.stop "id=$MACHINE" && went_off && is_meant_to_be_off && remembers off
+}
+runs_before_the_reboot() {
+  MACHINE=$1 LOGIN=$2 ADDRESS=$3
+  is_on && boot_of_the_guest && remembers debian
+}
+is_on() {
+  is_told "$MACHINE" '.data.state == "running" and .data.operation == null' \
+    && [ "$(virsh domstate "keel-$MACHINE" | xargs)" = running ]
+}
+starts_of_the_panel() {
+  count_of vm_operation \
+    "machine_id = '$MACHINE' AND kind = 'start' AND state = 'done' AND principal IS NULL"
+}
+runs_again_by_itself() {
+  local before
+  recalls debian || return 1
+  before=$BOOTED
+  eventually "$FOR_A_START" is_on || return 1
+  keeps_the_console debian-after-the-reboot
+  lets_us_in && boot_of_the_guest && [ "$BOOTED" != "$before" ] \
+    && [ "$(operations_of_it)" = $((OPERATIONS + 1)) ] && [ "$(starts_of_the_panel)" = 1 ]
+}
+is_nothing_left_to_start() {
+  [ "$(count_of vm_machine "deleted_at IS NULL AND want = 'running' AND state <> 'running'")" = 0 ] \
+    && [ "$(count_of vm_operation "ended_at IS NULL")" = 0 ]
+}
+all_run_that_are_meant_to() {
+  local wanted
+  eventually "$FOR_A_START" is_nothing_left_to_start || return 1
+  wanted=$(count_of vm_machine "deleted_at IS NULL AND want = 'running'") || return 1
+  virsh list --name
+  [ "$wanted" -ge 2 ] && [ "$(virsh list --name | grep -c '^keel-')" = "$wanted" ]
+}
+is_still_off() {
+  recalls off && is_off && is_meant_to_be_off && [ "$(operations_of_it)" = "$OPERATIONS" ]
 }
 
 has_a_disk() { compgen -G "$VOLUME/machines/$MACHINE/*/*.qcow2"; }
@@ -279,7 +335,7 @@ first_answers() {
 }
 
 phase_machine() {
-  local first_login first_address first_machine least pid
+  local first_login first_address first_machine debian debian_login debian_address least
   runs_machines
   tools
   run_fact apt-get install -y -q --no-install-recommends curl openssh-client
@@ -358,12 +414,33 @@ phase_machine() {
     may_create 1
 
   measured Y1 debian-13-x86_64 debian
+  debian=$MACHINE debian_login=$LOGIN debian_address=$ADDRESS
+  verdict R1 "vm.machine.stop of another machine, before the server restarts" \
+    "off, in the panel and in libvirt" "it is not so" is_made_and_stopped "$least"
   verdict E3 "an image of the catalogue, AlmaLinux 10" "downloaded and converted" "it is not" \
     brings almalinux-10-x86_64
   verdict E4 "its digest" "the one in the list of AlmaLinux, and the file is in the storage" \
     "it is not so" is_the_file_of_the_list almalinux-10-x86_64
   measured Y2 almalinux-10-x86_64 almalinux
 
+  verdict R2 "the machine of Debian before the server restarts" "it runs, and SSH answers" \
+    "it is not so" runs_before_the_reboot "$debian" "$debian_login" "$debian_address"
+  leaves_the_consoles
+}
+phase_machine_rebooted() {
+  verdict R4 "the server in the panel after a reboot" "online, and it takes machines" \
+    "it is not" eventually 180 knows_the_server
+  verdict R5 "the machine of Debian, which nobody started" \
+    "running after one start by the panel, the guest has booted anew and SSH answers" \
+    "it is not so" runs_again_by_itself
+  verdict R6 "every other machine that is meant to run" "running, in the panel and in libvirt" \
+    "it is not so" all_run_that_are_meant_to
+  verdict R7 "the machine that was off before the reboot" "off, with no operation of its own" \
+    "it is not so" is_still_off
+  leaves_the_consoles
+}
+leaves_the_consoles() {
+  local pid
   for pid in "${CONSOLES[@]}"; do kill "$pid" 2>/dev/null || true; done
 }
 is_guarded() { belongs_to_the_user_of_qemu "$1" && is_confined "$1"; }

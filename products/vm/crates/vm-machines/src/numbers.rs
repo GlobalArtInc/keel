@@ -58,6 +58,8 @@ pub(crate) struct PowerNumbers {
     pub(crate) start: Id,
     #[serde(default = "Id::generate")]
     pub(crate) stop: Id,
+    #[serde(default)]
+    pub(crate) is_autostart: bool,
 }
 
 impl PowerNumbers {
@@ -66,6 +68,7 @@ impl PowerNumbers {
             net: Id::generate(),
             start: Id::generate(),
             stop: Id::generate(),
+            is_autostart: false,
         }
     }
 }

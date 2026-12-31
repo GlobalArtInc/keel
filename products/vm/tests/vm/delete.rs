@@ -152,8 +152,9 @@ async fn a_machine_the_node_does_not_let_go_keeps_all_it_holds_until_it_is_delet
         assert_eq!(site.address(machine).await, "bound", "{step}");
         assert_eq!(site.row(LEFT).await, format!("1 1 1 0 {}", gone + 1));
         site.is_full().await;
-        site.is_refused(START, machine, HALF_DELETED).await;
-        site.obeys(STOP, machine).await;
+        for function in [START, STOP] {
+            site.is_refused(function, machine, HALF_DELETED).await;
+        }
         assert_eq!(site.power(machine).await, kept);
 
         site.obeys(DELETE, machine).await;

@@ -24,6 +24,7 @@ pub(crate) const CANCELLED: &str = "cancelled";
 const FALLS: &str = "falls";
 const SEEDED: &str = "seeded";
 const STOPPER: &str = "stopper";
+const BOOT: &str = "boot";
 
 pub(crate) mod row {
     use keel::sdk::sea_orm;
@@ -279,6 +280,18 @@ impl row::Model {
     pub(crate) fn back_numbers(&self) -> Result<BackNumbers> {
         serde_json::from_value(self.numbers.clone())
             .map_err(|error| self.unreadable("numbers").source(error))
+    }
+
+    pub(crate) fn is_autostart(&self) -> Result<bool> {
+        Ok(self.power_numbers()?.is_autostart)
+    }
+
+    pub(crate) fn started_in(self, boot: Option<String>) -> Result<Self> {
+        self.with(BOOT, serde_json::to_value(boot)?)
+    }
+
+    pub(crate) fn boot(&self) -> Option<&str> {
+        self.numbers.get(BOOT).and_then(Value::as_str)
     }
 
     pub(crate) fn falls(&self) -> Falls {

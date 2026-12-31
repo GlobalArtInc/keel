@@ -55,6 +55,16 @@
           }
         ]
       },
+      "leftOff": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/VmMachineLeftOff"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "previousError": {
         "type": [
           "string",
@@ -247,6 +257,17 @@
           "restore",
           "recover"
         ]
+      },
+      "VmMachineLeftOff": {
+        "type": "object",
+        "properties": {
+          "meantToRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "meantToRun"
+        ]
       }
     }
   },
@@ -305,12 +326,28 @@
                   }
                 },
                 {
-                  "in": [
-                    "state",
-                    [
-                      "stopped",
-                      "error"
-                    ]
+                  "or": [
+                    {
+                      "eq": [
+                        "state",
+                        "error"
+                      ]
+                    },
+                    {
+                      "and": [
+                        {
+                          "eq": [
+                            "state",
+                            "stopped"
+                          ]
+                        },
+                        {
+                          "not": {
+                            "truthy": "leftOff"
+                          }
+                        }
+                      ]
+                    }
                   ]
                 }
               ]

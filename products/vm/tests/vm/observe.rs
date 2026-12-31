@@ -7,6 +7,7 @@ use keel_vm_agent::names::{HOST_INVENTORY, MACHINE_START, MACHINE_STOP};
 use keel_vm_agent::testing::{Break, HypervisorCall};
 
 use crate::advance::calls;
+use crate::autostart::AGAIN;
 use crate::create::Site;
 use crate::power::{START, STOP};
 use crate::run::times_called;
@@ -16,23 +17,29 @@ use crate::undo::held_at;
 
 const OBSERVE: &str = "vm.machine.observe";
 const PAGE: usize = 200;
-const ON: &str = "running running | create done start - | created,started";
-const OFF: &str = "stopped stopped | create done start - | created,started,stopped";
-const WANTED: &str = "stopped running | create done start - | created,started,stopped";
+pub const ON: &str = "running running | create done start - | created,started";
+pub const OFF: &str = "stopped stopped | create done start - | created,started,stopped";
+pub const WANTED: &str = "stopped running | create done start - | created,started,stopped";
+pub const DOUBT: i64 = 120;
 const LAST: &str = "SELECT concat_ws(' ', kind, reason, node_id = (SELECT id FROM vm_node), \
     operation_id IS NULL, principal IS NULL) FROM vm_machine_event ORDER BY id DESC LIMIT 1";
 
 impl Site {
-    async fn seen_running(&self) -> Id {
+    pub async fn seen_running(&self) -> Id {
         let machine = self.made_and_started().await;
         self.stand.looked().await;
         assert_eq!(self.power(machine).await, ON);
         machine
     }
 
-    fn goes_off(&self, machine: Id, reason: DomainReason) {
+    pub fn goes_off(&self, machine: Id, reason: DomainReason) {
         let hypervisor = self.stand.node.hypervisor();
         hypervisor.power_off(machine.into(), reason);
+    }
+
+    async fn is_seen_off_for_long(&self) {
+        self.stand.looked().await;
+        self.stand.runs_for(DOUBT).await;
     }
 
     fn is_started_by_hand(&self, machine: Id) {
@@ -62,7 +69,10 @@ async fn a_machine_its_guest_switched_off_is_shown_so_once_and_starts_again() {
     let node = &site.stand.node;
     site.goes_off(machine, DomainReason::Guest);
     site.stand.looked().await;
-    site.stand.looked().await;
+    site.stand.runs_for(DOUBT - 1).await;
+    assert_eq!(site.power(machine).await, WANTED);
+    site.stand.runs_for(1).await;
+    site.stand.runs_for(DOUBT).await;
     assert_eq!(site.power(machine).await, OFF);
     assert_eq!(site.told(machine).await, "running,stopped");
     let last = "stopped vm.machine.seen.stopped t t t";
@@ -118,7 +128,7 @@ async fn a_machine_whose_state_is_not_known_gets_the_one_the_node_sees() {
 
     execute(&site.stand.panel, unknown).await;
     site.goes_off(machine, DomainReason::Guest);
-    site.stand.looked().await;
+    site.is_seen_off_for_long().await;
     let off = "stopped stopped | create done start - | created,started,started,stopped";
     assert_eq!(site.power(machine).await, off);
 }
@@ -129,7 +139,7 @@ async fn a_machine_that_is_held_or_was_unknown_runs_and_is_meant_to_be_what_it_w
         let site = Site::at_work().await;
         let machine = site.seen_running().await;
         site.goes_off(machine, DomainReason::Guest);
-        site.stand.looked().await;
+        site.is_seen_off_for_long().await;
         assert_eq!(site.power(machine).await, OFF);
         let update = format!("UPDATE vm_machine SET {change}");
         execute(&site.stand.panel, &update).await;
@@ -141,18 +151,15 @@ async fn a_machine_that_is_held_or_was_unknown_runs_and_is_meant_to_be_what_it_w
 }
 
 #[tokio::test]
-async fn a_machine_that_is_off_since_its_node_was_started_again_is_still_meant_to_run() {
-    for boot in [Some("another-boot".to_owned()), None] {
-        let site = Site::at_work().await;
-        let machine = site.seen_running().await;
-        let node = &site.stand.node;
-        node.facts().change(|facts| facts.boot_id = boot);
-        site.goes_off(machine, DomainReason::Guest);
-        site.stand.looked().await;
-        site.stand.looked().await;
-        assert_eq!(site.power(machine).await, WANTED);
-        assert_eq!(calls(node, MACHINE_START), 1);
-    }
+async fn a_machine_that_went_off_on_a_node_that_does_not_tell_its_boot_is_still_meant_to_run() {
+    let site = Site::at_work().await;
+    let machine = site.seen_running().await;
+    let node = &site.stand.node;
+    node.facts().change(|facts| facts.boot_id = None);
+    site.goes_off(machine, DomainReason::Guest);
+    site.is_seen_off_for_long().await;
+    assert_eq!(site.power(machine).await, WANTED);
+    assert_eq!(calls(node, MACHINE_START), 1);
 }
 
 #[tokio::test]
@@ -161,7 +168,7 @@ async fn a_machine_that_went_off_without_somebody_doing_it_is_still_meant_to_run
         let site = Site::at_work().await;
         let machine = site.seen_running().await;
         site.goes_off(machine, reason);
-        site.stand.looked().await;
+        site.is_seen_off_for_long().await;
         assert_eq!(site.power(machine).await, WANTED, "{reason:?}");
     }
 }
@@ -182,7 +189,7 @@ async fn what_a_node_says_after_it_was_started_again_in_the_middle_of_a_poll_is_
     tokio::join!(site.stand.poll(), in_between);
     assert_eq!(site.power(machine).await, ON);
     site.stand.poll().await;
-    assert_eq!(site.power(machine).await, WANTED);
+    site.comes_to(machine, AGAIN).await;
 }
 
 #[tokio::test]
@@ -217,7 +224,7 @@ async fn what_the_node_does_not_say_for_sure_changes_nothing() {
         execute(panel, &format!("UPDATE vm_machine SET {back}")).await;
     }
     site.stand.poll().await;
-    assert_eq!(site.power(machine).await, OFF);
+    assert_eq!(site.power(machine).await, WANTED);
 }
 
 #[tokio::test]
@@ -294,6 +301,6 @@ async fn a_page_that_does_not_come_leaves_the_machines_of_the_others_as_they_are
 
     site.stand.poll().await;
     for machine in [first, last] {
-        assert_eq!(site.power(machine).await, OFF);
+        assert_eq!(site.power(machine).await, WANTED);
     }
 }

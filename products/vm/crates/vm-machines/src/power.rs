@@ -13,8 +13,8 @@ use crate::view::reached;
 pub(crate) const START: &str = "vm.machine.start";
 pub(crate) const STOP: &str = "vm.machine.stop";
 pub(crate) const CANNOT_START: &str = "operation || !(state in ['stopped', 'unknown'])";
-pub(crate) const CANNOT_STOP: &str =
-    "operation.willStop || (!operation && state in ['stopped', 'error'])";
+pub(crate) const CANNOT_STOP: &str = "operation.willStop || \
+    (!operation && (state == 'error' || (state == 'stopped' && !leftOff)))";
 const HELD: &str = "vm.machine.error.held";
 const UNMADE: &str = "vm.machine.error.unmade";
 const HALF_DELETED: &str = "vm.machine.error.half_deleted";
@@ -27,6 +27,24 @@ const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT vm_machine_stop";
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct Pick {
     pub(crate) id: Id,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "VmMachineLeftOff",
+    rename_all = "camelCase"
+)]
+pub(crate) struct LeftOff {
+    meant_to_run: bool,
+}
+
+impl LeftOff {
+    pub(crate) fn of(machine: &machine::Model, open: Option<&row::Model>) -> Option<Self> {
+        let is_left_off = open.is_none() && machine.is_left_off();
+        is_left_off.then_some(Self { meant_to_run: true })
+    }
 }
 
 pub(crate) fn start_action() -> Action {
@@ -99,6 +117,9 @@ async fn stopped(call: &Call<Pick>) -> Result<()> {
             continue;
         }
         tx.execute_unprepared(RELEASE).await?;
+        if machine.want == DELETED {
+            return Err(KeelError::conflict(HALF_DELETED));
+        }
         if machine.state == State::Error.as_str() {
             return Ok(());
         }

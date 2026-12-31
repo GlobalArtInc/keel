@@ -2,6 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{ActiveModelTrait, Set};
 use keel::sdk::serde_json;
 use keel_vm_addresses::api::Addresses;
+use keel_vm_nodes::api::NodeDirectory;
 
 use crate::close::{
     announce, cancelled, disordered, held, left, noted, stuck, undone, unsure, wants,
@@ -14,6 +15,7 @@ use crate::{machine, secret};
 
 pub(crate) const CHANGE: &str = "vm.machine.operation.change";
 pub(crate) const IO: &str = "host.error.io";
+const AUTOSTARTED: &str = "vm.machine.autostarted";
 const ROUNDS: u8 = 3;
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -153,8 +155,12 @@ async fn started(call: &Call<OperationChange>, open: row::Model) -> Result<Verdi
         return Err(disordered(&open));
     }
     let tx = call.tx()?;
-    if held(tx, &open).await?.is_meant_to_run() {
-        return kept(tx, at(open, Stage::Start)?).await;
+    let machine = held(tx, &open).await?;
+    if machine.is_meant_to_run() {
+        let directory = call.require::<dyn NodeDirectory>()?;
+        let node = directory.node(tx, &machine.node()?).await?;
+        let boot = node.and_then(|node| node.boot_id);
+        return kept(tx, at(open, Stage::Start)?.started_in(boot)?).await;
     }
     if open.is_creation() {
         return done(call, open, None).await;
@@ -183,7 +189,9 @@ async fn refused(
     } else {
         State::Unknown
     };
-    wants(tx, &open.machine_id, State::Stopped.as_str()).await?;
+    if !open.is_autostart()? {
+        wants(tx, &open.machine_id, State::Stopped.as_str()).await?;
+    }
     left(call, open.refused(error, detail), state, error).await?;
     Ok(Verdict::Ended)
 }
@@ -317,6 +325,9 @@ async fn done(
     };
     if is_started {
         change.started_at = Set(Some(now));
+        if let Some(boot) = open.boot() {
+            change.seen_boot = Set(Some(boot.to_owned()));
+        }
     }
     if let Some(machine_type) = machine_type {
         change.machine_type = Set(Some(machine_type.to_owned()));
@@ -326,7 +337,9 @@ async fn done(
         made(call, &open, &machine).await?;
     }
     if let Some(event) = event {
-        noted(tx, &open, &machine, (event, None), now).await?;
+        let is_autostart = is_started && open.is_autostart()?;
+        let reason = is_autostart.then_some(AUTOSTARTED);
+        noted(tx, &open, &machine, (event, reason), now).await?;
     }
     announce(call, &machine)?;
     let open = row::Model {

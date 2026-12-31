@@ -32,6 +32,8 @@ pub struct Model {
     pub seen_rev: Option<i64>,
     pub seen_epoch: Option<i64>,
     pub seen_boot: Option<String>,
+    pub off_seen_at: Option<DateTimeUtc>,
+    pub tried_boot: Option<String>,
     pub restart_needed: bool,
     pub protected: bool,
     pub hold: bool,
@@ -64,6 +66,10 @@ impl Model {
 
     pub(crate) fn is_meant_to_run(&self) -> bool {
         self.want == State::Running.as_str()
+    }
+
+    pub(crate) fn is_left_off(&self) -> bool {
+        self.state == State::Stopped.as_str() && self.is_meant_to_run()
     }
 
     pub(crate) fn node(&self) -> keel::sdk::Result<Id> {

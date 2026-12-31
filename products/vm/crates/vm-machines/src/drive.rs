@@ -27,7 +27,7 @@ use keel_vm_agent::ops::seed::{SeedAddress, SeedSecrets, SeedSources, SeedWriteA
 use keel_vm_agent::spec::{DiskSpec, InterfaceSpec, MachineSpec};
 use keel_vm_images::api::{Delivered, Delivery, Watch};
 use keel_vm_networks::api::Networks;
-use keel_vm_nodes::api::{Nodes, Remote};
+use keel_vm_nodes::api::{NodeDirectory, Nodes, Remote};
 
 use crate::close::{ORDER, disordered};
 use crate::config::MachineConfig;
@@ -73,6 +73,7 @@ pub(crate) struct Links {
     pub(crate) runner: Arc<dyn TaskRunner>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) nodes: Arc<dyn Nodes>,
+    pub(crate) directory: Arc<dyn NodeDirectory>,
     pub(crate) config: Arc<MachineConfig>,
     networks: Arc<dyn Networks>,
     delivery: Arc<dyn Delivery>,
@@ -178,6 +179,7 @@ impl Operations {
             runner: ctx.require::<dyn TaskRunner>()?,
             clock: ctx.require::<dyn Clock>()?,
             nodes: ctx.require::<dyn Nodes>()?,
+            directory: ctx.require::<dyn NodeDirectory>()?,
             config: ctx.config::<MachineConfig>()?,
             networks: ctx.require::<dyn Networks>()?,
             delivery: ctx.require::<dyn Delivery>()?,

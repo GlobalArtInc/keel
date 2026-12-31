@@ -15,7 +15,7 @@ use crate::undo::{LEFT, held_at, meet_at_the_operation};
 
 pub const START: &str = "vm.machine.start";
 pub const STOP: &str = "vm.machine.stop";
-const LIST: &str = "vm.machine.list";
+pub const LIST: &str = "vm.machine.list";
 const HELD: &str = "vm.machine.error.held";
 const UNMADE: &str = "vm.machine.error.unmade";
 const STARTING: &str = "vm.machine.error.busy.start";

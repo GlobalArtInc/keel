@@ -1,4 +1,5 @@
 pub mod api;
+mod autostart;
 mod card;
 mod choices;
 mod close;
@@ -101,6 +102,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(run::run(going))
         .function(run::tend())
         .function(observe::observe())
+        .function(autostart::autostart())
         .function(seal::seal(sealing))
         .function(seal::tend())
         .function(seal::done())
@@ -122,6 +124,9 @@ async fn looked(operations: &Operations, polled: &Polled) -> Result<()> {
     let mut inventory = Inventory::of(links, node);
     if let Err(error) = observe::look(links, polled, &mut inventory).await {
         tracing::error!(%node, error = %error, "what the node says of its machines is not dealt with, the next look at the node tries again");
+    }
+    if let Err(error) = autostart::look(links, polled, &mut inventory).await {
+        tracing::error!(%node, error = %error, "the machines that are off since the node was started again are not started, the next look at the node tries again");
     }
     if let Err(error) = seal::look(links, node, &mut inventory).await {
         tracing::error!(%node, error = %error, "the settings disks that hold secrets are not dealt with, the next look at the node tries again");
