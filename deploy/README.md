@@ -24,6 +24,9 @@ root boundary in [../docs/design/06-host.md](../docs/design/06-host.md).
   account with a uid of 1000 or more that has mail in `/var/mail` or a `~/mail` directory. The
   panel's configuration would replace those settings and hide that mail from IMAP. Install KeelPanel
   on a clean server; `--product dns` installs on such a host too.
+- KeelVM needs Debian 13 on `x86_64` with `/dev/kvm`, and not Proxmox VE. With `vm` among the products the
+  installer looks at that and at every `--storage` and `--bridge` before the confirmation, and stops with
+  nothing installed when one of them does not do, see [A server for machines](#a-server-for-machines).
 - Root.
 - `x86_64`: the channel publishes `keel-<ver>-x86_64-linux-musl.tar.zst` alone. Another
   architecture takes a build of its own through `--binary`.
@@ -59,6 +62,8 @@ Flags:
 | `--release-key <file>` | a public key file (`ed25519 <base64> [comment]`) in place of the embedded key, for a rehearsal channel signed with a rehearsal pair | the embedded key |
 | `--binary <path\|url>` | a bare `keel` binary or the tar.zst artifact of the Build workflow, or an https URL of either, in place of the channel; a `.sha256` file next to it is verified, no manifest signature is | the channel |
 | `--listen <addr:port>` | listen address written to `config.yaml` when it differs from the kernel's default `127.0.0.1:1500`; `<ipv4>:<port>` or `[<ipv6>]:<port>` | `0.0.0.0:1500` |
+| `--storage <name>=<directory>` | with `vm`: a directory on an XFS volume of its own for the disks of machines; may be repeated | the XFS volumes mounted right under `/var/lib/keel-vm` |
+| `--bridge <name>[:untagged][:<VLANs>]` | with `vm`: a bridge machines join and the VLANs they may use on it; may be repeated | the only bridge with a network card |
 | `--node` | make this server a node of a panel installed elsewhere, see [Installing a node](#installing-a-node) | off |
 | `--panel <host:port>` | with `--node`: the address the node calls its panel at | required with `--node` |
 | `--ca sha256:<hex>` | with `--node`: the fingerprint of the authority of the panel | required with `--node` |
@@ -177,6 +182,8 @@ from the release. Run it by hand when the notes of a release ask for it.
    The signed manifest is kept beside the installed version as
    `/opt/keel/versions/<ver>/manifest.json`, where the update path keeps it too. With
    `--binary` the file or URL is taken as it is, the `.sha256` next to it verified when present.
+   With `vm` among the products the binary is then asked whether it carries `vm` and takes the storages
+   and the bridges, and the installer stops here when it does not.
 3. Installs `postgresql` from the distribution when no server answers on
    `/run/postgresql`, enables and starts it, and waits for its socket; an existing server is
    used as it is and the version must be 15 or newer. A pre-existing cluster that is down is
@@ -207,7 +214,9 @@ from the release. Run it by hand when the notes of a release ask for it.
    `policy.uid_range` as `{ from: <first>, to: <last> }`. An `agent.yaml` left by an earlier
    installation is kept as it is and the installer says so, since the operator may have edited
    it; the allotted range is then not written. With `panel` among the products the installer
-   then installs, configures and starts the daemons of the panel (see "Running KeelPanel").
+   then installs, configures and starts the daemons of the panel (see "Running KeelPanel"). With
+   `vm` it runs `keel vm setup` with the storages and the bridges it was given (see "A server for
+   machines"); that step needs neither Postgres nor a running panel.
 9. Installs the four units from `/opt/keel/versions/<version>/deploy/systemd/`, placed there
    from `deploy/systemd/` when the release does not carry them: `keel.service` (the kernel,
    user `keel`, `Type=notify` with `WatchdogSec=60`), `keel-privileged.service` (the one root
@@ -239,7 +248,8 @@ from the release. Run it by hand when the notes of a release ask for it.
     address and how to close it, lists the names the certificate carries — the host name,
     `localhost` and the loopback addresses — and warns that a browser reaching the host by
     another address gets a name warning too. When `listen` is a loopback address the report
-    prints the `ssh -L` command that reaches it from another machine.
+    prints the `ssh -L` command that reaches it from another machine. With `vm` it names what
+    the server still lacks for machines.
 
 The first administrator is created in the browser, not by the installer. A start of the kernel
 that finds no administrator issues a one-time key and logs the setup link
@@ -264,7 +274,7 @@ On a failure after the host was changed the units are stopped, disabled and remo
 place and `uninstall.sh --purge` clears them before another attempt. Steps 3 to 5 are
 idempotent, so a partially prepared host can be purged and installed again. With `--product panel`
 the packages and the configuration of its daemons stay in place as well, and a new attempt
-prepares them again.
+prepares them again. The same goes for what `keel vm setup` did with `--product vm`.
 
 ## What runs, and as whom
 
@@ -1102,6 +1112,27 @@ installs libvirt and QEMU from `trixie-backports`, prepares the storages and nam
 `/etc/keel/agent.yaml`, with the file as it was before the first change kept beside it as
 `agent.yaml.before-vm`. A second run changes nothing.
 
+`install.sh --product vm` runs it for you. With the volume and the bridge in place one command brings the
+panel and a server that is ready for machines:
+
+```
+curl -fsSL https://dl.globalart.hu/keel/install.sh | bash -s -- --product vm --storage local=/var/lib/keel-vm/local --bridge br0:untagged --yes
+```
+
+The volume and the bridge are yours to make, before the installation or after it. This makes the volume, with
+an empty disk of the server in the place of `DISK`:
+
+```
+apt-get update && apt-get install xfsprogs
+mkfs.xfs -L keel-vm /dev/DISK && mkdir -p /var/lib/keel-vm/local && echo "LABEL=keel-vm /var/lib/keel-vm/local xfs defaults,nofail 0 0" >> /etc/fstab && mount /var/lib/keel-vm/local
+```
+
+A `--storage` or a `--bridge` that is not there stops the installer before it installs anything. Without the
+flags it takes what `keel vm setup` finds; when there is no volume or no bridge, the panel is installed all the
+same, the installer prints the lines that make a bridge for this server and names what is missing, and
+`keel vm setup` takes it in later. On a server that is installed already, run `keel vm setup` yourself after
+`keel product enable vm`.
+
 ```
 keel vm setup --check                                    # says what would be done and changes nothing
 keel vm setup                                            # takes the volumes and the only bridge it finds
@@ -1124,7 +1155,11 @@ keel vm setup --bridge br0:untagged:120,200-299          # names a bridge and th
 - When apt does not work with the source the command adds, as when the server names `trixie-backports` with
   another `Signed-By`, the command takes the source away again and says what to change.
 
-`keel agent check --stage running --product vm` tells afterwards whether the server is ready.
+`keel agent check --stage running --product vm`, run as root, tells afterwards whether the server is ready:
+KVM, the version of libvirt, AppArmor, the storages and whether they clone files, the bridges and whether they
+filter VLANs, the hold of the packages, and who besides root is in the group `libvirt`. On a node `keel doctor`
+shows the same rows. On the server of a panel it does not, since there it runs as the user `keel`, who reads
+neither `agent.yaml` nor the socket of libvirt.
 
 ## Trying the installer in a container
 
