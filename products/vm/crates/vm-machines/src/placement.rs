@@ -95,12 +95,10 @@ impl Reason {
 
 impl Candidate {
     pub(crate) fn spare_mib(&self) -> Option<i64> {
-        let is_unheard = self
-            .card
+        self.card
             .refusals
-            .iter()
-            .any(|refusal| matches!(refusal, Refusal::Unknown | Refusal::Unreachable));
-        (!is_unheard).then(|| (self.free_mib() - OVERHEAD_MIB).max(0))
+            .is_empty()
+            .then(|| (self.free_mib() - OVERHEAD_MIB).max(0))
     }
 
     fn free_mib(&self) -> i64 {

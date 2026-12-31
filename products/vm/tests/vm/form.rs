@@ -156,6 +156,23 @@ async fn an_administrator_sees_the_place_a_creation_takes_and_nobody_else_sees_a
 }
 
 #[tokio::test]
+async fn a_node_that_takes_no_machine_tells_neither_free_memory_nor_free_storage() {
+    let site = Site::new().await;
+    execute(&site.stand.panel, "UPDATE vm_node SET maintenance = TRUE").await;
+    let reply = site
+        .fill(Who::Admin, "vcpu", json!({ "source": null }))
+        .await;
+    let node = json!([{
+        "id": MAIN,
+        "name": "node-1",
+        "reason": "The node is in maintenance",
+        "freeMemoryMib": null,
+        "storages": [],
+    }]);
+    assert_eq!(data(&reply)["nodes"], node);
+}
+
+#[tokio::test]
 async fn the_place_the_form_tells_is_the_one_the_next_creation_takes_wherever_it_moves() {
     let site = Site::new().await;
     let local = site.row("SELECT id FROM vm_node_storage").await;
