@@ -14,12 +14,13 @@ bridge br0 without a port of its own.
 neighbour, neighbour_rebooted: a server where libvirt of Debian runs a machine of somebody else.
 bridge <netplan|ifupdown>, advice, apply, bridged, bridge_rebooted: the lines keel vm setup
 --check prints for a bridge, put into the settings of the network as they are.
+machine: the panel makes machines on this server, machine.sh has the checks.
 EOF
 }
 
 case "${1:-}" in
   setup|setup_rebooted|volume_gone|volume_back|neighbour|neighbour_rebooted) ;;
-  bridge|advice|apply|apply_now|bridged|bridge_rebooted) ;;
+  bridge|advice|apply|apply_now|bridged|bridge_rebooted|machine) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -42,6 +43,7 @@ OFFERED=/etc/apt/sources.list.d
 FOREIGN=$OFFERED/stand-foreign.sources
 NEWER=/srv/stand-newer
 GUESTS=/var/lib/stand-guests
+OF_LIBVIRTD=(libvirtd.service libvirtd.socket libvirtd-ro.socket libvirtd-admin.socket)
 BY_BRIDGE="<interface type='bridge'><source bridge='br0'/><model type='virtio'/></interface>"
 BY_LIBVIRT="<interface type='network'><source network='default'/><model type='virtio'/></interface>"
 SAID=
@@ -268,6 +270,45 @@ is_cut_off() {
   wait "$setup" || true
   dpkg-query -W libvirt-daemon && cmp out/policy "$POLICY" && [ -e "$MARKS/libvirtd.service.installed" ]
 }
+asks_libvirt_all_along() {
+  python3 -I - >/dev/null 2>&1 <<'EOF' &
+import socket
+import time
+
+while True:
+    with socket.socket(socket.AF_UNIX) as asked:
+        try:
+            asked.connect("/run/libvirt/libvirt-sock")
+        except OSError:
+            pass
+    time.sleep(0.05)
+EOF
+  ASKING=$!
+}
+counts_starts_for_five_minutes() {
+  local unit
+  for unit in "${OF_LIBVIRTD[@]}"; do
+    install -d "/run/systemd/system/$unit.d"
+    printf '[Unit]\nStartLimitIntervalSec=5min\n' >"/run/systemd/system/$unit.d/stand.conf"
+  done
+  run_fact systemctl daemon-reload
+}
+counts_starts_as_before() {
+  local unit
+  for unit in "${OF_LIBVIRTD[@]}"; do
+    rm -r "/run/systemd/system/$unit.d"
+  done
+  run_fact systemctl daemon-reload
+}
+is_started_too_often() {
+  local i
+  for i in 1 2 3 4 5 6 7 8 9; do
+    systemctl restart libvirtd.service || break
+    log "start $i of libvirtd went through"
+  done
+  [ "$(systemctl show --value --property StartLimitIntervalUSec libvirtd.service)" = 5min ] \
+    && [ "$(systemctl show --value --property Result libvirtd.service)" = start-limit-hit ]
+}
 goes_on() { ends_well "${FLAGS[@]}" && says '==> restart libvirtd.service' && says "==> write $POLICY"; }
 has_no_marks() { [ "$(ls "$MARKS")" = lock ]; }
 packages_from_backports() {
@@ -360,11 +401,19 @@ phase_setup() {
   meets_a_foreign_source
 
   systemctl show --value --property MainPID keel-privileged.service >out/agent-pid
+  counts_starts_for_five_minutes
+  asks_libvirt_all_along
   verdict I1 "keel vm setup killed after libvirt was installed" \
     "libvirt is there, agent.yaml as before, the restart is marked" "it is not so" is_cut_off
+  verdict I4 "libvirtd, asked for all along while it was installed and restarted by hand" \
+    "systemd starts it no more for five minutes" \
+    "it still does, so what follows would prove nothing" \
+    is_started_too_often
   verdict I2 "the same command once more" "it restarts libvirtd, writes agent.yaml and ends well" \
     "it does not" goes_on
+  kill "$ASKING" || true
   verdict I3 "the marks of what was due" "gone" "one is left" has_no_marks
+  counts_starts_as_before
 
   verdict P1 "apt-get check" "every dependency is met" "one is not" apt-get check
   verdict P2 "what came from backports" "libvirt, QEMU and SeaBIOS alone" "something else as well" \
@@ -705,6 +754,8 @@ keep_journal() {
     -u systemd-networkd.service -u networking.service -u cloud-init-local.service \
     >"out/logs/$phase-journal.log" 2>&1 || true
 }
+# shellcheck source=hack/vm-stand/machine.sh
+. ./machine.sh
 trap keep_journal EXIT
 set -e
 "phase_$phase" "$@"

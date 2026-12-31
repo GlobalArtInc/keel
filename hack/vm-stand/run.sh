@@ -10,11 +10,11 @@ READY="kvm libvirt isolation storages bridges"
 
 usage() {
   cat <<EOF
-usage: hack/vm-stand/run.sh <setup|neighbour|bridge|bridge-static|bridge-ifupdown>
+usage: hack/vm-stand/run.sh <setup|neighbour|bridge|bridge-static|bridge-ifupdown|machine>
        hack/vm-stand/run.sh --fetch
 
 Proves keel vm setup on a real Debian 13 with a real libvirt: a throwaway machine in QEMU
-that has /dev/kvm of its own, a second disk of 16 GiB and one network card. It needs
+that has /dev/kvm of its own, a second disk and one network card. It needs
 \$STAND_KEEL, a directory with the binary keel, built with the product vm, and the directory
 deploy. Output goes to \$STAND_OUT: results.md and logs/.
 
@@ -27,6 +27,9 @@ bridge, bridge-static, bridge-ifupdown: the lines keel vm setup --check prints f
 put into the settings of the network as they are, over a lease in netplan, over a fixed address
 in netplan and over ifupdown; cloud-init writes its settings again at every start. The machine
 has to stay in reach by SSH, after a reboot too.
+machine: the panel of a server keel vm setup prepared brings images of the catalogue from the mirrors
+of their distributions, makes a machine and is let into its guest by SSH, takes a second one back in
+the middle of its creation, and measures the least memory the images start with.
 
 When the server does not come back the scenario ends there, and a check that was not reached is
 a FAIL that says not proven. --fetch only downloads and
@@ -39,12 +42,13 @@ numbered() {
   for id in $READY; do printf '%s-%s ' "$prefix" "$id"; done
 }
 scenario=${1:-}
+volume_size=16G
 case "$scenario" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
   setup)
     mem=6144
-    wanted="K1 K2 K3 A1 A2 S1 S2 S3 S4 S5 S6 F1 F2 F3 F4 F5 N1 B1 B2 B3 B4 B5 I1 I2 I3
+    wanted="K1 K2 K3 A1 A2 S1 S2 S3 S4 S5 S6 F1 F2 F3 F4 F5 N1 B1 B2 B3 B4 B5 I1 I4 I2 I3
       P1 P2 P3 P4 $(numbered C) C-hold C-all C-agent C-probe R1 R2 R3 R4 A3 P5 P6 P7 P8 P9
       U1 U2 U3 T0 T1 $(numbered T) T2 W1 W2 W3 W4 W5 W6 W7 W8 W9 V0 V1 $(numbered V) V2"
     ;;
@@ -56,6 +60,13 @@ case "$scenario" in
   bridge|bridge-static|bridge-ifupdown)
     mem=3072
     wanted="K1 L0 L1 L2 L3 L4 L5 L6 L7 M0 M1 M2"
+    ;;
+  machine)
+    mem=8192
+    CPUS=4
+    volume_size=32G
+    wanted="K1 K3 F1 F2 F3 F4 F5 N1 Q1 $(numbered Q) D1 D2 D3 D4 D5 E1 E2 M1 M2 M3 M4 M5 M6 M7 M8 M9
+      X1 X2 X3 X4 X5 Y1 E3 E4 Y2"
     ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -119,7 +130,7 @@ make_disks() {
   esac
   make_seed stand "$WORK/seed.img" "$network"
   qemu-img create -q -f qcow2 -b "$CACHE/$IMAGE" -F qcow2 "$WORK/disk.qcow2" "$DISK"
-  qemu-img create -q -f qcow2 "$WORK/volume.qcow2" 16G
+  qemu-img create -q -f qcow2 "$WORK/volume.qcow2" "$volume_size"
 }
 power_on() {
   local -a volume=()
@@ -166,6 +177,7 @@ send() {
   inside 'rm -rf /root/stand && mkdir -p /root/stand/bin'
   tar -C "$PWD" -cf - . | inside 'tar -C /root/stand -xf -'
   tar -C ../containers-stand -cf - lib.sh | inside 'tar -C /root/stand -xf -'
+  tar -C ../../products/vm/crates/vm-images -cf - catalog.json | inside 'tar -C /root/stand -xf -'
   tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -'
 }
 send_the_guest() {
@@ -228,6 +240,7 @@ run_scenario() {
     neighbour) neighbour ;;
     bridge|bridge-static) bridge netplan ;;
     bridge-ifupdown) bridge ifupdown ;;
+    machine) phase machine ;;
   esac
 }
 

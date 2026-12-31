@@ -1617,8 +1617,13 @@ entry is the one to change then.
 A restart of `libvirtd` that is due is marked in `/run/keel-setup` before what makes it due, the installation
 or the closing of a socket, and the mark goes after the restart. So a run cut off between the two leaves the
 next one something to do, and a daemon that still listens at a closed socket does not pass for a finished
-setup. When machines of others have come in between, the daemon is not restarted for the socket, and the
-command says that it still listens.
+setup. While the packages are installed, the sockets of libvirt listen before its user is there, and whoever
+asks then, the probe of the agent for one, has systemd start a `libvirtd` that ends at once, until it starts it no
+more. So a restart refused as `start-limit-hit` is asked for once more after `systemctl reset-failed`, for the
+sockets too: a restart brings them along, systemd counts their starts as well, and a `libvirtd` nobody asks ends
+after two minutes, so without its socket it would not come back. Any other failure is told as it is. When
+machines of others have come in between, the daemon is not restarted for the socket, and the command says that
+it still listens.
 
 A server without a volume or a bridge is a success: the section is there, and the last lines say what is
 missing and which command adds it. After a run these lines are the rows of the stage `running`. When any

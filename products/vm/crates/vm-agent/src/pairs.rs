@@ -179,7 +179,9 @@ impl Drop for Joined<'_> {
         if left.is_empty() {
             return;
         }
-        if let Err(error) = batch(IP, &left) {
+        if let Err(error) = batch(IP, &left)
+            && self.0.iter().any(|pair| interface(&pair.port).exists())
+        {
             tracing::warn!(%error, "the pair of a question goes with its network and not at once");
         }
     }
