@@ -55,6 +55,7 @@ function usedAt(tab: PhxTab): number {
       [label]="label()"
       [placeholder]="placeholder()"
       [shortcutIgnore]="ignored"
+      [perGroup]="8"
       [groups]="groups()"
       (choose)="choose($event)"
     />
@@ -160,10 +161,9 @@ export class KeelFindComponent {
   }
 
   private sectionItem(hit: MenuHit): PhxPaletteItem {
-    const label = hit.parts.map((part) => part.text).join('');
     const run: FindRun = (newTab) => {
       if (newTab) {
-        const { func, url, icon } = hit;
+        const { func, url, label, icon } = hit;
         void this.workspace.openInNewTab({ func, url, label, icon, problem: null, tabs: [] });
       } else {
         void this.product.openHit(hit);
@@ -171,7 +171,7 @@ export class KeelFindComponent {
     };
     return {
       id: `${hit.area}|${hit.key}`,
-      label,
+      label: hit.label,
       icon: hit.icon ?? undefined,
       place: placeOf([hit.place]),
       newTab: true,

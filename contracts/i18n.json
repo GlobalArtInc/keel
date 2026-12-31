@@ -33,6 +33,7 @@
         "keel.menu.logs",
         "keel.menu.tasks",
         "keel.shell.menu.all",
+        "keel.shell.menu.found",
         "task.menu.queue",
         "backup.storage.done",
         "backup.storage.error.held",

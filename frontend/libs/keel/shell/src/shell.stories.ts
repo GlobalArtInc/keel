@@ -613,13 +613,8 @@ export const CompactHeader: Story = {
     await canvas.findByRole('tree', { name: 'Accounts' });
     const header = canvasElement.querySelector<HTMLElement>('phx-sidebar .panel > .header');
     await expect(header?.offsetHeight).toBe(HEADER_HEIGHT);
-    const controls = canvasElement.querySelectorAll<HTMLElement>(
-      'keel-menu-head phx-sidebar-search, phx-sidebar .actions button.pin',
-    );
-    await expect([...controls].map((control) => control.offsetHeight)).toEqual([
-      CONTROL_SIZE,
-      CONTROL_SIZE,
-    ]);
+    const pin = found(canvasElement, 'phx-sidebar .actions button.pin');
+    await expect(pin.offsetHeight).toBe(CONTROL_SIZE);
     await expect(found(canvasElement, 'keel-menu-head h2')).toHaveTextContent('Account');
   },
 };

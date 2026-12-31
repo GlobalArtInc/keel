@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, Messages } from '@globalart/keel/meta';
-import { KeelWorkspace, keelProviders } from '@globalart/keel/shell';
+import { KeelRailComponent, KeelWorkspace, keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient } from '@globalart/keel/testing';
-import { PhxTabsService } from '@globalart/phoenix-ui';
+import { PhxLayoutState, PhxPaletteTriggerComponent, PhxTabsService } from '@globalart/phoenix-ui';
 
 const BOOT = resolve(__dirname, '../../../../../../contracts/fixtures/boot.json');
 const ZONES = '/f/dns.zone.list';
@@ -34,6 +35,7 @@ const EN: Messages = {
         sections: 'Sections',
         actions: 'Actions',
         go: 'Go to the tab',
+        field: 'Go to…',
       },
     },
   },
@@ -131,6 +133,11 @@ function found(): string[] {
   return options.map((option) => option.textContent?.trim() ?? '');
 }
 
+function magnifier(fixture: Fixture): HTMLElement | null {
+  const root = fixture.nativeElement as HTMLElement;
+  return root.querySelector<HTMLElement>('phx-rail-item[data-rail="find"] button');
+}
+
 function tabCount(): number {
   return TestBed.inject(PhxTabsService).tabs().length;
 }
@@ -167,15 +174,36 @@ describe('the search over the whole panel', () => {
     terminal.remove();
   });
 
-  it('opens from the rail button, which names the keys', async () => {
+  it('opens from the field of the tab strip, which stands on the home page too', async () => {
+    const fixture = await start();
+    const trigger = fixture.debugElement.query(By.directive(PhxPaletteTriggerComponent));
+    const button = trigger.nativeElement as HTMLElement;
+    expect(button.closest('phx-tab-bar')).not.toBeNull();
+    expect(trigger.componentInstance.label()).toBe('Go to…');
+    button.click();
+    await settle(fixture);
+    expect(palette()).not.toBeNull();
+  });
+
+  it('keeps the magnifier of the rail for a phone alone', async () => {
     const fixture = await start(ZONES);
-    const button = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
-      'phx-rail-item[data-rail="find"] button',
-    );
+    expect(magnifier(fixture)).toBeNull();
+
+    const rail = fixture.debugElement.query(By.directive(KeelRailComponent));
+    rail.injector.get(PhxLayoutState).mobile.set(true);
+    await settle(fixture);
+    const button = magnifier(fixture);
     expect(button?.getAttribute('aria-label')).toBe('Search (Ctrl+K)');
     button?.click();
     await settle(fixture);
     expect(palette()).not.toBeNull();
+  });
+
+  it('has no search field in the menu', async () => {
+    const fixture = await start(ZONES);
+    const menu = (fixture.nativeElement as HTMLElement).querySelector('phx-sidebar');
+    expect(menu?.querySelector('keel-menu-head')).not.toBeNull();
+    expect(menu?.querySelectorAll('input, phx-sidebar-search')).toHaveLength(0);
   });
 
   it('offers the other tabs, the latest first, and the actions before a word is typed', async () => {

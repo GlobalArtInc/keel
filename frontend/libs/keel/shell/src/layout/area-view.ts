@@ -11,17 +11,12 @@ export interface AreaLink {
   divided: boolean;
 }
 
-export interface HitPart {
-  text: string;
-  match: boolean;
-}
-
 export interface MenuHit {
   area: string;
   key: string;
   func: string;
   url: string;
   icon: PhxIconName | null;
-  parts: HitPart[];
+  label: string;
   place: string;
 }

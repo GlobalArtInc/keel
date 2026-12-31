@@ -113,18 +113,6 @@ describe('what a search finds', () => {
     expect(funcs('users', sources)).toEqual(['by.start', 'by.middle', 'by.place']);
   });
 
-  it('a name cut at what matched', () => {
-    const sources = [source('by.name', 'Users of users', 'Hosting')];
-    expect(searchHits('users', sources)[0].parts).toEqual([
-      { text: 'Users', match: true },
-      { text: ' of ', match: false },
-      { text: 'users', match: true },
-    ]);
-    expect(searchHits('host', sources)[0].parts).toEqual([
-      { text: 'Users of users', match: false },
-    ]);
-  });
-
   it('nothing for an empty query', () => {
     expect(searchHits('  ', SOURCES)).toEqual([]);
   });

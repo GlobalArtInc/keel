@@ -3,10 +3,9 @@ import { PhxLayoutComponent } from '@globalart/phoenix-ui';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
 import { expect, waitFor } from 'storybook/test';
 import en from '../../../../../../crates/kernel/i18n/en.json';
-import type { AreaLink, MenuHit } from './area-view';
+import type { AreaLink } from './area-view';
 import { KeelAreasComponent } from './areas.component';
 import { KeelMenuHeadComponent } from './menu-head.component';
-import { KeelMenuHitsComponent } from './menu-hits.component';
 import type { BrandView } from './sidebar';
 
 interface PartsArgs {
@@ -14,8 +13,6 @@ interface PartsArgs {
   brand: BrandView;
   home: boolean;
   name: string | null;
-  query: string;
-  hits: MenuHit[];
 }
 
 const BRAND: BrandView = {
@@ -48,32 +45,11 @@ const AREAS: AreaLink[] = [
   area('settings', 'Settings', { icon: 'sliders-horizontal' }),
 ];
 
-function users(part: string, func: string, icon: MenuHit['icon'], place: string): MenuHit {
-  return {
-    area: part,
-    key: func,
-    func,
-    url: `/f/${func}`,
-    icon,
-    parts: [{ text: 'Users', match: true }],
-    place,
-  };
-}
-
-const HITS: MenuHit[] = [
-  users('hosting', 'hosting.user.list', 'users', 'Hosting'),
-  users('hosting', 'hosting.database_user.list', 'database', 'Hosting, Databases'),
-  users('settings', 'keel.principal.list', 'key', 'Settings, Access'),
-];
-
 const COLUMNS = `
   <div style="display: flex; height: 640px">
     <keel-areas [areas]="areas" [brand]="brand" [home]="home" />
     <div style="width: 200px; padding: 12px 9px 24px 5px">
-      <keel-menu-head [name]="name" [brand]="brand" [query]="query" />
-      @if (query) {
-        <keel-menu-hits style="margin-top: 12px" [hits]="hits" />
-      }
+      <keel-menu-head [name]="name" [brand]="brand" />
     </div>
   </div>
 `;
@@ -97,16 +73,11 @@ const meta: Meta<PartsArgs> = {
   title: 'Shell/AreasParts',
   decorators: [
     moduleMetadata({
-      imports: [
-        KeelAreasComponent,
-        KeelMenuHeadComponent,
-        KeelMenuHitsComponent,
-        PhxLayoutComponent,
-      ],
+      imports: [KeelAreasComponent, KeelMenuHeadComponent, PhxLayoutComponent],
     }),
     withKeel({ messages: en }),
   ],
-  args: { areas: AREAS, brand: BRAND, home: false, name: 'Hosting', query: '', hits: [] },
+  args: { areas: AREAS, brand: BRAND, home: false, name: 'Hosting' },
   render: (args) => ({ props: args, template: COLUMNS }),
 };
 
@@ -132,14 +103,6 @@ export const Home: Story = {
   args: {
     home: true,
     areas: AREAS.map((link) => ({ ...link, current: false, shown: false })),
-  },
-};
-
-export const ThreeUsersFound: Story = {
-  args: { query: 'users', hits: HITS },
-  play: async ({ canvasElement }) => {
-    await waitFor(() => expect(canvasElement.querySelectorAll('a.hit mark')).toHaveLength(3));
-    await expect(canvasElement.querySelector('phx-sidebar-search')).toHaveClass('expanded');
   },
 };
 

@@ -240,23 +240,33 @@ function homeSign(fixture: Fixture): HTMLElement | null {
   return element.querySelector<HTMLElement>('keel-areas a[data-home]');
 }
 
-function searchField(fixture: Fixture): HTMLInputElement {
-  const field = find(fixture, 'keel-menu-head phx-sidebar-search input');
-  if (!(field instanceof HTMLInputElement)) {
-    throw new Error('no search field in the menu');
-  }
-  return field;
+function palette(): HTMLElement | null {
+  return document.body.querySelector<HTMLElement>('phx-modal');
 }
 
 async function type(fixture: Fixture, value: string): Promise<void> {
-  const field = searchField(fixture);
+  document.body.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+  );
+  await settle(fixture);
+  const field = palette()?.querySelector('input');
+  if (!field) {
+    throw new Error('the search window is not open');
+  }
   field.value = value;
   field.dispatchEvent(new Event('input'));
   await settle(fixture);
 }
 
-function hit(fixture: Fixture, func: string): HTMLElement | null {
-  return find(fixture, `keel-menu-hits a[data-hit="${func}"]`);
+function hit(label: string): HTMLElement {
+  const options = [...(palette()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
+  const found = options.find(
+    (option) => option.querySelector('.option__label')?.textContent?.trim() === label,
+  );
+  if (found === undefined) {
+    throw new Error(`the search has not found ${label}`);
+  }
+  return found;
 }
 
 async function browse(fixture: Fixture, area: string): Promise<void> {
@@ -542,16 +552,16 @@ describe('the menu of a product', () => {
     const { fixture } = await render();
     await go(fixture, '/f/hosting.site.list');
     await type(fixture, 'pods');
-    await click(fixture, hit(fixture, 'kube.pod.list'));
+    await click(fixture, hit('Pods'));
     expect(url()).toBe('/f/kube.pod.list?cluster=c2');
-    expect(find(fixture, 'keel-menu-hits')).toBeNull();
+    expect(palette()).toBeNull();
   });
 
   it('opens a found entry in the current tab of its product', async () => {
     const { fixture } = await render();
     await go(fixture, '/f/kube.node.list?cluster=c1');
     await type(fixture, 'pods');
-    await click(fixture, hit(fixture, 'kube.pod.list'));
+    await click(fixture, hit('Pods'));
     expect(tabIds()).toEqual(['/kube/resources/kube.pod.list']);
   });
 
@@ -559,7 +569,7 @@ describe('the menu of a product', () => {
     const { fixture } = await render([]);
     await go(fixture, '/f/hosting.site.list');
     await type(fixture, 'pods');
-    await click(fixture, hit(fixture, 'kube.pod.list'));
+    await click(fixture, hit('Pods'));
     expect(url()).toBe('/f/kube.cluster.list');
   });
 
@@ -693,7 +703,7 @@ describe('the menu of a product', () => {
     );
     await go(fixture, '/f/hosting.site.list');
     await type(fixture, 'pods');
-    await click(fixture, hit(fixture, 'kube.pod.list'));
+    await click(fixture, hit('Pods'));
     expect(TestBed.inject(Router).url).toBe('/f/kube.cluster.list');
   });
 
@@ -704,7 +714,7 @@ describe('the menu of a product', () => {
     holdOptions(client, NEVER);
     await go(fixture, '/f/hosting.site.list');
     await type(fixture, 'pods');
-    await click(fixture, hit(fixture, 'kube.pod.list'));
+    await click(fixture, hit('Pods'));
     expect(TestBed.inject(Router).url).toBe('/f/kube.pod.list?cluster=c2');
   });
 
@@ -714,7 +724,7 @@ describe('the menu of a product', () => {
     holdOptions(client, slow);
     await go(fixture, '/f/hosting.site.list');
     await type(fixture, 'pods');
-    await click(fixture, hit(fixture, 'kube.pod.list'));
+    await click(fixture, hit('Pods'));
     await go(fixture, '/f/dns.zone.list');
     slow.next(okEnvelope({ data: CLUSTERS, more: false }));
     await settle(fixture);
@@ -735,16 +745,6 @@ describe('the menu of a product', () => {
     await click(fixture, link(fixture, 'kube.node.list'));
     expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c1');
     expect(remembered(boot)).toBe('c2');
-  });
-
-  it('forgets the search of the menu when another area is shown', async () => {
-    const { fixture } = await render();
-    await go(fixture, '/f/kube.node.list');
-    await type(fixture, 'pods');
-    expect(find(fixture, 'keel-menu-hits')).not.toBeNull();
-    await go(fixture, '/f/hosting.site.list');
-    expect(find(fixture, 'keel-menu-hits')).toBeNull();
-    expect(searchField(fixture).value).toBe('');
   });
 
   it('has no second choice without a value of the first', async () => {
@@ -1153,8 +1153,10 @@ describe('a branch of the menu that grows', () => {
     const { fixture } = await renderGrown();
     await go(fixture, '/f/kube.node.list');
     await type(fixture, 'issuer');
-    const found = find(fixture, `keel-menu-hits a[href="${kindList(ISSUERS)}"]`);
-    expect(found?.querySelector('.place')?.textContent).toBe('Kubernetes, cert-manager.io');
+    const found = hit('Issuer');
+    expect(found.querySelector('.option__place')?.textContent?.trim()).toBe(
+      'Kubernetes, cert-manager.io',
+    );
     await click(fixture, found);
     expect(url()).toBe(kindList(ISSUERS));
   });
