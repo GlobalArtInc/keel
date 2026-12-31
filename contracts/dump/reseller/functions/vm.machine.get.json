@@ -168,12 +168,16 @@
           },
           "canCancel": {
             "type": "boolean"
+          },
+          "willStop": {
+            "type": "boolean"
           }
         },
         "required": [
           "kind",
           "since",
-          "canCancel"
+          "canCancel",
+          "willStop"
         ]
       },
       "VmOperationKind": {
@@ -202,6 +206,71 @@
   "ui": {
     "title": "vm.machine.get.title",
     "actions": [
+      {
+        "id": "start",
+        "role": "button",
+        "function": "vm.machine.start",
+        "icon": "play",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "empty": "disks"
+            },
+            {
+              "truthy": "operation"
+            },
+            {
+              "not": {
+                "in": [
+                  "state",
+                  [
+                    "stopped",
+                    "unknown"
+                  ]
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "stop",
+        "role": "button",
+        "function": "vm.machine.stop",
+        "icon": "power-off",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "or": [
+            {
+              "truthy": "operation.willStop"
+            },
+            {
+              "and": [
+                {
+                  "not": {
+                    "truthy": "operation"
+                  }
+                },
+                {
+                  "in": [
+                    "state",
+                    [
+                      "stopped",
+                      "error"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
       {
         "id": "cancel",
         "role": "button",

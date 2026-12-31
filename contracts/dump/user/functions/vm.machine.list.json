@@ -131,6 +131,16 @@
               "string",
               "null"
             ]
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VmMachineGoing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -153,6 +163,42 @@
           "suspended",
           "error",
           "unknown"
+        ]
+      },
+      "VmMachineGoing": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/$defs/VmOperationKind"
+          },
+          "willStop": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "willStop"
+        ]
+      },
+      "VmOperationKind": {
+        "type": "string",
+        "enum": [
+          "create",
+          "start",
+          "shutdown",
+          "restart",
+          "stop",
+          "resume",
+          "edit",
+          "grow",
+          "reinstall",
+          "delete",
+          "move",
+          "snapshot",
+          "revert",
+          "snapshot_delete",
+          "restore",
+          "recover"
         ]
       },
       "Notice": {
@@ -360,9 +406,73 @@
         "params": {
           "machine_id": "$id"
         }
+      },
+      {
+        "id": "start",
+        "role": "button",
+        "function": "vm.machine.start",
+        "icon": "play",
+        "params": {
+          "id": "$id"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "truthy": "operation"
+            },
+            {
+              "not": {
+                "in": [
+                  "state",
+                  [
+                    "stopped",
+                    "unknown"
+                  ]
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "stop",
+        "role": "button",
+        "function": "vm.machine.stop",
+        "icon": "power-off",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "or": [
+            {
+              "truthy": "operation.willStop"
+            },
+            {
+              "and": [
+                {
+                  "not": {
+                    "truthy": "operation"
+                  }
+                },
+                {
+                  "in": [
+                    "state",
+                    [
+                      "stopped",
+                      "error"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
       }
     ],
     "row_actions": [
+      "start",
+      "stop",
       "history"
     ],
     "empty": {
