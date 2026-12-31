@@ -10,6 +10,7 @@ use keel_vm_nodes::api::NodeDirectory;
 
 use crate::close::CANCEL;
 use crate::delete::{CANNOT_DELETE, delete_action};
+use crate::listing::LIST;
 use crate::operation::{self, OperationKind};
 use crate::power::{CANNOT_START, CANNOT_STOP, LeftOff};
 use crate::state::State;
@@ -77,7 +78,7 @@ struct MachineView {
     seed: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     epoch: Option<i64>,
-    created_at: DateTime<Utc>,
+    made_at: DateTime<Utc>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     deleted_at: Option<DateTime<Utc>>,
     id: String,
@@ -146,7 +147,7 @@ async fn card_lines(
     Ok(lines)
 }
 
-async fn owner_of(call: &Call<Pick>, account: &str) -> Result<String> {
+pub(crate) async fn owner_of<P: Send + Sync>(call: &Call<P>, account: &str) -> Result<String> {
     let answer = match call.invoke(ACCOUNTS, json!({ "values": [account] })).await {
         Err(error) if error.code() == ErrorCode::Forbidden => return Ok(account.to_owned()),
         answer => answer?,
@@ -264,11 +265,11 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
         protected: machine.protected,
         seed,
         epoch: admin.then_some(machine.epoch),
-        created_at: machine.created_at,
+        made_at: machine.created_at,
         deleted_at: machine.deleted_at.filter(|_| admin),
         name: machine.name,
         cpu_level: machine.cpu_level,
-        firmware: machine.firmware,
+        firmware: machine.firmware.to_uppercase(),
         id: machine.id,
     })
 }
@@ -280,6 +281,8 @@ pub(crate) fn get() -> FunctionDef {
         .owned::<machine::Entity>()
         .key("id")
         .ui(ObjectScreen::new("vm.machine.get.title")
+            .invalidate_on(["vm.machine.*"])
+            .after(LIST)
             .action(
                 power::start_action()
                     .params([("id", "$screen.params.id")])
@@ -299,7 +302,7 @@ pub(crate) fn get() -> FunctionDef {
                     .hidden_if("!operation.canCancel"),
             )
             .action(
-                delete_action(None)
+                delete_action()
                     .params([("id", "$screen.params.id")])
                     .hidden_if(&format!("empty(disks) || {CANNOT_DELETE}")),
             ))

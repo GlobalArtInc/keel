@@ -3437,9 +3437,10 @@ every limit that is set, memory and disks in MiB; `pools`, what the account is o
 the smallest disk and the login. A newly chosen network brings the first pool of either version that has a free address,
 of IPv4 only while the limit leaves an address; nothing else does, so a pool that was cleared stays so when a refused
 creation asks the form again. A pool, a network, a node or a storage that is no longer offered is taken back. An
-administrator gets `nodes` too, each with the reason it does not fit, and `place`, the node and the storage the creation
-would take by the same rules; for the rest both are empty, the form has neither field, and no text says that a node
-exists.
+administrator gets `nodes` too, each with the reason it does not fit, with `freeMemoryMib`, the largest memory one more
+machine could have there, and with `storages`, the `freeMib` of every storage of the node that is there; a node that has
+not been heard has neither. They get `place` as well, the node and the storage the creation would take by the same
+rules; for the rest both are empty, the form has neither field, and no text says that a node exists.
 
 `vm.machine.network.options`, `vm.machine.pool.options` and `vm.machine.image.options` offer what the account named in
 the scope of the request may use, the account of the caller when none is named, and nothing for an account the caller
@@ -3555,6 +3556,14 @@ has confirmed all four the machine counts in the limits and its addresses stay a
 silent and however often the panel is stopped. Then one transaction gives the machine its `deleted_at` and the state
 `stopped`, deletes its disks, its cards with their addresses and its secrets, lets the addresses rest, writes `deleted`
 to the history and ends the operation as `done`. The disks lie in the trash of the node for a day.
+
+Before the call the panel asks `vm.machine.delete.preview`, which words the confirmation: the disk and that it is erased
+in a day, the addresses, and the place in the limits that is freed once the node has confirmed, left out for a machine of
+the root account, which has no limits. The person types the name of the machine, in the list and on the card.
+
+The card follows `vm.machine.*`, so it shows every change of the state without being reloaded; the steps inside one
+operation emit no event and are seen at its end. It declares the list as `ui.after`: whoever no longer finds the machine
+once it is deleted, a client or a reseller, is taken there, while an administrator keeps the card with `deletedAt`.
 
 A step the node refuses for good ends the deletion as `failed`, and the machine is in `error` with all it holds, the
 limits and the addresses too. The reason is `vm.machine.error.still_on` when the machine may run, and the refusal of the

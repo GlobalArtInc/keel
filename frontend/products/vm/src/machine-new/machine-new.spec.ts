@@ -30,6 +30,8 @@ const NETWORK = '01J9ZX0000000000000000NET1';
 const POOL4 = '01J9ZX00000000000000000P41';
 const POOL6 = '01J9ZX00000000000000000P61';
 const MACHINE = '01J9ZX0000000000000000VM01';
+const NODE = '01J9ZX0000000000000000ND01';
+const STORAGE = '01J9ZX0000000000000000ST01';
 
 const ANSWER: FormAnswer = {
   options: { network: [{ value: NETWORK, label: 'public' }] },
@@ -92,9 +94,10 @@ async function render(
   created: Envelope,
   prepare?: (client: KeelMockClient) => void,
   forms: Envelope[] = [ok(ANSWER), ok(FILLED), ok(ANSWER)],
+  role: 'admin' | 'user' = 'user',
 ) {
   const client = new KeelMockClient({
-    ...fixturesOf(readDump(DUMP, 'user')),
+    ...fixturesOf(readDump(DUMP, role)),
     answers: {
       [FORM]: forms,
       'vm.machine.image.options': ok({
@@ -112,6 +115,8 @@ async function render(
         total: 2,
       }),
       [CREATE]: created,
+      'vm.node.get': ok({ name: 'node-1', threads: 32 }),
+      'vm.network.get': ok({ bridge: 'br0' }),
     },
   });
   prepare?.(client);
@@ -205,6 +210,33 @@ describe('the screen of a new machine', () => {
     dialog?.querySelector('button[phxbutton="primary"]')?.dispatchEvent(new Event('click'));
     await settle(page.fixture);
     expect(replace).toHaveBeenCalledWith({ screen: 'vm.machine.get', params: { id: MACHINE } });
+  });
+
+  it('tells an administrator what is free on the node that would be taken', async () => {
+    const placed: FormAnswer = {
+      ...ANSWER,
+      options: { ...ANSWER.options, storage: [{ value: STORAGE, label: 'local-nvme' }] },
+      nodes: [
+        {
+          id: NODE,
+          name: 'node-1',
+          freeMemoryMib: 48127,
+          storages: [{ id: STORAGE, freeMib: 1536 * 1024 }],
+        },
+      ],
+      place: { node: NODE, storage: STORAGE },
+    };
+    const page = await render(ok({}), undefined, [ok(placed)], 'admin');
+    const size = (unit: string, number: string): string =>
+      page.i18n.t(`vm.machine.unit.${unit}`, { number });
+    const freeOn = (free: string): string =>
+      page.i18n.t('vm.machine.new.freeOn', { node: 'node-1', size: free });
+    expect(page.find('[data-hint="memoryGib"]')?.textContent?.trim()).toBe(
+      freeOn(size('gib', '46.9')),
+    );
+    expect(page.find('[data-hint="storage"]')?.textContent?.trim()).toBe(
+      freeOn(size('tib', '1.5')),
+    );
   });
 
   it('does not create while the addresses of the chosen network are on the way', async () => {

@@ -108,7 +108,7 @@
       "protected": {
         "type": "boolean"
       },
-      "createdAt": {
+      "madeAt": {
         "type": "string",
         "format": "date-time"
       },
@@ -134,7 +134,7 @@
       "firmware",
       "restartNeeded",
       "protected",
-      "createdAt",
+      "madeAt",
       "id"
     ],
     "$defs": {
@@ -323,7 +323,9 @@
           "id": "$screen.params.id"
         },
         "confirm": {
-          "destructive": true
+          "destructive": true,
+          "input": "name",
+          "from": "vm.machine.delete.preview"
         },
         "hidden_if": {
           "or": [
@@ -336,6 +338,12 @@
           ]
         }
       }
-    ]
+    ],
+    "invalidate_on": [
+      "vm.machine.*"
+    ],
+    "after": {
+      "function": "vm.machine.list"
+    }
   }
 }

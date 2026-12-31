@@ -74,12 +74,30 @@ struct ImageView {
 }
 
 #[derive(Serialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde")]
-#[schemars(crate = "keel::sdk::schemars", rename = "VmMachineFormNode")]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "VmMachineFormNode",
+    rename_all = "camelCase"
+)]
 struct NodeView {
     id: Id,
     name: String,
     reason: Option<String>,
+    free_memory_mib: Option<i64>,
+    storages: Vec<RoomView>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "VmMachineFormRoom",
+    rename_all = "camelCase"
+)]
+struct RoomView {
+    id: Id,
+    free_mib: i64,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -206,12 +224,25 @@ impl Told {
         };
         let nodes: Vec<NodeView> = candidates
             .iter()
-            .map(|one| NodeView {
-                id: one.card.id,
-                name: one.card.name.clone(),
-                reason: one
-                    .unfit(demand.as_ref())
-                    .map(|reason| words.say(&reason.key(), &json!({}))),
+            .map(|one| {
+                let free_memory_mib = one.spare_mib();
+                NodeView {
+                    id: one.card.id,
+                    name: one.card.name.clone(),
+                    reason: one
+                        .unfit(demand.as_ref())
+                        .map(|reason| words.say(&reason.key(), &json!({}))),
+                    free_memory_mib,
+                    storages: one
+                        .rooms
+                        .iter()
+                        .filter(|room| free_memory_mib.is_some() && !room.is_away())
+                        .map(|room| RoomView {
+                            id: room.storage,
+                            free_mib: room.free_mib.max(0),
+                        })
+                        .collect(),
+                }
             })
             .collect();
         let choices = nodes.iter().map(|node| {

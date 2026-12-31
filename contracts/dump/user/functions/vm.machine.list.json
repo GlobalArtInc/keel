@@ -523,7 +523,8 @@
         },
         "confirm": {
           "destructive": true,
-          "input": "name"
+          "input": "name",
+          "from": "vm.machine.delete.preview"
         },
         "hidden_if": {
           "truthy": "operation"
