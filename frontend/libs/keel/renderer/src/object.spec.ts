@@ -2,15 +2,23 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import {
+  KEEL_EVENT_SOURCE,
+  KeelBoot,
+  KeelClient,
+  KeelEvents,
+  KeelI18n,
+} from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   EMPTY_VALUE,
+  INVALIDATE_DEBOUNCE_MS,
+  KeelNavigation,
   KeelObjectComponent,
   KeelScreenComponent,
   objectRows,
 } from '@globalart/keel/renderer';
-import { KeelMockClient } from '@globalart/keel/testing';
+import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
@@ -43,6 +51,15 @@ const ACCOUNT = {
   origin: null,
   createdAt: '2026-09-13T08:30:00Z',
   updatedAt: '2026-09-13T09:45:00Z',
+};
+
+const ACCOUNT_CHANGED = {
+  id: ID,
+  seq: 1,
+  type: 'keel.account.changed',
+  at: ACCOUNT.updatedAt,
+  instanceId: ID,
+  module: 'keel',
 };
 
 const STATUS = {
@@ -115,6 +132,10 @@ async function render(
       providePhoenixIcons(),
       provideRouter([]),
       { provide: KeelClient, useValue: client },
+      {
+        provide: KEEL_EVENT_SOURCE,
+        useValue: (url: string, init: EventSourceInit) => new QuietEventSource(url, init),
+      },
     ],
   });
   await TestBed.inject(KeelBoot).load();
@@ -346,6 +367,103 @@ describe('keel-object', () => {
     );
     expect(props(element)).toHaveLength(9);
     expect(client.calls[0].params).toEqual({ id: ID });
+  });
+
+  it('a get that names events reads again on one without a loader and says when its object is gone', async () => {
+    QuietEventSource.reset();
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'keel.account.get': [
+          answer(ACCOUNT),
+          answer({ ...ACCOUNT, externalId: 'crm-8' }),
+          { ok: false, error: { code: 'not_found', key: 'keel.error.not_found' } },
+        ],
+      },
+    });
+    const watched: Descriptor = {
+      ...GET,
+      ui: { title: 'update.check.title', invalidate_on: ['keel.account.*'] },
+    };
+    const gone = jest.fn();
+    const fixture = await render(client, { id: ID }, watched);
+    fixture.componentInstance.gone.subscribe(gone);
+    TestBed.inject(KeelEvents).subscribe();
+    const changed = async (): Promise<void> => {
+      QuietEventSource.last()?.emit('data.invalidate', ACCOUNT_CHANGED);
+      await new Promise((done) => setTimeout(done, INVALIDATE_DEBOUNCE_MS + 50));
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const element: HTMLElement = fixture.nativeElement;
+
+    await changed();
+    expect(props(element)).toContainEqual(['External id', 'crm-8']);
+    expect(gone).not.toHaveBeenCalled();
+
+    await changed();
+    expect(gone).toHaveBeenCalledTimes(1);
+    TestBed.inject(KeelEvents).close();
+  });
+
+  it('a shown screen goes to the one after it once its object is gone, a parked one when it is shown again', async () => {
+    QuietEventSource.reset();
+    const watched: Descriptor = {
+      ...GET,
+      ui: {
+        title: 'update.check.title',
+        invalidate_on: ['keel.account.*'],
+        after: { function: 'keel.account.list' },
+      },
+    };
+    const client = new KeelMockClient({
+      boot: BOOT,
+      descriptors: [watched],
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'keel.account.get': [
+          answer(ACCOUNT),
+          { ok: false, error: { code: 'not_found', key: 'keel.error.not_found' } },
+        ],
+      },
+    });
+    TestBed.configureTestingModule({
+      imports: [KeelScreenComponent],
+      providers: [
+        providePhoenixIcons(),
+        provideRouter([]),
+        { provide: KeelClient, useValue: client },
+        {
+          provide: KEEL_EVENT_SOURCE,
+          useValue: (url: string, init: EventSourceInit) => new QuietEventSource(url, init),
+        },
+      ],
+    });
+    await TestBed.inject(KeelBoot).load();
+    await TestBed.inject(KeelI18n).load('en');
+    const replace = jest.spyOn(TestBed.inject(KeelNavigation), 'replace').mockResolvedValue(true);
+    const fixture = TestBed.createComponent(KeelScreenComponent);
+    fixture.componentRef.setInput('func', 'keel.account.get');
+    const settled = async (): Promise<void> => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await fixture.whenStable();
+    };
+    await settled();
+    TestBed.inject(KeelEvents).subscribe();
+    fixture.componentInstance.park();
+    QuietEventSource.last()?.emit('data.invalidate', ACCOUNT_CHANGED);
+    await new Promise((done) => setTimeout(done, INVALIDATE_DEBOUNCE_MS + 50));
+    await settled();
+    expect(client.callsOf('keel.account.get')).toHaveLength(2);
+    expect(replace).not.toHaveBeenCalled();
+
+    fixture.componentInstance.resume();
+    await settled();
+    expect(replace).toHaveBeenCalledWith({ screen: 'keel.account.list', params: {} });
+    TestBed.inject(KeelEvents).close();
   });
 
   it('an empty value with a badge is a plain muted dash without the plate', async () => {

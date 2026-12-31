@@ -1,6 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
-import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import { KeelBoot, KeelClient, KeelEvents, KeelI18n } from '@globalart/keel/client';
 import { isObject, unreachable } from '@globalart/keel/forms';
 import type { Action, CallError, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
@@ -10,7 +18,17 @@ import {
   PhxPageHeaderComponent,
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
-import { catchError, combineLatest, filter, map, of, startWith, switchMap } from 'rxjs';
+import {
+  catchError,
+  combineLatest,
+  filter,
+  map,
+  of,
+  startWith,
+  switchMap,
+  tap,
+  type Observable,
+} from 'rxjs';
 import { KeelFollowedActions } from '../action/arrival';
 import { withFacts } from '../action/facts';
 import { KeelActionRunner, labelKeyOf, lacksScreenParams, type Row } from '../action/runner';
@@ -22,7 +40,7 @@ import {
   toolbarActionsOf,
   type RowScope,
 } from '../list/actions';
-import { concerns } from '../list/invalidate';
+import { concerns, invalidations } from '../list/invalidate';
 import { RETRY_KEY, describeError } from '../messages';
 import { KeelNavigation } from '../navigation';
 import { KeelPropsComponent } from './props.component';
@@ -97,12 +115,19 @@ export class KeelObjectComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
 
+  readonly gone = output<void>();
+
   private readonly client = inject(KeelClient);
   private readonly i18n = inject(KeelI18n);
   private readonly boot = inject(KeelBoot);
   private readonly runner = inject(KeelActionRunner);
   private readonly navigation = inject(KeelNavigation);
   private readonly attempt = signal(0);
+  private readonly changed = invalidations(
+    inject(KeelEvents).dataInvalidate$,
+    () => this.descriptor().ui?.invalidate_on ?? [],
+  );
+  private shown: Record<string, unknown> | null = null;
 
   readonly state = toSignal(
     combineLatest([
@@ -111,11 +136,9 @@ export class KeelObjectComponent {
       toObservable(this.attempt),
     ]).pipe(
       switchMap(([descriptor, params]) =>
-        this.client.call(descriptor.name, params).pipe(
-          map((envelope): ObjectState => settle(envelope)),
-          catchError((error: unknown) =>
-            of<ObjectState>({ phase: 'failed', error: unreachable(error) }),
-          ),
+        this.changed.pipe(
+          startWith(null),
+          switchMap(() => this.read(descriptor, params)),
           startWith(LOADING),
         ),
       ),
@@ -180,12 +203,39 @@ export class KeelObjectComponent {
     }
     if (action.function) {
       void this.runner
-        .run({ descriptor: this.descriptor(), action, screen: this.params() })
+        .run({
+          descriptor: this.descriptor(),
+          action,
+          screen: this.params(),
+          named: nameIn(this.data()),
+        })
         .then((outcome) => {
           if (outcome?.ok) {
             this.retry();
           }
         });
+    }
+  }
+
+  private read(descriptor: Descriptor, params: Record<string, unknown>): Observable<ObjectState> {
+    return this.client.call(descriptor.name, params).pipe(
+      map((envelope): ObjectState => settle(envelope)),
+      catchError((error: unknown) =>
+        of<ObjectState>({ phase: 'failed', error: unreachable(error) }),
+      ),
+      tap((state) => this.noticed(state, params)),
+    );
+  }
+
+  private noticed(state: ObjectState, params: Record<string, unknown>): void {
+    if (state.phase === 'loaded') {
+      this.shown = params;
+    } else if (
+      state.phase === 'failed' &&
+      state.error.code === 'not_found' &&
+      this.shown === params
+    ) {
+      this.gone.emit();
     }
   }
 
@@ -199,6 +249,11 @@ export class KeelObjectComponent {
 
   protected readonly appearanceOf = appearanceOf;
   protected readonly iconOf = iconOf;
+}
+
+function nameIn(data: unknown): string | null {
+  const name = isObject(data) ? data['name'] : null;
+  return typeof name === 'string' ? name : null;
 }
 
 function settle(envelope: Envelope): ObjectState {

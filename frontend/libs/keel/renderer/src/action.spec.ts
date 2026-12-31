@@ -286,6 +286,27 @@ describe('the action runner', () => {
     expect(dialogs()).toHaveLength(0);
   });
 
+  it('a confirm by name on a screen without rows asks for the name given with the request', async () => {
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: { 'dns.zone.suspend': ok({}) },
+    });
+    const named: Action = {
+      ...action('suspend'),
+      confirm: { destructive: true, input: 'name' },
+    };
+    const run = (await runner(client)).run({ descriptor: LIST, action: named, named: 'web-01' });
+    tick();
+    expect(dialog().querySelector('phx-input .frame__label')?.textContent?.trim()).toBe(
+      'Type web-01 to confirm',
+    );
+    expect(confirmButton().disabled).toBe(true);
+    type('web-01');
+    confirmButton().click();
+    expect((await run)?.ok).toBe(true);
+  });
+
   it('a delete confirmed by name asks for the name of one row and for the count of several', async () => {
     const client = new KeelMockClient({
       boot: BOOT,

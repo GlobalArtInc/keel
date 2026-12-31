@@ -63,6 +63,7 @@ export interface ActionRequest {
   rows?: readonly Row[];
   screen?: Record<string, unknown>;
   facts?: Facts;
+  named?: string | null;
 }
 
 export type ActionOutcome<T = unknown> = Envelope<T> | null;
@@ -115,6 +116,15 @@ export function labelKeyOf(descriptor: Descriptor, action: Action): string {
 }
 
 export function nameOf(request: ActionRequest): string {
+  const value = request.named ?? primaryValueOf(request);
+  const name = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  if (name === '') {
+    throw new TypeError(`the row of the action ${request.action.id} has no name to type`);
+  }
+  return name;
+}
+
+function primaryValueOf(request: ActionRequest): unknown {
   const rows = request.rows ?? [];
   const column = request.descriptor.ui?.columns?.find((candidate) => candidate.primary === true);
   if (rows.length !== 1 || column === undefined) {
@@ -122,12 +132,7 @@ export function nameOf(request: ActionRequest): string {
       `the action ${request.action.id} asks for a name but has no single row and primary column`,
     );
   }
-  const value = rows[0][column.key];
-  const name = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
-  if (name === '') {
-    throw new TypeError(`the row of the action ${request.action.id} has no name to type`);
-  }
-  return name;
+  return rows[0][column.key];
 }
 
 export function idsOf(descriptor: Descriptor, rows: readonly Row[]): string[] {

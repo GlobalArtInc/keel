@@ -875,7 +875,7 @@ pub enum FreezeProblem {
         function: String,
         kind: &'static str,
     },
-    #[error("function {function}: ui.after needs an action function, not {kind}")]
+    #[error("function {function}: ui.after needs an action or a get function, not {kind}")]
     AfterWithoutAction {
         function: String,
         kind: &'static str,
@@ -1013,6 +1013,14 @@ struct Member<'a> {
     path: String,
     schema: &'a Value,
     listed: bool,
+}
+
+fn has_name(result: &Schema) -> bool {
+    let result = result.as_value();
+    result
+        .get("properties")
+        .and_then(|properties| properties.get("name"))
+        .is_some_and(|schema| is_string(schema, result.get("$defs"), 0))
 }
 
 fn members(schema: &Schema) -> Vec<Member<'_>> {
@@ -2858,7 +2866,7 @@ impl References<'_> {
             self.result_attrs(&descriptor.result);
         }
         if let Some(ui) = &descriptor.ui {
-            self.screen(ui);
+            self.screen(descriptor, ui);
             self.column_levels(descriptor, ui);
             self.nested_rows(descriptor, ui);
             self.worded_rows(descriptor, ui);
@@ -3048,7 +3056,7 @@ impl References<'_> {
         let Some(after) = &ui.after else {
             return;
         };
-        if descriptor.kind != Kind::Action {
+        if !matches!(descriptor.kind, Kind::Action | Kind::Get) {
             self.problems.push(FreezeProblem::AfterWithoutAction {
                 function: self.function.to_owned(),
                 kind: kind(descriptor.kind),
@@ -3724,7 +3732,7 @@ impl References<'_> {
         }
     }
 
-    fn screen(&mut self, ui: &ScreenUi) {
+    fn screen(&mut self, descriptor: &Descriptor, ui: &ScreenUi) {
         if let Some(read) = &ui.read {
             self.function("ui.read", read, Some(Kind::Get));
         }
@@ -3752,7 +3760,7 @@ impl References<'_> {
         }
         let actions: BTreeSet<&str> = ui.actions.iter().map(|action| action.id.as_str()).collect();
         for action in &ui.actions {
-            self.confirm_name(ui, action);
+            self.confirm_name(descriptor, ui, action);
             if let Some(Confirm::Detailed(details)) = &action.confirm
                 && let Some(from) = &details.from
             {
@@ -4050,7 +4058,12 @@ impl References<'_> {
         }
     }
 
-    fn confirm_name(&mut self, ui: &ScreenUi, action: &keel_types::Action) {
+    fn confirm_name(
+        &mut self,
+        descriptor: &Descriptor,
+        ui: &ScreenUi,
+        action: &keel_types::Action,
+    ) {
         let by_name = matches!(
             &action.confirm,
             Some(Confirm::Detailed(details)) if details.input == Some(ConfirmInput::Name)
@@ -4062,11 +4075,17 @@ impl References<'_> {
         if action.role == ActionRole::Group {
             problems.push("it is a batch action");
         }
-        if action.role != ActionRole::Delete && !ui.row_actions.contains(&action.id) {
-            problems.push("it is not a row action");
-        }
-        if !ui.columns.iter().any(|column| column.primary) {
-            problems.push("the list has no primary column");
+        if descriptor.kind == Kind::Get && ui.columns.is_empty() {
+            if !has_name(&descriptor.result) {
+                problems.push("the result of the screen has no name");
+            }
+        } else {
+            if action.role != ActionRole::Delete && !ui.row_actions.contains(&action.id) {
+                problems.push("it is not a row action");
+            }
+            if !ui.columns.iter().any(|column| column.primary) {
+                problems.push("the list has no primary column");
+            }
         }
         for problem in problems {
             self.problems.push(FreezeProblem::ConfirmName {
@@ -5100,6 +5119,14 @@ mod tests {
                     .ui(ActionScreen::new("departing.title").after("departing.item.all"))
                     .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
             )
+            .function(
+                function::<Nothing, Nothing>("departing.go.object")
+                    .kind(Kind::Get)
+                    .level(Level::User)
+                    .unowned()
+                    .ui(ObjectScreen::new("departing.title").after("departing.item.all"))
+                    .handler(|_: Call<Nothing>| async { Ok(Nothing {}) }),
+            )
             .function(action(
                 "departing.go.fine",
                 Level::User,
@@ -5166,7 +5193,7 @@ mod tests {
                 "function departing.go.action: ui.after names departing.go.fine, which is not a list, get or form function",
                 "function departing.go.bare: ui.after names departing.item.bare, which has no screen description",
                 "function departing.go.edit: ui.after names departing.item.edit, which takes parameters",
-                "function departing.go.form: ui.after needs an action function, not form",
+                "function departing.go.form: ui.after needs an action or a get function, not form",
                 "function departing.go.high: ui.after names departing.item.high, which is closed to some who may call the action",
                 "function departing.go.inner: ui.after names departing.item.inner, which is internal",
                 "function departing.go.kept: ui.after names departing.item.kept, which is closed to some who may call the action",
@@ -7957,6 +7984,11 @@ mod tests {
         );
     }
 
+    #[derive(Serialize, JsonSchema)]
+    struct NamedResult {
+        name: String,
+    }
+
     fn confirming_init(r: &mut Registrar) -> Result<()> {
         let by_name = || ConfirmDetails {
             destructive: true,
@@ -7980,6 +8012,39 @@ mod tests {
                 .handler(|_: Call<ListQuery>| async { Ok(Page::new(Vec::new(), 0)) })
         };
         r.function(get("confirming.item.drop"))
+            .function(
+                function::<Nothing, NamedResult>("confirming.item.named")
+                    .kind(Kind::Get)
+                    .unowned()
+                    .ui(ObjectScreen::new("confirming.item.title").action(
+                        Action::new("drop", ActionRole::Button)
+                            .function("confirming.item.drop")
+                            .confirm_with(by_name()),
+                    ))
+                    .handler(|_: Call<Nothing>| async {
+                        Ok(NamedResult {
+                            name: String::new(),
+                        })
+                    }),
+            )
+            .function(
+                function::<Nothing, Item>("confirming.item.unnamed")
+                    .kind(Kind::Get)
+                    .unowned()
+                    .ui(ObjectScreen::new("confirming.item.title").action(
+                        Action::new("drop", ActionRole::Button)
+                            .function("confirming.item.drop")
+                            .confirm_with(by_name()),
+                    ))
+                    .handler(|_: Call<Nothing>| async {
+                        Ok(Item {
+                            id: None,
+                            title: String::new(),
+                            kind: String::new(),
+                            weight: 0,
+                        })
+                    }),
+            )
             .function(list("confirming.item.fine", true, ActionRole::Button, true))
             .function(list(
                 "confirming.item.removing",
@@ -8006,7 +8071,7 @@ mod tests {
     module!(CONFIRMING, "confirming", [], confirming_init);
 
     #[test]
-    fn a_confirmation_by_name_needs_a_row_action_or_delete_and_a_primary_column() {
+    fn a_confirmation_by_name_needs_a_primary_column_in_a_list_and_a_name_on_a_screen() {
         let listed: Vec<String> = problems(&[&CONFIRMING], &[])
             .into_iter()
             .filter(|problem| problem.contains("asks for the name of the row"))
@@ -8017,6 +8082,7 @@ mod tests {
                 "function confirming.item.bare: action drop asks for the name of the row, but the list has no primary column",
                 "function confirming.item.batch: action drop asks for the name of the row, but it is a batch action",
                 "function confirming.item.toolbar: action drop asks for the name of the row, but it is not a row action",
+                "function confirming.item.unnamed: action drop asks for the name of the row, but the result of the screen has no name",
             ]
         );
     }
