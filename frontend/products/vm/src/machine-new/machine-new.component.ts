@@ -72,6 +72,7 @@ import {
   NETWORK_GET,
   NODE_GET,
   type FormAnswer,
+  type FormNode,
   type ImageCard,
   type MachineDraft,
   type MachineField,
@@ -103,8 +104,6 @@ interface Created {
 interface NodeFacts {
   name: string;
   threads?: number | null;
-  memory?: string | null;
-  storages: string[];
 }
 
 interface NetworkFacts {
@@ -124,6 +123,7 @@ type Texts = Partial<Record<MachineField, string>>;
 
 const NOTHING_PLACED: Placed = { fields: {}, unplaced: [] };
 
+const GIB_PER_TIB = 1024;
 const NOTHING_ANSWERED: FormAnswer = { options: {}, limits: {}, pools: [] };
 
 const TRIGGERS: readonly (readonly [MachineField, string])[] = [
@@ -364,8 +364,9 @@ export class MachineNewComponent {
     if (!this.scope.placement) {
       return this.freeHint('memory', true);
     }
-    const node = this.node();
-    return node?.memory ? `${node.name}: ${node.memory}` : null;
+    const node = this.chosenNode() ?? this.roomiestNode();
+    const free = node?.freeMemoryMib;
+    return node && typeof free === 'number' ? this.freeOn(node.name, free) : null;
   });
 
   protected readonly diskHint = computed(() => {
@@ -396,10 +397,12 @@ export class MachineNewComponent {
   protected readonly storagePlaceholder = computed(() => this.automatic(this.storageName()));
 
   protected readonly storageHint = computed(() => {
-    const node = this.node();
-    const name = this.storageName();
-    const said = name && node?.storages.find((line) => line.startsWith(`${name}: `));
-    return said ? `${node?.name} · ${said}` : this.i18n.t('vm.machine.hint.storage');
+    const node = this.chosenNode();
+    const chosen = this.draft().storage ?? this.answer().place?.storage;
+    const room = node?.storages?.find((storage) => storage.id === chosen);
+    return node && room
+      ? this.freeOn(node.name, room.freeMib)
+      : this.i18n.t('vm.machine.hint.storage');
   });
 
   protected readonly summary = computed<PhxProp[]>(() => {
@@ -686,9 +689,29 @@ export class MachineNewComponent {
     return (this.answer().options[field] ?? []).map(toSelectOption);
   }
 
-  private nodeName(): string | null {
+  private chosenNode(): FormNode | null {
     const id = this.draft().node ?? this.answer().place?.node;
-    return this.answer().nodes?.find((node) => node.id === id)?.name ?? null;
+    return this.answer().nodes?.find((node) => node.id === id) ?? null;
+  }
+
+  private roomiestNode(): FormNode | null {
+    return (this.answer().nodes ?? []).reduce<FormNode | null>(
+      (best, node) => ((node.freeMemoryMib ?? -1) > (best?.freeMemoryMib ?? -1) ? node : best),
+      null,
+    );
+  }
+
+  private nodeName(): string | null {
+    return this.chosenNode()?.name ?? null;
+  }
+
+  private freeOn(node: string, mib: number): string {
+    const gib = gibOf(mib);
+    const size =
+      gib >= GIB_PER_TIB
+        ? this.i18n.t('vm.machine.unit.tib', { number: this.number(tenthDown(gib / GIB_PER_TIB)) })
+        : this.size(tenthDown(gib));
+    return this.i18n.t('vm.machine.new.freeOn', { node, size });
   }
 
   private storageName(): string | null {

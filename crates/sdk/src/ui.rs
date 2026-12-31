@@ -941,6 +941,22 @@ impl ObjectScreen {
         self.def.push_action(action);
         self
     }
+
+    pub fn invalidate_on<I, S>(mut self, patterns: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.def.screen.invalidate_on = patterns.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn after(mut self, func: &str) -> Self {
+        self.def.screen.after = Some(AfterAction {
+            function: func.to_owned(),
+        });
+        self
+    }
 }
 
 impl From<ObjectScreen> for UiDef {

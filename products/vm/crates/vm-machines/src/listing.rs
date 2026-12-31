@@ -397,7 +397,7 @@ pub(crate) fn list() -> FunctionDef {
                     .hidden_if(CANNOT_STOP),
             )
             .action(
-                delete_action(Some(ConfirmInput::Name))
+                delete_action()
                     .params([("id", "$id")])
                     .hidden_if(CANNOT_DELETE),
             )

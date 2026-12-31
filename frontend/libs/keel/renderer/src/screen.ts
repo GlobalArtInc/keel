@@ -301,7 +301,12 @@ function nestedDepth(): number {
             />
           }
           @case ('get') {
-            <keel-object [descriptor]="descriptor()" [params]="typedParams()" />
+            <keel-object
+              [descriptor]="descriptor()"
+              [params]="typedParams()"
+              [leaves]="afterScreen() !== null"
+              (gone)="vanished.set(true)"
+            />
           }
           @case ('report') {
             <keel-report [descriptor]="descriptor()" [params]="typedParams()" />
@@ -422,6 +427,7 @@ export class KeelScreenComponent {
       })
     : computed(() => null);
   private readonly parked = signal(false);
+  protected readonly vanished = signal(false);
   private finishedParked = false;
   private readonly viewNavigation = screenNavigation(
     this.navigation,
@@ -548,6 +554,14 @@ export class KeelScreenComponent {
   });
 
   constructor() {
+    effect(() => {
+      if (this.vanished() && !this.parked()) {
+        untracked(() => {
+          this.vanished.set(false);
+          this.goAfter();
+        });
+      }
+    });
     const cover = inject(KeelAsideCover);
     inject(DestroyRef).onDestroy(
       cover.report(
@@ -680,7 +694,7 @@ export class KeelScreenComponent {
     }
   }
 
-  private afterScreen(): string | null {
+  protected afterScreen(): string | null {
     return this.routed() ? (this.descriptor().ui?.after?.function ?? null) : null;
   }
 

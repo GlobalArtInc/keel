@@ -360,10 +360,11 @@ the kernel:
   names a string member of the result of the `ui.read` function, which the form must have, as does
   every `hint_from` of a page, and every `notes_from` of a page names a member of that result which
   is an array of `Notice`; every field whose control is `checkbox` is a boolean and every
-  `x-ui.caption` belongs to a `checkbox`; `x-ui.clearable` stands on a parameter that may be null and is not required; every `x-ui.beside` stands on a checkbox with a caption and names an earlier checkbox of the same page that is not beside another; every `select` on an array of strings has an options function or an `enum`; `x-ui.notice` stands only in the result of a `form` or an `action`, outside any list, on an array of strings, and on no parameter; `submit_icon` is in the icon set; `ui.after` stands on an `action` and names a `list`, `get` or `form` function that has a screen, is not internal, has no required parameters and asks for no higher level and no other permission than the action, so whoever may call the action may open it (from the level `admin` up every permission is held); `ui.paging` stands on a list; and the condition of a
+  `x-ui.caption` belongs to a `checkbox`; `x-ui.clearable` stands on a parameter that may be null and is not required; every `x-ui.beside` stands on a checkbox with a caption and names an earlier checkbox of the same page that is not beside another; every `select` on an array of strings has an options function or an `enum`; `x-ui.notice` stands only in the result of a `form` or an `action`, outside any list, on an array of strings, and on no parameter; `submit_icon` is in the icon set; `ui.after` stands on an `action` or a `get` and names a `list`, `get` or `form` function that has a screen, is not internal, has no required parameters and asks for no higher level and no other permission than the function that declares it, so whoever may call that one may open it (from the level `admin` up every permission is held); `ui.paging` stands on a list; and the condition of a
   note names fields of the form only; an
-  action whose confirmation has `input: name` is a row action or has the role `delete`, is not
-  `group`, and belongs to a list with a primary column.
+  action whose confirmation has `input: name` is not `group` and belongs either to a list with a
+  primary column, where it is a row action or has the role `delete`, or to a `get` screen whose
+  result has a string `name`.
 
 `keel-dev check` adds what needs the source: every function with a `key` is either `.owned()` or
 explicitly `.unowned()`, and module prefixes are respected; the subcommand arrives with the
@@ -848,8 +849,9 @@ that some consumer has not yet passed. Every event has the same shape across pro
 delivery mechanics are in [07-ecosystem.md](07-ecosystem.md) and the table in
 [04-storage.md](04-storage.md).
 
-`invalidate_on` in a list's `ui` block names event patterns (`dns.zone.*`); the frontend refreshes
-the list when a matching `data.invalidate` arrives, filtered by the principal's scope.
+`invalidate_on` in the `ui` block of a list or of a `get` names event patterns (`dns.zone.*`); the
+frontend reads the screen again when a matching `data.invalidate` arrives, filtered by the
+principal's scope.
 
 ### `Idempotency-Key`
 

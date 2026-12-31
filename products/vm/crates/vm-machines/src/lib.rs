@@ -97,6 +97,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(power::start())
         .function(power::stop())
         .function(delete::delete())
+        .function(delete::preview())
         .function(history::events())
         .function(record::change())
         .function(run::run(going))

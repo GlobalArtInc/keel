@@ -17,6 +17,7 @@ use crate::support::{data, eventually, execute, rows};
 use crate::undo::{LEFT, held_at};
 
 const DELETE: &str = "vm.machine.delete";
+const PREVIEW: &str = "vm.machine.delete.preview";
 const GET: &str = "vm.machine.get";
 const MADE: &str = "create done start -";
 const GONE: &str = "delete done drop -";
@@ -43,6 +44,35 @@ impl Site {
         let params = json!({ "ids": ids });
         let reply = self.stand.panel.call(Who::Admin, function, params).await;
         assert_eq!(data(&reply)["deleted"], json!(ids.len()), "{function}");
+    }
+}
+
+#[tokio::test]
+async fn the_confirmation_of_a_deletion_is_told_to_those_the_machine_belongs_to_and_names_limits_only_where_there_are_any()
+ {
+    let site = Site::new().await;
+    let panel = &site.stand.panel;
+    let mut machines = Vec::new();
+    for (who, name) in [(Who::A1, "web"), (Who::Admin, "own")] {
+        let reply = site.create(who, json!({ "name": name })).await;
+        let id = data(&reply)["id"].as_str().expect("an id");
+        machines.push(id.parse::<Id>().expect("an id"));
+    }
+    let (held, own) = (machines[0], machines[1]);
+    for (who, machine, told) in [
+        (Who::A1, held, 3),
+        (Who::Reseller, held, 3),
+        (Who::Admin, held, 3),
+        (Who::Admin, own, 2),
+    ] {
+        let reply = site.asks(who, PREVIEW, machine).await;
+        let preview = data(&reply);
+        assert!(preview["title"].is_string() && preview["banner"].is_string());
+        assert_eq!(preview["items"].as_array().expect("lines").len(), told);
+    }
+    for (who, machine) in [(Who::A2, held), (Who::A1, own)] {
+        let reply = panel.call(who, PREVIEW, json!({ "id": machine })).await;
+        assert_eq!(error(&reply).code, ErrorCode::NotFound, "{who:?}");
     }
 }
 

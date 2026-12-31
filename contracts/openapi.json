@@ -77658,6 +77658,125 @@
         }
       }
     },
+    "/api/v1/call/vm.machine.delete.preview": {
+      "post": {
+        "operationId": "vm.machine.delete.preview",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "ConfirmPreview",
+                      "type": "object",
+                      "properties": {
+                        "title": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "banner_status": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/NoteTone"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "text": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "option": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/ConfirmOption"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "refused": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/vm.machine.events": {
       "post": {
         "operationId": "vm.machine.events",
@@ -78093,7 +78212,7 @@
                             "level": "admin"
                           }
                         },
-                        "createdAt": {
+                        "madeAt": {
                           "type": "string",
                           "format": "date-time"
                         },
@@ -78123,7 +78242,7 @@
                         "firmware",
                         "restartNeeded",
                         "protected",
-                        "createdAt",
+                        "madeAt",
                         "id"
                       ]
                     },
@@ -94076,11 +94195,25 @@
               "string",
               "null"
             ]
+          },
+          "freeMemoryMib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "storages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VmMachineFormRoom"
+            }
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "storages"
         ]
       },
       "VmMachineFormPlace": {
@@ -94126,6 +94259,22 @@
           "id",
           "subnet",
           "reserved"
+        ]
+      },
+      "VmMachineFormRoom": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "freeMib": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "freeMib"
         ]
       },
       "VmMachineGoing": {

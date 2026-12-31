@@ -878,6 +878,11 @@ list, a tree and a card are read again when a task of a function ends, however i
 that function in `invalidate_on` or in their actions. Nobody waits at the screen for the outcome, so
 a function that answers with a task shows no `x-keel.once` value, which a contract test holds.
 
+A `get` screen with `invalidate_on` also reads again when a matching `data.invalidate` arrives, and
+puts the new values in place without the loader. With `ui.after` it goes to that screen when the
+object it was showing is no longer found; a tab that is not shown goes when it is shown again. A
+confirmation with `input: name` on such a screen asks for the `name` of the result.
+
 The outcome of a form, an upload or a wizard on the screen a route opened (depth 0, no `params`
 given by a host) is handled by `keel-screen`: a saved envelope shows the success toast
 `keel.action.done` with the title of the screen, unless the result carries a notice, and then

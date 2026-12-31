@@ -264,11 +264,41 @@
               "string",
               "null"
             ]
+          },
+          "freeMemoryMib": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "storages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/VmMachineFormRoom"
+            }
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "storages"
+        ]
+      },
+      "VmMachineFormRoom": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          },
+          "freeMib": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "id",
+          "freeMib"
         ]
       },
       "VmMachineFormPlace": {

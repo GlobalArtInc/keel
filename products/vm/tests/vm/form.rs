@@ -107,8 +107,27 @@ async fn an_administrator_sees_the_place_a_creation_takes_and_nobody_else_sees_a
 
     let reply = site.fill(Who::Admin, "vcpu", json!({})).await;
     let answer = data(&reply);
-    let node = json!([{ "id": MAIN, "name": "node-1", "reason": null }]);
+    let spare = answer["nodes"][0]["freeMemoryMib"]
+        .as_i64()
+        .expect("free memory");
+    let room: i64 = site
+        .row("SELECT free_mib::text FROM vm_node_storage_state")
+        .await
+        .parse()
+        .expect("free storage");
+    let node = json!([{
+        "id": MAIN,
+        "name": "node-1",
+        "reason": null,
+        "freeMemoryMib": spare,
+        "storages": [{ "id": storage, "freeMib": room }],
+    }]);
     assert_eq!((&answer["nodes"], &answer["place"]), (&node, &place));
+    for (memory, taken) in [(spare, &place), (spare + 1, &Value::Null)] {
+        let asked = json!({ "memoryMib": memory });
+        let reply = site.fill(Who::Admin, "memoryMib", asked).await;
+        assert_eq!(&data(&reply)["place"], taken, "{memory}");
+    }
     assert_eq!(values(&answer["options"]["node"]), [&json!(MAIN)]);
     assert_eq!(values(&answer["options"]["storage"]), [&json!(storage)]);
     let gone = json!({ "node": Id::generate(), "storage": Id::generate() });
@@ -134,6 +153,23 @@ async fn an_administrator_sees_the_place_a_creation_takes_and_nobody_else_sees_a
             .await;
         assert!(reply.data().is_none(), "{who:?}");
     }
+}
+
+#[tokio::test]
+async fn a_node_that_takes_no_machine_tells_neither_free_memory_nor_free_storage() {
+    let site = Site::new().await;
+    execute(&site.stand.panel, "UPDATE vm_node SET maintenance = TRUE").await;
+    let reply = site
+        .fill(Who::Admin, "vcpu", json!({ "source": null }))
+        .await;
+    let node = json!([{
+        "id": MAIN,
+        "name": "node-1",
+        "reason": "The node is in maintenance",
+        "freeMemoryMib": null,
+        "storages": [],
+    }]);
+    assert_eq!(data(&reply)["nodes"], node);
 }
 
 #[tokio::test]

@@ -61,10 +61,17 @@ export interface FormImage {
   login: string;
 }
 
+export interface FormRoom {
+  id: string;
+  freeMib: number;
+}
+
 export interface FormNode {
   id: string;
   name: string;
   reason?: string | null;
+  freeMemoryMib?: number | null;
+  storages?: FormRoom[];
 }
 
 export interface FormPlace {

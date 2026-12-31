@@ -94,6 +94,13 @@ impl Reason {
 }
 
 impl Candidate {
+    pub(crate) fn spare_mib(&self) -> Option<i64> {
+        self.card
+            .refusals
+            .is_empty()
+            .then(|| (self.free_mib() - OVERHEAD_MIB).max(0))
+    }
+
     fn free_mib(&self) -> i64 {
         let memory = self.card.memory;
         let left = memory.machines_mib.saturating_sub(self.held.all_mib);

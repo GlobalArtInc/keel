@@ -2,16 +2,25 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
+import {
+  KEEL_EVENT_SOURCE,
+  KeelBoot,
+  KeelClient,
+  KeelEvents,
+  KeelI18n,
+} from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
   EMPTY_VALUE,
+  INVALIDATE_DEBOUNCE_MS,
+  KeelNavigation,
   KeelObjectComponent,
   KeelScreenComponent,
   objectRows,
 } from '@globalart/keel/renderer';
-import { KeelMockClient } from '@globalart/keel/testing';
+import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
+import { Subject, throwError } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const DUMP = resolve(__dirname, '../../../../../contracts/dump');
@@ -43,6 +52,15 @@ const ACCOUNT = {
   origin: null,
   createdAt: '2026-09-13T08:30:00Z',
   updatedAt: '2026-09-13T09:45:00Z',
+};
+
+const ACCOUNT_CHANGED = {
+  id: ID,
+  seq: 1,
+  type: 'keel.account.changed',
+  at: ACCOUNT.updatedAt,
+  instanceId: ID,
+  module: 'keel',
 };
 
 const STATUS = {
@@ -115,6 +133,10 @@ async function render(
       providePhoenixIcons(),
       provideRouter([]),
       { provide: KeelClient, useValue: client },
+      {
+        provide: KEEL_EVENT_SOURCE,
+        useValue: (url: string, init: EventSourceInit) => new QuietEventSource(url, init),
+      },
     ],
   });
   await TestBed.inject(KeelBoot).load();
@@ -126,6 +148,58 @@ async function render(
   await fixture.whenStable();
   fixture.detectChanges();
   return fixture;
+}
+
+const GONE: Envelope = { ok: false, error: { code: 'not_found', key: 'keel.error.not_found' } };
+
+async function watch(client: KeelMockClient) {
+  QuietEventSource.reset();
+  const watched: Descriptor = {
+    ...CHECK,
+    ui: { ...CHECK.ui, title: 'update.check.title', invalidate_on: ['keel.account.*'] },
+  };
+  const fixture = await render(client, { id: ID }, watched);
+  const gone = jest.fn();
+  fixture.componentInstance.gone.subscribe(gone);
+  TestBed.inject(KeelEvents).subscribe();
+  const settle = async (): Promise<void> => {
+    await fixture.whenStable();
+    fixture.detectChanges();
+  };
+  const changed = async (): Promise<void> => {
+    QuietEventSource.last()?.emit('data.invalidate', ACCOUNT_CHANGED);
+    await new Promise((done) => setTimeout(done, INVALIDATE_DEBOUNCE_MS + 50));
+    await settle();
+  };
+  const element: HTMLElement = fixture.nativeElement;
+  const buttons = () =>
+    [...element.querySelectorAll('phx-page-header button[data-action]')].map((button) =>
+      button.getAttribute('data-action'),
+    );
+  return { fixture, element, gone, changed, settle, buttons };
+}
+
+function held(client: KeelMockClient): Subject<Envelope>[] {
+  const reads: Subject<Envelope>[] = [];
+  jest.spyOn(client, 'call').mockImplementation(() => {
+    const read = new Subject<Envelope>();
+    reads.push(read);
+    return read;
+  });
+  return reads;
+}
+
+function answered(read: Subject<Envelope> | undefined, envelope: Envelope): void {
+  read?.next(envelope);
+  read?.complete();
+}
+
+function mocked(...answers: Envelope[]): KeelMockClient {
+  return new KeelMockClient({
+    boot: BOOT,
+    catalogue: { lang: 'en', messages: MESSAGES },
+    answers: { 'update.check': answers },
+  });
 }
 
 function props(element: HTMLElement): [string, string][] {
@@ -346,6 +420,191 @@ describe('keel-object', () => {
     );
     expect(props(element)).toHaveLength(9);
     expect(client.calls[0].params).toEqual({ id: ID });
+  });
+
+  it('a get that names events reads again on one without a loader and says when its object is gone', async () => {
+    QuietEventSource.reset();
+    const client = new KeelMockClient({
+      boot: BOOT,
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'keel.account.get': [
+          answer(ACCOUNT),
+          answer({ ...ACCOUNT, externalId: 'crm-8' }),
+          { ok: false, error: { code: 'not_found', key: 'keel.error.not_found' } },
+        ],
+      },
+    });
+    const watched: Descriptor = {
+      ...GET,
+      ui: { title: 'update.check.title', invalidate_on: ['keel.account.*'] },
+    };
+    const gone = jest.fn();
+    const fixture = await render(client, { id: ID }, watched);
+    fixture.componentInstance.gone.subscribe(gone);
+    TestBed.inject(KeelEvents).subscribe();
+    const changed = async (): Promise<void> => {
+      QuietEventSource.last()?.emit('data.invalidate', ACCOUNT_CHANGED);
+      await new Promise((done) => setTimeout(done, INVALIDATE_DEBOUNCE_MS + 50));
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const element: HTMLElement = fixture.nativeElement;
+
+    await changed();
+    expect(props(element)).toContainEqual(['External id', 'crm-8']);
+    expect(gone).not.toHaveBeenCalled();
+
+    await changed();
+    expect(gone).toHaveBeenCalledTimes(1);
+    TestBed.inject(KeelEvents).close();
+  });
+
+  it('a background read that fails keeps the card and its actions, a forbidden one takes them away', async () => {
+    const client = mocked(
+      answer(STATUS),
+      { ok: false, error: { code: 'internal', key: 'keel.error.internal' } },
+      { ok: false, error: { code: 'rate_limited', key: 'keel.error.rate_limited' } },
+      { ok: false, error: { code: 'forbidden', key: 'keel.error.forbidden' } },
+    );
+    const { element, changed, buttons } = await watch(client);
+    const shown = props(element);
+    const offered = buttons();
+    const call = jest.spyOn(client, 'call');
+    call.mockReturnValueOnce(throwError(() => new Error('offline')));
+
+    for (const failure of ['network', 'internal', 'rate_limited']) {
+      await changed();
+      expect([failure, element.getAttribute('data-phase')]).toEqual([failure, 'loaded']);
+      expect(props(element)).toEqual(shown);
+      expect(buttons()).toEqual(offered);
+    }
+    await changed();
+    expect(call).toHaveBeenCalledTimes(4);
+    expect(element.getAttribute('data-phase')).toBe('failed');
+    expect(buttons()).toEqual([]);
+    TestBed.inject(KeelEvents).close();
+  });
+
+  it('a first read that finds nothing shows it and does not leave', async () => {
+    const { fixture, element, gone, changed } = await watch(mocked(GONE));
+    fixture.componentRef.setInput('leaves', true);
+    await changed();
+    expect(element.getAttribute('data-phase')).toBe('failed');
+    expect(element.querySelector('phx-error .text')?.textContent?.trim()).toBe('Not found');
+    expect(gone).not.toHaveBeenCalled();
+    TestBed.inject(KeelEvents).close();
+  });
+
+  it('a card that leaves once its object is gone never shows that it was not found', async () => {
+    const { fixture, element, gone, changed } = await watch(mocked(answer(STATUS), GONE));
+    fixture.componentRef.setInput('leaves', true);
+    const shown = props(element);
+    await changed();
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(element.getAttribute('data-phase')).toBe('loaded');
+    expect(element.querySelector('phx-error')).toBeNull();
+    expect(props(element)).toEqual(shown);
+    TestBed.inject(KeelEvents).close();
+  });
+
+  it('events do not cancel a read in flight, one more read follows it however many came', async () => {
+    const client = mocked(answer(STATUS));
+    const { element, changed, settle } = await watch(client);
+    const reads = held(client);
+
+    await changed();
+    await changed();
+    await changed();
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.observed).toBe(true);
+
+    answered(reads[0], answer({ ...STATUS, running: '0.2.0' }));
+    await settle();
+    expect(props(element)[0]?.[1]).toBe('0.2.0');
+    expect(reads).toHaveLength(2);
+
+    answered(reads[1], answer({ ...STATUS, running: '0.3.0' }));
+    await settle();
+    expect(props(element)[0]?.[1]).toBe('0.3.0');
+    expect(reads).toHaveLength(2);
+    TestBed.inject(KeelEvents).close();
+  });
+
+  it('other parameters cancel the read in flight', async () => {
+    const client = mocked(answer(STATUS));
+    const { fixture, element, changed, settle } = await watch(client);
+    const reads = held(client);
+
+    await changed();
+    fixture.componentRef.setInput('params', { id: 'other' });
+    fixture.detectChanges();
+    await settle();
+    expect(reads).toHaveLength(2);
+    expect(reads[0]?.observed).toBe(false);
+    expect(element.getAttribute('data-phase')).toBe('loading');
+    TestBed.inject(KeelEvents).close();
+  });
+
+  it('a shown screen goes to the one after it once its object is gone, a parked one when it is shown again', async () => {
+    QuietEventSource.reset();
+    const watched: Descriptor = {
+      ...GET,
+      ui: {
+        title: 'update.check.title',
+        invalidate_on: ['keel.account.*'],
+        after: { function: 'keel.account.list' },
+      },
+    };
+    const client = new KeelMockClient({
+      boot: BOOT,
+      descriptors: [watched],
+      catalogue: { lang: 'en', messages: MESSAGES },
+      answers: {
+        'keel.account.get': [
+          answer(ACCOUNT),
+          { ok: false, error: { code: 'not_found', key: 'keel.error.not_found' } },
+        ],
+      },
+    });
+    TestBed.configureTestingModule({
+      imports: [KeelScreenComponent],
+      providers: [
+        providePhoenixIcons(),
+        provideRouter([]),
+        { provide: KeelClient, useValue: client },
+        {
+          provide: KEEL_EVENT_SOURCE,
+          useValue: (url: string, init: EventSourceInit) => new QuietEventSource(url, init),
+        },
+      ],
+    });
+    await TestBed.inject(KeelBoot).load();
+    await TestBed.inject(KeelI18n).load('en');
+    const replace = jest.spyOn(TestBed.inject(KeelNavigation), 'replace').mockResolvedValue(true);
+    const fixture = TestBed.createComponent(KeelScreenComponent);
+    fixture.componentRef.setInput('func', 'keel.account.get');
+    const settled = async (): Promise<void> => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      await fixture.whenStable();
+    };
+    await settled();
+    TestBed.inject(KeelEvents).subscribe();
+    fixture.componentInstance.park();
+    QuietEventSource.last()?.emit('data.invalidate', ACCOUNT_CHANGED);
+    await new Promise((done) => setTimeout(done, INVALIDATE_DEBOUNCE_MS + 50));
+    await settled();
+    expect(client.callsOf('keel.account.get')).toHaveLength(2);
+    expect(replace).not.toHaveBeenCalled();
+    const card = (fixture.nativeElement as HTMLElement).querySelector('keel-object');
+    expect(card?.getAttribute('data-phase')).toBe('loaded');
+
+    fixture.componentInstance.resume();
+    await settled();
+    expect(replace).toHaveBeenCalledWith({ screen: 'keel.account.list', params: {} });
+    TestBed.inject(KeelEvents).close();
   });
 
   it('an empty value with a badge is a plain muted dash without the plate', async () => {
