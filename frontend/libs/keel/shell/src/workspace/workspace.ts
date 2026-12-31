@@ -249,7 +249,9 @@ export class KeelWorkspace implements KeelWorkspaceHost {
         this.arrive(event.urlAfterRedirects, this.takeExpectation());
       });
     this.router.events.pipe(filter(isAbandoned), takeUntilDestroyed()).subscribe((event) => {
-      this.expected = null;
+      if (!isSuperseded(event) || this.expected?.url === null) {
+        this.expected = null;
+      }
       if (this.routeQuestion?.navigation === event.id) {
         this.routeQuestion.ref.cancel();
       }
@@ -266,6 +268,8 @@ export class KeelWorkspace implements KeelWorkspaceHost {
         this.kept.settle();
         if (event.navigationTrigger === 'popstate') {
           this.expected = this.stepped(event.url);
+        } else if ((this.expected?.url ?? event.url) !== event.url) {
+          this.expected = null;
         }
       });
     const view = inject(DOCUMENT).defaultView;
@@ -1253,6 +1257,13 @@ function isAbandoned(event: RouterEvent): event is AbandonedEvent {
     event instanceof NavigationCancel ||
     event instanceof NavigationError ||
     event instanceof NavigationSkipped
+  );
+}
+
+function isSuperseded(event: RouterEvent): boolean {
+  return (
+    event instanceof NavigationCancel &&
+    event.code === NavigationCancellationCode.SupersededByNewNavigation
   );
 }
 

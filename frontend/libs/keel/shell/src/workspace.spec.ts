@@ -277,6 +277,18 @@ async function choose(func: string): Promise<void> {
   await settle();
 }
 
+type Release = (allowed: boolean) => void;
+
+function holdScreen(func: string): Release[] {
+  const waiting: Release[] = [];
+  const hold = (): Promise<boolean> => new Promise<boolean>((done) => waiting.push(done));
+  TestBed.inject(Router).resetConfig([
+    { path: `f/${func}`, canActivate: [hold], children: [] },
+    ...ROUTES,
+  ]);
+  return waiting;
+}
+
 async function travel(steps: number): Promise<void> {
   TestBed.inject(Location).historyGo(steps);
   await settle();
@@ -1352,6 +1364,52 @@ describe('the open pages workspace', () => {
 
     await choose('dns.zone.create');
     expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.zone.edit']);
+  });
+
+  it('a second menu item chosen while the first is loading takes over the same tab', async () => {
+    const waiting = holdScreen('dns.record.list');
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+
+    const first = keel.openFunc(entryOf(MENU, 'dns.record.list'));
+    await settle();
+    expect(waiting).toHaveLength(1);
+    await choose('dns.zone.create');
+
+    expect(await first).toBe(false);
+    expect(ids()).toEqual(['/f/dns.zone.create']);
+  });
+
+  it('a menu item clicked twice in a row takes over one tab', async () => {
+    const waiting = holdScreen('dns.record.list');
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+
+    const first = keel.openFunc(entryOf(MENU, 'dns.record.list'));
+    const second = keel.openFunc(entryOf(MENU, 'dns.record.list'));
+    await settle();
+    for (const release of waiting) {
+      release(true);
+    }
+    await settle();
+
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(ids()).toEqual(['/f/dns.record.list']);
+  });
+
+  it('a navigation elsewhere over a loading menu item closes nothing', async () => {
+    const waiting = holdScreen('dns.record.list');
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+
+    const first = keel.openFunc(entryOf(MENU, 'dns.record.list'));
+    await settle();
+    expect(waiting).toHaveLength(1);
+    await go('/f/dns.zone.edit?id=z1');
+
+    expect(await first).toBe(false);
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.zone.edit?id=z1']);
   });
 
   it('Back and Forward to an address whose tab is gone take over the current tab', async () => {
