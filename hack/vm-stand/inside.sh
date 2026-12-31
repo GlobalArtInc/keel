@@ -6,9 +6,11 @@ usage() {
 usage: inside.sh <phase> [argument]
 
 Runs as root inside the throwaway Debian 13 machine. bin/ beside it holds the keel binary,
-built with the product vm, and the deploy directory of the release; run.sh puts them there,
-names the phase and restarts the machine between the phases.
+built with the products vm and demo, and the deploy directory of the release; run.sh puts them
+there, names the phase and restarts the machine between the phases.
 
+install: install.sh prepares a clean server for machines, installed.sh has the checks. Instead of
+bin/ there are keel.tar.zst and alone/install.sh.
 setup, setup_rebooted, volume_gone, volume_back: a server with Keel, an XFS volume and a
 bridge br0 without a port of its own.
 neighbour, neighbour_rebooted: a server where libvirt of Debian runs a machine of somebody else.
@@ -20,7 +22,7 @@ EOF
 }
 
 case "${1:-}" in
-  setup|setup_rebooted|volume_gone|volume_back|neighbour|neighbour_rebooted) ;;
+  install|setup|setup_rebooted|volume_gone|volume_back|neighbour|neighbour_rebooted) ;;
   bridge|advice|apply|apply_now|bridged|bridge_rebooted|machine|machine_rebooted) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
@@ -132,7 +134,7 @@ as_keel() { (cd /var/lib/keel && runuser -u keel -- "$KEEL" "$@"); }
 ask() { python3 -I ask-agent.py "$1" "$2" 2>>"$STAND_LOG"; }
 answers() { ctl keel.product.list | jq -e 'has("data")' >/dev/null; }
 install_keel() {
-  bash bin/deploy/install.sh --product vm --binary "$PWD/bin/keel" --listen 127.0.0.1:1500 --yes \
+  bash bin/deploy/install.sh --product "$1" --binary "$PWD/bin/keel" --listen 127.0.0.1:1500 --yes \
     2>&1 | sed -E 's/(key=)[^[:space:]]+/\1***/' >>"$STAND_LOG" || return 1
   eventually 90 answers
 }
@@ -378,7 +380,8 @@ phase_setup() {
   tools
   verdict K2 "the sources of apt" "without backports, as on a Debian from the installer" \
     "they still name backports" without_backports
-  verdict K3 "install.sh with the product vm" "the panel answers" "it does not" install_keel
+  verdict K3 "install.sh with another product than vm" "the panel answers" "it does not" \
+    install_keel demo
   cp "$POLICY" out/policy
   verdict A1 "keel agent check before the setup" "one warning, prepared" "it is not so" \
     rows_are '[["prepared","warn"]]'
@@ -757,6 +760,8 @@ keep_journal() {
 }
 # shellcheck source=hack/vm-stand/machine.sh
 . ./machine.sh
+# shellcheck source=hack/vm-stand/installed.sh
+. ./installed.sh
 trap keep_journal EXIT
 set -e
 "phase_$phase" "$@"

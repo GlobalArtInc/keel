@@ -10,15 +10,19 @@ READY="kvm libvirt isolation storages bridges"
 
 usage() {
   cat <<EOF
-usage: hack/vm-stand/run.sh <setup|neighbour|bridge|bridge-static|bridge-ifupdown|machine>
+usage: hack/vm-stand/run.sh <install|setup|neighbour|bridge|bridge-static|bridge-ifupdown|machine>
        hack/vm-stand/run.sh --fetch
 
 Proves keel vm setup on a real Debian 13 with a real libvirt: a throwaway machine in QEMU
 that has /dev/kvm of its own, a second disk and one network card. It needs
-\$STAND_KEEL, a directory with the binary keel, built with the product vm, and the directory
+\$STAND_KEEL, a directory with the binary keel, built with the products vm and demo, and the directory
 deploy. Output goes to \$STAND_OUT: results.md and logs/.
 
-setup: a clean server with Keel. The check before the setup, --check, the commands of the
+install: a clean server gets the installer alone and an archive with keel, as from a release. The
+installer refuses a volume and a bridge that are not there and changes nothing, the commands it names
+make the volume, and one command brings the panel and prepares the server. A machine is made, let into
+by SSH and deleted.
+setup: a server with Keel that has another product than vm. The check before the setup, --check, the commands of the
 screen for the volume, a source of backports under another key, a setup that is killed and
 repeated, the packages without libvirt-daemon-system and a machine they run, the hold, a
 backup as keel, a reboot, and a boot without the disk of fstab.
@@ -48,6 +52,12 @@ volume_size=16G
 case "$scenario" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
+  install)
+    mem=6144
+    CPUS=4
+    wanted="K1 H1 H2 H3 L1 L2 N1 K3 K4 K5 $(numbered Q) Q-hold Q-access Q1 Q2 D1 D2 D3 D4 D5 D6
+      E1 M1 M2 M3 M4 M5 Z1 Z2 Z3 Z4 Z5"
+    ;;
   setup)
     mem=6144
     wanted="K1 K2 K3 A1 A2 S1 S2 S3 S4 S5 S6 F1 F2 F3 F4 F5 N1 B1 B2 B3 B4 B5 I1 I4 I2 I3
@@ -176,12 +186,21 @@ power_off() {
 in_reach() { answers_ssh "$SSH_PORT" 5 "$QEMU"; }
 restarts() { eventually 600 may_go_down && reboot_machine "$SSH_PORT" 5; }
 
+send_the_archive() {
+  tar -C "$STAND_KEEL" -cf - keel deploy -C deploy config-sample.yaml | zstd -q -T0 \
+    | inside 'cat >/root/stand/keel.tar.zst'
+  inside 'mkdir /root/stand/alone && cat >/root/stand/alone/install.sh' \
+    <"$STAND_KEEL/deploy/install.sh"
+}
 send() {
   inside 'rm -rf /root/stand && mkdir -p /root/stand/bin'
   tar -C "$PWD" -cf - . | inside 'tar -C /root/stand -xf -'
   tar -C ../containers-stand -cf - lib.sh | inside 'tar -C /root/stand -xf -'
   tar -C ../../products/vm/crates/vm-images -cf - catalog.json | inside 'tar -C /root/stand -xf -'
-  tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -'
+  case "$scenario" in
+    install) send_the_archive ;;
+    *) tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -' ;;
+  esac
 }
 send_the_guest() {
   inside 'cat >/root/stand/guest.qcow2' <"$CACHE/$IMAGE"
@@ -244,6 +263,7 @@ run_scenario() {
   in_reach || { tail -n 60 "$SERIAL"; die "the machine did not answer over SSH within ${BOOT_WAIT}s"; }
   send
   case "$scenario" in
+    install) phase install ;;
     setup) setup ;;
     neighbour) neighbour ;;
     bridge|bridge-static) bridge netplan ;;

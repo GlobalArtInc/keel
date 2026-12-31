@@ -49,11 +49,11 @@ jobs:
         with:
           shared-key: test
 
-      - name: Build keel with vm, without its frontend
+      - name: Build keel with vm and demo, without their frontend
         run: |
           mkdir -p frontend/dist/shell "$STAND_KEEL/deploy"
           echo '<!doctype html>' >frontend/dist/shell/index.html
-          cargo build -p keel-bin --no-default-features --features vm
+          cargo build -p keel-bin --no-default-features --features vm,demo
           cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/"
           cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
             deploy/config-sample.yaml deploy/systemd "$STAND_KEEL/deploy/"
@@ -77,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [setup, neighbour, bridge, bridge-static, bridge-ifupdown, machine]
+        scenario: [install, setup, neighbour, bridge, bridge-static, bridge-ifupdown, machine]
 
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache

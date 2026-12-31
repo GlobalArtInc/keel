@@ -339,7 +339,8 @@ phase_machine() {
   runs_machines
   tools
   run_fact apt-get install -y -q --no-install-recommends curl openssh-client
-  verdict K3 "install.sh with the product vm" "the panel answers" "it does not" install_keel
+  verdict K3 "install.sh with the product vm, before there is a volume or a bridge" \
+    "the panel answers" "it does not" install_keel vm
   make_the_volume
   verdict N1 "a bridge br0 without a port, through netplan" "it is there" "it is not" make_the_bridge
   verdict Q1 "keel vm setup with the volume and the bridge" "it ends well" "it does not" \
