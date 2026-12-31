@@ -121,7 +121,7 @@ is_set_up() {
   local said
   said=$(guest cloud-init status --wait --long) || true
   log "$said"
-  grep -qx 'status: done' <<<"$said"
+  grep -qx 'extended_status: done' <<<"$said"
 }
 reaches_the_gateway() { guest ping -c 3 -W 2 "$SUBNET.1"; }
 has_its_rules() { nft list table bridge keel_vm | grep -F "$MACHINE"; }
@@ -184,13 +184,17 @@ measures() {
   for memory in "${MEASURED_MIB[@]}"; do
     began=$SECONDS
     if ! creates "$name-$memory" "$memory" "$disk" || ! runs; then
-      note "$number" "$what with $memory MiB" "it was not made: $(told '.data.state // .error.key')"
+      fail "$number" "$what with $memory MiB" "it was not made: $(told '.data.state // .error.key')"
       continue
     fi
     keeps_the_console "$name-$memory"
     if lets_us_in; then
       began=$((SECONDS - began))
-      is_set_up || true
+      if ! is_set_up; then
+        note "$number" "$what with $memory MiB" \
+          "SSH after $began seconds, cloud-init is not done without an error"
+        continue
+      fi
       guest cat /proc/meminfo >"out/logs/memory-$name-$memory.log" || true
       note "$number" "$what with $memory MiB" "SSH after $began seconds, $(guest free -m \
         | awk '$1 == "Mem:" { print $7 " of " $2 " MiB available" }')"
@@ -258,7 +262,8 @@ phase_machine() {
   verdict X1 "vm.machine.cancel of a second machine whose disk is made" "accepted" "refused" \
     is_cancelled_with_its_disk_there "$least"
   verdict X2 "the second machine" "deleted, without an error" "it is not" is_taken_back
-  verdict X3 "the server after it" "no machine, no files, no record and no rules of it" \
+  verdict X3 "the server after it" \
+    "no file of it among the machines, nothing in work and no record of the agent" \
     "something is left" left_nothing_on_the_server
   verdict X4 "the panel after it" "no disk, no card and no secrets, the address rests" \
     "something is left" left_nothing_in_the_panel
