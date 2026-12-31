@@ -22,6 +22,8 @@ pub(crate) struct Numbers {
     pub(crate) seeded: bool,
     #[serde(default)]
     pub(crate) falls: Falls,
+    #[serde(default)]
+    pub(crate) stopper: Option<String>,
     pub(crate) storage: String,
     pub(crate) addresses: Vec<SeedAddress>,
 }
@@ -42,6 +44,7 @@ impl Numbers {
             rounds: 0,
             seeded: false,
             falls: Falls::default(),
+            stopper: None,
             storage: storage.to_owned(),
             addresses,
         }

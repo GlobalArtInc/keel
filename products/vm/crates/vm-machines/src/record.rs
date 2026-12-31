@@ -364,6 +364,7 @@ mod tests {
     fn open(digest: Option<&str>) -> row::Model {
         let numbers = Numbers {
             digest: digest.map(str::to_owned),
+            stopper: Some("somebody".to_owned()),
             ..Numbers::fresh("local", Vec::new())
         };
         row::Model {
@@ -395,6 +396,7 @@ mod tests {
             assert_eq!(after.disk != before.disk, is_renewed, "{known:?}");
             assert_eq!(after.digest.as_deref(), Some("a"));
             assert_eq!(after.put, before.put);
+            assert_eq!(after.stopper, before.stopper);
         }
     }
 
@@ -421,10 +423,12 @@ mod tests {
     #[test]
     fn a_disk_goes_back_for_its_image_three_times_and_the_fourth_is_a_refusal() {
         let mut row = open(Some("a"));
+        let stopper = row.numbers().unwrap().stopper;
         for round in 1..=ROUNDS {
             row = back(at(row, Stage::Disk).unwrap(), None).unwrap();
             assert_eq!(row.stage().unwrap(), Some(Stage::Image));
-            assert_eq!(row.numbers().unwrap().rounds, round);
+            let numbers = row.numbers().unwrap();
+            assert_eq!((numbers.rounds, &numbers.stopper), (round, &stopper));
             assert!(!row.is_undone());
         }
         let row = back(at(row, Stage::Disk).unwrap(), Some("gone".to_owned())).unwrap();
