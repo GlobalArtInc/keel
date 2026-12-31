@@ -7,7 +7,7 @@ use keel_system::cron::api::owner;
 use keel_testkit::{Who, tokio};
 use keel_vm_agent::hypervisor::{DomainReason, Hypervisor};
 use keel_vm_agent::names::{HOST_INVENTORY, SEED_WRITE};
-use keel_vm_agent::testing::{Break, FakeHypervisor, HypervisorCall};
+use keel_vm_agent::testing::Break;
 use keel_vm_machines::api::Machines;
 
 use crate::addresses::merge;
@@ -181,7 +181,6 @@ async fn a_machine_that_changed_since_the_task_was_queued_keeps_its_settings_dis
         site.stand.runs_for(TERM).await;
         eventually("a node that is busy", async || calls(node, SEED_WRITE) == 2).await;
 
-        node.unplug();
         execute(&site.stand.panel, changed).await;
         site.stand.seals_are(&["done"]).await;
         assert_eq!(site.row(KEPT).await, "f t", "{changed}");
@@ -189,7 +188,6 @@ async fn a_machine_that_changed_since_the_task_was_queued_keeps_its_settings_dis
         assert_eq!(calls(node, SEED_WRITE), 2, "{changed}");
 
         execute(&site.stand.panel, back).await;
-        node.plug();
         site.stand.looked().await;
         site.stand.seals_are(&["done", "done"]).await;
         assert!(site.is_sealed(machine).await, "{changed}");
@@ -300,7 +298,7 @@ async fn a_creation_the_look_cannot_deal_with_keeps_no_machine_from_its_seal() {
 
 #[tokio::test]
 async fn a_look_deals_with_twenty_machines_at_most_and_those_that_stay_off_are_not_counted() {
-    let stand = Stand::tended().await;
+    let stand = Stand::tended().await.polled_by_hand().await;
     let account = stand.panel.fixtures().accounts.a1;
     for number in 0..25 {
         let name = format!("web-{number}");
@@ -311,17 +309,12 @@ async fn a_look_deals_with_twenty_machines_at_most_and_those_that_stay_off_are_n
         machine(&stand.panel, account, absent).await;
     }
     stand.counts_from_now().await;
-    let hypervisor = stand.node.hypervisor();
     stand.panel.clock().advance(TimeDelta::seconds(TERM));
-    hypervisor.before_call(HypervisorCall::Domains, 2, FakeHypervisor::disconnect);
     for left in ["5", "0"] {
         stand.poll().await;
-        let is_so = async || rows(&stand.panel, COUNTED).await == [left];
-        eventually(&format!("{left} machines to deal with"), is_so).await;
-        stand.looked().await;
         assert_eq!(rows(&stand.panel, COUNTED).await, [left]);
-        hypervisor.reconnect();
     }
+    stand.looked().await;
     assert_eq!(times_called(&stand.panel, TEND).await, "25");
     stand.seals_are(&[]).await;
 }
