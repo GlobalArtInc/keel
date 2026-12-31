@@ -25,9 +25,10 @@ import { HOME_URL } from '../guard';
 import { blockOf } from '../workspace/blocks';
 import { KeelKeptScreens } from '../workspace/reuse';
 import { isTabData } from '../workspace/state';
+import { KeelTabAreas } from '../workspace/tab-areas';
 import { KeelWorkspace } from '../workspace/workspace';
 import type { AreaLink, MenuHit } from './area-view';
-import { areaItems, areaOfTrail, areasOf, branchIn, highlightedIn, type MenuArea } from './areas';
+import { areaItems, branchIn, highlightedIn, type MenuArea } from './areas';
 import { hitSources, searchHits, type HitSource } from './menu-search';
 import { KeelProductChoices } from './product-choices';
 import { KeelProductTabs, type TabNarrow } from './product-tabs';
@@ -101,6 +102,8 @@ interface ShownSource {
   areas: MenuArea[];
   trail: string[];
   arrivals: number;
+  own: MenuArea | null;
+  home: string | null;
 }
 
 interface NarrowShown {
@@ -156,6 +159,7 @@ export class KeelProductMenu {
   private readonly router = inject(Router);
   private readonly tabs = inject(PhxTabsService);
   private readonly workspace = inject(KeelWorkspace);
+  private readonly tabAreas = inject(KeelTabAreas);
   private readonly kept = inject(KeelKeptScreens);
   private readonly choices = inject(KeelProductChoices);
   private readonly shownByTab = inject(KeelProductTabs);
@@ -175,10 +179,7 @@ export class KeelProductMenu {
     source: this.storageKey,
     computation: () => new Map(),
   });
-  readonly areas = computed((): MenuArea[] => {
-    const payload = this.boot.payload();
-    return payload === null ? [] : areasOf(payload);
-  });
+  readonly areas = this.tabAreas.areas;
   private readonly visited = computed((): Visit[] => {
     const active = this.tabs.activeId();
     return active === null ? [] : this.visitsOf(active);
@@ -186,17 +187,29 @@ export class KeelProductMenu {
   private readonly trail = computed(() => this.visited().map((visit) => visit.func), {
     equal: sameFuncs,
   });
-  private readonly ownArea = computed(() => areaOfTrail(this.areas(), this.trail()));
+  private readonly ownArea = computed(() => {
+    const active = this.tabs.activeId();
+    const own = active === null ? null : this.tabAreas.of(active);
+    return this.areas().find((area) => area.id === own) ?? null;
+  });
   private readonly area = linkedSignal<ShownSource, MenuArea | null>({
-    source: () => ({ areas: this.areas(), trail: this.trail(), arrivals: this.arrivals() }),
-    computation: ({ areas, trail, arrivals }, previous) => {
+    source: () => ({
+      areas: this.areas(),
+      trail: this.trail(),
+      arrivals: this.arrivals(),
+      own: this.ownArea(),
+      home: this.tabAreas.shown(),
+    }),
+    computation: ({ areas, trail, arrivals, own, home }, previous) => {
       const before = previous?.source;
       const kept = areas.find((area) => area.id === previous?.value?.id);
       const picked =
         before?.trail === trail &&
         before.arrivals === arrivals &&
-        areaOfTrail(before.areas, trail)?.id !== previous?.value?.id;
-      return (picked ? kept : undefined) ?? areaOfTrail(areas, trail) ?? kept ?? areas[0] ?? null;
+        before.home === home &&
+        before.own?.id !== previous?.value?.id;
+      const shown = areas.find((area) => area.id === home);
+      return (picked ? kept : undefined) ?? own ?? shown ?? kept ?? areas[0] ?? null;
     },
   });
   private readonly shownId = computed(() => this.area()?.id ?? null);
@@ -613,22 +626,33 @@ export class KeelProductMenu {
     }
   }
 
-  openArea(id: string): boolean {
+  openArea(id: string, phone: boolean): boolean {
     this.interrupt();
     const area = this.areas().find((item) => item.id === id);
     if (area === undefined) {
       return false;
     }
     const only = this.soleEntry(area);
-    if (only === null) {
+    if (phone) {
+      if (only === null) {
+        this.showArea(id);
+        return false;
+      }
+      if (this.shownId() === id && this.belongs()) {
+        return false;
+      }
+      void this.workspace.openFunc(only);
+      return true;
+    }
+    const here = this.ownArea()?.id === id;
+    if (only === null || here) {
       this.showArea(id);
+    }
+    if (here) {
       return false;
     }
-    if (this.shownId() === id && this.belongs()) {
-      return false;
-    }
-    void this.workspace.openFunc(only);
-    return true;
+    void this.enter(area);
+    return only !== null;
   }
 
   find(query: string): MenuHit[] {
@@ -817,6 +841,15 @@ export class KeelProductMenu {
       return this.workspace.openFromMenu(this.workspace.address(funcUrl(fallback.func)));
     }
     return this.openLeaf(area, target);
+  }
+
+  private enter(area: MenuArea): Promise<boolean> {
+    const last = this.tabAreas.latest(area.id);
+    if (last !== null) {
+      return this.workspace.activate(last);
+    }
+    const switcher = area.section?.switcher ?? null;
+    return switcher === null ? this.openLeaf(area, null) : this.openScoped(area, switcher, null);
   }
 
   private openLeaf(area: MenuArea, key: string | null): Promise<boolean> {

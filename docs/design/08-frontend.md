@@ -1157,7 +1157,12 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   tab whose id is the section's
   path (with its `_tab` number, below) and whose title is the section's label, so moving inside the
   section replaces the route of that workspace tab, and the saved list state of such a screen is
-  kept per function, or per kind in a growing branch; an object
+  kept per function, or per kind in a growing branch. A section with `own_menu` is different: every
+  function of its menu, the list a growing branch opens included, has a tab of its own, whose id is
+  the section's path and the function, `/<path>/<func>` (with its `_tab` number), and whose title is
+  the label of the entry (of the branch for `growth.to`, of the list of all for `all`), so a choice
+  in the switcher or a kind changes the address inside that tab and the other tabs keep their own.
+  An object
   tab is titled by the label `KeelNavigation.object` gives it; a function the menu does not hold is
   titled by its own `ui.title` (the title of its component for a view), without one by the name of
   its list, and by the function name only when there is neither. The list is `<prefix>.list`,
@@ -1174,11 +1179,22 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   when it had a label. A tab whose section has left the menu is still the tab of its last URL, so
   activating it does not open a second one. The `home` tab follows the catalogue, so it has its
   words even when it was made before the language arrived.
+- The strip shows `home` and the tabs of one product, a product being an area of the menu
+  (`KeelTabAreas`). The product of a block is the area of its first tab: the first function of the
+  block, from its first tab to its last, that an area holds, else the area whose functions share the
+  longest beginning of the name with the first one, else the first area. So an object of another
+  product opened from a list stays in the product of the list. The strip is that of the open screen;
+  on the home screen it is that of the product visited last, and after a reload there that of the
+  tab used last. The order of all tabs stays one list, the strip being a selection of it. The other
+  products that have tabs are given to the counter's list as `otherAreas`, in the order of the menu
+  column, under their names, and the list searches them all. With one area there is no column, no
+  other products and no product name anywhere, and everything is as before.
 - A tab is as wide as its whole name, up to 200 px. What does not fit the strip is not squeezed: it
   is only in the list behind the counter at the right end, and the active tab always stays in the
-  strip. The counter is the number of open tabs without `home`, and its list names each of them,
-  a child after its section (`DNS › example.org`), filters them by a text field, opens one, closes
-  one and closes all. In a block, the chain of a page and its child, the first tab folds to its icon
+  strip. The counter and its list name the open tabs of the product without `home`,
+  a child after its tab (`Zones › example.org`), then those of the other products under their names,
+  filter them all by a text field, open one, which moves to its product, close one, which leaves the
+  screen where it is when it is of another product, and close all of the product. In a block, the chain of a page and its child, the first tab folds to its icon
   while it is not active, and a child carries none, so the two keep their names apart.
 - A block is dragged with a mouse or a pen (Escape cancels), moved by Alt with Left or Right or from
   the tab menu, and pinned from that menu. A pinned block stands behind `home` at the left; its
@@ -1190,8 +1206,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   open tabs while it is not filtered, and between the list and the strip: a row dropped on the strip
   lands there, and a tab held over the counter opens the list to be dropped into it. In a row of the
   list Alt with Up or Down moves the block.
-- A tab of a menu entry carries the icon of the entry (`home` its own, `layout-dashboard`); a child
-  carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
+- A tab of a menu entry carries the icon of the entry (`home` its own, `house`); in a section with
+  `own_menu` that of the entry, else of the nearest branch above it that has one, else of the
+  section. A child carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the
   child of that tab: it has the same `group` and stands right behind it, so the neighbouring tabs of
   one group form a block, a chain with at most one child per tab. Another screen opened from the
@@ -1199,40 +1216,45 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   saved list states. The `home` tab has no children: a page opened from the home screen stands alone
   and still keeps its opener, so its arrow or cross leads back home. A page opened from a pinned tab
   joins its block like any other. A screen of a section goes into
-  the tab of the section, with one exception: the section has `own_menu` and the opener, or a tab
-  before it in its block, belongs to that section (Settings and Secondary servers pressed inside
-  DNS). Such a screen is a child tab of its own, with the identity and the title (`ui.title`) of any
+  the tab of the section (of its function when the section has `own_menu`), with one exception: the
+  section has `own_menu` and the opener, or a tab before it in its block, belongs to that section
+  (Settings and Secondary servers pressed inside DNS). Such a screen is a child tab of its own, with the identity and the title (`ui.title`) of any
   other screen, and its arrow or cross returns to the opener, while the menu and the address bar
-  still lead to the tab of the section, a click there while the child is on the same address
+  still lead to the tab of the function, a click there while the child is on the same address
   included. From the home screen, from another product and inside a section without `own_menu` the
-  tab of the section is used. A page opened from the menu,
+  tab of the section, or of the function, is used. A page opened from the menu,
   the address bar or the history stands alone, except the `edit` and `create` of a switcher: picked
   while the active tab, or one before it in its block, belongs to the section, they are children of
   the active tab, so leaving them returns there. A screen that is already open is activated where it
   stands and is not opened or moved.
 - Closing a tab closes everything behind it in its block; when the open screen was among them the
-  shell goes to the tab before the closed one in the block, else to the neighbour, and the last one
-  leads to `/`. "Close others" keeps the block of the tab, "close to the right" closes what stands
-  after that block, and both, like "close all", keep `home` and the first tab of every pinned block.
-  Each of them asks about unsaved input once, however many tabs hold it. At most 20 tabs stay open
-  outside the pinned blocks and `home`: room for another is made by closing, with its saved list
-  states, the whole block used longest ago that is not pinned and holds neither the active tab nor
-  the opener; when there is no such block the limit is exceeded.
+  shell goes to the tab before the closed one in the block, else to the neighbour in the same
+  product, and the last one of the product leads to `/`, never to another product. "Close others",
+  "close to the right" and "close all" act on the tabs of one product alone: "others" keeps the block
+  of the tab, "to the right" closes what stands after that block, and all three keep `home` and the
+  first tab of every pinned block.
+  Each of them asks about unsaved input once, however many tabs hold it. At most 20 tabs of a product
+  stay open outside the pinned blocks and `home`: room for another is made by closing, with its saved
+  list states, the whole block of that product used longest ago that is not pinned and holds neither
+  the active tab nor the opener; when there is no such block the limit is exceeded.
 - `KeelWorkspace.openInNewTab` opens another tab of a menu entry right behind the block of the
   active tab. The second and later tabs of a section carry the reserved query parameter `_tab=<n>`,
   the smallest free number from 2 (`TAB_PARAM` of the renderer). It is part of the tab id and stays
-  while the user moves inside the section: `KeelWorkspaceHost.address` adds it to the address of a
+  while the user moves inside the section, in a section with `own_menu` while the function stays the
+  same: `KeelWorkspaceHost.address` adds it to the address of a
   screen of the section that the active tab, or a tab before it in its block, belongs to, and the
   menu of an area, `KeelNavigation`, the `redirect` of an action and the link of a notification
   navigate to that address. It never becomes a screen parameter,
   so no function receives it, and "Copy link" drops it; a change of it alone resolves the screen
   again, so each tab keeps its own search, page, sort and filters. A value that is not a number
   from 2 is ignored. A menu item opened without a modifier key goes to the open tab of its entry
-  that was active last; the button "Open in a new tab" of the item opens another one.
+  that was active last (in a section with `own_menu`, the tab of its function); the button "Open in a new tab" of the item opens another one.
 - The state of the workspace lives in `localStorage['keel.workspace.v2.' + principal.id]` (a
   principal acting as another has its own), survives a logout, and is read defensively: a value
   that is not JSON, of an unknown version or of another shape is an empty workspace. The current
-  version is 2. Version 1 is still read: a tab stored with a `parent` word whose opener is still
+  version is 2. A tab stored for a whole section with `own_menu` (`/<path>`) takes the id and the
+  title of the function of its address, `group`, `opener` and the list states moving with it, and of
+  two tabs that end up with one id the one used later stays. Version 1 is still read: a tab stored with a `parent` word whose opener is still
   there joins the block of the opener (the one used last, when several share an opener), and the
   others stand alone. On restore the tab of the current URL becomes the active one. Nothing is
   synchronised between browser tabs and nothing is sent to the server.
@@ -1276,17 +1298,17 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   with an icon and a short name, a line above the first area of the platform. The menu of an area is,
   from the top, its name and the search, the switcher if the section of the area has one, then the
   entries and branches, a line standing above an entry that is `divided`.
-- The open area is that of the function of the active workspace tab; else that of the nearest earlier
-  tab of its block; else the one whose functions share the longest beginning of the name with the
-  active one, so `hosting.site.edit` stands in the area of `hosting.site.list`. When nothing says so,
-  on the home screen above all, the area shown last stays, and after a reload it is the first. The
-  menu shows the open area until the person asks for another. A plain click or Enter on an area shows
-  the menu of that area and changes nothing else: not the screen, the address or the active tab, no
-  tab is added and the focus stays on the area. Every arrival on a screen (a tab, an entry of the
+- The open area is the product of the block of the active workspace tab, by the rule of the strip
+  above, so the menu and the strip never part. On the home screen it is that of the strip. The
+  menu shows the open area until the person asks for another. A plain click or Enter on an area opens
+  the tab of that product used last, and without one its first screen, with the remembered value of
+  its switcher, else the list of all, else the first entry; the menu, the strip and the page change
+  together. A click on the area of the open screen opens nothing. On a phone, where there is no
+  strip, a click only shows the menu of the area: not the screen, the address or the active tab, no
+  tab is added. Every arrival on a screen (a tab, an entry of the
   menu, a link, the address bar, the history, and a click on the active tab too) puts the menu of the
   open area back; `/boot` read again does not. An area whose whole menu is one entry, without a switcher, has nothing to show and
-  opens that entry at once, as a click on the entry does. A click on the area whose menu is shown
-  does nothing, and for an area of one entry that is so while the open screen belongs to it. An area
+  opens that entry at once on a phone too, as a click on the entry does. An area
   is a link to its first screen, with the remembered value of its switcher, so Ctrl, Cmd, Shift and
   the middle button open it in a browser tab, and an item keeps "Open in a new tab". The highlighted
   entry is that of the active function, else of the nearest earlier tab of the block, in the menu of
@@ -1295,14 +1317,14 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   while the address and the tabs of the open screen are not read. Picking a value there opens a
   screen, as on the home screen, and the line "Shown only" above the open screen stays as it is, its
   "Show all" bringing the menu of the screen back.
-- The strip marks the area whose menu is shown by its background and the colour of its icon. When the
+- The column marks the area whose menu is shown by its background and the colour of its icon. When the
   open screen is of another area, that one has a dot of 8 px in the accent colour at the top right of
   its icon, below the count when it has one, and `aria-current` stays with the open screen. The sign,
   or the name in the header when there is no strip, is a link to `/`. On the home screen the sign has
   `aria-current="page"`, the menu keeps the area shown last and no area is marked, and with a strip
   the menu is folded there. A click on an area slides the folded menu out with that area, there and
-  when the pin folds it. On a phone the click shows the area in the open drawer, which stays open
-  unless an entry is opened. On the home screen, except on a phone, the menu that slides out is that
+  when the pin folds it, and opens the product as above. On a phone the click shows the area in the
+  open drawer, which stays open unless an entry is opened. On the home screen, except on a phone, the menu that slides out is that
   of the area under the pointer, and once it is out another area takes it only after the pointer has
   rested 120 ms on it, so a slanted way to an entry changes nothing; pointing opens no address and
   no tab.
@@ -1329,7 +1351,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   change stand the groups of the choices, as rows of the third level named by `group` as it is, and
   inside them a row for each choice, which opens
   `to?<switcher.param>=<choice>&<param>=<value>`, narrowed when `growth.narrowed`, in the workspace
-  tab of the section like any entry of it. A choice with its own `to` opens that function instead,
+  tab of `to` like any entry. A choice with its own `to` opens that function instead,
   `scoped` and `narrowed` as the unchanging entry of the section with the same function, whatever the
   choice of the switcher lacks, and without such an entry it is not shown. Following an entry of the
   menu that has no `<param>` drops the one the tab holds. A name that does not fit is cut with an ellipsis and
@@ -1379,8 +1401,9 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   and opening its area opens `all`, or `create`, which it also does when the choices cannot be
   read and nothing is remembered. With a remembered value the area opens at once, without waiting
   for the choices. Choosing another value reopens the highlighted
-  entry with it, or else the first scoped one, replacing the address in the same workspace tab.
-  The `all` list belongs to the section: it opens in the workspace tab of the product, highlights no
+  entry with it, or else the first scoped one, in the tab of that entry, replacing the step in
+  history.
+  The `all` list belongs to the section: it opens in a workspace tab of its own in the product, highlights no
   entry, and a value chosen there opens the first scoped entry.
   Under a line the list links `all`, `edit` for the present choice (`id=<value>`, `{name}` in its
   label) and `create`, each only when `/boot` names it.
