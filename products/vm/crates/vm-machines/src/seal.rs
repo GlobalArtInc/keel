@@ -2,7 +2,6 @@ use std::sync::Mutex;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
-use keel::sdk::sea_orm::sea_query::Query;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, Set,
 };
@@ -12,17 +11,17 @@ use keel::sdk::{TaskHandle, serde_json};
 use keel::types::TaskState;
 use keel_system::cron::api::owner;
 use keel_vm_agent::hypervisor::DomainState;
-use keel_vm_agent::names::{HOST_INVENTORY, SEED_WRITE};
-use keel_vm_agent::ops::host::{HostInventory, InventoryArgs};
+use keel_vm_agent::names::SEED_WRITE;
+use keel_vm_agent::ops::host::HostInventory;
 use keel_vm_agent::ops::seed::{SeedAddress, SeedSources, SeedWriteArgs};
 
 use crate::api::Machines;
+use crate::close::DELETED;
 use crate::config::MachineConfig;
-use crate::drive::{
-    Halt, Heed, Links, Operations, PAGE, SECOND, Step, Tries, detail_of, is_due, named,
-};
+use crate::drive::{Halt, Heed, Links, Operations, SECOND, Step, Tries, detail_of, is_due, named};
+use crate::inventory::Inventory;
 use crate::machine;
-use crate::operation::{self, row};
+use crate::operation::{self, idle};
 use crate::run::{CLASS, Work, end_of, queue};
 use crate::state::State;
 use crate::view::within_transaction;
@@ -87,15 +86,7 @@ impl Machines for StoredMachines {
 }
 
 fn unsealed() -> Condition {
-    let with_an_open_operation = Query::select()
-        .column(row::Column::MachineId)
-        .from(row::Entity)
-        .and_where(row::Column::EndedAt.is_null())
-        .to_owned();
-    Condition::all()
-        .add(machine::Column::SeedSealed.eq(false))
-        .add(machine::Column::DeletedAt.is_null())
-        .add(machine::Column::Id.not_in_subquery(with_an_open_operation))
+    idle().add(machine::Column::SeedSealed.eq(false))
 }
 
 fn uncounted_or_ripe(before: DateTime<Utc>) -> Condition {
@@ -104,7 +95,7 @@ fn uncounted_or_ripe(before: DateTime<Utc>) -> Condition {
         .add(machine::Column::StartedAt.lte(before));
     unsealed()
         .add(machine::Column::State.eq(State::Running.as_str()))
-        .add(machine::Column::Want.eq(State::Running.as_str()))
+        .add(machine::Column::Want.ne(DELETED))
         .add(started)
 }
 
@@ -160,29 +151,14 @@ async fn candidates(links: &Links, node: &Id) -> Result<Vec<Waiting>> {
     Ok(candidates)
 }
 
-pub(crate) async fn look(operations: &Operations, node: Id) -> Result<()> {
-    let links = operations.links()?;
+pub(crate) async fn look(links: &Links, node: Id, inventory: &mut Inventory<'_>) -> Result<()> {
     let mut waiting = candidates(links, &node).await?;
-    if waiting.is_empty() {
-        return Ok(());
-    }
-    let remote = links.nodes.host(&node, &Id::generate().to_string())?;
     let mut left = AT_ONCE;
-    let mut after = None;
+    let mut at = 0;
     while !waiting.is_empty() {
-        let page = InventoryArgs { after, limit: PAGE };
-        let told = remote.op::<_, HostInventory>(HOST_INVENTORY, &page).await;
-        let HostInventory { machines, next, .. } = match told {
-            Ok(told) => told,
-            Err(error) => {
-                tracing::warn!(%node, error = %error, "which machines run is not known, and no settings disk is sealed until the next look at the node");
-                return Ok(());
-            }
-        };
-        if next.is_some() && next <= after {
-            tracing::warn!(%node, "the node tells its machines without an end, and no settings disk is sealed until the next look at it");
+        let Some(HostInventory { machines, next, .. }) = inventory.page(at).await? else {
             return Ok(());
-        }
+        };
         let passed = next.map_or(waiting.len(), |next| {
             waiting.partition_point(|waiting| waiting.machine <= next)
         });
@@ -214,7 +190,7 @@ pub(crate) async fn look(operations: &Operations, node: Id) -> Result<()> {
                 tracing::error!(%machine, error = %error, "a settings disk that holds secrets is left as it is, the next look at the node tries again");
             }
         }
-        after = next;
+        at += 1;
     }
     Ok(())
 }

@@ -7,6 +7,7 @@ MEASURED_MIB=(512 768 1024)
 FOR_AN_IMAGE=1500
 FOR_A_START=300
 FOR_A_BOOT=600
+FOR_AN_END=240
 SECRETS='ssh-(ed25519|rsa|dss)|ecdsa-|SHA256:|SSH HOST KEY|Fingerprint'
 TOLD=
 NODE=
@@ -17,6 +18,7 @@ IMAGE=
 MACHINE=
 LOGIN=
 ADDRESS=
+BOOTED=
 CONSOLES=()
 
 call() {
@@ -131,6 +133,44 @@ keeps_no_secret() {
 }
 state_of() {
   ctl vm.address.list | jq -r --arg ip "$1" '.data.data[] | select(.ip == $ip) | .state'
+}
+
+boot_of_the_guest() {
+  BOOTED=$(guest cat /proc/sys/kernel/random/boot_id) || return 1
+  log "the guest runs with the boot $BOOTED"
+  [ -n "$BOOTED" ]
+}
+is_off() {
+  is_told "$MACHINE" '.data.state == "stopped" and .data.operation == null' \
+    && [ "$(virsh domstate "keel-$MACHINE" | xargs)" = "shut off" ]
+}
+went_off() {
+  local status=0
+  eventually "$FOR_AN_END" is_off || status=1
+  card "$MACHINE" >>"$STAND_LOG" || true
+  log "libvirt says $(virsh domstate "keel-$MACHINE" --reason | xargs)"
+  return "$status"
+}
+is_stopped_by_the_panel() {
+  boot_of_the_guest && guest sync || return 1
+  call vm.machine.stop "id=$MACHINE" && went_off || return 1
+  if guest true; then return 1; fi
+}
+operations_of_it() { count_of vm_operation "machine_id = '$MACHINE'"; }
+switches_itself_off() {
+  local operations
+  boot_of_the_guest && guest sudo -n true || return 1
+  is_told "$MACHINE" '.data.state == "running" and .data.operation == null' || return 1
+  operations=$(operations_of_it) || return 1
+  guest sudo -n poweroff || log "the guest ended the session with $?"
+  went_off && [ "$(operations_of_it)" = "$operations" ] \
+    && [ "$(count_of vm_machine "id = '$MACHINE' AND want = 'stopped'")" = 1 ]
+}
+is_started_again() {
+  local before=$BOOTED
+  call vm.machine.start "id=$MACHINE" && runs || return 1
+  keeps_the_console "$1"
+  lets_us_in && boot_of_the_guest && [ "$BOOTED" != "$before" ]
 }
 
 has_a_disk() { compgen -G "$VOLUME/machines/$MACHINE/*/*.qcow2"; }
@@ -258,6 +298,16 @@ phase_machine() {
   verdict M8 "the rules of the network for the machine" "there" "they are not" has_its_rules
   verdict M9 "the panel after the start" "the address is bound, the secrets are deleted" \
     "it is not so" keeps_no_secret
+
+  verdict P1 "vm.machine.stop" "off, in the panel and in libvirt, and SSH does not answer" \
+    "it is not so" is_stopped_by_the_panel
+  verdict P2 "vm.machine.start after it" "the guest has booted anew and SSH answers" \
+    "it is not so" is_started_again first-after-stop
+  verdict P3 "poweroff inside the guest" \
+    "the panel shows by itself that the machine is off and is to stay so" \
+    "it is not so" switches_itself_off
+  verdict P4 "vm.machine.start after it" "the guest has booted anew and SSH answers" \
+    "it is not so" is_started_again first-after-poweroff
 
   verdict X1 "vm.machine.cancel of a second machine whose disk is made" "accepted" "refused" \
     is_cancelled_with_its_disk_there "$least"

@@ -11,10 +11,12 @@ mod form;
 pub mod history;
 mod interface;
 mod interface_address;
+mod inventory;
 pub mod limits;
 mod listing;
 mod machine;
 mod numbers;
+mod observe;
 pub mod operation;
 mod placement;
 mod power;
@@ -29,11 +31,12 @@ mod view;
 
 use keel::prelude::*;
 use keel_vm_agent::{Parts, checks, hold, operations};
-use keel_vm_nodes::api::AfterPoll;
+use keel_vm_nodes::api::{AfterPoll, Polled};
 
 use api::Machines;
 use config::MachineConfig;
 use drive::Operations;
+use inventory::Inventory;
 use seal::StoredMachines;
 
 const READ: &str = "vm.machine.read";
@@ -73,13 +76,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     r.contribute(ConfigSection::new::<MachineConfig>(config::SECTION));
     r.contribute(AfterPoll::new("vm.machine", move |polled| {
         let operations = Arc::clone(&tended);
-        async move {
-            let tended = run::look(&operations, polled.node).await;
-            if let Err(error) = seal::look(&operations, polled.node).await {
-                tracing::error!(node = %polled.node, error = %error, "the settings disks that hold secrets are not dealt with, the next look at the node tries again");
-            }
-            tended
-        }
+        async move { looked(&operations, &polled).await }
     }));
     r.provide::<dyn Machines>(Arc::new(StoredMachines));
     r.permission(READ, &[Level::User, Level::Reseller])
@@ -101,6 +98,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(record::change())
         .function(run::run(going))
         .function(run::tend())
+        .function(observe::observe())
         .function(seal::seal(sealing))
         .function(seal::tend())
         .function(seal::done())
@@ -113,4 +111,18 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("ru", include_str!("../i18n/ru.json"))
         .attach(move |ctx| async move { attached.attach(&ctx) });
     Ok(())
+}
+
+async fn looked(operations: &Operations, polled: &Polled) -> Result<()> {
+    let node = polled.node;
+    let tended = run::look(operations, node).await;
+    let links = operations.links()?;
+    let mut inventory = Inventory::of(links, node);
+    if let Err(error) = observe::look(links, polled, &mut inventory).await {
+        tracing::error!(%node, error = %error, "what the node says of its machines is not dealt with, the next look at the node tries again");
+    }
+    if let Err(error) = seal::look(links, node, &mut inventory).await {
+        tracing::error!(%node, error = %error, "the settings disks that hold secrets are not dealt with, the next look at the node tries again");
+    }
+    tended
 }

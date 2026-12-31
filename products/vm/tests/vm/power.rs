@@ -50,11 +50,11 @@ impl Site {
         );
     }
 
-    async fn power(&self, machine: Id) -> String {
+    pub async fn power(&self, machine: Id) -> String {
         self.row(&format!("{POWER}'{machine}'")).await
     }
 
-    async fn comes_to(&self, machine: Id, power: &str) {
+    pub async fn comes_to(&self, machine: Id, power: &str) {
         let is_so = async || self.power(machine).await == power;
         let in_time = timeout(PATIENCE / 2, eventually("the end", is_so)).await;
         if in_time.is_err() {
@@ -62,18 +62,18 @@ impl Site {
         }
     }
 
-    async fn made_powered_off(&self) -> Id {
+    pub async fn made_powered_off(&self) -> Id {
         let machine = self.machine("web", json!({ "start": false })).await;
         self.becomes(machine, STOPPED).await;
         machine
     }
 
-    fn is_on(&self, machine: Id) -> bool {
+    pub fn is_on(&self, machine: Id) -> bool {
         let domain = self.stand.node.hypervisor().domain(machine.into());
         domain.expect("a domain").state == DomainState::Running
     }
 
-    fn starts(&self, machine: Id) -> usize {
+    pub fn starts(&self, machine: Id) -> usize {
         self.stand.node.hypervisor().starts(machine.into())
     }
 }

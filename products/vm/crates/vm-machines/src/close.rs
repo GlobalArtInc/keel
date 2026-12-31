@@ -22,7 +22,7 @@ const COMMITTED: &str = "vm.machine.error.committed";
 const NOTHING: &str = "vm.machine.error.nothing_to_cancel";
 pub(crate) const ORDER: &str = "vm.machine.error.order";
 const STILL_ON: &str = "vm.machine.error.still_on";
-const DELETED: &str = "deleted";
+pub(crate) const DELETED: &str = "deleted";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -139,7 +139,7 @@ pub(crate) async fn undone<P: Send + Sync>(call: &Call<P>, open: row::Model) -> 
     .update(tx)
     .await?;
     noted(tx, &open, &machine, (kind, open.error.as_deref()), now).await?;
-    announce(call, &open, &machine)?;
+    announce(call, &machine)?;
     operation::keep(tx, open.ended(end, now)).await
 }
 
@@ -180,7 +180,7 @@ pub(crate) async fn left<P: Send + Sync>(
     .await?;
     let event = (EventKind::Failed, Some(reason));
     noted(tx, &open, &machine, event, now).await?;
-    announce(call, &open, &machine)?;
+    announce(call, &machine)?;
     operation::keep(tx, open.ended(FAILED, now)).await
 }
 
@@ -238,16 +238,13 @@ pub(crate) async fn noted(
     Ok(())
 }
 
-pub(crate) fn announce<P>(
-    call: &Call<P>,
-    open: &row::Model,
-    machine: &machine::Model,
-) -> Result<()> {
-    let id = open.number("machine_id", &machine.id)?;
+pub(crate) fn announce<P>(call: &Call<P>, machine: &machine::Model) -> Result<()> {
+    let own = |member: &str, id: &str| id.parse::<Id>().map_err(|_| machine.unreadable(member));
+    let id = own("id", &machine.id)?;
     let subject = EventSubject {
         kind: SUBJECT.to_owned(),
         id,
-        account_id: Some(open.number("account_id", &machine.account_id)?),
+        account_id: Some(own("account", &machine.account_id)?),
     };
     let told = json!({ "id": id, "name": machine.name, "state": machine.state });
     call.emit_about(CHANGED, subject, &told)
