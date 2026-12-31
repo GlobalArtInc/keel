@@ -86,17 +86,17 @@ impl Site {
         }
     }
 
-    async fn only_one_fits(&self) {
+    pub async fn only_one_fits(&self) {
         let panel = &self.stand.panel;
         limit(panel, panel.fixtures().accounts.a1, MACHINES, 1).await;
     }
 
-    async fn is_full(&self) {
+    pub async fn is_full(&self) {
         let reply = self.create(Who::A1, json!({ "name": "mail" })).await;
         assert_eq!(error(&reply).code, ErrorCode::LimitExceeded);
     }
 
-    fn is_off_the_node(&self, machine: Id) {
+    pub fn is_off_the_node(&self, machine: Id) {
         let node = &self.stand.node;
         let id = MachineId::from(machine);
         let found = node.hypervisor().domain(id);
@@ -113,7 +113,7 @@ impl Site {
         assert_eq!(records, 0, "a record stays");
     }
 
-    async fn nothing_is_left(&self, machines: usize) {
+    pub async fn nothing_is_left(&self, machines: usize) {
         assert_eq!(self.row(LEFT).await, format!("0 0 0 0 {machines}"));
     }
 

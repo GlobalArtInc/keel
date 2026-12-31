@@ -4,6 +4,7 @@ mod choices;
 mod close;
 mod config;
 mod create;
+mod delete;
 mod disk;
 mod drive;
 mod falls;
@@ -94,6 +95,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(close::cancel())
         .function(power::start())
         .function(power::stop())
+        .function(delete::delete())
         .function(history::events())
         .function(record::change())
         .function(run::run(going))

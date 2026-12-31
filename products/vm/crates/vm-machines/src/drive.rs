@@ -31,7 +31,7 @@ use keel_vm_nodes::api::{Nodes, Remote};
 
 use crate::close::{ORDER, disordered};
 use crate::config::MachineConfig;
-use crate::numbers::{Numbers, PowerNumbers};
+use crate::numbers::{BackNumbers, Numbers, PowerNumbers};
 use crate::operation::{self, OperationKind, Stage, row};
 use crate::record::{Answer, CHANGE, Change, IO, OperationChange, Verdict};
 use crate::state::State;
@@ -114,7 +114,6 @@ struct Drive<'a> {
     node: Id,
     machine: Id,
     epoch: i64,
-    numbers: PowerNumbers,
     is_unknown: bool,
     watch: Attention<'a>,
 }
@@ -226,6 +225,7 @@ impl Links {
             OperationKind::Create => Stage::Image,
             OperationKind::Start => Stage::Net,
             OperationKind::Stop => Stage::Off,
+            OperationKind::Delete => Stage::Stop,
             _ => return Err(open.unreadable("kind")),
         };
         let stage = open.stage()?.unwrap_or(first);
@@ -242,7 +242,6 @@ impl Links {
             node,
             machine: own("id", &machine.id)?,
             epoch: machine.epoch,
-            numbers: open.power_numbers()?,
             is_unknown: machine.state == State::Unknown.as_str(),
             watch: Attention {
                 db: &self.db,
@@ -265,10 +264,11 @@ impl Links {
                     script => Some(script?),
                 }
             };
-            told = drive.forward(stage, script.as_ref()).await;
+            let numbers = open.power_numbers()?;
+            told = drive.forward(stage, script.as_ref(), &numbers).await;
             told = drive.judged(told, open.is_creation()).await;
             if matches!(told, Err(Halt::Off)) {
-                told = drive.judged(drive.off().await, false).await;
+                told = drive.judged(drive.off(&numbers).await, false).await;
             }
         }
         if matches!(told, Err(Halt::Undone)) {
@@ -476,7 +476,12 @@ impl Drive<'_> {
         }
     }
 
-    async fn forward(&self, first: Stage, script: Option<&Script>) -> Step<()> {
+    async fn forward(
+        &self,
+        first: Stage,
+        script: Option<&Script>,
+        numbers: &PowerNumbers,
+    ) -> Step<()> {
         let mut stage = first;
         loop {
             self.heed().await?;
@@ -499,11 +504,11 @@ impl Drive<'_> {
                         epoch: self.epoch,
                     };
                     self.ask::<_, ()>(NET_CHECK, &check).await?;
-                    self.ask::<_, ()>(NET_APPLY, &self.args(self.numbers.net))
+                    self.ask::<_, ()>(NET_APPLY, &self.args(numbers.net))
                         .await?;
                     Stage::Start
                 }
-                (Stage::Start, _) => return self.start().await,
+                (Stage::Start, _) => return self.start(numbers).await,
                 _ => return Err(Halt::Undone),
             };
         }
@@ -524,7 +529,7 @@ impl Drive<'_> {
         while let Some(stage) = next {
             self.heed().await?;
             self.change_back(Change::Step { step: stage }).await?;
-            match self.taken_back(stage, &open.numbers()?).await {
+            match self.taken_back(stage, &open.back_numbers()?).await {
                 Err(Halt::Refused(error)) => return self.stay(stage, &error).await,
                 told => told?,
             }
@@ -533,7 +538,7 @@ impl Drive<'_> {
         self.change_back(Change::Undone).await
     }
 
-    async fn taken_back(&self, stage: Stage, numbers: &Numbers) -> Step<()> {
+    async fn taken_back(&self, stage: Stage, numbers: &BackNumbers) -> Step<()> {
         match stage {
             Stage::Stop => match self.ask(MACHINE_STOP, &self.args(numbers.stop)).await {
                 Err(Halt::Refused(error)) if error.key() == NOT_FOUND => Ok(()),
@@ -558,7 +563,7 @@ impl Drive<'_> {
         let detail = detail_of(error);
         let key = named(error.key());
         let Attention { operation, .. } = self.watch;
-        tracing::error!(%operation, node = %self.node, step = stage.as_str(), key, detail, "a machine that is not created stays on its node with everything it holds");
+        tracing::error!(%operation, node = %self.node, step = stage.as_str(), key, detail, "a machine that was to be taken off its node stays there with everything it holds");
         let may_run = stage == Stage::Stop || (stage == Stage::Trash && key == EXISTS);
         self.change_back(if may_run {
             Change::Unsure { detail }
@@ -653,8 +658,8 @@ impl Drive<'_> {
         })
     }
 
-    async fn start(&self) -> Step<()> {
-        let (net, start) = (self.args(self.numbers.net), self.args(self.numbers.start));
+    async fn start(&self, numbers: &PowerNumbers) -> Step<()> {
+        let (net, start) = (self.args(numbers.net), self.args(numbers.start));
         let mut is_unknown = self.is_unknown;
         let mut tries = Tries::default();
         loop {
@@ -678,8 +683,8 @@ impl Drive<'_> {
         }
     }
 
-    async fn off(&self) -> Step<()> {
-        let stop = self.args(self.numbers.stop);
+    async fn off(&self, numbers: &PowerNumbers) -> Step<()> {
+        let stop = self.args(numbers.stop);
         let mut is_silent = false;
         let mut tries = Tries::default();
         loop {

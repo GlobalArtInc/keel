@@ -1,0 +1,261 @@
+use std::fs;
+
+use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
+use keel::types::{CallError, ErrorCode};
+use keel_testkit::{Reply, Who, tokio};
+use keel_vm_agent::hypervisor::{Hypervisor, HypervisorError};
+use keel_vm_agent::names::{DISK_TRASH, MACHINE_FORGET, MACHINE_STOP, NET_DROP};
+use keel_vm_agent::testing::{Break, HypervisorCall};
+
+use crate::advance::calls;
+use crate::create::{Site, error};
+use crate::images::refused;
+use crate::power::{START, STOP};
+use crate::run::{BACK, RUNNING};
+use crate::support::{data, eventually, execute, rows};
+use crate::undo::{LEFT, held_at};
+
+const DELETE: &str = "vm.machine.delete";
+const GET: &str = "vm.machine.get";
+const MADE: &str = "create done start -";
+const GONE: &str = "delete done drop -";
+const DELETING: &str = "vm.machine.error.busy.delete";
+const HALF_DELETED: &str = "vm.machine.error.half_deleted";
+const STILL_ON: &str = "vm.machine.error.still_on";
+const EPOCH: &str = "vm.machine.error.epoch";
+const ADDRESS: &str = "SELECT address.state FROM vm_address_lease lease \
+    JOIN vm_address address ON address.id = lease.address_id WHERE lease.holder = ";
+
+impl Site {
+    async fn address(&self, machine: Id) -> String {
+        self.row(&format!("{ADDRESS}'{machine}'")).await
+    }
+
+    async fn is_deleted(&self, machine: Id) {
+        self.obeys(DELETE, machine).await;
+        let gone = format!("stopped deleted | {MADE}, {GONE} | created,started,deleted");
+        self.comes_to(machine, &gone).await;
+    }
+
+    async fn deletes_all(&self, function: &str, found: &str) {
+        let ids = rows(&self.stand.panel, &format!("SELECT id FROM {found}")).await;
+        let params = json!({ "ids": ids });
+        let reply = self.stand.panel.call(Who::Admin, function, params).await;
+        assert_eq!(data(&reply)["deleted"], json!(ids.len()), "{function}");
+    }
+}
+
+#[tokio::test]
+async fn a_machine_on_or_off_is_deleted_and_leaves_the_node_and_the_limits_free() {
+    let site = Site::roomy().await;
+    site.only_one_fits().await;
+    let node = &site.stand.node;
+    for (gone, is_on) in [true, false].into_iter().enumerate() {
+        let machine = if is_on {
+            site.made_and_started().await
+        } else {
+            site.made_powered_off().await
+        };
+        site.is_full().await;
+        site.obeys(DELETE, machine).await;
+        let (made, told) = if is_on {
+            (MADE, "created,started")
+        } else {
+            ("create done net -", "created")
+        };
+        let end = format!("stopped deleted | {made}, {GONE} | {told},deleted");
+        site.comes_to(machine, &end).await;
+        site.is_off_the_node(machine);
+        site.nothing_is_left(gone + 1).await;
+        assert_eq!(site.address(machine).await, "resting");
+        assert_eq!(site.stand.files("trash").len(), gone + 1);
+        for op in BACK {
+            assert_eq!(calls(node, op), gone + 1, "{op}");
+        }
+        for (who, function) in [(Who::A1, GET), (Who::A1, DELETE), (Who::Admin, DELETE)] {
+            let reply = site.asks(who, function, machine).await;
+            assert_eq!(error(&reply).code, ErrorCode::NotFound, "{function}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_let_go_until_the_node_confirms_it_though_the_panel_stops_and_the_node_falls_silent()
+ {
+    let mut site = Site::roomy().await;
+    site.only_one_fits().await;
+    for (gone, (op, step)) in [
+        (MACHINE_STOP, "stop"),
+        (DISK_TRASH, "trash"),
+        (MACHINE_FORGET, "forget"),
+        (NET_DROP, "drop"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        site = site.made_slow().await;
+        let node = Arc::clone(&site.stand.node);
+        let machine = site.made_and_started().await;
+        let asked = calls(&node, op);
+        node.break_at(op, 1, Break::After);
+        site.obeys(DELETE, machine).await;
+        eventually(op, async || calls(&node, op) > asked).await;
+        node.unplug();
+        site = site.restarted().await;
+        let waits = format!("running deleted | {MADE}, delete running {step} - | created,started");
+        site.comes_to(machine, &waits).await;
+        site.is_full().await;
+        assert_eq!(site.address(machine).await, "bound", "{op}");
+
+        node.plug();
+        let end = format!("stopped deleted | {MADE}, {GONE} | created,started,deleted");
+        site.comes_to(machine, &end).await;
+        assert_eq!(calls(&node, op) - asked, 2, "{op}");
+        assert_eq!(site.address(machine).await, "resting", "{op}");
+        site.is_off_the_node(machine);
+        site.nothing_is_left(gone + 1).await;
+    }
+}
+
+#[tokio::test]
+async fn a_machine_the_node_does_not_let_go_keeps_all_it_holds_until_it_is_deleted_again() {
+    let site = Site::roomy().await;
+    site.only_one_fits().await;
+    let node = &site.stand.node;
+    let hypervisor = node.hypervisor();
+    for (gone, (step, reason)) in [("stop", STILL_ON), ("trash", STILL_ON), ("drop", EPOCH)]
+        .into_iter()
+        .enumerate()
+    {
+        let machine = site.made_and_started().await;
+        match step {
+            "stop" => {
+                for _ in 0..3 {
+                    let refused = HypervisorError::Refused("the power stays on".to_owned());
+                    hypervisor.fail_next(HypervisorCall::Destroy, refused, Break::Before);
+                }
+            }
+            "trash" => hypervisor.before_call(HypervisorCall::Domain, 2, move |hypervisor| {
+                let started = hypervisor.start(machine.into());
+                started.expect("a machine that was powered off");
+            }),
+            _ => {
+                let refused = AgentOpError::new(EPOCH, "the test refuses the rules");
+                node.firewall().fail_next(refused);
+            }
+        }
+        site.obeys(DELETE, machine).await;
+        let failed = format!("{MADE}, delete failed {step} {reason}");
+        let kept = format!("error deleted | {failed} | created,started,failed");
+        site.comes_to(machine, &kept).await;
+        assert_eq!(site.address(machine).await, "bound", "{step}");
+        assert_eq!(site.row(LEFT).await, format!("1 1 1 0 {}", gone + 1));
+        site.is_full().await;
+        site.is_refused(START, machine, HALF_DELETED).await;
+        site.obeys(STOP, machine).await;
+        assert_eq!(site.power(machine).await, kept);
+
+        site.obeys(DELETE, machine).await;
+        let end = format!("stopped deleted | {failed}, {GONE} | created,started,failed,deleted");
+        site.comes_to(machine, &end).await;
+        assert_eq!(site.address(machine).await, "resting", "{step}");
+        site.is_off_the_node(machine);
+        site.nothing_is_left(gone + 1).await;
+    }
+}
+
+#[tokio::test]
+async fn a_machine_the_hypervisor_has_and_the_node_has_no_record_of_keeps_its_address() {
+    let site = Site::roomy().await.made_slow().await;
+    let node = Arc::clone(&site.stand.node);
+    let machine = site.made_and_started().await;
+    node.break_at(MACHINE_FORGET, 1, Break::Before);
+    site.obeys(DELETE, machine).await;
+    let waits = format!("running deleted | {MADE}, delete running forget - | created,started");
+    site.comes_to(machine, &waits).await;
+    let record = node.state().join("machines");
+    fs::remove_file(record.join(format!("{machine}.json"))).expect("the record of the machine");
+
+    let site = site.restarted().await;
+    let failed = format!("{MADE}, delete failed forget host.error.not_found");
+    let kept = format!("error deleted | {failed} | created,started,failed");
+    site.comes_to(machine, &kept).await;
+    assert_eq!(site.address(machine).await, "bound");
+    assert_eq!(site.row(LEFT).await, "1 1 1 0 1");
+    assert_eq!(calls(&node, NET_DROP), 0);
+
+    let undefined = node.hypervisor().undefine(machine.into());
+    undefined.expect("a machine the hypervisor has");
+    site.obeys(DELETE, machine).await;
+    let end = format!("stopped deleted | {failed}, {GONE} | created,started,failed,deleted");
+    site.comes_to(machine, &end).await;
+    site.is_off_the_node(machine);
+}
+
+#[tokio::test]
+async fn a_machine_in_any_state_is_deleted_by_those_it_belongs_to_once_nothing_else_is_done_to_it()
+{
+    let (site, first) = Site::roomy().await.left_before_the_disk().await;
+    site.is_refused(DELETE, first, "vm.machine.error.busy.create")
+        .await;
+    let site = site.restarted().await;
+    site.becomes(first, RUNNING).await;
+    let refusal = |reply: Reply| CallError {
+        request_id: None,
+        ..error(&reply).clone()
+    };
+    for who in [Who::A2, Who::Unrelated] {
+        let hidden = refusal(site.asks(who, DELETE, first).await);
+        let missing = refusal(site.asks(who, DELETE, Id::generate()).await);
+        assert_eq!(hidden, missing, "{who:?}");
+        assert_eq!(hidden.code, ErrorCode::NotFound, "{who:?}");
+    }
+
+    let hold = "UPDATE vm_machine SET hold = TRUE";
+    execute(&site.stand.panel, hold).await;
+    let mut held = held_at(site.stand.node.hypervisor(), HypervisorCall::Destroy);
+    site.obeys(DELETE, first).await;
+    held.is_reached().await;
+    for function in [DELETE, START] {
+        site.is_refused(function, first, DELETING).await;
+    }
+    held.let_go();
+    let end = format!("stopped deleted | {MADE}, {GONE} | created,started,deleted");
+    site.comes_to(first, &end).await;
+
+    for (who, state) in [(Who::Reseller, "error"), (Who::Admin, "unknown")] {
+        let machine = site.made_and_started().await;
+        let known = format!("UPDATE vm_machine SET state = '{state}' WHERE id = '{machine}'");
+        execute(&site.stand.panel, &known).await;
+        let reply = site.asks(who, DELETE, machine).await;
+        assert!(reply.error().is_none(), "{who:?}: {:?}", reply.error());
+        site.comes_to(machine, &end).await;
+    }
+}
+
+#[tokio::test]
+async fn the_address_of_a_deleted_machine_is_given_out_again_after_its_rest_and_nothing_is_in_use()
+{
+    let site = Site::roomy().await;
+    let panel = &site.stand.panel;
+    let asked = json!({ "ip4": "198.51.100.7" });
+    for _ in 0..2 {
+        let machine = site.machine("web", asked.clone()).await;
+        site.becomes(machine, RUNNING).await;
+        site.is_deleted(machine).await;
+        let early = json!({ "ip4": "198.51.100.7", "memoryMib": 512, "pool6": null });
+        let early = site.create(Who::A1, early).await;
+        assert_eq!(
+            refused(&early, "ip4").as_deref(),
+            Some("vm.address.error.taken")
+        );
+        panel.clock().advance(TimeDelta::days(1));
+        site.stand.poll().await;
+    }
+    site.deletes_all("vm.address.pool.delete", "vm_address_pool")
+        .await;
+    site.deletes_all("vm.network.delete", "vm_network").await;
+    let storage = "vm_node_storage WHERE name = 'local'";
+    site.deletes_all("vm.node.storage.delete", storage).await;
+}

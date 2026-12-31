@@ -13,6 +13,7 @@ use keel::sdk::types::{Filter, FilterOp, FilterValue, Sort};
 use crate::card::GET;
 use crate::choices::offered;
 use crate::create::CREATE;
+use crate::delete::{CANNOT_DELETE, delete_action};
 use crate::history::{EVENTS, MACHINE_SCOPE};
 use crate::operation::{self, OperationKind, row};
 use crate::power::{CANNOT_START, CANNOT_STOP};
@@ -392,7 +393,12 @@ pub(crate) fn list() -> FunctionDef {
                     .params([("id", "$id")])
                     .hidden_if(CANNOT_STOP),
             )
-            .row_actions(["start", "stop", "history"])
+            .action(
+                delete_action(Some(ConfirmInput::Name))
+                    .params([("id", "$id")])
+                    .hidden_if(CANNOT_DELETE),
+            )
+            .row_actions(["start", "stop", "history", "delete"])
             .empty("vm.machine.empty", Some("create"))
             .invalidate_on(["vm.machine.*"]))
         .default_sort(NAME, SortDir::Asc)

@@ -28,8 +28,9 @@ put into the settings of the network as they are, over a lease in netplan, over 
 in netplan and over ifupdown; cloud-init writes its settings again at every start. The machine
 has to stay in reach by SSH, after a reboot too.
 machine: the panel of a server keel vm setup prepared brings images of the catalogue from the mirrors
-of their distributions, makes a machine and is let into its guest by SSH, takes a second one back in
-the middle of its creation, and measures the least memory the images start with.
+of their distributions, makes a machine and is let into its guest by SSH, powers it off and on, takes a
+second one back in the middle of its creation, deletes the first one, and measures the least memory the
+images start with.
 
 When the server does not come back the scenario ends there, and a check that was not reached is
 a FAIL that says not proven. --fetch only downloads and
@@ -65,8 +66,8 @@ case "$scenario" in
     mem=8192
     CPUS=4
     volume_size=32G
-    wanted="K1 K3 F1 F2 F3 F4 F5 N1 Q1 $(numbered Q) D1 D2 D3 D4 D5 E1 E2 M1 M2 M3 M4 M5 M6 M7 M8 M9
-      X1 X2 X3 X4 X5 Y1 E3 E4 Y2"
+    wanted="K1 K3 F1 F2 F3 F4 F5 N1 Q1 $(numbered Q) D1 D2 D3 D4 D5 D6 E1 E2
+      M1 M2 M3 M4 M5 M6 M7 M8 M9 P1 P2 P3 P4 X1 X2 X3 X4 X5 Z1 Z2 Z3 Z4 Z5 Z6 Y1 E3 E4 Y2"
     ;;
   *) usage >&2; exit 2 ;;
 esac

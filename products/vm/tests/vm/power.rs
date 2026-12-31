@@ -31,7 +31,7 @@ const STARTED: &str = "SELECT started_at::text FROM vm_machine";
 const ADDRESSES: &str = "SELECT string_agg(state, ',') FROM vm_address";
 
 impl Site {
-    async fn asks(&self, who: Who, function: &str, machine: Id) -> Reply {
+    pub async fn asks(&self, who: Who, function: &str, machine: Id) -> Reply {
         let params = json!({ "id": machine });
         self.stand.panel.call(who, function, params).await
     }
@@ -41,7 +41,7 @@ impl Site {
         assert!(reply.error().is_none(), "{function}: {:?}", reply.error());
     }
 
-    async fn is_refused(&self, function: &str, machine: Id, key: &str) {
+    pub async fn is_refused(&self, function: &str, machine: Id, key: &str) {
         let reply = self.asks(Who::A1, function, machine).await;
         let refusal = error(&reply);
         assert_eq!(

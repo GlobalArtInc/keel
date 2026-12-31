@@ -183,7 +183,7 @@ async fn refused(
     } else {
         State::Unknown
     };
-    wants(tx, &open.machine_id, State::Stopped).await?;
+    wants(tx, &open.machine_id, State::Stopped.as_str()).await?;
     left(call, open.refused(error, detail), state, error).await?;
     Ok(Verdict::Ended)
 }

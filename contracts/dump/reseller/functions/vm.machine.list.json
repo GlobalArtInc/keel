@@ -485,12 +485,29 @@
             }
           ]
         }
+      },
+      {
+        "id": "delete",
+        "role": "button",
+        "function": "vm.machine.delete",
+        "icon": "trash-2",
+        "params": {
+          "id": "$id"
+        },
+        "confirm": {
+          "destructive": true,
+          "input": "name"
+        },
+        "hidden_if": {
+          "truthy": "operation"
+        }
       }
     ],
     "row_actions": [
       "start",
       "stop",
-      "history"
+      "history",
+      "delete"
     ],
     "empty": {
       "title": "vm.machine.empty",

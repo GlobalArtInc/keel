@@ -14,6 +14,7 @@ NODE=
 CLUSTER=
 NETWORK=
 POOL=
+CUSTOMER=
 IMAGE=
 MACHINE=
 LOGIN=
@@ -61,6 +62,15 @@ makes_the_pool() {
     "resolvers=[\"$SUBNET.1\"]" audience=everyone || return 1
   POOL=$(told .data.id)
 }
+makes_a_customer_with_one_machine() {
+  call keel.account.create kind=user || return 1
+  CUSTOMER=$(told .data.id)
+  call keel.limit.set "account=$CUSTOMER" key=vm.machine.max value=1 && may_create 1
+}
+may_create() {
+  call vm.machine.form "values=$(jq -nc --arg account "$CUSTOMER" '{account: $account}')" \
+    changed=account && [ "$(told .data.limits.machines.free)" = "$1" ]
+}
 
 delivery() {
   ctl vm.image.list | jq -r --arg id "$IMAGE" '.data.data[] | select(.id == $id) | .delivery'
@@ -85,16 +95,18 @@ is_the_file_of_the_list() {
 }
 
 creates() {
-  local source
+  local source name=$1 memory=$2 disk=$3
+  shift 3
   MACHINE=
   source=$(jq -nc --arg image "$IMAGE" '{kind: "image", image: $image}')
-  call vm.machine.create "source=$source" "name=$1" vcpu=1 "memoryMib=$2" "diskMib=$3" \
-    "network=$NETWORK" "pool4=$POOL" "keys=$(cat guest-key.pub)" password=false || return 1
+  call vm.machine.create "source=$source" "name=$name" vcpu=1 "memoryMib=$memory" \
+    "diskMib=$disk" "network=$NETWORK" "pool4=$POOL" "keys=$(cat guest-key.pub)" password=false \
+    "$@" || return 1
   MACHINE=$(told .data.id)
   LOGIN=$(told .data.login)
   ADDRESS=$(ctl vm.machine.list \
     | jq -r --arg id "$MACHINE" '.data.data[] | select(.id == $id) | .address')
-  log "$1 is $MACHINE at $ADDRESS"
+  log "$name is $MACHINE at $ADDRESS"
 }
 card() { ctl vm.machine.get "id=$1"; }
 is_told() { card "$1" | jq -e "$2" >/dev/null; }
@@ -195,6 +207,15 @@ is_taken_back() {
     && jq -e '.data | .deletedAt != null and .state == "stopped" and .operation == null
       and .previousError == null' <<<"$TOLD"
 }
+is_deleted_while_it_runs() {
+  may_create 0 && runs && has_its_rules && has_a_disk || return 1
+  call vm.machine.delete "id=$MACHINE"
+}
+is_deleted() {
+  is_taken_back && [ "$(count_of vm_operation \
+    "machine_id = '$MACHINE' AND kind = 'delete' AND state = 'done' AND step = 'drop'")" = 1 ]
+}
+its_disk_is_in_the_trash() { find "$VOLUME/trash" -ipath "*$MACHINE*" -name '*.qcow2' | grep .; }
 left_nothing_on_the_server() {
   local left
   left=$(
@@ -258,7 +279,7 @@ first_answers() {
 }
 
 phase_machine() {
-  local first_login first_address least pid
+  local first_login first_address first_machine least pid
   runs_machines
   tools
   run_fact apt-get install -y -q --no-install-recommends curl openssh-client
@@ -276,6 +297,8 @@ phase_machine() {
   verdict D3 "the storage in the panel" "added and prepared" "it is not" adds_the_storage
   verdict D4 "a network on br0" "made, and the server is ready for it" "it is not" makes_the_network
   verdict D5 "a pool of addresses" "made" "refused" makes_the_pool
+  verdict D6 "a customer with the limit of one machine" "one can be created" "it is not so" \
+    makes_a_customer_with_one_machine
 
   verdict E1 "an image of the catalogue, Debian 13" "downloaded and converted" "it is not" \
     brings debian-13-x86_64
@@ -283,10 +306,11 @@ phase_machine() {
     "it is not so" is_the_file_of_the_list debian-13-x86_64
   least=$(of_the_catalogue debian-13-x86_64 .minDiskMib)
 
-  verdict M1 "vm.machine.create" "accepted" "refused" creates first 1024 "$least"
+  verdict M1 "vm.machine.create" "accepted" "refused" \
+    creates first 1024 "$least" "account=$CUSTOMER"
   verdict M2 "the machine" "running, in the panel and in libvirt" "it is not" runs
   keeps_the_console first
-  first_login=$LOGIN first_address=$ADDRESS
+  first_login=$LOGIN first_address=$ADDRESS first_machine=$MACHINE
   verdict M3 "its process" "of the user libvirt-qemu, confined by AppArmor" "it is not" \
     is_guarded "keel-$MACHINE"
   verdict M4 "SSH from the server into the guest with the key of the settings" "it lets us in" \
@@ -319,6 +343,19 @@ phase_machine() {
     "something is left" left_nothing_in_the_panel
   verdict X5 "the first machine" "it answers still" "it does not" \
     first_answers "$first_login" "$first_address"
+
+  MACHINE=$first_machine ADDRESS=$first_address
+  verdict Z1 "vm.machine.delete of the first machine while it runs" "accepted" "refused" \
+    is_deleted_while_it_runs
+  verdict Z2 "the first machine" "deleted, without an error" "it is not" is_deleted
+  verdict Z3 "the server after it" \
+    "no description, no rules, no record of the agent and no file among the machines" \
+    "something is left" left_nothing_on_the_server
+  verdict Z4 "its disk" "in the trash" "it is not there" its_disk_is_in_the_trash
+  verdict Z5 "the panel after it" "no disk, no card and no secrets, the address rests" \
+    "something is left" left_nothing_in_the_panel
+  verdict Z6 "the limit of the customer" "one machine can be created again" "it is not so" \
+    may_create 1
 
   measured Y1 debian-13-x86_64 debian
   verdict E3 "an image of the catalogue, AlmaLinux 10" "downloaded and converted" "it is not" \

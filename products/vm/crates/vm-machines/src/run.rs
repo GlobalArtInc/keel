@@ -16,10 +16,12 @@ pub(crate) const CLASS: &str = "vm";
 const CREATING: &str = "vm.machine.task.create";
 const STARTING: &str = "vm.machine.task.start";
 const STOPPING: &str = "vm.machine.task.stop";
-const CARRIED: [OperationKind; 3] = [
+const DELETING: &str = "vm.machine.task.delete";
+const CARRIED: [OperationKind; 4] = [
     OperationKind::Create,
     OperationKind::Start,
     OperationKind::Stop,
+    OperationKind::Delete,
 ];
 const UNTOLD: &str = "keel.error.internal";
 
@@ -94,6 +96,7 @@ pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'
         title: match kind {
             OperationKind::Start => STARTING,
             OperationKind::Stop => STOPPING,
+            OperationKind::Delete => DELETING,
             _ => CREATING,
         },
         machine,

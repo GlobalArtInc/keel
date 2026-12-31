@@ -9,6 +9,7 @@ use keel_vm_networks::api::Networks;
 use keel_vm_nodes::api::NodeDirectory;
 
 use crate::close::CANCEL;
+use crate::delete::{CANNOT_DELETE, delete_action};
 use crate::operation::{self, OperationKind};
 use crate::power::{CANNOT_START, CANNOT_STOP};
 use crate::state::State;
@@ -293,6 +294,11 @@ pub(crate) fn get() -> FunctionDef {
                     .icon("x")
                     .confirm()
                     .hidden_if("!operation.canCancel"),
+            )
+            .action(
+                delete_action(None)
+                    .params([("id", "$screen.params.id")])
+                    .hidden_if(&format!("empty(disks) || {CANNOT_DELETE}")),
             ))
         .handler(|call: Call<Pick>| async move {
             let machine = reached(&call, &call.params().id.to_string()).await?;

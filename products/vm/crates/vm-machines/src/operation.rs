@@ -11,7 +11,7 @@ use keel::sdk::serde_json;
 
 use crate::falls::Falls;
 use crate::machine;
-use crate::numbers::{Numbers, PowerNumbers};
+use crate::numbers::{BackNumbers, Numbers, PowerNumbers};
 use crate::view::{not_found, within_transaction};
 
 const BUSY: &str = "vm.machine.error.busy";
@@ -217,6 +217,10 @@ impl row::Model {
         self.kind == OperationKind::Create.as_str()
     }
 
+    pub(crate) fn is_deletion(&self) -> bool {
+        self.kind == OperationKind::Delete.as_str()
+    }
+
     pub(crate) fn has_come_to_the_power(&self) -> bool {
         self.is_at(Stage::Start) || self.is_at(Stage::Off)
     }
@@ -230,7 +234,8 @@ impl row::Model {
     }
 
     pub(crate) fn is_undone(&self) -> bool {
-        self.is_creation() && (self.cancel_requested || self.error.is_some())
+        self.is_deletion()
+            || (self.is_creation() && (self.cancel_requested || self.error.is_some()))
     }
 
     pub(crate) fn will_stop(&self) -> bool {
@@ -242,6 +247,9 @@ impl row::Model {
     }
 
     pub(crate) fn way_back(&self) -> Result<Option<Stage>> {
+        if self.is_deletion() {
+            return Ok(Some(self.stage()?.unwrap_or(Stage::Stop)));
+        }
         if !self.is_creation() {
             return Ok(None);
         }
@@ -264,6 +272,11 @@ impl row::Model {
     }
 
     pub(crate) fn power_numbers(&self) -> Result<PowerNumbers> {
+        serde_json::from_value(self.numbers.clone())
+            .map_err(|error| self.unreadable("numbers").source(error))
+    }
+
+    pub(crate) fn back_numbers(&self) -> Result<BackNumbers> {
         serde_json::from_value(self.numbers.clone())
             .map_err(|error| self.unreadable("numbers").source(error))
     }

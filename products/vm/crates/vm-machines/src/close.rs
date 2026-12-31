@@ -10,7 +10,7 @@ use keel_vm_nodes::api::Nodes;
 
 use crate::create::SUBJECT;
 use crate::history::{self, Entry, EventKind};
-use crate::operation::{self, CANCELLED, FAILED, OperationKind, Stage, row};
+use crate::operation::{self, CANCELLED, DONE, FAILED, OperationKind, Stage, row};
 use crate::state::State;
 use crate::view::{not_found, reached};
 use crate::{disk, interface, machine, secret};
@@ -124,7 +124,9 @@ pub(crate) async fn undone<P: Send + Sync>(call: &Call<P>, open: row::Model) -> 
         .exec(tx)
         .await?;
     secret::forget(tx, &id).await?;
-    let (state, kind, end) = if open.error.is_some() {
+    let (state, kind, end) = if open.is_deletion() {
+        (State::Stopped, EventKind::Deleted, DONE)
+    } else if open.error.is_some() {
         (State::Error, EventKind::Failed, FAILED)
     } else {
         (State::Stopped, EventKind::Deleted, CANCELLED)
@@ -150,7 +152,12 @@ pub(crate) async fn unsure<P: Send + Sync>(
 ) -> Result<()> {
     let error = open.error.clone().unwrap_or_else(|| STILL_ON.to_owned());
     let detail = open.also_told(detail);
-    left(call, open.refused(&error, detail), State::Unknown, &error).await
+    let state = if open.is_deletion() {
+        State::Error
+    } else {
+        State::Unknown
+    };
+    left(call, open.refused(&error, detail), state, &error).await
 }
 
 pub(crate) async fn stuck<P: Send + Sync>(
@@ -201,10 +208,10 @@ pub(crate) async fn held(tx: &Db, open: &row::Model) -> Result<machine::Model> {
         .ok_or_else(not_found)
 }
 
-pub(crate) async fn wants(tx: &Db, machine: &str, state: State) -> Result<()> {
+pub(crate) async fn wants(tx: &Db, machine: &str, want: &str) -> Result<()> {
     machine::ActiveModel {
         id: Set(machine.to_owned()),
-        want: Set(state.as_str().to_owned()),
+        want: Set(want.to_owned()),
         ..Default::default()
     }
     .update(tx)

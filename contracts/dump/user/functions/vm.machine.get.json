@@ -276,6 +276,28 @@
             "truthy": "operation.canCancel"
           }
         }
+      },
+      {
+        "id": "delete",
+        "role": "button",
+        "function": "vm.machine.delete",
+        "icon": "trash-2",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "confirm": {
+          "destructive": true
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "empty": "disks"
+            },
+            {
+              "truthy": "operation"
+            }
+          ]
+        }
       }
     ]
   }
