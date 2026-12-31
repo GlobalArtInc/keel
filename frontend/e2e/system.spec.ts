@@ -102,7 +102,7 @@ keelTest.describe('system', () => {
     await expect(form).toHaveAttribute('data-phase', 'ready');
     await expect(field(form, 'Key').getByRole('textbox')).toHaveValue(MIN_LENGTH_KEY);
     await expect(form.locator('[data-default]')).toHaveText('12');
-    const value = field(form, 'Value').getByRole('textbox');
+    const value = field(form, 'Value').getByRole('spinbutton');
     await value.fill(MIN_LENGTH);
     await form.locator('button.save').click();
 
@@ -127,10 +127,10 @@ keelTest.describe('system', () => {
       await expect(form.getByRole('heading', { level: 1 })).toHaveText(
         'White-label of a host name',
       );
-      await expect(field(form, 'Hue (0 to 359)').getByRole('textbox')).toHaveValue(
+      await expect(field(form, 'Hue (0 to 359)').getByRole('spinbutton')).toHaveValue(
         'From the product',
       );
-      await expect(field(form, 'Chroma (0 to 0.4)').getByRole('textbox')).toHaveValue(
+      await expect(field(form, 'Chroma (0 to 0.4)').getByRole('spinbutton')).toHaveValue(
         'From the product',
       );
       await field(form, 'Host name').getByRole('textbox').fill(BRAND_HOST);

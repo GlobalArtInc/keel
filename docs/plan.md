@@ -2014,7 +2014,7 @@ application `frontend/apps/shell` on the `application` builder with `outputPath:
 budgets of the sibling monorepo, `anyComponentStyle` 8 kB warning and 16 kB error; the application
 renders a placeholder on `phx-fullscreen-layout` with the platform name that step 8b replaces.
 `frontend/libs/keel/package.json` names `@globalart/keel` at the workspace version `0.1.0` with
-`peerDependencies` on `@angular/*` `^19.1`, `@angular/cdk`, `lucide-angular`, `rxjs` and
+`peerDependencies` on `@angular/*` `^19.1`, `@angular/cdk`, `rxjs` and
 `@globalart/phoenix-ui` pinned to `0.1.0`; the library's version is the binary's until SDK 1.0 in
 M7, from which the rule of [design/08-frontend.md](design/08-frontend.md) that its major equals the
 descriptor version applies — the plan's choice, which step 12 records. `frontend/tsconfig.base.json`

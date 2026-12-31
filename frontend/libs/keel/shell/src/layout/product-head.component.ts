@@ -53,7 +53,7 @@ const OPENING_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp'];
             class="choice"
             role="menuitemradio"
             [attr.data-choice]="choice.value"
-            [attr.aria-checked]="choice.value === switcher.value"
+            [checked]="choice.value === switcher.value"
             [hint]="choice.hint ?? null"
             (select)="pick(list, choice.value)"
           >

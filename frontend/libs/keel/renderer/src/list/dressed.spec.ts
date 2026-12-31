@@ -222,7 +222,7 @@ async function render<T = KeelListComponent>(
 
 function cell(element: HTMLElement, row: number, key: string): HTMLElement {
   const rows = [...element.querySelectorAll('[role="row"][aria-rowindex]')].filter(
-    (entry) => entry.querySelector('[role="cell"]') !== null,
+    (entry) => entry.querySelector('[role="cell"], [role="rowheader"]') !== null,
   );
   const found = rows[row]?.querySelector<HTMLElement>(`[data-column="${key}"]`);
   if (!found) {
@@ -297,7 +297,9 @@ describe('the cells and actions of a list with icons, empty words and row only a
     });
     const element: HTMLElement = (await render(descriptor)).nativeElement;
     const rows = element.querySelectorAll(
-      narrow ? '.card__primary' : '[role="row"][aria-rowindex] [data-column="name"][role="cell"]',
+      narrow
+        ? '.card__primary'
+        : '[role="row"][aria-rowindex] [data-column="name"][role="rowheader"]',
     );
     expect(rows).toHaveLength(2);
     return [...rows].map((row) => row.querySelector('.beside')?.textContent ?? null);
