@@ -5,10 +5,8 @@ import { KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Messages } from '@globalart/keel/meta';
 import { keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient } from '@globalart/keel/testing';
-import type { AreaLink, MenuHit } from './area-view';
+import type { AreaLink } from './area-view';
 import { KeelAreasComponent } from './areas.component';
-import { KeelMenuHeadComponent } from './menu-head.component';
-import { KeelMenuHitsComponent } from './menu-hits.component';
 import type { BrandView } from './sidebar';
 
 const WORDS = resolve(__dirname, '../../../../../../crates/kernel/i18n/en.json');
@@ -48,21 +46,6 @@ async function strip(areas: AreaLink[], home = false): Promise<ComponentFixture<
   fixture.componentRef.setInput('areas', areas);
   fixture.componentRef.setInput('brand', BRAND);
   fixture.componentRef.setInput('home', home);
-  await settle(fixture);
-  return fixture;
-}
-
-async function found(hits: MenuHit[]): Promise<HTMLElement> {
-  const fixture = TestBed.createComponent(KeelMenuHitsComponent);
-  fixture.componentRef.setInput('hits', hits);
-  await settle(fixture);
-  return fixture.nativeElement;
-}
-
-async function head(): Promise<ComponentFixture<KeelMenuHeadComponent>> {
-  const fixture = TestBed.createComponent(KeelMenuHeadComponent);
-  fixture.componentRef.setInput('name', 'Hosting');
-  fixture.componentRef.setInput('brand', BRAND);
   await settle(fixture);
   return fixture;
 }
@@ -115,53 +98,5 @@ describe('the parts of the menu by areas', () => {
     last.focus();
     expect(press(last, 'ArrowDown').defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(one(fixture, 'a[data-area="dns"]'));
-  });
-
-  it('tells of Enter and of the arrow down in the field of the search', async () => {
-    const fixture = await head();
-    const told: string[] = [];
-    fixture.componentInstance.enter.subscribe(() => told.push('enter'));
-    fixture.componentInstance.down.subscribe(() => told.push('down'));
-    const field = one(fixture, 'phx-sidebar-search input');
-    expect(press(field, 'Enter').defaultPrevented).toBe(true);
-    expect(press(field, 'ArrowDown').defaultPrevented).toBe(true);
-    expect(press(one(fixture, 'phx-sidebar-search .toggle'), 'Enter').defaultPrevented).toBe(false);
-    expect(told).toEqual(['enter', 'down']);
-  });
-
-  it('folds the search when its query is emptied from outside', async () => {
-    const fixture = await head();
-    const search = one(fixture, 'phx-sidebar-search');
-    fixture.componentRef.setInput('query', 'users');
-    await settle(fixture);
-    expect(search.classList).toContain('expanded');
-    fixture.componentRef.setInput('query', '');
-    await settle(fixture);
-    expect(search.classList).not.toContain('expanded');
-  });
-
-  it('says that nothing was found', async () => {
-    const element = await found([]);
-    expect(element.querySelector('[role="status"]')?.textContent).toBe('Nothing found');
-    expect(element.querySelector('ul')).toBeNull();
-  });
-
-  it('marks what matched inside the name', async () => {
-    const element = await found([
-      {
-        area: 'dns',
-        key: 'dns.zone.list',
-        func: 'dns.zone.list',
-        url: '/f/dns.zone.list',
-        icon: 'globe',
-        parts: [
-          { text: 'Zo', match: true },
-          { text: 'nes', match: false },
-        ],
-        place: 'DNS',
-      },
-    ]);
-    expect(element.querySelector('.name mark')?.textContent).toBe('Zo');
-    expect(element.querySelector('.name')?.textContent?.trim()).toBe('Zones');
   });
 });

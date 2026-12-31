@@ -1280,13 +1280,13 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   so no function receives it, and "Copy link" drops it; a change of it alone resolves the screen
   again, so each tab keeps its own search, page, sort and filters. A value that is not a number
   from 2 is ignored. The button "Open in a new tab" of a menu item adds a tab.
-- A menu item clicked without a modifier key, chosen with Enter or found by the search of the menu
-  goes to a tab of its entry when it can, and closes nothing: the active tab when it is one (of its
-  function in a section with `own_menu`), pinned or not; else, for an active child, the one in its
-  block; else, when the active tab cannot be changed (the home screen, another product, a pinned
-  tab), the one used last. Otherwise a tab of the entry takes the place of the active tab, or of the
-  unpinned tab of the product used last when the active one cannot be changed, and it and what
-  stands behind it in its block are closed once the screen is reached, after the question about
+- A menu item clicked without a modifier key, chosen with Enter or found by the search over the
+  panel goes to a tab of its entry when it can, and closes nothing: the active tab when it is one
+  (of its function in a section with `own_menu`), pinned or not; else, for an active child, the one
+  in its block; else, when the active tab cannot be changed (the home screen, another product, a
+  pinned tab), the one used last. Otherwise a tab of the entry takes the place of the active tab, or
+  of the unpinned tab of the product used last when the active one cannot be changed, and it and
+  what stands behind it in its block are closed once the screen is reached, after the question about
   unsaved input. So a second tab of an entry appears only where the active tab is changed, under the
   next free `_tab`. A tab is added only when the product has none to change. The browser's Back or
   Forward to an address whose tab is gone takes over a tab of the product of the address, chosen the
@@ -1338,7 +1338,7 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   strip, `keel-areas`, is a column of keel's own inside the sidebar slot of `phx-layout`, beside
   `phx-sidebar` and under one wrapper with it: the sign of the panel on top, then the areas as links
   with an icon and a short name, a line above the first area of the platform. The menu of an area is,
-  from the top, its name and the search, the switcher if the section of the area has one, then the
+  from the top, its name, the switcher if the section of the area has one, then the
   entries and branches, a line standing above an entry that is `divided`.
 - The open area is the product of the block of the active workspace tab, by the rule of the strip
   above, so the menu and the strip never part. On the home screen it is
@@ -1388,11 +1388,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
 - A branch may grow: `/boot` then gives it `growth`, the `options` function `func`, the list `to` it
   opens and the parameter `param` of that list. `func` is called with `scope.<switcher.param>` set to
   the present choice, and not at all without one: when the branch is opened, when the screen of `to`
-  is shown, and for the shown area when a search is typed. A list older than a minute is read again
-  when the branch is opened and stays in place until the answer; each choice of the switcher has a
-  list of its own, so a late answer for one never shows under another. Under the entries that do not
-  change stand the groups of the choices, as rows of the third level named by `group` as it is, and
-  inside them a row for each choice, which opens
+  is shown, and for the shown area when the search over the panel opens. A list older than a minute
+  is read again when the branch is opened and stays in place until the answer; each choice of the
+  switcher has a list of its own, so a late answer for one never shows under another. Under the
+  entries that do not change stand the groups of the choices, as rows of the third level named by
+  `group` as it is, and inside them a row for each choice, which opens
   `to?<switcher.param>=<choice>&<param>=<value>`, narrowed when `growth.narrowed`, in the workspace
   tab of `to` like any entry. A choice with its own `to` opens that function instead,
   `scoped` and `narrowed` as the unchanging entry of the section with the same function, whatever the
@@ -1407,27 +1407,26 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   once, an address with `<param>` opens the growing branch and highlights nothing. A value that is
   not in the list, or a list that cannot be read, highlights the unchanging entry of the function,
   and for `growth.to` the first of the branch. Another choice of the switcher keeps the kind when
-  the list of that choice is already read and has it, else it opens that entry. The search finds
-  the rows by their name and their group, and names as their place the area and the group.
-- The search of the menu looks through every area at once, and through `/boot` and the lists of the
-  growing branches, so the server has applied the rights already: the leaves of every area and the
-  `all` list of every switcher. Every word of the query must be found in the name, the branch or the area. Names that
-  begin with the query come first, then names that hold it, then the matches of the place alone, in
-  the order of the menu inside each. Under the name stands the place, such as "Resources, Databases",
-  without the area when there is one area, and the icon is that of the branch, else of the entry.
-  While there is a query the found entries (`keel.shell.menu.found`) stand in place of the menu; Enter
-  opens the first and the down arrow moves to it. An entry that needs a cluster is found and not
-  disabled while none is chosen: following it takes the remembered cluster or the first, else goes to
-  `all` or `create`. What the chosen cluster lacks (`absent`) is
-  not found, and the lists of clusters are read when the first text is typed. Following a result
-  clears the query, closes the sliding menu of a phone and, from the keyboard, puts the focus on the
-  highlighted entry. The query is also cleared whenever the shown area changes.
+  the list of that choice is already read and has it, else it opens that entry. The search over the
+  panel finds the rows by their name and their group, and names as their place the area and the
+  group.
+- The menu has no search of its own: the search over the panel looks through the menus of every
+  area at once, and through `/boot` and the lists of the growing branches, so the server has applied
+  the rights already: the leaves of every area and the `all` list of every switcher. Every word of
+  the query must be found in the name, the branch or the area. Names that begin with the query come
+  first, then names that hold it, then the matches of the place alone, in the order of the menu
+  inside each. Beside the name stands the place, such as "Resources, Databases", without the area
+  when there is one area, and the icon is that of the branch, else of the entry. An entry that needs
+  a cluster is found and not disabled while none is chosen: following it takes the remembered cluster
+  or the first, else goes to `all` or `create`. What the chosen cluster lacks (`absent`) is not
+  found, and the lists of clusters are read when the search opens. Following a result closes the
+  sliding menu of a phone.
 - The strip is a `nav` named "Sections" (`keel.shell.areas.label`) with links in it: the open area
   that holds the screen has `aria-current="true"`, the entry of the screen `aria-current="page"`, and
   the `nav` of the menu is named after the area. The number of open problems on an area is read out in
-  words (`keel.shell.areas.problems`) and shown as "99+" above 99. Tab goes from the sign through the
-  areas, the search and the pin to the menu and the workspace tabs; the arrows, Home and End walk the
-  areas as they walk the menu. An area pressed from the keyboard keeps the focus.
+  words (`keel.shell.areas.problems`) and shown as "99+" above 99. Tab goes from the sign through
+  the areas and the pin to the menu and the workspace tabs; the arrows, Home and End walk the areas
+  as they walk the menu. An area pressed from the keyboard keeps the focus.
 - The switcher names the thing the entries work on, a cluster or a server. Its choices are the
   `options` function `switcher.func`, every page of them up to ten, read when the menu is first
   shown, again when the list opens and on a `data.invalidate` of the entity of that function. A
@@ -1487,36 +1486,38 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   remembered choice is not written, so a screen of an area shows the menu as it was left. Without a
   strip and on a phone the home screen folds nothing.
   On a phone both columns are in the sliding menu, 100 and 222 px: a tap on an area keeps it open,
-  a tap on an entry, a result, the sign or the name closes it, a branch and the switcher leave it
+  a tap on an entry, the sign or the name closes it, a branch and the switcher leave it
   open. While a card covers the page the wrapper of the two columns is `inert`. At this width the
   list of a switcher is as wide as its button.
 - The header of the menu is one row of 56 px, drawn by `keel-menu-head` in the logo slot of
-  `phx-sidebar`: the name of the area, or the brand when there is no strip, then the search, then the
-  pin of `phx-sidebar`, the last two as 32 px buttons; on a phone the name, the search and a button
-  that closes the menu. The brand is the 19 px sign, painted through a CSS mask in the accent colour,
-  6 px from the name in semibold 14 px; without a sign it is the logo picture, and without either the
-  name alone. A long name is cut with an ellipsis and its full text is its `title`, and the opened
-  search field takes the row and hides the name while it is open. In the rail the header is a column,
-  an accent square with the sign, or the initial of the name without one, above the pin and no search.
-  The header belongs to `phx-sidebar`, whose sources are not here, so `KeelLayoutComponent` restyles
-  it with `::ng-deep` on `phx-sidebar.dense`; in phoenix-ui this is to become a variant of
-  `density="compact"` (a one-row header with 32 px controls, a name that shrinks, a search that fills
-  the row), after which the styles go. The menu says one thing once: the section of `access/users` is
+  `phx-sidebar`: the name of the area, or the brand when there is no strip, then the pin of
+  `phx-sidebar`, a 32 px button; on a phone the name and a button that closes the menu. The brand is
+  the 19 px sign, painted through a CSS mask in the accent colour, 6 px from the name in semibold
+  14 px; without a sign it is the logo picture, and without either the name alone. A long name is cut
+  with an ellipsis and its full text is its `title`. In the rail the header is a column, an accent
+  square with the sign, or the initial of the name without one, above the pin. The header belongs to
+  `phx-sidebar`, whose sources are not here, so `KeelLayoutComponent` restyles it with `::ng-deep` on
+  `phx-sidebar.dense`; in phoenix-ui this is to become a variant of `density="compact"` (a one-row
+  header with 32 px controls and a name that shrinks), after which the styles go. The menu says one
+  thing once: the section of `access/users` is
   the branch "Access" (`keel.menu.access`, icon `key`) of Settings with Users inside,
   `system/settings` is the branch "General" (`keel.menu.settings`) with Parameters
   (`settings.menu.general`) inside, the system backups are "Panel backups" (`backup.menu.title`, icon
   `save`) beside the hosting "Backups", the group `monitor` is Server (icon `server`) and `activity`
   belongs to Services while Health has `gauge`, and the DNS section `dns/zones` is the area "DNS"
   (icon `network`), where Zones, the zone report and Templates (`dns/zones/templates`) are entries.
-- Ctrl+K, ⌘K on an Apple keyboard, and the magnifier of the rail open one search over the panel,
-  `phx-command-palette` of phoenix-ui, which owns the window, the keys, the filtering and the focus;
-  `keel-find` only hands it the groups and runs the choice. The groups are the open tabs of every
-  product (before a word is typed the latest first, without the one on screen) with what tells equal
-  tabs apart, the tabs closed recently, the menu entries of every product as the search of the menu
-  finds them, and the tiles of `/boot.shortcuts`. A tab is gone to, a closed one comes back where it
-  stood, an entry opens like a click in the menu, with Ctrl in a new tab, a tile opens its screen.
-  Typing asks the server nothing. The shortcut is left to a terminal and a code editor and is silent
-  while a modal is open.
+- Ctrl+K, ⌘K on an Apple keyboard, and the field "Go to…" (`keel.shell.find.field`) open one search
+  over the panel, `phx-command-palette` of phoenix-ui, which owns the window, the keys, the filtering
+  and the focus; `keel-find` only hands it the groups and runs the choice. The field is
+  `phxPaletteTrigger` among the tools of the workspace tab strip, on the home screen in the same
+  place, and gives its room to the tabs, down to a magnifier, when they are crowded. A phone has no
+  strip: there the magnifier of the rail, in the top line, opens the search, and on a wider screen
+  the rail has none. The groups are the open tabs of every product (before a word is typed the
+  latest first, without the one on screen) with what tells equal tabs apart, the tabs closed
+  recently, the menu entries of every product, and the tiles of `/boot.shortcuts`; a group shows up
+  to eight. A tab is gone to, a closed one comes back where it stood, an entry opens like a click in
+  the menu, with Ctrl in a new tab, a tile opens its screen. Typing asks the server nothing. The
+  shortcut is left to a terminal and a code editor and is silent while a modal is open.
 - The rail carries notifications, tasks, help and the user menu, which fills the width of its sheet
   on a phone: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`

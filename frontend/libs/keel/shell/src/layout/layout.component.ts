@@ -4,13 +4,10 @@ import {
   Component,
   DestroyRef,
   ElementRef,
-  Injector,
-  afterNextRender,
   afterEveryRender,
   computed,
   effect,
   inject,
-  linkedSignal,
   signal,
   untracked,
   viewChild,
@@ -25,6 +22,7 @@ import {
   PhxBannerComponent,
   PhxIconButtonComponent,
   PhxLayoutComponent,
+  PhxPaletteTriggerComponent,
   PhxSidebarComponent,
   PhxSidebarGroupComponent,
   PhxSidebarItemComponent,
@@ -36,6 +34,7 @@ import {
   PhxToastService,
 } from '@globalart/phoenix-ui';
 import { filter, map } from 'rxjs';
+import { FIND_FIELD_KEY } from '../find/find';
 import { KeelFindComponent } from '../find/find.component';
 import { HOME_URL } from '../guard';
 import { KeelRailComponent } from '../rail/rail.component';
@@ -43,11 +42,10 @@ import { KeelSu } from '../rail/su';
 import { KeelTabAreas } from '../workspace/tab-areas';
 import { KeelChoiceNames } from '../workspace/tab-details';
 import { KeelWorkspace } from '../workspace/workspace';
-import type { AreaLink, MenuHit } from './area-view';
+import type { AreaLink } from './area-view';
 import { areaOfFunc } from './areas';
 import { KeelAreasComponent, type AreaClick } from './areas.component';
 import { KeelMenuHeadComponent } from './menu-head.component';
-import { KeelMenuHitsComponent, type HitClick } from './menu-hits.component';
 import { KeelProductChoices } from './product-choices';
 import { KeelProductHeadComponent } from './product-head.component';
 import type { ProductEntry } from './product-menu';
@@ -68,7 +66,6 @@ export const AREA_REST_MS = 120;
 const NO_BRAND: BootBrand = { name: '', hue: 0, chroma: 0 };
 const NARROW_CHOICE = 'phx-sidebar keel-product-narrow .narrow';
 const ACTIVE_TAB = 'phx-tab-bar [role="tab"][aria-selected="true"]';
-const FIRST_HIT = 'keel-menu-hits a.hit';
 const OVERLAY = '.cdk-overlay-container';
 
 function keepInPlace(element: HTMLElement, top: number): void {
@@ -102,11 +99,11 @@ export function plainClick(event: MouseEvent): boolean {
     PhxBannerComponent,
     PhxIconButtonComponent,
     PhxTabBarComponent,
+    PhxPaletteTriggerComponent,
     PhxTextButtonComponent,
     KeelRailComponent,
     KeelAreasComponent,
     KeelMenuHeadComponent,
-    KeelMenuHitsComponent,
     KeelProductHeadComponent,
     KeelProductShownComponent,
     KeelFindComponent,
@@ -150,15 +147,10 @@ export function plainClick(event: MouseEvent): boolean {
             phxSidebarLogo
             [name]="striped() ? menuName() : null"
             [brand]="brand()"
-            [(query)]="query"
             (openHome)="goHome($event)"
-            (enter)="openFirstHit()"
-            (down)="focusFirstHit()"
           />
           @let view = product.view();
-          @if (searching()) {
-            <keel-menu-hits [hits]="hits()" (openHit)="openHit($event)" />
-          } @else if (view) {
+          @if (view) {
             @if (view.switcher; as switcher) {
               <keel-product-head
                 [switcher]="switcher"
@@ -289,6 +281,7 @@ export function plainClick(event: MouseEvent): boolean {
         </phx-banner>
       }
       <phx-tab-bar
+        #bar="phxTabBar"
         phxTabBar
         [attr.inert]="outOfReach()"
         [tabs]="workspace.strip()"
@@ -309,6 +302,15 @@ export function plainClick(event: MouseEvent): boolean {
         (pin)="workspace.pin($event)"
         (reopen)="workspace.restore($event.id)"
       >
+        <button
+          phxTabBarTools
+          phxPaletteTrigger
+          type="button"
+          [label]="fieldLabel()"
+          [attr.aria-label]="fieldLabel()"
+          [compact]="bar.crowded()"
+          (click)="finding.set(true)"
+        ></button>
         <button
           phxTabBarEnd
           phxIconButton
@@ -392,12 +394,6 @@ export function plainClick(event: MouseEvent): boolean {
       flex: none;
       gap: 4px;
       padding: 0;
-    }
-    phx-sidebar.dense ::ng-deep .panel > .header:has(phx-sidebar-search.expanded) .logo {
-      padding-left: 0;
-    }
-    phx-sidebar.dense ::ng-deep .panel > .header:has(phx-sidebar-search.expanded) .actions {
-      display: none;
     }
     phx-sidebar.dense.compact ::ng-deep .panel > .header {
       flex-direction: column;
@@ -512,9 +508,6 @@ export class KeelLayoutComponent {
   private readonly sidebar = viewChild(PhxSidebarComponent);
   protected readonly railed = computed(() => this.sidebar()?.compact() ?? false);
   protected readonly shownId = computed(() => this.product.view()?.id ?? null);
-  protected readonly query = linkedSignal({ source: this.shownId, computation: () => '' });
-  protected readonly searching = computed(() => this.query().trim() !== '');
-  protected readonly hits = computed(() => this.product.find(this.query()));
   readonly leaving = this.busy.asReadonly();
   readonly brand = computed(() =>
     brandOf(this.boot.brand() ?? NO_BRAND, (key) => this.i18n.t(key)),
@@ -547,7 +540,6 @@ export class KeelLayoutComponent {
   protected readonly folded = computed(() => this.atHome() || this.tucked());
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly injector = inject(Injector);
   private readonly changes = inject(ChangeDetectorRef);
 
   constructor() {
@@ -567,11 +559,6 @@ export class KeelLayoutComponent {
       }
     });
     effect(() => {
-      if (this.searching()) {
-        untracked(() => this.product.prepareSearch());
-      }
-    });
-    effect(() => {
       if (this.atHome()) {
         untracked(() => this.settleAtHome());
       }
@@ -586,6 +573,7 @@ export class KeelLayoutComponent {
     this.i18n.t(ACTING_AS_KEY, { login: this.boot.principal()?.login ?? '' }),
   );
   protected readonly exitLabel = computed(() => this.i18n.t(ACTING_EXIT_KEY));
+  protected readonly fieldLabel = computed(() => this.i18n.t(FIND_FIELD_KEY));
   protected readonly tabsLabel = computed(() => this.i18n.t(TABS_LABEL_KEY));
   protected readonly refreshLabel = computed(() => this.i18n.t(REFRESH_LABEL_KEY));
   protected readonly areaLabel = computed(() => {
@@ -714,25 +702,6 @@ export class KeelLayoutComponent {
     }
   }
 
-  protected openHit({ event, hit }: HitClick): void {
-    if (!plainClick(event)) {
-      return;
-    }
-    event.preventDefault();
-    this.openFound(hit, event.detail === 0);
-  }
-
-  protected openFirstHit(): void {
-    const [first] = this.hits();
-    if (first !== undefined) {
-      this.openFound(first, true);
-    }
-  }
-
-  protected focusFirstHit(): void {
-    this.host.nativeElement.querySelector<HTMLElement>(FIRST_HIT)?.focus();
-  }
-
   protected toggleBranch(entry: ProductEntry, open: boolean): void {
     this.keepingInPlace(entry, () => this.product.setOpen(entry, open));
   }
@@ -785,28 +754,11 @@ export class KeelLayoutComponent {
     return leavesOf(branch).some((entry) => entry.key === highlighted);
   }
 
-  private openFound(hit: MenuHit, fromKeyboard: boolean): void {
-    this.releaseFocus();
-    const opened = this.product.openHit(hit);
-    this.query.set('');
-    this.closeOnPhone();
-    if (fromKeyboard) {
-      void opened.then(() => this.focusHighlighted());
-    }
-  }
-
   private readPin(): boolean {
     try {
       return this.document.defaultView?.localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true';
     } catch {
       return false;
-    }
-  }
-
-  private releaseFocus(): void {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && this.side()?.nativeElement.contains(active)) {
-      active.blur();
     }
   }
 
@@ -838,26 +790,6 @@ export class KeelLayoutComponent {
     if (state?.mobile()) {
       state.closeSidebar();
     }
-  }
-
-  private focusHighlighted(): void {
-    afterNextRender(
-      () => {
-        const key = this.product.view()?.highlighted ?? null;
-        if (key !== null) {
-          this.itemElement(key)?.focus();
-        }
-      },
-      { injector: this.injector },
-    );
-  }
-
-  private itemElement(key: string): HTMLElement | null {
-    const rows = this.host.nativeElement.querySelectorAll<HTMLElement>(
-      'phx-sidebar-item[data-key]',
-    );
-    const row = [...rows].find((candidate) => candidate.dataset['key'] === key);
-    return row?.querySelector<HTMLElement>('.item') ?? null;
   }
 
   async exit(): Promise<void> {

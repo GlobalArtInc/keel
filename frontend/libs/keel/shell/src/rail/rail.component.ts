@@ -24,6 +24,7 @@ import { KeelTasks, describeError } from '@globalart/keel/renderer';
 import {
   PhxDrawerService,
   PhxDropdownComponent,
+  PhxLayoutState,
   PhxModalService,
   PhxRailComponent,
   PhxRailItemComponent,
@@ -101,6 +102,9 @@ export function languageOptions(label: Translate): PhxUserMenuLanguage[] {
   imports: [PhxRailComponent, PhxRailItemComponent, PhxDropdownComponent, PhxUserMenuComponent],
   template: `
     <phx-rail>
+      @if (layout.mobile()) {
+        <phx-rail-item icon="search" data-rail="find" [label]="findLabel()" (click)="find.emit()" />
+      }
       <phx-rail-item
         icon="user"
         appearance="filled"
@@ -124,7 +128,6 @@ export function languageOptions(label: Translate): PhxUserMenuLanguage[] {
           (select)="choose($event.id); menu.select()"
         />
       </phx-dropdown>
-      <phx-rail-item icon="search" data-rail="find" [label]="findLabel()" (click)="find.emit()" />
       <phx-rail-item
         icon="bell"
         data-rail="notifications"
@@ -165,6 +168,7 @@ export function languageOptions(label: Translate): PhxUserMenuLanguage[] {
 })
 export class KeelRailComponent {
   protected readonly su = inject(KeelSu);
+  protected readonly layout = inject(PhxLayoutState);
   protected readonly notifications = inject(KeelNotifications);
   protected readonly tasks = inject(KeelTaskWatch);
   private readonly problems = inject(KeelProblems);
