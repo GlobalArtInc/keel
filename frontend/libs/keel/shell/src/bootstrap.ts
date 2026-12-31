@@ -11,8 +11,7 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { provideKeelClient } from '@globalart/keel/client';
 import { provideKeelWidgets, type KeelWidget } from '@globalart/keel/forms';
 import { KEEL_SESSION_SWITCH, KEEL_WORKSPACE } from '@globalart/keel/renderer';
-import { providePhoenixIcons } from '@globalart/phoenix-ui';
-import type { LucideIcons } from 'lucide-angular';
+import { providePhoenixIcons, type PhxIconSet } from '@globalart/phoenix-ui';
 import { provideKeelLabels } from './labels';
 import { provideKeelProducts, type KeelProduct } from './products';
 import { KeelSu } from './rail/su';
@@ -22,7 +21,7 @@ import { KeelWorkspace } from './workspace/workspace';
 
 export interface KeelShellOptions {
   products?: readonly KeelProduct[];
-  icons?: LucideIcons;
+  icons?: PhxIconSet;
   widgets?: readonly KeelWidget[];
 }
 
