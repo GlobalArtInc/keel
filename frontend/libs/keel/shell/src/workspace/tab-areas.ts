@@ -101,8 +101,16 @@ export class KeelTabAreas {
     const used = latestOf(tabs.filter((tab) => isTabData(tab.data) && tab.data.func !== null));
     return used === null ? (areas[0]?.id ?? null) : areaOfTab(areas, tabs, used.id);
   });
-  readonly strip = computed(() => tabsInArea(this.areas(), this.tabs.tabs(), this.shown()));
-  readonly others = computed(() => otherAreas(this.areas(), this.tabs.tabs(), this.shown()));
+  private readonly outside = computed(() => {
+    const active = this.tabs.activeId();
+    return this.areas().length > 1 && active !== null && this.of(active) === null;
+  });
+  readonly strip = computed(() =>
+    tabsInArea(this.areas(), this.tabs.tabs(), this.outside() ? null : this.shown()),
+  );
+  readonly others = computed(() =>
+    this.outside() ? [] : otherAreas(this.areas(), this.tabs.tabs(), this.shown()),
+  );
 
   of(id: string): string | null {
     return areaOfTab(this.areas(), this.tabs.tabs(), id);
@@ -113,7 +121,8 @@ export class KeelTabAreas {
   }
 
   around(id: string): PhxTab[] {
-    return tabsInArea(this.areas(), this.tabs.tabs(), this.of(id) ?? this.shown());
+    const own = this.of(id);
+    return own === null ? this.strip() : tabsInArea(this.areas(), this.tabs.tabs(), own);
   }
 
   latest(area: string): PhxTab | null {

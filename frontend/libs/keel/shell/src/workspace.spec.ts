@@ -1504,7 +1504,7 @@ describe('the tabs of a product', () => {
   });
 
   it('shows the product of the open screen and lists the others, a foreign child staying where it began', async () => {
-    workspace();
+    const keel = workspace();
     await go('/');
     await go('/f/dns.zone.list');
     await go('/f/kube.pod.list');
@@ -1516,10 +1516,19 @@ describe('the tabs of a product', () => {
 
     await go('/');
     expect(areas().shown()).toBe(KUBE_AREA);
+    expect(stripIds()).toEqual(['home']);
+    expect(otherIds()).toEqual([]);
+
+    const before = ids();
+    keel.closeOthers(tab('home'));
+    await settle();
+    expect(ids()).toEqual(before);
+
+    await go('/f/kube.pod.list');
     expect(stripIds()).toEqual(['home', PODS_TAB, child]);
   });
 
-  it('after a reload on the home screen shows the product used last', async () => {
+  it('after a reload on the home screen shows home alone and keeps the menu of the product used last', async () => {
     const stored = (id: string, func: string, lastActive: number): PhxTab => ({
       id,
       label: func,
@@ -1530,6 +1539,15 @@ describe('the tabs of a product', () => {
     workspace();
     await settle();
     expect(areas().shown()).toBe(DNS_AREA);
+    expect(stripIds()).toEqual(['home']);
+  });
+
+  it('with one area the home screen keeps the whole strip', async () => {
+    payload.set(bootAs(ADMIN, WIDGETS, [TWO[0]]));
+    workspace();
+    await go('/');
+    await go('/f/dns.zone.list');
+    await go('/');
     expect(stripIds()).toEqual(['home', ZONES_TAB]);
   });
 

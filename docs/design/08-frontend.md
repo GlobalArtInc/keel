@@ -1188,12 +1188,13 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   (`KeelTabAreas`). The product of a block is the area of its first tab: the first function of the
   block, from its first tab to its last, that an area holds, else the area whose functions share the
   longest beginning of the name with the first one, else the first area. So an object of another
-  product opened from a list stays in the product of the list. The strip is that of the open screen;
-  on the home screen it is that of the product visited last, and after a reload there that of the
-  tab used last. The order of all tabs stays one list, the strip being a selection of it. The other
+  product opened from a list stays in the product of the list. The strip is that of the open screen.
+  The home screen is of no product, so `home` stands there alone, without the counter and its list,
+  and the tabs of a product come back with a click on it. The order of all tabs stays one list, the strip being a selection of it. The other
   products that have tabs are given to the counter's list as `otherAreas`, in the order of the menu
   column, under their names, and the list searches them all. With one area there is no column, no
-  other products and no product name anywhere, and everything is as before.
+  other products and no product name anywhere, the home screen keeps the whole strip, and everything
+  is as before.
 - A tab is as wide as its whole name, up to 200 px. What does not fit the strip is not squeezed: it
   is only in the list behind the counter at the right end, and the active tab always stays in the
   strip. The counter and its list name the open tabs of the product without `home`,
@@ -1304,7 +1305,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   from the top, its name and the search, the switcher if the section of the area has one, then the
   entries and branches, a line standing above an entry that is `divided`.
 - The open area is the product of the block of the active workspace tab, by the rule of the strip
-  above, so the menu and the strip never part. On the home screen it is that of the strip. The
+  above, so the menu and the strip never part. On the home screen it is
+  the product visited last, and after a reload there that of the tab used last. The
   menu shows the open area until the person asks for another. A plain click or Enter on an area opens
   the tab of that product used last, and without one its first screen, with the remembered value of
   its switcher, else the list of all, else the first entry; the menu, the strip and the page change

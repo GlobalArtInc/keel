@@ -83,8 +83,12 @@ keelTest.describe('menu', () => {
 
       await page.locator('keel-areas a[data-home]').click();
       await expect(page).toHaveURL(/\/$/);
+      await expect(tabs).toHaveCount(1);
+      await expect(page.locator('phx-tab-bar button.tally')).toHaveCount(0);
+      await picture(page, info, 'home-alone');
       await openArea(server);
       await expect(page).not.toHaveURL(/\/$/);
+      await expect(tabs).toHaveCount(opened);
       await expect(server).toHaveAttribute('aria-current', 'true');
       await picture(page, info, 'home');
     },
