@@ -343,6 +343,8 @@ describe('the sidebar rule', () => {
 });
 
 describe('the counts of the menu', () => {
+  beforeEach(() => localStorage.clear());
+
   afterEach(() => TestBed.resetTestingModule());
 
   it('a branch shows the problem count of its entries summed', async () => {

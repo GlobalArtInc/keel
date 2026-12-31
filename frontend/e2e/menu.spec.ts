@@ -58,7 +58,7 @@ keelTest.describe('menu', () => {
   );
 
   keelTest(
-    'a click on an area shows its menu and leaves the screen until the screen is asked for',
+    'a click on an area opens its screen with its own strip and another click comes back',
     async ({ page, keel }, info) => {
       await page.setViewportSize(WIDE);
       await keel.asAdmin();
@@ -66,30 +66,26 @@ keelTest.describe('menu', () => {
       const settings = areaLink(page, 'system');
       const server = areaLink(page, 'monitor');
       const tabs = page.locator('phx-tab-bar [role="tab"]');
-      const active = page.locator('phx-tab-bar [role="tab"][aria-selected="true"]');
       await expect(settings).toHaveAttribute('aria-current', 'true');
-      await expect(active).toHaveCount(1);
+      await expect(page.locator('phx-tab-bar [role="tab"][aria-selected="true"]')).toHaveCount(1);
       const opened = await tabs.count();
 
       await openArea(server);
-      await expect(page).toHaveURL(SCREEN);
-      await expect(tabs).toHaveCount(opened);
-      await expect(server).toBeFocused();
+      await expect(page).not.toHaveURL(SCREEN);
+      await expect(server).toHaveAttribute('aria-current', 'true');
       await expect(server).toHaveClass(/\bshown\b/);
-      await expect(server).not.toHaveAttribute('aria-current', 'true');
-      await expect(settings).toHaveAttribute('aria-current', 'true');
-      await expect(settings).not.toHaveClass(/\bshown\b/);
+      await expect(tabs).toHaveCount(opened);
       await picture(page, info, 'aside');
 
-      await active.click();
-      await expect(page.locator('phx-sidebar')).toHaveAttribute('data-menu', 'system');
+      await openArea(settings);
+      await expect(page).toHaveURL(SCREEN);
+      await expect(tabs).toHaveCount(opened);
 
       await page.locator('keel-areas a[data-home]').click();
       await expect(page).toHaveURL(/\/$/);
       await openArea(server);
-      await expect(page.locator('phx-sidebar')).toHaveClass(/\bfloating\b/);
-      await expect(page).toHaveURL(/\/$/);
-      await expect(server).not.toHaveClass(/\bshown\b/);
+      await expect(page).not.toHaveURL(/\/$/);
+      await expect(server).toHaveAttribute('aria-current', 'true');
       await picture(page, info, 'home');
     },
   );

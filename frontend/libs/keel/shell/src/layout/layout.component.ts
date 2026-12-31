@@ -31,6 +31,7 @@ import {
   PhxSkeletonComponent,
   PhxTabBarComponent,
   PhxTabsService,
+  type PhxTabArea,
   PhxTextButtonComponent,
   PhxToastService,
 } from '@globalart/phoenix-ui';
@@ -38,6 +39,7 @@ import { filter, map } from 'rxjs';
 import { HOME_URL } from '../guard';
 import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
+import { KeelTabAreas } from '../workspace/tab-areas';
 import { KeelWorkspace } from '../workspace/workspace';
 import type { AreaLink, MenuHit } from './area-view';
 import { areaOfFunc } from './areas';
@@ -56,6 +58,8 @@ export const ACTING_EXIT_KEY = 'keel.shell.acting_as.exit';
 export const SIDEBAR_STORAGE_KEY = 'keel-sidebar-collapsed';
 export const TABS_LABEL_KEY = 'keel.shell.workspace.tabs';
 export const REFRESH_LABEL_KEY = 'keel.shell.workspace.refresh';
+export const FIND_ALL_KEY = 'keel.shell.tabs.find_all';
+export const CLOSE_ALL_IN_KEY = 'keel.shell.tabs.close_all_in';
 export const OPEN_NEW_LABEL_KEY = 'keel.shell.workspace.open_new';
 export const AREA_REST_MS = 120;
 
@@ -284,9 +288,13 @@ export function plainClick(event: MouseEvent): boolean {
       <phx-tab-bar
         phxTabBar
         [attr.inert]="outOfReach()"
-        [tabs]="tabs.tabs()"
+        [tabs]="tabAreas.strip()"
         [activeId]="tabs.activeId()"
         [label]="tabsLabel()"
+        [areaLabel]="areaLabel()"
+        [otherAreas]="otherAreas()"
+        [findLabel]="findLabel()"
+        [closeAllLabel]="closeAllLabel()"
         arrangeable
         (activate)="workspace.activate($event)"
         (close)="workspace.close($event)"
@@ -492,6 +500,7 @@ export class KeelLayoutComponent {
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly product = inject(KeelProductMenu);
   protected readonly tabs = inject(PhxTabsService);
+  protected readonly tabAreas = inject(KeelTabAreas);
   private readonly side = viewChild<ElementRef<HTMLElement>>('side');
   private readonly sidebar = viewChild(PhxSidebarComponent);
   protected readonly railed = computed(() => this.sidebar()?.compact() ?? false);
@@ -558,6 +567,23 @@ export class KeelLayoutComponent {
   protected readonly exitLabel = computed(() => this.i18n.t(ACTING_EXIT_KEY));
   protected readonly tabsLabel = computed(() => this.i18n.t(TABS_LABEL_KEY));
   protected readonly refreshLabel = computed(() => this.i18n.t(REFRESH_LABEL_KEY));
+  protected readonly areaLabel = computed(() => {
+    const shown = this.tabAreas.shown();
+    const area = this.tabAreas.areas().find((item) => item.id === shown);
+    return this.striped() && area !== undefined ? this.i18n.t(area.label) : null;
+  });
+  protected readonly otherAreas = computed((): PhxTabArea[] =>
+    this.tabAreas
+      .others()
+      .map(({ area, tabs }) => ({ id: area.id, label: this.i18n.t(area.label), tabs })),
+  );
+  protected readonly findLabel = computed(() =>
+    this.striped() ? this.i18n.t(FIND_ALL_KEY) : null,
+  );
+  protected readonly closeAllLabel = computed(() => {
+    const area = this.areaLabel();
+    return area === null ? null : this.i18n.t(CLOSE_ALL_IN_KEY, { area });
+  });
   protected readonly openNewLabel = computed(() => this.i18n.t(OPEN_NEW_LABEL_KEY));
 
   badgeOf(entry: MenuEntry): number | null {
@@ -588,7 +614,8 @@ export class KeelLayoutComponent {
     }
     event.preventDefault();
     this.dropAim();
-    if (this.product.openArea(area.id)) {
+    const phone = this.sidebar()?.state.mobile() ?? false;
+    if (this.product.openArea(area.id, phone)) {
       this.closeOnPhone();
     } else {
       this.peek();

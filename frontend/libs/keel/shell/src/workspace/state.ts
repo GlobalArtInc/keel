@@ -25,6 +25,11 @@ export interface WorkspaceState {
   lists: Record<string, WorkspaceListState>;
 }
 
+interface TabMove {
+  from: string;
+  tab: WorkspaceTab;
+}
+
 interface StoredState extends Omit<WorkspaceState, 'v'> {
   v: 1 | typeof WORKSPACE_VERSION;
 }
@@ -156,6 +161,51 @@ function withAnchors(tabs: readonly WorkspaceTab[]): WorkspaceTab[] {
       return index === 0 && tab.pinned === true ? { ...bare, pinned: true } : bare;
     }),
   );
+}
+
+export function tabOfListKey(key: string): string {
+  return key.slice(0, key.lastIndexOf('|'));
+}
+
+export function renamedState(
+  state: WorkspaceState,
+  renamed: (tab: WorkspaceTab) => WorkspaceTab,
+): WorkspaceState {
+  const moves = state.tabs.map((tab) => ({ from: tab.id, tab: renamed(tab) }));
+  const names = new Map(
+    moves.flatMap(({ from, tab }) => (from === tab.id ? [] : [[from, tab.id] as const])),
+  );
+  if (names.size === 0) {
+    return state;
+  }
+  const winners = new Map<string, TabMove>();
+  for (const move of moves) {
+    const rival = winners.get(move.tab.id);
+    if (rival === undefined || rival.tab.data.lastActive < move.tab.data.lastActive) {
+      winners.set(move.tab.id, move);
+    }
+  }
+  const kept = moves.filter((move) => winners.get(move.tab.id) === move);
+  const sources = new Set(kept.map((move) => move.from));
+  const lost = new Set(moves.filter((move) => !sources.has(move.from)).map((move) => move.from));
+  const name = (id: string): string => names.get(id) ?? id;
+  return {
+    ...state,
+    tabs: kept.map(({ tab }) => ({
+      ...tab,
+      ...(tab.group === undefined ? {} : { group: name(tab.group) }),
+      data:
+        tab.data.opener === undefined ? tab.data : { ...tab.data, opener: name(tab.data.opener) },
+    })),
+    lists: Object.fromEntries(
+      Object.entries(state.lists)
+        .filter(([key]) => !lost.has(tabOfListKey(key)))
+        .map(([key, list]) => {
+          const tab = tabOfListKey(key);
+          return [`${name(tab)}${key.slice(tab.length)}`, list];
+        }),
+    ),
+  };
 }
 
 function parseJson(raw: string): unknown {

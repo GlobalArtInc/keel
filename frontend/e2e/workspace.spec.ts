@@ -1,7 +1,7 @@
 import type { Id } from '@globalart/keel/meta';
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
-import { areaLink, menuItem, openArea } from './system-menu';
+import { areaLink, menuItem } from './system-menu';
 
 interface ZoneRow {
   id: Id;
@@ -16,8 +16,9 @@ const ZONE_LIST = '/f/dns.zone.browse';
 const RECORD_LIST = 'dns.record.list';
 const OPEN_NEW = 'Open in a new tab';
 const OPEN_TABS = /^Open tabs: \d+$/;
-const FIND_TAB = 'Find a tab';
-const CLOSE_ALL_TABS = 'Close all tabs';
+const FIND_TAB = 'Find among all tabs';
+const CLOSE_ALL_TABS = 'Close all in DNS';
+const ZONES_TAB = 'Zones';
 const UNSAVED_TEXT = 'unsaved.e2e.test';
 const NARROW = { width: 900, height: 700 };
 const MANY = 14;
@@ -31,7 +32,7 @@ function block(page: Page): Locator {
 }
 
 function dnsTabs(page: Page): Locator {
-  return page.locator('phx-tab-bar').getByRole('tab', { name: 'DNS', exact: true });
+  return page.locator('phx-tab-bar').getByRole('tab', { name: ZONES_TAB, exact: true });
 }
 
 async function fromTabMenu(page: Page, tab: Locator, item: string): Promise<void> {
@@ -54,11 +55,11 @@ async function dragBefore(page: Page, moved: Locator, target: Locator): Promise<
 function stripBlocks(page: Page): Locator {
   return page
     .locator('phx-tab-bar [role="tablist"] [data-cluster]')
-    .filter({ has: page.getByRole('tab', { name: 'DNS', exact: true }) });
+    .filter({ has: page.getByRole('tab', { name: ZONES_TAB, exact: true }) });
 }
 
 function listedTabs(page: Page): Locator {
-  return page.locator('phx-dropdown-item.open-tab[data-tab]');
+  return page.locator('phx-dropdown-item.open-tab[data-cluster]');
 }
 
 async function attributeOfEach(items: Locator, name: string): Promise<string[]> {
@@ -80,6 +81,10 @@ async function fillNewForm(page: Page, list: string, form: string): Promise<void
   await page.locator(`keel-list[data-list="${list}"] [data-action="create"]`).click();
   const fields = page.locator(`keel-form[data-form="${form}"]`).getByRole('textbox');
   await fields.first().fill(UNSAVED_TEXT);
+}
+
+function noteTabs(page: Page): Locator {
+  return page.locator('phx-tab-bar').getByRole('tab', { name: 'Notes', exact: true });
 }
 
 function dnsItem(page: Page): Locator {
@@ -202,7 +207,7 @@ test.describe('workspace', () => {
     await expect(zoneRow(page, first.name)).toHaveCount(1);
     await openAnother(page);
     await expect(page).toHaveURL(/\/f\/dns\.zone\.browse\?_tab=2$/);
-    const tabs = openPages(page).filter({ hasText: 'DNS' });
+    const tabs = openPages(page).filter({ hasText: ZONES_TAB });
     await expect(tabs).toHaveCount(2);
     await search(page, second.name);
     await expect(zoneRow(page, first.name)).toHaveCount(0);
@@ -244,10 +249,10 @@ test.describe('workspace', () => {
     await tally.click();
     const names = page.locator('phx-dropdown-item.open-tab[aria-keyshortcuts] .open-tab__name');
     const listed = await names.count();
-    expect(listed).toBeGreaterThanOrEqual(MANY + 1);
+    expect(listed).toBeGreaterThanOrEqual(MANY);
     const box = page.getByRole('textbox', { name: FIND_TAB });
     await box.fill(child ?? '');
-    await expect(names).toHaveText([`DNS \u203a ${child}`]);
+    await expect(names).toHaveText([`${ZONES_TAB} \u203a ${child}`]);
     await box.press('Enter');
     await expect(page).toHaveURL(new RegExp(`${RECORD_LIST.replace(/\./g, '\\.')}\\?zone_id=`));
     await expect(block(page)).toHaveCount(2);
@@ -297,12 +302,12 @@ test.describe('workspace', () => {
     await tally.click();
     await expect(rows).toHaveCount(MANY);
     const shown = await attributeOfEach(blocks, 'data-cluster');
-    const listed = await attributeOfEach(rows, 'data-tab');
+    const listed = await attributeOfEach(rows, 'data-cluster');
     const hidden = listed.filter((tab) => !shown.includes(tab));
     expect(hidden.length).toBeGreaterThan(0);
     const [moved] = hidden;
 
-    const row = rows.and(page.locator(`[data-tab="${moved}"]`));
+    const row = rows.and(page.locator(`[data-cluster="${moved}"]`));
     await row.scrollIntoViewIfNeeded();
     await dragBefore(page, row, blocks.nth(1));
     await expect(rows).toHaveCount(0);
@@ -316,15 +321,15 @@ test.describe('workspace', () => {
     await page.mouse.down();
     await holdOver(page, tally);
     await expect(rows).toHaveCount(MANY);
-    const before = await attributeOfEach(rows, 'data-tab');
+    const before = await attributeOfEach(rows, 'data-cluster');
     await holdOver(page, rows.nth(3));
     await page.mouse.up();
     const after = [before[1], before[2], before[0], ...before.slice(3)];
-    await expect.poll(() => attributeOfEach(rows, 'data-tab')).toEqual(after);
+    await expect.poll(() => attributeOfEach(rows, 'data-cluster')).toEqual(after);
 
     await page.reload();
     await tally.click();
-    await expect.poll(() => attributeOfEach(rows, 'data-tab')).toEqual(after);
+    await expect.poll(() => attributeOfEach(rows, 'data-cluster')).toEqual(after);
   });
 
   test('a pinned tab stands in front and stays through Close all', async ({ page, keel }) => {
@@ -353,9 +358,9 @@ test.describe('workspace', () => {
     await fillNewForm(page, 'dns.zone.browse', 'dns.zone.create');
     await first.click();
     await expect(page).toHaveURL(/dns\.zone\.browse$/);
-    await openArea(areaLink(page, 'demo'));
-    await menuItem(page, 'note.list').click();
-    await fillNewForm(page, 'note.list', 'note.edit');
+    await menuItem(page, 'dns.template.list').click();
+    await expect(page).toHaveURL(/dns\.template\.list$/);
+    await fillNewForm(page, 'dns.template.list', 'dns.template.create');
     await first.click();
     await expect(page).toHaveURL(/dns\.zone\.browse$/);
     const count = await openPages(page).count();
@@ -370,7 +375,57 @@ test.describe('workspace', () => {
     await dialog.getByRole('button', { name: 'Leave', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(dnsTabs(page)).toHaveCount(1);
-    await expect(openPages(page).last()).toHaveAttribute('aria-label', 'DNS');
+    await expect(openPages(page).last()).toHaveAttribute('aria-label', ZONES_TAB);
+  });
+
+  test('each product keeps its own strip and a click on it comes back to its last tab', async ({
+    page,
+    keel,
+  }) => {
+    await keel.asReseller();
+    await page.goto(ZONE_LIST);
+    await expect(dnsTabs(page)).toHaveCount(1);
+    await areaLink(page, 'demo').click();
+    await expect(page).toHaveURL(/\/f\/note\.list$/);
+    await expect(dnsTabs(page)).toHaveCount(0);
+    await menuItem(page, 'note.tag.list').click();
+    await expect(page).toHaveURL(/\/f\/note\.tag\.list$/);
+
+    await areaLink(page, 'dns/zones').click();
+    await expect(page).toHaveURL(/\/f\/dns\.zone\.browse$/);
+    await expect(dnsTabs(page)).toHaveCount(1);
+    await expect(noteTabs(page)).toHaveCount(0);
+
+    await page.reload();
+    await expect(dnsTabs(page)).toHaveCount(1);
+    await expect(noteTabs(page)).toHaveCount(0);
+    await areaLink(page, 'demo').click();
+    await expect(page).toHaveURL(/\/f\/note\.tag\.list$/);
+    await expect(noteTabs(page)).toHaveCount(1);
+  });
+
+  test('the list finds a tab of another product and Close all leaves the others alone', async ({
+    page,
+    keel,
+  }) => {
+    await keel.asReseller();
+    await page.goto(ZONE_LIST);
+    await expect(dnsTabs(page)).toHaveCount(1);
+    await areaLink(page, 'demo').click();
+    await expect(noteTabs(page)).toHaveCount(1);
+
+    await page.getByRole('button', { name: OPEN_TABS }).click();
+    const box = page.getByRole('textbox', { name: FIND_TAB });
+    await box.fill(ZONES_TAB);
+    await box.press('Enter');
+    await expect(page).toHaveURL(/\/f\/dns\.zone\.browse$/);
+    await expect(dnsTabs(page)).toHaveCount(1);
+    await expect(noteTabs(page)).toHaveCount(0);
+
+    await fromTabMenu(page, dnsTabs(page), 'Close all');
+    await expect(dnsTabs(page)).toHaveCount(0);
+    await areaLink(page, 'demo').click();
+    await expect(noteTabs(page)).toHaveCount(1);
   });
 
   test('every screen starts with a surface right where the strip ends', async ({

@@ -17,6 +17,7 @@ import { KeelLayoutComponent, KeelWorkspace, keelProviders } from '@globalart/ke
 import { KeelMockClient, errorEnvelope, okEnvelope } from '@globalart/keel/testing';
 import { PhxTabsService } from '@globalart/phoenix-ui';
 import { NEVER, Subject, filter, of, type Observable } from 'rxjs';
+import { KeelProductMenu } from './product-menu.service';
 
 const BOOT = resolve(__dirname, '../../../../../../contracts/fixtures/boot.json');
 const OPTIONS = 'kube.cluster.options';
@@ -258,6 +259,11 @@ function hit(fixture: Fixture, func: string): HTMLElement | null {
   return find(fixture, `keel-menu-hits a[data-hit="${func}"]`);
 }
 
+async function browse(fixture: Fixture, area: string): Promise<void> {
+  fixture.componentRef.injector.get(KeelProductMenu).showArea(area);
+  await settle(fixture);
+}
+
 async function click(fixture: Fixture, target: HTMLElement | null): Promise<void> {
   target?.click();
   await settle(fixture);
@@ -369,48 +375,53 @@ describe('the menu of a product', () => {
     expect(remembered(boot)).toBe('c1');
   });
 
-  it('without a choice disables the scoped entries of a menu shown by a click', async () => {
+  it('opens the list of all of a clicked area without a choice, its scoped entries disabled', async () => {
     const { fixture } = await render([]);
     await go(fixture, '/f/hosting.site.list');
     await click(fixture, areaLink(fixture, KUBE));
-    expect(url()).toBe('/f/hosting.site.list');
+    expect(url()).toBe('/f/kube.cluster.list');
     expect(chosen(fixture)).toBe('Cluster');
     expect(link(fixture, 'kube.node.list')?.getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('shows the menu of a clicked area and leaves the screen, the tabs and the focus alone', async () => {
+  it('opens the last tab of a clicked area with its strip, and nothing from inside it', async () => {
     const { fixture } = await render();
     await go(fixture, '/f/kube.pod.list?cluster=c1');
     await go(fixture, '/f/hosting.site.list');
     const tabs = tabIds();
-    const active = TestBed.inject(PhxTabsService).activeId();
+
+    await click(fixture, areaLink(fixture, KUBE));
+    expect(url()).toBe('/f/kube.pod.list?cluster=c1');
+    expect(tabIds()).toEqual(tabs);
+    expect(menuShown(fixture)).toBe(KUBE);
+    expect(areaLink(fixture, KUBE)?.getAttribute('aria-current')).toBe('true');
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('phx-tab-bar')?.querySelectorAll('[role="tab"]')).toHaveLength(1);
+
     const started = jest.fn();
     TestBed.inject(Router)
       .events.pipe(filter((event) => event instanceof NavigationStart))
       .subscribe(started);
-
-    areaLink(fixture, KUBE)?.focus();
     await click(fixture, areaLink(fixture, KUBE));
-    await click(fixture, areaLink(fixture, KUBE));
-
-    expect(menuShown(fixture)).toBe(KUBE);
     expect(started).not.toHaveBeenCalled();
-    expect(url()).toBe('/f/hosting.site.list');
-    expect(tabIds()).toEqual(tabs);
-    expect(TestBed.inject(PhxTabsService).activeId()).toBe(active);
-    expect(document.activeElement).toBe(areaLink(fixture, KUBE));
-    expect(areaLink(fixture, KUBE)?.classList).toContain('shown');
-    expect(areaLink(fixture, KUBE)?.getAttribute('aria-current')).toBeNull();
-    expect(areaLink(fixture, 'hosting')?.classList).toContain('current');
-    expect(areaLink(fixture, 'hosting')?.classList).not.toContain('shown');
-    expect(areaLink(fixture, 'hosting')?.getAttribute('aria-current')).toBe('true');
-    expect(find(fixture, '[aria-current="page"]')).toBeNull();
   });
 
-  it('keeps the menu of a clicked area when the boot is read again', async () => {
+  it('on a phone shows the menu of a clicked area and leaves the screen and the tabs alone', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/hosting.site.list');
+    const tabs = tabIds();
+
+    fixture.componentRef.injector.get(KeelProductMenu).openArea(KUBE, true);
+    await settle(fixture);
+    expect(menuShown(fixture)).toBe(KUBE);
+    expect(url()).toBe('/f/hosting.site.list');
+    expect(tabIds()).toEqual(tabs);
+  });
+
+  it('keeps the menu of another area when the boot is read again', async () => {
     const { fixture, client, boot } = await render();
     await go(fixture, '/f/hosting.site.list');
-    await click(fixture, areaLink(fixture, KUBE));
+    await browse(fixture, KUBE);
     const next: Boot = { ...boot, meta: 'next' };
     jest.spyOn(client, 'boot').mockReturnValue(of({ body: next, etag: '"next"' }));
     await TestBed.inject(KeelBoot).refresh();
@@ -432,28 +443,28 @@ describe('the menu of a product', () => {
     await go(fixture, '/f/kube.pod.list?cluster=c1');
     await go(fixture, '/f/hosting.site.list');
 
-    await click(fixture, areaLink(fixture, KUBE));
+    await browse(fixture, KUBE);
     const root = fixture.nativeElement as HTMLElement;
     const tab = root.querySelector<HTMLElement>('phx-tab-bar [role="tab"][aria-selected="true"]');
     expect(tab).not.toBeNull();
     await click(fixture, tab);
     expect(menuShown(fixture)).toBe('hosting');
 
-    await click(fixture, areaLink(fixture, KUBE));
+    await browse(fixture, KUBE);
     await go(fixture, '/f/hosting.site.list?page=2');
     expect(menuShown(fixture)).toBe('hosting');
 
-    await click(fixture, areaLink(fixture, KUBE));
+    await browse(fixture, KUBE);
     await back(fixture);
     expect(url()).toBe('/f/hosting.site.list');
     expect(menuShown(fixture)).toBe('hosting');
   });
 
-  it('builds the entries of a clicked area from the remembered choice, not from the screen', async () => {
+  it('builds the entries of another area from the remembered choice, not from the screen', async () => {
     const { fixture, boot } = await render();
     await go(fixture, '/f/kube.node.list?cluster=c2');
     await go(fixture, '/f/hosting.site.list?cluster=c1');
-    await click(fixture, areaLink(fixture, KUBE));
+    await browse(fixture, KUBE);
     expect(chosen(fixture)).toBe('staging');
     expect(remembered(boot)).toBe('c2');
     expect(link(fixture, 'kube.pod.list')?.getAttribute('href')).toBe(
@@ -465,19 +476,16 @@ describe('the menu of a product', () => {
     expect(areaLink(fixture, KUBE)?.getAttribute('aria-current')).toBe('true');
   });
 
-  it('slides the folded menu of the home page out on a click and opens nothing', async () => {
+  it('opens the first screen of an area clicked on the home page and slides the menu out', async () => {
     const { fixture } = await render(CLUSTERS, SWITCHER, TILES);
     await go(fixture, '/');
-    const tabs = tabIds();
     const menu = (fixture.nativeElement as HTMLElement).querySelector('phx-sidebar');
     expect(menu?.classList).toContain('compact');
 
     await click(fixture, areaLink(fixture, KUBE));
     expect(menu?.classList).not.toContain('compact');
     expect(menuShown(fixture)).toBe(KUBE);
-    expect(url()).toBe('/');
-    expect(tabIds()).toEqual(tabs);
-    expect(areaLink(fixture, KUBE)?.classList).not.toContain('shown');
+    expect(url()).toBe('/f/kube.node.list?cluster=c1');
   });
 
   it('slides the menu folded by the pin out on a click', async () => {
@@ -490,7 +498,7 @@ describe('the menu of a product', () => {
     await click(fixture, areaLink(fixture, KUBE));
     expect(menu?.classList).not.toContain('compact');
     expect(menuShown(fixture)).toBe(KUBE);
-    expect(url()).toBe('/f/hosting.site.list');
+    expect(url()).toBe('/f/kube.node.list?cluster=c1');
   });
 
   it('leaves a click with Ctrl on an area to the browser', async () => {
@@ -547,20 +555,24 @@ describe('the menu of a product', () => {
     expect(url()).toBe('/f/kube.cluster.list');
   });
 
-  it('keeps "All clusters" in the tab of the product and opens the first scoped entry from it', async () => {
+  it('opens "All clusters" in a tab of its own and the first scoped entry from it in its own', async () => {
     const { fixture } = await render();
     await go(fixture, '/f/kube.pod.list');
     await click(fixture, find(fixture, 'keel-product-head .pick'));
     await click(fixture, popupItem('[data-link="all"]'));
     expect(TestBed.inject(Router).url).toBe('/f/kube.cluster.list');
-    expect(tabIds()).toEqual(['/kube/resources']);
+    expect(tabIds()).toEqual([
+      '/kube/resources/kube.pod.list',
+      '/kube/resources/kube.cluster.list',
+    ]);
     expect(find(fixture, 'keel-product-head')).not.toBeNull();
     expect(find(fixture, 'phx-sidebar-item [aria-current="page"]')).toBeNull();
 
     await click(fixture, find(fixture, 'keel-product-head .pick'));
     await click(fixture, popupItem('[data-choice="c2"]'));
     expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c2');
-    expect(tabIds()).toEqual(['/kube/resources']);
+    expect(tabIds()).toHaveLength(3);
+    expect(tabIds()).toContain('/kube/resources/kube.node.list');
   });
 
   it('opens "Edit" as a child of the product tab, which leads back when left', async () => {
@@ -573,7 +585,7 @@ describe('the menu of a product', () => {
     expect(TestBed.inject(KeelWorkspace).leaveChild()).toBe(true);
     await settle(fixture);
     expect(TestBed.inject(Router).url).toBe('/f/kube.node.list?cluster=c1');
-    expect(tabIds()).toEqual(['/kube/resources']);
+    expect(tabIds()).toEqual(['/kube/resources/kube.node.list']);
   });
 
   it('draws only the links the boot names', async () => {
@@ -657,7 +669,11 @@ describe('the menu of a product', () => {
     await go(fixture, '/f/kube.cluster.list?_tab=2');
     await go(fixture, '/f/kube.node.list?cluster=c1');
     await go(fixture, '/f/kube.cluster.list?_tab=2');
-    expect(tabIds()).toEqual(['/kube/resources', '/kube/resources?_tab=2']);
+    expect(tabIds()).toEqual([
+      '/kube/resources/kube.node.list',
+      '/kube/resources/kube.node.list?_tab=2',
+      '/kube/resources/kube.cluster.list?_tab=2',
+    ]);
     expect(chosen(fixture)).toBe('staging');
   });
 
@@ -751,7 +767,7 @@ describe('the menu of a product', () => {
     const line = shownLine(fixture);
     expect(line).toContain('data');
 
-    await click(fixture, areaLink(fixture, 'account'));
+    await browse(fixture, 'account');
     expect(menuShown(fixture)).toBe('account');
     expect(shownLine(fixture)).toBe(line);
     expect(url()).toBe('/f/kube.pod.list?cluster=c1&namespaces=data');
@@ -883,17 +899,17 @@ describe('the menu of a product', () => {
   it('completes such a list with what was in effect where it was followed from', async () => {
     const { fixture } = await render(CLUSTERS, REACHING);
     TestBed.inject(Router).setUpLocationChangeListener();
-    await go(fixture, `${PODS}&namespaces=data`);
     await go(fixture, NODES);
+    await go(fixture, `${PODS}&namespaces=data`);
     const navigate = jest.spyOn(TestBed.inject(Router), 'navigateByUrl');
     await followTo(fixture, CUSTOM);
     expect(url()).toBe(`${CUSTOM}&namespaces=data`);
     expect(navigate).toHaveBeenCalledWith(`${CUSTOM}&namespaces=data`, { replaceUrl: true });
 
     await back(fixture);
-    expect(url()).toBe(NODES);
-    await back(fixture);
     expect(url()).toBe(`${PODS}&namespaces=data`);
+    await back(fixture);
+    expect(url()).toBe(NODES);
   });
 
   it('completes such a list with the remembered names when the tab has shown nothing', async () => {
@@ -1046,7 +1062,7 @@ describe('a branch of the menu that grows', () => {
     expect(openGroups(fixture)).toEqual([]);
   });
 
-  it('changes the list in the same tab from one kind to another', async () => {
+  it('changes the list in the one tab of the branch from one kind to another', async () => {
     const { fixture } = await renderGrown();
     await go(fixture, '/f/kube.node.list');
     await click(fixture, branchNamed(fixture, GROWN));
@@ -1055,7 +1071,10 @@ describe('a branch of the menu that grows', () => {
     expect(url()).toBe(kindList(CERTIFICATES));
     await click(fixture, kindRow(fixture, ISSUERS));
     expect(url()).toBe(kindList(ISSUERS));
-    expect(tabIds()).toEqual(['/kube/resources']);
+    expect(tabIds()).toEqual([
+      '/kube/resources/kube.node.list',
+      '/kube/resources/kube.custom.list',
+    ]);
   });
 
   it('marks a list of its own in the branch only with the kind, and drops the kind there', async () => {
@@ -1077,7 +1096,7 @@ describe('a branch of the menu that grows', () => {
     await click(fixture, groupHeader(fixture, 'flux'));
     await click(fixture, kindRow(fixture, SOURCES, 'kube.flux.list'));
     expect(url()).toBe(own);
-    expect(tabIds()).toEqual(['/kube/resources']);
+    expect(tabIds()).toEqual(['/kube/resources/kube.flux.list']);
   });
 
   it('opens the growing branch while its list is awaited, and the static one if it has no such kind', async () => {

@@ -96,6 +96,43 @@ export function sectionOf(menu: readonly BootMenuGroup[], func: string): BootMen
   );
 }
 
+export interface SectionEntry {
+  label: string;
+  icon?: string | null;
+}
+
+function trailTo(
+  items: readonly BootMenuItem[],
+  matches: (item: BootMenuItem) => boolean,
+): BootMenuItem[] | null {
+  for (const item of items) {
+    if (matches(item)) {
+      return [item];
+    }
+    const deeper = trailTo(item.children ?? [], matches);
+    if (deeper !== null) {
+      return [item, ...deeper];
+    }
+  }
+  return null;
+}
+
+export function sectionEntry(section: BootMenuItem, func: string): SectionEntry {
+  const items = section.children ?? [];
+  const leaf = trailTo(items, (item) => (item.children ?? []).length === 0 && item.func === func);
+  const all = section.switcher?.all;
+  if (leaf === null && all?.func === func) {
+    return { label: all.label, icon: section.icon };
+  }
+  const trail = leaf ?? trailTo(items, (item) => item.growth?.to === func) ?? [];
+  const icon = [...trail].reverse().find((item) => isIconName(item.icon))?.icon;
+  return { label: trail[trail.length - 1]?.label ?? section.label, icon: icon ?? section.icon };
+}
+
+export function sectionHome(section: BootMenuItem, func: string): string {
+  return section.own_menu === true ? `/${section.path}/${func}` : `/${section.path}`;
+}
+
 export function screenFunc(tree: UrlTree): string | null {
   const segments =
     tree.root.children[PRIMARY_OUTLET]?.segments.map((segment) => segment.path) ?? [];

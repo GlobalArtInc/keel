@@ -13,8 +13,7 @@ import { PhxTabBarComponent, PhxTabsService, type PhxTab } from '@globalart/phoe
 const BOOT = resolve(__dirname, '../../../../../contracts/fixtures/boot.json');
 const PARENT = '/f/dns.zone.list';
 const CHILD = '/f/dns.record.list?zone_id=z1';
-const OTHER = '/f/keel.principal.list';
-const OTHER_ID = '/access/users';
+const OTHER = '/f/dns.report.zones';
 const SEARCH = { search: 'a', sort: null, filters: [], page: 1 };
 
 type Fixture = ComponentFixture<KeelLayoutComponent>;
@@ -65,7 +64,7 @@ async function open(last: string): Promise<Fixture> {
   if (last !== CHILD) {
     await go(fixture, last);
   }
-  expect(ids()).toEqual([OTHER_ID, PARENT, CHILD]);
+  expect(ids()).toEqual([OTHER, PARENT, CHILD]);
   return fixture;
 }
 
@@ -114,7 +113,7 @@ function everythingGone(): void {
 
 function parentGone(): void {
   const workspace = TestBed.inject(KeelWorkspace);
-  expect(ids()).toEqual([OTHER_ID]);
+  expect(ids()).toEqual([OTHER]);
   expect(url()).toBe(OTHER);
   expect(workspace.listState(PARENT, 'dns.zone.list')).toBeNull();
   expect(workspace.listState(CHILD, 'dns.record.list')).toBeNull();
@@ -190,7 +189,23 @@ describe('what the strip asks for goes through the rules of the workspace', () =
     const [other, parent] = TestBed.inject(PhxTabsService).tabs();
     act(bar, parent as PhxTab, other as PhxTab);
     await settle(fixture);
-    expect(ids()).toEqual([PARENT, CHILD, OTHER_ID]);
+    expect(ids()).toEqual([PARENT, CHILD, OTHER]);
+  });
+
+  it('gets the tabs of the product of the screen and those of the others under their names', async () => {
+    const fixture = await open(CHILD);
+    await go(fixture, '/f/keel.principal.list');
+    const bar = fixture.debugElement.query(By.directive(PhxTabBarComponent))
+      .componentInstance as PhxTabBarComponent;
+    expect(bar.tabs()?.map((tab) => tab.id)).toEqual(['/access/users']);
+    expect(bar.otherAreas().map((area) => [area.id, area.tabs.map((tab) => tab.id)])).toEqual([
+      ['dns', [OTHER, PARENT, CHILD]],
+    ]);
+    expect([bar.areaLabel(), bar.findLabel(), bar.closeAllLabel()]).toEqual([
+      'keel.shell.areas.account',
+      'keel.shell.tabs.find_all',
+      'keel.shell.tabs.close_all_in',
+    ]);
   });
 
   it('the cross of a listed parent closes its child', async () => {
