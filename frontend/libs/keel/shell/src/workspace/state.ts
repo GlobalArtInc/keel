@@ -1,9 +1,16 @@
 import type { WorkspaceListState } from '@globalart/keel/renderer';
-import type { PhxColumnFilter, PhxSort, PhxTab } from '@globalart/phoenix-ui';
+import type { PhxClosedEntry, PhxColumnFilter, PhxSort, PhxTab } from '@globalart/phoenix-ui';
 import { blocksOf } from './blocks';
 
 export const WORKSPACE_VERSION = 2;
 export const HOME_TAB_ID = 'home';
+export const CLOSED_LIMIT = 10;
+
+export interface WorkspaceClosedData {
+  area: string | null;
+  listed: boolean;
+  lists: Record<string, WorkspaceListState>;
+}
 
 export interface WorkspaceTabData {
   url: string;
@@ -12,6 +19,7 @@ export interface WorkspaceTabData {
   opener?: string;
   failed?: boolean;
   provisional?: 'loading' | 'title';
+  closed?: WorkspaceClosedData;
 }
 
 export interface WorkspaceTab extends PhxTab {
@@ -23,6 +31,7 @@ export interface WorkspaceState {
   tabs: WorkspaceTab[];
   active: string | null;
   lists: Record<string, WorkspaceListState>;
+  closed?: PhxClosedEntry[];
 }
 
 interface TabMove {
@@ -92,6 +101,34 @@ export function isWorkspaceTab(value: unknown): value is WorkspaceTab {
     (value['group'] === undefined || typeof value['group'] === 'string') &&
     isTabData(value['data'])
   );
+}
+
+function isClosedData(value: unknown): value is WorkspaceClosedData {
+  return (
+    isRecord(value) &&
+    (value['area'] === null || typeof value['area'] === 'string') &&
+    typeof value['listed'] === 'boolean' &&
+    isRecord(value['lists']) &&
+    Object.values(value['lists']).every(isListState)
+  );
+}
+
+export function isClosedEntry(value: unknown): value is PhxClosedEntry {
+  if (!isRecord(value) || (value['before'] !== null && typeof value['before'] !== 'string')) {
+    return false;
+  }
+  const tab = value['tab'];
+  return isWorkspaceTab(tab) && tab.data.func !== null && isClosedData(tab.data.closed);
+}
+
+function parseClosed(value: unknown): PhxClosedEntry[] {
+  const entries = new Map<string, PhxClosedEntry>();
+  for (const entry of Array.isArray(value) ? value.filter(isClosedEntry) : []) {
+    if (!entries.has(entry.tab.id)) {
+      entries.set(entry.tab.id, entry);
+    }
+  }
+  return [...entries.values()].slice(0, CLOSED_LIMIT);
 }
 
 function isStoredState(value: unknown): value is StoredState {
@@ -221,9 +258,12 @@ export function parseState(raw: string | null): WorkspaceState {
   if (!isStoredState(value)) {
     return emptyState();
   }
+  const { closed, ...state } = value;
+  const kept = parseClosed(closed);
   return {
-    ...value,
+    ...state,
     v: WORKSPACE_VERSION,
     tabs: withAnchors(value.v === WORKSPACE_VERSION ? value.tabs : joinedBlocks(value.tabs)),
+    ...(kept.length === 0 ? {} : { closed: kept }),
   };
 }

@@ -1187,6 +1187,17 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   when it had a label. A tab whose section has left the menu is still the tab of its last URL, so
   activating it does not open a second one. The `home` tab follows the catalogue, so it has its
   words even when it was made before the language arrived.
+- Tabs of one product that share a name carry a detail (`PhxTab.detail`, computed by
+  `phxTabDetails` and never stored): the first of the narrowing, the name of the choice in the
+  switcher, the search and the first filter of the list by which they differ, else a number. A tab
+  inside a block gets none.
+- The last ten closed tabs are offered again (`closedTabs` and `restore` of `KeelWorkspace` over
+  `PhxTabsService.closed`), kept with the workspace of the principal as `closed` without a new
+  version: address, function, name, product, place and list state. The cross, closing others, to
+  the right or all, and eviction at the limit fill the list; a tab replaced from the menu, left by
+  its screen or `failed` does not. A restored tab returns to its place in its product or to the end,
+  and an address that is open already is gone to. A record whose function has left the menu or the
+  views is not shown; a function neither holds cannot be judged and stays.
 - The strip shows `home` and the tabs of one product, a product being an area of the menu
   (`KeelTabAreas`). The product of a block is the area of its first tab: the first function of the
   block, from its first tab to its last, that an area holds, else the area whose functions share the

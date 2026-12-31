@@ -1,6 +1,7 @@
 import type { Id } from '@globalart/keel/meta';
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
+import { join } from 'node:path';
 import { areaLink } from './system-menu';
 
 interface ZoneRow {
@@ -19,8 +20,11 @@ const OPEN_TABS = /^Open tabs: \d+$/;
 const FIND_TAB = 'Find among all tabs';
 const CLOSE_ALL_TABS = 'Close all in DNS';
 const ZONES_TAB = 'Zones';
+const ZONES_NAME = /^Zones( \u00b7 .+)?$/;
+const RECENTLY_CLOSED = 'Recently closed';
 const UNSAVED_TEXT = 'unsaved.e2e.test';
 const NARROW = { width: 900, height: 700 };
+const WIDE = { width: 1440, height: 900 };
 const MANY = 14;
 
 function openPages(page: Page): Locator {
@@ -32,7 +36,7 @@ function block(page: Page): Locator {
 }
 
 function dnsTabs(page: Page): Locator {
-  return page.locator('phx-tab-bar').getByRole('tab', { name: ZONES_TAB, exact: true });
+  return page.locator('phx-tab-bar').getByRole('tab', { name: ZONES_NAME });
 }
 
 async function fromTabMenu(page: Page, tab: Locator, item: string): Promise<void> {
@@ -55,7 +59,7 @@ async function dragBefore(page: Page, moved: Locator, target: Locator): Promise<
 function stripBlocks(page: Page): Locator {
   return page
     .locator('phx-tab-bar [role="tablist"] [data-cluster]')
-    .filter({ has: page.getByRole('tab', { name: ZONES_TAB, exact: true }) });
+    .filter({ has: page.getByRole('tab', { name: ZONES_NAME }) });
 }
 
 function listedTabs(page: Page): Locator {
@@ -81,6 +85,14 @@ async function fillNewForm(page: Page, list: string, form: string): Promise<void
   await page.locator(`keel-list[data-list="${list}"] [data-action="create"]`).click();
   const fields = page.locator(`keel-form[data-form="${form}"]`).getByRole('textbox');
   await fields.first().fill(UNSAVED_TEXT);
+}
+
+async function picture(page: Page, info: TestInfo, state: string): Promise<void> {
+  const width = page.viewportSize()?.width;
+  await page.screenshot({
+    path: join(info.config.rootDir, 'screens', `tabs-${state}-${width}.png`),
+    animations: 'disabled',
+  });
 }
 
 function noteTabs(page: Page): Locator {
@@ -227,6 +239,51 @@ test.describe('workspace', () => {
     await tabs.first().click();
     await expect(searchBox(page)).toHaveValue(first.name);
     await expect(zoneRow(page, first.name)).toHaveCount(1);
+  });
+
+  test('equal tabs say how they differ and a closed one comes back with its search', async ({
+    page,
+    keel,
+    zonePair,
+  }, info) => {
+    const [first, second] = zonePair;
+    await page.setViewportSize(WIDE);
+    await keel.asReseller();
+    await page.goto(ZONE_LIST);
+    await expect(zoneRow(page, first.name)).toHaveCount(1);
+    await search(page, first.name);
+    await openAnother(page);
+    await expect(page).toHaveURL(/_tab=2$/);
+    await search(page, second.name);
+    await expect(dnsTabs(page).first()).toHaveAttribute(
+      'aria-label',
+      `${ZONES_TAB} \u00b7 \u201c${first.name}\u201d`,
+    );
+    await expect(dnsTabs(page).last()).toHaveAttribute(
+      'aria-label',
+      `${ZONES_TAB} \u00b7 \u201c${second.name}\u201d`,
+    );
+    await picture(page, info, 'equal');
+
+    await dnsTabs(page).last().locator('.tab__close-button').click();
+    await expect(dnsTabs(page)).toHaveCount(1);
+    await expect(dnsTabs(page)).toHaveAttribute('aria-label', ZONES_TAB);
+
+    await page.getByRole('button', { name: OPEN_TABS }).click();
+    await expect(page.getByText(RECENTLY_CLOSED, { exact: true })).toBeVisible();
+    const closed = page
+      .locator('phx-dropdown-item.open-tab')
+      .filter({ has: page.locator('.open-tab__reopen') });
+    await expect(closed).toHaveCount(1);
+    await closed.hover();
+    await picture(page, info, 'closed');
+    await closed.click();
+
+    await expect(page).toHaveURL(/_tab=2$/);
+    await expect(dnsTabs(page)).toHaveCount(2);
+    await expect(searchBox(page)).toHaveValue(second.name);
+    await expect(zoneRow(page, second.name)).toHaveCount(1);
+    await expect(zoneRow(page, first.name)).toHaveCount(0);
   });
 
   test('what does not fit is found in the list of open tabs and closed there', async ({

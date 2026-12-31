@@ -29,6 +29,8 @@ import {
 import {
   PhxConfirmService,
   PhxTabsService,
+  phxTabDetails,
+  type PhxClosedTab,
   type PhxConfirmRef,
   type PhxIconName,
   type PhxTab,
@@ -49,14 +51,23 @@ import {
 import { anchored, blockOf, blocksOf, fromInBlock, nextInBlock, previousInBlock } from './blocks';
 import { KeelKeptScreens } from './reuse';
 import {
+  KeelChoiceNames,
+  switcherChoiceOf,
+  traitsOf,
+  type TraitSource,
+  type TraitWords,
+} from './tab-details';
+import {
   HOME_TAB_ID,
   WORKSPACE_VERSION,
   emptyState,
+  isClosedEntry,
   isTabData,
   isWorkspaceTab,
   parseState,
   renamedState,
   tabOfListKey,
+  type WorkspaceClosedData,
   type WorkspaceState,
   type WorkspaceTab,
   type WorkspaceTabData,
@@ -74,6 +85,8 @@ const UNSAVED_TEXT_KEY = 'keel.shell.unsaved.text';
 const UNSAVED_TEXT_MANY_KEY = 'keel.shell.unsaved.text_many';
 const UNSAVED_LEAVE_KEY = 'keel.shell.unsaved.leave';
 const UNSAVED_STAY_KEY = 'keel.shell.unsaved.stay';
+const CLOSED_PEER_PREFIX = 'closed:';
+const DETAIL_SEPARATOR = ' \u00b7 ';
 
 interface PendingTab {
   opener: string | null;
@@ -82,6 +95,7 @@ interface PendingTab {
   tab: string | null;
   url: string | null;
   spent: string | null;
+  restoring: string | null;
 }
 
 type MenuTarget = Pick<MenuEntry, 'func' | 'url'> & Partial<MenuEntry>;
@@ -92,6 +106,7 @@ interface Landing {
   spent?: string | null;
   replaceUrl?: boolean;
   returning?: boolean;
+  restoring?: string;
 }
 
 interface Place {
@@ -183,6 +198,12 @@ function recencyOf(tabs: readonly PhxTab[]): number {
   return Math.max(...tabs.map(lastActiveOf));
 }
 
+function withoutNumber(detail: string | undefined, traits: readonly (string | null)[]): string {
+  return (detail?.split(DETAIL_SEPARATOR) ?? [])
+    .filter((part) => traits.includes(part))
+    .join(DETAIL_SEPARATOR);
+}
+
 function tabNumber(value: unknown): number | null {
   const number = typeof value === 'string' ? Number(value) : NaN;
   return Number.isSafeInteger(number) && number >= 2 && String(number) === value ? number : null;
@@ -198,6 +219,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   private readonly areas = inject(KeelTabAreas);
   private readonly kept = inject(KeelKeptScreens);
   private readonly confirms = inject(PhxConfirmService);
+  private readonly names = inject(KeelChoiceNames);
   private readonly lists = signal<Record<string, WorkspaceListState>>({});
   private readonly refreshed = new Subject<void>();
   private readonly untitled = new Set<string>();
@@ -215,7 +237,80 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   private closingQuestion: PhxConfirmRef | null = null;
   private routeQuestion: RouteQuestion | null = null;
 
+  private readonly heads = computed((): ReadonlyMap<string | null, PhxTab[]> => {
+    const areas = this.areas.areas();
+    const heads = new Map<string | null, PhxTab[]>();
+    for (const block of blocksOf(this.tabs.tabs())) {
+      if (funcOf(block[0]) !== null) {
+        const area = areaOfBlock(areas, block);
+        heads.set(area, [...(heads.get(area) ?? []), block[0]]);
+      }
+    }
+    return heads;
+  });
+  private readonly shelved = computed((): PhxTab[] =>
+    this.tabs.closed().flatMap(({ tab }) => {
+      const data = dataOf(tab);
+      return data === null || !this.stillOffered(data)
+        ? []
+        : [{ ...tab, label: this.closedLabel(tab.label, data) }];
+    }),
+  );
+  private readonly peers = computed((): ReadonlyMap<string | null, PhxTab[]> => {
+    const peers = new Map(this.heads());
+    for (const tab of this.shelved()) {
+      const area = dataOf(tab)?.closed?.area ?? null;
+      const peer = { ...tab, id: `${CLOSED_PEER_PREFIX}${tab.id}` };
+      peers.set(area, [...(peers.get(area) ?? []), peer]);
+    }
+    return peers;
+  });
+
   readonly refreshes: Observable<void> = this.refreshed.asObservable();
+  readonly details = computed(() => this.detailsAmong(this.heads()));
+  readonly strip = computed(() => this.detailed(this.areas.strip()));
+  readonly closedTabs = computed((): PhxClosedTab[] => {
+    const areas = this.areas.areas();
+    const details = this.detailsAmong(this.peers());
+    return this.shelved().map((tab) => {
+      const data = dataOf(tab);
+      const area = areas.find((item) => item.id === data?.closed?.area);
+      const detail = withoutNumber(
+        details.get(`${CLOSED_PEER_PREFIX}${tab.id}`),
+        this.traitsFor(tab),
+      );
+      const icon = this.iconOf(data?.func ?? null) ?? area?.icon ?? null;
+      const place = areas.length > 1 && area !== undefined ? this.i18n.t(area.label) : null;
+      return {
+        id: tab.id,
+        label: tab.label,
+        ...(detail === '' ? {} : { detail }),
+        ...(icon === null ? {} : { icon }),
+        ...(place === null ? {} : { place }),
+      };
+    });
+  });
+  readonly wantedSwitchers = computed((): string[] => {
+    const menu = this.boot.menu();
+    const wanted = new Set<string>();
+    for (const [area, tabs] of this.peers()) {
+      const values = new Map<string, Set<string>>();
+      for (const tab of tabs) {
+        const source = this.traitSource(tab);
+        const choice = source === null ? null : switcherChoiceOf(menu, source);
+        if (choice === null) {
+          continue;
+        }
+        const key = JSON.stringify([area, tab.label, choice.func]);
+        const seen = (values.get(key) ?? new Set<string>()).add(choice.value);
+        values.set(key, seen);
+        if (seen.size > 1) {
+          wanted.add(choice.func);
+        }
+      }
+    }
+    return [...wanted];
+  });
 
   constructor() {
     effect(() => {
@@ -235,6 +330,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     effect(() => {
       this.tabs.tabs();
       this.tabs.activeId();
+      this.tabs.closed();
       this.lists();
       untracked(() => this.persist());
     });
@@ -317,7 +413,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const tab = held?.id ?? this.homeOf(address);
     const arrived = await this.land(address, { tab, replaceUrl: true });
     if (arrived && spent !== null && spent.id !== this.tabs.activeId()) {
-      this.drop([spent]);
+      this.drop([spent], false);
     }
     return arrived;
   }
@@ -350,6 +446,29 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return address === null ? url : this.numbered(url, this.tabNumberOf(address));
   }
 
+  detailed(tabs: readonly PhxTab[]): PhxTab[] {
+    const details = this.details();
+    return tabs.map((tab) => {
+      const detail = details.get(tab.id);
+      return detail === undefined ? tab : { ...tab, detail };
+    });
+  }
+
+  restore(id: string): Promise<boolean> {
+    const tab = this.tabs.closed().find((entry) => entry.tab.id === id)?.tab;
+    const data = tab === undefined ? null : dataOf(tab);
+    if (data === null || data.func === null || !this.stillOffered(data)) {
+      return Promise.resolve(false);
+    }
+    const open = this.openAt(data.url, data.func);
+    if (open !== null) {
+      this.tabs.forget(id);
+      return this.activate(open);
+    }
+    const url = this.freeAddress(data.url);
+    return this.land(url, { tab: this.homeOf(url), restoring: id, returning: true });
+  }
+
   activate(tab: PhxTab): Promise<boolean> {
     const url = urlOf(tab);
     return url === null ? Promise.resolve(false) : this.land(url, { tab: tab.id, returning: true });
@@ -367,7 +486,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const closing = fromInBlock(this.tabs.tabs(), tab.id);
     const target =
       previousInBlock(this.tabs.tabs(), tab.id) ?? neighbourOf(this.areas.around(tab.id), closing);
-    this.drop(closing);
+    this.drop(closing, true);
     if (closing.some((item) => item.id === routed)) {
       this.retreat(target);
     }
@@ -379,7 +498,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       .around(tab.id)
       .filter((item) => !anchored(item) && !spared.has(item.id));
     this.unlessUnsaved(others, () => {
-      this.drop(others);
+      this.drop(others, true);
       this.tabs.activate(tab.id);
       void this.activate(tab);
     });
@@ -389,7 +508,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const right = rightOf(this.areas.around(tab.id), tab.id);
     this.unlessUnsaved(right, () => {
       const routed = this.routedTab()?.id;
-      this.drop(right);
+      this.drop(right, true);
       if (right.some((item) => item.id === routed)) {
         this.tabs.activate(tab.id);
         this.retreat(tab);
@@ -410,7 +529,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const closing = shown.filter((tab) => !anchored(tab));
     this.unlessUnsaved(closing, () => {
       const routed = this.routedTab()?.id;
-      this.drop(closing);
+      this.drop(closing, true);
       if (closing.some((tab) => tab.id === routed)) {
         this.retreat(shown.find(anchored) ?? null);
       }
@@ -452,6 +571,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       tab: null,
       url: null,
       spent: null,
+      restoring: null,
     };
   }
 
@@ -476,7 +596,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       this.tabs.tabs().find((item) => item.id === opener && !closing.includes(item)) ??
       previousInBlock(this.tabs.tabs(), tab.id) ??
       neighbourOf(this.areas.around(tab.id), closing);
-    this.drop(closing);
+    this.drop(closing, false);
     this.retreat(target);
   }
 
@@ -710,7 +830,15 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const current = this.currentTab(this.areas.ofFunc(place.func));
     return current === null
       ? null
-      : { opener: null, label: null, after: current.id, tab: place.id, url, spent: current.id };
+      : {
+          opener: null,
+          label: null,
+          after: current.id,
+          tab: place.id,
+          url,
+          spent: current.id,
+          restoring: null,
+        };
   }
 
   private spentBy(expected: PendingTab | null): PhxTab[] {
@@ -720,10 +848,18 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   private land(
     url: string,
-    { tab, after = null, spent = null, replaceUrl = false, returning = false }: Landing,
+    { tab, after = null, spent = null, replaceUrl = false, returning = false, restoring }: Landing,
   ): Promise<boolean> {
     const wanted = this.router.serializeUrl(this.router.parseUrl(url));
-    this.expected = { opener: null, label: null, after, tab, url: wanted, spent };
+    this.expected = {
+      opener: null,
+      label: null,
+      after,
+      tab,
+      url: wanted,
+      spent,
+      restoring: restoring ?? null,
+    };
     const switching = tab !== null && wanted === this.router.url && this.tabs.activeId() !== tab;
     const extras: NavigationBehaviorOptions = {
       ...(replaceUrl ? { replaceUrl } : {}),
@@ -742,6 +878,10 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       return;
     }
     this.kept.discard(place.id);
+    const restoring = expected?.restoring ?? null;
+    if (restoring !== null) {
+      this.bringBack(restoring, place.id, url);
+    }
     const now = Date.now();
     if (place.func === null) {
       if (hasDashboard(this.boot.payload())) {
@@ -768,12 +908,38 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       spent,
     );
     if (spent.length > 0) {
-      this.drop(spent);
+      this.drop(spent, false);
     }
     this.areas.visit(place.id);
     if (awaited) {
       this.askTitle(place.func);
     }
+  }
+
+  private bringBack(closed: string, id: string, url: string): void {
+    const entry = this.tabs.closed().find((item) => item.tab.id === closed);
+    const data = entry === undefined ? null : dataOf(entry.tab);
+    if (entry === undefined || data === null || data.func === null || this.tabs.has(id)) {
+      return;
+    }
+    const icon = this.iconOf(data.func);
+    const tab: WorkspaceTab = {
+      id,
+      label: this.closedLabel(entry.tab.label, data),
+      ...(icon === null ? {} : { icon }),
+      data: marked(tabData(url, data.func, Date.now()), data),
+    };
+    this.makeRoom(null, this.areas.ofFunc(data.func));
+    this.tabs.closed.update((entries) => [
+      { tab, before: entry.before },
+      ...entries.filter((item) => item.tab.id !== closed && item.tab.id !== id),
+    ]);
+    this.tabs.reopen(id);
+    const lists = Object.entries(data.closed?.lists ?? {}).map(
+      ([savedAs, state]) => [listKey(id, savedAs), state] as const,
+    );
+    this.lists.update((held) => ({ ...held, ...Object.fromEntries(lists) }));
+    this.repair([tab]);
   }
 
   private canAskTitle(func: string, id: string | null = null): boolean {
@@ -857,7 +1023,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   private adopt(opener: string, child: WorkspaceTab): void {
-    this.drop(this.replacedBy(opener));
+    this.drop(this.replacedBy(opener), false);
     this.makeRoom(opener, this.areas.of(opener));
     const group = this.tabs.tabs().find((tab) => tab.id === opener)?.group ?? opener;
     this.tabs.update(opener, { group });
@@ -866,7 +1032,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   private makeRoom(keep: string | null, area: string | null, spent: readonly PhxTab[] = []): void {
     const staying = this.tabs.tabs().filter((tab) => !spent.includes(tab));
-    this.drop(this.evicted(staying, keep, area));
+    this.drop(this.evicted(staying, keep, area), true);
   }
 
   private evicted(tabs: readonly PhxTab[], keep: string | null, area: string | null): PhxTab[] {
@@ -896,15 +1062,112 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return evicted;
   }
 
-  private drop(tabs: readonly PhxTab[]): void {
+  private drop(tabs: readonly PhxTab[], remember: boolean): void {
     const active = this.tabs.activeId();
     if (tabs.some((tab) => tab.id === active)) {
       this.tabs.activeId.set(null);
     }
     for (const tab of [...tabs].reverse()) {
-      this.tabs.close(tab.id);
+      if (remember) {
+        this.shelve(tab);
+      } else {
+        this.tabs.close(tab.id, false);
+      }
     }
     this.prune();
+  }
+
+  private shelve(tab: PhxTab): void {
+    const data = dataOf(tab);
+    if (data === null || data.func === null || data.failed === true) {
+      this.tabs.close(tab.id, false);
+      return;
+    }
+    const id = this.tabs.has(data.url) ? tab.id : data.url;
+    const closed: WorkspaceClosedData = {
+      area: this.areas.of(tab.id),
+      listed: this.offered(data.func),
+      lists: this.listsOf(tab.id),
+    };
+    const label = this.storedLabel(tab.label, data.func);
+    this.tabs.tabs.update((tabs) =>
+      tabs.map((item) =>
+        item.id === tab.id ? { ...item, id, label, data: { ...data, closed } } : item,
+      ),
+    );
+    this.tabs.close(id);
+  }
+
+  private listsOf(tab: string): Record<string, WorkspaceListState> {
+    return Object.fromEntries(
+      Object.entries(this.lists())
+        .filter(([key]) => tabOfListKey(key) === tab)
+        .map(([key, state]) => [key.slice(tab.length + 1), state]),
+    );
+  }
+
+  private storedLabel(label: string, func: string): string {
+    const item = this.itemOf(func);
+    return item !== null && this.i18n.has(item.label) && this.i18n.t(item.label) === label
+      ? item.label
+      : label;
+  }
+
+  private closedLabel(label: string, data: WorkspaceTabData): string {
+    if (data.func === null) {
+      return label;
+    }
+    if (isUnnamed(label, data)) {
+      return this.labelOf(data.func);
+    }
+    return this.itemOf(data.func)?.label === label ? this.i18n.t(label) : label;
+  }
+
+  private offered(func: string): boolean {
+    return this.itemOf(func) !== null || this.boot.views().includes(func);
+  }
+
+  private stillOffered(data: WorkspaceTabData): boolean {
+    return data.func !== null && (data.closed?.listed !== true || this.offered(data.func));
+  }
+
+  private openAt(url: string, func: string): PhxTab | null {
+    const home = sectionOf(this.boot.menu(), func) === null ? this.homeOf(url) : null;
+    return this.tabs.tabs().find((tab) => urlOf(tab) === url || tab.id === home) ?? null;
+  }
+
+  private traitSource(tab: PhxTab): TraitSource | null {
+    const data = dataOf(tab);
+    if (data === null || data.func === null) {
+      return null;
+    }
+    const query = this.router.parseUrl(data.url).queryParams;
+    const savedAs = this.listName(data.func, query);
+    const list =
+      data.closed === undefined
+        ? this.listState(tab.id, savedAs)
+        : (data.closed.lists[savedAs] ?? null);
+    return { func: data.func, query, list };
+  }
+
+  private traitsFor(tab: PhxTab): (string | null)[] {
+    const source = this.traitSource(tab);
+    const words: TraitWords = {
+      menu: this.boot.menu(),
+      translate: (key) => this.i18n.t(key),
+      names: this.names,
+    };
+    return source === null ? [] : traitsOf(source, words);
+  }
+
+  private detailsAmong(
+    groups: ReadonlyMap<string | null, readonly PhxTab[]>,
+  ): ReadonlyMap<string, string> {
+    return new Map(
+      [...groups.values()].flatMap((tabs) => [
+        ...phxTabDetails(tabs, (tab) => this.traitsFor(tab)),
+      ]),
+    );
   }
 
   private retreat(target: PhxTab | null): void {
@@ -1199,6 +1462,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const state = renamedState(key === null ? emptyState() : readState(key), (tab) =>
       this.rehomed(tab),
     );
+    this.tabs.closed.set(state.closed ?? []);
     const restored = state.tabs.map((tab) => this.underEntry(tab));
     this.tabs.tabs.set(this.dressed(restored));
     this.tabs.activeId.set(null);
@@ -1265,11 +1529,13 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (key === null) {
       return;
     }
+    const closed = this.tabs.closed().filter(isClosedEntry);
     const state: WorkspaceState = {
       v: WORKSPACE_VERSION,
       tabs: this.tabs.tabs().filter(isWorkspaceTab),
       active: this.tabs.activeId(),
       lists: this.lists(),
+      ...(closed.length === 0 ? {} : { closed }),
     };
     attempt(() => localStorage.setItem(key, JSON.stringify(state)));
   }
