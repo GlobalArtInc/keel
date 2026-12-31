@@ -285,13 +285,17 @@ impl row::Model {
         self.with(SEEDED, Value::Bool(true))
     }
 
-    pub(crate) fn stopped_by(self, principal: &Id) -> Result<Self> {
+    pub(crate) fn without_pause(self) -> Result<Self> {
         let falls = Falls {
             until: None,
             ..self.falls()
         };
+        self.with_falls(falls)
+    }
+
+    pub(crate) fn stopped_by(self, principal: &Id) -> Result<Self> {
         let open = self
-            .with_falls(falls)?
+            .without_pause()?
             .with(STOPPER, Value::String(principal.to_string()))?;
         Ok(Self {
             power_off: true,

@@ -66,6 +66,9 @@ async fn started(call: &Call<Pick>) -> Result<()> {
     let seen = reached(call, &call.params().id.to_string()).await?;
     let machine = operation::locked(tx, &seen.id).await?;
     operation::refuse_busy(tx, &machine.id).await?;
+    if machine.state == State::Running.as_str() {
+        return Ok(());
+    }
     if machine.hold {
         return Err(KeelError::conflict(HELD));
     }
@@ -92,6 +95,9 @@ async fn stopped(call: &Call<Pick>) -> Result<()> {
             continue;
         }
         tx.execute_unprepared(RELEASE).await?;
+        if machine.state == State::Error.as_str() {
+            return Ok(());
+        }
         return begun(call, &machine, OperationKind::Stop, State::Stopped).await;
     }
 }
@@ -102,10 +108,16 @@ async fn stopped_within(call: &Call<Pick>, open: row::Model) -> Result<()> {
     if machine.is_meant_to_run() {
         wants(tx, &machine.id, State::Stopped).await?;
     }
-    if open.will_stop() {
+    let is_on_its_way = open.will_stop();
+    if is_on_its_way && open.falls().until.is_none() {
         return Ok(());
     }
-    operation::keep(tx, open.stopped_by(&call.principal().id)?).await?;
+    let next = if is_on_its_way {
+        open.without_pause()?
+    } else {
+        open.stopped_by(&call.principal().id)?
+    };
+    operation::keep(tx, next).await?;
     poke(call, &machine)
 }
 

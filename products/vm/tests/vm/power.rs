@@ -14,7 +14,7 @@ use crate::support::{PATIENCE, data, eventually, execute};
 use crate::undo::{LEFT, held_at, meet_at_the_operation};
 
 pub const START: &str = "vm.machine.start";
-const STOP: &str = "vm.machine.stop";
+pub const STOP: &str = "vm.machine.stop";
 const LIST: &str = "vm.machine.list";
 const HELD: &str = "vm.machine.error.held";
 const UNMADE: &str = "vm.machine.error.unmade";
@@ -99,6 +99,21 @@ async fn a_machine_is_powered_off_and_started_again_and_each_start_is_counted_fr
     assert_eq!(site.starts(machine), 2);
     assert_ne!(site.row(STARTED).await, first);
     assert_eq!(site.told(machine).await, "running,stopped,running");
+}
+
+#[tokio::test]
+async fn a_start_of_a_machine_that_runs_changes_nothing_and_its_count_goes_on() {
+    let site = Site::roomy().await;
+    let machine = site.machine("web", json!({})).await;
+    site.becomes(machine, RUNNING).await;
+    let counted = site.row(STARTED).await;
+
+    site.stand.panel.clock().advance(TimeDelta::seconds(60));
+    site.obeys(START, machine).await;
+    let on = "running running | create done start - | created,started";
+    assert_eq!(site.power(machine).await, on);
+    assert_eq!(site.row(STARTED).await, counted);
+    assert_eq!(site.starts(machine), 1);
 }
 
 #[tokio::test]
@@ -280,19 +295,44 @@ async fn a_panel_stopped_in_the_middle_of_a_start_or_a_stop_leaves_the_rest_to_t
 }
 
 #[tokio::test]
-async fn a_stop_does_not_wait_out_the_pause_after_an_error_of_the_panel() {
+async fn no_stop_of_a_creation_waits_out_the_pause_after_an_error_of_the_panel() {
     let site = Site::roomy().await;
     let panel = &site.stand.panel;
     site.refuses("NEW.state = 'done'").await;
     let machine = site.machine("web", json!({})).await;
     site.tasks_are(&["failed"]).await;
-    execute(panel, PUT_AGAIN).await;
     site.stand.looked().await;
     site.tasks_are(&["failed"]).await;
 
     site.obeys(STOP, machine).await;
     site.stand.looked().await;
+    site.tasks_are(&["failed", "failed"]).await;
+    execute(panel, PUT_AGAIN).await;
+    site.stand.looked().await;
+    site.tasks_are(&["failed", "failed"]).await;
+
+    site.obeys(STOP, machine).await;
+    site.stand.looked().await;
     let off = "stopped stopped | create done off - | created,started,stopped";
+    site.comes_to(machine, off).await;
+    assert!(!site.is_on(machine));
+}
+
+#[tokio::test]
+async fn another_stop_ends_the_pause_of_a_stop_the_panel_failed_at() {
+    let site = Site::roomy().await;
+    let machine = site.machine("web", json!({})).await;
+    site.becomes(machine, RUNNING).await;
+    site.refuses("NEW.state = 'done'").await;
+    site.obeys(STOP, machine).await;
+    site.tasks_are(&["done", "failed"]).await;
+    execute(&site.stand.panel, PUT_AGAIN).await;
+    site.stand.looked().await;
+    site.tasks_are(&["done", "failed"]).await;
+
+    site.obeys(STOP, machine).await;
+    site.stand.looked().await;
+    let off = "stopped stopped | create done start -, stop done off - | created,started,stopped";
     site.comes_to(machine, off).await;
     assert!(!site.is_on(machine));
 }

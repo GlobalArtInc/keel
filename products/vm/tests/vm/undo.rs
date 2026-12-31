@@ -22,6 +22,7 @@ use tokio::time::timeout;
 use crate::advance::{calls, running};
 use crate::create::{Site, error};
 use crate::machines::limit;
+use crate::power::STOP;
 use crate::run::{BACK, PUT_AGAIN, REFUSED, RUNNING, TASKS, UNDONE, base, given_up};
 use crate::support::{PATIENCE, data, eventually, execute, rows};
 
@@ -509,6 +510,9 @@ async fn a_machine_that_cannot_be_taken_back_keeps_all_it_holds() {
         assert_eq!(calls(&node, MACHINE_FORGET) + calls(&node, NET_DROP), 0);
         assert_eq!(site.row(LEFT).await, "1 1 1 0 0");
         site.is_full().await;
+        if !is_on {
+            site.obeys(STOP, machine).await;
+        }
         site.stand.looked().await;
         assert_eq!(site.story(machine).await, story);
         let card = site.card(Who::A1, machine).await.to_string();

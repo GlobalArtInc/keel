@@ -3519,17 +3519,20 @@ is meant to be, `want`, and opens an operation `start` or `stop`, which the same
 the machine: a start has the steps `net` and `start`, a stop has `off`, which is `vm.machine.stop`, the power cut
 without asking the guest. A start is refused while another operation is open, `vm.machine.error.busy.<kind>`, for a
 machine with `hold`, `vm.machine.error.held`, and for one whose creation failed, `vm.machine.error.unmade`. Every start
-writes `started_at` anew, so a machine that was created powered off counts to its seal from its first start.
+writes `started_at` anew, so a machine that was created powered off counts to its seal from its first start. Two calls
+are answered with success and open nothing: a start of a machine that is `running`, which would begin that count again and
+could end as a refusal, and a stop of one in `error`, which stays what the way back of its creation left.
 
-A stop is never refused for an open operation and opens no second one. It writes `want` and `power_off` to what is there,
-under the lock of the row of the operation and then of the machine, ends the pause after a failure of the panel and has
-the node looked at. The row alone says what follows. When `start` was not written yet, it is not written any more: a
-creation ends with a whole machine that is off, and an operation `start` goes on with `off`. When it was, the call is
-repeated with its number until the node has given an answer that is final, and only then comes `off`; a stop sent earlier
-could reach the node before the start it is to undo. A stop that finds the operation just ended looks again and opens one
-of its own. For that it locks the machine, as every new operation does, and lets go of it, back to a savepoint, when
-another operation was faster, so nobody waits for an operation with the machine locked. The card and the list say with
-`operation.willStop` that the machine will be off at the end.
+A stop is never refused for an open operation and opens no second one. It writes `want` and `power_off` to what is
+there, under the lock of the row of the operation and then of the machine, ends the pause after a failure of the panel
+and has the node looked at. A stop that finds the machine on its way to be off already, because of an earlier stop or of
+a creation that goes back, ends such a pause all the same. The row alone says what follows. When `start` was not written
+yet, it is not written any more: a creation ends with a whole machine that is off, and an operation `start` goes on with
+`off`. When it was, the call is repeated with its number until the node has given an answer that is final, and only then
+comes `off`; a stop sent earlier could reach the node before the start it is to undo. A stop that finds the operation
+just ended looks again and opens one of its own. For that it locks the machine, as every new operation does, and lets go
+of it, back to a savepoint, when another operation was faster, so nobody waits for an operation with the machine locked.
+The card and the list say with `operation.willStop` that the machine will be off at the end.
 
 These operations never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal ends the operation as `failed` with the reason in the history, and the machine is then meant to be off. It is
