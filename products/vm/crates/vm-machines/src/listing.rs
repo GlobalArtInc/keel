@@ -373,6 +373,7 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 Action::new("create", ActionRole::New)
                     .screen(CREATE)
+                    .label("vm.machine.create.title")
                     .icon("plus"),
             )
             .action(

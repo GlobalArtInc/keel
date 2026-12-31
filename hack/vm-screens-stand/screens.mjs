@@ -58,10 +58,23 @@ const MACHINES = [
   { id: ID('VM2'), name: 'db-01', state: 'stopped', tone: 'neutral', address: '203.0.113.22' },
 ];
 
+const NODE_WORDS = {
+  ru: {
+    memory: 'занято 17 ГиБ из 64 ГиБ, 2 ГиБ оставлено узлу',
+    storage: 'local-nvme: занято 500 ГиБ из 2 ТиБ (24 %), мгновенные копии',
+    full: 'На узле не хватает памяти',
+  },
+  en: {
+    memory: '17 GiB of 64 GiB in use, 2 GiB kept for the node',
+    storage: 'local-nvme: 500 GiB of 2 TiB in use (24%), instant copies',
+    full: 'The node has not enough memory left',
+  },
+};
+
 const browser = await chromium.launch();
 const broken = [];
 
-function formOf(admin, body) {
+function formOf(admin, lang, body) {
   const { values, changed } = body;
   const full = (values.memoryMib ?? 0) > NODE_MEMORY_MIB;
   const answer = {
@@ -86,7 +99,7 @@ function formOf(admin, body) {
       {
         id: NODE,
         name: 'node-1',
-        reason: full ? 'not enough free memory' : null,
+        reason: full ? NODE_WORDS[lang].full : null,
       },
     ];
     answer.place = full ? null : { node: NODE, storage: STORAGE };
@@ -94,7 +107,7 @@ function formOf(admin, body) {
   return answer;
 }
 
-async function answerData(page, admin, created) {
+async function answerData(page, admin, lang, created) {
   const answer = (func, data) =>
     page.route(`**/api/v1/call/${func}`, (route) =>
       route.fulfill({
@@ -105,7 +118,7 @@ async function answerData(page, admin, created) {
         },
       }),
     );
-  await answer('vm.machine.form', (route) => formOf(admin, route.request().postDataJSON()));
+  await answer('vm.machine.form', (route) => formOf(admin, lang, route.request().postDataJSON()));
   await answer('vm.machine.image.options', () => ({
     data: IMAGES.map(([value, family, version]) => ({
       value,
@@ -124,8 +137,8 @@ async function answerData(page, admin, created) {
   await answer('vm.node.get', () => ({
     name: 'node-1',
     threads: 32,
-    memory: '17 GiB of 64 GiB',
-    storages: ['local-nvme: 500 GiB of 2 TiB'],
+    memory: NODE_WORDS[lang].memory,
+    storages: [NODE_WORDS[lang].storage],
   }));
   await answer('vm.network.get', () => ({ bridge: 'br0', vlan: 120 }));
   await page.route('**/api/v1/call/vm.machine.create', (route) =>
@@ -166,6 +179,12 @@ async function faultsOf(page) {
       const size = Number.parseFloat(getComputedStyle(element).fontSize);
       if (text && size < 14) {
         found.push(`${size}px: ${element.textContent.trim().slice(0, 40)}`);
+      }
+    }
+    for (const element of document.querySelectorAll('vm-machine-new *')) {
+      const clipped = getComputedStyle(element).textOverflow === 'ellipsis';
+      if (clipped && element.scrollWidth > element.clientWidth) {
+        found.push(`cut: ${element.textContent.trim().slice(0, 60)}`);
       }
     }
     return [...new Set(found)];
@@ -255,7 +274,7 @@ async function screens(role, lang, size) {
   await first.page.goto('/f/vm.machine.list');
   await first.page.locator('[data-action="create"]').first().waitFor();
   await shoot(first.page, name('list'));
-  await answerData(first.page, admin, created);
+  await answerData(first.page, admin, lang, created);
   await first.page.locator('[data-action="create"]').first().click();
   await filled(first.page);
   await shoot(first.page, name('new'));
@@ -270,7 +289,7 @@ async function screens(role, lang, size) {
   await first.context.close();
 
   const second = await signedIn(login, size);
-  await answerData(second.page, admin, { ok: false, error: REFUSAL });
+  await answerData(second.page, admin, lang, { ok: false, error: REFUSAL });
   await second.page.goto('/f/vm.machine.create');
   await filled(second.page);
   await second.page.locator('vm-machine-new button.save').click();

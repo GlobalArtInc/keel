@@ -11,7 +11,9 @@ import { KeelMockClient, fixturesOf, readDump } from '@globalart/keel/testing';
 import { PhxModalService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { NEVER, Subject, type Observable } from 'rxjs';
 import {
+  NO_ADDRESS,
   addressOptions,
+  decodeAddress,
   patchOf,
   placeErrors,
   type FormAnswer,
@@ -300,10 +302,13 @@ describe('the rules of a new machine', () => {
     expect(addressOptions(words, ANSWER.pools, 4).map((option) => option.label)).toEqual([
       'vm.machine.text.next_address 203.0.113.25',
       '203.0.113.9',
+      'vm.machine.new.noAddress',
     ]);
     expect(addressOptions(words, ANSWER.pools, 6).map((option) => option.label)).toEqual([
       'vm.machine.new.firstFree',
+      'vm.machine.new.noAddress',
     ]);
+    expect(decodeAddress(NO_ADDRESS)).toBeNull();
   });
 
   it('leaves what was changed while the form answered', () => {

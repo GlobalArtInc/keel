@@ -190,7 +190,8 @@ phx-form-section ::ng-deep .chevron {
 
 @container vm-form (min-width: 640px) {
   .cell {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 240px);
+    grid-template-columns: minmax(0, 312px) minmax(160px, 1fr);
+    column-gap: 20px;
   }
 
   .cell > .help {

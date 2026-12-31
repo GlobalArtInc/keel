@@ -422,7 +422,8 @@
         "id": "create",
         "role": "new",
         "screen": "vm.machine.create",
-        "icon": "plus"
+        "icon": "plus",
+        "label": "vm.machine.create.title"
       },
       {
         "id": "history",

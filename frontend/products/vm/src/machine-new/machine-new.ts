@@ -176,6 +176,8 @@ export function tenthUp(value: number): number {
   return Math.ceil(value * 10) / 10;
 }
 
+export const NO_ADDRESS = 'none';
+
 export function encodeAddress(pool: string | null, ip: string | null): string | null {
   if (pool === null) {
     return null;
@@ -184,7 +186,7 @@ export function encodeAddress(pool: string | null, ip: string | null): string | 
 }
 
 export function decodeAddress(value: string | null): Address | null {
-  if (value === null) {
+  if (value === null || value === NO_ADDRESS) {
     return null;
   }
   const [kind, pool, ...rest] = value.split(':');
@@ -302,7 +304,7 @@ export function addressOptions(
   version: 4 | 6,
 ): PhxSelectOption<string>[] {
   const family = poolsOf(pools, version);
-  return family.flatMap((pool) => {
+  const offered = family.flatMap((pool) => {
     const hint = family.length > 1 ? pool.subnet : undefined;
     const options: PhxSelectOption<string>[] = [];
     const first = firstFree(words, pool, version);
@@ -317,6 +319,10 @@ export function addressOptions(
     }
     return options;
   });
+  if (offered.length === 0) {
+    return offered;
+  }
+  return [...offered, { value: NO_ADDRESS, label: words.t('vm.machine.new.noAddress') }];
 }
 
 export function imageCards(
