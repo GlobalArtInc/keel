@@ -3518,11 +3518,12 @@ this is written but the end: the operation goes on with the step `off`.
 is meant to be, `want`, and opens an operation `start` or `stop`, which the same task carries out in the same queue of
 the machine: a start has the steps `net` and `start`, a stop has `off`, which is `vm.machine.stop`, the power cut
 without asking the guest. A start is refused while another operation is open, `vm.machine.error.busy.<kind>`, for a
-machine with `hold`, `vm.machine.error.held`, for one whose creation failed, `vm.machine.error.unmade`, and for one whose
-deletion did, `vm.machine.error.half_deleted`, since its disks may be in the trash by then. Every start writes
-`started_at` anew, so a machine that was created powered off counts to its seal from its first start. Two calls are
-answered with success and open nothing: a start of a machine that is `running`, which would begin that count again and
-could end as a refusal, and a stop of one in `error`, which stays what the way back of its creation or its deletion left.
+machine with `hold`, `vm.machine.error.held`, for one whose creation failed, `vm.machine.error.unmade`, and for one
+whose deletion did, `vm.machine.error.half_deleted`, since its disks may be in the trash by then. A stop of the last is
+refused with the same key: only another deletion goes on with it. Every start writes `started_at` anew, so a machine
+that was created powered off counts to its seal from its first start. Two calls are answered with success and open
+nothing: a start of a machine that is `running`, which would begin that count again and could end as a refusal, and a
+stop of one in `error`, which stays what the way back of its creation left.
 
 A stop is never refused for an open operation and opens no second one. It writes `want` and `power_off` to what is
 there, under the lock of the row of the operation and then of the machine, ends the pause after a failure of the panel

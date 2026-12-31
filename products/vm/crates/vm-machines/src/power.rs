@@ -117,6 +117,9 @@ async fn stopped(call: &Call<Pick>) -> Result<()> {
             continue;
         }
         tx.execute_unprepared(RELEASE).await?;
+        if machine.want == DELETED {
+            return Err(KeelError::conflict(HALF_DELETED));
+        }
         if machine.state == State::Error.as_str() {
             return Ok(());
         }
