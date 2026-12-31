@@ -12,6 +12,7 @@ mod nodes;
 mod poll;
 mod refresh;
 mod run;
+mod seal;
 mod storages;
 mod strays;
 mod support;

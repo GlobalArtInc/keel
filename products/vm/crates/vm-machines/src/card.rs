@@ -70,6 +70,8 @@ struct MachineView {
     restart_needed: bool,
     protected: bool,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
+    seed: Option<String>,
+    #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     epoch: Option<i64>,
     created_at: DateTime<Utc>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
@@ -222,6 +224,13 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
             .map(|room| (room.storage.to_string(), room.name))
             .collect();
     }
+    let mut seed = None;
+    if admin && !machine.seed_sealed && machine.deleted_at.is_none() {
+        let creation = operation::creation_of(db, &machine.id).await?;
+        if creation.is_none_or(|creation| creation.may_have_left_a_seed()) {
+            seed = Some(words.say(&format!("{TEXT}.seed_open"), &json!({})));
+        }
+    }
     let owner = if call.principal().level >= Level::Reseller {
         Some(owner_of(call, &machine.account_id).await?)
     } else {
@@ -246,6 +255,7 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
         owner,
         restart_needed: machine.restart_needed,
         protected: machine.protected,
+        seed,
         epoch: admin.then_some(machine.epoch),
         created_at: machine.created_at,
         deleted_at: machine.deleted_at.filter(|_| admin),

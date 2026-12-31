@@ -61,7 +61,7 @@ pub const TASKS: &str = "SELECT state FROM task_job WHERE function = 'vm.machine
 const TASK: &str = "SELECT id FROM task_job WHERE function = 'vm.machine.run'";
 const ENDS: &str = "SELECT concat_ws(' ', state, error_json) FROM task_job \
     WHERE function = 'vm.machine.run' ORDER BY id";
-const TENDED: &str = "SELECT count(*)::text FROM audit_call WHERE function = 'vm.machine.tend'";
+const TEND: &str = "vm.machine.tend";
 pub const PUT_AGAIN: &str = "DROP TRIGGER vm_test_refuse ON vm_operation";
 const BURY: &str = "SELECT pg_terminate_backend(pid)::text FROM pg_stat_activity \
     WHERE datname = current_database() AND pid <> pg_backend_pid()";
@@ -215,10 +215,11 @@ fn life() -> Runtime {
     runtime.expect("a runtime")
 }
 
-async fn times_tended(panel: &Harness) -> String {
+pub async fn times_called(panel: &Harness, function: &str) -> String {
     let flush = panel.registry().services().get::<Flush>();
     flush.expect("the audit").flush().await.expect("a flush");
-    rows(panel, TENDED).await.remove(0)
+    let count = format!("SELECT count(*)::text FROM audit_call WHERE function = '{function}'");
+    rows(panel, &count).await.remove(0)
 }
 
 #[tokio::test]
@@ -443,7 +444,7 @@ async fn a_task_that_failed_is_followed_by_one_more_and_a_look_without_work_writ
     let machine = site.machine("web", json!({})).await;
     site.tasks_are(&["failed"]).await;
     site.is_at("running image - f").await;
-    assert_eq!(times_tended(panel).await, "0");
+    assert_eq!(times_called(panel, TEND).await, "0");
 
     execute(panel, PUT_AGAIN).await;
     site.stand.poll().await;
@@ -452,7 +453,7 @@ async fn a_task_that_failed_is_followed_by_one_more_and_a_look_without_work_writ
     site.tasks_are(&["failed", "done"]).await;
     site.stand.looked().await;
     site.tasks_are(&["failed", "done"]).await;
-    assert_eq!(times_tended(panel).await, "1");
+    assert_eq!(times_called(panel, TEND).await, "1");
 }
 
 #[tokio::test]

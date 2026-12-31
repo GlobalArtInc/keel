@@ -52,7 +52,7 @@ const NO_STORAGE: &str = "vm.image.error.storage";
 const UNAVAILABLE_LIMIT: usize = 10;
 const DAMAGED_LIMIT: usize = 2;
 const OF_THE_PANEL: &str = "keel.";
-const SECOND: Duration = Duration::from_secs(1);
+pub(crate) const SECOND: Duration = Duration::from_secs(1);
 const TOLD_EVERY: Duration = Duration::from_secs(10);
 const KEY_LIMIT: usize = 128;
 const DETAIL_LIMIT: usize = 512;
@@ -68,11 +68,11 @@ pub(crate) struct Links {
     pub(crate) caller: Arc<dyn Caller>,
     pub(crate) runner: Arc<dyn TaskRunner>,
     pub(crate) clock: Arc<dyn Clock>,
-    nodes: Arc<dyn Nodes>,
+    pub(crate) nodes: Arc<dyn Nodes>,
+    pub(crate) config: Arc<MachineConfig>,
     networks: Arc<dyn Networks>,
     delivery: Arc<dyn Delivery>,
     cipher: Arc<dyn SecretCipher>,
-    config: Arc<MachineConfig>,
 }
 
 pub(crate) enum Carried {
@@ -120,14 +120,14 @@ struct Drive<'a> {
 }
 
 #[derive(Default)]
-struct Tries {
+pub(crate) struct Tries {
     is_back: bool,
     failures: usize,
     unavailable: usize,
     damaged: usize,
 }
 
-enum Halt {
+pub(crate) enum Halt {
     Stopped(TaskStop),
     Undone,
     Ended,
@@ -135,7 +135,34 @@ enum Halt {
     Broken(KeelError),
 }
 
-type Step<T> = Result<T, Halt>;
+pub(crate) type Step<T> = Result<T, Halt>;
+
+pub(crate) trait Heed {
+    fn heed(&self) -> impl Future<Output = Step<()>> + Send;
+
+    async fn attended<T>(&self, work: impl Future<Output = T>) -> Step<T> {
+        let mut work = pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                done = &mut work => return Ok(done),
+                () = sleep(SECOND) => self.heed().await?,
+            }
+        }
+    }
+
+    async fn pause(&self, length: Duration) -> Step<()> {
+        let until = Instant::now() + length;
+        loop {
+            self.heed().await?;
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            sleep(left.min(SECOND)).await;
+        }
+    }
+}
 
 impl From<KeelError> for Halt {
     fn from(error: KeelError) -> Self {
@@ -151,10 +178,10 @@ impl Operations {
             runner: ctx.require::<dyn TaskRunner>()?,
             clock: ctx.require::<dyn Clock>()?,
             nodes: ctx.require::<dyn Nodes>()?,
+            config: ctx.config::<MachineConfig>()?,
             networks: ctx.require::<dyn Networks>()?,
             delivery: ctx.require::<dyn Delivery>()?,
             cipher: ctx.require::<dyn SecretCipher>()?,
-            config: ctx.config::<MachineConfig>()?,
         };
         self.links
             .set(links)
@@ -397,7 +424,7 @@ impl Watch for Attention<'_> {
     }
 }
 
-fn is_due(last: &Mutex<Option<Instant>>, every: Duration) -> bool {
+pub(crate) fn is_due(last: &Mutex<Option<Instant>>, every: Duration) -> bool {
     let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
     let is_due = last.is_none_or(|at| at.elapsed() >= every);
     if is_due {
@@ -694,43 +721,22 @@ impl Drive<'_> {
         }
     }
 
-    async fn attended<T>(&self, work: impl Future<Output = T>) -> Step<T> {
-        let mut work = pin!(work);
-        loop {
-            tokio::select! {
-                biased;
-                done = &mut work => return Ok(done),
-                () = sleep(SECOND) => self.heed().await?,
-            }
-        }
+    fn halted(&self) -> Halt {
+        self.watch.of_the_task().map_or(Halt::Undone, Halt::Stopped)
     }
+}
 
-    async fn pause(&self, length: Duration) -> Step<()> {
-        let until = Instant::now() + length;
-        loop {
-            self.heed().await?;
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Ok(());
-            }
-            sleep(left.min(SECOND)).await;
-        }
-    }
-
+impl Heed for Drive<'_> {
     async fn heed(&self) -> Step<()> {
         match self.watch.stop().await? {
             Some(_) => Err(self.halted()),
             None => Ok(()),
         }
     }
-
-    fn halted(&self) -> Halt {
-        self.watch.of_the_task().map_or(Halt::Undone, Halt::Stopped)
-    }
 }
 
 impl Tries {
-    fn bear(&mut self, error: KeelError) -> Step<()> {
+    pub(crate) fn bear(&mut self, error: KeelError) -> Step<()> {
         let key = error.key();
         self.failures += 1;
         self.unavailable = if key == UNAVAILABLE {
@@ -752,7 +758,7 @@ impl Tries {
         }
     }
 
-    fn rung(&self, config: &MachineConfig) -> Duration {
+    pub(crate) fn rung(&self, config: &MachineConfig) -> Duration {
         config.rung(self.failures.saturating_sub(1))
     }
 }
@@ -782,11 +788,11 @@ fn is_a_word(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
-fn named(key: &str) -> String {
+pub(crate) fn named(key: &str) -> String {
     if is_a_word(key) { key } else { UNKNOWN }.to_owned()
 }
 
-fn detail_of(error: &KeelError) -> Option<String> {
+pub(crate) fn detail_of(error: &KeelError) -> Option<String> {
     let params = error.params();
     let detail = params.get("detail").or_else(|| params.get("member"));
     let detail = detail.and_then(Value::as_str)?;

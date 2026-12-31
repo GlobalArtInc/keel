@@ -12,3 +12,8 @@ pub use crate::operation::OperationKind;
 pub enum Source {
     Image { image: Id },
 }
+
+#[async_trait]
+pub trait Machines: Send + Sync {
+    async fn is_sealed(&self, db: &Db, id: &Id) -> Result<bool>;
+}

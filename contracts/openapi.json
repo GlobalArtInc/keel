@@ -77997,6 +77997,15 @@
                         "protected": {
                           "type": "boolean"
                         },
+                        "seed": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "x-keel": {
+                            "level": "admin"
+                          }
+                        },
                         "epoch": {
                           "type": [
                             "integer",

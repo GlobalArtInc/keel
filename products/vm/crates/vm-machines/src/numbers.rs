@@ -19,6 +19,8 @@ pub(crate) struct Numbers {
     pub(crate) digest: Option<String>,
     pub(crate) rounds: u8,
     #[serde(default)]
+    pub(crate) seeded: bool,
+    #[serde(default)]
     pub(crate) falls: Falls,
     pub(crate) storage: String,
     pub(crate) addresses: Vec<SeedAddress>,
@@ -38,6 +40,7 @@ impl Numbers {
             drop: Id::generate(),
             digest: None,
             rounds: 0,
+            seeded: false,
             falls: Falls::default(),
             storage: storage.to_owned(),
             addresses,

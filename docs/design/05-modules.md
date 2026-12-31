@@ -3522,8 +3522,49 @@ one it finds the internal function `vm.machine.tend` locks the row, reads it aga
 the creation back when somebody cancelled the task before the start. A poll that finds nothing leaves no line in the
 audit.
 
+The settings disk of a machine holds the keys, the password and the settings of the customer until the machine has run
+for `seal_after_seconds` without a break. Then it is sealed: written again without the secrets, with the same instance,
+name and addresses, so that the guest does not set itself up again. Not earlier, since a guest that was switched off in
+the middle of its first boot still needs them. The count begins with `vm_machine.started_at`: the end of a creation
+that starts the machine sets it, and so does a look that sees a machine without a count run. The end of it is
+`seed_sealed`.
+
+The same look at the node finds the machines it has to ask about: they are `running` to the panel and meant to be, are
+not sealed, have no open operation, and either have no count or have run for long enough with no seal in the queue. When
+there are none, the node is not asked. Otherwise it is asked for its machines, `vm.host.inventory`, page by page:
+
+| What the node says of the machine | With a count that is over | Without a count |
+|-----------------------------------|---------------------------|-----------------|
+| it runs, with the epoch the panel knows | the task `vm.machine.seal` is put in the queue | the count begins now |
+| it is off, paused, on its way down or not there | `started_at` is cleared | nothing |
+| it runs with another epoch, or its state is not known | nothing | nothing |
+
+So a machine that was off and was started again past the panel counts from the moment the node was seen to run it. One
+that is `stopped` to the panel is not asked about, whatever the node runs.
+
+One look writes to twenty machines at most and leaves the rest to the next one; a machine about which there is nothing
+to write takes none of these places and leaves no line in the audit. For each of the others the internal function
+`vm.machine.seal.tend` locks the row of the machine and reads it again, so a machine that has stopped, changed or got an
+operation since then is left alone. The look for open operations comes first, and its failure does not stop this one.
+
+A seal is a task and no operation: it is not in `vm_operation`, it is in nobody's way, and an operation that is opened
+ends it. It belongs to the class `vm:<node>` and goes one after another with the other tasks of the machine. It carries
+the epoch and the number of the call, so a task that goes on after a stop of the panel repeats the same
+`vm.seed.write`. Before every call the task looks whether the machine is the one it was made for: the same epoch and
+instance, not deleted, not sealed, no open operation. Otherwise it ends and has done nothing. The node refuses an epoch
+that is not the last, so a seal that comes late never takes the place of newer settings. `vm.machine.seal.done` checks
+the same under the lock of the row before it writes `seed_sealed`; when the machine has changed by then, nothing is
+written, and a later look seals it once more.
+
+Calls are repeated by the rules of a creation. A refusal fails the task, and so does an error of the panel itself; the
+next one gets another number, and not before an hour has passed since the last was put in the queue,
+`vm_machine.seal_asked_at`. The same holds after a cancel. The card of a machine tells an administrator that the
+settings disk still holds secrets, from the step `seed` of its creation, which `numbers` keep as `seeded`, until it is
+sealed or the way back has erased it.
+
 The section `vm` of `config.yaml` has `retry_ms`, the pauses between the repeats of a call to a node, of which the last one
-goes on (`[1000, 2000, 4000, 8000, 15000]`).
+goes on (`[1000, 2000, 4000, 8000, 15000]`), and `seal_after_seconds`, how long a machine runs before its settings disk is
+sealed, from a second to a day (900).
 
 The limits of an account are `vm.machine.max`, zero unless somebody sets it, `vm.vcpu`, `vm.memory`,
 `vm.disk` and `vm.ipv4`, unlimited unless set. The kernel says what is allowed, the tightest value on the
@@ -3549,7 +3590,7 @@ of addresses a machine refers to are not deleted, and their own functions say so
 | `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
 | `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
 | `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; `vm_image_stray`, the files of nobody that are being removed from the nodes; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |
-| `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the creation of a machine with the choice of its node and storage, the task that carries it out or takes it back, and its cancel; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.` |
+| `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the creation of a machine with the choice of its node and storage, the task that carries it out or takes it back, and its cancel; the sealing of the settings disk; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.`; `Machines` in its `api`, which tells whether the settings disk of a machine is sealed |
 
 `vm-agent` is a library and no module: what the agent does on a node, the arguments and answers both
 sides share, and the policy of the class `vm` ([06-host.md](06-host.md)). It reaches libvirt and the
