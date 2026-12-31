@@ -10,8 +10,8 @@ const SIZES = [
 ];
 const WINDOW = { width: 1440, height: 900 };
 const POWER_SIZES = [
-  { width: 1440, height: 900 },
-  { width: 390, height: 1400 },
+  { width: 1440, height: 1200 },
+  { width: 390, height: 1800 },
 ];
 const THEMES = ['light', 'dark'];
 const ID = (tail) => `01J9ZX00000000000000000${tail}`;
@@ -54,20 +54,58 @@ const REFUSAL = {
 };
 
 const MACHINES = [
-  { id: ID('VM1'), name: 'web-01', state: 'running', tone: 'success', address: '203.0.113.21' },
-  { id: ID('VM2'), name: 'db-01', state: 'stopped', tone: 'neutral', address: '203.0.113.22' },
+  {
+    id: ID('VM1'),
+    name: 'web-01',
+    state: 'running',
+    tone: 'success',
+    address: '203.0.113.21',
+  },
+  {
+    id: ID('VM2'),
+    name: 'db-01',
+    state: 'stopped',
+    tone: 'neutral',
+    address: '203.0.113.22',
+  },
 ];
+const CREATING = {
+  id: ID('VM3'),
+  name: 'web-02',
+  state: 'creating',
+  tone: 'info',
+  address: '203.0.113.23',
+  operation: {
+    kind: 'create',
+    step: 'disk',
+    since: '2026-12-31T10:00:00Z',
+    canCancel: true,
+    willStop: false,
+  },
+};
 
-const NODE_WORDS = {
+const WORDS = {
   ru: {
-    memory: 'занято 17 ГиБ из 64 ГиБ, 2 ГиБ оставлено узлу',
-    storage: 'local-nvme: занято 500 ГиБ из 2 ТиБ (24 %), мгновенные копии',
     full: 'На узле не хватает памяти',
+    memory: '4 ГиБ',
+    disk: (storage) => `Диск 1: 40 ГиБ${storage ? `, хранилище ${storage}` : ''}`,
+    title: (name) => `Удалить машину ${name}?`,
+    banner: 'Всё, что записано на диске машины, пропадёт.',
+    erased: 'Диск 40 ГиБ сотрётся через 24 часа, вернуть его из панели нельзя',
+    freed: (address) => `Адрес ${address} освободится, какое-то время его никто не получит`,
+    limits: 'Место в лимитах acme освободится, когда узел подтвердит удаление',
+    ownLimits: 'Место в ваших лимитах освободится, когда сервер подтвердит удаление',
   },
   en: {
-    memory: '17 GiB of 64 GiB in use, 2 GiB kept for the node',
-    storage: 'local-nvme: 500 GiB of 2 TiB in use (24%), instant copies',
     full: 'The node has not enough memory left',
+    memory: '4 GiB',
+    disk: (storage) => `Disk 1: 40 GiB${storage ? `, storage ${storage}` : ''}`,
+    title: (name) => `Delete the machine ${name}?`,
+    banner: 'Everything written on the disk of the machine will be lost.',
+    erased: 'The disk of 40 GiB is erased in 24 hours and cannot be brought back from the panel',
+    freed: (address) => `The address ${address} is freed, and nobody else gets it for a while`,
+    limits: 'The place in the limits of acme is freed when the node confirms the deletion',
+    ownLimits: 'The place in your limits is freed when the server confirms the deletion',
   },
 };
 
@@ -99,7 +137,9 @@ function formOf(admin, lang, body) {
       {
         id: NODE,
         name: 'node-1',
-        reason: full ? NODE_WORDS[lang].full : null,
+        reason: full ? WORDS[lang].full : null,
+        freeMemoryMib: NODE_MEMORY_MIB,
+        storages: [{ id: STORAGE, freeMib: 1536 * 1024 }],
       },
     ];
     answer.place = full ? null : { node: NODE, storage: STORAGE };
@@ -134,12 +174,7 @@ async function answerData(page, admin, lang, created) {
     data: [{ value: ACCOUNT, label: 'acme' }],
     more: false,
   }));
-  await answer('vm.node.get', () => ({
-    name: 'node-1',
-    threads: 32,
-    memory: NODE_WORDS[lang].memory,
-    storages: [NODE_WORDS[lang].storage],
-  }));
+  await answer('vm.node.get', () => ({ name: 'node-1', threads: 32 }));
   await answer('vm.network.get', () => ({ bridge: 'br0', vlan: 120 }));
   await page.route('**/api/v1/call/vm.machine.create', (route) =>
     route.fulfill({
@@ -172,7 +207,8 @@ async function faultsOf(page) {
     if (document.documentElement.scrollWidth > window.innerWidth) {
       found.push(`the page is ${document.documentElement.scrollWidth} wide`);
     }
-    for (const element of document.querySelectorAll('vm-machine-new *, vm-machine-password *')) {
+    const read = 'vm-machine-new *, vm-machine-password *, keel-object *, phx-confirm *';
+    for (const element of document.querySelectorAll(read)) {
       const text = [...element.childNodes].some(
         (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim() !== '',
       );
@@ -322,28 +358,49 @@ function rowOf(admin, machine) {
   };
 }
 
-function cardOf(admin, machine) {
-  const { id, name, state, tone, address } = machine;
-  return {
+function cardOf(admin, lang, machine) {
+  const { id, name, state, tone, address, operation = null } = machine;
+  const words = WORDS[lang];
+  const card = {
     id,
     name,
     state,
     stateTone: tone,
-    operation: null,
+    operation,
+    leftOff: null,
     previousError: null,
     system: 'Debian 13',
     vcpu: 2,
-    memory: '4 GiB',
-    disks: ['40 GiB'],
-    interfaces: [`public: ${address}`],
+    memory: words.memory,
+    disks: [words.disk(admin ? 'local-nvme' : null)],
+    interfaces: [`bc:24:11:00:00:01: public, ${address}`],
     cluster: null,
-    node: admin ? 'node-1' : null,
-    owner: admin ? 'acme' : null,
     cpuLevel: 'x86-64-v2',
-    firmware: 'uefi',
+    firmware: 'UEFI',
     restartNeeded: false,
     protected: false,
-    createdAt: '2026-12-30T10:00:00Z',
+    madeAt: '2026-12-30T10:00:00Z',
+  };
+  return admin
+    ? {
+        ...card,
+        detail: null,
+        node: 'node-1',
+        owner: 'acme',
+        seed: null,
+        epoch: 1,
+        deletedAt: null,
+      }
+    : card;
+}
+
+function previewOf(admin, lang, machine) {
+  const words = WORDS[lang];
+  return {
+    title: words.title(machine.name),
+    banner: words.banner,
+    banner_status: 'warning',
+    items: [words.erased, words.freed(machine.address), admin ? words.limits : words.ownLimits],
   };
 }
 
@@ -353,18 +410,30 @@ async function powerButtons(role, lang, size) {
   const { context, page } = await signedIn(`${role}-${lang}`, size);
   const answer = (func, data) =>
     page.route(`**/api/v1/call/${func}`, (route) =>
-      route.fulfill({ json: { ok: true, data: data(route), meta: { requestId: 'stand' } } }),
+      route.fulfill({
+        json: {
+          ok: true,
+          data: data(route),
+          meta: { requestId: 'stand' },
+        },
+      }),
     );
   await answer('vm.machine.list', () => ({
     data: MACHINES.map((machine) => rowOf(admin, machine)),
     total: MACHINES.length,
   }));
-  await answer('vm.machine.get', (route) =>
-    cardOf(
-      admin,
-      MACHINES.find(({ id }) => id === route.request().postDataJSON().id),
-    ),
-  );
+  const asked = (route) =>
+    [...MACHINES, CREATING].find(({ id }) => id === route.request().postDataJSON().id);
+  await answer('vm.machine.get', (route) => cardOf(admin, lang, asked(route)));
+  await answer('vm.machine.delete.preview', (route) => previewOf(admin, lang, asked(route)));
+  await answer('vm.machine.node.options', () => ({
+    data: [{ value: NODE, label: 'node-1' }],
+    more: false,
+  }));
+  await answer('keel.account.options', () => ({
+    data: [{ value: ACCOUNT, label: 'acme' }],
+    more: false,
+  }));
   const visibleActions = () =>
     page
       .locator('[data-action]')
@@ -396,6 +465,14 @@ async function powerButtons(role, lang, size) {
     await shoot(page, name(`card-${machine.state}`));
     console.log(`${name(`card-${machine.state}`)} actions ${(await visibleActions()).join(' ')}`);
   }
+  await page.goto(`/f/vm.machine.get?id=${CREATING.id}`);
+  await page.locator('[data-action="cancel"]').waitFor();
+  await shoot(page, name(`card-${CREATING.state}`));
+  console.log(`${name(`card-${CREATING.state}`)} actions ${(await visibleActions()).join(' ')}`);
+  await page.goto(`/f/vm.machine.get?id=${MACHINES[0].id}`);
+  await page.locator('[data-action="delete"]').click();
+  await page.locator('.cdk-overlay-container phx-confirm').waitFor();
+  await shoot(page, name('delete'));
   await context.close();
 }
 
