@@ -50,21 +50,27 @@ fn left_off(node: &Id, boot: &str) -> Select<machine::Entity> {
         .filter(Expr::cust(account_in_service(ACCOUNT)))
 }
 
-async fn without_a_storage(links: &Links, node: &Id) -> Result<HashSet<String>> {
+async fn without_a_storage(
+    links: &Links,
+    node: &Id,
+    waiting: &[machine::Model],
+) -> Result<HashSet<String>> {
     let rooms = links.directory.room(&links.db, node).await?;
     let ready = rooms
         .iter()
         .filter(|room| room.prepared && !room.is_away())
         .map(|room| room.storage.to_string());
-    let waiting = disk::Entity::find()
+    let machines = waiting.iter().map(|machine| machine.id.as_str());
+    let stranded = disk::Entity::find()
         .select_only()
         .column(disk::Column::MachineId)
         .distinct()
+        .filter(disk::Column::MachineId.is_in(machines))
         .filter(disk::Column::StorageId.is_not_in(ready))
         .into_tuple::<String>()
         .all(&links.db)
         .await?;
-    Ok(waiting.into_iter().collect())
+    Ok(stranded.into_iter().collect())
 }
 
 pub(crate) async fn look(
@@ -88,7 +94,7 @@ pub(crate) async fn look(
     if waiting.is_empty() {
         return Ok(());
     }
-    let without = without_a_storage(links, node).await?;
+    let without = without_a_storage(links, node, &waiting).await?;
     let (stranded, ready): (Vec<_>, Vec<_>) = waiting
         .into_iter()
         .partition(|machine| without.contains(&machine.id));
