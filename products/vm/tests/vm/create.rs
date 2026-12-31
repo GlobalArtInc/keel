@@ -61,7 +61,7 @@ pub struct Site {
 }
 
 impl Site {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let site = Self::at_work().await;
         site.without_work().await;
         site
@@ -99,7 +99,7 @@ impl Site {
             .await
     }
 
-    fn asked(&self, changes: Value) -> Value {
+    pub fn asked(&self, changes: Value) -> Value {
         let mut params = json!({
             "source": { "kind": "image", "image": self.image },
             "name": "web",
@@ -134,7 +134,7 @@ async fn made(stand: &Stand, function: &str, mut params: Value, changes: Value) 
     id.parse().expect("an id")
 }
 
-async fn network(stand: &Stand, name: &str, changes: Value) -> Id {
+pub async fn network(stand: &Stand, name: &str, changes: Value) -> Id {
     let vlan = if name == "public" {
         Value::Null
     } else {
@@ -144,7 +144,7 @@ async fn network(stand: &Stand, name: &str, changes: Value) -> Id {
     made(stand, "vm.network.create", params, changes).await
 }
 
-async fn pool(stand: &Stand, network: Id, subnet: &str, changes: Value) -> Id {
+pub async fn pool(stand: &Stand, network: Id, subnet: &str, changes: Value) -> Id {
     let params = json!({ "network": network, "subnet": subnet, "audience": "everyone" });
     made(stand, "vm.address.pool.create", params, changes).await
 }

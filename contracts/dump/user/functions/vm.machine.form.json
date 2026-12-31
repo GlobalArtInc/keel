@@ -1,0 +1,266 @@
+{
+  "keel": 1,
+  "name": "vm.machine.form",
+  "module": "vm",
+  "kind": "action",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.manage"
+  },
+  "params": {
+    "title": "Filled",
+    "type": "object",
+    "properties": {
+      "values": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "changed": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "values",
+      "changed"
+    ]
+  },
+  "result": {
+    "title": "VmMachineForm",
+    "type": "object",
+    "properties": {
+      "values": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "options": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        }
+      },
+      "limits": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/$defs/VmLimitLeft"
+        }
+      },
+      "pools": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/VmMachineFormPool"
+        }
+      },
+      "image": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/VmMachineFormImage"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "values",
+      "options",
+      "limits",
+      "pools"
+    ],
+    "$defs": {
+      "Choice": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tone": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Tone"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "absent": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ]
+      },
+      "Tone": {
+        "type": "string",
+        "enum": [
+          "success",
+          "warning",
+          "danger",
+          "info",
+          "neutral"
+        ]
+      },
+      "VmLimitLeft": {
+        "type": "object",
+        "properties": {
+          "max": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "free": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "max",
+          "free"
+        ]
+      },
+      "VmMachineFormPool": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          },
+          "subnet": {
+            "type": "string"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "ip"
+          },
+          "reserved": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "ip"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "subnet",
+          "reserved"
+        ]
+      },
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "VmMachineFormImage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          },
+          "minDiskMib": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "login": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "minDiskMib",
+          "login"
+        ]
+      },
+      "VmMachineFormNode": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "VmMachineFormPlace": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "$ref": "#/$defs/Id"
+          },
+          "storage": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "required": [
+          "node",
+          "storage"
+        ]
+      }
+    }
+  }
+}

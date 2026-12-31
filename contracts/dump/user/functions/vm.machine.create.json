@@ -23,26 +23,35 @@
       "name": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 63
+        "maxLength": 63,
+        "x-ui": {
+          "help": "vm.machine.hint.name"
+        }
       },
       "vcpu": {
         "type": "integer",
         "format": "uint16",
         "minimum": 1,
-        "maximum": 65535
+        "maximum": 65535,
+        "default": 2
       },
       "memoryMib": {
         "type": "integer",
         "format": "uint32",
-        "minimum": 512
+        "minimum": 512,
+        "default": 4096
       },
       "diskMib": {
         "type": "integer",
         "format": "uint32",
-        "minimum": 1
+        "minimum": 1,
+        "default": 40960
       },
       "network": {
-        "$ref": "#/$defs/Id"
+        "$ref": "#/$defs/Id",
+        "x-keel": {
+          "options": "vm.machine.network.options"
+        }
       },
       "pool4": {
         "anyOf": [
@@ -53,7 +62,13 @@
             "type": "null"
           }
         ],
-        "default": null
+        "default": null,
+        "x-keel": {
+          "options": "vm.machine.pool.options"
+        },
+        "x-ui": {
+          "clearable": true
+        }
       },
       "ip4": {
         "type": [
@@ -61,7 +76,10 @@
           "null"
         ],
         "format": "ipv4",
-        "default": null
+        "default": null,
+        "x-ui": {
+          "help": "vm.machine.hint.ip"
+        }
       },
       "pool6": {
         "anyOf": [
@@ -72,7 +90,13 @@
             "type": "null"
           }
         ],
-        "default": null
+        "default": null,
+        "x-keel": {
+          "options": "vm.machine.pool.options"
+        },
+        "x-ui": {
+          "clearable": true
+        }
       },
       "ip6": {
         "type": [
@@ -80,7 +104,10 @@
           "null"
         ],
         "format": "ipv6",
-        "default": null
+        "default": null,
+        "x-ui": {
+          "help": "vm.machine.hint.ip"
+        }
       },
       "keys": {
         "anyOf": [
@@ -94,17 +121,29 @@
         "default": null,
         "x-keel": {
           "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "vm.machine.hint.keys"
         }
       },
       "password": {
-        "type": "boolean"
+        "type": "boolean",
+        "x-ui": {
+          "control": "checkbox",
+          "caption": "vm.machine.caption.password",
+          "help": "vm.machine.hint.password"
+        }
       },
       "sshPassword": {
         "type": [
           "boolean",
           "null"
         ],
-        "default": null
+        "default": null,
+        "x-ui": {
+          "help": "vm.machine.hint.sshPassword"
+        }
       },
       "userData": {
         "anyOf": [
@@ -118,6 +157,10 @@
         "default": null,
         "x-keel": {
           "secret": true
+        },
+        "x-ui": {
+          "control": "textarea",
+          "help": "vm.machine.hint.userData"
         }
       }
     },
@@ -195,5 +238,135 @@
         "maxLength": 26
       }
     }
+  },
+  "ui": {
+    "title": "vm.machine.create.title",
+    "pages": [
+      {
+        "id": "system",
+        "fields": [
+          "name",
+          "source"
+        ]
+      },
+      {
+        "id": "size",
+        "fields": [
+          "vcpu",
+          "memoryMib",
+          "diskMib"
+        ]
+      },
+      {
+        "id": "network",
+        "fields": [
+          "network",
+          "pool4",
+          "ip4",
+          "pool6",
+          "ip6"
+        ]
+      },
+      {
+        "id": "access",
+        "fields": [
+          "keys",
+          "password",
+          "sshPassword",
+          "userData",
+          "start"
+        ]
+      },
+      {
+        "id": "placement",
+        "show_if": {
+          "and": [
+            {
+              "not": {
+                "empty": "network"
+              }
+            },
+            {
+              "in": [
+                "$principal.level",
+                [
+                  "admin",
+                  "owner"
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "fields": {
+      "diskMib": {
+        "recompute": "vm.machine.form"
+      },
+      "ip4": {
+        "show_if": {
+          "and": [
+            {
+              "not": {
+                "empty": "network"
+              }
+            },
+            {
+              "not": {
+                "empty": "pool4"
+              }
+            }
+          ]
+        }
+      },
+      "ip6": {
+        "show_if": {
+          "and": [
+            {
+              "not": {
+                "empty": "network"
+              }
+            },
+            {
+              "not": {
+                "empty": "pool6"
+              }
+            }
+          ]
+        }
+      },
+      "memoryMib": {
+        "recompute": "vm.machine.form"
+      },
+      "network": {
+        "recompute": "vm.machine.form"
+      },
+      "pool4": {
+        "show_if": {
+          "not": {
+            "empty": "network"
+          }
+        }
+      },
+      "pool6": {
+        "show_if": {
+          "not": {
+            "empty": "network"
+          }
+        }
+      },
+      "source": {
+        "recompute": "vm.machine.form"
+      },
+      "sshPassword": {
+        "show_if": {
+          "truthy": "password"
+        }
+      },
+      "vcpu": {
+        "recompute": "vm.machine.form"
+      }
+    },
+    "submit": "vm.machine.create.submit"
   }
 }

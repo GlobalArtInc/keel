@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use keel::prelude::*;
 use keel::sdk::chrono::SecondsFormat;
 use keel::sdk::limit::Unit;
@@ -14,6 +16,7 @@ pub const VCPU: &str = "vm.vcpu";
 pub const MEMORY: &str = "vm.memory";
 pub const DISK: &str = "vm.disk";
 pub const IPV4: &str = "vm.ipv4";
+pub(crate) const IPV4_WORD: &str = "ipv4";
 const EXCEEDED: &str = "vm.machine.error.limit";
 const TRASH: &str = "vm.disk.error.trash";
 const TRASH_SIZE: &str = "vm.disk.error.trash_size";
@@ -41,6 +44,14 @@ pub struct Amounts {
     pub memory_mib: u64,
     pub disk_mib: u64,
     pub ipv4: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "VmLimitLeft")]
+pub struct Left {
+    pub max: u64,
+    pub free: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -78,7 +89,7 @@ const MEASURES: [Measure; 5] = [
     },
     Measure {
         limit: IPV4,
-        word: "ipv4",
+        word: IPV4_WORD,
         of: |amounts| amounts.ipv4,
         bytes: false,
     },
@@ -89,14 +100,21 @@ impl Measure {
         if self.bytes { MIB } else { 1 }
     }
 
+    fn left(self, used: u64, max: u64) -> Left {
+        let max = max / self.step();
+        Left {
+            max,
+            free: max.saturating_sub(used),
+        }
+    }
+
     fn refusal(self, used: u64, asked: u64, max: u64) -> Option<KeelError> {
-        let step = self.step();
-        let allowed = max / step;
-        (used.saturating_add(asked) > allowed).then(|| {
+        let Left { max, free } = self.left(used, max);
+        (used.saturating_add(asked) > max).then(|| {
             KeelError::limit_exceeded(format!("{EXCEEDED}.{}", self.word))
                 .param("limit", self.limit)
-                .param("max", allowed)
-                .param("free", allowed.saturating_sub(used))
+                .param("max", max)
+                .param("free", free)
         })
     }
 }
@@ -114,23 +132,38 @@ impl Quota {
 
     pub async fn reserve(&self, tx: &Db, account: &Id, request: &Amounts) -> Result<()> {
         hold(tx, account).await?;
-        if *account == Id::ROOT_ACCOUNT {
-            return Ok(());
-        }
-        let used = used(tx, account).await?;
-        for measure in MEASURES {
+        for (measure, used, max) in self.limited(tx, account).await? {
             let asked = (measure.of)(request);
             if asked == 0 {
                 continue;
             }
-            let Some(max) = self.limits.effective(measure.limit, *account, tx).await? else {
-                continue;
-            };
-            if let Some(refusal) = measure.refusal((measure.of)(&used), asked, max) {
+            if let Some(refusal) = measure.refusal(used, asked, max) {
                 return Err(refusal);
             }
         }
         Ok(())
+    }
+
+    pub async fn left(&self, db: &Db, account: &Id) -> Result<BTreeMap<&'static str, Left>> {
+        let limited = self.limited(db, account).await?;
+        Ok(limited
+            .into_iter()
+            .map(|(measure, used, max)| (measure.word, measure.left(used, max)))
+            .collect())
+    }
+
+    async fn limited(&self, db: &Db, account: &Id) -> Result<Vec<(Measure, u64, u64)>> {
+        if *account == Id::ROOT_ACCOUNT {
+            return Ok(Vec::new());
+        }
+        let used = used(db, account).await?;
+        let mut limited = Vec::new();
+        for measure in MEASURES {
+            if let Some(max) = self.limits.effective(measure.limit, *account, db).await? {
+                limited.push((measure, (measure.of)(&used), max));
+            }
+        }
+        Ok(limited)
     }
 
     pub async fn trash_allows(&self, tx: &Db, account: &Id, extra_mib: u64) -> Result<()> {

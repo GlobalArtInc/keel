@@ -15,7 +15,7 @@ use crate::state::State;
 use crate::view::{not_found, reached};
 use crate::{disk, interface, machine, secret};
 
-const CANCEL: &str = "vm.machine.cancel";
+pub(crate) const CANCEL: &str = "vm.machine.cancel";
 const CHANGED: &str = "vm.machine.changed";
 const ADDRESS_BUSY: &str = "vm.address.error.busy";
 const COMMITTED: &str = "vm.machine.error.committed";

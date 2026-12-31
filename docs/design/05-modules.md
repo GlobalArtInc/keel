@@ -3428,6 +3428,25 @@ the key of the installation. The keys, the hash and the user data are kept in `v
 key the node would not take is refused with the number of its line and without its text. The panel judges the keys, the
 user data and the name with the code of the agent.
 
+The form asks `vm.machine.form` again whenever the account, the image, the network, a size, the node or the storage
+changes. It only reads: it takes no lock, holds nothing and promises nothing, so a creation may still refuse what it
+told. What it is asked about is the account of the machine, and one the caller does not reach is refused with
+`keel.error.account_not_found` on the field `account`. It answers with the patch of the form, the choices of the network
+and of the pools, and beside them with what a screen of its own needs: `limits`, what is allowed and what is free of
+every limit that is set, memory and disks in MiB; `pools`, what the account is offered in the chosen network; `image`,
+the smallest disk and the login. A newly chosen network brings the first pool of either version that has a free address,
+of IPv4 only while the limit leaves an address; nothing else does, so a pool that was cleared stays so when a refused
+creation asks the form again. A pool, a network, a node or a storage that is no longer offered is taken back. An
+administrator gets `nodes` too, each with the reason it does not fit, and `place`, the node and the storage the creation
+would take by the same rules; for the rest both are empty, the form has neither field, and no text says that a node
+exists.
+
+`vm.machine.network.options`, `vm.machine.pool.options` and `vm.machine.image.options` offer what the account named in
+the scope of the request may use, the account of the caller when none is named, and nothing for an account the caller
+does not reach; the scope of the pools may name the `network` too. An image is offered once a node has it. A hidden one
+is not found by its number either. `vm.machine.storage.options` and `vm.machine.node.options` are for administrators
+alone.
+
 `vm.machine.run` carries an operation out step by step: `image`, `put`, `disk`, `seed`, `net` and `start`. Each step is
 written to the row before the first call of it, so whoever goes on after a break begins with the last step that was
 written and repeats its calls with the same numbers and arguments, which the node answers without doing them twice.

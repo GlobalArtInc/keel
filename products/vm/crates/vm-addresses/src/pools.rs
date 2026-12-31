@@ -5,8 +5,8 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::extension::postgres::PgExpr;
 use keel::sdk::sea_orm::sea_query::{Alias, Expr};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, DbErr, EntityTrait, Order, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait, Set,
+    ActiveModelTrait, ColumnTrait, Condition, DbErr, EntityTrait, Order, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, Set,
 };
 use keel::sdk::serde::Deserializer;
 use keel::sdk::system::{AccountSource, Texts};
@@ -502,7 +502,14 @@ pub(crate) fn options() -> FunctionDef {
             let mut select = pool::Entity::find();
             if !query.search.is_empty() {
                 let pattern = format!("%{}%", escape_like(&query.search));
-                select = select.filter(Expr::col(pool::Column::Subnet).ilike(pattern.as_str()));
+                select = select.filter(
+                    Condition::any()
+                        .add(Expr::col(pool::Column::Subnet).ilike(pattern.as_str()))
+                        .add(pool::Column::Id.eq(query.search.as_str())),
+                );
+            }
+            if !query.values.is_empty() {
+                select = select.filter(pool::Column::Id.is_in(query.values.iter()));
             }
             if let Some(cursor) = &query.cursor {
                 select = select.filter(pool::Column::Id.gt(cursor.as_str()));

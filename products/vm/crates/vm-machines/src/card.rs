@@ -8,6 +8,7 @@ use keel::sdk::types::ErrorCode;
 use keel_vm_networks::api::Networks;
 use keel_vm_nodes::api::NodeDirectory;
 
+use crate::close::CANCEL;
 use crate::operation::{self, OperationKind};
 use crate::state::State;
 use crate::view::{About, Card, Words, cards, clusters, is_admin, reached, system_of, systems};
@@ -261,7 +262,14 @@ pub(crate) fn get() -> FunctionDef {
         .access(Level::User, crate::READ)
         .owned::<machine::Entity>()
         .key("id")
-        .ui(ObjectScreen::new("vm.machine.get.title"))
+        .ui(ObjectScreen::new("vm.machine.get.title").action(
+            Action::new("cancel", ActionRole::Button)
+                .function(CANCEL)
+                .params([("id", "$screen.params.id")])
+                .icon("x")
+                .confirm()
+                .hidden_if("!operation.canCancel"),
+        ))
         .handler(|call: Call<Pick>| async move {
             let machine = reached(&call, &call.params().id.to_string()).await?;
             view(&call, machine).await
