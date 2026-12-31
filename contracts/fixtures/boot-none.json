@@ -1,6 +1,6 @@
 {
   "keel": {
-    "version": "0.8.0-rc.88",
+    "version": "0.8.0-rc.89",
     "api": 1
   },
   "products": [],
@@ -122,6 +122,6 @@
   ],
   "dashboard_refresh": 60,
   "views": [],
-  "meta": "m-fd8b2d78577c484b",
+  "meta": "m-39f1848b01bfc584",
   "problems": null
 }
