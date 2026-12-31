@@ -413,6 +413,14 @@ are layouts chosen by the descriptor's `ui` block, not kinds of their own.
 | M3        | the `list`-widget slice of `dashboard`: the home screen at `/` renders one card per `list` widget of `/boot.dashboard` with the first rows of the list renderer in a compact mode and a link to the screen, a route without a function, so it counts for neither `views.json` nor the custom-views share; the multi-row form; the progress modal following a `TaskRef` |
 | M5        | `report`, `dashboard` in full (`stat` widgets, widget order), `tree`, `master-detail`, `stream` |
 
+Every page header is `compact`: the heading and the tools of a page stand in one row, except on the
+object pages of a product shown beside a list, which lay their header out themselves. A screen that
+stands in a branch of the menu has the label of the nearest branch before its title
+(`Workloads › Pods`), found by `pathKeyOf` in the menu of `/boot`; a first level entry, a screen
+with a back arrow or a close cross, a title equal to that label and a viewport under 768 px show
+none. A list passes the number of rows its current query found to `count`, and nothing while it
+loads, after a failure or when there are none.
+
 The list renderer composes `phx-page-header`, `phx-data-table` as rows of cards, the toolbar pill,
 filter chips, row actions, child screens and export (with `keel.export`) from the `ui` block: `search` fields; `columns` with a
 `type` from the closed enum that maps explicitly onto `PhxColumn.type`, `sortable`, `primary`,
@@ -421,8 +429,10 @@ through the toggle the table renders and the cell editor of phoenix-ui for `stat
 the filter options and the map keys), `number` and `text` cells, the other types with `edit` staying
 read-only; the column order is bound to the preference `columns.<function>`, read through
 `settings.pref.get` at load and written on a header drag or a change of the column menu as
-`{ order, hidden }`, the older `{ order }` form being read as before, a composition without
-`settings.pref.*` keeping the declared order; `actions` with a `role` from `new`, `edit`,
+`{ order, hidden, widths }`, `widths` being one `<column>:<pixels>` string for each column a person
+resized, saved after the drag settles and forgotten when the order or the visibility is reset, the
+older `{ order }` form being read as before, a composition without `settings.pref.*` keeping the
+declared order; a long primary value takes the width the other columns leave free; `actions` with a `role` from `new`, `edit`,
 `delete`, `group`, `button`, `child`, `external`, `export`, `upload`, `download`, `refresh`,
 whose caption is the key `<entity>.action.<id>` or, when the action has a `label`, the key it names,
 so that several actions of one list can read the same,
@@ -1780,7 +1790,7 @@ What does not go into phoenix-ui, because it depends on descriptors, preferences
 protocol, is code of `/renderer` and `/forms`:
 
 - the wizard step container with navigation and per-step server validation;
-- persistence of column order and visibility in `settings_pref`, through `settings.pref.set` under
+- persistence of column order, visibility and widths in `settings_pref`, through `settings.pref.set` under
   the key `columns.<function>`;
 - the link between table selection and the bulk-action panel;
 - export.

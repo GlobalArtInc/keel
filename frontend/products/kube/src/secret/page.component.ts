@@ -109,6 +109,7 @@ const TABS: readonly SecretTabEntry[] = [
     <ng-template #header>
       @if (page(); as page) {
         <phx-page-header
+          [compact]="aside === null"
           [title]="page.name"
           [leading]="aside === null ? 'close' : null"
           [tabbed]="tabbed()"

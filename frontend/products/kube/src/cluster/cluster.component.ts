@@ -25,6 +25,7 @@ import {
   describeError,
   injectKeelViewContext,
   invalidations,
+  keelPagePath,
 } from '@globalart/keel/renderer';
 import type { CallError, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
@@ -103,7 +104,7 @@ type Acting = 'recheck' | 'disconnect';
   template: `
     @if (page(); as page) {
       <div class="page">
-        <phx-page-header [title]="page.name">
+        <phx-page-header compact [title]="page.name" [prefix]="path()">
           <span phxTitleSuffix class="place">{{ subtitle() }}</span>
           <span phxActions class="ready" [attr.data-tone]="status()?.tone">
             {{ status()?.text }}
@@ -387,6 +388,7 @@ type Acting = 'recheck' | 'disconnect';
 export class KubeClusterComponent {
   private readonly client = inject(KeelClient);
   private readonly i18n = inject(KeelI18n);
+  protected readonly path = keelPagePath(() => CLUSTER_OVERVIEW);
   private readonly dates = inject(KeelDates);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly navigation = inject(KeelNavigation);

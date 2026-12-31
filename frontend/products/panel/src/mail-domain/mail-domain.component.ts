@@ -91,6 +91,7 @@ interface Publisher {
   template: `
     @if (domain(); as name) {
       <phx-page-header
+        compact
         [title]="name"
         leading="back"
         [menuItems]="menu()"

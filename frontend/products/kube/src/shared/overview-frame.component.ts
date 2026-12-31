@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 import { KeelI18n } from '@globalart/keel/client';
 import type { CallError } from '@globalart/keel/meta';
-import { RETRY_KEY, describeError } from '@globalart/keel/renderer';
+import { RETRY_KEY, describeError, keelPagePath } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
   PhxButtonComponent,
@@ -29,7 +29,7 @@ import { KubeRefusalComponent } from './refusal.component';
   template: `
     @if (source().page(); as page) {
       <div class="page">
-        <phx-page-header [title]="page.cluster.name">
+        <phx-page-header compact [title]="page.cluster.name" [prefix]="path()">
           <span phxTitleSuffix class="place">{{ heading() }}</span>
           <div phxToolbar class="buttons">
             <button
@@ -99,6 +99,7 @@ export class KubeOverviewFrameComponent {
   private readonly i18n = inject(KeelI18n);
 
   protected readonly keys = OVERVIEW_KEYS;
+  protected readonly path = keelPagePath(() => this.source().func);
   protected readonly retry = RETRY_KEY;
 
   protected t(key: string): string {

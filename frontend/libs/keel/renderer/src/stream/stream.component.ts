@@ -17,6 +17,7 @@ import {
   STREAM_LIVE_KEY,
   STREAM_RECONNECT_KEY,
 } from '../messages';
+import { keelPagePath } from '../path';
 
 type StreamPhase = 'live' | 'ended' | 'failed';
 
@@ -33,7 +34,7 @@ const LOG_HEIGHT = 480;
     PhxLogViewComponent,
   ],
   template: `
-    <phx-page-header [title]="title()">
+    <phx-page-header compact [title]="title()" [prefix]="path()">
       @if (phase() === 'live') {
         <phx-badge phxActions color="success">{{ liveLabel() }}</phx-badge>
       } @else {
@@ -107,6 +108,10 @@ export class KeelStreamComponent {
     const title = this.descriptor().ui?.title ?? null;
     return title === null ? this.descriptor().name : this.i18n.t(title);
   });
+  protected readonly path = keelPagePath(
+    () => this.descriptor().name,
+    () => this.title(),
+  );
   protected readonly timeZone = computed(() => this.dates.zone());
   protected readonly liveLabel = computed(() => this.i18n.t(STREAM_LIVE_KEY));
   protected readonly reconnectLabel = computed(() => this.i18n.t(STREAM_RECONNECT_KEY));

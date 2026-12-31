@@ -45,6 +45,7 @@ import { EXPORT_FUNCTION } from '../list/actions';
 import { bytesText } from '../list/bytes';
 import { KeelExports, formatKeyOf } from '../list/export';
 import { APPLY_KEY, EXPORT_KEY, REPORT_EMPTY_KEY, RETRY_KEY, describeError } from '../messages';
+import { keelPagePath } from '../path';
 import {
   CHART_TYPES,
   answerOf,
@@ -106,7 +107,7 @@ const NO_CHARTS: readonly ChartState[] = [];
     KeelPageComponent,
   ],
   template: `
-    <phx-page-header [title]="title()" />
+    <phx-page-header compact [title]="title()" [prefix]="path()" />
     @if (form().fields.length > 0) {
       <phx-panel class="params">
         <div class="fields">
@@ -333,6 +334,10 @@ export class KeelReportComponent {
     const title = this.descriptor().ui?.title ?? null;
     return title === null ? this.descriptor().name : this.i18n.t(title);
   });
+  protected readonly path = keelPagePath(
+    () => this.descriptor().name,
+    () => this.title(),
+  );
   protected readonly locale = computed(() => this.dates.locale());
   protected readonly applyLabel = computed(() => this.i18n.t(APPLY_KEY));
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));

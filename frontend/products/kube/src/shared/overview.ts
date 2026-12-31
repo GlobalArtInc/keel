@@ -74,7 +74,7 @@ export class OverviewSource<T extends OverviewAnswer> {
   });
   readonly linked = computed(() => this.can(OBJECT_GET));
 
-  constructor(private readonly func: string) {
+  constructor(readonly func: string) {
     invalidations(inject(KeelEvents).dataInvalidate$, () => OVERVIEW_MASKS)
       .pipe(takeUntilDestroyed())
       .subscribe(() => this.reader.refresh());

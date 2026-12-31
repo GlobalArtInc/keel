@@ -97,13 +97,16 @@ import {
   firstValueFrom,
   from,
   fromEvent,
+  groupBy,
   map,
   merge,
+  mergeMap,
   of,
   startWith,
   switchMap,
   take,
   tap,
+  timer,
   type Observable,
 } from 'rxjs';
 import { KeelFollowedActions } from '../action/arrival';
@@ -146,6 +149,7 @@ import { MULTI_TITLE_KEY, isMultiForm, openMultiForm } from '../multi/multi-form
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
 import { KeelNavigation, type ScreenTarget } from '../navigation';
 import { KEEL_SCREEN_DEPTH } from '../depth';
+import { keelPagePath } from '../path';
 import { selectedFieldsOf, selectionTarget } from '../selected';
 import { KEEL_WORKSPACE, TAB_PARAM, type WorkspaceListState } from '../workspace';
 import {
@@ -220,7 +224,7 @@ import { pillsOf, type PinnedPill } from './pinned';
 import { dateOf, isRelative, relativeClock, relativeText } from './relative';
 import { offeredFilter, scopeOf, searchOf } from './scope';
 import { tagSlotOf, tagTextOf, tagTokensCss, TAG_HEIGHT, TAG_MIN_WIDTH } from './tag';
-import { grownTexts, sizedColumns, textsOf, type CellTexts } from './widths';
+import { grownTexts, roomyColumns, sizedColumns, textsOf, type CellTexts } from './widths';
 
 export interface ReadonlyToggle {
   key: string;
@@ -234,6 +238,12 @@ type Depth = 'parent' | 'nested';
 interface SelectionButton {
   key: string;
   action: Action;
+}
+
+interface PrefSave {
+  name: string;
+  pref: ColumnPref;
+  wait: number;
 }
 
 interface MeasuredTexts {
@@ -271,6 +281,7 @@ const CHIP_OPTIONS: ChipOptions = { separator: ', ' };
 const OWN_CLICK_TARGETS = 'a, button, input, label';
 const ROW_CONTROLS = `${OWN_CLICK_TARGETS}, .cell_check, .cell_actions`;
 const SCROLL_STEP = 200;
+const WIDTH_SAVE_WAIT = 400;
 const SCROLL_LIMIT = 1000;
 const TRUNCATED_KEY = 'keel.list.truncated';
 const SELECTED_OF_KEY = 'keel.list.selectedOf';
@@ -401,7 +412,10 @@ function selectingClick(event: Event): MouseEvent | null {
       }
     } @else {
       <phx-page-header
+        compact
         [title]="heading()"
+        [prefix]="leading() === null ? path() : null"
+        [count]="rowCount()"
         [leading]="leading()"
         [menuItems]="menuItems()"
         (leadingClick)="goBack()"
@@ -600,6 +614,8 @@ function selectingClick(event: Event): MouseEvent | null {
           (hiddenColumnsChange)="hideColumns($event)"
           [columnOrder]="tableOrder()"
           (columnOrderChange)="reorder($event)"
+          [columnWidths]="widths()"
+          (columnWidthsChange)="resizeColumns($event)"
           [selectable]="selectable()"
           [selection]="selection()"
           (selectionChange)="onSelection($event)"
@@ -1437,6 +1453,7 @@ export class KeelListComponent {
   readonly rowsShown = computed(() => this.shownRows().length);
   private readonly shownPage = signal(1);
   private readonly arrivals = new Subject<number>();
+  private readonly prefSaves = new Subject<PrefSave>();
   private scrolledTo: string | null = null;
   private readonly detail = computed<Link | null>(() => {
     const ui = this.descriptor().ui;
@@ -1492,6 +1509,18 @@ export class KeelListComponent {
     return descriptor.ui ? this.i18n.t(descriptor.ui.title) : descriptor.name;
   });
   readonly heading = computed(() => this.fetch().heading() ?? this.title());
+  protected readonly path = keelPagePath(
+    () => this.descriptor().name,
+    () => this.title(),
+  );
+  protected readonly rowCount = computed(() => {
+    const table = this.table();
+    if (!table || table.loading() || table.failedState() || table.updateFailed()) {
+      return null;
+    }
+    const total = table.total();
+    return total > 0 ? numberFormatter(this.dates.locale()).format(total) : null;
+  });
   readonly leading = computed<PhxPageHeaderLeading>(() =>
     this.root && this.workspace !== null && this.workspace.canLeave() ? 'back' : null,
   );
@@ -1520,6 +1549,7 @@ export class KeelListComponent {
   private failing = false;
   readonly order = signal<string[] | null>(null);
   readonly hiddenColumns = signal<string[] | null>(null);
+  readonly widths = signal<Record<string, number>>({});
   readonly width = signal(0);
   readonly narrow = toSignal(
     this.breakpoints.observe(MOBILE_QUERY).pipe(map((state) => state.matches)),
@@ -1563,6 +1593,11 @@ export class KeelListComponent {
     },
     { equal: sameKeys },
   );
+  private readonly serviceWidth = computed(
+    () =>
+      (this.selectable() ? SELECT_WIDTH : 0) +
+      (this.compactAction() === null ? ACTIONS_WIDTH : COMPACT_ACTION_WIDTH),
+  );
   readonly fitHidden = computed(
     () => {
       if (this.narrow()) {
@@ -1576,9 +1611,6 @@ export class KeelListComponent {
       for (const filter of this.tableFilters()) {
         kept.add(filter.key);
       }
-      const service =
-        (this.selectable() ? SELECT_WIDTH : 0) +
-        (this.compactAction() === null ? ACTIONS_WIDTH : COMPACT_ACTION_WIDTH);
       const blank = this.blankColumns();
       const off = (this.pageColumns()?.items ?? [])
         .filter((item) => item.hidden)
@@ -1586,7 +1618,7 @@ export class KeelListComponent {
       const taking = this.columns().filter(
         (column) => !blank.includes(column.key) && !off.includes(column.key),
       );
-      return hiddenToFit(taking, this.shownOrder(), this.width(), service, kept);
+      return hiddenToFit(taking, this.shownOrder(), this.width(), this.serviceWidth(), kept);
     },
     { equal: sameKeys },
   );
@@ -2001,7 +2033,13 @@ export class KeelListComponent {
     return key !== undefined && this.linkedStateKeys().includes(key) ? key : null;
   });
   readonly tableColumns = computed<PhxColumn<Row>[]>(() => {
-    const columns = this.columns();
+    const columns = roomyColumns(
+      this.columns(),
+      this.shownHidden() ?? [],
+      this.texts(),
+      this.widths(),
+      this.width() - this.serviceWidth(),
+    );
     const state = this.stateColumn();
     const template = this.cardState();
     if (!this.narrow() || state === null || template === undefined) {
@@ -2214,6 +2252,7 @@ export class KeelListComponent {
         this.tableFilters.set([]);
         this.order.set(null);
         this.hiddenColumns.set(null);
+        this.widths.set({});
         this.judgedRows.set([]);
         this.askedFor.set(new Set());
         this.restoreState(savedAs);
@@ -2249,6 +2288,19 @@ export class KeelListComponent {
       }
     });
     this.destroyRef.onDestroy(() => this.arrivals.complete());
+    this.prefSaves
+      .pipe(
+        groupBy((save) => save.name),
+        mergeMap((saves) =>
+          saves.pipe(
+            switchMap((save) =>
+              save.wait === 0 ? of(save) : timer(save.wait).pipe(map(() => save)),
+            ),
+          ),
+        ),
+      )
+      .subscribe((save) => void this.orders.save(save.name, save.pref));
+    this.destroyRef.onDestroy(() => this.prefSaves.complete());
     fromEvent<KeyboardEvent>(this.document, 'keydown')
       .pipe(takeUntilDestroyed())
       .subscribe((event) => this.onSearchShortcut(event));
@@ -2482,10 +2534,36 @@ export class KeelListComponent {
     }
   }
 
+  protected resizeColumns(widths: Record<string, number>): void {
+    const held = this.ownWidths(this.widths());
+    this.widths.set(widths);
+    if (!sameNeeds(held, this.ownWidths(widths))) {
+      this.savePref(WIDTH_SAVE_WAIT);
+    }
+  }
+
+  private ownWidths(widths: Record<string, number>): Record<string, number> {
+    const fromPage = this.pageKeys();
+    return Object.fromEntries(Object.entries(widths).filter(([key]) => !fromPage.has(key)));
+  }
+
+  private savePref(wait = 0): void {
+    const pref: ColumnPref = {
+      order: this.order(),
+      hidden: this.hiddenColumns(),
+      widths: this.ownWidths(this.widths()),
+    };
+    this.prefSaves.next({ name: this.descriptor().name, pref, wait });
+  }
+
   private keepOrder(order: string[] | null): void {
+    const forgotten = order === null && Object.keys(this.widths()).length > 0;
     this.order.set(order);
-    if (order !== null) {
-      void this.orders.save(this.descriptor().name, { order, hidden: this.hiddenColumns() });
+    if (order === null) {
+      this.widths.set({});
+    }
+    if (order !== null || forgotten) {
+      this.savePref();
     }
   }
 
@@ -2509,8 +2587,10 @@ export class KeelListComponent {
   private keepHidden(shown: string[] | null): void {
     const hidden = this.ownChoice(shown);
     this.hiddenColumns.set(hidden);
-    const pref: ColumnPref = { order: this.order(), hidden };
-    void this.orders.save(this.descriptor().name, pref);
+    if (shown === null) {
+      this.widths.set({});
+    }
+    this.savePref();
   }
 
   private ownChoice(shown: string[] | null): string[] | null {
@@ -2596,6 +2676,7 @@ export class KeelListComponent {
     if (this.descriptor().name === name) {
       this.order.set(stored.order);
       this.hiddenColumns.set(stored.hidden);
+      this.widths.set(stored.widths);
     }
   }
 

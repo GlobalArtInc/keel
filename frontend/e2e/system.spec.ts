@@ -56,7 +56,9 @@ keelTest.describe('system', () => {
       await openSystemScreen(page, screen);
       await expect(menuItem(page, screen.func)).toHaveAttribute('aria-current', 'page');
       const view = screenView(page, screen);
-      await expect(view.getByRole('heading', { level: 1 })).toHaveText(screen.title);
+      await expect(view.getByRole('heading', { level: 1 })).toHaveAccessibleName(
+        new RegExp(`^([^›]+ › )?${screen.title}$`),
+      );
       if (screen.view === 'tree') {
         await expect(view.getByRole('tree', { name: screen.title })).toBeVisible();
       }
@@ -119,7 +121,9 @@ keelTest.describe('system', () => {
       await keel.asAdmin();
       await openSystemScreen(page, systemScreen('settings.brand.list'));
       const list = page.locator('keel-list[data-list="settings.brand.list"]');
-      await expect(list.getByRole('heading', { level: 1 })).toHaveText('White-label by host name');
+      await expect(list.getByRole('heading', { level: 1 })).toHaveAccessibleName(
+        /^([^›]+ › )?White-label by host name$/,
+      );
       await list.locator('[data-action="create"]').click();
 
       const form = page.locator('keel-form[data-form="settings.brand.set"]');

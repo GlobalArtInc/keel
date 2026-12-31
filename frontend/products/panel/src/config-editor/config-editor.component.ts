@@ -3,7 +3,12 @@ import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { KeelCallError, KeelI18n } from '@globalart/keel/client';
 import { unreachable } from '@globalart/keel/forms';
 import type { CallError, Id } from '@globalart/keel/meta';
-import { RETRY_KEY, describeError, injectKeelViewContext } from '@globalart/keel/renderer';
+import {
+  RETRY_KEY,
+  describeError,
+  injectKeelViewContext,
+  keelPagePath,
+} from '@globalart/keel/renderer';
 import {
   PhxButtonComponent,
   PhxEmptyComponent,
@@ -17,6 +22,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { PhxCodeEditorComponent, type PhxCodeLanguage } from '@globalart/phoenix-ui/code';
 import {
+  CONFIG_EDITOR,
   ConfigApi,
   KEYS,
   NO_ERRORS,
@@ -72,7 +78,7 @@ function texts(): Record<ConfigPart, FormControl<string>> {
     PhxSelectComponent,
   ],
   template: `
-    <phx-page-header [title]="t(keys.title)" />
+    <phx-page-header compact [title]="t(keys.title)" [prefix]="path()" />
     <phx-panel>
       @switch (sites().phase) {
         @case ('loading') {
@@ -205,6 +211,10 @@ function texts(): Record<ConfigPart, FormControl<string>> {
 export class ConfigEditorComponent {
   readonly context = injectKeelViewContext();
   readonly keys = KEYS;
+  protected readonly path = keelPagePath(
+    () => CONFIG_EDITOR,
+    () => this.t(KEYS.title),
+  );
   readonly retry = RETRY_KEY;
   readonly parts = PARTS;
   readonly languages = LANGUAGES;
