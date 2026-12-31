@@ -15,4 +15,4 @@ export {
 } from './tag-cloud/cloud';
 export type { SizedTag, TagCount } from './tag-cloud/cloud';
 
-export const KEEL_DEMO_VERSION = '0.8.0-rc.86';
+export const KEEL_DEMO_VERSION = '0.8.0-rc.87';
