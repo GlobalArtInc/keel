@@ -359,4 +359,4 @@ export {
 export { KeelAssistantFormComponent } from './assistant/assistant-form.component';
 export { KeelAssistantListComponent } from './assistant/assistant-list.component';
 
-export const KEEL_SHELL_VERSION = '0.8.0-rc.85';
+export const KEEL_SHELL_VERSION = '0.8.0-rc.86';
