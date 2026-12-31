@@ -354,16 +354,35 @@ fn access(parts: &Parts) -> AgentCheck {
             "who is in the group libvirt is not known: /etc/group and /etc/passwd are not read",
         );
     };
-    if insiders.is_empty() {
+    let ways = [
+        (
+            &insiders.members,
+            "its members",
+            "gpasswd --delete <name> libvirt takes one out",
+        ),
+        (
+            &insiders.at_home,
+            "accounts with it as their first group",
+            "usermod --gid <another group> <name> gives one another",
+        ),
+    ];
+    let told: Vec<String> = ways
+        .into_iter()
+        .filter(|(names, _, _)| !names.is_empty())
+        .map(|(names, who, way_out)| {
+            let named: Vec<&str> = names.iter().take(NAMED).map(String::as_str).collect();
+            let named = named.join(", ");
+            format!("{who}, {} in all, such as {named}: {way_out}", names.len())
+        })
+        .collect();
+    if told.is_empty() {
         return AgentCheck::ok(id, "nobody but root is in the group libvirt");
     }
-    let named: Vec<&str> = insiders.iter().take(NAMED).map(String::as_str).collect();
     AgentCheck::warn(
         id,
         format!(
-            "whoever is in the group libvirt has the rights of root over this server and its machines, {} in all, such as {}: gpasswd --delete <name> libvirt takes one out",
-            insiders.len(),
-            named.join(", ")
+            "whoever is in the group libvirt has the rights of root over this server and its machines; {}",
+            told.join("; ")
         ),
     )
 }
@@ -472,6 +491,7 @@ mod tests {
     use super::*;
     use crate::MachineId;
     use crate::errors::EXISTS;
+    use crate::facts::Insiders;
     use crate::files::temporary;
     use crate::hypervisor::{DomainReason, DomainState};
     use crate::ops::disk;
@@ -724,10 +744,19 @@ mod tests {
             rows.into_iter().find(|row| row.id == "access").unwrap()
         };
         assert_eq!(access().status, CheckStatus::Ok);
-        node.facts
-            .change(|facts| facts.insiders = Some(["ann".to_owned()].into()));
-        assert_eq!(access().status, CheckStatus::Warn);
-        assert!(access().detail.contains("such as ann:"));
+        let (joins, starts) = ("such as ann: gpasswd", "such as bob: usermod --gid");
+        for (members, at_home) in [(true, false), (false, true), (true, true)] {
+            let named = |is_there: bool, name: &str| is_there.then(|| name.to_owned());
+            let found = Insiders {
+                members: named(members, "ann").into_iter().collect(),
+                at_home: named(at_home, "bob").into_iter().collect(),
+            };
+            node.facts.change(|facts| facts.insiders = Some(found));
+            let row = access();
+            assert_eq!(row.status, CheckStatus::Warn);
+            assert_eq!(row.detail.contains(joins), members, "{}", row.detail);
+            assert_eq!(row.detail.contains(starts), at_home, "{}", row.detail);
+        }
         node.facts.change(|facts| facts.insiders = None);
         assert_eq!(access().status, CheckStatus::Warn);
     }

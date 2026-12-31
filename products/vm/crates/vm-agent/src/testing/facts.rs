@@ -1,10 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::held;
-use crate::facts::{BridgeFacts, Facts, MemoryFacts, StorageFacts};
+use crate::facts::{BridgeFacts, Facts, Insiders, MemoryFacts, StorageFacts};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeFacts {
@@ -18,7 +18,7 @@ pub struct NodeFacts {
     pub bridges: BTreeMap<String, BridgeFacts>,
     pub storage: StorageFacts,
     pub neighbours: BTreeMap<String, Vec<IpAddr>>,
-    pub insiders: Option<BTreeSet<String>>,
+    pub insiders: Option<Insiders>,
 }
 
 #[derive(Clone, Default)]
@@ -51,7 +51,7 @@ impl Default for NodeFacts {
                 free_mib: 1_000_000,
             },
             neighbours: BTreeMap::new(),
-            insiders: Some(BTreeSet::new()),
+            insiders: Some(Insiders::default()),
         }
     }
 }
@@ -103,7 +103,7 @@ impl Facts for FakeFacts {
         held(&self.0).neighbours.clone()
     }
 
-    fn insiders(&self) -> Option<BTreeSet<String>> {
+    fn insiders(&self) -> Option<Insiders> {
         held(&self.0).insiders.clone()
     }
 }

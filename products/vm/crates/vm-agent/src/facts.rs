@@ -52,7 +52,13 @@ pub trait Facts: Send + Sync {
 
     fn neighbours(&self) -> BTreeMap<String, Vec<IpAddr>>;
 
-    fn insiders(&self) -> Option<BTreeSet<String>>;
+    fn insiders(&self) -> Option<Insiders>;
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Insiders {
+    pub members: BTreeSet<String>,
+    pub at_home: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -197,7 +203,7 @@ impl Facts for LinuxFacts {
         found
     }
 
-    fn insiders(&self) -> Option<BTreeSet<String>> {
+    fn insiders(&self) -> Option<Insiders> {
         let whole = |name| {
             let text = self.read(name)?;
             u64::try_from(text.len())
@@ -208,7 +214,7 @@ impl Facts for LinuxFacts {
     }
 }
 
-fn insiders(groups: &str, accounts: &str) -> Option<BTreeSet<String>> {
+fn insiders(groups: &str, accounts: &str) -> Option<Insiders> {
     let accounts: Vec<(&str, &str, &str)> = accounts
         .lines()
         .filter_map(|line| match line.split(':').collect::<Vec<_>>()[..] {
@@ -216,27 +222,28 @@ fn insiders(groups: &str, accounts: &str) -> Option<BTreeSet<String>> {
             _ => None,
         })
         .collect();
-    let mut found = BTreeSet::new();
+    let is_named = |name: &str| {
+        let is_root = |(known, uid, _): &(&str, &str, &str)| *known == name && *uid == OF_ROOT;
+        !name.is_empty() && !accounts.iter().any(is_root)
+    };
+    let mut found = Insiders::default();
     for line in groups.lines() {
         let (number, members) = match line.split(':').collect::<Vec<_>>()[..] {
             [OF_LIBVIRT, _, number, members] => (number, members),
             [OF_LIBVIRT, ..] => return None,
             _ => continue,
         };
-        found.extend(members.split(',').map(str::trim));
+        let members = members.split(',').map(str::trim);
         let at_home = accounts.iter().filter(|(_, _, gid)| *gid == number);
-        found.extend(at_home.map(|(name, _, _)| *name));
+        let at_home = at_home.map(|(name, _, _)| *name);
+        found
+            .members
+            .extend(members.filter(|name| is_named(name)).map(str::to_owned));
+        found
+            .at_home
+            .extend(at_home.filter(|name| is_named(name)).map(str::to_owned));
     }
-    let is_root = |name: &str| {
-        let mut accounts = accounts.iter();
-        accounts.any(|(known, uid, _)| *known == name && *uid == OF_ROOT)
-    };
-    let named = found
-        .into_iter()
-        .filter(|name| !name.is_empty() && !is_root(name))
-        .map(str::to_owned)
-        .collect();
-    Some(named)
+    Some(found)
 }
 
 fn private<'a>(mut levels: impl Iterator<Item = &'a Path>, owner: u32) -> bool {
@@ -355,17 +362,23 @@ mod tests {
             ACCOUNTS,
             "root:x:0:0::/root:/bin/sh\nann:x:1000:1000::/:/bin/sh\nbob:x:1001:104::/:/bin/sh\nhalf\n",
         );
-        for (groups, named) in [
+        for (groups, members, at_home) in [
             (
                 "libvirt:x:104:root,ann,far\nkvm:x:105:eve\n",
-                vec!["ann", "bob", "far"],
+                vec!["ann", "far"],
+                vec!["bob"],
             ),
-            ("libvirt:x:106:\nlibvirt-qemu:x:104:\n", vec![]),
-            ("kvm:x:104:ann\n", vec![]),
+            ("libvirt:x:0:bob\n", vec!["bob"], vec![]),
+            ("libvirt:x:106:\nlibvirt-qemu:x:104:\n", vec![], vec![]),
+            ("kvm:x:104:ann\n", vec![], vec![]),
         ] {
             put(GROUPS, groups);
-            let found: Vec<String> = facts.insiders().unwrap().into_iter().collect();
-            assert_eq!(found, named, "{groups:?}");
+            let named = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect();
+            let expected = Insiders {
+                members: named(members),
+                at_home: named(at_home),
+            };
+            assert_eq!(facts.insiders(), Some(expected), "{groups:?}");
         }
         let long = "x".repeat(usize::try_from(FILE_LIMIT).unwrap());
         for unknown in ["libvirt:x:104\n", &long] {
