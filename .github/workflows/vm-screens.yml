@@ -1,0 +1,113 @@
+name: vm screens
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feat/**'
+    paths:
+      - '.github/workflows/vm-screens.yml'
+      - 'hack/vm-screens-stand/**'
+      - 'frontend/products/vm/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
+  screens:
+    name: the screen of a new machine in two languages and two themes
+    needs: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+
+    env:
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_FRONTEND: ${{ github.workspace }}/frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Wait for the services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+
+      - name: Build the shell the binary embeds
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Build keel with vm
+        run: cargo build -p keel-bin --no-default-features --features vm
+
+      - name: Install chromium
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Take the screens
+        timeout-minutes: 30
+        run: hack/vm-screens-stand/run.sh "${CARGO_TARGET_DIR:-target}/debug/keel"
+
+      - name: Upload the screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-screens
+          path: ${{ env.STAND_OUT }}/screens
+          if-no-files-found: ignore
+
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-vm-screens
+          path: ${{ env.STAND_OUT }}/*.log
+          if-no-files-found: ignore
