@@ -547,6 +547,14 @@ describe('the menu of a product', () => {
     expect(find(fixture, 'keel-menu-hits')).toBeNull();
   });
 
+  it('opens a found entry in the current tab of its product', async () => {
+    const { fixture } = await render();
+    await go(fixture, '/f/kube.node.list?cluster=c1');
+    await type(fixture, 'pods');
+    await click(fixture, hit(fixture, 'kube.pod.list'));
+    expect(tabIds()).toEqual(['/kube/resources/kube.pod.list']);
+  });
+
   it('leads a found entry to the list of all without any choice', async () => {
     const { fixture } = await render([]);
     await go(fixture, '/f/hosting.site.list');
@@ -1071,10 +1079,7 @@ describe('a branch of the menu that grows', () => {
     expect(url()).toBe(kindList(CERTIFICATES));
     await click(fixture, kindRow(fixture, ISSUERS));
     expect(url()).toBe(kindList(ISSUERS));
-    expect(tabIds()).toEqual([
-      '/kube/resources/kube.node.list',
-      '/kube/resources/kube.custom.list',
-    ]);
+    expect(tabIds()).toEqual(['/kube/resources/kube.custom.list']);
   });
 
   it('marks a list of its own in the branch only with the kind, and drops the kind there', async () => {

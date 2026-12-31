@@ -119,6 +119,30 @@ keelTest.describe('menu', () => {
     },
   );
 
+  keelTest(
+    'a click on another item keeps the number of tabs and its button adds one',
+    async ({ page, keel }, info) => {
+      await page.setViewportSize(WIDE);
+      await keel.asReseller();
+      await page.goto('/f/dns.zone.browse');
+      const tabs = page.locator('phx-tab-bar [role="tab"]');
+      await expect(menuItem(page, 'dns.zone.browse')).toHaveAttribute('aria-current', 'page');
+      const opened = await tabs.count();
+
+      await menuItem(page, 'dns.template.list').click();
+      await expect(page).toHaveURL(/\/f\/dns\.template\.list$/);
+      await expect(tabs).toHaveCount(opened);
+      await picture(page, info, 'same-tab');
+
+      const zones = page.locator('phx-sidebar phx-sidebar-item[data-func="dns.zone.browse"]');
+      await zones.hover();
+      await zones.getByRole('button', { name: 'Open in a new tab' }).click();
+      await expect(page).toHaveURL(/\/f\/dns\.zone\.browse$/);
+      await expect(tabs).toHaveCount(opened + 1);
+      await picture(page, info, 'new-tab');
+    },
+  );
+
   keelTest('the sign above the areas leads home', async ({ page, keel }) => {
     await keel.asAdmin();
     await page.goto('/f/keel.principal.list');

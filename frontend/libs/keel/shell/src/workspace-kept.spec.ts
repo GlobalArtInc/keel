@@ -345,6 +345,65 @@ describe('input kept by the workspace', () => {
     expect(TestBed.inject(Router).url).toBe(NOTES);
   });
 
+  it('a menu item that takes over a tab with input asks, Stay keeps it and Leave closes it', async () => {
+    await go(DRAFT);
+    type('kept');
+    const choose = (): Promise<boolean> =>
+      TestBed.inject(KeelWorkspace).openFunc({ func: 'demo.other.list', url: OTHER });
+
+    const refused = choose();
+    await settle();
+    await answer(false);
+    expect(await refused).toBe(false);
+    expect(ids()).toEqual([DRAFT]);
+    expect(TestBed.inject(Router).url).toBe(DRAFT);
+    expect(input().value).toBe('kept');
+
+    const accepted = choose();
+    await settle();
+    await answer(true);
+    expect(await accepted).toBe(true);
+    expect(ids()).toEqual([OTHER]);
+    expect(destroyed).toContain(made[0]);
+  });
+
+  it('a menu item asks about the input of a sleeping tab it takes over', async () => {
+    await go(DRAFT);
+    type('asleep');
+    await go(OTHER);
+    const workspace = TestBed.inject(KeelWorkspace);
+    const [, other] = TestBed.inject(PhxTabsService).tabs();
+    workspace.pin({ tab: other, pinned: true });
+
+    void workspace.openFunc({ func: 'demo.note.list', url: NOTES });
+    await settle();
+    await answer(true);
+    expect(ids()).toEqual([OTHER, '/notes']);
+    expect(destroyed).toContain(made[0]);
+  });
+
+  it('back over a taken over tab asks about the input of the current one', async () => {
+    TestBed.inject(Router).setUpLocationChangeListener();
+    const location = TestBed.inject(Location);
+    await go(DRAFT);
+    await TestBed.inject(KeelWorkspace).openFunc({ func: 'demo.other.list', url: OTHER });
+    await settle();
+    type('kept');
+
+    location.back();
+    await settle();
+    await answer(false);
+    expect(location.path()).toBe(OTHER);
+    expect(ids()).toEqual([OTHER]);
+    expect(input().value).toBe('kept');
+
+    location.back();
+    await settle();
+    await answer(true);
+    expect(location.path()).toBe(DRAFT);
+    expect(ids()).toEqual([DRAFT]);
+  });
+
   it('a second back while the question is open leaves the history whole', async () => {
     TestBed.inject(Router).setUpLocationChangeListener();
     const location = TestBed.inject(Location);
