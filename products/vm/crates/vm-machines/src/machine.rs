@@ -68,6 +68,10 @@ impl Model {
         self.want == State::Running.as_str()
     }
 
+    pub(crate) fn is_left_off(&self) -> bool {
+        self.state == State::Stopped.as_str() && self.is_meant_to_run()
+    }
+
     pub(crate) fn node(&self) -> keel::sdk::Result<Id> {
         self.node_id.parse().map_err(|_| self.unreadable("node"))
     }

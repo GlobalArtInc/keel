@@ -3533,7 +3533,9 @@ yet, it is not written any more: a creation ends with a whole machine that is of
 comes `off`; a stop sent earlier could reach the node before the start it is to undo. A stop that finds the operation
 just ended looks again and opens one of its own. For that it locks the machine, as every new operation does, and lets go
 of it, back to a savepoint, when another operation was faster, so nobody waits for an operation with the machine locked.
-The card and the list say with `operation.willStop` that the machine will be off at the end.
+The card and the list say with `operation.willStop` that the machine will be off at the end. A machine that is `stopped`
+without an open operation and is still meant to run has `leftOff.meantToRun` in both, and only such a one is offered to
+be powered off while it is off: the stop writes `want`, and the panel does not start the machine by itself any more.
 
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless

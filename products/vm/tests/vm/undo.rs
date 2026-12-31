@@ -27,7 +27,7 @@ use crate::run::{BACK, PUT_AGAIN, REFUSED, RUNNING, TASKS, UNDONE, base, given_u
 use crate::support::{PATIENCE, data, eventually, execute, rows};
 
 const CANCEL: &str = "vm.machine.cancel";
-const GET: &str = "vm.machine.get";
+pub const GET: &str = "vm.machine.get";
 const EVENTS: &str = "vm.machine.events";
 const LIST: &str = "vm.machine.list";
 const COMMITTED: &str = "vm.machine.error.committed";

@@ -77988,6 +77988,16 @@
                             }
                           ]
                         },
+                        "leftOff": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/VmMachineLeftOff"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "previousError": {
                           "type": [
                             "string",
@@ -94133,6 +94143,17 @@
           "willStop"
         ]
       },
+      "VmMachineLeftOff": {
+        "type": "object",
+        "properties": {
+          "meantToRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "meantToRun"
+        ]
+      },
       "VmMachineRow": {
         "type": "object",
         "properties": {
@@ -94191,6 +94212,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/VmMachineGoing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leftOff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VmMachineLeftOff"
               },
               {
                 "type": "null"

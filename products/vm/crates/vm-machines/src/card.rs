@@ -11,7 +11,7 @@ use keel_vm_nodes::api::NodeDirectory;
 use crate::close::CANCEL;
 use crate::delete::{CANNOT_DELETE, delete_action};
 use crate::operation::{self, OperationKind};
-use crate::power::{CANNOT_START, CANNOT_STOP};
+use crate::power::{CANNOT_START, CANNOT_STOP, LeftOff};
 use crate::state::State;
 use crate::view::{About, Card, Words, cards, clusters, is_admin, reached, system_of, systems};
 use crate::{disk, machine, power};
@@ -55,6 +55,7 @@ struct MachineView {
     state: State,
     state_tone: &'static str,
     operation: Option<Running>,
+    left_off: Option<LeftOff>,
     previous_error: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "admin" })))]
     detail: Option<String>,
@@ -190,6 +191,7 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
         };
         Some(words.reason(ended.error.as_deref()?, detail, &about))
     });
+    let left_off = LeftOff::of(&machine, open.as_ref());
     let operation = match open {
         Some(open) => Some(Running {
             kind: open.kind()?,
@@ -247,6 +249,7 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
         state,
         state_tone: tone_name(state.tone()),
         operation,
+        left_off,
         previous_error,
         detail,
         system: system_of(&machine, &systems),

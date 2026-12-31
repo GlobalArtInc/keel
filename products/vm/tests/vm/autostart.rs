@@ -1,4 +1,5 @@
 use keel::prelude::*;
+use keel::types::Context;
 use keel_testkit::{Who, tokio};
 use keel_vm_agent::hypervisor::{DomainReason, Hypervisor};
 use keel_vm_agent::names::MACHINE_START;
@@ -6,9 +7,10 @@ use keel_vm_agent::testing::Break;
 
 use crate::create::Site;
 use crate::observe::{DOUBT, OFF, ON, WANTED};
-use crate::power::{START, STOP};
+use crate::power::{LIST, START, STOP};
 use crate::run::REFUSED;
 use crate::support::{data, eventually, execute};
+use crate::undo::GET;
 
 pub const AGAIN: &str = "running running | create done start -, start done start - | \
     created,started,stopped,started";
@@ -23,6 +25,32 @@ impl Site {
         let machine = self.machine(name, json!({})).await;
         self.comes_to(machine, ON).await;
         machine
+    }
+
+    fn is_offered_to_stop(&self, screen: &str, shown: &Value) -> bool {
+        let registry = self.stand.panel.registry();
+        let screen = registry.function(screen).expect("a screen").descriptor();
+        let actions = &screen.ui.as_ref().expect("the look of the screen").actions;
+        let stop = actions.iter().find(|action| action.id == "stop");
+        let hidden_if = stop.and_then(|stop| stop.hidden_if.as_ref());
+        let seen = Context {
+            fields: shown.as_object().expect("an object").clone(),
+            ..Context::default()
+        };
+        let is_hidden = hidden_if.expect("a condition").eval(&seen);
+        !is_hidden.expect("a condition that is read")
+    }
+
+    async fn may_be_stopped(&self, machine: Id, left_off: Value) -> bool {
+        let list = self.stand.panel.call(Who::A1, LIST, json!({})).await;
+        let row = &data(&list)["data"][0];
+        let card = self.card(Who::A1, machine).await;
+        let [in_the_list, on_the_card] = [(LIST, row), (GET, &card)].map(|(screen, shown)| {
+            assert_eq!(shown["leftOff"], left_off, "{screen}");
+            self.is_offered_to_stop(screen, shown)
+        });
+        assert_eq!(in_the_list, on_the_card);
+        on_the_card
     }
 
     fn node_is_started_again(&self, boot: &str) {
@@ -103,6 +131,31 @@ async fn a_refused_start_is_not_tried_again_before_the_node_is_started_once_more
         "running running | {refused}, start done start - | created,started,stopped,failed,started"
     );
     site.comes_to(machine, &on).await;
+}
+
+#[tokio::test]
+async fn a_machine_the_panel_means_to_start_is_told_to_stay_off_and_no_boot_starts_it() {
+    let site = Site::roomy().await;
+    let machine = site.seen_running().await;
+    assert!(site.may_be_stopped(machine, Value::Null).await);
+    site.node_is_started_again("boot-1");
+    site.refuses_to_start();
+    site.stand.poll().await;
+    let refused = format!("create done start -, start failed start {REFUSED}");
+    let left_off = format!("stopped running | {refused} | created,started,stopped,failed");
+    site.comes_to(machine, &left_off).await;
+    let meant_to_run = json!({ "meantToRun": true });
+    assert!(site.may_be_stopped(machine, meant_to_run).await);
+
+    site.obeys(STOP, machine).await;
+    let off = format!(
+        "stopped stopped | {refused}, stop done off - | created,started,stopped,failed,stopped"
+    );
+    site.comes_to(machine, &off).await;
+    assert!(!site.may_be_stopped(machine, Value::Null).await);
+    site.node_is_started_again("boot-2");
+    site.stand.looked().await;
+    assert_eq!(site.power(machine).await, off);
 }
 
 #[tokio::test]
