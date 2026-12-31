@@ -38,6 +38,7 @@ const DAEMON: &str = "libvirt-daemon";
 const DRIVER: &str = "libvirt-daemon-driver-qemu";
 const AGENT_OF_A_GUEST: &str = "qemu-guest-agent";
 const OTHER_PROCESSORS: &str = "qemu-user";
+const NAMED: usize = 5;
 
 type Said<T> = Result<T, HypervisorError>;
 type Fault = (CheckStatus, String);
@@ -121,6 +122,7 @@ pub fn running(
         storages(&looked, until),
         bridges(parts, policy),
         hold(installed),
+        access(parts),
     ]
 }
 
@@ -344,6 +346,28 @@ fn hold(installed: Result<Installed, AgentOpError>) -> AgentCheck {
     }
 }
 
+fn access(parts: &Parts) -> AgentCheck {
+    let id = "access";
+    let Some(insiders) = parts.facts.insiders() else {
+        return AgentCheck::warn(
+            id,
+            "who is in the group libvirt is not known: /etc/group and /etc/passwd are not read",
+        );
+    };
+    if insiders.is_empty() {
+        return AgentCheck::ok(id, "nobody but root is in the group libvirt");
+    }
+    let named: Vec<&str> = insiders.iter().take(NAMED).map(String::as_str).collect();
+    AgentCheck::warn(
+        id,
+        format!(
+            "whoever is in the group libvirt has the rights of root over this server and its machines, {} in all, such as {}: gpasswd --delete <name> libvirt takes one out",
+            insiders.len(),
+            named.join(", ")
+        ),
+    )
+}
+
 impl Installed {
     pub fn of(listing: &str) -> Self {
         let mut found = Self::default();
@@ -523,7 +547,15 @@ mod tests {
             (CheckStage::Empty, vec![]),
             (
                 CheckStage::Running,
-                vec!["kvm", "libvirt", "isolation", "storages", "bridges", "hold"],
+                vec![
+                    "kvm",
+                    "libvirt",
+                    "isolation",
+                    "storages",
+                    "bridges",
+                    "hold",
+                    "access",
+                ],
             ),
         ] {
             let fine: Vec<_> = ids
@@ -681,6 +713,23 @@ mod tests {
             status(StorageFacts::default(), quick),
             Some(CheckStatus::Fail)
         );
+    }
+
+    #[test]
+    fn whoever_libvirt_lets_in_besides_root_is_a_warning_and_so_is_not_knowing_it() {
+        let (node, site) = (Node::new(), Site::new());
+        let scope = site.scope();
+        let access = || {
+            let rows = node.told(CheckStage::Running, Some(&scope), HELD);
+            rows.into_iter().find(|row| row.id == "access").unwrap()
+        };
+        assert_eq!(access().status, CheckStatus::Ok);
+        node.facts
+            .change(|facts| facts.insiders = Some(["ann".to_owned()].into()));
+        assert_eq!(access().status, CheckStatus::Warn);
+        assert!(access().detail.contains("such as ann:"));
+        node.facts.change(|facts| facts.insiders = None);
+        assert_eq!(access().status, CheckStatus::Warn);
     }
 
     #[test]

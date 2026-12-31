@@ -17,7 +17,7 @@ use keel_vm_agent::policy::{BridgePolicy, NodePolicy};
 use crate::bridges;
 use crate::section::{self, BRIDGES, OWN, STORAGES};
 
-const PACKAGES: [Package; 9] = [
+const PACKAGES: [Package; 10] = [
     package(LIBVIRT),
     package("libvirt-daemon-driver-qemu"),
     package("libvirt-clients"),
@@ -27,6 +27,7 @@ const PACKAGES: [Package; 9] = [
     package("apparmor"),
     package("nftables"),
     package("xfsprogs"),
+    package("openssh-client"),
 ];
 const LIBVIRT: &str = "libvirt-daemon";
 const AGENT: Service = Service {

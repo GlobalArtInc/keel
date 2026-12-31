@@ -27,7 +27,7 @@ for word; do
   case $word in
     libvirt*) about="libvirt install installed 12.9.0-1~bpo13+1" ;;
     qemu*) about="qemu install installed 1:11.1.4+ds-1~bpo13+2" ;;
-    ovmf | apparmor | nftables | xfsprogs) about="$word install installed 1" ;;
+    ovmf | apparmor | nftables | xfsprogs | openssh-client) about="$word install installed 1" ;;
     *) continue ;;
   esac
   echo "$word $about" >>"$system/packages"
