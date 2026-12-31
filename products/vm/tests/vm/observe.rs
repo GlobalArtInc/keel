@@ -147,12 +147,42 @@ async fn a_machine_that_is_off_since_its_node_was_started_again_is_still_meant_t
         let machine = site.seen_running().await;
         let node = &site.stand.node;
         node.facts().change(|facts| facts.boot_id = boot);
-        site.goes_off(machine, DomainReason::Unknown);
+        site.goes_off(machine, DomainReason::Guest);
         site.stand.looked().await;
         site.stand.looked().await;
         assert_eq!(site.power(machine).await, WANTED);
         assert_eq!(calls(node, MACHINE_START), 1);
     }
+}
+
+#[tokio::test]
+async fn a_machine_that_went_off_without_somebody_doing_it_is_still_meant_to_run() {
+    for reason in [DomainReason::Unknown, DomainReason::Failed] {
+        let site = Site::at_work().await;
+        let machine = site.seen_running().await;
+        site.goes_off(machine, reason);
+        site.stand.looked().await;
+        assert_eq!(site.power(machine).await, WANTED, "{reason:?}");
+    }
+}
+
+#[tokio::test]
+async fn what_a_node_says_after_it_was_started_again_in_the_middle_of_a_poll_is_not_used() {
+    let site = Site::at_work().await;
+    let machine = site.seen_running().await;
+    let node = &site.stand.node;
+    site.goes_off(machine, DomainReason::Guest);
+    let mut held = held_at(node.hypervisor(), HypervisorCall::Description);
+    let in_between = async {
+        held.is_reached().await;
+        let boot = Some("another-boot".to_owned());
+        node.facts().change(|facts| facts.boot_id = boot);
+        held.let_go();
+    };
+    tokio::join!(site.stand.poll(), in_between);
+    assert_eq!(site.power(machine).await, ON);
+    site.stand.poll().await;
+    assert_eq!(site.power(machine).await, WANTED);
 }
 
 #[tokio::test]

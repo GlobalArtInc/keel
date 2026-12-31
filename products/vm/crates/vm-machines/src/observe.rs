@@ -45,7 +45,7 @@ struct Known {
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct Seen {
     is_running: bool,
-    has_failed: bool,
+    is_deliberate: bool,
     boot: Option<String>,
 }
 
@@ -69,7 +69,7 @@ impl Seen {
         let is_ours = machine.described && machine.epoch == Some(epoch);
         is_ours.then(|| Self {
             is_running,
-            has_failed: machine.reason == DomainReason::Failed,
+            is_deliberate: matches!(machine.reason, DomainReason::Guest | DomainReason::Host),
             boot: boot.map(str::to_owned),
         })
     }
@@ -110,7 +110,10 @@ impl Known {
     }
 
     fn was_switched_off(&self, seen: &Seen) -> bool {
-        self.differs_from(seen) && !seen.is_running && !seen.has_failed && self.is_of_the_boot(seen)
+        self.differs_from(seen)
+            && !seen.is_running
+            && seen.is_deliberate
+            && self.is_of_the_boot(seen)
     }
 }
 
@@ -326,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_went_off_is_meant_to_be_off_only_when_the_node_ran_on_and_it_did_not_fail() {
+    fn a_machine_that_went_off_is_meant_to_be_off_only_when_the_node_ran_on_and_somebody_did_it() {
         for (state, seen_boot, reason, boot, is_accepted) in [
             (
                 State::Running,
@@ -347,7 +350,7 @@ mod tests {
                 Some(BOOT),
                 DomainReason::Unknown,
                 Some(BOOT),
-                true,
+                false,
             ),
             (
                 State::Running,

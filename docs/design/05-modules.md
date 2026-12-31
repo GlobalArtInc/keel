@@ -3562,15 +3562,17 @@ not deleted or meant to be, and asks nothing when there are none:
 | it is paused or on its way down, its state is not known, it is not described, has another epoch or is not there | any | nothing |
 
 Nothing is sent to the node, so a machine that is off is started by a person. What a machine is meant to be changes in
-two cases. One that went off, did not fail, and whose node has not been started again since the panel last saw the two
-together was switched off from inside or by somebody on the node, and `want` is `stopped`. For this the look keeps the
-boot of the node with the machine, `vm_machine.seen_boot`, and writes it when it is another one. When the node was
-started again, does not say which boot it has or says that the machine failed, `want` stays: the machine is off and is
-still meant to run. One that was `stopped` and runs was started past the panel, and `want` is `running`, unless the
-machine has `hold`. One that was `unknown` and runs keeps its `want`, which is the last thing the customer asked for.
+two cases. One is a machine that went off for the reason `guest` or `host`, switched off from inside or by somebody on
+the node, while its node has not been started again since the panel last saw the two together: `want` is `stopped`. For
+this the look keeps the boot of the node with the machine, `vm_machine.seen_boot`, and writes it when it is another one.
+When the node was started again or does not say which boot it has, and when the reason is any other, a failure, a saved
+machine, one that libvirt ended itself or one it knows nothing about, `want` stays: the machine is off and is still meant
+to run. The other is a machine that was `stopped` and runs: it was started past the panel, and `want` is `running`,
+unless the machine has `hold`. One that was `unknown` and runs keeps its `want`, which is the last thing the customer
+asked for.
 
-The answer counts only as a whole. When a page does not come, or carries another boot than the poll did, nothing of it is
-used until the next look. For every machine with news the internal function `vm.machine.observe` locks the row of the
+For this look the answer counts only as a whole. When a page does not come, or carries another boot than the poll did, it
+changes no machine, and the next look tries again. For every machine with news the internal function `vm.machine.observe` locks the row of the
 machine and reads it again: the epoch, the state, the kept boot and the number of its operations have to be those the
 look began with, so an operation that began in between, even one that has ended by now, makes the answer too old. A
 change of the state is one event of the history, `started` or `stopped` with the reason `vm.machine.seen.running` or
@@ -3587,15 +3589,18 @@ that starts the machine sets it, and so does a look that sees a machine without 
 After that look the module finds the machines whose settings disk it has to deal with: they are `running` to the panel,
 are not meant to be deleted, are not sealed, have no open operation, and either have no count or have run for long enough
 with no seal in the queue. What the node said of its machines a moment ago is used for them, and it is asked only for the
-pages that were not read yet:
+pages that were not read yet. Every page that came counts here, also when the one after it did not:
 
 | What the node says of the machine | With a count that is over | Without a count |
 |-----------------------------------|---------------------------|-----------------|
 | it runs, with the epoch the panel knows | the task `vm.machine.seal` is put in the queue | the count begins now |
-| it is off, paused, on its way down or not there | `started_at` is cleared | nothing |
+| it is paused, on its way down, off or not there | `started_at` is cleared | nothing |
 | it runs with another epoch, or its state is not known | nothing | nothing |
 
-So a machine that was off and was started again past the panel counts from the moment the node was seen to run it.
+A machine that is off is rarely met here. The look before has made it `stopped` by then, unless it could not use the
+answer of the node or the machine is not described or has another epoch. A `stopped` machine keeps its old `started_at`,
+which counts for nothing: a start and a look that sees it run write a new one. So a machine that was off and was started
+again past the panel counts from the moment the node was seen to run it.
 
 One look writes to twenty machines at most and leaves the rest to the next one; a machine about which there is nothing
 to write takes none of these places and leaves no line in the audit. For each of the others the internal function
