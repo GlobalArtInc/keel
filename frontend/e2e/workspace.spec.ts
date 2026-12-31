@@ -263,8 +263,10 @@ test.describe('workspace', () => {
       'aria-label',
       `${ZONES_TAB} \u00b7 \u201c${second.name}\u201d`,
     );
+    await expect(zoneRow(page, second.name)).toHaveCount(1);
     await picture(page, info, 'equal');
 
+    await page.emulateMedia({ colorScheme: 'dark' });
     await dnsTabs(page).last().locator('.tab__close-button').click();
     await expect(dnsTabs(page)).toHaveCount(1);
     await expect(dnsTabs(page)).toHaveAttribute('aria-label', ZONES_TAB);
