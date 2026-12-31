@@ -143,6 +143,25 @@ keelTest.describe('menu', () => {
     },
   );
 
+  keelTest(
+    'the tab of a section is named after the item it shows',
+    async ({ page, keel }, info) => {
+      await page.setViewportSize(WIDE);
+      await keel.asAdmin();
+      await page.goto('/f/keel.principal.list');
+      const tabs = page.locator('phx-tab-bar [role="tab"]');
+      const current = page.locator('phx-tab-bar [role="tab"][aria-selected="true"]');
+      await expect(current).toHaveText('Users');
+      const opened = await tabs.count();
+
+      await menuItem(page, 'keel.account.list').click();
+      await expect(page).toHaveURL(/\/f\/keel\.account\.list$/);
+      await expect(current).toHaveText('Accounts');
+      await expect(tabs).toHaveCount(opened);
+      await picture(page, info, 'tab-name');
+    },
+  );
+
   keelTest('the sign above the areas leads home', async ({ page, keel }) => {
     await keel.asAdmin();
     await page.goto('/f/keel.principal.list');

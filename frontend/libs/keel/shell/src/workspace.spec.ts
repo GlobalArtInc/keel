@@ -424,7 +424,7 @@ describe('the open pages workspace', () => {
     expect(tabs().activeId()).toBe('/dns/zones');
 
     keel.retitle('dns.zone.list', 'DNS', true);
-    expect(tab('/dns/zones').label).toBe('Zone section');
+    expect(tab('/dns/zones').label).toBe('Zones');
     keel.retitle('dns.zone.list', 'DNS', true, true);
     expect(tab('/dns/zones').label).toBe('DNS');
     keel.retitle('dns.zone.list', 'Zones');
@@ -750,17 +750,82 @@ describe('the open pages workspace', () => {
     expect(tab('home').label).toBe('Обзор');
   });
 
-  it('a function of a section opens the tab of the section with its label, and its sibling tabs stay in it', async () => {
+  it('a function of a section opens the tab of the section under its name, and its siblings stay in it', async () => {
     payload.set(bootAs(ADMIN, [], SECTIONED));
     workspace();
     await go('/f/dns.zone.list');
     await go('/f/dns.zone.edit');
     expect(ids()).toEqual(['/dns/zones']);
     expect(tab('/dns/zones')).toMatchObject({
-      label: 'Zone section',
+      label: 'Edit zone',
       data: { url: '/f/dns.zone.edit', func: 'dns.zone.edit' },
     });
     expect(tabs().activeId()).toBe('/dns/zones');
+  });
+
+  it('a section tab takes the name and icon of the entry open in it, Back and Forward included', async () => {
+    const items = SECTIONED.flatMap((group) => group.items).map((section) => ({
+      ...section,
+      icon: 'globe',
+      children: (section.children ?? []).map((child) =>
+        child.func === 'dns.record.list' ? { ...child, icon: 'database' } : child,
+      ),
+    }));
+    payload.set(
+      bootAs(
+        ADMIN,
+        [],
+        SECTIONED.map((group) => ({ ...group, items })),
+      ),
+    );
+    workspace();
+    TestBed.inject(Router).setUpLocationChangeListener();
+    const shown = (): unknown[] => [ids(), tab('/dns/zones').label, tab('/dns/zones').icon];
+    await go('/f/dns.zone.list');
+    expect(shown()).toEqual([['/dns/zones'], 'Zones', 'globe']);
+    await go('/f/dns.record.list');
+    expect(shown()).toEqual([['/dns/zones'], 'Records', 'database']);
+
+    await travel(-1);
+    expect(shown()).toEqual([['/dns/zones'], 'Zones', 'globe']);
+    await travel(1);
+    expect(shown()).toEqual([['/dns/zones'], 'Records', 'database']);
+  });
+
+  it('a name given by a screen and its mark stay with the function and go with another one', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    keel.retitle('dns.zone.list', 'DNS', true, true);
+    await go('/f/dns.zone.list?page=2');
+    expect(tab('/dns/zones').label).toBe('DNS');
+    expect(tab('/dns/zones').data).toMatchObject({ failed: true });
+
+    await go('/f/dns.zone.edit');
+    expect(tab('/dns/zones').label).toBe('Edit zone');
+    expect(tab('/dns/zones').data).not.toHaveProperty('failed');
+  });
+
+  it('a section tab saved under the name of its section takes the name of its entry unless it failed', async () => {
+    payload.set(bootAs(ADMIN, [], SECTIONED));
+    const saved = (id: string, screen: string, failed?: boolean): PhxTab => ({
+      id,
+      label: 'Zone section',
+      data: { url: `/f/${screen}`, func: screen, lastActive: 1, failed },
+    });
+    store(ADMIN, [
+      saved('/dns/zones', 'dns.zone.edit'),
+      saved('/dns/zones?_tab=2', 'dns.record.list'),
+      saved('/dns/zones?_tab=3', 'dns.zone.list', true),
+      { ...v1Tab('/f/dns.zone.get?id=z1'), label: 'a.org' },
+    ]);
+    workspace();
+    await settle();
+    expect(
+      tabs()
+        .tabs()
+        .map((item) => item.label),
+    ).toEqual(['Edit zone', 'Records', 'Zone section', 'a.org']);
   });
 
   it('the id of a section tab is the section path whatever the query of its screens', async () => {

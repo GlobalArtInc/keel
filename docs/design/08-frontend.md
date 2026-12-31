@@ -1160,8 +1160,11 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   pinned, and the login, logout and unknown routes, the modals and the drawers create none. A tab is titled by its menu entry; a function of a menu section, an entry
   of it at any depth or the `all` list of its switcher, lives in one workspace
   tab whose id is the section's
-  path (with its `_tab` number, below) and whose title is the section's label, so moving inside the
-  section replaces the route of that workspace tab, and the saved list state of such a screen is
+  path (with its `_tab` number, below) and whose title and icon are those of the entry open in it
+  (of the branch for `growth.to`, of the list of all for `all`), so moving inside the section
+  replaces the route of that workspace tab and renames it at once, Back and Forward included. A name
+  a screen gave the tab stays while the function stays; a stored tab of a section that is not
+  `failed` takes the name of its entry when it is read. The saved list state of such a screen is
   kept per function, or per kind in a growing branch. A section with `own_menu` is different: every
   function of its menu, the list a growing branch opens included, has a tab of its own, whose id is
   the section's path and the function, `/<path>/<func>` (with its `_tab` number), and whose title is
@@ -1212,8 +1215,8 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   open tabs while it is not filtered, and between the list and the strip: a row dropped on the strip
   lands there, and a tab held over the counter opens the list to be dropped into it. In a row of the
   list Alt with Up or Down moves the block.
-- A tab of a menu entry carries the icon of the entry (`home` its own, `house`); in a section with
-  `own_menu` that of the entry, else of the nearest branch above it that has one, else of the
+- A tab of a menu entry carries the icon of the entry (`home` its own, `house`); in a section it is
+  that of the entry open in the tab, else of the nearest branch above it that has one, else of the
   section. A child carries none. A page opened from another page (`KeelNavigation.screen` or `.object`: a child
   action, a link, a row action, announced through `expectChild` just before the navigation) is the
   child of that tab: it has the same `group` and stands right behind it, so the neighbouring tabs of

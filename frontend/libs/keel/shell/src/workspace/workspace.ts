@@ -816,7 +816,21 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       const opener = data.opener ?? (existing === undefined ? null : openerOf(existing));
       const kept = tabData(data.url, data.func, data.lastActive, opener);
       const previous = existing === undefined ? null : dataOf(existing);
-      this.tabs.update(candidate.id, { data: marked(kept, previous) });
+      if (
+        previous !== null &&
+        previous.func !== data.func &&
+        this.isSectionTab({ ...candidate, data })
+      ) {
+        const block = previousInBlock(this.tabs.tabs(), candidate.id) !== null;
+        const icon = block ? null : this.iconOf(data.func);
+        this.tabs.update(candidate.id, {
+          label: candidate.label,
+          icon: icon ?? undefined,
+          data: kept,
+        });
+      } else {
+        this.tabs.update(candidate.id, { data: marked(kept, previous) });
+      }
     } else if (candidate.fixed) {
       this.tabs.open({ ...candidate, data }, false);
     } else {
@@ -1101,7 +1115,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     if (section === null) {
       return menu.flatMap((group) => group.items).find((item) => item.func === func) ?? null;
     }
-    return section.own_menu === true ? sectionEntry(section, func) : section;
+    return sectionEntry(section, func);
   }
 
   private rehomed(tab: WorkspaceTab): WorkspaceTab {
@@ -1124,6 +1138,14 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     } catch {
       return tab;
     }
+  }
+
+  private underEntry(tab: WorkspaceTab): WorkspaceTab {
+    const { func, failed } = tab.data;
+    const item = func === null || failed === true ? null : this.itemOf(func);
+    return item === null || !this.isSectionTab(tab)
+      ? tab
+      : { ...tab, label: item.label, data: { ...tab.data, provisional: undefined } };
   }
 
   private namesItself(tab: PhxTab): boolean {
@@ -1177,11 +1199,12 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const state = renamedState(key === null ? emptyState() : readState(key), (tab) =>
       this.rehomed(tab),
     );
-    this.tabs.tabs.set(this.dressed(state.tabs));
+    const restored = state.tabs.map((tab) => this.underEntry(tab));
+    this.tabs.tabs.set(this.dressed(restored));
     this.tabs.activeId.set(null);
     this.lists.set(state.lists);
     this.arrive(this.router.url, null);
-    this.repair(state.tabs);
+    this.repair(restored);
     this.translateKeyLabels();
   }
 

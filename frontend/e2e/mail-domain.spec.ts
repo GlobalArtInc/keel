@@ -28,7 +28,7 @@ function selectedTab(page: Page): Locator {
 }
 
 function listTab(page: Page): Locator {
-  return page.locator('phx-tab-bar').getByRole('tab', { name: 'Mail', exact: true });
+  return page.locator('phx-tab-bar').getByRole('tab', { name: 'Mail domains', exact: true });
 }
 
 function domainPage(page: Page): Locator {
