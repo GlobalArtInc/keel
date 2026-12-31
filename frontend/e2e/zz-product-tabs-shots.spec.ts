@@ -5,7 +5,13 @@ import { areaLink } from './system-menu';
 
 const WIDE = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
-const OTHERS = ['dns.zone.browse', 'dns.template.list', 'hosting.site.list', 'settings.list'];
+const OTHERS = [
+  'dns.zone.browse',
+  'dns.report.zones',
+  'dns.template.list',
+  'settings.list',
+  'note.list',
+];
 const KUBE = [
   'kube.cluster.overview',
   'kube.node.list',

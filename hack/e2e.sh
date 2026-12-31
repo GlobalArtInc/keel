@@ -490,6 +490,7 @@ smtp_host=${smtp_host%:*}
 
 keel_ok "$site/enable.out" product enable demo
 keel_ok "$site/enable-dns.out" product enable dns
+keel_ok "$site/enable-kube.out" product enable kube || echo "kube stays off"
 start_serve
 keel_ok "$site/rate.json" ctl settings.set key=auth.rate.guest_per_minute value=$guest_per_minute
 keel_ok "$site/shell-url.json" ctl settings.set key=auth.shell_url "value=$scheme://127.0.0.1:$port"
