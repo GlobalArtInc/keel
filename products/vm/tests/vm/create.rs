@@ -84,7 +84,7 @@ impl Site {
         let pool = pool(&stand, network, "192.0.2.0/29", json!({})).await;
         let pool6 = pool_of(&stand, network, "2001:db8::/64").await;
         Self {
-            stand,
+            stand: stand.polled_by_hand().await,
             image,
             network,
             pool,

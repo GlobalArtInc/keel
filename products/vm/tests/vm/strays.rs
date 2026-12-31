@@ -59,7 +59,7 @@ impl Stand {
 #[tokio::test]
 async fn a_file_a_deleted_image_left_in_a_storage_that_was_not_offered_goes_after_a_day_with_a_record()
  {
-    let stand = Stand::tended().await;
+    let stand = Stand::tended().await.polled_by_hand().await;
     let kept = FakeImage::new("kept", DISK_MIB);
     stand.image("kept", &kept).await;
     stand.arrives(&kept, &["local ready -"]).await;
@@ -86,7 +86,7 @@ async fn a_file_a_deleted_image_left_in_a_storage_that_was_not_offered_goes_afte
 
 #[tokio::test]
 async fn a_silence_of_more_than_half_an_hour_begins_the_day_of_a_file_left_behind_again() {
-    let stand = Stand::tended().await;
+    let stand = Stand::tended().await.polled_by_hand().await;
     stand.looked().await;
     let file = FakeImage::new("base", DISK_MIB);
     let path = stand.node.storage().join("images").join(file_of(&file));
@@ -106,7 +106,7 @@ async fn a_silence_of_more_than_half_an_hour_begins_the_day_of_a_file_left_behin
 
 #[tokio::test]
 async fn a_storage_is_asked_for_its_images_once_in_five_minutes_however_often_the_node_is_polled() {
-    let stand = Stand::tended().await;
+    let stand = Stand::tended().await.polled_by_hand().await;
     stand.looked().await;
     let asked = calls(&stand.node, IMAGE_LIST);
     let second = TimeDelta::seconds(1);
@@ -119,7 +119,7 @@ async fn a_storage_is_asked_for_its_images_once_in_five_minutes_however_often_th
 
 #[tokio::test]
 async fn a_file_left_behind_stays_when_an_image_needs_it_again_before_the_day_is_over() {
-    let stand = Stand::tended().await;
+    let stand = Stand::tended().await.polled_by_hand().await;
     let kept = FakeImage::new("kept", DISK_MIB);
     stand.image("kept", &kept).await;
     stand.arrives(&kept, &["local ready -"]).await;
@@ -138,7 +138,7 @@ async fn a_file_left_behind_stays_when_an_image_needs_it_again_before_the_day_is
 #[tokio::test]
 async fn an_image_added_while_a_file_of_its_sum_goes_is_brought_after_it_and_stays() {
     for side in [Break::Before, Break::After] {
-        let stand = Stand::tended().await;
+        let stand = Stand::tended().await.polled_by_hand().await;
         stand.looked().await;
         let file = FakeImage::new("base", DISK_MIB);
         let path = stand.node.storage().join("images").join(file_of(&file));

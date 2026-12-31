@@ -34,7 +34,8 @@ pub const IMAGES: &str =
     "SELECT name || ' ' || state || ' ' || min_disk_mib FROM vm_image ORDER BY 1";
 const COPIES: &str = "SELECT to_json(copy)::text FROM vm_image_copy copy";
 const INTERRUPTED: &str = "vm.image.error.interrupted";
-const NO_LOOK_AFTER_A_POLL: &str = "UPDATE vm_node SET answered = asked + 1000000";
+pub const NO_LOOK_AFTER_A_POLL: &str = "UPDATE vm_node SET answered = asked + 1000000";
+const ASKED: &str = "SELECT asked::text FROM vm_node";
 
 static MIRRORS: ModuleDef = ModuleDef {
     id: "vm_test_mirrors",
@@ -54,7 +55,7 @@ static LOOKS: ModuleDef = ModuleDef {
     id: "vm_test_looks",
     version: "0.0.1",
     sdk: VERSION,
-    requires: &["vm_image"],
+    requires: &["vm"],
     migrations: None,
     init: |r| {
         let looks = Arc::new(Looks::default());
@@ -170,9 +171,17 @@ impl Stand {
         let Self { node, panel } = self;
         let key = panel.key().clone();
         let database = panel.stop().await;
+        let asked = database.rows(ASKED).await;
         let next = configured(&node).database(database).key(key);
         let panel = change(next).boot().await;
+        let is_begun = async || rows(&panel, ASKED).await != asked;
+        eventually("the first poll of the panel", is_begun).await;
         Self { node, panel }
+    }
+
+    pub async fn polled_by_hand(self) -> Self {
+        execute(&self.panel, NO_LOOK_AFTER_A_POLL).await;
+        self.restarted().await
     }
 
     pub fn looks(&self) -> usize {
