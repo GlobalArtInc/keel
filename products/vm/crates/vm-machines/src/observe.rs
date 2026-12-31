@@ -105,6 +105,10 @@ impl Known {
         self.differs_from(seen) || (seen.boot.is_some() && !self.is_of_the_boot(seen))
     }
 
+    fn was_switched_on(&self, seen: &Seen) -> bool {
+        self.state == State::Stopped.as_str() && seen.is_running
+    }
+
     fn was_switched_off(&self, seen: &Seen) -> bool {
         self.differs_from(seen) && !seen.is_running && !seen.has_failed && self.is_of_the_boot(seen)
     }
@@ -198,9 +202,9 @@ async fn kept(call: &Call<Sight>) -> Result<()> {
     let tx = call.tx()?;
     within_transaction(tx)?;
     let row = machine::Entity::find_by_id(machine.to_string());
-    if row.lock_exclusive().one(tx).await?.is_none() {
+    let Some(row) = row.lock_exclusive().one(tx).await? else {
         return Ok(());
-    }
+    };
     let still = observed(node)
         .filter(machine::Column::Id.eq(machine.to_string()))
         .into_model::<Known>()
@@ -226,6 +230,9 @@ async fn kept(call: &Call<Sight>) -> Result<()> {
     }
     if known.was_switched_off(seen) {
         change.want = Set(State::Stopped.as_str().to_owned());
+    }
+    if known.was_switched_on(seen) && !row.hold {
+        change.want = Set(State::Running.as_str().to_owned());
     }
     let row = change.update(tx).await?;
     if !is_changed {

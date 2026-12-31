@@ -3562,11 +3562,12 @@ not deleted or meant to be, and asks nothing when there are none:
 | it is paused or on its way down, its state is not known, it is not described, has another epoch or is not there | any | nothing |
 
 Nothing is sent to the node, so a machine that is off is started by a person. What a machine is meant to be changes in
-one case: it went off, did not fail, and its node has not been started again since the panel last saw the two
-together. Then the guest was switched off from inside or somebody did it on the node, and `want` is `stopped`. For this
-the look keeps the boot of the node with the machine, `vm_machine.seen_boot`, and writes it when it is another one. When
-the node was started again, does not say which boot it has or says that the machine failed, `want` stays: the machine is
-off and is still meant to run. A machine that was started past the panel keeps its `want` too.
+two cases. One that went off, did not fail, and whose node has not been started again since the panel last saw the two
+together was switched off from inside or by somebody on the node, and `want` is `stopped`. For this the look keeps the
+boot of the node with the machine, `vm_machine.seen_boot`, and writes it when it is another one. When the node was
+started again, does not say which boot it has or says that the machine failed, `want` stays: the machine is off and is
+still meant to run. One that was `stopped` and runs was started past the panel, and `want` is `running`, unless the
+machine has `hold`. One that was `unknown` and runs keeps its `want`, which is the last thing the customer asked for.
 
 The answer counts only as a whole. When a page does not come, or carries another boot than the poll did, nothing of it is
 used until the next look. For every machine with news the internal function `vm.machine.observe` locks the row of the

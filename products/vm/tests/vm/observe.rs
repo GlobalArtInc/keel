@@ -93,7 +93,7 @@ async fn a_machine_started_past_the_panel_is_shown_so_and_sealed_after_a_quarter
 
     site.is_started_by_hand(machine);
     site.stand.looked().await;
-    let on = "running stopped | create done start - | created,started,stopped,started";
+    let on = "running running | create done start - | created,started,stopped,started";
     assert_eq!(site.power(machine).await, on);
     assert_eq!(
         site.row(LAST).await,
@@ -121,6 +121,23 @@ async fn a_machine_whose_state_is_not_known_gets_the_one_the_node_sees() {
     site.stand.looked().await;
     let off = "stopped stopped | create done start - | created,started,started,stopped";
     assert_eq!(site.power(machine).await, off);
+}
+
+#[tokio::test]
+async fn a_machine_that_is_held_or_was_unknown_runs_and_is_meant_to_be_what_it_was() {
+    for change in ["hold = true", "state = 'unknown'"] {
+        let site = Site::at_work().await;
+        let machine = site.seen_running().await;
+        site.goes_off(machine, DomainReason::Guest);
+        site.stand.looked().await;
+        assert_eq!(site.power(machine).await, OFF);
+        let update = format!("UPDATE vm_machine SET {change}");
+        execute(&site.stand.panel, &update).await;
+        site.is_started_by_hand(machine);
+        site.stand.looked().await;
+        let on = "running stopped | create done start - | created,started,stopped,started";
+        assert_eq!(site.power(machine).await, on, "{change}");
+    }
 }
 
 #[tokio::test]
