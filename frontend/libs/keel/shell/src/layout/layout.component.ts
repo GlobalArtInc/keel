@@ -40,6 +40,7 @@ import { HOME_URL } from '../guard';
 import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
 import { KeelTabAreas } from '../workspace/tab-areas';
+import { KeelChoiceNames } from '../workspace/tab-details';
 import { KeelWorkspace } from '../workspace/workspace';
 import type { AreaLink, MenuHit } from './area-view';
 import { areaOfFunc } from './areas';
@@ -288,11 +289,12 @@ export function plainClick(event: MouseEvent): boolean {
       <phx-tab-bar
         phxTabBar
         [attr.inert]="outOfReach()"
-        [tabs]="tabAreas.strip()"
+        [tabs]="workspace.strip()"
         [activeId]="tabs.activeId()"
         [label]="tabsLabel()"
         [areaLabel]="areaLabel()"
         [otherAreas]="otherAreas()"
+        [closedTabs]="workspace.closedTabs()"
         [findLabel]="findLabel()"
         [closeAllLabel]="closeAllLabel()"
         arrangeable
@@ -303,6 +305,7 @@ export function plainClick(event: MouseEvent): boolean {
         (closeAll)="workspace.closeAll()"
         (move)="workspace.move($event)"
         (pin)="workspace.pin($event)"
+        (reopen)="workspace.restore($event.id)"
       >
         <button
           phxTabBarEnd
@@ -545,6 +548,20 @@ export class KeelLayoutComponent {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.dropAim());
+    const choices = inject(KeelProductChoices);
+    const names = inject(KeelChoiceNames);
+    effect(() => {
+      for (const func of this.workspace.wantedSwitchers()) {
+        const list = choices.of(func);
+        untracked(() => {
+          if (list === null) {
+            void choices.first(func);
+          } else {
+            names.learn(func, list.choices);
+          }
+        });
+      }
+    });
     effect(() => {
       if (this.searching()) {
         untracked(() => this.product.prepareSearch());
@@ -573,9 +590,11 @@ export class KeelLayoutComponent {
     return this.striped() && area !== undefined ? this.i18n.t(area.label) : null;
   });
   protected readonly otherAreas = computed((): PhxTabArea[] =>
-    this.tabAreas
-      .others()
-      .map(({ area, tabs }) => ({ id: area.id, label: this.i18n.t(area.label), tabs })),
+    this.tabAreas.others().map(({ area, tabs }) => ({
+      id: area.id,
+      label: this.i18n.t(area.label),
+      tabs: this.workspace.detailed(tabs),
+    })),
   );
   protected readonly findLabel = computed(() =>
     this.striped() ? this.i18n.t(FIND_ALL_KEY) : null,

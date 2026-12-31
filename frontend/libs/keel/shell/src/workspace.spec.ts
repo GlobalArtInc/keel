@@ -10,6 +10,7 @@ import { KeelWorkspace } from '@globalart/keel/shell';
 import { menuEntries, type MenuEntry } from './layout/sidebar';
 import type { WorkspaceTabData } from './workspace/state';
 import { KeelTabAreas } from './workspace/tab-areas';
+import { KeelChoiceNames } from './workspace/tab-details';
 import { KEEL_BOOT } from '@globalart/keel/testing';
 import { PhxTabsService, type PhxTab } from '@globalart/phoenix-ui';
 
@@ -100,6 +101,37 @@ const DEEP: BootMenuGroup[] = [
   },
 ];
 
+const NARROWED: BootMenuGroup[] = [
+  {
+    id: 'kube',
+    label: 'kube.group',
+    icon: 'ship-wheel',
+    items: [
+      {
+        path: 'kube/resources',
+        label: 'kube.section',
+        func: 'kube.pod.list',
+        own_menu: true,
+        switcher: {
+          label: 'kube.cluster',
+          func: 'kube.cluster.options',
+          param: 'cluster',
+          narrow: { label: 'kube.ns', func: 'kube.ns.options', param: 'ns' },
+        },
+        children: [
+          {
+            path: 'kube/resources/pods',
+            label: 'kube.pod.list.title',
+            func: 'kube.pod.list',
+            scoped: true,
+            narrowed: true,
+          },
+        ],
+      },
+    ],
+  },
+];
+
 const ROUTES: Routes = [
   { path: '', pathMatch: 'full', children: [] },
   { path: 'login', children: [] },
@@ -108,6 +140,9 @@ const ROUTES: Routes = [
 ];
 
 const LIST = { search: 'a', sort: null, filters: [], page: 2 };
+const PODS = '/f/kube.pod.list';
+const FIRST_PODS = '/kube/resources/kube.pod.list';
+const SECOND_PODS = `${FIRST_PODS}?_tab=2`;
 
 function principalAs(id: string): Boot['principal'] {
   const principal = KEEL_BOOT.one.principal;
@@ -245,6 +280,30 @@ function entryOf(menu: BootMenuGroup[], func: string): MenuEntry {
 async function settle(): Promise<void> {
   flush();
   await new Promise<void>((done) => setTimeout(done, 0));
+}
+
+function closedIds(): string[] {
+  return workspace()
+    .closedTabs()
+    .map((closed) => closed.id);
+}
+
+async function openPods(first: string, second: string): Promise<void> {
+  payload.set(bootAs(ADMIN, [], NARROWED));
+  workspace();
+  await go(`${PODS}?${first}`);
+  await go(`${PODS}?${second}&_tab=2`);
+}
+
+function detailsOfPods(): (string | undefined)[] {
+  const details = workspace().details();
+  return [details.get(FIRST_PODS), details.get(SECOND_PODS)];
+}
+
+async function openTwoZones(): Promise<void> {
+  await go('/f/dns.zone.list');
+  await go('/f/dns.zone.edit?id=z1');
+  await go('/f/dns.record.list');
 }
 
 function titledTab(
@@ -585,6 +644,191 @@ describe('the open pages workspace', () => {
     expect(ids()).toContain('/f/dns.zone.list?page=1');
     expect(ids()).not.toContain('/f/dns.zone.list?page=2');
     expect(keel.listState('/f/dns.zone.list?page=2', 'dns.zone.list')).toBeNull();
+    expect(closedIds()).toEqual(['/f/dns.zone.list?page=2']);
+  });
+
+  it('equal tabs are told apart by their narrowing, and a tab with a name of its own is left alone', async () => {
+    catalogue.set({ ...MESSAGES, 'keel.shell.menu.narrow_default': 'All but system' });
+    await openPods('cluster=c1&ns=monitoring', 'cluster=c1');
+
+    expect(detailsOfPods()).toEqual(['monitoring', 'All but system']);
+    expect(
+      workspace()
+        .strip()
+        .map((item) => item.detail),
+    ).toEqual(['monitoring', 'All but system']);
+    expect(tabs().tabs()[0]).not.toHaveProperty('detail');
+
+    workspace().close(tab(SECOND_PODS));
+    await settle();
+    expect(workspace().details().size).toBe(0);
+  });
+
+  it('equal tabs of two clusters are told apart by the name of the cluster once it is known', async () => {
+    await openPods('cluster=c1', 'cluster=c2');
+    expect(workspace().wantedSwitchers()).toEqual(['kube.cluster.options']);
+
+    TestBed.inject(KeelChoiceNames).learn('kube.cluster.options', [
+      { value: 'c1', label: 'production' },
+      { value: 'c2', label: 'staging' },
+    ]);
+
+    expect(detailsOfPods()).toEqual(['production', 'staging']);
+  });
+
+  it('equal tabs are numbered until a search or a filter tells them apart', async () => {
+    await openPods('cluster=c1&ns=flux', 'cluster=c1&ns=flux');
+    expect(detailsOfPods()).toEqual(['1', '2']);
+    expect(workspace().wantedSwitchers()).toEqual([]);
+
+    const filters = [{ key: 'state', value: 'failed' }];
+    workspace().saveListState(SECOND_PODS, 'kube.pod.list', { ...LIST, search: '', filters });
+    expect(detailsOfPods()).toEqual([undefined, 'failed']);
+
+    workspace().saveListState(FIRST_PODS, 'kube.pod.list', { ...LIST, search: 'api' });
+    expect(detailsOfPods()).toEqual(['\u201capi\u201d', undefined]);
+  });
+
+  it('a tab inside a block gets no detail and does not count as a repeated name', async () => {
+    workspace();
+    await go('/f/dns.zone.list');
+    await open('dns.zone.list', { id: 'z1' });
+
+    expect(tabs().tabs()).toHaveLength(2);
+    expect(workspace().details().size).toBe(0);
+  });
+
+  it('a closed tab says what tells it from the open one, never a bare number', async () => {
+    await openPods('cluster=c1&ns=monitoring', 'cluster=c1&ns=flux');
+    workspace().close(tab(SECOND_PODS));
+    await settle();
+    expect(workspace().closedTabs()).toMatchObject([{ detail: 'flux' }]);
+  });
+
+  it('a closed twin of an open tab gets no number for a detail', async () => {
+    workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.zone.list?_tab=2');
+
+    workspace().close(tab('/f/dns.zone.list?_tab=2'));
+    await settle();
+
+    expect(workspace().closedTabs()).toHaveLength(1);
+    expect(workspace().closedTabs()[0]).not.toHaveProperty('detail');
+  });
+
+  it('a closed tab comes back to its place with its list state', async () => {
+    const keel = workspace();
+    const edit = '/f/dns.zone.edit?id=z1';
+    await openTwoZones();
+    keel.saveListState(edit, 'dns.zone.edit', LIST);
+
+    keel.close(tab(edit));
+    await settle();
+    expect(keel.listState(edit, 'dns.zone.edit')).toBeNull();
+    expect(keel.closedTabs()).toMatchObject([{ id: edit, label: 'Edit zone' }]);
+
+    await expect(keel.restore(edit)).resolves.toBe(true);
+    await settle();
+    expect(ids()).toEqual(['/f/dns.zone.list', edit, '/f/dns.record.list']);
+    expect(tabs().activeId()).toBe(edit);
+    expect(url()).toBe(edit);
+    expect(keel.listState(edit, 'dns.zone.edit')).toEqual(LIST);
+    expect(keel.closedTabs()).toEqual([]);
+  });
+
+  it('a closed tab whose address is open again is gone to and forgotten', async () => {
+    const keel = workspace();
+    const edit = '/f/dns.zone.edit?id=z1';
+    await openTwoZones();
+    keel.close(tab(edit));
+    await settle();
+    await go(edit);
+    await go('/f/dns.zone.list');
+
+    await expect(keel.restore(edit)).resolves.toBe(true);
+    await settle();
+    expect(tabs().activeId()).toBe(edit);
+    expect(ids()).toHaveLength(3);
+    expect(keel.closedTabs()).toEqual([]);
+  });
+
+  it('closing the same address again lifts its record to the top', async () => {
+    const keel = workspace();
+    await openTwoZones();
+    keel.close(tab('/f/dns.zone.edit?id=z1'));
+    keel.close(tab('/f/dns.zone.list'));
+    await settle();
+    await go('/f/dns.zone.edit?id=z1');
+
+    keel.close(tab('/f/dns.zone.edit?id=z1'));
+    await settle();
+
+    expect(closedIds()).toEqual(['/f/dns.zone.edit?id=z1', '/f/dns.zone.list']);
+  });
+
+  it('a tab replaced from the menu and a failed one are not remembered', async () => {
+    workspace();
+    await go('/f/dns.zone.list');
+    await choose('dns.record.list');
+    expect(ids()).toEqual(['/f/dns.record.list']);
+    expect(closedIds()).toEqual([]);
+
+    workspace().retitle('dns.record.list', 'Not found', true, true);
+    workspace().close(tab('/f/dns.record.list'));
+    await settle();
+    expect(closedIds()).toEqual([]);
+  });
+
+  it('a closed tab of a function that left the menu is not offered until it is back', async () => {
+    const keel = workspace();
+    await openTwoZones();
+    keel.close(tab('/f/dns.record.list'));
+    await settle();
+
+    const [group] = MENU;
+    const items = group.items.filter((item) => item.func !== 'dns.record.list');
+    payload.set(bootAs(ADMIN, [], [{ ...group, items }]));
+    await settle();
+    expect(closedIds()).toEqual([]);
+    await expect(keel.restore('/f/dns.record.list')).resolves.toBe(false);
+
+    payload.set(bootAs(ADMIN));
+    expect(closedIds()).toEqual(['/f/dns.record.list']);
+  });
+
+  it('closed tabs are stored for each principal', async () => {
+    const keel = workspace();
+    await openTwoZones();
+    keel.close(tab('/f/dns.record.list'));
+    await settle();
+    await go('/login');
+
+    payload.set(bootAs(OTHER));
+    await settle();
+    expect(closedIds()).toEqual([]);
+
+    payload.set(bootAs(ADMIN));
+    await settle();
+    expect(closedIds()).toEqual(['/f/dns.record.list']);
+  });
+
+  it('closed records that do not parse are dropped and the tabs are kept', async () => {
+    localStorage.setItem(
+      KEY(ADMIN),
+      JSON.stringify({
+        v: 2,
+        tabs: [v1Tab('/f/dns.zone.list')],
+        active: null,
+        lists: {},
+        closed: [{ tab: v1Tab('/f/dns.record.list'), before: null }, 'x'],
+      }),
+    );
+    workspace();
+    await settle();
+
+    expect(ids()).toEqual(['/f/dns.zone.list']);
+    expect(closedIds()).toEqual([]);
   });
 
   it('the state is stored under the key of the principal id', async () => {
