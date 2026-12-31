@@ -1,7 +1,7 @@
 import type { Id } from '@globalart/keel/meta';
 import { expect, keelTest } from '@globalart/keel/testing/playwright';
 import type { Locator, Page } from '@playwright/test';
-import { areaLink, menuItem } from './system-menu';
+import { areaLink } from './system-menu';
 
 interface ZoneRow {
   id: Id;
@@ -87,8 +87,8 @@ function noteTabs(page: Page): Locator {
   return page.locator('phx-tab-bar').getByRole('tab', { name: 'Notes', exact: true });
 }
 
-function dnsItem(page: Page): Locator {
-  return page.locator('phx-sidebar phx-sidebar-item[data-func="dns.zone.browse"]');
+function sidebarItem(page: Page, func: string): Locator {
+  return page.locator(`phx-sidebar phx-sidebar-item[data-func="${func}"]`);
 }
 
 function zones(page: Page): Locator {
@@ -116,12 +116,16 @@ async function openRecords(page: Page, zone: string): Promise<void> {
   await expect(page.getByRole('heading', { name: `DNS records: ${zone}` })).toBeVisible();
 }
 
-async function openAnother(page: Page): Promise<void> {
+async function openAnother(
+  page: Page,
+  func = 'dns.zone.browse',
+  area = 'dns/zones',
+): Promise<void> {
   const size = page.viewportSize() ?? NARROW;
   await page.mouse.move(size.width / 2, size.height / 2);
-  await areaLink(page, 'dns/zones').hover();
-  await dnsItem(page).hover();
-  await dnsItem(page).getByRole('button', { name: OPEN_NEW }).click();
+  await areaLink(page, area).hover();
+  await sidebarItem(page, func).hover();
+  await sidebarItem(page, func).getByRole('button', { name: OPEN_NEW }).click();
 }
 
 async function pageEdge(page: Page): Promise<{ gap: number; surface: boolean }> {
@@ -358,7 +362,7 @@ test.describe('workspace', () => {
     await fillNewForm(page, 'dns.zone.browse', 'dns.zone.create');
     await first.click();
     await expect(page).toHaveURL(/dns\.zone\.browse$/);
-    await menuItem(page, 'dns.template.list').click();
+    await openAnother(page, 'dns.template.list');
     await expect(page).toHaveURL(/dns\.template\.list$/);
     await fillNewForm(page, 'dns.template.list', 'dns.template.create');
     await first.click();
@@ -388,7 +392,7 @@ test.describe('workspace', () => {
     await areaLink(page, 'demo').click();
     await expect(page).toHaveURL(/\/f\/note\.list$/);
     await expect(dnsTabs(page)).toHaveCount(0);
-    await menuItem(page, 'note.tag.list').click();
+    await openAnother(page, 'note.tag.list', 'demo');
     await expect(page).toHaveURL(/\/f\/note\.tag\.list$/);
 
     await areaLink(page, 'dns/zones').click();

@@ -1253,8 +1253,18 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   navigate to that address. It never becomes a screen parameter,
   so no function receives it, and "Copy link" drops it; a change of it alone resolves the screen
   again, so each tab keeps its own search, page, sort and filters. A value that is not a number
-  from 2 is ignored. A menu item opened without a modifier key goes to the open tab of its entry
-  that was active last (in a section with `own_menu`, the tab of its function); the button "Open in a new tab" of the item opens another one.
+  from 2 is ignored. The button "Open in a new tab" of a menu item adds a tab.
+- A menu item clicked without a modifier key, chosen with Enter or found by the search of the menu
+  goes to a tab of its entry when it can, and closes nothing: the active tab when it is one (of its
+  function in a section with `own_menu`), pinned or not; else, for an active child, the one in its
+  block; else, when the active tab cannot be changed (the home screen, another product, a pinned
+  tab), the one used last. Otherwise a tab of the entry takes the place of the active tab, or of the
+  unpinned tab of the product used last when the active one cannot be changed, and it and what
+  stands behind it in its block are closed once the screen is reached, after the question about
+  unsaved input. So a second tab of an entry appears only where the active tab is changed, under the
+  next free `_tab`. A tab is added only when the product has none to change. The browser's Back or
+  Forward to an address whose tab is gone takes over a tab of the product of the address, chosen the
+  same way. A click on a product is not such a click: it comes back to a tab that is open.
 - The state of the workspace lives in `localStorage['keel.workspace.v2.' + principal.id]` (a
   principal acting as another has its own), survives a logout, and is read defensively: a value
   that is not JSON, of an unknown version or of another shape is an empty workspace. The current

@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { computed, signal, NgZone } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideLocationMocks } from '@angular/common/testing';
@@ -269,6 +270,29 @@ async function go(url: string): Promise<void> {
 
 function url(): string {
   return TestBed.inject(Router).url;
+}
+
+async function choose(func: string): Promise<void> {
+  await workspace().openFunc({ func, url: `/f/${func}` });
+  await settle();
+}
+
+type Release = (allowed: boolean) => void;
+
+function holdScreen(func: string): Release[] {
+  const waiting: Release[] = [];
+  const hold = (): Promise<boolean> => new Promise<boolean>((done) => waiting.push(done));
+  TestBed.inject(Router).resetConfig([
+    { path: `f/${func}`, canActivate: [hold], children: [] },
+    ...ROUTES,
+  ]);
+  return waiting;
+}
+
+async function travel(steps: number): Promise<void> {
+  TestBed.inject(Location).historyGo(steps);
+  await settle();
+  await settle();
 }
 
 describe('the open pages workspace', () => {
@@ -1204,25 +1228,238 @@ describe('the open pages workspace', () => {
     expect(url()).toBe('/f/dns.zone.list?_tab=2');
   });
 
-  it('a menu item goes to the open tab of its section that was active last', async () => {
+  it('a menu item stays on the current tab of its entry and takes over any other one', async () => {
+    workspace();
+    const zones = entryOf(MENU, 'dns.zone.list');
+    await go('/f/dns.zone.list');
+    await workspace().openInNewTab(zones);
+    await settle();
+
+    await choose('dns.zone.list');
+    expect(url()).toBe('/f/dns.zone.list?_tab=2');
+    await go('/f/dns.zone.list');
+    await choose('dns.zone.list');
+    expect(url()).toBe('/f/dns.zone.list');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.zone.list?_tab=2']);
+
+    await go('/f/dns.record.list');
+    await choose('dns.zone.list');
+    expect(url()).toBe('/f/dns.zone.list?_tab=3');
+    expect(ids()).toEqual([
+      '/f/dns.zone.list',
+      '/f/dns.zone.list?_tab=2',
+      '/f/dns.zone.list?_tab=3',
+    ]);
+  });
+
+  it('a menu item puts its tab where the current one stood and does not jump to an open one', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.zone.edit?id=z1');
+    await go('/f/dns.record.list');
+    await go('/f/dns.zone.edit?id=z1');
+    keel.saveListState('/f/dns.zone.edit?id=z1', 'dns.zone.edit', LIST);
+
+    await choose('dns.record.list');
+    expect(url()).toBe('/f/dns.record.list?_tab=2');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.record.list?_tab=2', '/f/dns.record.list']);
+    expect(tabs().activeId()).toBe('/f/dns.record.list?_tab=2');
+    expect(keel.listState('/f/dns.zone.edit?id=z1', 'dns.zone.edit')).toBeNull();
+  });
+
+  it('a menu item closes the current child and what is behind it, and leaves the parent', async () => {
+    workspace();
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    await open('dns.record.edit', { id: 'r1' });
+    await go('/f/dns.zone.edit?id=z1');
+
+    await choose('dns.record.list');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.record.list']);
+    expect(groupOf('/f/dns.record.list')).toBeUndefined();
+
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    await go('/f/dns.zone.list');
+    await choose('dns.zone.create');
+    expect(ids()).toEqual(['/f/dns.zone.create', '/f/dns.record.list']);
+  });
+
+  it('a menu item of the block that holds the current child goes back to it and closes nothing', async () => {
+    workspace();
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+
+    await choose('dns.zone.list');
+    expect(url()).toBe('/f/dns.zone.list');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.zone.edit?id=z1']);
+  });
+
+  it('a menu item on the home screen takes over the tab used last', async () => {
+    let clock = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => ++clock);
+    payload.set(bootAs(ADMIN, WIDGETS));
+    workspace();
+    await go('/');
+    await go('/f/dns.zone.list');
+    await go('/f/dns.zone.edit?id=z1');
+    await go('/f/dns.zone.list');
+    await go('/');
+
+    await choose('dns.record.list');
+    expect(ids()).toEqual(['home', '/f/dns.record.list', '/f/dns.zone.edit?id=z1']);
+  });
+
+  it('a pinned tab keeps its own entry and another one adds a tab when there is no other', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    keel.pin({ tab: tab('/f/dns.zone.list'), pinned: true });
+
+    await choose('dns.record.list');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.record.list']);
+
+    await go('/f/dns.zone.list');
+    await choose('dns.zone.list');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.record.list']);
+    expect(url()).toBe('/f/dns.zone.list');
+  });
+
+  it('a menu item of the block of the current child goes to the tab of that block', async () => {
     let clock = 0;
     jest.spyOn(Date, 'now').mockImplementation(() => ++clock);
     const keel = workspace();
-    const zones = entryOf(MENU, 'dns.zone.list');
     await go('/f/dns.zone.list');
-    await keel.openInNewTab(zones);
+    await keel.openInNewTab(entryOf(MENU, 'dns.zone.list'));
     await settle();
-    await go('/f/dns.record.list');
-
-    await keel.openFunc(zones);
-    await settle();
-    expect(url()).toBe('/f/dns.zone.list?_tab=2');
-
     await go('/f/dns.zone.list');
-    await go('/f/dns.record.list');
-    await keel.openFunc(zones);
-    await settle();
+    await open('dns.zone.edit', { id: 'z1' });
+    await go('/f/dns.zone.list?_tab=2');
+    await go('/f/dns.zone.edit?id=z1');
+
+    await choose('dns.zone.list');
     expect(url()).toBe('/f/dns.zone.list');
+    expect(ids()).toEqual([
+      '/f/dns.zone.list',
+      '/f/dns.zone.edit?id=z1',
+      '/f/dns.zone.list?_tab=2',
+    ]);
+  });
+
+  it('a menu item whose screen is refused or redirected closes nothing', async () => {
+    const router = TestBed.inject(Router);
+    router.resetConfig([
+      { path: 'f/dns.record.list', canActivate: [() => false], children: [] },
+      {
+        path: 'f/dns.zone.create',
+        canActivate: [() => router.parseUrl('/f/dns.zone.edit')],
+        children: [],
+      },
+      ...ROUTES,
+    ]);
+    workspace();
+    await go('/f/dns.zone.list');
+
+    await choose('dns.record.list');
+    expect(ids()).toEqual(['/f/dns.zone.list']);
+
+    await choose('dns.zone.create');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.zone.edit']);
+  });
+
+  it('a second menu item chosen while the first is loading takes over the same tab', async () => {
+    const waiting = holdScreen('dns.record.list');
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+
+    const first = keel.openFunc(entryOf(MENU, 'dns.record.list'));
+    await settle();
+    expect(waiting).toHaveLength(1);
+    await choose('dns.zone.create');
+
+    expect(await first).toBe(false);
+    expect(ids()).toEqual(['/f/dns.zone.create']);
+  });
+
+  it('a menu item clicked twice in a row takes over one tab', async () => {
+    const waiting = holdScreen('dns.record.list');
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+
+    const first = keel.openFunc(entryOf(MENU, 'dns.record.list'));
+    const second = keel.openFunc(entryOf(MENU, 'dns.record.list'));
+    await settle();
+    for (const release of waiting) {
+      release(true);
+    }
+    await settle();
+
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(ids()).toEqual(['/f/dns.record.list']);
+  });
+
+  it('a navigation elsewhere over a loading menu item closes nothing', async () => {
+    const waiting = holdScreen('dns.record.list');
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+
+    const first = keel.openFunc(entryOf(MENU, 'dns.record.list'));
+    await settle();
+    expect(waiting).toHaveLength(1);
+    await go('/f/dns.zone.edit?id=z1');
+
+    expect(await first).toBe(false);
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.zone.edit?id=z1']);
+  });
+
+  it('Back and Forward to an address whose tab is gone take over the current tab', async () => {
+    workspace();
+    TestBed.inject(Router).setUpLocationChangeListener();
+    await go('/f/dns.zone.list');
+    await choose('dns.record.list');
+    expect(ids()).toEqual(['/f/dns.record.list']);
+
+    await travel(-1);
+    expect(url()).toBe('/f/dns.zone.list');
+    expect(ids()).toEqual(['/f/dns.zone.list']);
+
+    await travel(1);
+    expect(url()).toBe('/f/dns.record.list');
+    expect(ids()).toEqual(['/f/dns.record.list']);
+  });
+
+  it('Back to an address whose tab is open goes to that tab', async () => {
+    workspace();
+    TestBed.inject(Router).setUpLocationChangeListener();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.list');
+
+    await travel(-1);
+    expect(tabs().activeId()).toBe('/f/dns.zone.list');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.record.list']);
+  });
+
+  it('a tab that is taken over does not count against the limit', async () => {
+    workspace();
+    for (let page = 1; page <= 20; page++) {
+      await go(`/f/dns.zone.list?page=${page}`);
+    }
+
+    await choose('dns.record.list');
+    expect(ids()).toHaveLength(20);
+    expect(ids()).toContain('/f/dns.zone.list?page=1');
+    expect(ids()).not.toContain('/f/dns.zone.list?page=20');
+  });
+
+  it('an entry opened again goes to its tab and takes over none', async () => {
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.list');
+
+    await keel.reopen(entryOf(MENU, 'dns.zone.list'));
+    await settle();
+    expect(tabs().activeId()).toBe('/f/dns.zone.list');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.record.list']);
   });
 
   it('the number of a section tab stays while the user moves inside the section', async () => {
@@ -1351,7 +1588,7 @@ describe('the open pages workspace', () => {
     expect(keel.canLeave()).toBe(false);
   });
 
-  it('a screen of the product opened from inside it is a child, and the menu goes to the tab of the entry', async () => {
+  it('a screen of the product opened from inside it is a child, which the menu takes over', async () => {
     payload.set(bootAs(ADMIN, [], PRODUCT));
     const keel = workspace();
     const list = '/dns/zones/dns.zone.list';
@@ -1362,15 +1599,15 @@ describe('the open pages workspace', () => {
     expect(groupOf('/f/dns.zone.edit')).toBe(list);
     expect(keel.canLeave()).toBe(true);
 
-    const section = entryOf(SECTIONED, 'dns.zone.list');
-    await keel.openFunc({ ...section, func: 'dns.zone.edit', url: '/f/dns.zone.edit' });
-    await settle();
+    await choose('dns.zone.edit');
+    expect(ids()).toEqual([list, edit]);
+    expect(groupOf(edit)).toBeUndefined();
     expect(tabs().activeId()).toBe(edit);
     expect(url()).toBe('/f/dns.zone.edit');
     expect(keel.canLeave()).toBe(false);
 
-    await keel.activate(tab('/f/dns.zone.edit'));
-    await settle();
+    await keel.activate(tab(list));
+    await open('dns.zone.edit');
     expect(tabs().activeId()).toBe('/f/dns.zone.edit');
     expect(keel.leaveChild()).toBe(true);
     await settle();
@@ -1592,6 +1829,43 @@ describe('the tabs of a product', () => {
     expect(stripIds()).toHaveLength(20);
     expect(ids()).toContain('/f/kube.pod.get?id=1');
     expect(ids()).not.toContain('/f/dns.zone.get?id=1');
+  });
+
+  it('a menu item of another product takes over the tab that product used last', async () => {
+    payload.set(bootAs(ADMIN, [], TWO));
+    workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/kube.pod.list');
+
+    await choose('dns.record.list');
+    expect(ids()).toEqual([RECORDS_TAB, PODS_TAB]);
+    expect(tabs().activeId()).toBe(RECORDS_TAB);
+  });
+
+  it('a menu item open in a tab is gone to from another product and takes over nothing', async () => {
+    payload.set(bootAs(ADMIN, [], TWO));
+    workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.list');
+    await go('/f/kube.pod.list');
+
+    await choose('dns.zone.list');
+    expect(tabs().activeId()).toBe(ZONES_TAB);
+    expect(ids()).toEqual([ZONES_TAB, RECORDS_TAB, PODS_TAB]);
+  });
+
+  it('Back over another product takes over the tab of the product of the address', async () => {
+    payload.set(bootAs(ADMIN, [], TWO));
+    workspace();
+    TestBed.inject(Router).setUpLocationChangeListener();
+    await go('/f/dns.zone.list');
+    await choose('dns.record.list');
+    await go('/f/kube.pod.list');
+
+    await travel(-2);
+    expect(url()).toBe('/f/dns.zone.list');
+    expect(ids()).toEqual([ZONES_TAB, PODS_TAB]);
+    expect(tabs().activeId()).toBe(ZONES_TAB);
   });
 
   it('after a delete on the page of an object returns to the open tab of the list', async () => {

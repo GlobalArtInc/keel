@@ -61,7 +61,7 @@ import {
   type WorkspaceTab,
   type WorkspaceTabData,
 } from './state';
-import { KeelTabAreas, areaOfBlock, neighbourOf } from './tab-areas';
+import { KeelTabAreas, areaOfBlock, latestOf, neighbourOf } from './tab-areas';
 
 const WORKSPACE_LIMIT = 20;
 const HOME_TITLE_KEY = 'keel.shell.home.title';
@@ -81,11 +81,15 @@ interface PendingTab {
   after: string | null;
   tab: string | null;
   url: string | null;
+  spent: string | null;
 }
+
+type MenuTarget = Pick<MenuEntry, 'func' | 'url'> & Partial<MenuEntry>;
 
 interface Landing {
   tab: string | null;
   after?: string | null;
+  spent?: string | null;
   replaceUrl?: boolean;
   returning?: boolean;
 }
@@ -245,7 +249,9 @@ export class KeelWorkspace implements KeelWorkspaceHost {
         this.arrive(event.urlAfterRedirects, this.takeExpectation());
       });
     this.router.events.pipe(filter(isAbandoned), takeUntilDestroyed()).subscribe((event) => {
-      this.expected = null;
+      if (!isSuperseded(event) || this.expected?.url === null) {
+        this.expected = null;
+      }
       if (this.routeQuestion?.navigation === event.id) {
         this.routeQuestion.ref.cancel();
       }
@@ -255,10 +261,17 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     });
     this.router.events
       .pipe(
-        filter((event) => event instanceof NavigationStart),
+        filter((event): event is NavigationStart => event instanceof NavigationStart),
         takeUntilDestroyed(),
       )
-      .subscribe(() => this.kept.settle());
+      .subscribe((event) => {
+        this.kept.settle();
+        if (event.navigationTrigger === 'popstate') {
+          this.expected = this.stepped(event.url);
+        } else if ((this.expected?.url ?? event.url) !== event.url) {
+          this.expected = null;
+        }
+      });
     const view = inject(DOCUMENT).defaultView;
     if (view !== null) {
       fromEvent(view, 'beforeunload')
@@ -271,32 +284,21 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     }
   }
 
-  openFunc(entry: MenuEntry): Promise<boolean> {
-    const last = this.latestTab(entry);
-    const held = last === null ? null : urlOf(last);
-    if (last === null || held === null) {
-      return this.openFromMenu(entry.url);
-    }
-    const url =
-      funcOf(last) === entry.func &&
-      this.carries(held, entry.url) &&
-      !this.widens(held, entry) &&
-      !this.outgrows(held, entry)
-        ? held
-        : this.numbered(entry.url, this.tabNumberOf(held));
-    if (url !== held) {
-      return this.openFromMenu(url);
-    }
-    return last.id === this.tabs.activeId() && this.kept.current()?.holdsPanel() === true
-      ? this.openFromMenu(this.withoutPanel(held))
-      : this.activate(last);
+  openFunc(entry: MenuTarget): Promise<boolean> {
+    const area = this.areas.ofFunc(entry.func);
+    const shown = this.tabShowing(entry, area);
+    return shown === null
+      ? this.takeOver(entry.url, this.currentTab(area))
+      : this.returnTo(shown, entry);
   }
 
-  latestTab(entry: MenuEntry): PhxTab | null {
-    const [last] = this.tabsOf(entry).sort(
-      (first, second) => lastActiveOf(second) - lastActiveOf(first),
-    );
-    return last ?? null;
+  reopen(entry: MenuTarget): Promise<boolean> {
+    const last = this.latestTab(entry);
+    return last === null ? this.openFromMenu(entry.url) : this.returnTo(last, entry);
+  }
+
+  latestTab(entry: MenuTarget): PhxTab | null {
+    return latestOf(this.tabsOf(entry));
   }
 
   openFromMenu(url: string, replaceUrl = false): Promise<boolean> {
@@ -323,10 +325,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   openInNewTab(entry: MenuEntry): Promise<boolean> {
     const active = this.tabs.activeId();
     const block = active === null ? [] : blockOf(this.tabs.tabs(), active);
-    let url = entry.url;
-    for (let number = 2; this.isOpen(url); number++) {
-      url = this.numbered(entry.url, number);
-    }
+    const url = this.freeAddress(entry.url);
     return this.land(url, { tab: this.homeOf(url), after: block[block.length - 1]?.id ?? null });
   }
 
@@ -446,7 +445,14 @@ export class KeelWorkspace implements KeelWorkspaceHost {
 
   expectChild(openerId: string | null, label?: string): void {
     const opener = openerId !== null && this.tabs.has(openerId) ? openerId : null;
-    this.expected = { opener, label: label ?? null, after: null, tab: null, url: null };
+    this.expected = {
+      opener,
+      label: label ?? null,
+      after: null,
+      tab: null,
+      url: null,
+      spent: null,
+    };
   }
 
   canLeave(): boolean {
@@ -585,7 +591,9 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const parent = this.parentFor(opener ?? undefined);
     const tabs = this.tabs.tabs();
     if (parent === null) {
-      return this.evicted(tabs, expected?.after ?? null, this.areas.ofFunc(func));
+      const spent = this.spentBy(expected);
+      const staying = tabs.filter((tab) => !spent.includes(tab));
+      return [...spent, ...this.evicted(staying, expected?.after ?? null, this.areas.ofFunc(func))];
     }
     const replaced = this.replacedBy(parent);
     const left = tabs.filter((tab) => !replaced.includes(tab));
@@ -636,12 +644,86 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return expected;
   }
 
+  private returnTo(tab: PhxTab, entry: MenuTarget): Promise<boolean> {
+    const held = urlOf(tab);
+    if (held === null) {
+      return this.openFromMenu(entry.url);
+    }
+    const url =
+      funcOf(tab) === entry.func &&
+      this.carries(held, entry.url) &&
+      !this.widens(held, entry) &&
+      !this.outgrows(held, entry)
+        ? held
+        : this.numbered(entry.url, this.tabNumberOf(held));
+    if (url !== held) {
+      return this.openFromMenu(url);
+    }
+    return tab.id === this.tabs.activeId() && this.kept.current()?.holdsPanel() === true
+      ? this.openFromMenu(this.withoutPanel(held))
+      : this.activate(tab);
+  }
+
+  private changeable(tab: PhxTab, area: string | null): boolean {
+    return !anchored(tab) && this.areas.of(tab.id) === area;
+  }
+
+  private currentTab(area: string | null): PhxTab | null {
+    const active = this.tabs.activeTab();
+    return active !== null && this.changeable(active, area)
+      ? active
+      : latestOf(this.tabs.tabs().filter((tab) => this.changeable(tab, area)));
+  }
+
+  private tabShowing(entry: MenuTarget, area: string | null): PhxTab | null {
+    const active = this.tabs.activeTab();
+    if (active === null) {
+      return this.latestTab(entry);
+    }
+    const own = this.tabsOf(entry);
+    if (own.some((tab) => tab.id === active.id)) {
+      return active;
+    }
+    const tabs = this.tabs.tabs();
+    const beside =
+      previousInBlock(tabs, active.id) === null
+        ? null
+        : latestOf(blockOf(tabs, active.id).filter((tab) => own.includes(tab)));
+    if (beside !== null) {
+      return beside;
+    }
+    return this.changeable(active, area) ? null : latestOf(own);
+  }
+
+  private takeOver(url: string, current: PhxTab | null): Promise<boolean> {
+    const address = this.freeAddress(url);
+    return current === null
+      ? this.openFromMenu(address)
+      : this.land(address, { tab: this.homeOf(address), after: current.id, spent: current.id });
+  }
+
+  private stepped(url: string): PendingTab | null {
+    const place = this.locate(url);
+    if (place === null || place.func === null || this.tabs.has(place.id)) {
+      return null;
+    }
+    const current = this.currentTab(this.areas.ofFunc(place.func));
+    return current === null
+      ? null
+      : { opener: null, label: null, after: current.id, tab: place.id, url, spent: current.id };
+  }
+
+  private spentBy(expected: PendingTab | null): PhxTab[] {
+    const spent = expected?.spent ?? null;
+    return spent === null ? [] : fromInBlock(this.tabs.tabs(), spent);
+  }
+
   private land(
     url: string,
-    { tab, after = null, replaceUrl = false, returning = false }: Landing,
+    { tab, after = null, spent = null, replaceUrl = false, returning = false }: Landing,
   ): Promise<boolean> {
     const wanted = this.router.serializeUrl(this.router.parseUrl(url));
-    this.expected = { opener: null, label: null, after, tab, url: wanted };
+    this.expected = { opener: null, label: null, after, tab, url: wanted, spent };
     const switching = tab !== null && wanted === this.router.url && this.tabs.activeId() !== tab;
     const extras: NavigationBehaviorOptions = {
       ...(replaceUrl ? { replaceUrl } : {}),
@@ -675,6 +757,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     const given = expected?.label ?? null;
     const awaited =
       given === null && !this.tabs.has(place.id) && this.canAskTitle(place.func, place.id);
+    const spent = this.spentBy(expected);
     this.show(
       {
         id: place.id,
@@ -682,7 +765,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       },
       awaited ? { ...data, provisional: 'loading' } : data,
       expected?.after ?? null,
+      spent,
     );
+    if (spent.length > 0) {
+      this.drop(spent);
+    }
     this.areas.visit(place.id);
     if (awaited) {
       this.askTitle(place.func);
@@ -718,7 +805,12 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     }
   }
 
-  private show(candidate: PhxTab, data: WorkspaceTabData, after: string | null = null): void {
+  private show(
+    candidate: PhxTab,
+    data: WorkspaceTabData,
+    after: string | null = null,
+    spent: readonly PhxTab[] = [],
+  ): void {
     if (this.tabs.has(candidate.id)) {
       const existing = this.tabs.tabs().find((tab) => tab.id === candidate.id);
       const opener = data.opener ?? (existing === undefined ? null : openerOf(existing));
@@ -730,7 +822,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     } else {
       const parent = this.parentFor(data.opener);
       if (parent === null) {
-        this.makeRoom(after, data.func === null ? null : this.areas.ofFunc(data.func));
+        this.makeRoom(after, data.func === null ? null : this.areas.ofFunc(data.func), spent);
         const icon = this.iconOf(data.func);
         this.tabs.open({ ...candidate, ...(icon === null ? {} : { icon }), data }, false, after);
       } else {
@@ -758,8 +850,9 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     this.tabs.open({ ...child, group }, false, opener);
   }
 
-  private makeRoom(keep: string | null, area: string | null): void {
-    this.drop(this.evicted(this.tabs.tabs(), keep, area));
+  private makeRoom(keep: string | null, area: string | null, spent: readonly PhxTab[] = []): void {
+    const staying = this.tabs.tabs().filter((tab) => !spent.includes(tab));
+    this.drop(this.evicted(staying, keep, area));
   }
 
   private evicted(tabs: readonly PhxTab[], keep: string | null, area: string | null): PhxTab[] {
@@ -934,6 +1027,14 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     );
   }
 
+  private freeAddress(url: string): string {
+    let free = url;
+    for (let number = 2; this.isOpen(free); number++) {
+      free = this.numbered(url, number);
+    }
+    return free;
+  }
+
   private numbered(url: string, number: number | null): string {
     if (number === null) {
       return url;
@@ -952,7 +1053,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     return func === null ? null : (sectionOf(this.boot.menu(), func)?.path ?? null);
   }
 
-  private tabsOf(entry: MenuEntry): PhxTab[] {
+  private tabsOf(entry: MenuTarget): PhxTab[] {
     const section = sectionOf(this.boot.menu(), entry.func);
     const tabs = this.tabs.tabs();
     return tabs.filter((tab) =>
@@ -971,7 +1072,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     );
   }
 
-  private widens(held: string, entry: MenuEntry): boolean {
+  private widens(held: string, entry: MenuTarget): boolean {
     const switcher = sectionOf(this.boot.menu(), entry.func)?.switcher ?? null;
     const narrow = switcher?.narrow ?? null;
     if (switcher === null || narrow === null) {
@@ -985,7 +1086,7 @@ export class KeelWorkspace implements KeelWorkspaceHost {
     );
   }
 
-  private outgrows(held: string, entry: MenuEntry): boolean {
+  private outgrows(held: string, entry: MenuTarget): boolean {
     const children = sectionOf(this.boot.menu(), entry.func)?.children ?? [];
     const kept = this.router.parseUrl(held).queryParams;
     const wanted = this.router.parseUrl(entry.url).queryParams;
@@ -1156,6 +1257,13 @@ function isAbandoned(event: RouterEvent): event is AbandonedEvent {
     event instanceof NavigationCancel ||
     event instanceof NavigationError ||
     event instanceof NavigationSkipped
+  );
+}
+
+function isSuperseded(event: RouterEvent): boolean {
+  return (
+    event instanceof NavigationCancel &&
+    event.code === NavigationCancellationCode.SupersededByNewNavigation
   );
 }
 

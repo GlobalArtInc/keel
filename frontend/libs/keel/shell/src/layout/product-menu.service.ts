@@ -641,7 +641,7 @@ export class KeelProductMenu {
       if (this.shownId() === id && this.belongs()) {
         return false;
       }
-      void this.workspace.openFunc(only);
+      void this.workspace.reopen(only);
       return true;
     }
     const here = this.ownArea()?.id === id;
@@ -684,7 +684,7 @@ export class KeelProductMenu {
       return this.openLeaf(area, hit.key);
     }
     return switcher.all?.func === hit.func
-      ? this.workspace.openFromMenu(this.workspace.address(hit.url))
+      ? this.workspace.openFunc(hit)
       : this.openScoped(area, switcher, hit.key);
   }
 
@@ -838,7 +838,7 @@ export class KeelProductMenu {
     }
     const fallback = switcher.all ?? switcher.create;
     if (this.scopeOf(area).value === null && fallback) {
-      return this.workspace.openFromMenu(this.workspace.address(funcUrl(fallback.func)));
+      return this.workspace.openFunc({ func: fallback.func, url: funcUrl(fallback.func) });
     }
     return this.openLeaf(area, target);
   }
