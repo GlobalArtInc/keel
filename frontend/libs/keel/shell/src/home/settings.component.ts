@@ -56,7 +56,7 @@ export interface RefreshOption {
           <phx-dropdown-item
             role="menuitemradio"
             [selected]="option.seconds === refresh()"
-            [attr.aria-checked]="option.seconds === refresh()"
+            [checked]="option.seconds === refresh()"
             [attr.data-refresh]="option.seconds"
             (select)="menu.select(); chooseRefresh.emit(option.seconds)"
           >
@@ -71,7 +71,7 @@ export interface RefreshOption {
             <phx-dropdown-item
               role="menuitemcheckbox"
               [selected]="tile.shown"
-              [attr.aria-checked]="tile.shown"
+              [checked]="tile.shown"
               [attr.data-tile]="tile.id"
               (select)="menu.select(); toggleTile.emit(tile.id)"
             >
@@ -87,7 +87,7 @@ export interface RefreshOption {
             <phx-dropdown-item
               role="menuitemcheckbox"
               [selected]="card.shown"
-              [attr.aria-checked]="card.shown"
+              [checked]="card.shown"
               [attr.data-card]="card.id"
               (select)="menu.select(); toggleCard.emit(card.id)"
             >
