@@ -1128,8 +1128,12 @@ describe('a branch of the menu that grows', () => {
     await pickCluster(fixture, 'c1');
     await click(fixture, groupHeader(fixture, 'cert-manager.io'));
     await click(fixture, kindRow(fixture, ISSUERS));
+    expect(tabIds()).toEqual([
+      '/kube/resources/kube.custom.list',
+      '/kube/resources/kube.custom.list?_tab=2',
+    ]);
     await pickCluster(fixture, 'c2');
-    expect(url()).toBe(kindList(ISSUERS, 'c2'));
+    expect(url()).toBe(`${kindList(ISSUERS, 'c2')}&_tab=2`);
   });
 
   it('takes nothing from a late answer of the cluster that was left', async () => {

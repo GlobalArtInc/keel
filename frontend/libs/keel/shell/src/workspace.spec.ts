@@ -1298,7 +1298,7 @@ describe('the open pages workspace', () => {
     expect(ids()).toEqual(['home', '/f/dns.record.list', '/f/dns.zone.edit?id=z1']);
   });
 
-  it('a pinned tab is never taken over and a tab is added only when there is no other', async () => {
+  it('a pinned tab keeps its own entry and another one adds a tab when there is no other', async () => {
     const keel = workspace();
     await go('/f/dns.zone.list');
     keel.pin({ tab: tab('/f/dns.zone.list'), pinned: true });
@@ -1308,8 +1308,29 @@ describe('the open pages workspace', () => {
 
     await go('/f/dns.zone.list');
     await choose('dns.zone.list');
-    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.zone.list?_tab=2']);
-    expect(url()).toBe('/f/dns.zone.list?_tab=2');
+    expect(ids()).toEqual(['/f/dns.zone.list', '/f/dns.record.list']);
+    expect(url()).toBe('/f/dns.zone.list');
+  });
+
+  it('a menu item of the block of the current child goes to the tab of that block', async () => {
+    let clock = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => ++clock);
+    const keel = workspace();
+    await go('/f/dns.zone.list');
+    await keel.openInNewTab(entryOf(MENU, 'dns.zone.list'));
+    await settle();
+    await go('/f/dns.zone.list');
+    await open('dns.zone.edit', { id: 'z1' });
+    await go('/f/dns.zone.list?_tab=2');
+    await go('/f/dns.zone.edit?id=z1');
+
+    await choose('dns.zone.list');
+    expect(url()).toBe('/f/dns.zone.list');
+    expect(ids()).toEqual([
+      '/f/dns.zone.list',
+      '/f/dns.zone.edit?id=z1',
+      '/f/dns.zone.list?_tab=2',
+    ]);
   });
 
   it('a menu item whose screen is refused or redirected closes nothing', async () => {
@@ -1761,6 +1782,18 @@ describe('the tabs of a product', () => {
     await choose('dns.record.list');
     expect(ids()).toEqual([RECORDS_TAB, PODS_TAB]);
     expect(tabs().activeId()).toBe(RECORDS_TAB);
+  });
+
+  it('a menu item open in a tab is gone to from another product and takes over nothing', async () => {
+    payload.set(bootAs(ADMIN, [], TWO));
+    workspace();
+    await go('/f/dns.zone.list');
+    await go('/f/dns.record.list');
+    await go('/f/kube.pod.list');
+
+    await choose('dns.zone.list');
+    expect(tabs().activeId()).toBe(ZONES_TAB);
+    expect(ids()).toEqual([ZONES_TAB, RECORDS_TAB, PODS_TAB]);
   });
 
   it('Back over another product takes over the tab of the product of the address', async () => {

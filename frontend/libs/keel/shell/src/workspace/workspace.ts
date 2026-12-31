@@ -84,7 +84,7 @@ interface PendingTab {
   spent: string | null;
 }
 
-type MenuTarget = Pick<MenuEntry, 'func' | 'url'>;
+type MenuTarget = Pick<MenuEntry, 'func' | 'url'> & Partial<MenuEntry>;
 
 interface Landing {
   tab: string | null;
@@ -281,9 +281,11 @@ export class KeelWorkspace implements KeelWorkspaceHost {
   }
 
   openFunc(entry: MenuTarget): Promise<boolean> {
-    const current = this.currentTab(this.areas.ofFunc(entry.func));
-    const shown = current === null ? null : this.tabShowing(current, entry);
-    return shown === null ? this.takeOver(entry.url, current) : this.returnTo(shown, entry);
+    const area = this.areas.ofFunc(entry.func);
+    const shown = this.tabShowing(entry, area);
+    return shown === null
+      ? this.takeOver(entry.url, this.currentTab(area))
+      : this.returnTo(shown, entry);
   }
 
   reopen(entry: MenuTarget): Promise<boolean> {
@@ -658,24 +660,35 @@ export class KeelWorkspace implements KeelWorkspaceHost {
       : this.activate(tab);
   }
 
-  private currentTab(area: string | null): PhxTab | null {
-    const changeable = (tab: PhxTab): boolean => !anchored(tab) && this.areas.of(tab.id) === area;
-    const active = this.tabs.activeTab();
-    return active !== null && changeable(active)
-      ? active
-      : latestOf(this.tabs.tabs().filter(changeable));
+  private changeable(tab: PhxTab, area: string | null): boolean {
+    return !anchored(tab) && this.areas.of(tab.id) === area;
   }
 
-  private tabShowing(current: PhxTab, entry: MenuTarget): PhxTab | null {
+  private currentTab(area: string | null): PhxTab | null {
+    const active = this.tabs.activeTab();
+    return active !== null && this.changeable(active, area)
+      ? active
+      : latestOf(this.tabs.tabs().filter((tab) => this.changeable(tab, area)));
+  }
+
+  private tabShowing(entry: MenuTarget, area: string | null): PhxTab | null {
+    const active = this.tabs.activeTab();
+    if (active === null) {
+      return this.latestTab(entry);
+    }
     const own = this.tabsOf(entry);
-    if (own.some((tab) => tab.id === current.id)) {
-      return current;
+    if (own.some((tab) => tab.id === active.id)) {
+      return active;
     }
     const tabs = this.tabs.tabs();
     const beside =
-      previousInBlock(tabs, current.id) !== null &&
-      blockOf(tabs, current.id).some((tab) => own.includes(tab));
-    return beside ? this.latestTab(entry) : null;
+      previousInBlock(tabs, active.id) === null
+        ? null
+        : latestOf(blockOf(tabs, active.id).filter((tab) => own.includes(tab)));
+    if (beside !== null) {
+      return beside;
+    }
+    return this.changeable(active, area) ? null : latestOf(own);
   }
 
   private takeOver(url: string, current: PhxTab | null): Promise<boolean> {
