@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
+use keel::sdk::sea_orm::sea_query::{Query, SelectStatement};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     Set,
@@ -492,17 +493,42 @@ pub(crate) async fn creation_of(db: &Db, machine: &str) -> Result<Option<row::Mo
 }
 
 pub(crate) async fn is_never_made(db: &Db, machine: &str) -> Result<bool> {
-    let before_it_was_made = Condition::any()
-        .add(row::Column::Step.is_null())
-        .add(row::Column::Step.ne(Stage::Off.as_str()));
     let ended = row::Entity::find()
         .filter(row::Column::MachineId.eq(machine))
-        .filter(row::Column::Kind.eq(OperationKind::Create.as_str()))
-        .filter(row::Column::State.is_in([FAILED, CANCELLED]))
-        .filter(before_it_was_made)
+        .filter(ended_before_it_was_made())
         .one(db)
         .await?;
     Ok(ended.is_some())
+}
+
+fn ended_before_it_was_made() -> Condition {
+    let before_it_was_made = Condition::any()
+        .add(row::Column::Step.is_null())
+        .add(row::Column::Step.ne(Stage::Off.as_str()));
+    Condition::all()
+        .add(row::Column::Kind.eq(OperationKind::Create.as_str()))
+        .add(row::Column::State.is_in([FAILED, CANCELLED]))
+        .add(before_it_was_made)
+}
+
+fn machines_with(operation: Condition) -> SelectStatement {
+    Query::select()
+        .column(row::Column::MachineId)
+        .from(row::Entity)
+        .cond_where(operation)
+        .to_owned()
+}
+
+pub(crate) fn idle() -> Condition {
+    let open = Condition::all().add(row::Column::EndedAt.is_null());
+    Condition::all()
+        .add(machine::Column::DeletedAt.is_null())
+        .add(machine::Column::Id.not_in_subquery(machines_with(open)))
+}
+
+pub(crate) fn idle_and_made() -> Condition {
+    let never_made = machines_with(ended_before_it_was_made());
+    idle().add(machine::Column::Id.not_in_subquery(never_made))
 }
 
 pub(crate) async fn open_of(db: &Db, machines: &[&str]) -> Result<HashMap<String, row::Model>> {

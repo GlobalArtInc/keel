@@ -16,8 +16,9 @@ use crate::create::{KEY, Site};
 use crate::power::START;
 use crate::run::{RUNNING, STOPPED, times_called};
 use crate::support::{Machine, data, eventually, execute, machine, rows};
+use crate::tending::LOOKS;
 
-const TERM: i64 = 15 * 60;
+pub const TERM: i64 = 15 * 60;
 const HOUR: i64 = 60 * 60;
 const TEND: &str = "vm.machine.seal.tend";
 const DONE: &str = "vm.machine.seal.done";
@@ -31,7 +32,7 @@ const KEPT: &str = "SELECT concat_ws(' ', seed_sealed, started_at IS NOT NULL) F
 const COUNTED: &str = "SELECT count(*)::text FROM vm_machine WHERE started_at IS NOT NULL";
 
 impl Stand {
-    async fn runs_for(&self, seconds: i64) {
+    pub async fn runs_for(&self, seconds: i64) {
         self.panel.clock().advance(TimeDelta::seconds(seconds));
         self.looked().await;
     }
@@ -43,14 +44,14 @@ impl Stand {
         execute(&self.panel, &counted).await;
     }
 
-    async fn seals_are(&self, states: &[&str]) {
+    pub async fn seals_are(&self, states: &[&str]) {
         let is_so = async || rows(&self.panel, SEALS).await == states;
         eventually(&format!("{states:?} of the seals"), is_so).await;
     }
 }
 
 impl Site {
-    async fn made_and_started(&self) -> Id {
+    pub async fn made_and_started(&self) -> Id {
         let machine = self.machine("web", json!({})).await;
         self.becomes(machine, RUNNING).await;
         machine
@@ -101,12 +102,13 @@ async fn the_secrets_go_after_a_quarter_of_an_hour_and_the_guest_stays_the_same_
     assert!(holds_secrets(&open));
 
     site.stand.runs_for(TERM - 1).await;
-    assert_eq!(calls(node, HOST_INVENTORY), 0);
     site.stand.seals_are(&[]).await;
     assert_eq!(site.settings_disk(machine), open);
 
+    let asked = calls(node, HOST_INVENTORY);
     site.stand.runs_for(1).await;
     site.stand.seals_are(&["done"]).await;
+    assert_eq!(calls(node, HOST_INVENTORY), asked + LOOKS);
     let sealed = site.settings_disk(machine);
     assert!(!holds_secrets(&sealed));
     let instance = site.row("SELECT instance FROM vm_machine").await;
@@ -115,9 +117,7 @@ async fn the_secrets_go_after_a_quarter_of_an_hour_and_the_guest_stays_the_same_
         assert!(open.contains(kept) && sealed.contains(kept), "{kept}");
     }
 
-    let asked = calls(node, HOST_INVENTORY);
     site.stand.runs_for(HOUR).await;
-    assert_eq!(calls(node, HOST_INVENTORY), asked);
     assert_eq!(calls(node, SEED_WRITE), 2);
     site.stand.seals_are(&["done"]).await;
 }
@@ -142,42 +142,32 @@ async fn a_machine_created_powered_off_is_sealed_a_quarter_of_an_hour_after_its_
 }
 
 #[tokio::test]
-async fn a_machine_that_did_not_run_is_not_sealed_and_counts_anew_once_the_node_sees_it_run() {
-    for is_paused in [false, true] {
-        let site = Site::at_work().await;
-        let machine = site.made_and_started().await;
-        let panel = &site.stand.panel;
-        let hypervisor = site.stand.node.hypervisor();
-        let open = site.settings_disk(machine);
-        if is_paused {
-            hypervisor.pause(machine.into(), DomainReason::NoSpace);
-        } else {
-            hypervisor.power_off(machine.into(), DomainReason::Guest);
-        }
-        site.stand.runs_for(TERM).await;
-        assert_eq!(site.row(KEPT).await, "f f");
-        site.stand.runs_for(TERM).await;
-        assert_eq!(site.row(KEPT).await, "f f");
-        assert_eq!(times_called(panel, TEND).await, "1");
+async fn a_machine_that_was_paused_is_not_sealed_and_counts_anew_once_the_node_sees_it_run() {
+    let site = Site::at_work().await;
+    let machine = site.made_and_started().await;
+    let panel = &site.stand.panel;
+    let hypervisor = site.stand.node.hypervisor();
+    let open = site.settings_disk(machine);
+    hypervisor.pause(machine.into(), DomainReason::NoSpace);
+    site.stand.runs_for(TERM).await;
+    assert_eq!(site.row(KEPT).await, "f f");
+    site.stand.runs_for(TERM).await;
+    assert_eq!(site.row(KEPT).await, "f f");
+    assert_eq!(times_called(panel, TEND).await, "1");
 
-        let again = if is_paused {
-            hypervisor.resume(machine.into())
-        } else {
-            hypervisor.start(machine.into())
-        };
-        again.expect("a machine that runs again");
-        site.stand.looked().await;
-        assert_eq!(site.row(KEPT).await, "f t");
-        assert_eq!(times_called(panel, TEND).await, "2");
-        site.stand.runs_for(TERM - 1).await;
-        site.stand.seals_are(&[]).await;
-        assert_eq!(site.settings_disk(machine), open);
+    let again = hypervisor.resume(machine.into());
+    again.expect("a machine that runs again");
+    site.stand.looked().await;
+    assert_eq!(site.row(KEPT).await, "f t");
+    assert_eq!(times_called(panel, TEND).await, "2");
+    site.stand.runs_for(TERM - 1).await;
+    site.stand.seals_are(&[]).await;
+    assert_eq!(site.settings_disk(machine), open);
 
-        site.stand.runs_for(1).await;
-        site.stand.seals_are(&["done"]).await;
-        assert_eq!(site.row(KEPT).await, "t t");
-        assert!(!holds_secrets(&site.settings_disk(machine)));
-    }
+    site.stand.runs_for(1).await;
+    site.stand.seals_are(&["done"]).await;
+    assert_eq!(site.row(KEPT).await, "t t");
+    assert!(!holds_secrets(&site.settings_disk(machine)));
 }
 
 #[tokio::test]

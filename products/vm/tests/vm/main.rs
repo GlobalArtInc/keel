@@ -9,6 +9,7 @@ mod limits;
 mod machines;
 mod networks;
 mod nodes;
+mod observe;
 mod poll;
 mod power;
 mod refresh;

@@ -288,7 +288,7 @@ async fn silent(call: &Call<OperationChange>, open: &row::Model, is_silent: bool
     }
     .update(tx)
     .await?;
-    announce(call, open, &machine)
+    announce(call, &machine)
 }
 
 async fn done(
@@ -328,7 +328,7 @@ async fn done(
     if let Some(event) = event {
         noted(tx, &open, &machine, (event, None), now).await?;
     }
-    announce(call, &open, &machine)?;
+    announce(call, &machine)?;
     let open = row::Model {
         detail: None,
         ..open

@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::entity::prelude::*;
 
 use crate::state::State;
 
-const ROW: &str = "vm.machine.error.row";
+pub(crate) const ROW: &str = "vm.machine.error.row";
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "vm_machine")]
@@ -31,6 +31,7 @@ pub struct Model {
     pub state: String,
     pub seen_rev: Option<i64>,
     pub seen_epoch: Option<i64>,
+    pub seen_boot: Option<String>,
     pub restart_needed: bool,
     pub protected: bool,
     pub hold: bool,

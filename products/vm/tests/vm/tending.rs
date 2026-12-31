@@ -27,7 +27,7 @@ const TENDED: &str = "SELECT count(*)::text FROM audit_call WHERE function = 'vm
 const SHUT: &str = "SELECT count(*)::text FROM vm_node_storage_state WHERE NOT prepared";
 const CANCELLED: &str = "local failed vm.image.error.cancelled";
 const AWAY: &str = "local failed vm.image.error.storage";
-const LOOKS: usize = 2;
+pub const LOOKS: usize = 2;
 const LOOK_AFTER_A_POLL: &str = "UPDATE vm_node SET answered = asked WHERE answered > asked";
 
 impl Stand {
