@@ -19,11 +19,16 @@ import {
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
 import {
+  EMPTY,
   catchError,
   combineLatest,
+  defer,
+  exhaustMap,
   filter,
   map,
   of,
+  repeat,
+  scan,
   startWith,
   switchMap,
   tap,
@@ -114,6 +119,7 @@ const NO_ROW: Row = {};
 export class KeelObjectComponent {
   readonly descriptor = input.required<Descriptor>();
   readonly params = input<Record<string, unknown>>({});
+  readonly leaves = input(false);
 
   readonly gone = output<void>();
 
@@ -136,10 +142,9 @@ export class KeelObjectComponent {
       toObservable(this.attempt),
     ]).pipe(
       switchMap(([descriptor, params]) =>
-        this.changed.pipe(
-          startWith(null),
-          switchMap(() => this.read(descriptor, params)),
+        rereading(this.changed, () => this.read(descriptor, params)).pipe(
           startWith(LOADING),
+          scan((shown, next) => this.kept(shown, next, params)),
         ),
       ),
     ),
@@ -239,6 +244,20 @@ export class KeelObjectComponent {
     }
   }
 
+  private kept(
+    shown: ObjectState,
+    next: ObjectState,
+    params: Record<string, unknown>,
+  ): ObjectState {
+    if (next.phase !== 'failed' || next.error.code === 'forbidden') {
+      return next;
+    }
+    if (next.error.code === 'not_found') {
+      return this.leaves() && this.shown === params ? shown : next;
+    }
+    return shown.phase === 'loaded' ? shown : next;
+  }
+
   protected unresolved(action: Action): boolean {
     return lacksScreenParams(action, this.params());
   }
@@ -249,6 +268,21 @@ export class KeelObjectComponent {
 
   protected readonly appearanceOf = appearanceOf;
   protected readonly iconOf = iconOf;
+}
+
+function rereading<T>(changes: Observable<unknown>, read: () => Observable<T>): Observable<T> {
+  return defer(() => {
+    let stale = false;
+    const fresh = defer(() => {
+      stale = false;
+      return read();
+    });
+    return changes.pipe(
+      startWith(null),
+      tap(() => (stale = true)),
+      exhaustMap(() => fresh.pipe(repeat({ delay: () => (stale ? of(null) : EMPTY) }))),
+    );
+  });
 }
 
 function nameIn(data: unknown): string | null {

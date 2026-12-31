@@ -304,6 +304,7 @@ function nestedDepth(): number {
             <keel-object
               [descriptor]="descriptor()"
               [params]="typedParams()"
+              [leaves]="afterScreen() !== null"
               (gone)="vanished.set(true)"
             />
           }
@@ -693,7 +694,7 @@ export class KeelScreenComponent {
     }
   }
 
-  private afterScreen(): string | null {
+  protected afterScreen(): string | null {
     return this.routed() ? (this.descriptor().ui?.after?.function ?? null) : null;
   }
 
