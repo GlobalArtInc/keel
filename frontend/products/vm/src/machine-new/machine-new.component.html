@@ -1,0 +1,313 @@
+<phx-form-sheet
+  [title]="title()"
+  [closable]="closable()"
+  [canClose]="confirmDismiss"
+  (closed)="leave()"
+  (submitted)="submit()"
+>
+  <div class="frame">
+    @if (banner().length > 0) {
+      <keel-findings class="banner" [findings]="banner()" />
+    }
+    <div class="layout" [formGroup]="group">
+      <div class="form">
+        <phx-form-section [title]="t('vm.machine.page.system')">
+          <div data-field="image">
+            @if (cards(); as cards) {
+              @if (cards.length > 0) {
+                <phx-radio-group
+                  class="images"
+                  formControlName="image"
+                  [label]="t('vm.machine.source')"
+                >
+                  @for (card of cards; track card.value) {
+                    <phx-radio class="image" [value]="card.value">
+                      <span
+                        class="image__logo"
+                        [style.background-color]="card.color"
+                        aria-hidden="true"
+                        >{{ card.letter }}</span
+                      >
+                      <span class="image__text">
+                        <b class="image__title">{{ card.title }}</b>
+                        <span class="image__version">{{ card.subtitle }}</span>
+                      </span>
+                    </phx-radio>
+                  }
+                </phx-radio-group>
+              } @else {
+                <p class="help">{{ t('vm.machine.new.noImages') }}</p>
+              }
+            }
+            @if (errors().image; as error) {
+              <phx-field-error [text]="error" />
+            }
+          </div>
+        </phx-form-section>
+
+        <phx-form-section [title]="t('vm.machine.page.size')">
+          <phx-form-row [label]="t('vm.machine.vcpu')" required>
+            <div class="cell">
+              <div class="cell__control" data-field="vcpu">
+                <phx-number-field
+                  formControlName="vcpu"
+                  [min]="1"
+                  [error]="errors().vcpu ?? null"
+                  width="full"
+                />
+              </div>
+              <p class="help" data-hint="vcpu">{{ vcpuHint() }}</p>
+            </div>
+          </phx-form-row>
+          <phx-form-row [label]="t('vm.machine.memory')" required>
+            <div class="cell">
+              <div class="cell__control" data-field="memoryGib">
+                <phx-number-field
+                  formControlName="memoryGib"
+                  [min]="0.5"
+                  [step]="0.5"
+                  [unit]="t('vm.machine.new.gib')"
+                  [error]="errors().memoryGib ?? null"
+                  width="full"
+                />
+              </div>
+              <p class="help" data-hint="memoryGib">{{ memoryHint() }}</p>
+            </div>
+          </phx-form-row>
+          <phx-form-row [label]="t('vm.machine.new.disk')" required>
+            <div class="cell">
+              <div class="cell__control" data-field="diskGib">
+                <phx-number-field
+                  formControlName="diskGib"
+                  [min]="1"
+                  [unit]="t('vm.machine.new.gib')"
+                  [error]="errors().diskGib ?? null"
+                  width="full"
+                />
+              </div>
+              <p class="help" data-hint="diskGib">{{ diskHint() }}</p>
+            </div>
+          </phx-form-row>
+        </phx-form-section>
+
+        <phx-form-section [title]="t('vm.machine.new.machine')">
+          <phx-form-row [label]="t('vm.machine.name')" required>
+            <div class="cell">
+              <div class="cell__control" data-field="name">
+                <phx-input formControlName="name" [error]="errors().name ?? null" width="full" />
+              </div>
+              <p class="help">{{ t('vm.machine.hint.name') }}</p>
+            </div>
+          </phx-form-row>
+          @if (accounts; as accounts) {
+            <phx-form-row [label]="t('vm.machine.account')">
+              <div class="cell">
+                <div class="cell__control" data-field="account">
+                  <phx-select
+                    formControlName="account"
+                    [options]="accounts.options()"
+                    [remote]="true"
+                    [clearable]="true"
+                    [loading]="accounts.loading()"
+                    [more]="accounts.more()"
+                    [placeholder]="t('vm.machine.new.ownAccount')"
+                    [error]="errors().account ?? null"
+                    (opened)="accounts.ensure('')"
+                    (searchChange)="accounts.search($event)"
+                    (loadMore)="accounts.loadMore()"
+                    width="full"
+                  />
+                </div>
+                <p class="help">{{ t('vm.machine.hint.account') }}</p>
+              </div>
+            </phx-form-row>
+          }
+          @if (scope.placement && draft().network) {
+            <phx-form-row [label]="t('vm.machine.node')">
+              <div class="cell">
+                <div class="cell__control" data-field="node">
+                  <phx-select
+                    formControlName="node"
+                    [options]="nodeOptions()"
+                    [clearable]="true"
+                    [placeholder]="nodePlaceholder()"
+                    [error]="errors().node ?? null"
+                    width="full"
+                  />
+                </div>
+                <p class="help">{{ t('vm.machine.hint.node') }}</p>
+              </div>
+            </phx-form-row>
+            <phx-form-row [label]="t('vm.machine.storage')">
+              <div class="cell">
+                <div class="cell__control" data-field="storage">
+                  <phx-select
+                    formControlName="storage"
+                    [options]="storageOptions()"
+                    [clearable]="true"
+                    [placeholder]="storagePlaceholder()"
+                    [error]="errors().storage ?? null"
+                    width="full"
+                  />
+                </div>
+                <p class="help" data-hint="storage">{{ storageHint() }}</p>
+              </div>
+            </phx-form-row>
+          }
+        </phx-form-section>
+
+        <phx-form-section [title]="t('vm.machine.page.network')">
+          <phx-form-row [label]="t('vm.machine.network')" required>
+            <div class="cell">
+              <div class="cell__control" data-field="network">
+                <phx-select
+                  formControlName="network"
+                  [options]="networkOptions()"
+                  [error]="errors().network ?? null"
+                  width="full"
+                />
+              </div>
+              <p class="help" data-hint="network">{{ networkHint() }}</p>
+            </div>
+          </phx-form-row>
+          @if (pools4().length > 0 || errors().address4) {
+            <phx-form-row [label]="t('vm.machine.ip4')">
+              <div class="cell">
+                <div class="cell__control" data-field="address4">
+                  <phx-select
+                    formControlName="address4"
+                    [options]="options4()"
+                    [clearable]="true"
+                    [placeholder]="t('vm.machine.new.noAddress')"
+                    [error]="errors().address4 ?? null"
+                    width="full"
+                  />
+                </div>
+                <p class="help" data-hint="address4">{{ pool4Hint() }}</p>
+              </div>
+            </phx-form-row>
+          }
+          @if (pools6().length > 0 || errors().address6) {
+            <phx-form-row [label]="t('vm.machine.ip6')">
+              <div class="cell">
+                <div class="cell__control" data-field="address6">
+                  <phx-select
+                    formControlName="address6"
+                    [options]="options6()"
+                    [clearable]="true"
+                    [placeholder]="t('vm.machine.new.noAddress')"
+                    [error]="errors().address6 ?? null"
+                    width="full"
+                  />
+                </div>
+                <p class="help" data-hint="address6">{{ pool6Hint() }}</p>
+              </div>
+            </phx-form-row>
+          }
+        </phx-form-section>
+
+        <phx-form-section [title]="t('vm.machine.new.signIn')">
+          <phx-form-row [label]="t('vm.machine.new.user')">
+            <div class="cell">
+              <div class="cell__control" data-field="login">
+                <phx-input [formControl]="login" width="full" />
+              </div>
+              <p class="help">{{ t('vm.machine.new.userHint') }}</p>
+            </div>
+          </phx-form-row>
+          <phx-form-row [label]="t('vm.machine.keys')">
+            <div class="cell">
+              <div class="cell__control" data-field="keys">
+                <phx-input
+                  class="text"
+                  formControlName="keys"
+                  [multiline]="true"
+                  [rows]="3"
+                  [error]="errors().keys ?? null"
+                  width="full"
+                />
+              </div>
+              <p class="help">{{ t('vm.machine.hint.keys') }}</p>
+            </div>
+          </phx-form-row>
+          <phx-form-row [label]="t('vm.machine.password')">
+            <div class="cell">
+              <div class="cell__control" data-field="password">
+                <phx-checkbox
+                  formControlName="password"
+                  [label]="t('vm.machine.caption.password')"
+                />
+                @if (draft().password) {
+                  <phx-checkbox
+                    class="ssh"
+                    [checked]="sshChecked()"
+                    (checkedChange)="setSsh($event)"
+                    [label]="t('vm.machine.sshPassword')"
+                  />
+                }
+                @if (errors().password ?? errors().sshPassword; as error) {
+                  <phx-field-error [text]="error" />
+                }
+              </div>
+              <p class="help">{{ t('vm.machine.new.passwordHint') }}</p>
+            </div>
+          </phx-form-row>
+        </phx-form-section>
+
+        <phx-form-section [title]="t('vm.machine.new.firstStart')">
+          <phx-form-row [label]="t('vm.machine.userData')">
+            <div class="cell">
+              <div class="cell__control" data-field="userData">
+                <phx-input
+                  class="text"
+                  formControlName="userData"
+                  [multiline]="true"
+                  [rows]="4"
+                  [error]="errors().userData ?? null"
+                  width="full"
+                />
+              </div>
+              <p class="help">{{ t('vm.machine.hint.userData') }}</p>
+            </div>
+          </phx-form-row>
+          <phx-form-row label="">
+            <div class="cell">
+              <div class="cell__control" data-field="start">
+                <phx-checkbox formControlName="start" [label]="t('vm.machine.start')" />
+              </div>
+            </div>
+          </phx-form-row>
+        </phx-form-section>
+      </div>
+
+      <aside class="summary" [attr.aria-label]="t('vm.machine.new.summary')">
+        <h2 class="summary__title">{{ t('vm.machine.new.summary') }}</h2>
+        <phx-prop-list [items]="summary()" labelWidth="96px" />
+        @for (line of unfit(); track line) {
+          <p class="help">{{ line }}</p>
+        }
+        @if (left(); as left) {
+          <p class="help" data-hint="left">{{ left }}</p>
+        }
+      </aside>
+    </div>
+  </div>
+
+  <phx-form-footer>
+    <button
+      phxButton="primary"
+      type="button"
+      class="save"
+      [loading]="pending()"
+      [disabled]="pending() || addressing()"
+      (click)="submit()"
+    >
+      {{ submitLabel() }}
+    </button>
+    @if (closable()) {
+      <button phxButton type="button" class="cancel" [disabled]="pending()" (click)="leave()">
+        {{ t('phx.cancel') }}
+      </button>
+    }
+  </phx-form-footer>
+</phx-form-sheet>
