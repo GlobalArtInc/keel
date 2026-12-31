@@ -104,7 +104,7 @@ export const UpdateAvailable: Story = {
   decorators: [withKeel({ calls: { 'update.check': okEnvelope(STATUS) } })],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByRole('heading', { name: 'Updates' })).toBeInTheDocument();
+    await expect(await canvas.findByRole('heading', { name: /Updates$/ })).toBeInTheDocument();
     await expect(canvas.getByText('0.2.0')).toBeInTheDocument();
     await expect(canvas.getByRole('button', { name: 'Update' })).toBeInTheDocument();
     await expect(canvas.queryByRole('button', { name: 'Roll back' })).not.toBeInTheDocument();
@@ -130,7 +130,7 @@ export const UpdateBlocked: Story = {
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(await canvas.findByRole('heading', { name: 'Updates' })).toBeInTheDocument();
+    await expect(await canvas.findByRole('heading', { name: /Updates$/ })).toBeInTheDocument();
     await expect(canvas.queryByRole('button', { name: 'Update' })).not.toBeInTheDocument();
     await expect(canvas.getByRole('button', { name: 'Roll back' })).toBeInTheDocument();
     await expect(

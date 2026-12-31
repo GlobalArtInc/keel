@@ -8,6 +8,7 @@ import {
   SEARCH_PARAM,
   describeError,
   injectKeelViewContext,
+  keelPagePath,
 } from '@globalart/keel/renderer';
 import {
   PhxEmptyComponent,
@@ -33,7 +34,7 @@ export type CloudState =
     PhxEmptyComponent,
   ],
   template: `
-    <phx-page-header [title]="title()" />
+    <phx-page-header compact [title]="title()" [prefix]="path()" />
     <phx-panel>
       @switch (state().phase) {
         @case ('loading') {
@@ -133,6 +134,10 @@ export class NoteTagCloudComponent {
   });
   protected readonly title = computed(() =>
     this.i18n.t(this.context.descriptor?.ui?.title ?? `${TAG_LIST}.title`),
+  );
+  protected readonly path = keelPagePath(
+    () => TAG_LIST,
+    () => this.title(),
   );
   protected readonly emptyTitle = computed(() => this.i18n.t(TAG_EMPTY_KEY));
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));

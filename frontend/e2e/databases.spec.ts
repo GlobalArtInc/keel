@@ -49,8 +49,20 @@ function rows(page: Page, list: string, name: string): Locator {
     .filter({ has: page.getByText(name, { exact: true }) });
 }
 
-function toolbar(page: Page, list: string, action: string): Locator {
-  return page.locator(`keel-list[data-list="${list}"] [data-action="${action}"]`);
+async function press(page: Page, list: string, action: string): Promise<void> {
+  const view = page.locator(`keel-list[data-list="${list}"]`);
+  const button = view.locator(`phx-toolbar button[data-action="${action}"]`);
+  await expect(button).toBeAttached();
+  await expect(async () => {
+    if (await button.isVisible()) {
+      await button.click({ timeout: 1000 });
+      return;
+    }
+    const caption = ((await button.textContent()) ?? '').trim();
+    const name = caption || ((await button.getAttribute('aria-label')) ?? '');
+    await view.locator('phx-toolbar button.more').click({ timeout: 1000 });
+    await page.getByRole('menuitem', { name, exact: true }).click({ timeout: 1000 });
+  }).toPass();
 }
 
 async function choose(page: Page, scope: Locator, label: string, option: string): Promise<void> {
@@ -80,7 +92,7 @@ async function openLogin(page: Page, name: string): Promise<void> {
 
 async function openDatabaseForm(page: Page, name: string): Promise<Locator> {
   await page.goto(DATABASES);
-  await toolbar(page, 'hosting.database.list', 'create').click();
+  await press(page, 'hosting.database.list', 'create');
   const form = screen(page, 'hosting.database.create');
   await text(form, 'Name', name);
   await choose(page, form, 'Owner', variable(HOSTING_USER_VARIABLE));
@@ -117,7 +129,7 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
     const address = new URL(variable(DATABASE_VARIABLE));
     await keel.asAdmin();
     await page.goto(SERVERS);
-    await toolbar(page, 'hosting.database.server.list', 'create').click();
+    await press(page, 'hosting.database.server.list', 'create');
     const form = screen(page, 'hosting.database.server.create');
     await text(form, 'Name', serverName);
     await text(form, 'Address', address.hostname);
@@ -203,7 +215,7 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
     async ({ page, keel }) => {
       await keel.asAdmin();
       await page.goto(SERVERS);
-      await toolbar(page, 'hosting.database.server.list', 'unassigned').click();
+      await press(page, 'hosting.database.server.list', 'unassigned');
       const list = 'keel-list[data-list="hosting.database.unassigned.list"]';
       const search = page.locator(`${list} input[type="search"]`);
       for (const name of legacy) {
@@ -253,10 +265,7 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
       await page.goto(LOGINS);
       const login = rows(page, 'hosting.database.user.list', `${service}_own`);
       await login.locator('.cell_check label').click();
-      await page
-        .locator('keel-list[data-list="hosting.database.user.list"]')
-        .locator('phx-toolbar button[data-action="release"]')
-        .click();
+      await press(page, 'hosting.database.user.list', 'release');
       await expect(confirm).toContainText(`${service}_own`);
       await submit(page, confirm, 'Release from the panel', 'hosting.database.user.release');
       await expect(login).toHaveCount(0);
@@ -269,7 +278,7 @@ keelTest.describe('databases on a server of your own', { tag: TAG }, () => {
     sql(`CREATE DATABASE "${gone}" OWNER "${service}_own"`);
     await keel.asAdmin();
     await page.goto(SERVERS);
-    await toolbar(page, 'hosting.database.server.list', 'unassigned').click();
+    await press(page, 'hosting.database.server.list', 'unassigned');
     for (const name of [taken, gone]) {
       await rows(page, 'hosting.database.unassigned.list', name)
         .locator('phx-checkbox label')

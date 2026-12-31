@@ -64,7 +64,7 @@ const EDITOR_HEIGHT_TOLD = 572;
   providers: [KubeCreateStore],
   template: `
     <div class="page">
-      <phx-page-header [title]="t(keys.title)" leading="close" (leadingClick)="leave()">
+      <phx-page-header compact [title]="t(keys.title)" leading="close" (leadingClick)="leave()">
         @if (store.started(); as started) {
           <span phxTitleSuffix class="place">{{ started.cluster.name }}</span>
         }

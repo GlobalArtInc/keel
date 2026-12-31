@@ -51,6 +51,7 @@ import { KubeChartVersionsComponent } from './versions.component';
     @if (page(); as page) {
       <div class="page">
         <phx-page-header
+          [compact]="aside === null"
           [title]="page.chart.name"
           [leading]="aside === null ? 'close' : null"
           (leadingClick)="leave()"

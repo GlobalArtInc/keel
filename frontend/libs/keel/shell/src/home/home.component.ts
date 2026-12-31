@@ -120,7 +120,7 @@ export interface LayoutPatch {
     @if (widgets().length === 0 && tiles().length === 0) {
       <keel-not-found />
     } @else {
-      <phx-page-header [title]="title()">
+      <phx-page-header compact [title]="title()">
         <keel-home-settings
           phxActions
           [refresh]="refresh()"

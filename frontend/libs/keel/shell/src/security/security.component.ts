@@ -124,7 +124,7 @@ const PASSKEY_KIND = 'passkey';
     KeelSecurityRowComponent,
   ],
   template: `
-    <phx-page-header [title]="title()" />
+    <phx-page-header compact [title]="title()" />
     <phx-panel class="rows" padding="compact" data-section="ways" [title]="waysLabel()">
       @switch (ways().phase) {
         @case ('loading') {

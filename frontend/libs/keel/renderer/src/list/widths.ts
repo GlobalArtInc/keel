@@ -7,6 +7,7 @@ import {
   PAGE_LABEL_MAX_WIDTH,
   SORT_ALLOWANCE,
   STATUS_MARK_WIDTH,
+  TEXT_MAX_NEED,
   chipsWidthOf,
   emptyWordOf,
   remoteOf,
@@ -116,6 +117,33 @@ export function sizedColumns(
       long ? Math.max(LONG_TEXT_MIN_WIDTH, value) : value,
     );
     return { ...column, width: `minmax(${width}px, ${share}fr)`, minWidth: width };
+  });
+}
+
+export function roomyColumns(
+  columns: PhxColumn<Row>[],
+  hidden: readonly string[],
+  texts: CellTexts,
+  widths: Readonly<Record<string, number>>,
+  room: number,
+): PhxColumn<Row>[] {
+  const spare = columns
+    .filter((column) => !hidden.includes(column.key))
+    .reduce((left, column) => left - (widths[column.key] ?? column.minWidth ?? 0), room);
+  if (spare <= 0) {
+    return columns;
+  }
+  return columns.map((column) => {
+    const text = texts[column.key];
+    if (!column.primary || !isFlexible(column) || text === undefined) {
+      return column;
+    }
+    const held = column.minWidth ?? 0;
+    const whole = Math.min(TEXT_MAX_NEED, text.length * GLYPH_WIDTH + CELL_FIELDS + text.beside);
+    const floor = Math.min(whole, held + spare);
+    return floor > held
+      ? { ...column, width: String(column.width).replace(`${held}px`, `${floor}px`) }
+      : column;
   });
 }
 

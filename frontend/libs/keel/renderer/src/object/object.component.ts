@@ -48,6 +48,7 @@ import {
 import { concerns, invalidations } from '../list/invalidate';
 import { RETRY_KEY, describeError } from '../messages';
 import { KeelNavigation } from '../navigation';
+import { keelPagePath } from '../path';
 import { KeelPropsComponent } from './props.component';
 
 export type ObjectState =
@@ -68,7 +69,7 @@ const NO_ROW: Row = {};
   ],
   template: `
     @if (title(); as title) {
-      <phx-page-header [title]="title">
+      <phx-page-header compact [title]="title" [prefix]="path()">
         @for (action of toolbar(); track action.id) {
           <button
             phxActions
@@ -164,6 +165,10 @@ export class KeelObjectComponent {
     const title = this.descriptor().ui?.title ?? null;
     return title === null ? null : this.i18n.t(title);
   });
+  protected readonly path = keelPagePath(
+    () => this.descriptor().name,
+    () => this.title() ?? '',
+  );
   protected readonly toolbar = computed(() => {
     const state = this.state();
     if (state.phase !== 'loaded') {

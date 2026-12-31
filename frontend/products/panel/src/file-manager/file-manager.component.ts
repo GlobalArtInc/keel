@@ -7,6 +7,7 @@ import {
   RETRY_KEY,
   describeError,
   injectKeelViewContext,
+  keelPagePath,
 } from '@globalart/keel/renderer';
 import {
   PhxBreadcrumbsComponent,
@@ -37,6 +38,7 @@ import {
   FILE_CHMOD,
   FILE_DELETE,
   FILE_DOWNLOAD,
+  FILE_MANAGER,
   FILE_MKDIR,
   FILE_RENAME,
   FileApi,
@@ -90,7 +92,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
     PhxTableCellDirective,
   ],
   template: `
-    <phx-page-header [title]="t(keys.title)" />
+    <phx-page-header compact [title]="t(keys.title)" [prefix]="menuPath()" />
     <phx-panel>
       @switch (users().phase) {
         @case ('loading') {
@@ -252,6 +254,10 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
 export class FileManagerComponent {
   readonly context = injectKeelViewContext();
   readonly keys = KEYS;
+  protected readonly menuPath = keelPagePath(
+    () => FILE_MANAGER,
+    () => this.t(KEYS.title),
+  );
   readonly retry = RETRY_KEY;
 
   private readonly i18n = inject(KeelI18n);

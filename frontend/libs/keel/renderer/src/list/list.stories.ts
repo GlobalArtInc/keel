@@ -376,7 +376,7 @@ export const Accounts: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByRole('tree', { name: 'Accounts' })).toBeInTheDocument();
-    await expect(canvas.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument();
+    await expect(canvas.getByRole('heading', { name: /Accounts$/ })).toBeInTheDocument();
     await expect(canvas.getByText(id('A2'))).toBeInTheDocument();
   },
 };
@@ -397,7 +397,7 @@ export const Settings: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText('auth.password.min_length')).toBeInTheDocument();
-    await expect(canvas.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
+    await expect(canvas.getByRole('heading', { name: /Settings$/ })).toBeInTheDocument();
     await expect(await canvas.findByText('Acme Ltd')).toBeInTheDocument();
   },
 };

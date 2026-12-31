@@ -142,7 +142,13 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
 
     <ng-template #header>
       @if (page(); as page) {
-        <phx-page-header [title]="page.name" leading="close" tabbed (leadingClick)="leave()">
+        <phx-page-header
+          compact
+          [title]="page.name"
+          leading="close"
+          tabbed
+          (leadingClick)="leave()"
+        >
           <span phxTitleSuffix class="place">
             {{ page.server }}
             @if (page.project) {

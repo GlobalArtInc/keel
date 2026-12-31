@@ -48,6 +48,7 @@ import { concerns, invalidations } from '../list/invalidate';
 import { KeelListNoticeComponent } from '../list/notice.component';
 import { describeError } from '../messages';
 import { KeelNavigation } from '../navigation';
+import { keelPagePath } from '../path';
 import { levelQuery, nodesOf, parentOf, rowOf } from './tree';
 
 type TreeRoots =
@@ -76,7 +77,7 @@ interface TreeLevel {
     KeelListNoticeComponent,
   ],
   template: `
-    <phx-page-header [title]="title()">
+    <phx-page-header compact [title]="title()" [prefix]="path()">
       @for (action of toolbar(); track action.id) {
         <button
           phxActions
@@ -194,6 +195,10 @@ export class KeelTreeComponent {
     const descriptor = this.descriptor();
     return descriptor.ui ? this.i18n.t(descriptor.ui.title) : descriptor.name;
   });
+  protected readonly path = keelPagePath(
+    () => this.descriptor().name,
+    () => this.title(),
+  );
   readonly nodes = computed(() => {
     const roots = this.roots();
     return roots.phase === 'loaded' ? roots.nodes : [];

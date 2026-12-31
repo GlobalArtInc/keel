@@ -196,6 +196,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
 
     <ng-template #header>
       <phx-page-header
+        compact
         [title]="title()"
         leading="close"
         [tabbed]="detail() !== null"

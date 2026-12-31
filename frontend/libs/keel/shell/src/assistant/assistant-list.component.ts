@@ -110,7 +110,7 @@ const NONE = '—';
         [blockedActions]="blocked()"
         [rowItems]="rowItems()"
       >
-        <p keelListLead class="lead">{{ word('lead') }}</p>
+        <p keelListAbove class="lead">{{ word('lead') }}</p>
         @if (power().phase !== 'absent') {
           <phx-panel keelListAbove class="power">
             @switch (power().phase) {
@@ -202,9 +202,9 @@ const NONE = '—';
       min-height: 0;
     }
     .lead {
-      flex: 0 0 100%;
       max-width: 80ch;
-      margin: 0 0 8px;
+      margin: 0;
+      padding: 0 20px;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
     }

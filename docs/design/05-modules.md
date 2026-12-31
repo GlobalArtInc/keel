@@ -1460,7 +1460,7 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - `settings_pref` holds per-principal preferences, read and written by `settings.pref.get` and
   `settings.pref.set { key, value }` on the caller's own row: `lang` (a language the catalogue
   carries), `tz` (a zone name the `chrono-tz` table knows), `theme` and `columns.<function>`
-  (column order and visibility, the shell writing `{ order: [...] }` on a header drag); the
+  (column order, visibility and widths, an object of string lists such as `{ order: [...] }`); the
   widget order arrives with the dashboard renderer of M5. The HTTP transport reads them once per
   request through the hidden
   `PreferenceSource`: the language is overlaid on the principal, the zone reaches `Call::tz()`

@@ -11,6 +11,10 @@ export const PREF_SET = 'settings.pref.set';
 export const COLUMNS_PREFIX = 'columns.';
 export const ORDER_MEMBER = 'order';
 export const HIDDEN_MEMBER = 'hidden';
+export const WIDTHS_MEMBER = 'widths';
+export const WIDTH_LIMIT = 4000;
+const WIDTH_SEPARATOR = ':';
+const ENTRY_MAX_LENGTH = 64;
 
 interface Pref {
   key: string;
@@ -20,6 +24,7 @@ interface Pref {
 export interface ColumnPref {
   order: string[] | null;
   hidden: string[] | null;
+  widths: Record<string, number>;
 }
 
 export function columnsKeyOf(func: string): string {
@@ -42,8 +47,20 @@ export function hiddenOf(value: unknown): string[] | null {
   return membersOf(value, HIDDEN_MEMBER);
 }
 
+export function widthsOf(value: unknown): Record<string, number> {
+  return Object.fromEntries(
+    (membersOf(value, WIDTHS_MEMBER) ?? []).flatMap((entry) => {
+      const split = entry.lastIndexOf(WIDTH_SEPARATOR);
+      const width = Number(entry.slice(split + 1));
+      return split > 0 && Number.isInteger(width) && width > 0 && width <= WIDTH_LIMIT
+        ? [[entry.slice(0, split), width]]
+        : [];
+    }),
+  );
+}
+
 export function prefOf(value: unknown): ColumnPref {
-  return { order: orderOf(value), hidden: hiddenOf(value) };
+  return { order: orderOf(value), hidden: hiddenOf(value), widths: widthsOf(value) };
 }
 
 export function valueOf(pref: ColumnPref): Record<string, string[]> {
@@ -53,6 +70,12 @@ export function valueOf(pref: ColumnPref): Record<string, string[]> {
   }
   if (pref.hidden !== null) {
     value[HIDDEN_MEMBER] = [...pref.hidden];
+  }
+  const widths = Object.entries(pref.widths)
+    .map(([key, width]) => `${key}${WIDTH_SEPARATOR}${Math.min(Math.round(width), WIDTH_LIMIT)}`)
+    .filter((entry) => entry.length <= ENTRY_MAX_LENGTH);
+  if (widths.length > 0) {
+    value[WIDTHS_MEMBER] = widths;
   }
   return value;
 }
