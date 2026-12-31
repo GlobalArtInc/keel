@@ -12,6 +12,7 @@ const config: Config = {
     '<rootDir>/products/guard/jest.config.ts',
     '<rootDir>/products/kube/jest.config.ts',
     '<rootDir>/products/panel/jest.config.ts',
+    '<rootDir>/products/vm/jest.config.ts',
     '<rootDir>/apps/shell/jest.config.ts',
   ],
 };

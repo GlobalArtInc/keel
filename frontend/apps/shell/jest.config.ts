@@ -13,6 +13,7 @@ const config: Config = {
     '^@globalart/keel-dns$': '<rootDir>/../../products/dns/src/public-api.ts',
     '^@globalart/keel-kube$': '<rootDir>/../../products/kube/src/public-api.ts',
     '^@globalart/keel-panel$': '<rootDir>/../../products/panel/src/public-api.ts',
+    '^@globalart/keel-vm$': '<rootDir>/../../products/vm/src/public-api.ts',
   },
 };
 

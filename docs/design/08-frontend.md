@@ -1824,6 +1824,15 @@ written in `frontend/products/panel` with phoenix-ui components alone:
   opens the page of the new domain only when the answer says `needsRecords`, since a form has no
   way to choose where it leads from its result.
 
+`vm` has one replacement of its own, listed in `frontend/products/vm/views.json`: the screen of a
+new machine stands in for the form of `vm.machine.create`, written in `frontend/products/vm` with
+phoenix-ui components alone. It chooses the image by cards, takes memory and disk in GiB against
+what is left of the limits of the account, keeps a summary of what will be made beside the fields,
+and shows a generated password once in a window before it opens the card of the machine. What it
+offers comes from `vm.machine.form`, and the button that creates waits while the addresses of the
+chosen network are on their way. `hack/descriptors.sh` fails unless `keel-dev views share` reports
+exactly that one view for `vm` within 10 % of its functions.
+
 ## Internationalisation
 
 ### Key convention

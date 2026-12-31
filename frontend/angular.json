@@ -162,6 +162,29 @@
         }
       }
     },
+    "vm": {
+      "projectType": "library",
+      "root": "products/vm",
+      "sourceRoot": "products/vm/src",
+      "prefix": "vm",
+      "architect": {
+        "build": {
+          "builder": "@angular-devkit/build-angular:ng-packagr",
+          "options": {
+            "project": "products/vm/ng-package.json"
+          },
+          "configurations": {
+            "production": {
+              "tsConfig": "products/vm/tsconfig.lib.prod.json"
+            },
+            "development": {
+              "tsConfig": "products/vm/tsconfig.lib.json"
+            }
+          },
+          "defaultConfiguration": "production"
+        }
+      }
+    },
     "containers": {
       "projectType": "library",
       "root": "products/containers",
