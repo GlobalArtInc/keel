@@ -14,6 +14,13 @@ const RUN: &str = "vm.machine.run";
 const TEND: &str = "vm.machine.tend";
 pub(crate) const CLASS: &str = "vm";
 const CREATING: &str = "vm.machine.task.create";
+const STARTING: &str = "vm.machine.task.start";
+const STOPPING: &str = "vm.machine.task.stop";
+const CARRIED: [OperationKind; 3] = [
+    OperationKind::Create,
+    OperationKind::Start,
+    OperationKind::Stop,
+];
 const UNTOLD: &str = "keel.error.internal";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -32,6 +39,7 @@ struct Tend {
 
 pub(crate) struct Job<'a> {
     pub(crate) operation: &'a str,
+    pub(crate) kind: OperationKind,
     pub(crate) machine: &'a str,
     pub(crate) name: &'a str,
     pub(crate) node: &'a Id,
@@ -75,6 +83,7 @@ async fn ran(call: &Call<Run>, operations: &Operations) -> Result<()> {
 pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'_>) -> Result<()> {
     let Job {
         operation,
+        kind,
         machine,
         name,
         node,
@@ -82,7 +91,11 @@ pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'
     let work = Work {
         function: RUN,
         params: json!({ "operation": operation }),
-        title: CREATING,
+        title: match kind {
+            OperationKind::Start => STARTING,
+            OperationKind::Stop => STOPPING,
+            _ => CREATING,
+        },
         machine,
         name,
         node,
@@ -121,7 +134,7 @@ pub(crate) async fn queue<P: Send + Sync + 'static>(call: &Call<P>, work: Work<'
 pub(crate) async fn look(operations: &Operations, node: Id) -> Result<()> {
     let links = operations.links()?;
     let now = links.clock.now();
-    for open in operation::begun_on(&links.db, &node, OperationKind::Create).await? {
+    for open in operation::begun_on(&links.db, &node, &CARRIED).await? {
         let runner = links.runner.as_ref();
         let task = open.task_id.as_deref();
         if open.falls().hold(now) || end_of(runner, task).await?.is_none() {
@@ -181,6 +194,7 @@ async fn tended(call: &Call<Tend>) -> Result<()> {
         .ok_or_else(|| open.unreadable("machine_id"))?;
     let job = Job {
         operation: &open.id,
+        kind: open.kind()?,
         machine: &machine.id,
         name: &machine.name,
         node: &open.number("node_id", &machine.node_id)?,

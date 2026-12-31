@@ -17,6 +17,7 @@ mod machine;
 mod numbers;
 pub mod operation;
 mod placement;
+mod power;
 mod record;
 mod run;
 mod seal;
@@ -94,6 +95,8 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(choices::images())
         .function(choices::storages())
         .function(close::cancel())
+        .function(power::start())
+        .function(power::stop())
         .function(history::events())
         .function(record::change())
         .function(run::run(going))

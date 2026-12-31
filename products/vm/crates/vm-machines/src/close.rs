@@ -58,16 +58,18 @@ async fn asked(call: &Call<Cancel>) -> Result<()> {
         return Err(KeelError::conflict(COMMITTED));
     }
     if cancelled(call, open).await?.is_some() {
-        let nodes = call.require::<dyn Nodes>()?;
-        let node: Id = machine
-            .node_id
-            .parse()
-            .map_err(|_| machine.unreadable("node"))?;
-        call.after_commit(move |_| async move {
-            nodes.poke(&node);
-            Ok(())
-        });
+        poke(call, &machine)?;
     }
+    Ok(())
+}
+
+pub(crate) fn poke<P: Send + Sync>(call: &Call<P>, machine: &machine::Model) -> Result<()> {
+    let nodes = call.require::<dyn Nodes>()?;
+    let node = machine.node()?;
+    call.after_commit(move |_| async move {
+        nodes.poke(&node);
+        Ok(())
+    });
     Ok(())
 }
 
@@ -161,7 +163,7 @@ pub(crate) async fn stuck<P: Send + Sync>(
     left(call, open.refused(error, detail), State::Error, &reason).await
 }
 
-async fn left<P: Send + Sync>(
+pub(crate) async fn left<P: Send + Sync>(
     call: &Call<P>,
     open: row::Model,
     state: State,
@@ -199,6 +201,17 @@ pub(crate) async fn held(tx: &Db, open: &row::Model) -> Result<machine::Model> {
         .ok_or_else(not_found)
 }
 
+pub(crate) async fn wants(tx: &Db, machine: &str, state: State) -> Result<()> {
+    machine::ActiveModel {
+        id: Set(machine.to_owned()),
+        want: Set(state.as_str().to_owned()),
+        ..Default::default()
+    }
+    .update(tx)
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn noted(
     tx: &Db,
     open: &row::Model,
@@ -209,7 +222,7 @@ pub(crate) async fn noted(
     let id = open.number("machine_id", &machine.id)?;
     let operation = open.number("id", &open.id)?;
     let node = open.number("node_id", &machine.node_id)?;
-    let principal = open.principal.as_deref();
+    let principal = open.asked_by();
     let principal = principal.map(|principal| open.number("principal", principal));
     let principal = principal.transpose()?;
     let entry = Entry {

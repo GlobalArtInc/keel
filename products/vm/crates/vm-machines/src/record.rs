@@ -3,10 +3,12 @@ use keel::sdk::sea_orm::{ActiveModelTrait, Set};
 use keel::sdk::serde_json;
 use keel_vm_addresses::api::Addresses;
 
-use crate::close::{announce, cancelled, disordered, held, noted, stuck, undone, unsure};
+use crate::close::{
+    announce, cancelled, disordered, held, left, noted, stuck, undone, unsure, wants,
+};
 use crate::falls::{Falls, fell};
 use crate::history::EventKind;
-use crate::operation::{self, DONE, Stage, row};
+use crate::operation::{self, DONE, OperationKind, Stage, row};
 use crate::state::State;
 use crate::{machine, secret};
 
@@ -30,6 +32,8 @@ pub(crate) enum Change {
     Refuse {
         error: String,
         detail: Option<String>,
+        #[serde(rename = "isOff")]
+        is_off: bool,
     },
     Cancel,
     Silent {
@@ -67,6 +71,7 @@ pub(crate) struct OperationChange {
 #[schemars(crate = "keel::sdk::schemars", rename_all = "lowercase")]
 pub(crate) enum Verdict {
     Forward,
+    Off,
     Undo,
     Ended,
 }
@@ -105,28 +110,82 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
     if open.is_undone() {
         return changed_back(call, open, change).await;
     }
-    let is_committed = open.is_committed();
+    let is_before_the_power = !open.has_come_to_the_power();
     let next = match change {
         Change::Silent { is_silent } => {
-            if is_committed {
+            if !is_before_the_power {
                 silent(call, &open, *is_silent).await?;
             }
-            return Ok(Verdict::Forward);
+            return Ok(direction(&open));
         }
         Change::Done { machine_type } => return done(call, open, machine_type.as_deref()).await,
-        Change::Refuse { error, detail } => open.refused(error, detail.clone()),
-        Change::Cancel if is_committed => return Ok(Verdict::Forward),
+        Change::Refuse {
+            error,
+            detail,
+            is_off,
+        } => return refused(call, open, error, detail.clone(), *is_off).await,
+        Change::Cancel if open.is_committed() => return Ok(direction(&open)),
         Change::Cancel => {
             let left = cancelled(call, open).await?;
             return Ok(left.map_or(Verdict::Ended, |_| Verdict::Undo));
         }
-        Change::Step { step: Stage::Start } if is_committed => return Ok(Verdict::Forward),
-        Change::Step { step } if !is_committed && !step.is_way_back() => at(open, *step)?,
-        Change::Digest { digest } if !is_committed => summed(open, digest)?,
-        Change::Back { detail } if !is_committed => back(open, detail.clone())?,
+        Change::Step { step: Stage::Start } => return started(call, open).await,
+        Change::Step { step: Stage::Off } if !open.is_powering_off() => {
+            if open.kind()? != OperationKind::Stop {
+                return Err(disordered(&open));
+            }
+            at(open, Stage::Off)?
+        }
+        Change::Step { step: Stage::Off } => return Ok(Verdict::Off),
+        Change::Step { step } if is_before_the_power && !step.is_way_back() => at(open, *step)?,
+        Change::Digest { digest } if is_before_the_power => summed(open, digest)?,
+        Change::Back { detail } if is_before_the_power => back(open, detail.clone())?,
         _ => return Err(disordered(&open)),
     };
     kept(tx, next).await
+}
+
+async fn started(call: &Call<OperationChange>, open: row::Model) -> Result<Verdict> {
+    if open.has_come_to_the_power() {
+        return Ok(direction(&open));
+    }
+    if open.stage()? != Some(Stage::Net) {
+        return Err(disordered(&open));
+    }
+    let tx = call.tx()?;
+    if held(tx, &open).await?.is_meant_to_run() {
+        return kept(tx, at(open, Stage::Start)?).await;
+    }
+    if open.is_creation() {
+        return done(call, open, None).await;
+    }
+    kept(tx, at(open, Stage::Off)?).await
+}
+
+async fn refused(
+    call: &Call<OperationChange>,
+    open: row::Model,
+    error: &str,
+    detail: Option<String>,
+    is_off: bool,
+) -> Result<Verdict> {
+    let tx = call.tx()?;
+    if !open.is_powering_off() {
+        if open.is_creation() {
+            return kept(tx, open.refused(error, detail)).await;
+        }
+        if !held(tx, &open).await?.is_meant_to_run() {
+            return kept(tx, at(open, Stage::Off)?).await;
+        }
+    }
+    let state = if is_off {
+        State::Stopped
+    } else {
+        State::Unknown
+    };
+    wants(tx, &open.machine_id, State::Stopped).await?;
+    left(call, open.refused(error, detail), state, error).await?;
+    Ok(Verdict::Ended)
 }
 
 async fn changed_back(
@@ -150,12 +209,18 @@ async fn changed_back(
     Ok(Verdict::Ended)
 }
 
-async fn kept(tx: &Db, next: row::Model) -> Result<Verdict> {
-    let verdict = if next.is_undone() {
+fn direction(open: &row::Model) -> Verdict {
+    if open.is_undone() {
         Verdict::Undo
+    } else if open.is_powering_off() {
+        Verdict::Off
     } else {
         Verdict::Forward
-    };
+    }
+}
+
+async fn kept(tx: &Db, next: row::Model) -> Result<Verdict> {
+    let verdict = direction(&next);
     operation::keep(tx, next).await?;
     Ok(verdict)
 }
@@ -205,12 +270,15 @@ fn back(open: row::Model, detail: Option<String>) -> Result<row::Model> {
 async fn silent(call: &Call<OperationChange>, open: &row::Model, is_silent: bool) -> Result<()> {
     let tx = call.tx()?;
     let machine = held(tx, open).await?;
-    let (from, to) = if is_silent {
-        (State::Creating, State::Unknown)
+    let is_unknown = machine.state == State::Unknown.as_str();
+    let to = if is_silent {
+        State::Unknown
+    } else if open.is_creation() && !open.is_powering_off() {
+        State::Creating
     } else {
-        (State::Unknown, State::Creating)
+        return Ok(());
     };
-    if machine.state != from.as_str() {
+    if is_unknown == is_silent {
         return Ok(());
     }
     let machine = machine::ActiveModel {
@@ -229,46 +297,61 @@ async fn done(
     machine_type: Option<&str>,
 ) -> Result<Verdict> {
     let tx = call.tx()?;
-    let stage = open.stage()?;
-    let carried = match stage {
-        Some(Stage::Start) => State::Running,
-        Some(Stage::Net) => State::Stopped,
+    let (carried, event) = match open.stage()? {
+        Some(Stage::Start) => (State::Running, Some(EventKind::Started)),
+        Some(Stage::Net) if open.is_creation() => (State::Stopped, None),
+        Some(Stage::Off) => (State::Stopped, Some(EventKind::Stopped)),
         _ => return Err(disordered(&open)),
     };
     let machine = held(tx, &open).await?;
-    if machine.want != carried.as_str() {
+    let is_started = carried == State::Running;
+    let is_wanted = machine.want == carried.as_str();
+    if !is_started && !is_wanted {
         return Ok(Verdict::Forward);
     }
     let now = call.require::<dyn Clock>()?.now();
-    let is_started = carried == State::Running;
-    let mut kept = machine::ActiveModel {
+    let mut change = machine::ActiveModel {
         id: Set(machine.id),
         state: Set(carried.as_str().to_owned()),
         ..Default::default()
     };
     if is_started {
-        kept.started_at = Set(Some(now));
+        change.started_at = Set(Some(now));
     }
     if let Some(machine_type) = machine_type {
-        kept.machine_type = Set(Some(machine_type.to_owned()));
+        change.machine_type = Set(Some(machine_type.to_owned()));
     }
-    let machine = kept.update(tx).await?;
-    let id = open.number("machine_id", &machine.id)?;
-    let addresses = call.require::<dyn Addresses>()?;
-    for address in addresses.by_holder(tx, &id).await? {
-        addresses.bind(tx, &address).await?;
+    let machine = change.update(tx).await?;
+    if open.is_creation() && !open.is_powering_off() {
+        made(call, &open, &machine).await?;
     }
-    secret::forget(tx, &id).await?;
-    if is_started {
-        noted(tx, &open, &machine, (EventKind::Started, None), now).await?;
+    if let Some(event) = event {
+        noted(tx, &open, &machine, (event, None), now).await?;
     }
     announce(call, &open, &machine)?;
     let open = row::Model {
         detail: None,
         ..open
     };
+    if !is_wanted {
+        return kept(tx, at(open, Stage::Off)?).await;
+    }
     operation::keep(tx, open.ended(DONE, now)).await?;
     Ok(Verdict::Ended)
+}
+
+async fn made(
+    call: &Call<OperationChange>,
+    open: &row::Model,
+    machine: &machine::Model,
+) -> Result<()> {
+    let tx = call.tx()?;
+    let id = open.number("machine_id", &machine.id)?;
+    let addresses = call.require::<dyn Addresses>()?;
+    for address in addresses.by_holder(tx, &id).await? {
+        addresses.bind(tx, &address).await?;
+    }
+    secret::forget(tx, &id).await
 }
 
 #[cfg(test)]
@@ -281,6 +364,7 @@ mod tests {
     fn open(digest: Option<&str>) -> row::Model {
         let numbers = Numbers {
             digest: digest.map(str::to_owned),
+            stopper: Some("somebody".to_owned()),
             ..Numbers::fresh("local", Vec::new())
         };
         row::Model {
@@ -312,6 +396,7 @@ mod tests {
             assert_eq!(after.disk != before.disk, is_renewed, "{known:?}");
             assert_eq!(after.digest.as_deref(), Some("a"));
             assert_eq!(after.put, before.put);
+            assert_eq!(after.stopper, before.stopper);
         }
     }
 
@@ -338,10 +423,12 @@ mod tests {
     #[test]
     fn a_disk_goes_back_for_its_image_three_times_and_the_fourth_is_a_refusal() {
         let mut row = open(Some("a"));
+        let stopper = row.numbers().unwrap().stopper;
         for round in 1..=ROUNDS {
             row = back(at(row, Stage::Disk).unwrap(), None).unwrap();
             assert_eq!(row.stage().unwrap(), Some(Stage::Image));
-            assert_eq!(row.numbers().unwrap().rounds, round);
+            let numbers = row.numbers().unwrap();
+            assert_eq!((numbers.rounds, &numbers.stopper), (round, &stopper));
             assert!(!row.is_undone());
         }
         let row = back(at(row, Stage::Disk).unwrap(), Some("gone".to_owned())).unwrap();

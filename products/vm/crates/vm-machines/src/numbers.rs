@@ -22,6 +22,8 @@ pub(crate) struct Numbers {
     pub(crate) seeded: bool,
     #[serde(default)]
     pub(crate) falls: Falls,
+    #[serde(default)]
+    pub(crate) stopper: Option<String>,
     pub(crate) storage: String,
     pub(crate) addresses: Vec<SeedAddress>,
 }
@@ -42,8 +44,28 @@ impl Numbers {
             rounds: 0,
             seeded: false,
             falls: Falls::default(),
+            stopper: None,
             storage: storage.to_owned(),
             addresses,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+pub(crate) struct PowerNumbers {
+    pub(crate) net: Id,
+    pub(crate) start: Id,
+    #[serde(default = "Id::generate")]
+    pub(crate) stop: Id,
+}
+
+impl PowerNumbers {
+    pub(crate) fn fresh() -> Self {
+        Self {
+            net: Id::generate(),
+            start: Id::generate(),
+            stop: Id::generate(),
         }
     }
 }

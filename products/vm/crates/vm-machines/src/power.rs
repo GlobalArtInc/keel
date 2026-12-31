@@ -1,0 +1,148 @@
+use keel::prelude::*;
+use keel::sdk::sea_orm::ConnectionTrait;
+use keel::sdk::serde_json;
+
+use crate::close::{held, poke, wants};
+use crate::machine;
+use crate::numbers::PowerNumbers;
+use crate::operation::{self, Begin, OperationKind, row};
+use crate::run::{self, Job};
+use crate::state::State;
+use crate::view::reached;
+
+pub(crate) const START: &str = "vm.machine.start";
+pub(crate) const STOP: &str = "vm.machine.stop";
+pub(crate) const CANNOT_START: &str = "operation || !(state in ['stopped', 'unknown'])";
+pub(crate) const CANNOT_STOP: &str =
+    "operation.willStop || (!operation && state in ['stopped', 'error'])";
+const HELD: &str = "vm.machine.error.held";
+const UNMADE: &str = "vm.machine.error.unmade";
+const SAVEPOINT: &str = "SAVEPOINT vm_machine_stop";
+const RELEASE: &str = "RELEASE SAVEPOINT vm_machine_stop";
+const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT vm_machine_stop";
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Pick {
+    id: Id,
+}
+
+pub(crate) fn start_action() -> Action {
+    Action::new("start", ActionRole::Button)
+        .function(START)
+        .icon("play")
+}
+
+pub(crate) fn stop_action() -> Action {
+    Action::new("stop", ActionRole::Button)
+        .function(STOP)
+        .icon("power-off")
+        .confirm()
+}
+
+pub(crate) fn start() -> FunctionDef {
+    function::<Pick, ()>(START)
+        .kind(Kind::Action)
+        .mode(Mode::Write)
+        .access(Level::User, crate::MANAGE)
+        .owned::<machine::Entity>()
+        .key("id")
+        .handler(|call: Call<Pick>| async move { started(&call).await })
+}
+
+pub(crate) fn stop() -> FunctionDef {
+    function::<Pick, ()>(STOP)
+        .kind(Kind::Action)
+        .mode(Mode::Write)
+        .access(Level::User, crate::MANAGE)
+        .owned::<machine::Entity>()
+        .key("id")
+        .handler(|call: Call<Pick>| async move { stopped(&call).await })
+}
+
+async fn started(call: &Call<Pick>) -> Result<()> {
+    let tx = call.tx()?;
+    let seen = reached(call, &call.params().id.to_string()).await?;
+    let machine = operation::locked(tx, &seen.id).await?;
+    operation::refuse_busy(tx, &machine.id).await?;
+    if machine.state == State::Running.as_str() {
+        return Ok(());
+    }
+    if machine.hold {
+        return Err(KeelError::conflict(HELD));
+    }
+    if operation::is_never_made(tx, &machine.id).await? {
+        return Err(KeelError::conflict(UNMADE));
+    }
+    begun(call, &machine, OperationKind::Start, State::Running).await
+}
+
+async fn stopped(call: &Call<Pick>) -> Result<()> {
+    let tx = call.tx()?;
+    let seen = reached(call, &call.params().id.to_string()).await?;
+    loop {
+        if let Some(open) = operation::open(tx, &seen.id).await? {
+            if let Some(open) = operation::hold(tx, &open.id).await? {
+                return stopped_within(call, open).await;
+            }
+            continue;
+        }
+        tx.execute_unprepared(SAVEPOINT).await?;
+        let machine = operation::locked(tx, &seen.id).await?;
+        if operation::open(tx, &machine.id).await?.is_some() {
+            tx.execute_unprepared(ROLLBACK).await?;
+            continue;
+        }
+        tx.execute_unprepared(RELEASE).await?;
+        if machine.state == State::Error.as_str() {
+            return Ok(());
+        }
+        return begun(call, &machine, OperationKind::Stop, State::Stopped).await;
+    }
+}
+
+async fn stopped_within(call: &Call<Pick>, open: row::Model) -> Result<()> {
+    let tx = call.tx()?;
+    let machine = held(tx, &open).await?;
+    if machine.is_meant_to_run() {
+        wants(tx, &machine.id, State::Stopped).await?;
+    }
+    let is_on_its_way = open.will_stop();
+    if is_on_its_way && open.falls().until.is_none() {
+        return Ok(());
+    }
+    let next = if is_on_its_way {
+        open.without_pause()?
+    } else {
+        open.stopped_by(&call.principal().id)?
+    };
+    operation::keep(tx, next).await?;
+    poke(call, &machine)
+}
+
+async fn begun(
+    call: &Call<Pick>,
+    machine: &machine::Model,
+    kind: OperationKind,
+    want: State,
+) -> Result<()> {
+    let tx = call.tx()?;
+    let begin = Begin {
+        machine: &call.params().id,
+        kind,
+        principal: Some(&call.principal().id),
+        numbers: serde_json::to_value(PowerNumbers::fresh())?,
+        at: call.require::<dyn Clock>()?.now(),
+    };
+    let operation = operation::write(tx, begin, machine).await?;
+    wants(tx, &machine.id, want).await?;
+    let job = Job {
+        operation: &operation.to_string(),
+        kind,
+        machine: &machine.id,
+        name: &machine.name,
+        node: &machine.node()?,
+    };
+    run::enqueue(call, job).await
+}

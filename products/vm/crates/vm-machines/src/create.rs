@@ -447,6 +447,7 @@ impl Draft<'_> {
         history::record(tx, entry).await?;
         let job = Job {
             operation: &operation.to_string(),
+            kind: OperationKind::Create,
             machine: &self.id.to_string(),
             name: &call.params().name,
             node: &self.place.node,

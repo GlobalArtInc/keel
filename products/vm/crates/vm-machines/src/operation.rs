@@ -1,13 +1,16 @@
+use std::collections::HashMap;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Set,
 };
 use keel::sdk::serde_json;
 
 use crate::falls::Falls;
 use crate::machine;
-use crate::numbers::Numbers;
+use crate::numbers::{Numbers, PowerNumbers};
 use crate::view::{not_found, within_transaction};
 
 const BUSY: &str = "vm.machine.error.busy";
@@ -19,6 +22,7 @@ pub(crate) const FAILED: &str = "failed";
 pub(crate) const CANCELLED: &str = "cancelled";
 const FALLS: &str = "falls";
 const SEEDED: &str = "seeded";
+const STOPPER: &str = "stopper";
 
 pub(crate) mod row {
     use keel::sdk::sea_orm;
@@ -135,6 +139,7 @@ pub(crate) enum Stage {
     Seed,
     Net,
     Start,
+    Off,
     Stop,
     Trash,
     Forget,
@@ -142,13 +147,14 @@ pub(crate) enum Stage {
 }
 
 impl Stage {
-    const ALL: [Stage; 10] = [
+    const ALL: [Stage; 11] = [
         Stage::Image,
         Stage::Put,
         Stage::Disk,
         Stage::Seed,
         Stage::Net,
         Stage::Start,
+        Stage::Off,
         Stage::Stop,
         Stage::Trash,
         Stage::Forget,
@@ -163,6 +169,7 @@ impl Stage {
             Stage::Seed => "seed",
             Stage::Net => "net",
             Stage::Start => "start",
+            Stage::Off => "off",
             Stage::Stop => "stop",
             Stage::Trash => "trash",
             Stage::Forget => "forget",
@@ -201,23 +208,46 @@ impl row::Model {
         known.map(Some).ok_or_else(|| self.unreadable("step"))
     }
 
+    fn is_at(&self, stage: Stage) -> bool {
+        self.step.as_deref() == Some(stage.as_str())
+    }
+
+    pub(crate) fn is_creation(&self) -> bool {
+        self.kind == OperationKind::Create.as_str()
+    }
+
+    pub(crate) fn has_come_to_the_power(&self) -> bool {
+        self.is_at(Stage::Start) || self.is_at(Stage::Off)
+    }
+
+    pub(crate) fn is_powering_off(&self) -> bool {
+        self.is_at(Stage::Off)
+    }
+
     pub(crate) fn is_committed(&self) -> bool {
-        self.step.as_deref() == Some(Stage::Start.as_str())
+        !self.is_creation() || self.has_come_to_the_power()
     }
 
     pub(crate) fn is_undone(&self) -> bool {
-        self.cancel_requested || self.error.is_some()
+        self.is_creation() && (self.cancel_requested || self.error.is_some())
+    }
+
+    pub(crate) fn will_stop(&self) -> bool {
+        self.power_off || self.is_undone() || self.kind == OperationKind::Stop.as_str()
     }
 
     pub(crate) fn can_be_cancelled(&self) -> bool {
-        self.kind == OperationKind::Create.as_str() && !self.is_undone() && !self.is_committed()
+        !self.is_undone() && !self.is_committed()
     }
 
     pub(crate) fn way_back(&self) -> Result<Option<Stage>> {
+        if !self.is_creation() {
+            return Ok(None);
+        }
         Ok(match self.stage()? {
             None => None,
             Some(Stage::Image) if self.numbers()?.rounds == 0 => None,
-            Some(Stage::Start) => Some(Stage::Stop),
+            Some(Stage::Start | Stage::Off) => Some(Stage::Stop),
             Some(stage) if stage.is_way_back() => Some(stage),
             Some(_) => Some(Stage::Trash),
         })
@@ -228,6 +258,11 @@ impl row::Model {
     }
 
     pub(crate) fn numbers(&self) -> Result<Numbers> {
+        serde_json::from_value(self.numbers.clone())
+            .map_err(|error| self.unreadable("numbers").source(error))
+    }
+
+    pub(crate) fn power_numbers(&self) -> Result<PowerNumbers> {
         serde_json::from_value(self.numbers.clone())
             .map_err(|error| self.unreadable("numbers").source(error))
     }
@@ -250,6 +285,31 @@ impl row::Model {
         self.with(SEEDED, Value::Bool(true))
     }
 
+    pub(crate) fn without_pause(self) -> Result<Self> {
+        let falls = Falls {
+            until: None,
+            ..self.falls()
+        };
+        self.with_falls(falls)
+    }
+
+    pub(crate) fn stopped_by(self, principal: &Id) -> Result<Self> {
+        let open = self
+            .without_pause()?
+            .with(STOPPER, Value::String(principal.to_string()))?;
+        Ok(Self {
+            power_off: true,
+            ..open
+        })
+    }
+
+    pub(crate) fn asked_by(&self) -> Option<&str> {
+        let stopper = self.numbers.get(STOPPER).and_then(Value::as_str);
+        stopper
+            .filter(|_| self.is_powering_off())
+            .or(self.principal.as_deref())
+    }
+
     fn with(mut self, member: &str, value: Value) -> Result<Self> {
         match self.numbers.as_object_mut() {
             Some(numbers) => {
@@ -262,9 +322,7 @@ impl row::Model {
 
     pub(crate) fn may_have_left_a_seed(&self) -> bool {
         let is_seeded = self.numbers.get(SEEDED).and_then(Value::as_bool);
-        let is_erased = [Stage::Forget, Stage::Drop]
-            .iter()
-            .any(|stage| self.step.as_deref() == Some(stage.as_str()));
+        let is_erased = self.is_at(Stage::Forget) || self.is_at(Stage::Drop);
         self.state == DONE || (is_seeded == Some(true) && !is_erased)
     }
 
@@ -317,23 +375,36 @@ pub struct Begin<'a> {
 }
 
 pub async fn begin(tx: &Db, begin: Begin<'_>) -> Result<Id> {
+    let machine = locked(tx, &begin.machine.to_string()).await?;
+    refuse_busy(tx, &machine.id).await?;
+    write(tx, begin, &machine).await
+}
+
+pub(crate) async fn locked(tx: &Db, machine: &str) -> Result<machine::Model> {
     within_transaction(tx)?;
-    let machine = machine::Entity::find_by_id(begin.machine.to_string())
+    machine::Entity::find_by_id(machine)
         .lock_exclusive()
         .one(tx)
         .await?
         .filter(|machine| machine.deleted_at.is_none())
-        .ok_or_else(not_found)?;
-    if let Some(open) = open(tx, &machine.id).await? {
-        let kind = open.kind()?.as_str();
-        return Err(KeelError::conflict(format!("{BUSY}.{kind}")).param("operation", kind));
-    }
+        .ok_or_else(not_found)
+}
+
+pub(crate) async fn refuse_busy(tx: &Db, machine: &str) -> Result<()> {
+    let Some(open) = open(tx, machine).await? else {
+        return Ok(());
+    };
+    let kind = open.kind()?.as_str();
+    Err(KeelError::conflict(format!("{BUSY}.{kind}")).param("operation", kind))
+}
+
+pub(crate) async fn write(tx: &Db, begin: Begin<'_>, machine: &machine::Model) -> Result<Id> {
     let id = Id::generate();
     row::ActiveModel {
         id: Set(id.to_string()),
-        machine_id: Set(machine.id),
-        account_id: Set(machine.account_id),
-        node_id: Set(Some(machine.node_id)),
+        machine_id: Set(machine.id.clone()),
+        account_id: Set(machine.account_id.clone()),
+        node_id: Set(Some(machine.node_id.clone())),
         kind: Set(begin.kind.as_str().to_owned()),
         step: Set(None),
         numbers: Set(begin.numbers),
@@ -394,10 +465,14 @@ pub(crate) async fn give(tx: &Db, id: &str, task: &Id) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn begun_on(db: &Db, node: &Id, kind: OperationKind) -> Result<Vec<row::Model>> {
+pub(crate) async fn begun_on(
+    db: &Db,
+    node: &Id,
+    kinds: &[OperationKind],
+) -> Result<Vec<row::Model>> {
     Ok(row::Entity::find()
         .filter(row::Column::NodeId.eq(node.to_string()))
-        .filter(row::Column::Kind.eq(kind.as_str()))
+        .filter(row::Column::Kind.is_in(kinds.iter().map(|kind| kind.as_str())))
         .filter(row::Column::EndedAt.is_null())
         .order_by_asc(row::Column::Id)
         .all(db)
@@ -417,13 +492,27 @@ pub(crate) async fn creation_of(db: &Db, machine: &str) -> Result<Option<row::Mo
 }
 
 pub(crate) async fn is_never_made(db: &Db, machine: &str) -> Result<bool> {
+    let before_it_was_made = Condition::any()
+        .add(row::Column::Step.is_null())
+        .add(row::Column::Step.ne(Stage::Off.as_str()));
     let ended = row::Entity::find()
         .filter(row::Column::MachineId.eq(machine))
         .filter(row::Column::Kind.eq(OperationKind::Create.as_str()))
         .filter(row::Column::State.is_in([FAILED, CANCELLED]))
+        .filter(before_it_was_made)
         .one(db)
         .await?;
     Ok(ended.is_some())
+}
+
+pub(crate) async fn open_of(db: &Db, machines: &[&str]) -> Result<HashMap<String, row::Model>> {
+    let open = row::Entity::find()
+        .filter(row::Column::MachineId.is_in(machines.iter().copied()))
+        .filter(row::Column::EndedAt.is_null())
+        .all(db)
+        .await?;
+    let by_machine = open.into_iter().map(|open| (open.machine_id.clone(), open));
+    Ok(by_machine.collect())
 }
 
 pub(crate) async fn last_ended(db: &Db, machine: &str) -> Result<Option<row::Model>> {
