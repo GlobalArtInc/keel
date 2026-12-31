@@ -364,7 +364,7 @@ export class MachineNewComponent {
     if (!this.scope.placement) {
       return this.freeHint('memory', true);
     }
-    const node = this.chosenNode();
+    const node = this.chosenNode() ?? this.roomiestNode();
     const free = node?.freeMemoryMib;
     return node && typeof free === 'number' ? this.freeOn(node.name, free) : null;
   });
@@ -692,6 +692,13 @@ export class MachineNewComponent {
   private chosenNode(): FormNode | null {
     const id = this.draft().node ?? this.answer().place?.node;
     return this.answer().nodes?.find((node) => node.id === id) ?? null;
+  }
+
+  private roomiestNode(): FormNode | null {
+    return (this.answer().nodes ?? []).reduce<FormNode | null>(
+      (best, node) => ((node.freeMemoryMib ?? -1) > (best?.freeMemoryMib ?? -1) ? node : best),
+      null,
+    );
   }
 
   private nodeName(): string | null {

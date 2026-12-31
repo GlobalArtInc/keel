@@ -239,6 +239,23 @@ describe('the screen of a new machine', () => {
     );
   });
 
+  it('keeps telling the free memory of the roomiest node when no node would be taken', async () => {
+    const unplaced: FormAnswer = {
+      ...ANSWER,
+      nodes: [
+        { id: STORAGE, name: 'node-2', freeMemoryMib: 1024 },
+        { id: NODE, name: 'node-1', freeMemoryMib: 48127 },
+        { id: MACHINE, name: 'node-3', freeMemoryMib: null },
+      ],
+      place: null,
+    };
+    const page = await render(ok({}), undefined, [ok(unplaced)], 'admin');
+    const size = page.i18n.t('vm.machine.unit.gib', { number: '46.9' });
+    expect(page.find('[data-hint="memoryGib"]')?.textContent?.trim()).toBe(
+      page.i18n.t('vm.machine.new.freeOn', { node: 'node-1', size }),
+    );
+  });
+
   it('does not create while the addresses of the chosen network are on the way', async () => {
     const page = await render(ok({ id: MACHINE, login: 'debian' }), holdNetworkForm(NEVER));
     await page.type('name', 'web-02');
