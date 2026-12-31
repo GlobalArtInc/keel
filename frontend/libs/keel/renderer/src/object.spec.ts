@@ -156,7 +156,7 @@ async function watch(client: KeelMockClient) {
   QuietEventSource.reset();
   const watched: Descriptor = {
     ...CHECK,
-    ui: { ...CHECK.ui, invalidate_on: ['keel.account.*'] },
+    ui: { ...CHECK.ui, title: 'update.check.title', invalidate_on: ['keel.account.*'] },
   };
   const fixture = await render(client, { id: ID }, watched);
   const gone = jest.fn();
