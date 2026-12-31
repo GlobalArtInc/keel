@@ -47,3 +47,22 @@ impl Numbers {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+pub(crate) struct PowerNumbers {
+    pub(crate) net: Id,
+    pub(crate) start: Id,
+    #[serde(default = "Id::generate")]
+    pub(crate) stop: Id,
+}
+
+impl PowerNumbers {
+    pub(crate) fn fresh() -> Self {
+        Self {
+            net: Id::generate(),
+            start: Id::generate(),
+            stop: Id::generate(),
+        }
+    }
+}

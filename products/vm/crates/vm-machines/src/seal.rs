@@ -18,7 +18,9 @@ use keel_vm_agent::ops::seed::{SeedAddress, SeedSources, SeedWriteArgs};
 
 use crate::api::Machines;
 use crate::config::MachineConfig;
-use crate::drive::{Halt, Heed, Links, Operations, SECOND, Step, Tries, detail_of, is_due, named};
+use crate::drive::{
+    Halt, Heed, Links, Operations, PAGE, SECOND, Step, Tries, detail_of, is_due, named,
+};
 use crate::machine;
 use crate::operation::{self, row};
 use crate::run::{CLASS, Work, end_of, queue};
@@ -29,7 +31,6 @@ const SEAL: &str = "vm.machine.seal";
 const TEND: &str = "vm.machine.seal.tend";
 const DONE: &str = "vm.machine.seal.done";
 const SEALING: &str = "vm.machine.task.seal";
-const PAGE: u16 = 200;
 const AT_ONCE: usize = 20;
 const AGAIN_AFTER: TimeDelta = TimeDelta::hours(1);
 
@@ -323,7 +324,7 @@ async fn sealed(call: &Call<Seal>, operations: &Operations) -> Result<()> {
             Err(KeelError::unavailable(error).param("detail", detail.unwrap_or_default()))
         }
         (Err(Halt::Broken(error)), _) => Err(error),
-        (Ok(()) | Err(Halt::Stopped(_) | Halt::Undone | Halt::Ended), _) => Ok(()),
+        (Ok(()) | Err(Halt::Stopped(_) | Halt::Off | Halt::Undone | Halt::Ended), _) => Ok(()),
     }
 }
 

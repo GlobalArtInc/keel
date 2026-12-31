@@ -40,7 +40,7 @@ const ADDRESSES: &str = "SELECT concat_ws(' ', ip, state, coalesce(reason, '-'))
     FROM vm_address ORDER BY ip";
 const SET_ASIDE: &str =
     "SELECT data_json ->> 'ip' FROM keel_outbox WHERE type = 'vm.address.blocked'";
-const LEFT: &str = "SELECT concat_ws(' ', (SELECT count(*) FROM vm_disk), \
+pub const LEFT: &str = "SELECT concat_ws(' ', (SELECT count(*) FROM vm_disk), \
     (SELECT count(*) FROM vm_interface), (SELECT count(*) FROM vm_interface_address), \
     (SELECT count(*) FROM vm_trash), (SELECT count(*) FROM vm_machine WHERE want = 'deleted'))";
 
@@ -55,7 +55,7 @@ impl Site {
         assert!(reply.error().is_none(), "{:?}", reply.error());
     }
 
-    async fn card(&self, who: Who, machine: Id) -> Value {
+    pub async fn card(&self, who: Who, machine: Id) -> Value {
         let params = json!({ "id": machine });
         data(&self.stand.panel.call(who, GET, params).await).clone()
     }
@@ -116,7 +116,7 @@ impl Site {
         assert_eq!(self.row(LEFT).await, format!("0 0 0 0 {machines}"));
     }
 
-    async fn reasons(&self, who: Who, machine: Id) -> [Value; 2] {
+    pub async fn reasons(&self, who: Who, machine: Id) -> [Value; 2] {
         let scope = json!({ "scope": { "machine_id": machine } });
         let history = self.stand.panel.call(who, EVENTS, scope).await;
         let last = &data(&history)["data"][0];
@@ -125,7 +125,7 @@ impl Site {
         [card["previousError"].clone(), last["reason"].clone()]
     }
 
-    fn refuses_the_rules_once_it_started(&self) {
+    pub fn refuses_the_rules_once_it_started(&self) {
         let node = Arc::clone(&self.stand.node);
         node.break_at(MACHINE_START, 1, Break::After);
         let act = move |_: &FakeHypervisor| {
@@ -136,7 +136,7 @@ impl Site {
         hypervisor.before_call(HypervisorCall::Start, 1, act);
     }
 
-    fn refuses_to_start(&self) {
+    pub fn refuses_to_start(&self) {
         let hypervisor = self.stand.node.hypervisor();
         let refused = HypervisorError::Refused("no such model".to_owned());
         hypervisor.fail_next(HypervisorCall::Start, refused, Break::Before);
@@ -160,23 +160,23 @@ async fn waits_at(panel: &Harness, table: &str, count: &str) {
     eventually(&format!("{count} at {table}"), is_so).await;
 }
 
-struct Held {
+pub struct Held {
     reached: oneshot::Receiver<()>,
     let_go: mpsc::Sender<()>,
 }
 
 impl Held {
-    async fn is_reached(&mut self) {
+    pub async fn is_reached(&mut self) {
         let reached = timeout(PATIENCE, &mut self.reached).await;
         reached.expect("a call in time").expect("a call");
     }
 
-    fn let_go(&self) {
+    pub fn let_go(&self) {
         self.let_go.send(()).expect("a node that waits");
     }
 }
 
-fn held_at(hypervisor: &FakeHypervisor, call: HypervisorCall) -> Held {
+pub fn held_at(hypervisor: &FakeHypervisor, call: HypervisorCall) -> Held {
     let (tell, reached) = oneshot::channel();
     let (let_go, held) = mpsc::channel();
     hypervisor.before_call(call, 1, move |_| {
@@ -184,6 +184,38 @@ fn held_at(hypervisor: &FakeHypervisor, call: HypervisorCall) -> Held {
         held.recv().expect("a test that lets the node go on");
     });
     Held { reached, let_go }
+}
+
+pub async fn meet_at_the_operation(
+    panel: &Harness,
+    held: &Held,
+    is_call_first: bool,
+    call: impl Future<Output = Reply>,
+) -> Reply {
+    let holder = panel.db().begin().await.expect("a transaction");
+    let lock = "SELECT id FROM vm_operation FOR UPDATE";
+    holder.execute_unprepared(lock).await.expect("the lock");
+    let (now, turn) = oneshot::channel();
+    let call = async {
+        turn.await.expect("the turn of the call");
+        call.await
+    };
+    let wait = async |count: &str| waits_at(panel, "vm_operation", count).await;
+    let meet = async {
+        if is_call_first {
+            now.send(()).expect("a call");
+            wait("1").await;
+            held.let_go();
+        } else {
+            held.let_go();
+            wait("1").await;
+            now.send(()).expect("a call");
+        }
+        wait("2").await;
+        holder.commit().await.expect("the lock is released");
+    };
+    let (reply, ()) = tokio::join!(call, meet);
+    reply
 }
 
 #[tokio::test]
@@ -252,29 +284,8 @@ async fn of_a_cancel_and_a_start_that_meet_at_the_operation_the_first_one_wins()
         let mut held = held_at(hypervisor, HypervisorCall::Domain);
         let machine = site.machine("web", json!({})).await;
         held.is_reached().await;
-        let holder = panel.db().begin().await.expect("a transaction");
-        let lock = "SELECT id FROM vm_operation FOR UPDATE";
-        holder.execute_unprepared(lock).await.expect("the lock");
-        let (now, turn) = oneshot::channel();
-        let cancel = async {
-            turn.await.expect("the turn of the cancel");
-            site.cancel(Who::A1, machine).await
-        };
-        let wait = async |count: &str| waits_at(panel, "vm_operation", count).await;
-        let meet = async {
-            if is_cancel_first {
-                now.send(()).expect("a cancel");
-                wait("1").await;
-                held.let_go();
-            } else {
-                held.let_go();
-                wait("1").await;
-                now.send(()).expect("a cancel");
-            }
-            wait("2").await;
-            holder.commit().await.expect("the lock is released");
-        };
-        let (reply, ()) = tokio::join!(cancel, meet);
+        let cancel = site.cancel(Who::A1, machine);
+        let reply = meet_at_the_operation(panel, &held, is_cancel_first, cancel).await;
         let refusal = reply.error().map(|error| error.key.as_str());
         let (story, refused) = if is_cancel_first {
             (UNDONE, None)

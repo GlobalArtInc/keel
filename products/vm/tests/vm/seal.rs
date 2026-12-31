@@ -13,7 +13,8 @@ use keel_vm_machines::api::Machines;
 use crate::addresses::merge;
 use crate::advance::{Stand, calls};
 use crate::create::{KEY, Site};
-use crate::run::{RUNNING, times_called};
+use crate::power::START;
+use crate::run::{RUNNING, STOPPED, times_called};
 use crate::support::{Machine, data, eventually, execute, machine, rows};
 
 const TERM: i64 = 15 * 60;
@@ -119,6 +120,25 @@ async fn the_secrets_go_after_a_quarter_of_an_hour_and_the_guest_stays_the_same_
     assert_eq!(calls(node, HOST_INVENTORY), asked);
     assert_eq!(calls(node, SEED_WRITE), 2);
     site.stand.seals_are(&["done"]).await;
+}
+
+#[tokio::test]
+async fn a_machine_created_powered_off_is_sealed_a_quarter_of_an_hour_after_its_first_start() {
+    let site = Site::at_work().await;
+    let machine = site.machine("web", json!({ "start": false })).await;
+    site.becomes(machine, STOPPED).await;
+    site.stand.runs_for(TERM).await;
+    assert_eq!(site.row(KEPT).await, "f f");
+    site.obeys(START, machine).await;
+    let is_started = async || site.row(KEPT).await == "f t";
+    eventually("the first start", is_started).await;
+
+    site.stand.runs_for(TERM - 1).await;
+    site.stand.seals_are(&[]).await;
+    assert!(holds_secrets(&site.settings_disk(machine)));
+    site.stand.runs_for(1).await;
+    site.stand.seals_are(&["done"]).await;
+    assert!(!holds_secrets(&site.settings_disk(machine)));
 }
 
 #[tokio::test]

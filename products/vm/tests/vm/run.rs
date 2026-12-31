@@ -41,7 +41,7 @@ const SILENT: &str = "unknown f f running start - 1 created reserved";
 const UNAVAILABLE: &str = "host.error.unavailable";
 pub const REFUSED: &str = "vm.machine.error.refused";
 pub const UNDONE: &str = "stopped f f cancelled drop - 0 created,deleted resting";
-const STOPPED: &str = "stopped f f done net - 0 created bound";
+pub const STOPPED: &str = "stopped f f done net - 0 created bound";
 const STORY: &str = "SELECT concat_ws(' ', machine.state, machine.started_at IS NOT NULL, \
     machine.machine_type IS NOT NULL, operation.state, coalesce(operation.step, '-'), \
     coalesce(operation.error, '-'), \

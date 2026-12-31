@@ -13,11 +13,13 @@ use keel::sdk::types::{Filter, FilterOp, FilterValue, Sort};
 use crate::card::GET;
 use crate::choices::offered;
 use crate::history::{EVENTS, MACHINE_SCOPE};
+use crate::operation::{self, OperationKind, row};
+use crate::power::{CANNOT_START, CANNOT_STOP};
 use crate::state::State;
 use crate::view::{
     Words, cards, clusters, first_address, is_admin, living, nodes, system_of, systems,
 };
-use crate::{disk, interface, interface_address, machine};
+use crate::{disk, interface, interface_address, machine, power};
 
 pub(crate) const LIST: &str = "vm.machine.list";
 pub(crate) const NODE_OPTIONS: &str = "vm.machine.node.options";
@@ -60,6 +62,19 @@ struct MachineRow {
     cluster: Option<String>,
     node_id: Option<String>,
     account_id: Option<String>,
+    operation: Option<Going>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "VmMachineGoing",
+    rename_all = "camelCase"
+)]
+struct Going {
+    kind: OperationKind,
+    will_stop: bool,
 }
 
 struct Totals {
@@ -208,6 +223,13 @@ async fn disks(db: &Db, machines: &[&str]) -> Result<HashMap<String, i64>> {
         .collect())
 }
 
+fn told(open: &row::Model) -> Result<Going> {
+    Ok(Going {
+        kind: open.kind()?,
+        will_stop: open.will_stop(),
+    })
+}
+
 async fn page(call: &Call<ListQuery>) -> Result<Page<MachineRow>> {
     let level = call.principal().level;
     let query = spec(level).check(call.params().clone())?;
@@ -230,6 +252,7 @@ async fn page(call: &Call<ListQuery>) -> Result<Page<MachineRow>> {
     let ids: Vec<&str> = machines.iter().map(|machine| machine.id.as_str()).collect();
     let disks = disks(db, &ids).await?;
     let cards = cards(db, &ids).await?;
+    let going = operation::open_of(db, &ids).await?;
     let systems = systems(call, &machines).await?;
     let clusters: HashMap<String, String> = if is_admin(call) || machines.is_empty() {
         HashMap::new()
@@ -264,6 +287,7 @@ async fn page(call: &Call<ListQuery>) -> Result<Page<MachineRow>> {
                     .flatten(),
                 node_id: (level >= Level::Admin).then(|| machine.node_id.clone()),
                 account_id: (level >= Level::Reseller).then(|| machine.account_id.clone()),
+                operation: going.get(&machine.id).map(told).transpose()?,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -351,7 +375,17 @@ pub(crate) fn list() -> FunctionDef {
                     .params([(MACHINE_SCOPE, "$id")])
                     .icon("history"),
             )
-            .row_actions(["history"])
+            .action(
+                power::start_action()
+                    .params([("id", "$id")])
+                    .hidden_if(CANNOT_START),
+            )
+            .action(
+                power::stop_action()
+                    .params([("id", "$id")])
+                    .hidden_if(CANNOT_STOP),
+            )
+            .row_actions(["start", "stop", "history"])
             .empty("vm.machine.empty", None)
             .invalidate_on(["vm.machine.*"]))
         .default_sort(NAME, SortDir::Asc)

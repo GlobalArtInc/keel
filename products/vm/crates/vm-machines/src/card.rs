@@ -10,9 +10,10 @@ use keel_vm_nodes::api::NodeDirectory;
 
 use crate::close::CANCEL;
 use crate::operation::{self, OperationKind};
+use crate::power::{CANNOT_START, CANNOT_STOP};
 use crate::state::State;
 use crate::view::{About, Card, Words, cards, clusters, is_admin, reached, system_of, systems};
-use crate::{disk, machine};
+use crate::{disk, machine, power};
 
 pub(crate) const GET: &str = "vm.machine.get";
 const ACCOUNTS: &str = "keel.account.options";
@@ -37,6 +38,7 @@ struct Running {
     step: Option<String>,
     since: DateTime<Utc>,
     can_cancel: bool,
+    will_stop: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -191,6 +193,7 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
         Some(open) => Some(Running {
             kind: open.kind()?,
             can_cancel: open.can_be_cancelled(),
+            will_stop: open.will_stop(),
             step: open.step,
             since: open.created_at,
         }),
@@ -272,14 +275,25 @@ pub(crate) fn get() -> FunctionDef {
         .access(Level::User, crate::READ)
         .owned::<machine::Entity>()
         .key("id")
-        .ui(ObjectScreen::new("vm.machine.get.title").action(
-            Action::new("cancel", ActionRole::Button)
-                .function(CANCEL)
-                .params([("id", "$screen.params.id")])
-                .icon("x")
-                .confirm()
-                .hidden_if("!operation.canCancel"),
-        ))
+        .ui(ObjectScreen::new("vm.machine.get.title")
+            .action(
+                power::start_action()
+                    .params([("id", "$screen.params.id")])
+                    .hidden_if(&format!("empty(disks) || {CANNOT_START}")),
+            )
+            .action(
+                power::stop_action()
+                    .params([("id", "$screen.params.id")])
+                    .hidden_if(CANNOT_STOP),
+            )
+            .action(
+                Action::new("cancel", ActionRole::Button)
+                    .function(CANCEL)
+                    .params([("id", "$screen.params.id")])
+                    .icon("x")
+                    .confirm()
+                    .hidden_if("!operation.canCancel"),
+            ))
         .handler(|call: Call<Pick>| async move {
             let machine = reached(&call, &call.params().id.to_string()).await?;
             view(&call, machine).await

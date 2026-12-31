@@ -3450,17 +3450,18 @@ alone.
 `vm.machine.run` carries an operation out step by step: `image`, `put`, `disk`, `seed`, `net` and `start`. Each step is
 written to the row before the first call of it, so whoever goes on after a break begins with the last step that was
 written and repeats its calls with the same numbers and arguments, which the node answers without doing them twice.
-`image` calls `Delivery::advance`, which waits for the node without an end; `net` asks the neighbours whether an
-address is taken, `vm.net.check`, and puts the rules up; without them no machine starts. A machine that is not to be
-started has no step `start`. The arguments are read once from rows that do not change while the operation is open.
+`image` calls `Delivery::advance`, which waits for the node without an end; `net` asks the neighbours whether an address
+is taken, `vm.net.check`, and puts the rules up; without them no machine starts. A machine that is not to be started has
+no step `start`: the transaction that would write it ends the operation instead. The arguments are read once from rows
+that do not change while the operation is open.
 
-Everything that is written goes through the internal function `vm.machine.operation.change`, under the lock of the row of
-the operation and then of the machine; an operation that has ended is not touched. Which way an operation goes is read
-from the row alone: with an `error` or with `cancel_requested` it goes no further forward, and a step is not written then.
-The step `start` is the point of no return: the transaction that writes it is the last to look at both. The sum of the
-image is written before `vm.disk.create`, and another sum gets another number for the disk. A node that refuses the disk
-with `host.error.io`, as when the image is gone from it, sends the operation back to `image`, three times at most; the
-fourth is a refusal.
+Everything that is written goes through the internal function `vm.machine.operation.change`, under the lock of the row
+of the operation and then of the machine; an operation that has ended is not touched. Which way an operation goes is
+read from the row alone: with an `error` or with `cancel_requested` it goes no further forward, and a step is not
+written then. The step `start` is the point of no return: the transaction that writes it is the last to look at both,
+and at what the machine is meant to be. The sum of the image is written before `vm.disk.create`, and another sum gets
+another number for the disk. A node that refuses the disk with `host.error.io`, as when the image is gone from it, sends
+the operation back to `image`, three times at most; the fourth is a refusal.
 
 `vm.net.apply` is sent again before every attempt to start, with the same number, since a node that has booted has no
 rules and does not start a machine without them.
@@ -3510,17 +3511,41 @@ when it was cancelled, and its history ends with `failed` and the reason or with
 
 The end is one transaction: the machine is `running` or `stopped`, its type is kept, its addresses are `bound`, its
 secrets are deleted, the operation is `done`, and a machine that started has that in its history. The event
-`vm.machine.changed` tells every change of the state. When by then the machine is meant to be something else, the
-operation stays open.
+`vm.machine.changed` tells every change of the state. When a machine that started is by then meant to be off, all of
+this is written but the end: the operation goes on with the step `off`.
+
+`vm.machine.start` and `vm.machine.stop` belong to those who may cancel a creation. Each of them writes what the machine
+is meant to be, `want`, and opens an operation `start` or `stop`, which the same task carries out in the same queue of
+the machine: a start has the steps `net` and `start`, a stop has `off`, which is `vm.machine.stop`, the power cut
+without asking the guest. A start is refused while another operation is open, `vm.machine.error.busy.<kind>`, for a
+machine with `hold`, `vm.machine.error.held`, and for one whose creation failed, `vm.machine.error.unmade`. Every start
+writes `started_at` anew, so a machine that was created powered off counts to its seal from its first start.
+
+A stop is never refused for an open operation and opens no second one. It writes `want` and `power_off` to what is there,
+under the lock of the row of the operation and then of the machine, ends the pause after a failure of the panel and has
+the node looked at. The row alone says what follows. When `start` was not written yet, it is not written any more: a
+creation ends with a whole machine that is off, and an operation `start` goes on with `off`. When it was, the call is
+repeated with its number until the node has given an answer that is final, and only then comes `off`; a stop sent earlier
+could reach the node before the start it is to undo. A stop that finds the operation just ended looks again and opens one
+of its own. For that it locks the machine, as every new operation does, and lets go of it, back to a savepoint, when
+another operation was faster, so nobody waits for an operation with the machine locked. The card and the list say with
+`operation.willStop` that the machine will be off at the end.
+
+These operations never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
+A refusal ends the operation as `failed` with the reason in the history, and the machine is then meant to be off. It is
+`stopped` when the node said that it did not start it, `vm.machine.error.refused`, or shows it off or not at all in
+`vm.host.inventory`, and `unknown` otherwise. A stop that was asked for in the meantime makes the refusal of a start no
+end: the step `off` follows; a creation refused at its `start` goes back all the same. A machine is `unknown` while a
+start or a stop goes unanswered.
 
 A task takes one operation and belongs to the class `vm:<node>`, so a node that is silent holds no places of the others,
-and the tasks of one machine go one after another. A stop of the panel leaves the row as it is, and the next panel goes on.
-A task cancelled before `start` is a cancel of the creation, and another task takes the way back; after it a cancel ends
-the task alone. After every answer of a node to its poll the module looks for open operations `create` of that node, in
-either direction, whose task is unknown or has ended and that do not wait after a failure. The look only reads; for each
-one it finds the internal function `vm.machine.tend` locks the row, reads it again and gives it another task, or takes
-the creation back when somebody cancelled the task before the start. A poll that finds nothing leaves no line in the
-audit.
+and the tasks of one machine go one after another. A stop of the panel leaves the row as it is, and the next panel goes
+on. A task cancelled before `start` is a cancel of the creation, and another task takes the way back; after it a cancel
+ends the task alone. After every answer of a node to its poll the module looks for open operations `create`, `start` and
+`stop` of that node, in either direction, whose task is unknown or has ended and that do not wait after a failure. The
+look only reads; for each one it finds the internal function `vm.machine.tend` locks the row, reads it again and gives
+it another task, or takes the creation back when somebody cancelled the task before the start. A poll that finds nothing
+leaves no line in the audit.
 
 The settings disk of a machine holds the keys, the password and the settings of the customer until the machine has run
 for `seal_after_seconds` without a break. Then it is sealed: written again without the secrets, with the same instance,

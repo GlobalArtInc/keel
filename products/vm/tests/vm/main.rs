@@ -10,6 +10,7 @@ mod machines;
 mod networks;
 mod nodes;
 mod poll;
+mod power;
 mod refresh;
 mod run;
 mod seal;

@@ -1,4 +1,4 @@
-use keel::prelude::KeelError;
+use keel::prelude::{Id, KeelError};
 use keel::sdk::Owned;
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
@@ -59,6 +59,14 @@ impl Model {
             return Ok(State::Suspended);
         }
         State::from_name(&self.state).ok_or_else(|| self.unreadable("state"))
+    }
+
+    pub(crate) fn is_meant_to_run(&self) -> bool {
+        self.want == State::Running.as_str()
+    }
+
+    pub(crate) fn node(&self) -> keel::sdk::Result<Id> {
+        self.node_id.parse().map_err(|_| self.unreadable("node"))
     }
 
     pub(crate) fn unreadable(&self, member: &str) -> KeelError {
