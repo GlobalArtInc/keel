@@ -9,4 +9,4 @@ export type {
   KeelLogState,
 } from './log.types';
 
-export const KEEL_LOG_VERSION = '0.8.0-rc.87';
+export const KEEL_LOG_VERSION = '0.8.0-rc.88';
