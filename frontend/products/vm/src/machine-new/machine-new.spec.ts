@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { provideKeelVm } from '@globalart/keel-vm';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
@@ -16,6 +17,7 @@ import {
   type FormAnswer,
   type MachineDraft,
 } from './machine-new';
+import { MachineNewComponent } from './machine-new.component';
 
 const DUMP = resolve(__dirname, '../../../../../contracts/dump');
 const CREATE = 'vm.machine.create';
@@ -71,6 +73,16 @@ function holdNetworkForm(held: Observable<Envelope>) {
       .spyOn(client, 'call')
       .mockImplementation(((...args: Parameters<typeof call>) =>
         args[0] === FORM && ++forms === 2 ? held : call(...args)) as typeof call);
+  };
+}
+
+function holdCreation(held: Observable<Envelope>) {
+  return (client: KeelMockClient): void => {
+    const call = client.call.bind(client);
+    jest
+      .spyOn(client, 'call')
+      .mockImplementation(((...args: Parameters<typeof call>) =>
+        args[0] === CREATE ? held : call(...args)) as typeof call);
   };
 }
 
@@ -208,6 +220,22 @@ describe('the screen of a new machine', () => {
     page.enter('vcpu', '3');
     expect(held.observed).toBe(false);
     held.next(ok(FILLED));
+    await settle(page.fixture);
+    expect(page.client.callsOf(FORM).at(-1)?.params).toEqual(
+      expect.objectContaining({ changed: 'network' }),
+    );
+  });
+
+  it('still asks for the addresses of a network chosen while a refused creation was on its way', async () => {
+    const created = new Subject<Envelope>();
+    const page = await render(ok(null), holdCreation(created));
+    await page.type('name', 'web-02');
+    await page.create();
+    expect(created.observed).toBe(true);
+    const screen = page.fixture.debugElement.query(By.directive(MachineNewComponent));
+    const component: MachineNewComponent = screen.componentInstance;
+    component['group'].controls.network.setValue('01J9ZX0000000000000000NET2');
+    created.next(refusal('vm.machine.error.name_taken', 'name', { name: 'web-02' }));
     await settle(page.fixture);
     expect(page.client.callsOf(FORM).at(-1)?.params).toEqual(
       expect.objectContaining({ changed: 'network' }),

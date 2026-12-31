@@ -529,7 +529,7 @@ export class MachineNewComponent {
     this.pending.set(false);
     if (!envelope.ok) {
       this.refused.set(placeErrors(envelope.error));
-      this.refresh.next('account');
+      this.refresh.next(this.changed === 'network' ? 'network' : 'account');
       return;
     }
     this.idempotencyKey = null;
