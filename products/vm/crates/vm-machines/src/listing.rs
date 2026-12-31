@@ -12,6 +12,7 @@ use keel::sdk::types::{Filter, FilterOp, FilterValue, Sort};
 
 use crate::card::GET;
 use crate::choices::offered;
+use crate::create::CREATE;
 use crate::history::{EVENTS, MACHINE_SCOPE};
 use crate::operation::{self, OperationKind, row};
 use crate::power::{CANNOT_START, CANNOT_STOP};
@@ -370,6 +371,11 @@ pub(crate) fn list() -> FunctionDef {
                     .filter_remote(ACCOUNTS),
             )
             .action(
+                Action::new("create", ActionRole::New)
+                    .screen(CREATE)
+                    .icon("plus"),
+            )
+            .action(
                 Action::new("history", ActionRole::Child)
                     .screen(EVENTS)
                     .params([(MACHINE_SCOPE, "$id")])
@@ -386,7 +392,7 @@ pub(crate) fn list() -> FunctionDef {
                     .hidden_if(CANNOT_STOP),
             )
             .row_actions(["start", "stop", "history"])
-            .empty("vm.machine.empty", None)
+            .empty("vm.machine.empty", Some("create"))
             .invalidate_on(["vm.machine.*"]))
         .default_sort(NAME, SortDir::Asc)
         .handler(|call: Call<ListQuery>| async move { page(&call).await })
