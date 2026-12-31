@@ -246,7 +246,7 @@ function palette(): HTMLElement | null {
 
 async function type(fixture: Fixture, value: string): Promise<void> {
   document.body.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }),
+    new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }),
   );
   await settle(fixture);
   const field = palette()?.querySelector('input');

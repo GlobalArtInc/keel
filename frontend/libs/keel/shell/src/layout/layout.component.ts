@@ -307,6 +307,7 @@ export function plainClick(event: MouseEvent): boolean {
           phxPaletteTrigger
           type="button"
           [label]="fieldLabel()"
+          [attr.aria-label]="fieldLabel()"
           [compact]="bar.crowded()"
           (click)="finding.set(true)"
         ></button>
