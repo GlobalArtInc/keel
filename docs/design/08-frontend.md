@@ -420,6 +420,8 @@ stands in a branch of the menu has the label of the nearest branch before its ti
 with a back arrow or a close cross, a title equal to that label and a viewport under 768 px show
 none. A list passes the number of rows its current query found to `count`, and nothing while it
 loads, after a failure or when there are none.
+The toolbar of a header holds controls only: a sentence that describes a screen stands under the
+header, in the slot `keelListAbove` on a list.
 
 The list renderer composes `phx-page-header`, `phx-data-table` as rows of cards, the toolbar pill,
 filter chips, row actions, child screens and export (with `keel.export`) from the `ui` block: `search` fields; `columns` with a

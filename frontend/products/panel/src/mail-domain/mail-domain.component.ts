@@ -108,30 +108,30 @@ interface Publisher {
             {{ t(summary.key, summary.params) }}
           </span>
         }
-        <div phxToolbar class="tools">
-          @if (zoneTarget(); as target) {
-            <p class="lead">
-              {{ t(keys.zoneHere) }}.
-              <a class="zone" [href]="url(target)" (click)="open($event, target)">{{
-                t(keys.zoneOpen)
-              }}</a>
-            </p>
-          } @else if (!zoneHidden()) {
-            <p class="lead">{{ t(keys.zoneElsewhere) }}</p>
-          }
-          <button
-            phxButton
-            rounded
-            type="button"
-            icon="rotate-cw"
-            class="again"
-            [disabled]="running()"
-            (click)="load()"
-          >
-            {{ t(keys.again) }}
-          </button>
-        </div>
+        <button
+          phxToolbar
+          phxButton
+          rounded
+          type="button"
+          icon="rotate-cw"
+          class="again"
+          [disabled]="running()"
+          (click)="load()"
+        >
+          {{ t(keys.again) }}
+        </button>
       </phx-page-header>
+
+      @if (zoneTarget(); as target) {
+        <p class="lead">
+          {{ t(keys.zoneHere) }}.
+          <a class="zone" [href]="url(target)" (click)="open($event, target)">{{
+            t(keys.zoneOpen)
+          }}</a>
+        </p>
+      } @else if (!zoneHidden()) {
+        <p class="lead">{{ t(keys.zoneElsewhere) }}</p>
+      }
 
       @if (published() && (running() || missing() > 0)) {
         <phx-banner class="published" status="info" [title]="t(keys.publishedTitle)">
@@ -365,15 +365,9 @@ interface Publisher {
     .sum--narrow {
       display: none;
     }
-    .tools {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 16px;
-      min-width: 0;
-    }
     .lead {
       margin: 0;
+      padding: 0 20px;
       color: var(--phx-ink-muted);
     }
     .zone {

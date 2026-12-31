@@ -103,7 +103,7 @@ export interface ForeignNote {
         />
       } @else if (ports(); as descriptor) {
         <keel-list [descriptor]="descriptor" [rowItems]="rowItems()">
-          <p keelListLead class="lead" data-subtitle>{{ subtitle() }}</p>
+          <p keelListAbove class="lead" data-subtitle>{{ subtitle() }}</p>
           <div keelListLead class="buttons">
             @if (shown.isOn) {
               @if (shown.isManageable) {
@@ -228,8 +228,8 @@ export interface ForeignNote {
       min-height: 0;
     }
     .lead {
-      flex: 0 0 100%;
-      margin: 0 0 8px;
+      margin: 0;
+      padding: 0 20px;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
     }
