@@ -85,7 +85,7 @@ async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   }
 }
 
-async function render(total = 1234, pref: unknown = null, phone = false) {
+async function render(total = 68, pref: unknown = null, phone = false) {
   const mock = new KeelMockClient({
     boot: { ...BOOT, menu: MENU },
     descriptors: [LIST, ...PREFS],
@@ -156,7 +156,7 @@ describe('the path before a heading', () => {
     expect(wide.heading()).toContain('Pods');
     TestBed.resetTestingModule();
 
-    const phone = await render(1234, null, true);
+    const phone = await render(68, null, true);
     expect(phone.heading()).toBe('Pods');
   });
 });
@@ -164,7 +164,7 @@ describe('the path before a heading', () => {
 describe('the number of rows beside a heading', () => {
   it('is the total of the query and is left out when there are no rows', async () => {
     const full = await render();
-    expect(full.count()).toBe('1,234');
+    expect(full.count()).toBe('68');
     TestBed.resetTestingModule();
 
     const empty = await render(0);

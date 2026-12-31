@@ -92,7 +92,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
     PhxTableCellDirective,
   ],
   template: `
-    <phx-page-header compact [title]="t(keys.title)" [prefix]="path()" />
+    <phx-page-header compact [title]="t(keys.title)" [prefix]="menuPath()" />
     <phx-panel>
       @switch (users().phase) {
         @case ('loading') {
@@ -254,7 +254,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
 export class FileManagerComponent {
   readonly context = injectKeelViewContext();
   readonly keys = KEYS;
-  protected readonly path = keelPagePath(
+  protected readonly menuPath = keelPagePath(
     () => FILE_MANAGER,
     () => this.t(KEYS.title),
   );

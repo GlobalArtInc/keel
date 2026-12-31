@@ -1,6 +1,6 @@
 import type { Envelope, Id, Page } from '@globalart/keel/meta';
 import { E2E_LOGINS, E2E_SCRIPT, expect, keelTest } from '@globalart/keel/testing/playwright';
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Page as BrowserPage, Locator, TestInfo } from '@playwright/test';
 import { join } from 'node:path';
 
 interface ZoneRow {
@@ -49,7 +49,7 @@ function zoneId(listed: Envelope<Page<ZoneRow>>, name: string): Id {
   return row.id;
 }
 
-async function picture(page: Page, info: TestInfo, state: string): Promise<void> {
+async function picture(page: BrowserPage, info: TestInfo, state: string): Promise<void> {
   const width = page.viewportSize()?.width;
   await page.screenshot({
     path: join(info.config.rootDir, 'screens', `head-${state}-${width}.png`),
@@ -65,7 +65,7 @@ async function boxOf(target: Locator): Promise<{ width: number; height: number }
   return box;
 }
 
-async function savedPref(page: Page, change: () => Promise<void>): Promise<void> {
+async function savedPref(page: BrowserPage, change: () => Promise<void>): Promise<void> {
   const answered = page.waitForResponse((response) => response.url().endsWith(PREF_SET_CALL));
   await change();
   expect((await answered).ok()).toBe(true);

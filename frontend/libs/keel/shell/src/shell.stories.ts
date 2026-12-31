@@ -479,7 +479,7 @@ export const NoProduct: Story = {
     await expect(canvasElement.querySelector('phx-brand-logo')).toBeNull();
     await expect(groupsOf(canvasElement)).toEqual(['system']);
     await expect(captionsOf(canvasElement)).toBe(0);
-    await expect(canvas.getByRole('heading', { name: 'Accounts' })).toBeInTheDocument();
+    await expect(canvas.getByRole('heading', { name: /Accounts$/ })).toBeInTheDocument();
   },
 };
 
