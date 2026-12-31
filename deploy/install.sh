@@ -76,6 +76,9 @@ DNS_INCLUDE_LINE='include "/etc/bind/keel/keel-dns-zones.conf";'
 VM_KVM=/dev/kvm
 VM_INTERFACES=/sys/class/net
 VM_OF_PROXMOX=/etc/pve
+VM_PROXMOX_PACKAGES=(pve-manager proxmox-ve)
+VM_LABELS=/dev/disk/by-label
+VM_FSTAB=/etc/fstab
 VM_VOLUME=/var/lib/keel-vm/local
 VM_UNREADY='the server is not ready for machines yet: '
 NOLOGIN=/usr/sbin/nologin
@@ -110,6 +113,7 @@ listen_given=0
 vm_storages=()
 vm_bridges=()
 vm_missing=""
+vm_fault=""
 node=0
 node_panel=""
 node_ca=""
@@ -174,6 +178,8 @@ $VM_KVM and runs keel vm setup, which installs libvirt and QEMU from trixie-back
 holds them against upgrades and names the storages and the bridges in
 $AGENT_POLICY. The XFS volume of a storage and the bridge are made by you, before
 the installation or after it; the installer looks at them and says what is missing.
+When keel vm setup stops, the panel is installed all the same, and the report ends
+with the reason and the command that finishes the server.
 
 With --node the server gets the host agent and the link to its panel alone: the
 verified release, the unix user keel, an $AGENT_POLICY that grants the uid
@@ -543,7 +549,7 @@ check_vm_host() {
   if [ "$(os_value ID) $(os_value VERSION_ID)" != "debian 13" ]; then
     fail "KeelVM is proven on Debian 13 alone, and this server says it is $(os_value PRETTY_NAME); nothing is installed"
   fi
-  if [ -e "$VM_OF_PROXMOX" ]; then
+  if is_of_proxmox; then
     fail "this server runs Proxmox VE, which keeps machines and packages of its own; nothing is installed"
   fi
   if [ "$(uname -m)" != "x86_64" ]; then
@@ -560,21 +566,56 @@ check_vm_host() {
   done
 }
 
+is_of_proxmox() {
+  local package
+  [ ! -e "$VM_OF_PROXMOX" ] || return 0
+  need dpkg-query
+  for package in "${VM_PROXMOX_PACKAGES[@]}"; do
+    if package_installed "$package"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 check_vm_storage() {
   local value=$1 path=$2 found
-  if [ ! -d "$path" ] || [ -L "$path" ]; then
+  if [ -L "$path" ] || { [ -e "$path" ] && [ ! -d "$path" ]; }; then
+    fail "--storage $value: $path is a link or a file, and a storage is a directory; nothing is installed. Name another directory"
+  fi
+  if [ ! -e "$path" ]; then
     fail "--storage $value: the directory $path is not there; nothing is installed. $(vm_volume_lines "$path")"
   fi
   found=$(stat -f -c %T -- "$path") || fail "--storage $value: the file system of $path is not known; nothing is installed"
   if [ "$found" != "xfs" ] || [ "$(stat -c %d -- "$path")" = "$(stat -c %d -- /)" ]; then
-    fail "--storage $value: $path is on the volume of the system or on $found, and the disks of machines need an XFS volume of their own; nothing is installed. $(vm_volume_lines "$path")"
+    fail "--storage $value: $path is on the volume of the system or on $found, and the disks of machines need an XFS volume of their own; nothing is installed. $(vm_volume_advice "$path")"
   fi
 }
 
+vm_volume_advice() {
+  local entries
+  if ! entries=$(ls -A -- "$1"); then
+    printf '%s\n' "What $1 holds is not known, and a volume mounted there would hide it: name another directory"
+  elif [ -n "$entries" ]; then
+    printf '%s\n' "$1 holds files, and a volume mounted there would hide them: name a directory that is empty or not there yet, and the installer prints the commands that make its volume"
+  else
+    vm_volume_lines "$1"
+  fi
+}
+
+vm_label_taken() {
+  [ -e "$VM_LABELS/$1" ] || [ -L "$VM_LABELS/$1" ] || grep -qsE "^[[:space:]]*LABEL=\"?$1\"?[[:space:]]" "$VM_FSTAB"
+}
+
 vm_volume_lines() {
+  local label=keel-vm next=2
+  while vm_label_taken "$label"; do
+    label=keel-vm-$next
+    next=$((next + 1))
+  done
   printf '%s\n' "These commands make the volume, with an empty disk of this server in the place of DISK:"
   printf '  %s\n' "apt-get update && apt-get install xfsprogs" \
-    "mkfs.xfs -L keel-vm /dev/DISK && mkdir -p $1 && echo \"LABEL=keel-vm $1 xfs defaults,nofail 0 0\" >> /etc/fstab && mount $1"
+    "mkfs.xfs -L $label /dev/DISK && mkdir -p $1 && echo \"LABEL=$label $1 xfs defaults,nofail 0 0\" >> /etc/fstab && mount $1"
 }
 
 check_vm_bridge() {
@@ -1240,19 +1281,37 @@ prepare_products() {
     case $id in
       panel) prepare_panel ;;
       dns) prepare_dns ;;
-      vm) prepare_vm ;;
     esac
   done
+  if is_chosen vm; then
+    prepare_vm
+  fi
 }
 
 prepare_vm() {
   begin "preparing this server for the machines of vm"
   products_prepared=1
   vm_setup_args
-  if ! "$OPT/bin/current" "${vm_args[@]}" </dev/null | tee "$tmp/vm-setup"; then
-    fail "keel vm setup stopped, so this server does not run machines; the lines above say why"
+  if "$OPT/bin/current" "${vm_args[@]}" </dev/null 2>&1 | tee "$tmp/vm-setup"; then
+    vm_missing=$(sed -n "s/^$VM_UNREADY//p" "$tmp/vm-setup")
+    return
   fi
-  vm_missing=$(sed -n "s/^$VM_UNREADY//p" "$tmp/vm-setup")
+  vm_fault=$(sed -n -e '/^error: /,$ { s/^error: //; p; d; }' -e 's/^missing: //p' "$tmp/vm-setup")
+  vm_fault=${vm_fault:-"it ended without a reason; its lines are in the output above"}
+  say "warning: keel vm setup stopped, so this server is not ready for machines; the installation goes on without them, and its report ends with what to do" >&2
+}
+
+report_vm_fault() {
+  local command=keel
+  [ -n "$vm_fault" ] || return 0
+  if [ "$link_installed" -ne 1 ]; then
+    command=$OPT/bin/current
+  fi
+  say ""
+  say "This server is not ready for machines. The panel is installed and works without them; keel vm setup stopped:"
+  printf '%s\n' "$vm_fault" | sed 's/^/  /'
+  say "Put that right and run this as root, with another --storage or --bridge when the reason is in one of them:"
+  say "  $command ${vm_args[*]}"
 }
 
 prepare_dns() {
@@ -1641,6 +1700,10 @@ report() {
           say "  bind:         $DNS_NAMED_UNIT enabled and running; zones under $DNS_ZONES, the index $DNS_INDEX included from $DNS_NAMED_LOCAL"
           ;;
         vm)
+          if [ -n "$vm_fault" ]; then
+            say "  machines:     not ready, the end of this report says why and what to do"
+            continue
+          fi
           say "  machines:     libvirt and QEMU from trixie-backports; the storages and the bridges are named in $AGENT_POLICY"
           if [ -n "$vm_missing" ]; then
             say "                machines cannot be made yet, this is missing: $vm_missing"
@@ -1696,6 +1759,7 @@ report() {
   say "An operator's certificate goes into tls.cert and tls.key of $ETC/config.yaml; ACME arrives with a"
   say "later milestone. The host policy in $AGENT_POLICY is read by keel-privileged.service when a"
   say "product names the host module (see deploy/README.md)."
+  report_vm_fault
 }
 
 check_node_args() {
