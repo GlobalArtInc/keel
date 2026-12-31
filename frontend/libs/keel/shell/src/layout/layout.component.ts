@@ -36,6 +36,7 @@ import {
   PhxToastService,
 } from '@globalart/phoenix-ui';
 import { filter, map } from 'rxjs';
+import { KeelFindComponent } from '../find/find.component';
 import { HOME_URL } from '../guard';
 import { KeelRailComponent } from '../rail/rail.component';
 import { KeelSu } from '../rail/su';
@@ -108,6 +109,7 @@ export function plainClick(event: MouseEvent): boolean {
     KeelMenuHitsComponent,
     KeelProductHeadComponent,
     KeelProductShownComponent,
+    KeelFindComponent,
   ],
   providers: [KeelProductChoices, KeelProductMenu],
   template: `
@@ -263,7 +265,7 @@ export function plainClick(event: MouseEvent): boolean {
           }
         </phx-sidebar>
       </div>
-      <keel-rail phxRail [attr.inert]="outOfReach()" />
+      <keel-rail phxRail [attr.inert]="outOfReach()" (find)="finding.set(true)" />
       @if (actor()) {
         <phx-banner
           phxLayoutBanner
@@ -324,6 +326,7 @@ export function plainClick(event: MouseEvent): boolean {
       />
       <router-outlet />
     </phx-layout>
+    <keel-find [(open)]="finding" (chosen)="closeOnPhone()" />
   `,
   styles: `
     :host {
@@ -499,6 +502,7 @@ export class KeelLayoutComponent {
   protected readonly covered = inject(KeelAsideCover).covered;
   protected readonly raised = inject(KeelAsideCover).raised;
   protected readonly outOfReach = computed(() => (this.covered() ? '' : null));
+  protected readonly finding = signal(false);
 
   protected readonly workspace = inject(KeelWorkspace);
   protected readonly product = inject(KeelProductMenu);
@@ -829,7 +833,7 @@ export class KeelLayoutComponent {
     }
   }
 
-  private closeOnPhone(): void {
+  protected closeOnPhone(): void {
     const state = this.sidebar()?.state;
     if (state?.mobile()) {
       state.closeSidebar();

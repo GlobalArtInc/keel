@@ -4,9 +4,11 @@ import {
   computed,
   effect,
   inject,
+  output,
   signal,
   untracked,
 } from '@angular/core';
+import { DOCUMENT } from '@angular/common';
 import { Router } from '@angular/router';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import {
@@ -34,6 +36,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { EMPTY, firstValueFrom, switchMap } from 'rxjs';
 import { KeelAboutComponent } from '../about/about.component';
+import { FIND_OPEN_KEY, findShortcut } from '../find/find';
 import { LOGOUT_PATH, screenUrl } from '../guard';
 import { KeelWorkspace } from '../workspace/workspace';
 import { levelLabel, type Translate } from '../layout/sidebar';
@@ -121,6 +124,7 @@ export function languageOptions(label: Translate): PhxUserMenuLanguage[] {
           (select)="choose($event.id); menu.select()"
         />
       </phx-dropdown>
+      <phx-rail-item icon="search" data-rail="find" [label]="findLabel()" (click)="find.emit()" />
       <phx-rail-item
         icon="bell"
         data-rail="notifications"
@@ -176,7 +180,9 @@ export class KeelRailComponent {
   private readonly mayNotify = signal(false);
   private readonly mayTask = signal(false);
   private readonly mayProblems = signal(false);
+  private readonly view = inject(DOCUMENT).defaultView;
 
+  readonly find = output<void>();
   readonly notifiable = this.mayNotify.asReadonly();
   readonly taskable = this.mayTask.asReadonly();
 
@@ -200,6 +206,9 @@ export class KeelRailComponent {
 
   protected readonly languageLabel = computed(() => this.i18n.t(USER_LANGUAGE_KEY));
   protected readonly themeLabel = computed(() => this.i18n.t(USER_THEME_KEY));
+  protected readonly findLabel = computed(
+    () => `${this.i18n.t(FIND_OPEN_KEY)} (${findShortcut(this.view?.navigator.platform ?? '')})`,
+  );
 
   constructor() {
     effect(() => {

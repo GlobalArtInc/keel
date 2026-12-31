@@ -1496,6 +1496,15 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   `save`) beside the hosting "Backups", the group `monitor` is Server (icon `server`) and `activity`
   belongs to Services while Health has `gauge`, and the DNS section `dns/zones` is the area "DNS"
   (icon `network`), where Zones, the zone report and Templates (`dns/zones/templates`) are entries.
+- Ctrl+K, ⌘K on an Apple keyboard, and the magnifier of the rail open one search over the panel,
+  `phx-command-palette` of phoenix-ui, which owns the window, the keys, the filtering and the focus;
+  `keel-find` only hands it the groups and runs the choice. The groups are the open tabs of every
+  product (before a word is typed the latest first, without the one on screen) with what tells equal
+  tabs apart, the tabs closed recently, the menu entries of every product as the search of the menu
+  finds them, and the tiles of `/boot.shortcuts`. A tab is gone to, a closed one comes back where it
+  stood, an entry opens like a click in the menu, with Ctrl in a new tab, a tile opens its screen.
+  Typing asks the server nothing. The shortcut is left to a terminal and a code editor and is silent
+  while a modal is open.
 - The rail carries notifications, tasks, help and the user menu, which fills the width of its sheet
   on a phone: the login and level, the language
   switch between the languages the catalogue serves, writing `settings.pref.set { key: "lang" }`
