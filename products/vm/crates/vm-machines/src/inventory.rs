@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use keel::prelude::*;
 use keel_vm_agent::names::HOST_INVENTORY;
-use keel_vm_agent::ops::host::{HostInventory, InventoryArgs};
+use keel_vm_agent::ops::host::{HostInventory, InventoryArgs, MachineSeen};
 
 use crate::drive::{Links, PAGE};
 
@@ -30,7 +32,7 @@ impl<'a> Inventory<'a> {
         Ok(self.pages.get(at))
     }
 
-    pub(crate) async fn through(&mut self, last: Id) -> Result<Option<&[HostInventory]>> {
+    async fn through(&mut self, last: Id) -> Result<Option<&[HostInventory]>> {
         let mut at = 0;
         loop {
             let Some(page) = self.page(at).await? else {
@@ -41,6 +43,25 @@ impl<'a> Inventory<'a> {
             }
             at += 1;
         }
+    }
+
+    pub(crate) async fn machines(
+        &mut self,
+        last: Id,
+        boot: Option<&str>,
+    ) -> Result<Option<HashMap<Id, &MachineSeen>>> {
+        let node = self.node;
+        let Some(pages) = self.through(last).await? else {
+            return Ok(None);
+        };
+        if pages.iter().any(|page| page.boot_id.as_deref() != boot) {
+            tracing::warn!(%node, "the node was started again while it was asked, and what it told of its machines is not used");
+            return Ok(None);
+        }
+        let machines = pages.iter().flat_map(|page| &page.machines);
+        Ok(Some(
+            machines.map(|machine| (machine.id, machine)).collect(),
+        ))
     }
 
     async fn ask(&mut self) -> Result<()> {

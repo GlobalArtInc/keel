@@ -212,6 +212,7 @@ pub(crate) async fn wants(tx: &Db, machine: &str, want: &str) -> Result<()> {
     machine::ActiveModel {
         id: Set(machine.to_owned()),
         want: Set(want.to_owned()),
+        off_seen_at: Set(None),
         ..Default::default()
     }
     .update(tx)

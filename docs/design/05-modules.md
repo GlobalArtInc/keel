@@ -3536,7 +3536,8 @@ of it, back to a savepoint, when another operation was faster, so nobody waits f
 The card and the list say with `operation.willStop` that the machine will be off at the end.
 
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
-A refusal ends the operation as `failed` with the reason in the history, and the machine is then meant to be off. It is
+A refusal ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless
+it was the panel that started it, as told below. It is
 `stopped` when the node said that it did not start it, `vm.machine.error.refused`, or shows it off or not at all in
 `vm.host.inventory`, and `unknown` otherwise. A stop that was asked for in the meantime makes the refusal of a start no
 end: the step `off` follows; a creation refused at its `start` goes back all the same. A machine is `unknown` while a
@@ -3578,15 +3579,17 @@ not deleted or meant to be, and asks nothing when there are none:
 | it runs | `stopped` or `unknown` | `running`, and `started_at` is now |
 | it is paused or on its way down, its state is not known, it is not described, has another epoch or is not there | any | nothing |
 
-Nothing is sent to the node, so a machine that is off is started by a person. What a machine is meant to be changes in
-two cases. One is a machine that went off for the reason `guest` or `host`, switched off from inside or by somebody on
-the node, while its node has not been started again since the panel last saw the two together: `want` is `stopped`. For
-this the look keeps the boot of the node with the machine, `vm_machine.seen_boot`, and writes it when it is another one.
-When the node was started again or does not say which boot it has, and when the reason is any other, a failure, a saved
-machine, one that libvirt ended itself or one it knows nothing about, `want` stays: the machine is off and is still meant
-to run. The other is a machine that was `stopped` and runs: it was started past the panel, and `want` is `running`,
-unless the machine has `hold`. One that was `unknown` and runs keeps its `want`, which is the last thing the customer
-asked for.
+This look sends nothing to the node. What a machine is meant to be changes in two cases. One is a machine that went off
+for the reason `guest` or `host`, switched off from inside or by somebody on the node, while its node has not been
+started again since the panel last knew the machine to run. A node that goes down to start again powers its machines off
+with the same reasons, so the first look only notes the time, `vm_machine.off_seen_at`, and `want` is `stopped` when a
+look at least two minutes later still sees the machine off and the node in the same boot. For this the panel keeps the
+boot in which it last knew the machine to run, `vm_machine.seen_boot`: a look that sees it run writes it, and so does
+the end of a start, with the boot the node had when the start was about to be sent. When the node was started again or
+does not say which boot it has, and when the reason is any other, a failure, a saved machine, one that libvirt ended
+itself or one it knows nothing about, `want` stays: the machine is off and is still meant to run. The other is a machine
+that was `stopped` and runs: it was started past the panel, and `want` is `running`, unless the machine has `hold`. One
+that was `unknown` and runs keeps its `want`, which is the last thing the customer asked for.
 
 For this look the answer counts only as a whole. When a page does not come, or carries another boot than the poll did, it
 changes no machine, and the next look tries again. For every machine with news the internal function `vm.machine.observe` locks the row of the
@@ -3595,6 +3598,25 @@ look began with, so an operation that began in between, even one that has ended 
 change of the state is one event of the history, `started` or `stopped` with the reason `vm.machine.seen.running` or
 `vm.machine.seen.stopped`, the node and no operation, and one `vm.machine.changed`. A look without news leaves no line in
 the audit.
+
+What this look wrote is where the panel starts machines by itself. A machine is started when all of this holds:
+
+- it is meant to run, is `stopped`, has no `hold`, was made and has no open operation;
+- the node says that it is off, by the rules of the look above;
+- the boot of the node is another one than `seen_boot`, so a machine that went off while its node ran on stays off;
+- the panel has not tried it in this boot yet, `vm_machine.tried_boot`;
+- its account and every one above it are active;
+- its storage is mounted and prepared. A volume may come after the node does, and until then the machine waits, which is
+  no try.
+
+The internal function `vm.machine.autostart` locks the row of the machine, looks at the same conditions again, writes
+the boot to `tried_boot` and opens an ordinary operation `start` without a principal; `numbers` keep `isAutostart`. At
+most four operations `start` are open on a node when this look adds one, whoever asked for them, and the other machines
+wait for the next looks. The node keeps its own limit, `starts` in `agent.yaml`, and answers `host.error.busy` above it.
+The event `started` of such an operation has the reason `vm.machine.autostarted`. A refusal ends it like any other, with
+the reason in the history, but `want` stays `running`: the panel does not try again in this boot, and does after the
+next one. A start that was open when the node went down is not doubled. It goes on first, and when the node answers it
+with what it did before, the machine is found off in another boot and started once more.
 
 The settings disk of a machine holds the keys, the password and the settings of the customer until the machine has run
 for `seal_after_seconds` without a break. Then it is sealed: written again without the secrets, with the same instance,
@@ -3667,7 +3689,7 @@ of addresses a machine refers to are not deleted, and their own functions say so
 | `vm-networks` | `vm_network` | `vm_network`: a bridge of the nodes of a cluster, with a VLAN or without one, under a name, and its audience, everyone, chosen accounts or administrators; `vm_network_account` for the chosen accounts; the list and the forms of networks and the check of one on the nodes; `Networks` in its `api`, which tells the networks an account may use and answers alike for a hidden network and for one that does not exist |
 | `vm-addresses` | `vm_address` | `vm_address_pool`: a subnet of a network with its gateway, what is kept out, the resolvers, the hours of rest and the audience, by the same rule as networks; `vm_address_pool_account` for the chosen accounts; `vm_address` with its state, `free`, `reserved`, `bound`, `resting` or `blocked`; `vm_address_lease`, who held an address and when; the lists and the forms of pools and addresses, where an account sees its own addresses, and the history for administrators; `Addresses` in its `api`, which offers, takes, binds, releases and blocks |
 | `vm-images` | `vm_image` | `vm_image`: a disk image with its architecture, login, firmware, smallest disk, address, digest and audience; `vm_image_account` for the chosen accounts; `vm_image_copy`, the state of an image in one storage of one node: a copy belongs to an image, a node and a storage of that node, since a clone cannot cross a file system; `vm_image_stray`, the files of nobody that are being removed from the nodes; the lists of images and of the catalogue and the forms; `Images`, `Delivery` and `Outside` in its `api` |
-| `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the creation of a machine with the choice of its node and storage, the task that carries it out or takes it back, and its cancel; the start, the stop and the deletion; the look at what the node says of its machines; the sealing of the settings disk; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.`; `Machines` in its `api`, which tells whether the settings disk of a machine is sealed |
+| `vm-machines` | `vm` | `vm_machine` with what it is meant to be and what the node said, `vm_disk`, `vm_interface` and `vm_interface_address`; `vm_operation`, one open per machine; `vm_machine_event`, the history; `vm_machine_secret`; `vm_trash`, what deleted disks still take; the creation of a machine with the choice of its node and storage, the task that carries it out or takes it back, and its cancel; the start, the stop and the deletion; the look at what the node says of its machines and the start of those that are off since the node was started again; the sealing of the settings disk; the list, the card, the history and the choice of machines, the limits of an account; the operations of the agent, registered here for the whole product because their names start with `vm.`; `Machines` in its `api`, which tells whether the settings disk of a machine is sealed |
 
 `vm-agent` is a library and no module: what the agent does on a node, the arguments and answers both
 sides share, and the policy of the class `vm` ([06-host.md](06-host.md)). It reaches libvirt and the

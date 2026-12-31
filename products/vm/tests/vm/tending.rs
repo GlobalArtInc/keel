@@ -112,7 +112,7 @@ impl Stand {
         empty(&mounted);
     }
 
-    fn mount(&self) {
+    pub fn mount(&self) {
         let mounted = self.node.storage();
         fs::remove_dir(&mounted).expect("nothing was written beside the volume");
         fs::rename(mounted.with_extension("absent"), &mounted).expect("a volume that is back");

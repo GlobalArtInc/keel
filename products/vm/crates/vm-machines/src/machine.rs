@@ -32,6 +32,8 @@ pub struct Model {
     pub seen_rev: Option<i64>,
     pub seen_epoch: Option<i64>,
     pub seen_boot: Option<String>,
+    pub off_seen_at: Option<DateTimeUtc>,
+    pub tried_boot: Option<String>,
     pub restart_needed: bool,
     pub protected: bool,
     pub hold: bool,
