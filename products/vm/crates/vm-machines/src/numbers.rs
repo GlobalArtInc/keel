@@ -69,3 +69,24 @@ impl PowerNumbers {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+pub(crate) struct BackNumbers {
+    #[serde(default = "Id::generate")]
+    pub(crate) stop: Id,
+    pub(crate) trash: Id,
+    pub(crate) forget: Id,
+    pub(crate) drop: Id,
+}
+
+impl BackNumbers {
+    pub(crate) fn fresh() -> Self {
+        Self {
+            stop: Id::generate(),
+            trash: Id::generate(),
+            forget: Id::generate(),
+            drop: Id::generate(),
+        }
+    }
+}

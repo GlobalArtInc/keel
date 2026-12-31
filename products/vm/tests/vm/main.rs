@@ -2,6 +2,7 @@ mod addresses;
 mod advance;
 mod agent;
 mod create;
+mod delete;
 mod delivery;
 mod form;
 mod images;

@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::ConnectionTrait;
 use keel::sdk::serde_json;
 
-use crate::close::{held, poke, wants};
+use crate::close::{DELETED, held, poke, wants};
 use crate::machine;
 use crate::numbers::PowerNumbers;
 use crate::operation::{self, Begin, OperationKind, row};
@@ -17,6 +17,7 @@ pub(crate) const CANNOT_STOP: &str =
     "operation.willStop || (!operation && state in ['stopped', 'error'])";
 const HELD: &str = "vm.machine.error.held";
 const UNMADE: &str = "vm.machine.error.unmade";
+const HALF_DELETED: &str = "vm.machine.error.half_deleted";
 const SAVEPOINT: &str = "SAVEPOINT vm_machine_stop";
 const RELEASE: &str = "RELEASE SAVEPOINT vm_machine_stop";
 const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT vm_machine_stop";
@@ -24,8 +25,8 @@ const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT vm_machine_stop";
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
-struct Pick {
-    id: Id,
+pub(crate) struct Pick {
+    pub(crate) id: Id,
 }
 
 pub(crate) fn start_action() -> Action {
@@ -72,10 +73,13 @@ async fn started(call: &Call<Pick>) -> Result<()> {
     if machine.hold {
         return Err(KeelError::conflict(HELD));
     }
+    if machine.want == DELETED {
+        return Err(KeelError::conflict(HALF_DELETED));
+    }
     if operation::is_never_made(tx, &machine.id).await? {
         return Err(KeelError::conflict(UNMADE));
     }
-    begun(call, &machine, OperationKind::Start, State::Running).await
+    powered(call, &machine, OperationKind::Start, State::Running).await
 }
 
 async fn stopped(call: &Call<Pick>) -> Result<()> {
@@ -98,7 +102,7 @@ async fn stopped(call: &Call<Pick>) -> Result<()> {
         if machine.state == State::Error.as_str() {
             return Ok(());
         }
-        return begun(call, &machine, OperationKind::Stop, State::Stopped).await;
+        return powered(call, &machine, OperationKind::Stop, State::Stopped).await;
     }
 }
 
@@ -106,7 +110,7 @@ async fn stopped_within(call: &Call<Pick>, open: row::Model) -> Result<()> {
     let tx = call.tx()?;
     let machine = held(tx, &open).await?;
     if machine.is_meant_to_run() {
-        wants(tx, &machine.id, State::Stopped).await?;
+        wants(tx, &machine.id, State::Stopped.as_str()).await?;
     }
     let is_on_its_way = open.will_stop();
     if is_on_its_way && open.falls().until.is_none() {
@@ -121,18 +125,29 @@ async fn stopped_within(call: &Call<Pick>, open: row::Model) -> Result<()> {
     poke(call, &machine)
 }
 
-async fn begun(
+async fn powered(
     call: &Call<Pick>,
     machine: &machine::Model,
     kind: OperationKind,
     want: State,
+) -> Result<()> {
+    let numbers = serde_json::to_value(PowerNumbers::fresh())?;
+    begun(call, machine, kind, numbers, want.as_str()).await
+}
+
+pub(crate) async fn begun(
+    call: &Call<Pick>,
+    machine: &machine::Model,
+    kind: OperationKind,
+    numbers: Value,
+    want: &str,
 ) -> Result<()> {
     let tx = call.tx()?;
     let begin = Begin {
         machine: &call.params().id,
         kind,
         principal: Some(&call.principal().id),
-        numbers: serde_json::to_value(PowerNumbers::fresh())?,
+        numbers,
         at: call.require::<dyn Clock>()?.now(),
     };
     let operation = operation::write(tx, begin, machine).await?;
