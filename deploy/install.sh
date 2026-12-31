@@ -73,6 +73,14 @@ DNS_INDEX=$DNS_INCLUDE_DIR/keel-dns-zones.conf
 DNS_NAMED_LOCAL=/etc/bind/named.conf.local
 DNS_NAMED_UNIT=named.service
 DNS_INCLUDE_LINE='include "/etc/bind/keel/keel-dns-zones.conf";'
+VM_KVM=/dev/kvm
+VM_INTERFACES=/sys/class/net
+VM_OF_PROXMOX=/etc/pve
+VM_PROXMOX_PACKAGES=(pve-manager proxmox-ve)
+VM_LABELS=/dev/disk/by-label
+VM_FSTAB=/etc/fstab
+VM_VOLUME=/var/lib/keel-vm/local
+VM_UNREADY='the server is not ready for machines yet: '
 NOLOGIN=/usr/sbin/nologin
 NODE_PRODUCTS=(containers)
 NODE_AGENT_UNIT=keel-privileged.service
@@ -102,6 +110,10 @@ requested_version=""
 release_key_file=""
 listen=$DEFAULT_LISTEN
 listen_given=0
+vm_storages=()
+vm_bridges=()
+vm_missing=""
+vm_fault=""
 node=0
 node_panel=""
 node_ca=""
@@ -161,6 +173,14 @@ $DNS_INDEX when there is none and the line $DNS_INCLUDE_LINE in
 $DNS_NAMED_LOCAL when it is not there yet, checks the configuration with
 named-checkconf -z, and enables and starts $DNS_NAMED_UNIT.
 
+A product that runs machines prepares the server for them: vm needs Debian 13 with
+$VM_KVM and runs keel vm setup, which installs libvirt and QEMU from trixie-backports,
+holds them against upgrades and names the storages and the bridges in
+$AGENT_POLICY. The XFS volume of a storage and the bridge are made by you, before
+the installation or after it; the installer looks at them and says what is missing.
+When keel vm setup stops, the panel is installed all the same, and the report ends
+with the reason and the command that finishes the server.
+
 With --node the server gets the host agent and the link to its panel alone: the
 verified release, the unix user keel, an $AGENT_POLICY that grants the uid
 range and what the products write themselves, ${NODE_UNITS[*]},
@@ -192,6 +212,13 @@ the panel first, a node is never newer than its panel.
   --listen <addr:port>    listen address written to $ETC/config.yaml
                           (default $DEFAULT_LISTEN, every address of this server;
                           $KERNEL_LISTEN keeps the panel to the server itself)
+  --storage <name>=<directory>
+                          with vm: where the disks of machines go, a directory on an XFS
+                          volume of its own; may be repeated. Without it the XFS volumes
+                          mounted right under ${VM_VOLUME%/*} are taken
+  --bridge <name>[:untagged][:<VLANs>]
+                          with vm: a bridge machines join, such as br0:untagged:120,200-299;
+                          may be repeated. Without it the only bridge with a network card is
   --node                  make this server a node of a panel that is installed elsewhere;
                           the panel shows the whole command when it invites a node
   --panel <host:port>     with --node: the address the node calls its panel at
@@ -317,6 +344,10 @@ parse_args() {
       --release-key=*) release_key_file=${1#*=}; shift ;;
       --listen) [ $# -ge 2 ] || fail "--listen needs a value"; listen=$2; listen_given=1; shift 2 ;;
       --listen=*) listen=${1#*=}; listen_given=1; shift ;;
+      --storage) [ $# -ge 2 ] || fail "--storage needs a value"; vm_storages+=("$2"); shift 2 ;;
+      --storage=*) vm_storages+=("${1#*=}"); shift ;;
+      --bridge) [ $# -ge 2 ] || fail "--bridge needs a value"; vm_bridges+=("$2"); shift 2 ;;
+      --bridge=*) vm_bridges+=("${1#*=}"); shift ;;
       --node) node=1; shift ;;
       --panel) [ $# -ge 2 ] || fail "--panel needs a value"; node_panel=$2; shift 2 ;;
       --panel=*) node_panel=${1#*=}; shift ;;
@@ -386,7 +417,32 @@ parse_args() {
     /*) ;;
     *) binary=$PWD/$binary ;;
   esac
+  check_vm_args
   check_node_args
+}
+
+is_chosen() {
+  case " ${product_ids[*]-} " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+check_vm_args() {
+  local value
+  if [ "$((${#vm_storages[@]} + ${#vm_bridges[@]}))" -gt 0 ] && ! is_chosen vm; then
+    fail "--storage and --bridge belong to the product vm"
+  fi
+  for value in ${vm_storages[@]+"${vm_storages[@]}"}; do
+    if ! [[ $value =~ ^[a-z0-9][a-z0-9-]*=/[A-Za-z0-9._/-]+$ ]]; then
+      fail "--storage must be <name>=<directory>, such as local=$VM_VOLUME, with letters, digits and . _ - in the directory, not \"$value\""
+    fi
+  done
+  for value in ${vm_bridges[@]+"${vm_bridges[@]}"}; do
+    if ! [[ $value =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(:untagged)?(:[0-9][0-9,-]*)?$ ]] || [[ $value != *:* ]]; then
+      fail "--bridge must be <name>:untagged, <name>:<VLANs> or <name>:untagged:<VLANs>, such as br0:untagged:120,200-299, not \"$value\""
+    fi
+  done
 }
 
 listen_host() {
@@ -484,6 +540,95 @@ check_host() {
   need tar runuser useradd groupadd getent sha256sum install hostname awk base64 sed
   say "host: $(os_name), $(uname -m), systemd $(systemctl --version | head -n 1 | awk '{print $2}')"
   check_panel_mail
+  check_vm_host
+}
+
+check_vm_host() {
+  is_chosen vm || return 0
+  local value
+  if [ "$(os_value ID) $(os_value VERSION_ID)" != "debian 13" ]; then
+    fail "KeelVM is proven on Debian 13 alone, and this server says it is $(os_value PRETTY_NAME); nothing is installed"
+  fi
+  if is_of_proxmox; then
+    fail "this server runs Proxmox VE, which keeps machines and packages of its own; nothing is installed"
+  fi
+  if [ "$(uname -m)" != "x86_64" ]; then
+    fail "KeelVM runs machines on x86_64 alone, and this server is $(uname -m); nothing is installed"
+  fi
+  if [ ! -c "$VM_KVM" ]; then
+    fail "$VM_KVM is not there, so this server runs no machines; nothing is installed. Turn the virtualization of the processor (VT-x or AMD-V) on in the BIOS; on a virtual server ask its provider for nested virtualization"
+  fi
+  for value in ${vm_storages[@]+"${vm_storages[@]}"}; do
+    check_vm_storage "$value" "${value#*=}"
+  done
+  for value in ${vm_bridges[@]+"${vm_bridges[@]}"}; do
+    check_vm_bridge "$value" "${value%%:*}"
+  done
+}
+
+is_of_proxmox() {
+  local package
+  [ ! -e "$VM_OF_PROXMOX" ] || return 0
+  need dpkg-query
+  for package in "${VM_PROXMOX_PACKAGES[@]}"; do
+    if package_installed "$package"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+check_vm_storage() {
+  local value=$1 path=$2 found
+  if [ -L "$path" ] || { [ -e "$path" ] && [ ! -d "$path" ]; }; then
+    fail "--storage $value: $path is a link or a file, and a storage is a directory; nothing is installed. Name another directory"
+  fi
+  if [ ! -e "$path" ]; then
+    fail "--storage $value: the directory $path is not there; nothing is installed. $(vm_volume_lines "$path")"
+  fi
+  found=$(stat -f -c %T -- "$path") || fail "--storage $value: the file system of $path is not known; nothing is installed"
+  if [ "$found" != "xfs" ] || [ "$(stat -c %d -- "$path")" = "$(stat -c %d -- /)" ]; then
+    fail "--storage $value: $path is on the volume of the system or on $found, and the disks of machines need an XFS volume of their own; nothing is installed. $(vm_volume_advice "$path")"
+  fi
+}
+
+vm_volume_advice() {
+  local entries
+  if ! entries=$(ls -A -- "$1"); then
+    printf '%s\n' "What $1 holds is not known, and a volume mounted there would hide it: name another directory"
+  elif [ -n "$entries" ]; then
+    printf '%s\n' "$1 holds files, and a volume mounted there would hide them: name a directory that is empty or not there yet, and the installer prints the commands that make its volume"
+  else
+    vm_volume_lines "$1"
+  fi
+}
+
+vm_label_taken() {
+  [ -e "$VM_LABELS/$1" ] || [ -L "$VM_LABELS/$1" ] || grep -qsE "^[[:space:]]*LABEL=\"?$1\"?[[:space:]]" "$VM_FSTAB"
+}
+
+vm_volume_lines() {
+  local label=keel-vm next=2
+  while vm_label_taken "$label"; do
+    label=keel-vm-$next
+    next=$((next + 1))
+  done
+  printf '%s\n' "These commands make the volume, with an empty disk of this server in the place of DISK:"
+  printf '  %s\n' "apt-get update && apt-get install xfsprogs" \
+    "mkfs.xfs -L $label /dev/DISK && mkdir -p $1 && echo \"LABEL=$label $1 xfs defaults,nofail 0 0\" >> /etc/fstab && mount $1"
+}
+
+check_vm_bridge() {
+  local value=$1 name=$2 filters
+  if [ ! -d "$VM_INTERFACES/$name/bridge" ]; then
+    fail "--bridge $value: there is no bridge $name on this server; nothing is installed. Make it first, or leave --bridge out: the installer then prints the lines that make one for this server"
+  fi
+  if [[ $value =~ :[0-9] ]]; then
+    filters=$(cat "$VM_INTERFACES/$name/bridge/vlan_filtering") || fail "--bridge $value: whether $name filters VLANs is not known; nothing is installed"
+    if [ "$filters" != "1" ]; then
+      fail "--bridge $value: $name does not filter VLANs; nothing is installed. Turn it on in the settings of the network, and for now with: ip link set dev $name type bridge vlan_filtering 1"
+    fi
+  fi
 }
 
 package_installed() {
@@ -613,6 +758,11 @@ confirm() {
   say "  listen:     $listen"
   say "  paths:      $OPT $ETC $LIB $RUN"
   say "  postgres:   from the distribution unless a server answers on $PG_SOCKET_DIR"
+  if is_chosen vm; then
+    say "  machines:   libvirt and QEMU from trixie-backports"
+    say "  storages:   ${vm_storages[*]:-the XFS volumes mounted under ${VM_VOLUME%/*}}"
+    say "  bridges:    ${vm_bridges[*]:-the only bridge with a network card}"
+  fi
   say ""
   if [ "$yes" -eq 1 ]; then
     return
@@ -883,6 +1033,30 @@ unpack() {
   say "keel $version"
 }
 
+vm_setup_args() {
+  local value
+  vm_args=(vm setup)
+  for value in ${vm_storages[@]+"${vm_storages[@]}"}; do
+    vm_args+=("--storage=$value")
+  done
+  for value in ${vm_bridges[@]+"${vm_bridges[@]}"}; do
+    vm_args+=("--bridge=$value")
+  done
+}
+
+check_vm_release() {
+  is_chosen vm || return 0
+  begin "checking that keel $version carries vm"
+  if ! "$staged" vm setup --help </dev/null >/dev/null 2>&1; then
+    fail "keel $version does not carry the product vm; choose a release that does"
+  fi
+  local told
+  vm_setup_args
+  if ! told=$("$staged" "${vm_args[@]}" --help </dev/null 2>&1); then
+    fail "keel $version does not take what was asked for: $told"
+  fi
+}
+
 ensure_postgres() {
   begin "checking for a Postgres server on $PG_SOCKET_DIR"
   local port
@@ -1109,6 +1283,35 @@ prepare_products() {
       dns) prepare_dns ;;
     esac
   done
+  if is_chosen vm; then
+    prepare_vm
+  fi
+}
+
+prepare_vm() {
+  begin "preparing this server for the machines of vm"
+  products_prepared=1
+  vm_setup_args
+  if "$OPT/bin/current" "${vm_args[@]}" </dev/null 2>&1 | tee "$tmp/vm-setup"; then
+    vm_missing=$(sed -n "s/^$VM_UNREADY//p" "$tmp/vm-setup")
+    return
+  fi
+  vm_fault=$(sed -n -e '/^error: /,$ { s/^error: //; p; d; }' -e 's/^missing: //p' "$tmp/vm-setup")
+  vm_fault=${vm_fault:-"it ended without a reason; its lines are in the output above"}
+  say "warning: keel vm setup stopped, so this server is not ready for machines; the installation goes on without them, and its report ends with what to do" >&2
+}
+
+report_vm_fault() {
+  local command=keel
+  [ -n "$vm_fault" ] || return 0
+  if [ "$link_installed" -ne 1 ]; then
+    command=$OPT/bin/current
+  fi
+  say ""
+  say "This server is not ready for machines. The panel is installed and works without them; keel vm setup stopped:"
+  printf '%s\n' "$vm_fault" | sed 's/^/  /'
+  say "Put that right and run this as root, with another --storage or --bridge when the reason is in one of them:"
+  say "  $command ${vm_args[*]}"
 }
 
 prepare_dns() {
@@ -1496,6 +1699,17 @@ report() {
         dns)
           say "  bind:         $DNS_NAMED_UNIT enabled and running; zones under $DNS_ZONES, the index $DNS_INDEX included from $DNS_NAMED_LOCAL"
           ;;
+        vm)
+          if [ -n "$vm_fault" ]; then
+            say "  machines:     not ready, the end of this report says why and what to do"
+            continue
+          fi
+          say "  machines:     libvirt and QEMU from trixie-backports; the storages and the bridges are named in $AGENT_POLICY"
+          if [ -n "$vm_missing" ]; then
+            say "                machines cannot be made yet, this is missing: $vm_missing"
+            say "                keel vm setup --check says how to add it, and keel vm setup takes it in"
+          fi
+          ;;
       esac
     done
   fi
@@ -1538,10 +1752,14 @@ report() {
   say "  runuser -u keel -- keel ctl keel.account.list --out table"
   say "  runuser -u keel -- keel product list"
   say "  runuser -u keel -- keel doctor"
+  if is_chosen vm; then
+    say "  keel agent check --stage running --product vm"
+  fi
   say ""
   say "An operator's certificate goes into tls.cert and tls.key of $ETC/config.yaml; ACME arrives with a"
   say "later milestone. The host policy in $AGENT_POLICY is read by keel-privileged.service when a"
   say "product names the host module (see deploy/README.md)."
+  report_vm_fault
 }
 
 check_node_args() {
@@ -2241,6 +2459,7 @@ main() {
   check_panel_packages
   ensure_tools
   fetch_release
+  check_vm_release
   ensure_postgres
   ensure_role_and_database
   ensure_user
@@ -2263,6 +2482,7 @@ uid_from=0
 uid_to=0
 product_ids=()
 mail_conflicts=()
+vm_args=()
 if [ -z "${BASH_SOURCE[0]:-}" ] || [ "${BASH_SOURCE[0]}" = "$0" ]; then
   main "$@"
 fi

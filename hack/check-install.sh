@@ -398,6 +398,12 @@ for unit in deploy/systemd/*.service; do
   done
 done
 
+takes_vm_flags() { "$keel" vm setup "$@" --help >/dev/null 2>&1; }
+refuses_vm_flags() { ! takes_vm_flags "$@"; }
+check "keel vm setup takes the flags install.sh hands to it" takes_vm_flags --storage=local=/srv/vm --bridge=br0:untagged:120,200-299
+check "keel vm setup refuses a storage by its flag, before the help" refuses_vm_flags --storage=local=/srv/../etc
+check "keel vm setup refuses a bridge by its flag, before the help" refuses_vm_flags --bridge=br0:5000
+
 calls=$(grep -oE 'run_keel [a-z]+( [a-z.]+)?' deploy/install.sh | sed 's/^run_keel //' | sort -u) || true
 check "install.sh calls the binary" test -n "$calls"
 while read -r subcommand argument; do
@@ -991,12 +997,164 @@ else
   check "a named that does not start points at its journal and at port 53" grep -qF "port 53" <<<"$out"
 fi
 rm -rf "$dns_prepared" "$dns_bare" "$dns_refused" "$dns_absent" "$dns_created" "$dns_dirs" "$dns_port"
+vm_host() {
+  local dir
+  dir=$(mktemp -d)
+  mkdir -p "$dir/volume" "$dir/net/br0/bridge" "$dir/opt/bin"
+  printf 'ID=debian\nVERSION_ID="13"\nPRETTY_NAME="Debian GNU/Linux 13 (trixie)"\n' >"$dir/os-release"
+  echo 0 >"$dir/net/br0/bridge/vlan_filtering"
+  echo xfs >"$dir/file-system"
+  printf '%s\n' "$dir"
+}
+vm_under() {
+  local dir=$1 work=$2
+  shift 2
+  bash -c '
+set -Eeuo pipefail
+source deploy/install.sh
+dir=$1
+work=$2
+shift 2
+OPT=$dir/opt
+OS_RELEASE=$dir/os-release
+VM_KVM=/dev/null
+[ ! -e "$dir/no-kvm" ] || VM_KVM=$dir/kvm
+VM_OF_PROXMOX=$dir/pve
+VM_INTERFACES=$dir/net
+VM_LABELS=$dir/labels
+VM_FSTAB=$dir/fstab
+staged=$OPT/bin/current
+version=1.2.3
+tmp=$dir
+export calls=$dir/calls
+uname() { echo x86_64; }
+stat() {
+  case "$1 $2 ${!#}" in
+    "-f -c "*) cat "$dir/file-system" ;;
+    "-c %d /") echo 1 ;;
+    *) if [ -e "$dir/of-the-system" ]; then echo 1; else echo 2; fi ;;
+  esac
+}
+dpkg-query() {
+  [ "${!#}" = "$(cat "$dir/package" 2>/dev/null)" ] || return 1
+  echo installed
+}
+if [ "$work" = main ]; then
+  tmp=$(mktemp -d)
+  link_installed=1
+  check_host() { check_vm_host; }
+  certificate_fingerprint() { echo AA:BB; }
+  setup_key() { echo kok_1; }
+  hostname() { echo vm.example.net; }
+  for call in confirm ensure_tools fetch_release ensure_postgres ensure_role_and_database ensure_user allot_uid_range check_peer_auth install_files install_policy prepare_dns install_units prepare_database start_service set_updates_channel; do
+    eval "$call() { echo $call >>\"\$calls\"; }"
+  done
+  main "$@"
+  exit
+fi
+parse_args "$@"
+$work
+[ -z "$vm_missing" ] || echo "missing: $vm_missing"
+' bash "$dir" "$work" "$@" 2>&1
+}
+vm_refuses() {
+  local dir=$1 work=$2 reason=$3 out
+  shift 3
+  if out=$(vm_under "$dir" "$work" "$@"); then
+    return 1
+  fi
+  grep -qF -- "$reason" <<<"$out"
+}
+vm_dir=$(vm_host)
+vm_flags=(--product vm --storage "local=$vm_dir/volume" --bridge br0:untagged)
+check "install.sh --product vm takes a Debian 13 with KVM, an XFS volume and a bridge" vm_under "$vm_dir" check_vm_host "${vm_flags[@]}"
+check "install.sh --product vm takes a server without a volume and a bridge" vm_under "$vm_dir" check_vm_host --product vm
+check "install.sh takes --storage and --bridge with vm alone" vm_refuses "$vm_dir" : 'belong to the product vm' --product dns --bridge br0:untagged
+for value in local 'a=b' 'a=/s$(x)'; do
+  check "install.sh refuses --storage $value" vm_refuses "$vm_dir" : '--storage must be' --product vm --storage "$value"
+done
+for value in br0 br0:tagged ../br0:untagged; do
+  check "install.sh refuses --bridge $value" vm_refuses "$vm_dir" : '--bridge must be' --product vm --bridge "$value"
+done
+check "install.sh --product vm names the commands that make a volume that is not there" vm_refuses "$vm_dir" check_vm_host "mkfs.xfs -L keel-vm /dev/DISK && mkdir -p $vm_dir/gone && " --product vm --storage "local=$vm_dir/gone"
+mkdir "$vm_dir/labels"
+touch "$vm_dir/labels/keel-vm"
+check "install.sh --product vm gives a second volume a label of its own" vm_refuses "$vm_dir" check_vm_host "mkfs.xfs -L keel-vm-2 /dev/DISK && mkdir -p $vm_dir/gone && echo \"LABEL=keel-vm-2 " --product vm --storage "local=$vm_dir/gone"
+echo 'LABEL=keel-vm-2 /srv/vm xfs defaults,nofail 0 0' >"$vm_dir/fstab"
+check "install.sh --product vm takes no label /etc/fstab names already" vm_refuses "$vm_dir" check_vm_host 'mkfs.xfs -L keel-vm-3 /dev/DISK' --product vm --storage "local=$vm_dir/gone"
+ln -s volume "$vm_dir/link"
+check "install.sh --product vm refuses a storage that is a link" vm_refuses "$vm_dir" check_vm_host 'is a link or a file' --product vm --storage "local=$vm_dir/link"
+check "install.sh --product vm refuses a bridge that is not there" vm_refuses "$vm_dir" check_vm_host 'there is no bridge br1' --product vm --bridge br1:untagged
+check "install.sh --product vm refuses VLANs on a bridge that does not filter them" vm_refuses "$vm_dir" check_vm_host 'type bridge vlan_filtering 1' --product vm --bridge br0:120
+echo 1 >"$vm_dir/net/br0/bridge/vlan_filtering"
+check "install.sh --product vm takes VLANs on a bridge that filters them" vm_under "$vm_dir" check_vm_host --product vm --bridge br0:untagged:120
+touch "$vm_dir/of-the-system"
+check "install.sh --product vm refuses a directory on the volume of the system" vm_refuses "$vm_dir" check_vm_host 'on the volume of the system' "${vm_flags[@]}"
+check "install.sh --product vm names the commands that make a volume for an empty directory" vm_refuses "$vm_dir" check_vm_host "&& mount $vm_dir/volume" "${vm_flags[@]}"
+touch "$vm_dir/volume/file"
+check "install.sh --product vm mounts no volume over files" vm_refuses "$vm_dir" check_vm_host "$vm_dir/volume holds files" "${vm_flags[@]}"
+check "and names no command that would" test -z "$(vm_under "$vm_dir" check_vm_host "${vm_flags[@]}" | grep mkfs)"
+rm "$vm_dir/of-the-system" "$vm_dir/volume/file"
+echo ext2/ext3 >"$vm_dir/file-system"
+check "install.sh --product vm refuses a volume that is not XFS" vm_refuses "$vm_dir" check_vm_host 'or on ext2/ext3' "${vm_flags[@]}"
+touch "$vm_dir/no-kvm"
+check "install.sh --product vm refuses a server without KVM" vm_refuses "$vm_dir" check_vm_host 'this server runs no machines; nothing is installed' --product vm
+check "install.sh without vm asks nothing about machines" vm_under "$vm_dir" check_vm_host --product dns
+rm "$vm_dir/no-kvm"
+touch "$vm_dir/pve"
+check "install.sh --product vm refuses a server with machines of another system" vm_refuses "$vm_dir" check_vm_host 'packages of its own; nothing is installed' --product vm
+rm "$vm_dir/pve"
+for package in $(sed -nE 's/^const OF_PROXMOX: .* = \[(.*)\];$/\1/p' products/vm/src/setup.rs | tr -d '",'); do
+  echo "$package" >"$vm_dir/package"
+  check "install.sh --product vm refuses a server with the package $package, as keel vm setup does" vm_refuses "$vm_dir" check_vm_host 'packages of its own; nothing is installed' --product vm
+done
+check "install.sh knows Proxmox VE by packages" test -e "$vm_dir/package"
+rm -f "$vm_dir/package"
+sed -i.bak 's/13/12/g' "$vm_dir/os-release"
+check "install.sh --product vm refuses another system than Debian 13" vm_refuses "$vm_dir" check_vm_host 'proven on Debian 13 alone' --product vm
+vm_keel() {
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "keel $*" >>"$calls"' "$1" >"$vm_dir/opt/bin/current"
+  chmod 0755 "$vm_dir/opt/bin/current"
+  : >"$vm_dir/calls"
+}
+vm_unready=$(sed -n "s/^VM_UNREADY='\(.*\)'$/\1/p" deploy/install.sh)
+vm_keel "echo '${vm_unready}storages, bridges'"
+check "install.sh keeps for its report what the server lacks for machines" test "$(vm_under "$vm_dir" prepare_vm "${vm_flags[@]}" | tail -n 1)" = 'missing: storages, bridges'
+check "install.sh hands the storages and the bridges to keel vm setup" grep -qxF "keel vm setup --storage=local=$vm_dir/volume --bridge=br0:untagged" "$vm_dir/calls"
+check "keel vm setup says so in the words install.sh looks for" grep -qF "\"$vm_unready{failing}\"" products/vm/src/setup.rs
+check "keel vm setup names what is missing in the words install.sh looks for" grep -qF '"missing: {}: {}"' products/vm/src/setup.rs
+check "keel vm setup says why it stops in the words install.sh looks for" grep -qF '"error: {fault}"' products/vm/src/command.rs
+sed -i.bak 's/12/13/g' "$vm_dir/os-release"
+vm_setup="keel vm setup --storage=local=$vm_dir/volume --bridge=br0:untagged"
+vm_keel '[ "${!#}" != --help ] || exit 0
+echo "missing: isolation: AppArmor is off"
+echo "error: libvirt 11.3.0 is installed" >&2
+echo "  run keel vm setup --source" >&2
+exit 1'
+echo xfs >"$vm_dir/file-system"
+vm_ended=0
+vm_under "$vm_dir" main --product vm,dns "${vm_flags[@]:2}" >"$vm_dir/out" || vm_ended=$?
+check "install.sh goes on to the end when keel vm setup stops" test "$vm_ended" = 0
+check "install.sh starts the panel after a keel vm setup that stopped, and prepares the other products before it" test "$(grep -xF -e prepare_dns -e start_service -e "$vm_setup" "$vm_dir/calls" | tr '\n' '|')" = "prepare_dns|$vm_setup|start_service|"
+check "its report ends with the reasons and the command that finishes the server" test "$(tail -n 5 "$vm_dir/out")" = "  isolation: AppArmor is off
+  libvirt 11.3.0 is installed
+    run keel vm setup --source
+Put that right and run this as root, with another --storage or --bridge when the reason is in one of them:
+  $vm_setup"
+check "its report has the setup link and does not call the machines ready" test "$(grep -cE '^  setup link: .*key=kok_1$|^  machines:     not ready' "$vm_dir/out")" = 2
+vm_keel '[ "${!#}" = --help ]'
+check "install.sh reports a keel vm setup that ends without a word" grep -qxF '  it ended without a reason; its lines are in the output above' <<<"$(vm_under "$vm_dir" main --product vm)"
+vm_keel 'exit 1'
+check "install.sh refuses a release without vm" vm_refuses "$vm_dir" check_vm_release 'keel 1.2.3 does not carry the product vm' --product vm
+check "install.sh asks a release for vm only when it is chosen" vm_under "$vm_dir" check_vm_release --product dns
+rm -rf "$vm_dir"
 main_line() {
   sed -n '/^main() {$/,/^}$/p' deploy/install.sh | grep -nE "^  $1\$" | cut -d: -f1
 }
 check "install.sh checks the host before the confirmation" test "$(main_line check_host)" -lt "$(main_line confirm)"
 check "install.sh asks for dovecot 2.4 after the confirmation" test "$(main_line confirm)" -lt "$(main_line check_panel_packages)"
 check "install.sh asks for dovecot 2.4 before it installs anything" test "$(main_line check_panel_packages)" -lt "$(main_line ensure_tools)"
+check "install.sh asks the release for vm before it installs Postgres" test "$(main_line check_vm_release)" -lt "$(main_line ensure_postgres)"
 check "install.sh writes the drop-in of keel.service before it installs the units and reloads systemd" test "$(main_line prepare_products)" -lt "$(main_line install_units)"
 check "install.sh starts keel.service after the units are installed and systemd is reloaded" test "$(main_line install_units)" -lt "$(main_line start_service)"
 check "install.sh reloads systemd in the step that installs the units" test -n "$(sed -n '/^install_units() {/,/^}/p' deploy/install.sh | grep -x '  systemctl daemon-reload')"

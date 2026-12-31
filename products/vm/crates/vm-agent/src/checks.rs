@@ -38,6 +38,7 @@ const DAEMON: &str = "libvirt-daemon";
 const DRIVER: &str = "libvirt-daemon-driver-qemu";
 const AGENT_OF_A_GUEST: &str = "qemu-guest-agent";
 const OTHER_PROCESSORS: &str = "qemu-user";
+const NAMED: usize = 5;
 
 type Said<T> = Result<T, HypervisorError>;
 type Fault = (CheckStatus, String);
@@ -121,6 +122,7 @@ pub fn running(
         storages(&looked, until),
         bridges(parts, policy),
         hold(installed),
+        access(parts),
     ]
 }
 
@@ -344,6 +346,47 @@ fn hold(installed: Result<Installed, AgentOpError>) -> AgentCheck {
     }
 }
 
+fn access(parts: &Parts) -> AgentCheck {
+    let id = "access";
+    let Some(insiders) = parts.facts.insiders() else {
+        return AgentCheck::warn(
+            id,
+            "who is in the group libvirt is not known: /etc/group and /etc/passwd are not read",
+        );
+    };
+    let ways = [
+        (
+            &insiders.members,
+            "its members",
+            "gpasswd --delete <name> libvirt takes one out",
+        ),
+        (
+            &insiders.at_home,
+            "accounts with it as their first group",
+            "usermod --gid <another group> <name> gives one another",
+        ),
+    ];
+    let told: Vec<String> = ways
+        .into_iter()
+        .filter(|(names, _, _)| !names.is_empty())
+        .map(|(names, who, way_out)| {
+            let named: Vec<&str> = names.iter().take(NAMED).map(String::as_str).collect();
+            let named = named.join(", ");
+            format!("{who}, {} in all, such as {named}: {way_out}", names.len())
+        })
+        .collect();
+    if told.is_empty() {
+        return AgentCheck::ok(id, "nobody but root is in the group libvirt");
+    }
+    AgentCheck::warn(
+        id,
+        format!(
+            "whoever is in the group libvirt has the rights of root over this server and its machines; {}",
+            told.join("; ")
+        ),
+    )
+}
+
 impl Installed {
     pub fn of(listing: &str) -> Self {
         let mut found = Self::default();
@@ -448,6 +491,7 @@ mod tests {
     use super::*;
     use crate::MachineId;
     use crate::errors::EXISTS;
+    use crate::facts::Insiders;
     use crate::files::temporary;
     use crate::hypervisor::{DomainReason, DomainState};
     use crate::ops::disk;
@@ -523,7 +567,15 @@ mod tests {
             (CheckStage::Empty, vec![]),
             (
                 CheckStage::Running,
-                vec!["kvm", "libvirt", "isolation", "storages", "bridges", "hold"],
+                vec![
+                    "kvm",
+                    "libvirt",
+                    "isolation",
+                    "storages",
+                    "bridges",
+                    "hold",
+                    "access",
+                ],
             ),
         ] {
             let fine: Vec<_> = ids
@@ -681,6 +733,32 @@ mod tests {
             status(StorageFacts::default(), quick),
             Some(CheckStatus::Fail)
         );
+    }
+
+    #[test]
+    fn whoever_libvirt_lets_in_besides_root_is_a_warning_and_so_is_not_knowing_it() {
+        let (node, site) = (Node::new(), Site::new());
+        let scope = site.scope();
+        let access = || {
+            let rows = node.told(CheckStage::Running, Some(&scope), HELD);
+            rows.into_iter().find(|row| row.id == "access").unwrap()
+        };
+        assert_eq!(access().status, CheckStatus::Ok);
+        let (joins, starts) = ("such as ann: gpasswd", "such as bob: usermod --gid");
+        for (members, at_home) in [(true, false), (false, true), (true, true)] {
+            let named = |is_there: bool, name: &str| is_there.then(|| name.to_owned());
+            let found = Insiders {
+                members: named(members, "ann").into_iter().collect(),
+                at_home: named(at_home, "bob").into_iter().collect(),
+            };
+            node.facts.change(|facts| facts.insiders = Some(found));
+            let row = access();
+            assert_eq!(row.status, CheckStatus::Warn);
+            assert_eq!(row.detail.contains(joins), members, "{}", row.detail);
+            assert_eq!(row.detail.contains(starts), at_home, "{}", row.detail);
+        }
+        node.facts.change(|facts| facts.insiders = None);
+        assert_eq!(access().status, CheckStatus::Warn);
     }
 
     #[test]

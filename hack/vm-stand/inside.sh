@@ -6,9 +6,11 @@ usage() {
 usage: inside.sh <phase> [argument]
 
 Runs as root inside the throwaway Debian 13 machine. bin/ beside it holds the keel binary,
-built with the product vm, and the deploy directory of the release; run.sh puts them there,
-names the phase and restarts the machine between the phases.
+built with the products vm and demo, and the deploy directory of the release; run.sh puts them
+there, names the phase and restarts the machine between the phases.
 
+install: install.sh prepares a clean server for machines, installed.sh has the checks. Instead of
+bin/ there are keel.tar.zst and alone/install.sh.
 setup, setup_rebooted, volume_gone, volume_back: a server with Keel, an XFS volume and a
 bridge br0 without a port of its own.
 neighbour, neighbour_rebooted: a server where libvirt of Debian runs a machine of somebody else.
@@ -20,7 +22,7 @@ EOF
 }
 
 case "${1:-}" in
-  setup|setup_rebooted|volume_gone|volume_back|neighbour|neighbour_rebooted) ;;
+  install|setup|setup_rebooted|volume_gone|volume_back|neighbour|neighbour_rebooted) ;;
   bridge|advice|apply|apply_now|bridged|bridge_rebooted|machine|machine_rebooted) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
@@ -132,7 +134,7 @@ as_keel() { (cd /var/lib/keel && runuser -u keel -- "$KEEL" "$@"); }
 ask() { python3 -I ask-agent.py "$1" "$2" 2>>"$STAND_LOG"; }
 answers() { ctl keel.product.list | jq -e 'has("data")' >/dev/null; }
 install_keel() {
-  bash bin/deploy/install.sh --product vm --binary "$PWD/bin/keel" --listen 127.0.0.1:1500 --yes \
+  bash bin/deploy/install.sh --product "$1" --binary "$PWD/bin/keel" --listen 127.0.0.1:1500 --yes \
     2>&1 | sed -E 's/(key=)[^[:space:]]+/\1***/' >>"$STAND_LOG" || return 1
   eventually 90 answers
 }
@@ -378,7 +380,8 @@ phase_setup() {
   tools
   verdict K2 "the sources of apt" "without backports, as on a Debian from the installer" \
     "they still name backports" without_backports
-  verdict K3 "install.sh with the product vm" "the panel answers" "it does not" install_keel
+  verdict K3 "install.sh with another product than vm" "the panel answers" "it does not" \
+    install_keel demo
   cp "$POLICY" out/policy
   verdict A1 "keel agent check before the setup" "one warning, prepared" "it is not so" \
     rows_are '[["prepared","warn"]]'
@@ -573,28 +576,47 @@ brings_a_neighbour() {
   starts neighbour && virsh autostart neighbour
 }
 commands_that_upgrade() {
-  "$KEEL" vm setup --source && apt-get update -q \
+  keel vm setup --source && apt-get update -q \
     && apt-get install -y -q libvirt-daemon qemu-system-x86
 }
 restarts_the_services() {
   systemctl restart libvirtd.service virtlogd.service && eventually 30 virsh list
 }
+tells_how_to_finish() {
+  tail -n 1 <<<"$SAID" | xargs >out/to-finish
+  log "the command of the report: $(cat out/to-finish)"
+  says "This server is not ready for machines." && says "setup link:   https://127.0.0.1:1500/setup" \
+    && says "run keel vm setup --source, then apt-get update and apt-get install" \
+    && [ "$(cat out/to-finish)" = "keel vm setup --storage=local=$VOLUME --bridge=br0:untagged" ]
+}
+finishes_as_told() {
+  STATUS=0
+  SAID=$(timeout 2400 bash -c "$(cat out/to-finish)" 2>&1 </dev/null) || STATUS=$?
+  log "the command of the report ended with $STATUS:"
+  log "$SAID"
+  [ "$STATUS" = 0 ]
+}
 phase_neighbour() {
   runs_machines
   tools
-  place_keel
   run_fact apt-get install -y -q libvirt-daemon-system libvirt-clients qemu-system-x86 qemu-utils
   verdict G1 "libvirt before the setup" "the one of Debian 13" "another one" libvirt_is_of_debian
   verdict G2 "a machine of somebody else in the network virbr0" "it runs" "it does not" \
     brings_a_neighbour
   verdict G3 "that machine" "it answers" "it does not" eventually 600 neighbour_answers
-  verdict G4 "keel agent check before the setup" "one warning, prepared" "it is not so" \
-    rows_are '[["prepared","warn"]]'
   make_the_volume
   verdict N1 "a bridge br0 without a port, through netplan" "it is there" "it is not" make_the_bridge
 
-  remember
   remember_the_neighbour
+  verdict G4 "install.sh with the product vm beside the libvirt of Debian 13" "it ends well" \
+    "it does not" is_installed_at_once
+  verdict G5 "its report" "the setup link, why there are no machines yet and the command that finishes" \
+    "it says something else" tells_how_to_finish
+  verdict G6 "the panel" "it answers" "it does not" eventually 90 answers
+  verdict G7 "keel agent check after it" "one warning, prepared" "it is not so" \
+    rows_are '[["prepared","warn"]]'
+
+  remember
   verdict H1 "keel vm setup beside the libvirt of Debian 13" \
     "refused, with the commands that upgrade it" "it is not, or says something else" \
     is_refused "run keel vm setup --source, then apt-get update and apt-get install libvirt-daemon qemu-system-x86" \
@@ -608,8 +630,8 @@ phase_neighbour() {
     "it is not" runs_in_the_same_process
 
   remember_the_neighbour
-  verdict H7 "keel vm setup beside the newer libvirt" "it ends well" "it does not" \
-    ends_well "${FLAGS[@]}"
+  verdict H7 "the command of the report beside the newer libvirt" "it ends well" "it does not" \
+    finishes_as_told
   verdict H8 "what it says" "that machines of others are left alone" "it does not say it" \
     says "machines that are not of KeelVM"
   verdict H9 "what it says" "that virbr0 is left alone" "it does not say it" \
@@ -757,6 +779,8 @@ keep_journal() {
 }
 # shellcheck source=hack/vm-stand/machine.sh
 . ./machine.sh
+# shellcheck source=hack/vm-stand/installed.sh
+. ./installed.sh
 trap keep_journal EXIT
 set -e
 "phase_$phase" "$@"

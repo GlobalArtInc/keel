@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr};
@@ -26,6 +26,10 @@ const NEIGHBOURS: &str = "proc/net/arp";
 const KVM: &str = "dev/kvm";
 const APPARMOR: &str = "sys/module/apparmor/parameters/enabled";
 const INTERFACES: &str = "sys/class/net";
+const GROUPS: &str = "etc/group";
+const ACCOUNTS: &str = "etc/passwd";
+const OF_LIBVIRT: &str = "libvirt";
+const OF_ROOT: &str = "0";
 
 pub trait Facts: Send + Sync {
     fn boot_id(&self) -> Option<String>;
@@ -47,6 +51,14 @@ pub trait Facts: Send + Sync {
     fn storage(&self, path: &Path) -> StorageFacts;
 
     fn neighbours(&self) -> BTreeMap<String, Vec<IpAddr>>;
+
+    fn insiders(&self) -> Option<Insiders>;
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Insiders {
+    pub members: BTreeSet<String>,
+    pub at_home: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -190,6 +202,48 @@ impl Facts for LinuxFacts {
         }
         found
     }
+
+    fn insiders(&self) -> Option<Insiders> {
+        let whole = |name| {
+            let text = self.read(name)?;
+            u64::try_from(text.len())
+                .is_ok_and(|length| length < FILE_LIMIT)
+                .then_some(text)
+        };
+        insiders(&whole(GROUPS)?, &whole(ACCOUNTS)?)
+    }
+}
+
+fn insiders(groups: &str, accounts: &str) -> Option<Insiders> {
+    let accounts: Vec<(&str, &str, &str)> = accounts
+        .lines()
+        .filter_map(|line| match line.split(':').collect::<Vec<_>>()[..] {
+            [name, _, uid, gid, ..] => Some((name, uid, gid)),
+            _ => None,
+        })
+        .collect();
+    let is_named = |name: &str| {
+        let is_root = |(known, uid, _): &(&str, &str, &str)| *known == name && *uid == OF_ROOT;
+        !name.is_empty() && !accounts.iter().any(is_root)
+    };
+    let mut found = Insiders::default();
+    for line in groups.lines() {
+        let (number, members) = match line.split(':').collect::<Vec<_>>()[..] {
+            [OF_LIBVIRT, _, number, members] => (number, members),
+            [OF_LIBVIRT, ..] => return None,
+            _ => continue,
+        };
+        let members = members.split(',').map(str::trim);
+        let at_home = accounts.iter().filter(|(_, _, gid)| *gid == number);
+        let at_home = at_home.map(|(name, _, _)| *name);
+        found
+            .members
+            .extend(members.filter(|name| is_named(name)).map(str::to_owned));
+        found
+            .at_home
+            .extend(at_home.filter(|name| is_named(name)).map(str::to_owned));
+    }
+    Some(found)
 }
 
 fn private<'a>(mut levels: impl Iterator<Item = &'a Path>, owner: u32) -> bool {
@@ -295,6 +349,42 @@ mod tests {
             mode(path, 0o755);
         }
         assert!(LinuxFacts::new("/").storage(Path::new("/usr")).private);
+    }
+
+    #[test]
+    fn whoever_the_group_of_libvirt_lets_in_is_named_but_root() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("etc")).unwrap();
+        let facts = LinuxFacts::new(root.path());
+        let put = |name: &str, text: &str| fs::write(root.path().join(name), text).unwrap();
+        assert_eq!(facts.insiders(), None);
+        put(
+            ACCOUNTS,
+            "root:x:0:0::/root:/bin/sh\nann:x:1000:1000::/:/bin/sh\nbob:x:1001:104::/:/bin/sh\nhalf\n",
+        );
+        for (groups, members, at_home) in [
+            (
+                "libvirt:x:104:root,ann,far\nkvm:x:105:eve\n",
+                vec!["ann", "far"],
+                vec!["bob"],
+            ),
+            ("libvirt:x:0:bob\n", vec!["bob"], vec![]),
+            ("libvirt:x:106:\nlibvirt-qemu:x:104:\n", vec![], vec![]),
+            ("kvm:x:104:ann\n", vec![], vec![]),
+        ] {
+            put(GROUPS, groups);
+            let named = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect();
+            let expected = Insiders {
+                members: named(members),
+                at_home: named(at_home),
+            };
+            assert_eq!(facts.insiders(), Some(expected), "{groups:?}");
+        }
+        let long = "x".repeat(usize::try_from(FILE_LIMIT).unwrap());
+        for unknown in ["libvirt:x:104\n", &long] {
+            put(GROUPS, unknown);
+            assert_eq!(facts.insiders(), None);
+        }
     }
 
     #[test]

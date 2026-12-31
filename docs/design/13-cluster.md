@@ -1562,6 +1562,7 @@ is an [AgentHold](#agenthold-why-a-node-is-busy).
 | `storages` | `running` | the policy names none; one of them is not there, is open to the writes of others, is not mounted or not [prepared](06-host.md#the-storage-and-the-disks), does not clone files, or does not answer in time | a clone of 4 KiB takes over a second, or cannot be tried |
 | `bridges` | `running` | the policy names none; one of them is not there, or is to carry VLANs and does not filter them or begins its ports in another VLAN than 1 or 0 | |
 | `hold` | `running` | | an upgrade of the system would take the packages of libvirt and QEMU along, or dpkg does not say |
+| `access` | `running` | | the group `libvirt` of `/etc/group` has a member besides root, or is the first group of an account: whoever is in it reaches the socket of libvirt and has the rights of root; or the files are not read |
 | `policy` | `ready`, `start`, `running` | the section of `vm` breaks a rule; it stands in the place of every row but `kvm` | |
 
 At `start` neither a lost `/dev/kvm` nor a silent libvirt is a `fail`: the update of Keel and of the other
@@ -1590,7 +1591,7 @@ before anything else happens.
 | Step | What it does | What it leaves alone |
 |------|--------------|----------------------|
 | source | writes `/etc/apt/sources.list.d/keel-vm.sources` with `trixie-backports`, signed by the keyring of Debian, and a pin in `/etc/apt/preferences.d/keel-vm` for the packages of libvirt, QEMU and SeaBIOS, the one QEMU needs from there | the source, when the server has that suite already; every other package stays with the stable release. When `apt-get update` fails, or with `--source` apt cannot read its sources, both files are taken away again |
-| packages | installs libvirt with its QEMU driver and its clients, QEMU for x86, `qemu-utils`, `ovmf`, `apparmor`, `nftables` and `xfsprogs`, without what they recommend, so libvirt gets no network of its own; restarts `libvirtd` once after it was installed | a libvirt that is there is not upgraded; it is told by `libvirt-daemon` or `libvirt-daemon-driver-qemu` |
+| packages | installs libvirt with its QEMU driver and its clients, QEMU for x86, `qemu-utils`, `ovmf`, `apparmor`, `nftables`, `xfsprogs` and `openssh-client`, without what they recommend, so libvirt gets no network of its own; restarts `libvirtd` once after it was installed | a libvirt that is there is not upgraded; it is told by `libvirt-daemon` or `libvirt-daemon-driver-qemu` |
 | services | turns `libvirt-guests` off, closes the sockets libvirt has for the network and restarts `libvirtd` when one was open, which leaves the machines running, takes the autostart of libvirt off the machines of KeelVM, holds the packages of libvirt and QEMU but `qemu-guest-agent` and `qemu-user`, which run no machine here | all of it, when libvirt keeps a machine the agent has no record of |
 | storages | gives the directory to root with the mode 0711 and [prepares](06-host.md#the-storage-and-the-disks) it | a volume is neither made nor formatted; one that holds files of others is refused |
 | policy | adds the storages and the bridges to the section `vm` of `agent.yaml`, every other byte as it was, keeps the file as it was before the first change as `agent.yaml.before-vm` and restarts the agent | a name that is described already |
