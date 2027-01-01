@@ -433,8 +433,9 @@ restarts `nginx`, `mariadb`, `postfix`, `dovecot`, `vsftpd` and every `php*-fpm`
 when one of them does not run. Then it runs `keel panel setup mail` of the release, which finds the mail
 prepared and adds the signer with its package `rspamd`, or leaves it out where that mail goes through a filter
 of the server; a refusal of that command does not stop the
-installation, since the mail works without the signer, and the report repeats that the mail of the
-programs of the server goes unsigned, or says that it goes through a filter of the server. The preparation is idempotent and lives in the installer rather
+installation, since the mail is received without it, and the report repeats that mail programs may be unable
+to send and that the mail of the programs of the server goes unsigned, or says that it goes through a
+filter of the server. The preparation is idempotent and lives in the installer rather
 than in a hook of the release. For `dns` the same preparation is also the command `keel dns setup`,
 and for the parts of `panel` it is `keel panel setup web`, `mail` and `ftp` ("Setups of products" below);
 the agent installs MariaDB itself ("Installing and removing MariaDB" in [06-host.md](06-host.md)).
@@ -620,8 +621,8 @@ would hold, the setup looks whether dovecot has somebody to serve:
 
 The owner of a mailbox sends with the address of the mailbox and its password over 465 (TLS from the
 start) or 587 (STARTTLS, without which nothing is taken). Port 25 stays as it was and takes no login. In
-`master.cf` stand three services of keel, `submissions`, `submission` and, without TLS for the server
-itself, `127.0.0.1:1587`. Everything about logins is set on them and not in `main.cf`.
+`master.cf` stand two services of keel, `submissions` and `submission`. Everything about logins is set on
+them and not in `main.cf`, and neither lets a client speak for another with `XCLIENT` or `XFORWARD`.
 
 - Dovecot checks the password over `/var/spool/postfix/private/keel-auth`, which only postfix reaches. The
   services run without chroot and take `permit_sasl_authenticated,reject` for the client, the relay, the
@@ -632,21 +633,25 @@ itself, `127.0.0.1:1587`. Everything about logins is set on them and not in `mai
   answers postfix that its password is right, and postfix does not look at `nologin`.
 - Only mailboxes sign in, here and over IMAP. The package of Debian asks PAM about every name first, so the
   password of `root` could be tried through the mail. `90-keel-panel.conf` sets `skip = unauthenticated`
-  for `passdb pam`, and the file of the package stays as it is. A file of `conf.d` with a later name that
+  for `passdb pam`, and the file of the package stays as it is. That is the `passdb pam` of the package
+  alone: keel leaves a `passdb` with `driver = pam` that root wrote under another name. A file of
+  `conf.d` with a later name that
   sets `skip = never` turns it on again.
 - The map is not asked about a letter without a sender, so these services refuse the empty address. A
   receipt some mail programs send without one is refused with it.
 - The address of the envelope is checked and the header `From` is not yet, and the letters are not signed
   yet: the signer knows the programs of the server alone.
 - `/etc/ssl/keel/keel-panel-mail.pem`, `0600` of root, holds a key and its certificate for `myhostname`.
-  The setup makes a self-signed pair when the file is missing. The three services and dovecot read it. When
-  dovecot has another certificate than the one of its package, in `dovecot.conf`, `local.conf`, a file of
-  `conf.d` or in place of `/etc/dovecot/private/dovecot.pem`, it keeps that one.
+  The setup makes a self-signed pair when the file is missing. Both services and dovecot read it. The setup
+  asks `doveconf` what certificate dovecot would have without `90-keel-panel.conf`. When that is another
+  one than that of the package, or the file `/etc/dovecot/private/dovecot.pem` was replaced, dovecot keeps
+  it. A certificate root gives dovecot later takes effect after the next `keel panel setup mail`.
 - `90-keel-panel.conf` also adds the login method `login` to `plain` and the folders Drafts, Sent, Junk,
   Trash and Archive, which every mail program finds by their use.
 
-When `master.cf` has a service `submission`, `submissions` or `smtps`, or one on the ports 465, 587 or 1587,
-that is not of keel, or when another program listens on one of these ports while keel has no service there,
+When `master.cf` has a service `submission`, `submissions` or `smtps`, or one on the ports 465 or 587,
+that is not of keel, or when another program listens on one of these ports and the service of keel for it is
+not in `master.cf`,
 the setup adds none, takes out those of keel and says so with the key `own_submission`; `--check --json`
 has it in `notes`. That is no refusal: the rest of the mail works and is finished. Postfix ends when it
 cannot take a port of `master.cf`, so the ports are looked at before the file is written.

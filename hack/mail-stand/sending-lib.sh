@@ -72,7 +72,7 @@ has_the_folders() {
       && grep '^lsub ' work/folders | grep -qE " \"?$name\"?\$" || return 1
   done
 }
-listeners() { ss -Hlnt | awk '{ print $4 }' | grep -E ':(465|587|1587)$' | sort -u; }
+listeners() { ss -Hlnt | awk '{ print $4 }' | grep -E ':(465|587)$' | sort -u; }
 someone_of_the_system() {
   PASSWORDS[anna]=$(openssl rand -hex 16)
   useradd --create-home --shell /bin/bash anna && chpasswd <<<"anna:${PASSWORDS[anna]}"
@@ -105,11 +105,10 @@ expect_kept_out() {
 listens_no_more() { [ -z "$(listeners)" ]; }
 listens_as_told() {
   listeners
-  listeners | grep -q ':465$' && listeners | grep -q ':587$' \
-    && [ "$(listeners | grep ':1587$')" = 127.0.0.1:1587 ]
+  listeners | grep -q ':465$' && listeners | grep -q ':587$'
 }
 has_sending() {
-  [ "$(grep -c 'syslog_name=postfix/keel-' "$MASTER_CF")" = 3 ] && listens_as_told \
+  [ "$(grep -c 'syslog_name=postfix/keel-' "$MASTER_CF")" = 2 ] && listens_as_told \
     && [ -e "$SENDS" ] && [ ! -e "$OWN_SENDS" ]
 }
 has_no_sending() {

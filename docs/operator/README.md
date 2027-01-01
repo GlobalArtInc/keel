@@ -175,7 +175,8 @@ People read and send the mail of a mailbox in any mail program, on a phone or a 
 | Outgoing mail (SMTP) | the name of the server, port 465, SSL/TLS, or port 587, STARTTLS |
 
 The name of the server is what `postconf -h myhostname` prints. Its certificate is self-signed for now, so
-the program asks once whether to trust it. A mailbox sends from its own address and its aliases, in letters
+the program asks once whether to trust it. When you give dovecot a certificate of your own, run
+`keel panel setup mail` after that, and IMAP uses yours; 465 and 587 keep the one of keel. A mailbox sends from its own address and its aliases, in letters
 of up to 50 MB; a mailbox of a suspended account sends nothing. Only mailboxes sign in: the users of the
 system, `root` among them, cannot read or send mail here with their passwords. Open the ports 465, 587 and 993 in the
 firewall of the provider when there is one. These letters are not signed with DKIM yet. After an update from an

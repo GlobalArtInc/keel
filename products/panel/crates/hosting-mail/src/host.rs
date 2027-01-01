@@ -374,6 +374,52 @@ async fn render(
         alias_entries(&mailboxes),
         sender_entries(&mailboxes),
     ];
+    let mapped = map(host, standing, rebuild, &entries).await;
+    let passwords = host
+        .template(PASSWD_TEMPLATE)
+        .vars(&json!({ "mailboxes": accounts(&mailboxes, config) }))
+        .dest(PASSWD_ROOT, PASSWD_FILE)
+        .mode(PASSWD_MODE)
+        .owner(PASSWD_OWNER)
+        .group(PASSWD_OWNER)
+        .validate(DOVECOT_CHECK)
+        .reload(DOVECOT)
+        .apply()
+        .await;
+    if let (Err(_), Err(error)) = (&mapped, &passwords) {
+        tracing::warn!(
+            error = %error,
+            "the passwords of the mailboxes could not be written either, after the maps of the mail failed"
+        );
+    }
+    mapped?;
+    passwords?;
+    Ok(Rendered {
+        domains: domains
+            .into_iter()
+            .filter(|row| row.state != STATE_ACTIVE)
+            .map(|row| Unsettled {
+                id: row.id,
+                updated_at: row.updated_at,
+            })
+            .collect(),
+        mailboxes: mailboxes
+            .into_iter()
+            .filter(|row| row.state != STATE_ACTIVE)
+            .map(|row| Unsettled {
+                id: row.id,
+                updated_at: row.updated_at,
+            })
+            .collect(),
+    })
+}
+
+async fn map(
+    host: &Host<'_>,
+    standing: &mut Standing,
+    rebuild: Rebuild,
+    entries: &[Vec<Entry>; 4],
+) -> Result<()> {
     let texts = entries.each_ref().map(|entries| text_of(entries));
     let known = standing.maps;
     let expected = !standing.marked
@@ -385,7 +431,7 @@ async fn render(
         standing.mark(host).await?;
     }
     let mut changed = false;
-    for (file, entries) in MAPS.into_iter().zip(&entries) {
+    for (file, entries) in MAPS.into_iter().zip(entries) {
         if host
             .template(MAP_TEMPLATE)
             .vars(&json!({ "entries": entries }))
@@ -417,34 +463,7 @@ async fn render(
         standing.unmark(host).await;
         standing.maps = Maps::Built;
     }
-    host.template(PASSWD_TEMPLATE)
-        .vars(&json!({ "mailboxes": accounts(&mailboxes, config) }))
-        .dest(PASSWD_ROOT, PASSWD_FILE)
-        .mode(PASSWD_MODE)
-        .owner(PASSWD_OWNER)
-        .group(PASSWD_OWNER)
-        .validate(DOVECOT_CHECK)
-        .reload(DOVECOT)
-        .apply()
-        .await?;
-    Ok(Rendered {
-        domains: domains
-            .into_iter()
-            .filter(|row| row.state != STATE_ACTIVE)
-            .map(|row| Unsettled {
-                id: row.id,
-                updated_at: row.updated_at,
-            })
-            .collect(),
-        mailboxes: mailboxes
-            .into_iter()
-            .filter(|row| row.state != STATE_ACTIVE)
-            .map(|row| Unsettled {
-                id: row.id,
-                updated_at: row.updated_at,
-            })
-            .collect(),
-    })
+    Ok(())
 }
 
 async fn differ(host: &Host<'_>, texts: &[String; 4]) -> Result<bool> {

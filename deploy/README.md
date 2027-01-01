@@ -499,7 +499,8 @@ the release, which installs `rspamd` and wires the signer of the mail the progra
 into postfix (see "Setups of products" in [docs/design/09-operations.md](../docs/design/09-operations.md)).
 Where postfix hands that mail to a filter of the server already, the command wires nothing and says so, and
 keel does not sign that mail; once the filter is gone, `keel panel setup mail` wires the signer. When the
-command refuses, the installation goes on: the mail works unsigned, and the report says so. On a server an earlier release
+command refuses, the installation goes on: the mail is received, mail programs may be unable to send, what
+the server sends is unsigned, and the report says so. On a server an earlier release
 prepared the row Mail of the components turns unfinished after an update, and its button does the same.
 `hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that

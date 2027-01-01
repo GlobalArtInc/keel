@@ -14,9 +14,11 @@ does and trusts the certificate of the server alone.
 
 It says that a mailbox sends over 465 and 587 from its address and its alias, and that nobody sends from
 an address of somebody else, without an address, with a wrong password, over 587 without TLS, by a login
-on port 25 or without one, that a user of the system is let in nowhere, that a suspended account sends
-nothing and sends again once it is resumed, that the services of another program are left alone, that a
-configuration dovecot refuses is put back, and that a second setup changes nothing.
+on port 25 or without one, that a user of the system is let in nowhere, that nobody sends to another
+server without a login, that an alias taken from a mailbox sends no more, that a suspended account sends
+nothing and sends again once it is resumed, that the services of another program and the certificate
+root gives dovecot are left alone, that a configuration dovecot refuses is put back, and that a second
+setup changes nothing.
 EOT
 }
 
@@ -33,6 +35,10 @@ esac
 
 OWN_SUBMISSION='submission inet n - y - - smtpd'
 AUTH_OF_THE_PACKAGE=/etc/dovecot/conf.d/10-auth.conf
+OWN_TLS=/etc/dovecot/conf.d/11-stand.conf
+NEAR=192.0.2.1
+FAR=192.0.2.2
+FAR_LETTERS=/var/tmp/stand-far
 
 installed() {
   must P1 "install.sh with the product panel" "it ends well" "it does not" \
@@ -43,7 +49,7 @@ installed() {
     || return 1
   verdict P3 "the file of the key and the certificate" "root:root 0600" "other rights" \
     rights "$PAIR" 'root:root 600'
-  verdict P4 "the services of the mail programs" "465 and 587 for everybody, 1587 for the server alone" \
+  verdict P4 "the services of the mail programs" "465 and 587 listen" \
     "they are not" has_sending
   verdict P4 "the row Mail of the components" "on, nothing to install" "it is not" \
     eventually 60 shows_on
@@ -60,8 +66,8 @@ large_letter() {
 }
 mail_programs() {
   works_from_mail_programs S1
-  expect_sent S2 "another mailbox over 1587 without TLS, from the server itself" \
-    1587 desk@beta.test sales@beta.test box@alpha.test
+  expect_sent S2 "a mailbox of the other domain over 587 as its alias" \
+    587 desk@beta.test sales@beta.test box@alpha.test
   verdict S3 "the size of a letter in main.cf" "50 MB, and the mailboxes of the system take it" \
     "something else" has_larger_letters
   verdict S3 "a letter of 12 MB" "it arrives" "it does not" large_letter
@@ -97,8 +103,6 @@ strangers() {
     553 587 box@alpha.test sales@alpha.test box@beta.test
   expect_refused D1 "an address that nobody has" \
     553 465 box@alpha.test nobody@alpha.test box@beta.test
-  expect_refused D1 "the address of another mailbox over 1587" \
-    553 1587 box@alpha.test desk@alpha.test box@beta.test
   expect_refused D2 "no address at all" 554 465 box@alpha.test '' box@beta.test
   PASSWORD=wrong
   expect_refused D3 "a wrong password" 535 465 box@alpha.test box@alpha.test box@beta.test
@@ -108,8 +112,6 @@ strangers() {
   expect_refused D5 "a login on port 25" 503 25 box@alpha.test box@alpha.test box@beta.test
   expect_refused D6 "465 without a login" 554 465 - box@alpha.test box@beta.test
   expect_refused D6 "587 without a login" 554 587 - box@alpha.test box@beta.test
-  expect_refused D6 "1587 without a login, from the server itself" \
-    554 1587 - box@alpha.test box@beta.test
   must D7 "a user of the system with a password" "made" "it is not" someone_of_the_system || return 0
   expect_kept_out D7
   verdict D7 "the same user once root sets skip = never" "let in over IMAP, and sends nothing" \
@@ -117,6 +119,88 @@ strangers() {
   verdict D7 "a dovecot that does not include auth-system.conf.ext" \
     "the mailbox is let in and the user is not" "it is not so" works_without_the_file_of_pam
   expect_sent D8 "the owner after all that" 465 box@alpha.test box@alpha.test box@beta.test
+}
+
+has_another_server() {
+  ip netns add far && ip link add stand0 type veth peer name far0 netns far \
+    && ip address add "$NEAR/24" dev stand0 && ip link set stand0 up \
+    && ip netns exec far ip address add "$FAR/24" dev far0 \
+    && ip netns exec far ip link set far0 up || return 1
+  install -d -o nobody -g nogroup -m 0700 "$FAR_LETTERS"
+  systemd-run --quiet --unit=stand-far /usr/sbin/ip netns exec far \
+    /usr/sbin/smtp-sink -u nobody -d "$FAR_LETTERS/letter." "$FAR:25" 16
+  eventually 30 bash -c "exec 3<>/dev/tcp/$FAR/25"
+}
+reached_the_other_server() { grep -rlwF "Subject: $SUBJECT" "$FAR_LETTERS" | grep .; }
+sends_out() {
+  sends "$1" box@alpha.test box@alpha.test "someone@[$FAR]" && eventually 60 reached_the_other_server \
+    && grep -E '^X-Mail-Args:.*<box@alpha\.test>' "$(reached_the_other_server)"
+}
+beyond_the_server() {
+  must R1 "another mail server on $FAR" "it listens" "it does not" has_another_server || return 0
+  expect_refused R2 "a letter for it over 25 from outside" \
+    454 25-outside - box@alpha.test "someone@[$FAR]"
+  expect_refused R2 "a letter for it over 465 without a login" \
+    554 465 - box@alpha.test "someone@[$FAR]"
+  expect_refused R2 "a letter for it over 587 without a login" \
+    554 587 - box@alpha.test "someone@[$FAR]"
+  verdict R3 "a letter of a mailbox for it over 465" "it reaches that server" "it does not" sends_out 465
+  verdict R3 "a letter of a mailbox for it over 587" "it reaches that server" "it does not" sends_out 587
+}
+
+aliases_become() {
+  local id
+  id=$(ctl hosting.mail.mailbox.list \
+    | jq -er '.data.data[] | select(.address == "box@alpha.test") | .id') || return 1
+  made hosting.mail.mailbox.edit "id=$id" quota=64 "aliases=$1"
+}
+has_sender() { grep -q "^$1 " "$SENDERS"; }
+has_no_sender() { ! has_sender "$1"; }
+addresses() {
+  PASSWORD=${PASSWORDS[box@alpha.test]}
+  expect_sent N1 "a login and an address in capital letters" \
+    465 BOX@Alpha.Test Box@ALPHA.test box@beta.test
+  PASSWORD=
+  expect_sent N2 "the address of the mailbox with a tag after a plus" \
+    587 box@alpha.test box+news@alpha.test box@beta.test
+  expect_refused N2 "the address of another mailbox with a tag" \
+    553 587 box@alpha.test desk+news@alpha.test box@beta.test
+  must N3 "the alias info taken from its mailbox" "done" "refused" aliases_become '[]' || return 0
+  verdict N3 "the map of the senders" "without the alias" "with it" \
+    eventually 30 has_no_sender info@alpha.test
+  eventually 30 is_refused 553 587 box@alpha.test info@alpha.test box@beta.test || true
+  expect_refused N3 "that alias" 553 587 box@alpha.test info@alpha.test box@beta.test
+  must N4 "the alias given back" "done" "refused" aliases_become '["info"]' || return 0
+  verdict N4 "the map of the senders" "with the alias" "without it" \
+    eventually 30 has_sender info@alpha.test
+  eventually 30 sends 587 box@alpha.test info@alpha.test box@beta.test || true
+  works_from_mail_programs N4
+}
+
+fingerprint() { openssl x509 -noout -fingerprint -sha256; }
+shows_over_imap() {
+  openssl s_client -connect 127.0.0.1:993 </dev/null 2>/dev/null | fingerprint >work/shown
+  diff work/shown <(fingerprint <"$1")
+}
+keeps_the_certificate_of_root() {
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=own.stand.test \
+    -keyout /etc/dovecot/stand.key -out /etc/dovecot/stand.crt || return 1
+  printf 'ssl_server {\n  cert_file = /etc/dovecot/stand.crt\n  key_file = /etc/dovecot/stand.key\n}\n' \
+    >/etc/dovecot/stand-tls.conf
+  echo '!include /etc/dovecot/stand-tls.conf' >"$OWN_TLS"
+  set_up && eventually 30 shows_over_imap /etc/dovecot/stand.crt && ! grep ssl_server "$DROP_IN"
+}
+gives_the_pair_again() {
+  rm "$OWN_TLS"
+  set_up && eventually 30 shows_over_imap "$PAIR"
+}
+certificate_of_root() {
+  verdict C1 "a setup once root gives dovecot a certificate in a block of an included file" \
+    "993 shows that one" "it does not" keeps_the_certificate_of_root
+  works_from_mail_programs C1
+  verdict C2 "another setup" "it changes nothing" "it changes something" changes_nothing
+  verdict C3 "a setup once root has taken it away" "993 shows the one of keel" "it does not" \
+    gives_the_pair_again
 }
 
 has_senders() { [ "$(grep -c "@$1 " "$SENDERS")" = "$2" ]; }
@@ -131,7 +215,6 @@ suspended() {
   eventually 30 is_refused 553 465 box@alpha.test box@alpha.test box@beta.test || true
   expect_refused A2 "its mailbox over 465" 553 465 box@alpha.test box@alpha.test box@beta.test
   expect_refused A2 "its alias over 587" 553 587 box@alpha.test info@alpha.test box@beta.test
-  expect_refused A2 "its mailbox over 1587" 553 1587 box@alpha.test box@alpha.test box@beta.test
   expect_refused A2 "its mailbox without an address" 554 587 box@alpha.test '' box@beta.test
   if reads_mail box@alpha.test; then
     fail A3 "its mailbox over IMAP" "it is opened"
@@ -185,17 +268,16 @@ beside_another_submission() {
   works_from_mail_programs O2
 }
 beside_another_program() {
-  local service
-  for service in submissions submission 127.0.0.1:1587; do
-    postconf -M -X "$service/inet"
-  done
+  postconf -M -X submissions/inet
   run_fact systemctl reload postfix.service
-  systemd-run --quiet --unit=stand-587 /usr/bin/python3 -I -m http.server --directory "$PWD/work" 587
-  eventually 30 bash -c 'ss -Hlnt | grep -q ":587 "'
-  verdict O3 "a setup while another program listens on 587" "master.cf gets no services, and it says why" \
+  eventually 30 bash -c '! ss -Hlnt | grep -q ":465 "'
+  systemd-run --quiet --unit=stand-465 /usr/bin/python3 -I -m http.server --directory "$PWD/work" 465
+  eventually 30 bash -c 'ss -Hlnt | grep -q ":465 "'
+  verdict O3 "a setup once root took out the service on 465 and another program listens there" \
+    "no service of keel stays in master.cf, and it says why" \
     "it is not" leaves_their_service
   mail_works_beside O3
-  run_fact systemctl stop stand-587.service
+  run_fact systemctl stop stand-465.service
   verdict O4 "a setup once that program is gone" "the services of keel are back" "they are not" \
     comes_back
   works_from_mail_programs O4
@@ -210,15 +292,25 @@ puts_back() {
   eventually 30 listens_no_more || return 1
   echo '# of an earlier release' >>"$DROP_IN"
   rm -f "$SENDS"
-  printf 'no_such_setting_of_dovecot = yes\n' >/etc/dovecot/conf.d/95-stand.conf
+  printf 'service stand {\n  executable = /bin/true\n  unix_listener %s {\n    mode = 0600\n  }\n}\n' \
+    /var/spool/postfix/private/keel-auth >/etc/dovecot/conf.d/95-stand.conf
   sums >work/sums
   ! set_up && grep -F 'put /etc/postfix/master.cf back as it was' work/setup.log \
     && diff work/sums <(sums) && [ ! -e "$SENDS" ] || status=1
   rm /etc/dovecot/conf.d/95-stand.conf
   return "$status"
 }
+refuses_a_broken_dovecot() {
+  local status=0
+  printf 'no_such_setting_of_dovecot = yes\n' >/etc/dovecot/conf.d/95-stand.conf
+  refuses_over no_such_setting_of_dovecot || status=1
+  rm /etc/dovecot/conf.d/95-stand.conf
+  return "$status"
+}
 refused() {
-  verdict B1 "a setup whose configuration dovecot refuses" "the three files are put back" \
+  verdict B0 "a setup while the configuration of dovecot is broken" "it changes nothing" \
+    "it changes something" refuses_a_broken_dovecot
+  verdict B1 "a setup whose configuration dovecot refuses beside that of root" "the three files are put back" \
     "they are not" puts_back
   verdict B2 "a setup after that" "the services of keel are back" "they are not" comes_back
   works_from_mail_programs B2
@@ -234,7 +326,10 @@ scenario() {
   installed || return 0
   mail_programs
   strangers
+  beyond_the_server
+  addresses
   suspended
+  certificate_of_root
   beside_another_submission
   beside_another_program
   refused

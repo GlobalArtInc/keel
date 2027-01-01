@@ -59,6 +59,8 @@ const PASSWORD_FILE: &str = "/etc/dovecot/keel/keel-panel-passwd";
 const DOVECOT_CONF: &str = "/etc/dovecot/dovecot.conf";
 const DOVECOT_FOLDER: &str = "/etc/dovecot";
 const DROP_INS: &str = "/etc/dovecot/conf.d";
+const ALL_DROP_INS: &str = "conf.d/*.conf";
+const OUR_DROP_IN: &str = "conf.d/90-keel-panel.conf";
 const DROP_IN: &str = "/etc/dovecot/conf.d/90-keel-panel.conf";
 const VMAIL: Owner = Owner {
     name: USER,
@@ -294,7 +296,8 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let mut signer = Signer::of(setup, has_postfix, &master, &mut wired)?;
     let drop_in = setup.file(DROP_IN)?;
     reads_drop_ins(setup, to_come)?;
-    let drop_in_text = match certificate::is_given_to_dovecot(setup)? {
+    let has_dovecot = !to_come.contains(&DOVECOT);
+    let drop_in_text = match has_dovecot && certificate::is_given_to_dovecot(setup)? {
         true => DROP_IN_TEXT.to_owned(),
         false => [DROP_IN_TEXT, DOVECOT_PAIR].concat(),
     };
@@ -647,13 +650,10 @@ fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str]) -> Result<(), Fault> {
         None if to_come.contains(&DOVECOT) => return Ok(()),
         text => text.unwrap_or_default(),
     };
-    let is_read = text.lines().any(|line| {
-        let mut words = line.split_whitespace();
-        let is_include = matches!(words.next(), Some("!include" | "!include_try"));
-        let file = words.next().unwrap_or_default();
-        let file = file.strip_prefix("/etc/dovecot/").unwrap_or(file);
-        is_include && matches!(file, "conf.d/*.conf" | "conf.d/90-keel-panel.conf")
-    });
+    let is_read = text
+        .lines()
+        .filter_map(included)
+        .any(|(_, file)| matches!(file, ALL_DROP_INS | OUR_DROP_IN));
     match is_read {
         true => Ok(()),
         false => Err(Fault::refused(
@@ -663,6 +663,16 @@ fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str]) -> Result<(), Fault> {
             ),
         )),
     }
+}
+
+fn included(line: &str) -> Option<(&str, &str)> {
+    let mut words = line.split_whitespace();
+    let verb = words.next()?;
+    if !matches!(verb, "!include" | "!include_try") {
+        return None;
+    }
+    let file = words.next()?;
+    Some((verb, file.strip_prefix("/etc/dovecot/").unwrap_or(file)))
 }
 
 fn rehearse(setup: &Setup<'_>, to_come: &[&str], drop_in: &Found, ours: &str) -> Result<(), Fault> {
@@ -703,8 +713,18 @@ fn accepts(
     args: &[&str],
     key: &'static str,
 ) -> Result<(), Fault> {
+    answer_of(setup, program, args, key).map(drop)
+}
+
+fn answer_of(
+    setup: &Setup<'_>,
+    program: &'static str,
+    args: &[&str],
+    key: &'static str,
+) -> Result<String, Fault> {
     let answer = setup.ask(program, args, FOR_A_CHANGE)?;
-    answer.whole().map(drop).map_err(|fault| match fault {
+    let whole = answer.whole().map(|answer| answer.out);
+    whole.map_err(|fault| match fault {
         Fault::Failed { message, .. } => Fault::refused(
             key,
             format!(
@@ -935,6 +955,11 @@ done
         (
             DOVECONF,
             r#"[ ! -e "$here/bad-dovecot" ] || { echo "dovecot.conf: bad" >&2; exit 1; }
+if [ "$1" = -c ]; then
+  { cat "$2"; sed -n 's/^!include[_try]* //p' "$2" | while read -r file; do [ ! -e "$here$file" ] || cat "$here$file"; done; } \
+    | awk '/^ssl_server *[{]/ { within = "ssl_server_" } /^[}]/ { within = "" } $1 ~ /(cert|key)_file$/ { print within $1, "=", $3 }'
+  exit
+fi
 [ ! -e "$here/late-dovecot" ] || [ ! -e "$here/etc/dovecot/conf.d/90-keel-panel.conf" ] || { echo "late" >&2; exit 1; }
 "#,
         ),
@@ -1915,14 +1940,45 @@ start keel-mail-filter.service
     }
 
     #[test]
-    fn a_certificate_root_gives_dovecot_stays() {
+    fn a_port_of_a_service_root_took_out_may_be_taken_by_another_program() {
         let room = Room::with_mail();
         room.run(APPLY).unwrap();
+        let sends = room.read(MASTER_CF);
+        let both: Vec<&str> = SERVICES.split_inclusive("keel-submit\n").collect();
+        let [first, second] = both[..] else {
+            panic!("{both:?}");
+        };
+        room.put(MASTER_CF, &sends.replace(first, "#submissions inet\n"));
+        for (port, is_taken) in [("024B", false), ("01D1", true)] {
+            room.put(
+                "/proc/net/tcp",
+                &format!("sl local_address rem_address st\n0: 00000000:{port} 00000000:0000 0A\n"),
+            );
+            room.run(APPLY).unwrap();
+            let wired = room.read(MASTER_CF);
+            assert_eq!(wired.contains(first), !is_taken, "{wired}");
+            assert_eq!(wired.contains(second), !is_taken, "{wired}");
+            assert_eq!(room.path(OWN_SENDS).exists(), is_taken);
+            room.put(MASTER_CF, &wired.replace(first, ""));
+        }
+    }
+
+    #[test]
+    fn a_certificate_root_gives_dovecot_stays() {
+        let room = Room::with_mail();
+        room.put(
+            DOVECOT_CONF,
+            "!include_try conf.d/*.conf\n!include_try own-tls.conf\n",
+        );
+        room.run(APPLY).unwrap();
+        let block = "ssl_server {\n  cert_file = /etc/ssl/own.pem\n}\n";
         for (file, text) in [
             (
                 "/etc/dovecot/conf.d/10-ssl.conf",
                 "ssl_server_cert_file = /etc/ssl/own.pem\n",
             ),
+            ("/etc/dovecot/conf.d/11-own.conf", block),
+            ("/etc/dovecot/own-tls.conf", block),
             ("/etc/dovecot/private/dovecot.pem", "the one of root"),
         ] {
             room.put(file, text);

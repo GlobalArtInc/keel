@@ -10,10 +10,9 @@ pub(super) const READY: &str = "/etc/postfix/keel/submission-ready";
 pub(super) const OWN: &str = "/etc/postfix/keel/own-submission";
 const INET: &str = "inet";
 const SYSLOG_NAME: &str = "syslog_name";
-const PORTS: [(u16, &[&str]); 3] = [
+const PORTS: [(u16, &[&str]); 2] = [
     (465, &["submissions", "smtps", "ssmtp", "urd"]),
     (587, &["submission"]),
-    (1587, &[]),
 ];
 const SOCKETS: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
 const LISTENS: &str = "0A";
@@ -35,9 +34,8 @@ impl Submission {
                 "{MASTER_CF} has the service {}/{} of this server",
                 entry.name, entry.kind
             )),
-            None if ours.is_empty() => port_taken(setup)?
+            None => port_taken(setup, &ours)?
                 .map(|port| format!("a program of this server listens on the port {port}")),
-            None => None,
         };
         if let Some(other) = &other {
             setup.note(
@@ -144,14 +142,20 @@ fn is_another(entry: &Entry) -> bool {
     entry.kind == INET && is_one_of_these && !is_ours(entry)
 }
 
-fn port_taken(setup: &Setup<'_>) -> Result<Option<u16>, Fault> {
+fn port_taken(setup: &Setup<'_>, ours: &[&Entry]) -> Result<Option<u16>, Fault> {
+    let is_there = |names: &[&str]| {
+        ours.iter()
+            .any(|entry| names.contains(&entry.name.as_str()))
+    };
     let mut taken = Vec::new();
     for sockets in SOCKETS {
         let sockets = setup.text(sockets)?.unwrap_or_default();
         taken.extend(sockets.lines().filter_map(listened));
     }
-    let mut ports = PORTS.iter().map(|(port, _)| *port);
-    Ok(ports.find(|port| taken.contains(port)))
+    let absent = PORTS.iter().filter(|(_, names)| !is_there(names));
+    Ok(absent
+        .map(|(port, _)| *port)
+        .find(|port| taken.contains(port)))
 }
 
 fn listened(socket: &str) -> Option<u16> {
@@ -198,7 +202,7 @@ pickup    unix  n       -       y       60      1       pickup
     fn only_a_login_on_a_service_of_its_own_may_send() {
         let services = entries_of(SERVICES.as_bytes());
         let names: Vec<&str> = services.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, ["submissions", "submission", "127.0.0.1:1587"]);
+        assert_eq!(names, ["submissions", "submission"]);
         for service in &services {
             for (name, value) in [
                 ("smtpd_sasl_auth_enable", "yes"),
@@ -222,16 +226,15 @@ pickup    unix  n       -       y       60      1       pickup
                     "smtpd_sender_login_maps",
                     "texthash:/etc/postfix/keel/keel-panel-senders",
                 ),
+                ("smtpd_authorized_xclient_hosts", ""),
+                ("smtpd_authorized_xforward_hosts", ""),
                 ("milter_macro_daemon_name", "keel-submit"),
             ] {
                 assert_eq!(service.option(name), Some(value), "{} {name}", service.name);
             }
         }
         let level = |at: usize| services[at].option("smtpd_tls_security_level");
-        assert_eq!(
-            [0, 1, 2].map(level),
-            [Some("encrypt"), Some("encrypt"), Some("none")]
-        );
+        assert_eq!([0, 1].map(level), [Some("encrypt"); 2]);
     }
 
     #[test]
@@ -244,11 +247,15 @@ pickup    unix  n       -       y       60      1       pickup
             "192.0.2.1:submissions inet n - y - - smtpd",
             "465 inet n - y - - smtpd",
             "[::1]:587 inet n - y - - smtpd",
-            "1587 inet n - y - - smtpd",
         ] {
             assert!(is_seen(line), "{line}");
         }
-        for text in [STOCK, SERVICES, "submission unix n - y - - smtpd\n"] {
+        for text in [
+            STOCK,
+            SERVICES,
+            "submission unix n - y - - smtpd\n",
+            "1587 inet n - y - - smtpd\n",
+        ] {
             assert!(!is_seen(text), "{text}");
         }
     }

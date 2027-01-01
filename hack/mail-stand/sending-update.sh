@@ -73,7 +73,7 @@ scenario() {
 
   finished F1 "" || return 0
   verdict F2 "the row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
-  verdict F2 "the services of the mail programs" "465 and 587 for everybody, 1587 for the server alone" \
+  verdict F2 "the services of the mail programs" "465 and 587 listen" \
     "they are not" has_sending
   must F3 "the certificate of the mail" "one file with its key" "it is not" knows_the_certificate \
     || return 0

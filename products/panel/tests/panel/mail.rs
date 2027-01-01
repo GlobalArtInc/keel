@@ -347,7 +347,8 @@ async fn a_failing_postfix_check_rolls_back() {
         [BROKEN]
     );
     assert_eq!(map(&site, "mailboxes"), mailboxes);
-    assert_eq!(passwd_file(&site), passwd);
+    assert!(passwd_file(&site).starts_with(&passwd));
+    assert!(passwd_file(&site).contains("second@example.org:{ARGON2ID}"));
     assert_eq!(postmaps(&site), before);
     assert_eq!(
         rows(
@@ -403,6 +404,27 @@ async fn a_failing_postfix_check_rolls_back() {
         .await;
     assert_eq!(data(&reply)["aliases"], json!([]));
     assert_eq!(data(&reply)["forwards"], json!([]));
+}
+
+#[tokio::test]
+async fn a_suspended_mailbox_takes_no_login_when_postfix_does_not_read_its_maps() {
+    let site = Site::new();
+    let harness = mail(&site, composed(&site)).boot().await;
+    let domain = domain_of_a1(&harness, "example.org").await;
+    let held = mailbox(&harness, &domain, "box").await;
+    state_is(&harness, "hosting_mailbox", &held, "active").await;
+    assert!(!passwd_file(&site).contains("nologin=y"));
+
+    site.break_check("postfix", true);
+    account(&harness, "suspend").await;
+    state_is(&harness, "hosting_mailbox", &held, "error").await;
+    assert!(passwd_file(&site).ends_with("nologin=y\n"));
+    assert!(map(&site, "senders").contains("box@example.org"));
+
+    site.break_check("postfix", false);
+    account(&harness, "resume").await;
+    state_is(&harness, "hosting_mailbox", &held, "active").await;
+    assert!(!passwd_file(&site).contains("nologin=y"));
 }
 
 #[tokio::test]

@@ -7,6 +7,7 @@ import sys
 
 NAME = "mail.stand.test"
 CERTIFICATE = "work/server.crt"
+ADDRESSES = {"25": "127.0.0.1", "25-outside": "192.0.2.1"}
 NOBODY = "-"
 
 
@@ -21,7 +22,7 @@ def connected(way):
     port = int(way.partition("-")[0])
     if port == 465:
         return smtplib.SMTP_SSL(NAME, port, timeout=60, context=trusted())
-    smtp = smtplib.SMTP("127.0.0.1" if port in (25, 1587) else NAME, port, timeout=60)
+    smtp = smtplib.SMTP(ADDRESSES.get(way, NAME), port, timeout=60)
     if way == "587":
         smtp.starttls(context=trusted())
     smtp.ehlo()

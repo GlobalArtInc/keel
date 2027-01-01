@@ -7,7 +7,10 @@ use rcgen::{
     PKCS_ECDSA_P256_SHA256,
 };
 
-use super::{DOVECOT_CONF, DOVECOT_FOLDER, DROP_IN, DROP_INS, FOR_A_QUESTION};
+use super::{
+    ALL_DROP_INS, DOVECONF, DOVECOT_CONF, DOVECOT_FOLDER, DROP_IN, DROP_INS, FOR_A_QUESTION,
+    OUR_DROP_IN, answer_of, included,
+};
 
 pub(super) const PEM: &str = "/etc/ssl/keel/keel-panel-mail.pem";
 const FOLDER: (&str, Rights) = (
@@ -27,6 +30,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const TEN_YEARS: Duration = Duration::from_secs(3650 * 24 * 60 * 60);
 const HOST_NAME: [&str; 2] = ["-xh", "myhostname"];
 const SETTINGS: [&str; 2] = ["ssl_server_cert_file", "ssl_server_key_file"];
+const WITHIN: &str = "ssl_server_";
 const PACKAGED: [&str; 2] = [
     "/etc/dovecot/private/dovecot.pem",
     "/etc/dovecot/private/dovecot.key",
@@ -72,34 +76,54 @@ fn pair(name: &str, now: SystemTime) -> Result<String, rcgen::Error> {
 }
 
 pub(super) fn is_given_to_dovecot(setup: &Setup<'_>) -> Result<bool, Fault> {
-    let mut files = vec![
-        DOVECOT_CONF.to_owned(),
-        format!("{DOVECOT_FOLDER}/local.conf"),
-    ];
-    for name in setup.names(DROP_INS)? {
-        let file = format!("{DROP_INS}/{name}");
-        if name.ends_with(".conf") && file != DROP_IN {
-            files.push(file);
-        }
-    }
-    for file in files {
-        let text = setup.text(&file)?.unwrap_or_default();
-        if text.lines().any(names_another) {
-            return Ok(true);
-        }
+    let trial = setup.trial(&without_ours(setup)?)?;
+    let path = trial.path().to_string_lossy();
+    let [certificate, key] = SETTINGS;
+    let read = answer_of(
+        setup,
+        DOVECONF,
+        &["-c", &path, certificate, key],
+        "dovecot_check",
+    )?;
+    if read.lines().any(names_another) {
+        return Ok(true);
     }
     let [certificate, _] = PACKAGED;
     let packaged = setup.text(certificate)?;
     Ok(packaged.is_some() && packaged != setup.text(SNAKEOIL)?)
 }
 
+fn without_ours(setup: &Setup<'_>) -> Result<String, Fault> {
+    let mut others = String::new();
+    for name in setup.names(DROP_INS)? {
+        let file = format!("{DROP_INS}/{name}");
+        if name.ends_with(".conf") && !name.starts_with('.') && file != DROP_IN {
+            others.push_str(&format!("!include {file}\n"));
+        }
+    }
+    let text = setup.text(DOVECOT_CONF)?.unwrap_or_default();
+    Ok(text
+        .lines()
+        .map(|line| match included(line) {
+            Some((_, ALL_DROP_INS)) => others.clone(),
+            Some((_, OUR_DROP_IN)) => String::new(),
+            Some((verb, file)) if !file.starts_with('/') => {
+                format!("{verb} {DOVECOT_FOLDER}/{file}\n")
+            }
+            _ => format!("{line}\n"),
+        })
+        .collect())
+}
+
 fn names_another(line: &str) -> bool {
     let Some((name, value)) = line.split_once('=') else {
         return false;
     };
-    let value = value.split_whitespace().next().unwrap_or_default();
-    let value = value.trim_matches('"');
-    SETTINGS.contains(&name.trim()) && !value.is_empty() && !PACKAGED.contains(&value)
+    let (name, value) = (name.trim(), value.trim().trim_matches('"'));
+    let is_one_of_these = SETTINGS
+        .iter()
+        .any(|setting| *setting == name || setting.strip_prefix(WITHIN) == Some(name));
+    is_one_of_these && !value.is_empty() && !PACKAGED.contains(&value)
 }
 
 #[cfg(test)]
@@ -131,10 +155,12 @@ mod tests {
                 "ssl_server_key_file=/etc/dovecot/private/dovecot.key",
                 false,
             ),
-            ("#ssl_server_cert_file = /etc/ssl/own.pem", false),
             ("ssl_server_cert_file =", false),
             ("  ssl_server_cert_file = \"/etc/ssl/own.pem\"", true),
-            ("ssl_server_key_file = /etc/ssl/own.key # of root", true),
+            ("ssl_server_key_file = /etc/ssl/own.key", true),
+            ("  cert_file = /etc/ssl/own.pem", true),
+            ("  cert_file = /etc/dovecot/private/dovecot.pem", false),
+            ("ssl_client_cert_file = /etc/ssl/own.pem", false),
         ] {
             assert_eq!(names_another(line), is_another, "{line}");
         }

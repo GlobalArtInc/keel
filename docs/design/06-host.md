@@ -4090,7 +4090,9 @@ whether the account has a hosting user on the host or not, since a mailbox belon
 makes the maildir with the first letter. `postmap` runs when a map was written, and at a start also when one
 of the three `.db` files is missing or a row is not `active` yet; one reload of postfix follows it. The
 fourth map, `keel-panel-senders`, is the text file itself: postfix reads it only when it is reloaded, and
-until then a mailbox that was suspended or an alias that was removed may still send. Before the first
+until then a mailbox that was suspended or an alias that was removed may still send. The passwd-file is
+written after the maps, and also when a step of postfix failed, so a suspended mailbox takes no login over
+IMAP then either; the row still carries the error of postfix. Before the first
 changed map the panel writes the empty file `keel-panel-maps.pending` beside the maps and removes it after
 that reload, so a start that finds it builds the maps and reloads postfix again; neither postfix nor the
 installer reads it.

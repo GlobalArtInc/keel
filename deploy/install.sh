@@ -1530,7 +1530,7 @@ prepare_panel_signer() {
   fi
   if ! "$OPT/bin/current" panel setup mail </dev/null; then
     mail_unsigned=1
-    say "warning: the mail works, and what the programs of this server send goes unsigned; the reason is above" >&2
+    say "warning: the mail receives, but mail programs may be unable to send with the password of a mailbox, and what the programs of this server send goes unsigned; the reason is above" >&2
   elif [ -e "$PANEL_MAIL_OWN_FILTER" ]; then
     mail_filtered=1
   fi
@@ -1728,7 +1728,7 @@ report() {
           say "                sites under $PANEL_WWW, certificates under $PANEL_CERTS, mailboxes under $PANEL_MAILDIRS,"
           say "                FTP accounts through the PAM service $PANEL_FTP_PAM ($PANEL_FTP_CONF.orig keeps the previous $PANEL_FTP_CONF)"
           if [ "$mail_unsigned" -eq 1 ]; then
-            say "                the mail the programs of this server send goes unsigned: put right what keel panel setup mail names and run it again"
+            say "                mail programs may be unable to send, and the mail the programs of this server send goes unsigned: put right what keel panel setup mail names and run it again"
           elif [ "$mail_filtered" -eq 1 ]; then
             say "                the mail the programs of this server send goes through a filter of this server, so keel does not sign it"
           fi

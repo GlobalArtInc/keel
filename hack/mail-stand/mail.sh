@@ -318,7 +318,7 @@ is_shut_file() { ! runuser -u "$1" -- head -c 1 "$2"; }
 
 without_sending() {
   awk '/^[^ #]/ { skips = 0 }
-    /^(submissions|submission|127\.0\.0\.1:1587) inet / {
+    /^(submissions|submission) inet / {
       if (held != "") print held
       held = $0
       next
