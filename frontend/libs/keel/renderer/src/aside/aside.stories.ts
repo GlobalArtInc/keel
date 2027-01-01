@@ -213,5 +213,8 @@ export const EdgeMoved: Story = {
     edge.focus();
     await userEvent.keyboard('{ArrowLeft}{ArrowLeft}{ArrowLeft}');
     await waitFor(() => expect(Number(edge.getAttribute('aria-valuenow'))).toBe(before + 96));
+    await expect(getComputedStyle(edge, '::before').width).toBe('4px');
+    edge.blur();
+    await expect(getComputedStyle(edge, '::before').width).toBe('2px');
   },
 };
