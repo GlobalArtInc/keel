@@ -3,20 +3,23 @@ use keel::sdk::chrono::TimeDelta;
 use keel::types::{CallError, ErrorCode};
 use keel_testkit::{Reply, Who, tokio};
 use keel_vm_agent::hypervisor::{DomainState, Hypervisor};
-use keel_vm_agent::names::{MACHINE_START, MACHINE_STOP};
+use keel_vm_agent::names::{MACHINE_START, MACHINE_STOP, NET_APPLY, NET_CHECK};
 use keel_vm_agent::testing::{Break, FakeHypervisor, HypervisorCall};
 use tokio::time::timeout;
 
 use crate::advance::calls;
+use crate::autostart::WORK_AGAIN;
 use crate::create::{Site, error};
 use crate::run::{BACK, PUT_AGAIN, REFUSED, RUNNING, STOPPED};
 use crate::support::{PATIENCE, data, eventually, execute};
-use crate::undo::{LEFT, held_at, meet_at_the_operation};
+use crate::undo::{LEFT, held_at, held_at_the_facts, meet_at_the_operation};
 
 pub const START: &str = "vm.machine.start";
 pub const STOP: &str = "vm.machine.stop";
 pub const LIST: &str = "vm.machine.list";
 const HELD: &str = "vm.machine.error.held";
+const HOLD: &str = "UPDATE vm_machine SET hold = TRUE";
+const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
 const UNMADE: &str = "vm.machine.error.unmade";
 const STARTING: &str = "vm.machine.error.busy.start";
 const EPOCH: &str = "vm.machine.error.epoch";
@@ -236,11 +239,7 @@ async fn a_machine_starts_for_those_it_belongs_to_unless_it_is_held_or_was_never
         }
     }
     for (change, back, key) in [
-        (
-            "UPDATE vm_machine SET hold = TRUE",
-            "UPDATE vm_machine SET hold = FALSE",
-            HELD,
-        ),
+        (HOLD, "UPDATE vm_machine SET hold = FALSE", HELD),
         (
             "UPDATE vm_operation SET state = 'failed'",
             "UPDATE vm_operation SET state = 'done'",
@@ -262,6 +261,106 @@ async fn a_machine_starts_for_those_it_belongs_to_unless_it_is_held_or_was_never
         assert!(reply.error().is_none(), "{who:?}: {:?}", reply.error());
         site.comes_to(machine, power).await;
     }
+}
+
+#[tokio::test]
+async fn a_start_that_waited_while_its_machine_was_banned_is_closed_and_the_node_is_told_nothing() {
+    for (is_held, is_above, key) in [
+        (true, false, HELD),
+        (false, false, OUT_OF_SERVICE),
+        (false, true, OUT_OF_SERVICE),
+    ] {
+        let site = Site::roomy().await;
+        let machine = site.made_powered_off().await;
+        let sent = |site: &Site| {
+            let ops = [NET_CHECK, NET_APPLY, MACHINE_START, MACHINE_STOP];
+            ops.map(|op| calls(&site.stand.node, op))
+        };
+        let before = sent(&site);
+        site.without_work().await;
+        site.obeys(START, machine).await;
+        let panel = &site.stand.panel;
+        if is_held {
+            execute(panel, HOLD).await;
+        } else {
+            let accounts = &panel.fixtures().accounts;
+            let id = if is_above {
+                accounts.reseller
+            } else {
+                accounts.a1
+            };
+            let suspended = panel.call(Who::Admin, "keel.account.suspend", json!({ "id": id }));
+            data(&suspended.await);
+        }
+        execute(panel, WORK_AGAIN).await;
+
+        let site = site.restarted().await;
+        let closed =
+            format!("stopped running | create done net -, start failed - {key} | created,failed");
+        site.comes_to(machine, &closed).await;
+        assert_eq!(sent(&site), before);
+        assert_eq!(site.starts(machine), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_start_without_an_answer_is_not_sent_again_once_its_machine_is_banned() {
+    let refused = format!("start failed start {HELD} | created,failed");
+    for (side, is_stopped, power, end) in [
+        (Break::Before, false, "stopped running", refused.as_str()),
+        (Break::After, false, "unknown running", refused.as_str()),
+        (
+            Break::Before,
+            true,
+            "stopped stopped",
+            "start done off - | created,stopped",
+        ),
+    ] {
+        let site = Site::roomy().await.made_slow().await;
+        let machine = site.made_powered_off().await;
+        site.stand.node.break_at(MACHINE_START, 1, side);
+        site.obeys(START, machine).await;
+        let waits = "unknown running | create done net -, start running start - | created";
+        site.comes_to(machine, waits).await;
+        if is_stopped {
+            site.obeys(STOP, machine).await;
+        }
+        execute(&site.stand.panel, HOLD).await;
+        let sent = calls(&site.stand.node, MACHINE_START);
+
+        let site = site.restarted().await;
+        let closed = format!("{power} | create done net -, {end}");
+        site.comes_to(machine, &closed).await;
+        assert_eq!(calls(&site.stand.node, MACHINE_START), sent);
+    }
+}
+
+#[tokio::test]
+async fn a_machine_banned_while_its_rules_go_up_is_not_started_after_them() {
+    let site = Site::roomy().await;
+    let machine = site.made_powered_off().await;
+    let node = Arc::clone(&site.stand.node);
+    let act = move |_: &FakeHypervisor| node.unplug();
+    let node = &site.stand.node;
+    node.hypervisor().before_call(HypervisorCall::Start, 1, act);
+    site.obeys(START, machine).await;
+    let silent = "unknown running | create done net -, start running start - | created";
+    site.comes_to(machine, silent).await;
+
+    let mut held = held_at_the_facts(node);
+    held.is_reached().await;
+    let sent = [NET_APPLY, MACHINE_START].map(|op| calls(node, op));
+    node.plug();
+    let goes_up = async || calls(node, NET_APPLY) > sent[0];
+    eventually("the rules on their way", goes_up).await;
+    execute(&site.stand.panel, HOLD).await;
+    held.let_go();
+
+    let closed =
+        format!("unknown running | create done net -, start failed start {HELD} | created,failed");
+    site.comes_to(machine, &closed).await;
+    let now = [NET_APPLY, MACHINE_START].map(|op| calls(node, op));
+    assert_eq!(now, [sent[0] + 1, sent[1]]);
 }
 
 #[tokio::test]

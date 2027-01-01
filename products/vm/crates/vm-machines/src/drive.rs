@@ -33,6 +33,7 @@ use crate::close::{ORDER, disordered};
 use crate::config::MachineConfig;
 use crate::numbers::{BackNumbers, Numbers, PowerNumbers};
 use crate::operation::{self, OperationKind, Stage, row};
+use crate::power::ban;
 use crate::record::{Answer, CHANGE, Change, IO, OperationChange, Verdict};
 use crate::state::State;
 use crate::view::cards;
@@ -116,6 +117,7 @@ struct Drive<'a> {
     machine: Id,
     epoch: i64,
     is_unknown: bool,
+    is_start: bool,
     watch: Attention<'a>,
 }
 
@@ -245,6 +247,7 @@ impl Links {
             machine: own("id", &machine.id)?,
             epoch: machine.epoch,
             is_unknown: machine.state == State::Unknown.as_str(),
+            is_start: open.kind()? == OperationKind::Start,
             watch: Attention {
                 db: &self.db,
                 operation,
@@ -668,7 +671,10 @@ impl Drive<'_> {
             let ruled: Result<()> = self.attended(self.remote.op(NET_APPLY, &net)).await?;
             let is_asked = ruled.is_ok();
             let told: Result<MachineStarted> = match ruled {
-                Ok(()) => self.attended(self.remote.op(MACHINE_START, &start)).await?,
+                Ok(()) => {
+                    self.allowed().await?;
+                    self.attended(self.remote.op(MACHINE_START, &start)).await?
+                }
                 Err(error) => Err(error),
             };
             let error = match told {
@@ -683,6 +689,15 @@ impl Drive<'_> {
             tries.bear(error)?;
             self.pause(tries.rung(&self.links.config)).await?;
         }
+    }
+
+    async fn allowed(&self) -> Step<()> {
+        let Self { links, machine, .. } = self;
+        if !self.is_start || ban(&links.db, &machine.to_string()).await?.is_none() {
+            return Ok(());
+        }
+        let is_off = self.is_off().await?;
+        self.change(Change::Banned { is_off }).await
     }
 
     async fn off(&self, numbers: &PowerNumbers) -> Step<()> {

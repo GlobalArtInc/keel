@@ -9,6 +9,7 @@ use crate::create::Site;
 use crate::observe::{DOUBT, OFF, ON, WANTED};
 use crate::power::{LIST, START, STOP};
 use crate::run::REFUSED;
+use crate::seal::TERM;
 use crate::support::{data, eventually, execute};
 use crate::undo::GET;
 
@@ -16,7 +17,7 @@ pub const AGAIN: &str = "running running | create done start -, start done start
     created,started,stopped,started";
 const OPEN: &str = "SELECT count(*)::text FROM vm_operation \
     WHERE kind = 'start' AND ended_at IS NULL";
-const WORK_AGAIN: &str = "DROP TRIGGER vm_test_hold ON task_job";
+pub const WORK_AGAIN: &str = "DROP TRIGGER vm_test_hold ON task_job";
 const STARTED: &str = "SELECT concat_ws(' ', reason, principal IS NULL, operation_id IS NOT NULL) \
     FROM vm_machine_event WHERE kind = 'started' ORDER BY id DESC LIMIT 1";
 
@@ -110,6 +111,21 @@ async fn the_machines_of_a_node_that_was_started_again_run_again_and_four_at_mos
     site.stand.looked().await;
     assert_eq!(site.power(off).await, stays_off);
     assert_eq!(site.power(held).await, WANTED);
+}
+
+#[tokio::test]
+async fn starts_without_an_end_hold_the_others_up_for_a_quarter_of_an_hour_until_eight_are_open() {
+    let site = Site::roomy().await;
+    for number in 0..9 {
+        site.runs(&format!("web-{number}")).await;
+    }
+    site.stand.looked().await;
+    site.without_work().await;
+    site.node_is_started_again("boot-1");
+    for (seconds, open) in [(0, "4"), (TERM, "4"), (1, "8"), (TERM + 1, "8")] {
+        site.stand.runs_for(seconds).await;
+        assert_eq!(site.row(OPEN).await, open, "{seconds}");
+    }
 }
 
 #[tokio::test]

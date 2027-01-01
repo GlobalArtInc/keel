@@ -1,14 +1,17 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::ConnectionTrait;
+use keel::sdk::sea_orm::sea_query::Expr;
+use keel::sdk::sea_orm::{ConnectionTrait, EntityTrait, QuerySelect};
 use keel::sdk::serde_json;
+use keel::sdk::system::account_in_service;
 
+use crate::autostart::ACCOUNT;
 use crate::close::{DELETED, held, poke, wants};
 use crate::machine;
 use crate::numbers::PowerNumbers;
 use crate::operation::{self, Begin, OperationKind, row};
 use crate::run::{self, Job};
 use crate::state::State;
-use crate::view::reached;
+use crate::view::{not_found, reached};
 
 pub(crate) const START: &str = "vm.machine.start";
 pub(crate) const STOP: &str = "vm.machine.stop";
@@ -16,6 +19,8 @@ pub(crate) const CANNOT_START: &str = "operation || !(state in ['stopped', 'unkn
 pub(crate) const CANNOT_STOP: &str = "operation.willStop || \
     (!operation && (state == 'error' || (state == 'stopped' && !leftOff)))";
 const HELD: &str = "vm.machine.error.held";
+const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
+const IN_SERVICE: &str = "in_service";
 const UNMADE: &str = "vm.machine.error.unmade";
 const HALF_DELETED: &str = "vm.machine.error.half_deleted";
 const SAVEPOINT: &str = "SAVEPOINT vm_machine_stop";
@@ -78,6 +83,21 @@ pub(crate) fn stop() -> FunctionDef {
         .owned::<machine::Entity>()
         .key("id")
         .handler(|call: Call<Pick>| async move { stopped(&call).await })
+}
+
+pub(crate) async fn ban(db: &Db, machine: &str) -> Result<Option<&'static str>> {
+    let found = machine::Entity::find_by_id(machine)
+        .select_only()
+        .column(machine::Column::Hold)
+        .expr_as(Expr::cust(account_in_service(ACCOUNT)), IN_SERVICE)
+        .into_tuple::<(bool, bool)>()
+        .one(db)
+        .await?;
+    Ok(match found.ok_or_else(not_found)? {
+        (true, _) => Some(HELD),
+        (false, false) => Some(OUT_OF_SERVICE),
+        (false, true) => None,
+    })
 }
 
 async fn started(call: &Call<Pick>) -> Result<()> {

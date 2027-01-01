@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -22,8 +23,10 @@ use crate::view::within_transaction;
 use crate::{disk, machine};
 
 const AUTOSTART: &str = "vm.machine.autostart";
-const ACCOUNT: &str = "\"vm_machine\".\"account_id\"";
+pub(crate) const ACCOUNT: &str = "\"vm_machine\".\"account_id\"";
 const AT_ONCE: usize = 4;
+const AT_MOST: usize = 8;
+const COUNTED_FOR: TimeDelta = TimeDelta::minutes(15);
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
@@ -83,7 +86,11 @@ pub(crate) async fn look(
         return Ok(());
     };
     let going = operation::begun_on(&links.db, node, &[OperationKind::Start]).await?;
-    let mut free = AT_ONCE.saturating_sub(going.len());
+    let counted_since = links.clock.now() - COUNTED_FOR;
+    let counted = going.iter().filter(|open| open.created_at >= counted_since);
+    let mut free = AT_ONCE
+        .saturating_sub(counted.count())
+        .min(AT_MOST.saturating_sub(going.len()));
     if free == 0 {
         return Ok(());
     }
