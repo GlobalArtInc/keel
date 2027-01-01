@@ -198,6 +198,9 @@ mail_path = ~/Maildir
 mail_inbox_path = ~/Maildir
 mail_uid = vmail
 mail_gid = vmail
+passdb pam {
+  skip = unauthenticated
+}
 passdb passwd-file {
   passwd_file_path = /etc/dovecot/keel/keel-panel-passwd
 }

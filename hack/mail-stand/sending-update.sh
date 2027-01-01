@@ -16,7 +16,8 @@ Mail of the components is turned on.
 
 It says that letters arrive before the update, after it, while Mail is being finished and after that,
 that the panel writes the map of the senders by itself, that the row Mail is unfinished until then, and
-that the mailboxes made before the update send from mail programs after it.
+that the mailboxes made before the update send from mail programs after it, and that a user of the system,
+whom that release lets in, is let in nowhere once Mail is finished.
 EOT
 }
 
@@ -57,6 +58,9 @@ scenario() {
     boxes_with_aliases || return 0
   verdict P3 "the server of that release" "nobody sends with a password" "somebody does" only_receives
   verdict P3 "its row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
+  must P3 "a user of the system with a password" "made" "it is not" someone_of_the_system || return 0
+  verdict P3 "the same user over IMAP" "let in, and PAM is asked about the mailboxes too" \
+    "it is not so" asks_pam_first
   expect_delivered M1 "a letter before the update"
 
   must P4 "the update to keel $AFTER" "it runs" "it does not" updates || return 0
@@ -76,6 +80,7 @@ scenario() {
   works_from_mail_programs F3
   expect_refused F4 "the address of another mailbox" \
     553 587 box@alpha.test desk@alpha.test box@beta.test
+  expect_kept_out F4
   verdict F4 "IMAP on 993" "the same certificate, and the five folders with their use, subscribed" \
     "it is not" has_the_folders box@beta.test
   expect_delivered M3 "a letter of a program after that"

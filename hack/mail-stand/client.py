@@ -70,9 +70,15 @@ def folders(login):
     return "\n".join([*lines, f"letters {letters[0].decode()}"])
 
 
+def enter(login):
+    with imaplib.IMAP4("127.0.0.1") as imap:
+        imap.login(login, os.environ["STAND_PASSWORD"])
+    return "let in"
+
+
 def main():
     verb, *args = sys.argv[1:]
-    print({"send": send, "folders": folders}[verb](*args))
+    print({"send": send, "folders": folders, "enter": enter}[verb](*args))
 
 
 main()

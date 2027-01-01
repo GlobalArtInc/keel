@@ -176,7 +176,8 @@ People read and send the mail of a mailbox in any mail program, on a phone or a 
 
 The name of the server is what `postconf -h myhostname` prints. Its certificate is self-signed for now, so
 the program asks once whether to trust it. A mailbox sends from its own address and its aliases, in letters
-of up to 50 MB; a mailbox of a suspended account sends nothing. Open the ports 465, 587 and 993 in the
+of up to 50 MB; a mailbox of a suspended account sends nothing. Only mailboxes sign in: the users of the
+system, `root` among them, cannot read or send mail here with their passwords. Open the ports 465, 587 and 993 in the
 firewall of the provider when there is one. These letters are not signed with DKIM yet. After an update from an
 older version, Mail server is shown as unfinished under "Components"; finish it there. When the server
 already has a submission of its own, the command leaves it alone and says so (`own_submission`).

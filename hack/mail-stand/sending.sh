@@ -13,10 +13,10 @@ mailboxes box and desk, whose aliases are info and sales. client.py sends and re
 does and trusts the certificate of the server alone.
 
 It says that a mailbox sends over 465 and 587 from its address and its alias, and that nobody sends from
-an address of somebody else, without an address, with a wrong password, over 587 without TLS, by a
-login on port 25 or without one, that a suspended account sends nothing and sends again once it is
-resumed, that the services of another program are left alone, that a configuration
-dovecot refuses is put back, and that a second setup changes nothing.
+an address of somebody else, without an address, with a wrong password, over 587 without TLS, by a login
+on port 25 or without one, that a user of the system is let in nowhere, that a suspended account sends
+nothing and sends again once it is resumed, that the services of another program are left alone, that a
+configuration dovecot refuses is put back, and that a second setup changes nothing.
 EOT
 }
 
@@ -32,7 +32,7 @@ esac
 . ./sending-lib.sh
 
 OWN_SUBMISSION='submission inet n - y - - smtpd'
-SYSTEM_PASSWORD=
+AUTH_OF_THE_PACKAGE=/etc/dovecot/conf.d/10-auth.conf
 
 installed() {
   must P1 "install.sh with the product panel" "it ends well" "it does not" \
@@ -70,19 +70,23 @@ mail_programs() {
     "it is not" has_the_folders box@beta.test
 }
 
-someone_of_the_system() {
-  useradd --create-home --shell /bin/bash anna
-  SYSTEM_PASSWORD=$(openssl rand -hex 16)
-  chpasswd <<<"anna:$SYSTEM_PASSWORD"
+restarts_dovecot() { systemctl restart dovecot.service && eventually 30 is_let_in box@alpha.test; }
+lets_anna_in_when_root_says_so() {
+  local status=0
+  printf 'passdb pam {\n  skip = never\n}\n' >/etc/dovecot/conf.d/95-stand.conf
+  restarts_dovecot && is_let_in anna || status=1
+  sends 587 anna anna@mail.stand.test box@beta.test && status=1
+  rm /etc/dovecot/conf.d/95-stand.conf
+  restarts_dovecot && is_kept_out anna && return "$status"
 }
-system_user_sends_nothing() {
-  local from
-  for from in anna@mail.stand.test box@alpha.test ''; do
-    PASSWORD=$SYSTEM_PASSWORD
-    send 587 anna "$from" box@beta.test
-    PASSWORD=
-    [[ $SAID == 5* ]] || return 1
-  done
+works_without_the_file_of_pam() {
+  local status=0
+  grep '^!include auth-system.conf.ext' "$AUTH_OF_THE_PACKAGE" || return 1
+  cp "$AUTH_OF_THE_PACKAGE" work/auth-of-the-package
+  sed -i '/^!include auth-system.conf.ext/d' "$AUTH_OF_THE_PACKAGE"
+  restarts_dovecot && is_kept_out anna || status=1
+  cat work/auth-of-the-package >"$AUTH_OF_THE_PACKAGE"
+  restarts_dovecot && is_kept_out anna && return "$status"
 }
 strangers() {
   expect_refused D1 "an address of another domain of the server" \
@@ -106,9 +110,12 @@ strangers() {
   expect_refused D6 "587 without a login" 554 587 - box@alpha.test box@beta.test
   expect_refused D6 "1587 without a login, from the server itself" \
     554 1587 - box@alpha.test box@beta.test
-  someone_of_the_system
-  verdict D7 "a user of the system with the right password" "sends from no address" "it sends" \
-    system_user_sends_nothing
+  must D7 "a user of the system with a password" "made" "it is not" someone_of_the_system || return 0
+  expect_kept_out D7
+  verdict D7 "the same user once root sets skip = never" "let in over IMAP, and sends nothing" \
+    "it is not so" lets_anna_in_when_root_says_so
+  verdict D7 "a dovecot that does not include auth-system.conf.ext" \
+    "the mailbox is let in and the user is not" "it is not so" works_without_the_file_of_pam
   expect_sent D8 "the owner after all that" 465 box@alpha.test box@alpha.test box@beta.test
 }
 

@@ -1424,6 +1424,9 @@ mail_path = ~/Maildir
 mail_inbox_path = ~/Maildir
 mail_uid = $PANEL_MAIL_USER
 mail_gid = $PANEL_MAIL_USER
+passdb pam {
+  skip = unauthenticated
+}
 passdb passwd-file {
   passwd_file_path = $PANEL_MAIL_PASSWD
 }

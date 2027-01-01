@@ -629,8 +629,11 @@ itself, `127.0.0.1:1587`. Everything about logins is set on them and not in `mai
 - `/etc/postfix/keel/keel-panel-senders` says who sends from which address: a mailbox from its own address
   and its aliases. An address letters are forwarded to gives no right. The panel writes it with the other
   maps ([06-host.md](06-host.md)). A suspended mailbox is not in it, and that is what stops it: dovecot
-  answers postfix that its password is right, and postfix does not look at `nologin`. A user of the
-  system whom dovecot knows through PAM is not in it either.
+  answers postfix that its password is right, and postfix does not look at `nologin`.
+- Only mailboxes sign in, here and over IMAP. The package of Debian asks PAM about every name first, so the
+  password of `root` could be tried through the mail. `90-keel-panel.conf` sets `skip = unauthenticated`
+  for `passdb pam`, and the file of the package stays as it is. A file of `conf.d` with a later name that
+  sets `skip = never` turns it on again.
 - The map is not asked about a letter without a sender, so these services refuse the empty address. A
   receipt some mail programs send without one is refused with it.
 - The address of the envelope is checked and the header `From` is not yet, and the letters are not signed

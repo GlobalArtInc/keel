@@ -73,6 +73,35 @@ has_the_folders() {
   done
 }
 listeners() { ss -Hlnt | awk '{ print $4 }' | grep -E ':(465|587|1587)$' | sort -u; }
+someone_of_the_system() {
+  PASSWORDS[anna]=$(openssl rand -hex 16)
+  useradd --create-home --shell /bin/bash anna && chpasswd <<<"anna:${PASSWORDS[anna]}"
+}
+is_let_in() {
+  STAND_PASSWORD=${PASSWORDS[$1]} python3 -I client.py enter "$1" >work/enter 2>&1
+}
+is_kept_out() { ! is_let_in "$1" && grep -F AUTHENTICATIONFAILED work/enter; }
+questions_to_pam() {
+  journalctl --sync
+  journalctl -q --no-pager -o cat | grep -cF 'pam_unix(dovecot:auth)'
+}
+asks_pam_first() {
+  local before
+  before=$(questions_to_pam)
+  is_let_in box@alpha.test && is_let_in anna && [ "$(questions_to_pam)" -gt "$before" ]
+}
+leaves_pam_alone() {
+  local before
+  before=$(questions_to_pam)
+  is_let_in box@alpha.test && is_kept_out anna && [ "$(questions_to_pam)" = "$before" ]
+}
+expect_kept_out() {
+  local number=$1
+  verdict "$number" "a user of the system with the right password over IMAP" \
+    "refused, a mailbox is let in, and PAM is asked about neither" "it is not so" leaves_pam_alone
+  expect_refused "$number" "the same user over 465" 535 465 anna box@alpha.test box@beta.test
+  expect_refused "$number" "the same user over 587" 535 587 anna box@alpha.test box@beta.test
+}
 listens_no_more() { [ -z "$(listeners)" ]; }
 listens_as_told() {
   listeners
