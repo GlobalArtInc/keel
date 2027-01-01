@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel-guard",
-  "version": "0.8.0-rc.94",
+  "version": "0.8.0-rc.95",
   "private": true,
   "description": "The KeelGuard product package: the guard product id, its brand and the firewall screen for the shell",
   "repository": {
