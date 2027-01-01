@@ -245,6 +245,7 @@ arrives_after_the_restart() {
   echo '# of an earlier release' >>"$DROP_IN"
   run_fact systemctl stop dovecot.service
   smtp_from root box@beta.test box@alpha.test <<<'From: box@beta.test' && eventually 30 is_put_off
+  run_fact systemctl reset-failed dovecot.service
   run_fact systemctl start dovecot.service
   is_put_off && set_up && grep -F 'restart dovecot.service' work/setup.log && eventually "$PROMPT" arrived
 }

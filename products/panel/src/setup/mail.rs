@@ -888,7 +888,7 @@ mod tests {
     use crate::setup::tests::ONE_AT_A_TIME;
 
     const HERE: &str = "#!/bin/sh\nhere=${0%/usr/bin/*}\n";
-    const PROGRAMS: [(&str, &str); 13] = [
+    const PROGRAMS: [(&str, &str); 14] = [
         (
             "apt-get",
             r#"echo "apt-get $1" >>"$here/log"
