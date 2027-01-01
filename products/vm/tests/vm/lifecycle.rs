@@ -4,13 +4,15 @@ use keel::prelude::*;
 use keel::types::ErrorCode;
 use keel_testkit::{Who, tokio};
 use keel_vm_agent::hypervisor::{DomainState, Hypervisor, HypervisorError};
+use keel_vm_agent::names::{MACHINE_START, NET_APPLY};
 use keel_vm_agent::testing::{Break, FakeHypervisor, HypervisorCall};
 
+use crate::advance::calls;
 use crate::create::{Site, error};
 use crate::power::{LIST, START, STOP};
 use crate::run::RUNNING;
 use crate::support::{data, eventually, execute, rows};
-use crate::undo::held_at;
+use crate::undo::{held_at, meet_at_the_operation};
 
 const SUSPEND: &str = "keel.account.suspend";
 const RESUME: &str = "keel.account.resume";
@@ -43,6 +45,11 @@ impl Site {
         let params = json!({ "id": account });
         let reply = self.stand.panel.call(Who::Reseller, DELETE, params).await;
         data(&reply);
+        self.has_no_account().await;
+    }
+
+    async fn has_no_account(&self) {
+        let account = self.stand.panel.fixtures().accounts.a1;
         let left = format!("SELECT id FROM keel_account WHERE id = '{account}'");
         let is_gone = async || rows(&self.stand.panel, &left).await.is_empty();
         eventually("the end of the account", is_gone).await;
@@ -312,6 +319,57 @@ async fn a_creation_the_node_does_not_take_back_is_followed_by_one_deletion_and_
     assert_eq!(site.row(ADDRESSES).await, "resting");
     site.is_off_the_node(machine);
     site.nothing_is_left(1).await;
+}
+
+#[tokio::test]
+async fn a_machine_whose_account_goes_right_before_its_first_start_is_whole_and_never_runs() {
+    for (who, function, end, address) in [
+        (
+            Who::Admin,
+            SUSPEND,
+            "stopped stopped | create done off - | created,suspended,stopped",
+            "bound",
+        ),
+        (
+            Who::Reseller,
+            DELETE,
+            "stopped deleted | create done off -, delete done drop - | created,stopped,deleted",
+            "resting",
+        ),
+    ] {
+        let site = Site::roomy().await;
+        let panel = &site.stand.panel;
+        let mut held = held_at(site.stand.node.hypervisor(), HypervisorCall::Domain);
+        let machine = site.machine("web", json!({})).await;
+        held.is_reached().await;
+        let params = json!({ "id": panel.fixtures().accounts.a1 });
+        let call = panel.call(who, function, params);
+        let reply = meet_at_the_operation(panel, &held, false, call).await;
+        data(&reply);
+        site.comes_to(machine, end).await;
+        assert_eq!(calls(&site.stand.node, MACHINE_START), 0, "{function}");
+        assert_eq!(site.row(ADDRESSES).await, address);
+        assert_eq!(site.row(SECRETS).await, "0");
+        if function == DELETE {
+            site.has_no_account().await;
+            site.is_off_the_node(machine);
+            site.nothing_is_left(1).await;
+        }
+    }
+
+    let site = Site::roomy().await.made_slow().await;
+    site.stand.node.break_at(NET_APPLY, 2, Break::Before);
+    let machine = site.machine("web", json!({})).await;
+    let waits = "unknown running | create running start - | created";
+    site.comes_to(machine, waits).await;
+    let account = site.stand.panel.fixtures().accounts.a1;
+    execute(&site.stand.panel, &untold_suspension(account)).await;
+    let site = site.restarted().await;
+    let end = "stopped stopped | create done off - | created,stopped";
+    site.comes_to(machine, end).await;
+    assert_eq!(calls(&site.stand.node, MACHINE_START), 0);
+    assert_eq!(site.row(ADDRESSES).await, "bound");
+    assert_eq!(site.row(SECRETS).await, "0");
 }
 
 #[tokio::test]

@@ -145,7 +145,7 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
             detail,
             is_off,
         } => return refused(call, open, error, detail.clone(), *is_off).await,
-        Change::Banned { is_off } if open.kind()? == OperationKind::Start => {
+        Change::Banned { is_off } if !is_before_the_power => {
             let machine = held(tx, &open).await?;
             return match ban(tx, &machine.id).await? {
                 Some(error) if !open.is_powering_off() => {
@@ -232,8 +232,16 @@ async fn banned(
     error: &str,
     is_off: bool,
 ) -> Result<Verdict> {
-    if !machine.is_meant_to_run() {
-        return kept(call.tx()?, at(open, Stage::Off)?).await;
+    let tx = call.tx()?;
+    let is_creation = open.is_creation();
+    if is_creation {
+        made(call, &open, machine).await?;
+        if machine.is_meant_to_run() {
+            wants(tx, &machine.id, State::Stopped.as_str()).await?;
+        }
+    }
+    if is_creation || !machine.is_meant_to_run() {
+        return kept(tx, at(open, Stage::Off)?).await;
     }
     let state = if is_off {
         State::Stopped

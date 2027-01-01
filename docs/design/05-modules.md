@@ -3547,7 +3547,8 @@ locks of the operation and of the machine the steps `net` and `start` ask whethe
 to start anything, and the machine stays as it was. The same is asked right before every call of `vm.machine.start`,
 once the rules of the network stand. By then an earlier call may have reached the node, so the machine is `stopped` when
 `vm.host.inventory` shows it off or not at all and `unknown` otherwise. `want` stays as it is, and when it says by then
-that the machine is to be off, `off` follows instead of the refusal. A creation is not asked.
+that the machine is to be off, `off` follows instead of the refusal. A creation is asked only there, and it does not fail:
+the machine is whole by then, so `want` becomes `stopped` unless it is `deleted`, and `off` follows.
 
 A suspended account takes the power from its machines and from those of every account below it. The `on_suspend` of the
 module goes over them by id in one transaction, each under the locks a stop takes: it writes `hold` and `want`,
