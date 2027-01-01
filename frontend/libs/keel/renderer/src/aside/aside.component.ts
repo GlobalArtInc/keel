@@ -315,7 +315,6 @@ function isSettled(event: RouterEvent): boolean {
       box-sizing: border-box;
       min-height: 0;
       width: min(100%, clamp(560px, 53%, 880px));
-      overflow: hidden;
       background: var(--phx-surface);
       border: 0;
       border-inline-start: 1px solid var(--phx-line-strong);
@@ -328,6 +327,7 @@ function isSettled(event: RouterEvent): boolean {
     }
     .wide .panel {
       width: calc(100% - var(--keel-aside-left, 0px));
+      overflow: hidden;
     }
     .head {
       display: flex;

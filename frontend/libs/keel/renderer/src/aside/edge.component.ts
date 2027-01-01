@@ -22,32 +22,70 @@ interface Grip {
     :host {
       position: absolute;
       inset-block: 0;
-      inset-inline-start: 0;
-      width: 0.5rem;
+      inset-inline-start: -0.25rem;
+      width: 0.75rem;
       z-index: 1;
       cursor: col-resize;
       touch-action: none;
     }
+    :host::before {
+      content: '';
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: 3px;
+      width: 2px;
+      background: transparent;
+      transition: background-color var(--phx-transition-fast);
+    }
+    :host::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      inset-inline-start: 1px;
+      width: 6px;
+      height: 44px;
+      margin-top: -22px;
+      border-radius: 3px;
+      background: var(--phx-line-strong);
+      transition: background-color var(--phx-transition-fast);
+    }
     @media (any-pointer: coarse) {
-      :host::after {
-        content: '';
-        position: absolute;
-        inset-block: 0;
-        inset-inline-start: 0;
-        width: 16px;
+      :host {
+        width: 1.25rem;
       }
     }
     @media (hover: hover) {
-      :host(:hover) {
-        background: var(--phx-border);
+      :host(:hover)::before {
+        background: var(--phx-accent);
+      }
+      :host(:hover)::after {
+        inset-inline-start: 0;
+        width: 8px;
+        height: 56px;
+        margin-top: -28px;
+        border-radius: 4px;
+        background: var(--phx-accent);
+        box-shadow: 0 0 0 3px var(--phx-ground);
       }
     }
-    :host(.held) {
-      background: var(--phx-border);
+    :host(.held)::before,
+    :host(:focus-visible)::before {
+      inset-inline-start: 2px;
+      width: 4px;
+      background: var(--phx-accent);
+    }
+    :host(.held)::after,
+    :host(:focus-visible)::after {
+      inset-inline-start: 0;
+      width: 8px;
+      height: 56px;
+      margin-top: -28px;
+      border-radius: 4px;
+      background: var(--phx-accent);
+      box-shadow: 0 0 0 3px var(--phx-ground);
     }
     :host(:focus-visible) {
-      background: var(--phx-border);
-      outline: var(--phx-focus-ring);
+      outline: 2px solid transparent;
       outline-offset: -2px;
     }
   `,
