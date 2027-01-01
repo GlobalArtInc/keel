@@ -6,18 +6,12 @@ on:
       - 'hack/vm-stand/**'
       - 'hack/containers-stand/lib.sh'
       - '.github/workflows/vm-stand.yml'
-      - 'deploy/agent.yaml'
-      - 'deploy/install.sh'
       - 'deploy/systemd/keel-privileged.service'
-      - 'crates/keel/src/setup.rs'
-      - 'crates/keel/src/policy_text.rs'
       - 'crates/keel/src/agent/check/**'
       - 'crates/kernel/src/backup/**'
       - 'products/vm/src/**'
       - 'products/vm/crates/**'
   workflow_dispatch:
-  schedule:
-    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
