@@ -388,8 +388,17 @@ export class KubeLogsComponent {
               (reason) => note === this.i18n.t(LOG_BROKEN_NOTE, { reason: this.i18n.t(reason) }),
             ),
           phase: (phase) => report.phase(phase),
+          lasting: () => this.running(ask),
         },
       );
+  }
+
+  private running({ pod, container }: LogAsk): boolean {
+    return untracked(this.pods).some(
+      (candidate) =>
+        candidate.name === pod &&
+        candidate.containers.some((found) => found.name === container && found.state !== 'ended'),
+    );
   }
 
   private async allowed(func: string): Promise<boolean> {

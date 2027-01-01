@@ -20,6 +20,7 @@ export interface LogFeed {
   refusal(note: string): boolean;
   phase(phase: LogPhase): void;
   note(text: string | null): void;
+  lasting?(): boolean;
 }
 
 export function followLog(
@@ -126,6 +127,8 @@ export function followLog(
             retry();
           } else if (hushed) {
             connectIn(RECONNECT_MIN_MS);
+          } else if (patient && feed.lasting?.()) {
+            retry();
           } else {
             show('ended');
           }

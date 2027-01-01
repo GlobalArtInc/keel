@@ -25,7 +25,7 @@ import {
   type WorkloadPage,
 } from './workload/workload';
 import { FakeAside } from './shared/beside.fixtures';
-import { RECONNECT_MIN_MS } from './workload/follow-log';
+import { RECONNECT_MAX_MS, RECONNECT_MIN_MS } from './workload/follow-log';
 import { KubeWorkloadComponent } from './workload/workload.component';
 import {
   HEALTHY,
@@ -653,6 +653,41 @@ describe('the page of a workload', () => {
       since: '2026-12-25T17:00:00.000Z',
     });
     expect(client.callsOf(WORKLOAD_GET)).toHaveLength(1);
+    jest.useRealTimers();
+  });
+
+  it('opens the ended stream again while the container still runs', async () => {
+    const { client, screen, fixture } = await render(HEALTHY);
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    client.feed(WORKLOAD_LOG).complete();
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+
+    expect(client.streams).toHaveLength(4);
+    expect(client.streams[3].params).toMatchObject({
+      pod: HEALTHY.pods[2].name,
+      since: '2026-12-25T17:00:00.000Z',
+    });
+    jest.useRealTimers();
+  });
+
+  it('leaves the stream of an ended container ended', async () => {
+    const done = HEALTHY.pods.map((pod) => ({
+      ...pod,
+      containers: pod.containers.map((container) => ({ ...container, state: 'ended' as const })),
+    }));
+    const { client, screen, fixture } = await render({ ...HEALTHY, pods: done });
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client.feed(WORKLOAD_LOG).complete();
+    await jest.advanceTimersByTimeAsync(RECONNECT_MAX_MS);
+
+    expect(client.streams).toHaveLength(3);
     jest.useRealTimers();
   });
 });
