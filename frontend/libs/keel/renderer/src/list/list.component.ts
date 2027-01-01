@@ -270,6 +270,7 @@ export type CompactRows =
 
 const COMPACT_LOADING: CompactRows = { phase: 'loading' };
 const COMPACT_ACTION_KEY = '__action';
+const TABLE_ACTIONS_WIDTH = 100;
 const COMPACT_ACTION_WIDTH = 120;
 const REFRESH_ITEM = 'refresh';
 const COPY_LINK_ITEM = 'copy-link';
@@ -1596,7 +1597,11 @@ export class KeelListComponent {
   private readonly serviceWidth = computed(
     () =>
       (this.selectable() ? SELECT_WIDTH : 0) +
-      (this.compactAction() === null ? ACTIONS_WIDTH : COMPACT_ACTION_WIDTH),
+      (this.compact() === null
+        ? TABLE_ACTIONS_WIDTH
+        : this.compactAction() === null
+          ? ACTIONS_WIDTH
+          : COMPACT_ACTION_WIDTH),
   );
   readonly fitHidden = computed(
     () => {
