@@ -9,6 +9,7 @@ use crate::create::Site;
 use crate::observe::{DOUBT, OFF, ON, WANTED};
 use crate::power::{LIST, START, STOP};
 use crate::run::REFUSED;
+use crate::seal::TERM;
 use crate::support::{data, eventually, execute};
 use crate::undo::GET;
 
@@ -110,6 +111,21 @@ async fn the_machines_of_a_node_that_was_started_again_run_again_and_four_at_mos
     site.stand.looked().await;
     assert_eq!(site.power(off).await, stays_off);
     assert_eq!(site.power(held).await, WANTED);
+}
+
+#[tokio::test]
+async fn four_starts_without_an_end_hold_the_others_up_for_a_quarter_of_an_hour_and_no_longer() {
+    let site = Site::roomy().await;
+    for number in 0..5 {
+        site.runs(&format!("web-{number}")).await;
+    }
+    site.stand.looked().await;
+    site.without_work().await;
+    site.node_is_started_again("boot-1");
+    for (seconds, open) in [(0, "4"), (TERM, "4"), (1, "5")] {
+        site.stand.runs_for(seconds).await;
+        assert_eq!(site.row(OPEN).await, open, "{seconds}");
+    }
 }
 
 #[tokio::test]
