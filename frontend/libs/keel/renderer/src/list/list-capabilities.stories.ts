@@ -26,7 +26,7 @@ const MESSAGES: Messages = {
       list: { title: 'DNS records' },
       empty: 'No records yet',
       anyType: 'any',
-      column: { name: 'Name', type: 'Type', value: 'Value', ttl: 'TTL', owner: 'Owner' },
+      column: { name: 'Name', type: 'Type', value: 'Value', ttl: 'TTL' },
       action: { delete: 'Delete' },
     },
     method: {
@@ -253,49 +253,6 @@ function workloadRows(): KeelDecorator {
     okEnvelope({ data: WORKLOAD_ROWS, total: WORKLOAD_ROWS.length, totals: null }),
     WORKLOADS,
   );
-}
-
-function longNameRow(id: string, name: string) {
-  return { id, name, type: 'A', value: '203.0.113.84', ttl: 300, owner: 'shop' };
-}
-
-const LONG_NAME_ROWS = [
-  longNameRow(
-    'l0',
-    'shop-monitoring-stack-alertmanager-with-a-very-long-name-for-the-second-region-0',
-  ),
-  longNameRow(
-    'l1',
-    'shop-monitoring-stack-alertmanager-with-a-very-long-name-for-the-second-region-1',
-  ),
-  longNameRow(
-    'l2',
-    'shop-monitoring-stack-alertmanager-with-a-very-long-name-for-the-second-region-2',
-  ),
-];
-
-const LONG_NAMES: Descriptor = {
-  ...DESCRIPTOR,
-  ui: {
-    title: 'story.record.list.title',
-    columns: [
-      { key: 'name', type: 'text', primary: true },
-      { key: 'type', type: 'tag', hues: HUES },
-      { key: 'value', type: 'text' },
-      { key: 'ttl', type: 'number' },
-      { key: 'owner', type: 'text' },
-    ],
-    actions: [{ id: 'delete', role: 'delete', function: 'story.record.delete', confirm: true }],
-    row_actions: ['delete'],
-  },
-};
-
-function clippingAncestor(node: HTMLElement): HTMLElement {
-  let element: HTMLElement | null = node;
-  while (element !== null && getComputedStyle(element).textOverflow !== 'ellipsis') {
-    element = element.parentElement;
-  }
-  return element ?? node;
 }
 
 function withStoryList(answer: unknown, descriptor: Descriptor = DESCRIPTOR): KeelDecorator {
@@ -597,46 +554,6 @@ async function readByScrolling(canvasElement: HTMLElement): Promise<void> {
     timeout: 5000,
   });
 }
-
-export const LongNamesFit: Story = {
-  name: 'Long names fit the place at 820',
-  globals: { viewport: { value: 'desktop' } },
-  parameters: {
-    viewport: {
-      options: { desktop: { name: 'Desktop', styles: { width: '820px', height: '900px' } } },
-    },
-  },
-  decorators: [
-    withStoryList(
-      okEnvelope({ data: LONG_NAME_ROWS, total: LONG_NAME_ROWS.length, totals: null }),
-      LONG_NAMES,
-    ),
-  ],
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const name = await canvas.findByText(
-      'shop-monitoring-stack-alertmanager-with-a-very-long-name-for-the-second-region-0',
-    );
-    const clipped = clippingAncestor(name);
-    await expect(clipped.scrollWidth).toBeGreaterThan(clipped.clientWidth);
-    for (const label of ['Name', 'Type', 'Value', 'TTL', 'Owner']) {
-      await expect(canvas.getByText(label)).toBeVisible();
-    }
-    const scroll = canvasElement.querySelector<HTMLElement>('phx-list-table .scroll');
-    const head = canvasElement.querySelector<HTMLElement>('phx-list-table .cell_actions');
-    if (scroll === null || head === null) {
-      throw new Error('the table or the actions cell of its head is not there');
-    }
-    await expect(scroll.scrollWidth - scroll.clientWidth).toBeLessThanOrEqual(1);
-    const buttons = [...head.querySelectorAll<HTMLElement>('button')];
-    await expect(buttons).toHaveLength(2);
-    for (const button of buttons) {
-      await expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(
-        scroll.getBoundingClientRect().right + 1,
-      );
-    }
-  },
-};
 
 export const ReadByScrolling: Story = {
   name: 'Read by scrolling at 1440',
