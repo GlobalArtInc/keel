@@ -115,6 +115,8 @@ built shell, and a change of the documents alone does not run the operator block
 into `dev` leaves the Rust, frontend, storage and containers agent jobs of the workflow `Task check`
 to CI. `main` only takes a `dev` commit that passed, so CI does not run there again.
 
+The four stands of the workflows `guard-stand`, `containers-stand`, `vm-stand` and `node-stand` run every night on `dev`, and before a release they are started by hand through the workflow `stands of dev`.
+
 Every job that compiles `bin/keel` provides the shell first, since
 `cargo build -p keel-bin` embeds `frontend/dist/shell` through `embed_frontend!`. The checks take it
 from the action `.github/actions/shell`, which keeps the built directory in the cache under a key of

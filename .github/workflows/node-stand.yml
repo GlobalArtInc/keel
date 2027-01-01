@@ -8,8 +8,6 @@ on:
       - 'hack/containers-stand/two.sh'
       - 'hack/release.py'
       - '.github/workflows/node-stand.yml'
-      - 'deploy/install.sh'
-      - 'deploy/uninstall.sh'
       - 'deploy/systemd/keel-link.service'
       - 'deploy/systemd/keel-privileged.service'
       - 'crates/keel/src/agent/**'

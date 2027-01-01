@@ -1,0 +1,26 @@
+name: stands of dev
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  stands:
+    name: start the stands on dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+
+    steps:
+      - name: Start the stands
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=0
+          for stand in guard-stand.yml containers-stand.yml vm-stand.yml node-stand.yml; do
+            gh workflow run "$stand" --ref dev --repo "$GITHUB_REPOSITORY" || status=1
+          done
+          exit "$status"
