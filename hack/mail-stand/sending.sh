@@ -182,12 +182,14 @@ shows_over_imap() {
   openssl s_client -connect 127.0.0.1:993 </dev/null 2>/dev/null | fingerprint >work/shown
   diff work/shown <(fingerprint <"$1")
 }
-keeps_the_certificate_of_root() {
+has_a_certificate_of_root() {
   openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=own.stand.test \
     -keyout /etc/dovecot/stand.key -out /etc/dovecot/stand.crt || return 1
+  printf 'ssl_server_%s = /etc/dovecot/stand.%s\n' cert_file crt key_file key >"$OWN_TLS"
   printf 'ssl_server {\n  cert_file = /etc/dovecot/stand.crt\n  key_file = /etc/dovecot/stand.key\n}\n' \
     >/etc/dovecot/stand-tls.conf
-  echo '!include /etc/dovecot/stand-tls.conf' >"$OWN_TLS"
+}
+keeps_the_certificate_of_root() {
   set_up && eventually 30 shows_over_imap /etc/dovecot/stand.crt && ! grep ssl_server "$DROP_IN"
 }
 gives_the_pair_again() {
@@ -195,11 +197,17 @@ gives_the_pair_again() {
   set_up && eventually 30 shows_over_imap "$PAIR"
 }
 certificate_of_root() {
-  verdict C1 "a setup once root gives dovecot a certificate in a block of an included file" \
-    "993 shows that one" "it does not" keeps_the_certificate_of_root
+  must C1 "a certificate of root for dovecot" "made" "it is not" has_a_certificate_of_root || return 0
+  verdict C1 "a setup once a file of conf.d names it" "993 shows that one" "it does not" \
+    keeps_the_certificate_of_root
   works_from_mail_programs C1
-  verdict C2 "another setup" "it changes nothing" "it changes something" changes_nothing
-  verdict C3 "a setup once root has taken it away" "993 shows the one of keel" "it does not" \
+  verdict C2 "a setup once root has taken it away" "993 shows the one of keel" "it does not" \
+    gives_the_pair_again
+  echo '!include /etc/dovecot/stand-tls.conf' >"$OWN_TLS"
+  verdict C3 "a setup once a block of an included file names it" "993 shows that one" "it does not" \
+    keeps_the_certificate_of_root
+  verdict C4 "another setup" "it changes nothing" "it changes something" changes_nothing
+  verdict C5 "a setup once root has taken it away again" "993 shows the one of keel" "it does not" \
     gives_the_pair_again
 }
 

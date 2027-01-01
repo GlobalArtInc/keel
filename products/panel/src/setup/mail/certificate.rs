@@ -29,7 +29,8 @@ const FOR_ROOT_ALONE: Rights = Rights {
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const TEN_YEARS: Duration = Duration::from_secs(3650 * 24 * 60 * 60);
 const HOST_NAME: [&str; 2] = ["-xh", "myhostname"];
-const SETTINGS: [&str; 2] = ["ssl_server_cert_file", "ssl_server_key_file"];
+const ASKED: [&str; 2] = ["ssl_server/cert_file", "ssl_server/key_file"];
+const SETTINGS: [&str; 2] = ["cert_file", "key_file"];
 const WITHIN: &str = "ssl_server_";
 const PACKAGED: [&str; 2] = [
     "/etc/dovecot/private/dovecot.pem",
@@ -78,7 +79,7 @@ fn pair(name: &str, now: SystemTime) -> Result<String, rcgen::Error> {
 pub(super) fn is_given_to_dovecot(setup: &Setup<'_>) -> Result<bool, Fault> {
     let trial = setup.trial(&without_ours(setup)?)?;
     let path = trial.path().to_string_lossy();
-    let [certificate, key] = SETTINGS;
+    let [certificate, key] = ASKED;
     let read = answer_of(
         setup,
         DOVECONF,
@@ -120,10 +121,8 @@ fn names_another(line: &str) -> bool {
         return false;
     };
     let (name, value) = (name.trim(), value.trim().trim_matches('"'));
-    let is_one_of_these = SETTINGS
-        .iter()
-        .any(|setting| *setting == name || setting.strip_prefix(WITHIN) == Some(name));
-    is_one_of_these && !value.is_empty() && !PACKAGED.contains(&value)
+    let name = name.strip_prefix(WITHIN).unwrap_or(name);
+    SETTINGS.contains(&name) && !value.is_empty() && !PACKAGED.contains(&value)
 }
 
 #[cfg(test)]

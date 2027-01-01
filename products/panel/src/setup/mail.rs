@@ -956,8 +956,9 @@ done
             DOVECONF,
             r#"[ ! -e "$here/bad-dovecot" ] || { echo "dovecot.conf: bad" >&2; exit 1; }
 if [ "$1" = -c ]; then
+  [ "$3 $4" = "ssl_server/cert_file ssl_server/key_file" ] || exit 0
   { cat "$2"; sed -n 's/^!include[_try]* //p' "$2" | while read -r file; do [ ! -e "$here$file" ] || cat "$here$file"; done; } \
-    | awk '/^ssl_server *[{]/ { within = "ssl_server_" } /^[}]/ { within = "" } $1 ~ /(cert|key)_file$/ { print within $1, "=", $3 }'
+    | awk '$1 ~ /(cert|key)_file$/ { sub("^ssl_server_", "", $1); print "ssl_server {\n  " $1 " = " $3 "\n}" }'
   exit
 fi
 [ ! -e "$here/late-dovecot" ] || [ ! -e "$here/etc/dovecot/conf.d/90-keel-panel.conf" ] || { echo "late" >&2; exit 1; }
