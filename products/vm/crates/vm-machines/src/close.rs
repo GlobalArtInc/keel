@@ -9,8 +9,9 @@ use keel_vm_addresses::api::{AddressRef, Addresses};
 use keel_vm_nodes::api::Nodes;
 
 use crate::create::SUBJECT;
+use crate::delete::gone;
 use crate::history::{self, Entry, EventKind};
-use crate::operation::{self, CANCELLED, DONE, FAILED, OperationKind, Stage, row};
+use crate::operation::{self, CANCELLED, DONE, FAILED, OperationKind, STOPPER, Stage, row};
 use crate::state::State;
 use crate::view::{not_found, reached};
 use crate::{disk, interface, machine, secret};
@@ -145,7 +146,7 @@ pub(crate) async fn undone<P: Send + Sync>(call: &Call<P>, open: row::Model) -> 
     operation::keep(tx, open.ended(end, now)).await
 }
 
-pub(crate) async fn unsure<P: Send + Sync>(
+pub(crate) async fn unsure<P: Send + Sync + 'static>(
     call: &Call<P>,
     open: row::Model,
     detail: Option<String>,
@@ -160,7 +161,7 @@ pub(crate) async fn unsure<P: Send + Sync>(
     left(call, open.refused(&error, detail), state, &error).await
 }
 
-pub(crate) async fn stuck<P: Send + Sync>(
+pub(crate) async fn stuck<P: Send + Sync + 'static>(
     call: &Call<P>,
     open: row::Model,
     error: &str,
@@ -170,7 +171,7 @@ pub(crate) async fn stuck<P: Send + Sync>(
     left(call, open.refused(error, detail), State::Error, &reason).await
 }
 
-pub(crate) async fn left<P: Send + Sync>(
+pub(crate) async fn left<P: Send + Sync + 'static>(
     call: &Call<P>,
     open: row::Model,
     state: State,
@@ -188,7 +189,20 @@ pub(crate) async fn left<P: Send + Sync>(
     let event = (EventKind::Failed, Some(reason));
     noted(tx, &open, &machine, event, now).await?;
     announce(call, &machine)?;
-    operation::keep(tx, open.ended(FAILED, now)).await
+    ended(call, open.ended(FAILED, now), &machine).await
+}
+
+pub(crate) async fn ended<P: Send + Sync + 'static>(
+    call: &Call<P>,
+    open: row::Model,
+    machine: &machine::Model,
+) -> Result<()> {
+    operation::keep(call.tx()?, open.clone()).await?;
+    if machine.want != DELETED || !open.is_way_forward() {
+        return Ok(());
+    }
+    let asked_by = open.stopper().map(|id| open.number(STOPPER, id));
+    gone(call, machine, asked_by.transpose()?.as_ref()).await
 }
 
 fn busy<'a>(detail: Option<&str>, held: &'a [AddressRef]) -> Option<&'a AddressRef> {

@@ -5,7 +5,8 @@ use keel_vm_addresses::api::Addresses;
 use keel_vm_nodes::api::NodeDirectory;
 
 use crate::close::{
-    announce, cancelled, disordered, held, left, noted, stuck, undone, unsure, wants,
+    DELETED, announce, cancelled, disordered, ended, held, left, noted, stuck, undone, unsure,
+    wants,
 };
 use crate::falls::{Falls, fell};
 use crate::history::EventKind;
@@ -203,11 +204,12 @@ async fn refused(
     is_off: bool,
 ) -> Result<Verdict> {
     let tx = call.tx()?;
+    let machine = held(tx, &open).await?;
     if !open.is_powering_off() {
         if open.is_creation() {
             return kept(tx, open.refused(error, detail)).await;
         }
-        if !held(tx, &open).await?.is_meant_to_run() {
+        if !machine.is_meant_to_run() {
             return kept(tx, at(open, Stage::Off)?).await;
         }
     }
@@ -216,7 +218,7 @@ async fn refused(
     } else {
         State::Unknown
     };
-    if !open.is_autostart()? {
+    if machine.want != DELETED && !open.is_autostart()? {
         wants(tx, &open.machine_id, State::Stopped.as_str()).await?;
     }
     left(call, open.refused(error, detail), state, error).await?;
@@ -359,7 +361,8 @@ async fn done(
     };
     let machine = held(tx, &open).await?;
     let is_started = carried == State::Running;
-    let is_wanted = machine.want == carried.as_str();
+    let is_to_go = machine.want == DELETED && !is_started;
+    let is_wanted = machine.want == carried.as_str() || is_to_go;
     if !is_started && !is_wanted {
         return Ok(Verdict::Forward);
     }
@@ -395,7 +398,7 @@ async fn done(
     if !is_wanted {
         return kept(tx, at(open, Stage::Off)?).await;
     }
-    operation::keep(tx, open.ended(DONE, now)).await?;
+    ended(call, open.ended(DONE, now), &machine).await?;
     Ok(Verdict::Ended)
 }
 

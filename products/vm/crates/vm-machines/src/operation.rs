@@ -23,7 +23,7 @@ pub(crate) const FAILED: &str = "failed";
 pub(crate) const CANCELLED: &str = "cancelled";
 const FALLS: &str = "falls";
 const SEEDED: &str = "seeded";
-const STOPPER: &str = "stopper";
+pub(crate) const STOPPER: &str = "stopper";
 const BOOT: &str = "boot";
 
 pub(crate) mod row {
@@ -330,9 +330,16 @@ impl row::Model {
         })
     }
 
+    pub(crate) fn stopper(&self) -> Option<&str> {
+        self.numbers.get(STOPPER).and_then(Value::as_str)
+    }
+
+    pub(crate) fn is_way_forward(&self) -> bool {
+        !self.is_deletion() && (!self.is_creation() || self.is_powering_off())
+    }
+
     pub(crate) fn asked_by(&self) -> Option<&str> {
-        let stopper = self.numbers.get(STOPPER).and_then(Value::as_str);
-        stopper
+        self.stopper()
             .filter(|_| self.is_powering_off())
             .or(self.principal.as_deref())
     }

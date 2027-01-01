@@ -3560,6 +3560,20 @@ only from machines whose whole chain is in service again, so a machine below ano
 starts nothing: `want` is `stopped`, and the person starts the machine. The history tells both, `suspended` and
 `released`.
 
+Deleting an account deletes its machines and waits for no node. Before anything begins a `within` hook of
+`keel.account.delete` refuses it while a machine of the account is `protected`, `vm.machine.error.protected` with the
+name of the machine, and the account stays as it was. The `on_delete` of the module asks once more under the lock of
+every machine and then, in one transaction, deletes the secrets, writes `want`, `deleted`, and
+
+- opens an operation `delete` for a machine without an open one;
+- takes a creation that did not come to `start` back, at once when the node has not heard of the machine;
+- leaves an operation that already takes the machine away as it is;
+- has any other operation power the machine off, and the transaction that ends it, well or not, opens the `delete`.
+
+The account goes right after it, and its limits with it. The machines keep its number until the node confirms, as in
+any deletion, and so do their addresses; an administrator sees them meanwhile. What the node refuses for good is left
+in `error` for an administrator to delete again.
+
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal of the node ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless
 it was the panel that started it, as told below. It is

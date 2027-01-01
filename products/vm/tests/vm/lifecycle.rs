@@ -1,18 +1,23 @@
 use keel::prelude::*;
 use keel::types::ErrorCode;
 use keel_testkit::{Who, tokio};
-use keel_vm_agent::testing::HypervisorCall;
+use keel_vm_agent::hypervisor::HypervisorError;
+use keel_vm_agent::testing::{Break, FakeHypervisor, HypervisorCall};
 
 use crate::create::{Site, error};
-use crate::power::START;
+use crate::power::{START, STOP};
 use crate::run::RUNNING;
 use crate::support::{data, eventually, execute, rows};
 use crate::undo::held_at;
 
 const SUSPEND: &str = "keel.account.suspend";
 const RESUME: &str = "keel.account.resume";
+const DELETE: &str = "keel.account.delete";
 const HELD: &str = "vm.machine.error.held";
 const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
+const PROTECTED: &str = "vm.machine.error.protected";
+const SECRETS: &str = "SELECT count(*)::text FROM vm_machine_secret";
+const ADDRESSES: &str = "SELECT string_agg(state, ',' ORDER BY state) FROM vm_address";
 const ON_HOLD: &str = "SELECT name FROM vm_machine WHERE hold ORDER BY name";
 
 pub fn untold_suspension(account: Id) -> String {
@@ -29,6 +34,16 @@ impl Site {
     async fn on_hold(&self, names: &[&str]) {
         let is_so = async || rows(&self.stand.panel, ON_HOLD).await == names;
         eventually(&format!("{names:?} on hold"), is_so).await;
+    }
+
+    async fn loses_the_account(&self) {
+        let account = self.stand.panel.fixtures().accounts.a1;
+        let params = json!({ "id": account });
+        let reply = self.stand.panel.call(Who::Reseller, DELETE, params).await;
+        data(&reply);
+        let left = format!("SELECT id FROM keel_account WHERE id = '{account}'");
+        let is_gone = async || rows(&self.stand.panel, &left).await.is_empty();
+        eventually("the end of the account", is_gone).await;
     }
 
     async fn is_out_of_service(&self, machine: Id) {
@@ -126,4 +141,156 @@ async fn a_machine_whose_account_is_suspended_while_it_is_made_or_started_ends_o
                created,suspended,started,stopped";
     site.comes_to(machine, off).await;
     assert!(!site.is_on(machine));
+}
+
+#[tokio::test]
+async fn an_account_goes_while_the_node_is_silent_and_its_machines_go_when_the_node_is_back() {
+    let site = Site::roomy().await;
+    let machine = site.made_and_started().await;
+    let node = Arc::clone(&site.stand.node);
+    let act = move |_: &FakeHypervisor| node.unplug();
+    let hypervisor = site.stand.node.hypervisor();
+    hypervisor.before_call(HypervisorCall::Domain, 1, act);
+    let half = site.machine("half", json!({})).await;
+    site.comes_to(half, "creating running | create running net - | created")
+        .await;
+
+    site.loses_the_account().await;
+    let waits = "running deleted | create done start -, delete running stop - | created,started";
+    site.comes_to(machine, waits).await;
+    let goes_back = "creating deleted | create running trash - | created";
+    site.comes_to(half, goes_back).await;
+    assert_eq!(site.row(SECRETS).await, "0");
+    assert_eq!(site.row(ADDRESSES).await, "bound,reserved");
+    for (id, name) in [(machine, "web"), (half, "half")] {
+        assert_eq!(site.card(Who::Admin, id).await["name"], json!(name));
+    }
+
+    let site = site.restarted().await;
+    assert_eq!(site.power(machine).await, waits);
+    assert_eq!(site.power(half).await, goes_back);
+    assert_eq!(site.row(ADDRESSES).await, "bound,reserved");
+    site.stand.node.plug();
+    let end = "create done start -, delete done drop - | created,started,deleted";
+    site.comes_to(machine, &format!("stopped deleted | {end}"))
+        .await;
+    let end = "stopped deleted | create cancelled drop - | created,deleted";
+    site.comes_to(half, end).await;
+    assert_eq!(site.row(ADDRESSES).await, "resting,resting");
+    for gone in [machine, half] {
+        site.is_off_the_node(gone);
+    }
+    site.nothing_is_left(2).await;
+}
+
+#[tokio::test]
+async fn a_machine_that_is_busy_when_its_account_is_deleted_ends_that_first_and_is_deleted_then() {
+    let begins = "create done start -";
+    for (function, call, is_refused, end) in [
+        (
+            None,
+            HypervisorCall::Start,
+            false,
+            "create done off -, delete done drop - | created,started,stopped,deleted".to_owned(),
+        ),
+        (
+            Some(START),
+            HypervisorCall::Start,
+            false,
+            "create done net -, start done off -, delete done drop - | \
+             created,started,stopped,deleted"
+                .to_owned(),
+        ),
+        (
+            Some(STOP),
+            HypervisorCall::Destroy,
+            false,
+            format!(
+                "{begins}, stop done off -, delete done drop - | created,started,stopped,deleted"
+            ),
+        ),
+        (
+            Some(STOP),
+            HypervisorCall::Destroy,
+            true,
+            format!(
+                "{begins}, stop failed off host.error.io, delete done drop - | \
+                 created,started,failed,deleted"
+            ),
+        ),
+    ] {
+        let site = Site::roomy().await;
+        let hypervisor = site.stand.node.hypervisor();
+        let made = match function {
+            None => None,
+            Some(START) => Some(site.made_powered_off().await),
+            Some(_) => Some(site.made_and_started().await),
+        };
+        if is_refused {
+            let refused = HypervisorError::Refused("the power stays on".to_owned());
+            hypervisor.fail_next(call, refused, Break::Before);
+        }
+        let mut held = held_at(hypervisor, call);
+        let machine = match (made, function) {
+            (Some(machine), Some(function)) => {
+                site.obeys(function, machine).await;
+                machine
+            }
+            _ => site.machine("web", json!({})).await,
+        };
+        held.is_reached().await;
+        site.loses_the_account().await;
+        held.let_go();
+        site.comes_to(machine, &format!("stopped deleted | {end}"))
+            .await;
+        assert_eq!(site.row(ADDRESSES).await, "resting");
+        assert_eq!(site.row(SECRETS).await, "0");
+        site.is_off_the_node(machine);
+        site.nothing_is_left(1).await;
+    }
+}
+
+#[tokio::test]
+async fn a_creation_the_node_has_not_heard_of_goes_with_its_account_at_once() {
+    let site = Site::roomy().await;
+    site.without_work().await;
+    let machine = site.machine("web", json!({})).await;
+    site.loses_the_account().await;
+    let end = "stopped deleted | create cancelled - - | created,deleted";
+    assert_eq!(site.power(machine).await, end);
+    assert_eq!(site.row(ADDRESSES).await, "resting");
+    assert_eq!(site.row(SECRETS).await, "0");
+    site.nothing_is_left(1).await;
+}
+
+#[tokio::test]
+async fn a_protected_machine_keeps_its_account_and_a_suspended_account_is_deleted_as_any_other() {
+    let site = Site::roomy().await;
+    let panel = &site.stand.panel;
+    let account = panel.fixtures().accounts.a1;
+    let machine = site.made_powered_off().await;
+    site.switches(SUSPEND, account).await;
+    let off = "create done net -, stop done off -";
+    let kept = format!("stopped stopped | {off} | created,suspended,stopped");
+    site.comes_to(machine, &kept).await;
+
+    execute(panel, "UPDATE vm_machine SET protected = TRUE").await;
+    let params = json!({ "id": account });
+    let reply = panel.call(Who::Reseller, DELETE, params).await;
+    let refusal = error(&reply);
+    assert_eq!(
+        (refusal.code, refusal.key.as_str()),
+        (ErrorCode::Conflict, PROTECTED)
+    );
+    assert_eq!(refusal.params["name"], json!("web"));
+    let state = format!("SELECT state FROM keel_account WHERE id = '{account}'");
+    assert_eq!(site.row(&state).await, "suspended");
+    assert_eq!(site.power(machine).await, kept);
+
+    execute(panel, "UPDATE vm_machine SET protected = FALSE").await;
+    site.loses_the_account().await;
+    let end =
+        format!("stopped deleted | {off}, delete done drop - | created,suspended,stopped,deleted");
+    site.comes_to(machine, &end).await;
+    site.is_off_the_node(machine);
 }
