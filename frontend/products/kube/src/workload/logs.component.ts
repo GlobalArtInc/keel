@@ -3,6 +3,7 @@ import {
   Component,
   NgZone,
   computed,
+  effect,
   inject,
   input,
   output,
@@ -24,21 +25,24 @@ import {
   PhxSelectComponent,
   type PhxSelectOption,
 } from '@globalart/phoenix-ui';
-import { Subject, firstValueFrom, type Observable } from 'rxjs';
+import { Subject, firstValueFrom, map, startWith, type Observable } from 'rxjs';
 import { followLog, type LogPhase } from './follow-log';
 import { mainContainer } from './format';
+import { mergeLogs, streamLimit, tailOf, type MergedFeed } from './merge-logs';
 import {
   FORBIDDEN_REASON,
   KEYS,
   LOG_BROKEN_NOTE,
   UNAUTHORIZED_REASON,
   callErrorOf,
+  type LogAsk,
   type LogChoice,
   type LogPod,
   type LogSource,
 } from './workload';
 
 const HEIGHT = 440;
+const ALL_PODS = '';
 const MINUTE_MS = 60_000;
 const SPANS: Readonly<Record<'quarter' | 'hour' | 'day', number>> = {
   quarter: 15 * MINUTE_MS,
@@ -75,14 +79,19 @@ function boundsOf(period: KeelLogPeriod): Bounds {
   template: `
     <phx-panel>
       @if (choice(); as choice) {
-        @if (podOptions().length > 1 || containerOptions().length > 1 || withPrevious()) {
+        @if (
+          choice.pod === null ||
+          podOptions().length > 1 ||
+          containerOptions().length > 1 ||
+          withPrevious()
+        ) {
           <div class="picks">
-            @if (podOptions().length > 1) {
+            @if (choice.pod === null || podOptions().length > 1) {
               <phx-select
                 class="pick pod"
                 [label]="t(keys.logPod)"
                 [options]="podOptions()"
-                [value]="choice.pod"
+                [value]="choice.pod ?? allPods"
                 (change)="pickPod($event)"
               />
             }
@@ -115,13 +124,16 @@ function boundsOf(period: KeelLogPeriod): Bounds {
         } @else if (endedBecause()) {
           <phx-banner class="notice ended" status="warning">{{ endedBecause() }}</phx-banner>
         }
+        @if (partly(); as partly) {
+          <p class="some">{{ partly }}</p>
+        }
         @if (lines(); as lines) {
           <keel-log
             [lines]="lines"
             [state]="state()"
             [initialPeriod]="period()"
-            [label]="choice.pod + ' · ' + choice.container"
-            [fileName]="choice.pod + '-' + choice.container + '.log'"
+            [label]="(choice.pod ?? t(keys.logAll)) + ' · ' + choice.container"
+            [fileName]="(choice.pod ?? name()) + '-' + choice.container + '.log'"
             [height]="height"
             (period)="period.set($event)"
             (retry)="retried.next()"
@@ -158,6 +170,11 @@ function boundsOf(period: KeelLogPeriod): Bounds {
     .why {
       display: block;
     }
+    .some {
+      margin: 0 0 12px;
+      font: var(--phx-text-14);
+      color: var(--phx-ink-muted);
+    }
     .none {
       margin: 0;
       font: var(--phx-text-14);
@@ -172,6 +189,9 @@ export class KubeLogsComponent {
   readonly choice = input.required<LogChoice | null>();
   readonly reason = input<string | null>(null);
   readonly blocked = input(false);
+  readonly name = input('');
+  readonly total = input(0);
+  readonly finite = input(false);
 
   readonly chosen = output<LogChoice>();
   readonly interrupted = output<void>();
@@ -179,9 +199,12 @@ export class KubeLogsComponent {
   private readonly client = inject(KeelClient);
   private readonly i18n = inject(KeelI18n);
   private readonly zone = inject(NgZone);
+  private readonly limit = streamLimit();
+  private readonly listed = new Subject<void>();
 
   protected readonly keys = KEYS;
   protected readonly height = HEIGHT;
+  protected readonly allPods = ALL_PODS;
   protected readonly period = signal<KeelLogPeriod>({ kind: 'tail' });
   protected readonly phase = signal<LogPhase>('live');
   protected readonly endedBecause = signal<string | null>(null);
@@ -192,22 +215,40 @@ export class KubeLogsComponent {
     const phase = this.phase();
     return phase === 'refused' ? 'broken' : phase;
   });
-  private readonly pod = computed(() => this.pods().find((pod) => pod.name === this.choice()?.pod));
-  private readonly container = computed(() =>
-    this.pod()?.containers.find((container) => container.name === this.choice()?.container),
-  );
-  protected readonly podOptions = computed<PhxSelectOption<string>[]>(() =>
-    this.pods().map((pod) => ({ value: pod.name, label: pod.name })),
-  );
-  protected readonly containerOptions = computed<PhxSelectOption<string>[]>(() =>
-    (this.pod()?.containers ?? []).map((container) => ({
-      value: container.name,
-      label: container.name,
-    })),
-  );
-  protected readonly withPrevious = computed(
-    () => (this.container()?.restarts ?? 0) > 0 || this.choice()?.previous === true,
-  );
+  private readonly scope = computed(() => {
+    const pod = this.choice()?.pod;
+    return pod === null ? this.pods() : this.pods().filter((candidate) => candidate.name === pod);
+  });
+  protected readonly podOptions = computed<PhxSelectOption<string>[]>(() => {
+    const pods = this.pods().map((pod) => ({ value: pod.name, label: pod.name }));
+    if (pods.length < 2 && this.choice()?.pod !== null) {
+      return pods;
+    }
+    const hint = String(this.everyPod());
+    return [{ value: ALL_PODS, label: this.i18n.t(KEYS.logAll), hint }, ...pods];
+  });
+  protected readonly containerOptions = computed<PhxSelectOption<string>[]>(() => {
+    const names = this.scope().flatMap((pod) => pod.containers.map((container) => container.name));
+    return [...new Set(names)].map((name) => ({ value: name, label: name }));
+  });
+  protected readonly withPrevious = computed(() => {
+    const choice = this.choice();
+    return (
+      choice !== null && (choice.previous || this.holding({ ...choice, previous: true }).length > 0)
+    );
+  });
+  protected readonly partly = computed(() => {
+    const choice = this.choice();
+    if (choice === null || choice.pod !== null) {
+      return null;
+    }
+    const held = this.holding(choice).length;
+    const shown = Math.min(held, this.limit);
+    const total = this.everyPod();
+    return held > shown || total > this.pods().length
+      ? this.i18n.t(KEYS.logSome, { shown, total })
+      : null;
+  });
 
   private readonly asked = computed(() => {
     const choice = this.choice();
@@ -223,17 +264,34 @@ export class KubeLogsComponent {
         ]);
   });
 
-  protected readonly lines = computed(() => {
-    if (this.asked() === null) {
-      return null;
-    }
-    return untracked(() => {
-      const choice = this.choice();
-      return choice === null ? null : this.follow(choice);
+  protected readonly lines = computed<Observable<KeelLogLine | readonly KeelLogLine[]> | null>(
+    () => {
+      if (this.asked() === null) {
+        return null;
+      }
+      return untracked(() => {
+        const choice = this.choice();
+        if (choice === null) {
+          return null;
+        }
+        return choice.pod === null ? this.merged(choice) : this.single(choice, choice.pod);
+      });
+    },
+  );
+
+  constructor() {
+    effect(() => {
+      this.pods();
+      untracked(() => this.listed.next());
     });
-  });
+  }
 
   protected pickPod(value: unknown): void {
+    const choice = this.choice();
+    if (value === ALL_PODS && choice !== null) {
+      this.chosen.emit({ pod: null, container: choice.container, previous: false });
+      return;
+    }
     const pod = this.pods().find((candidate) => candidate.name === value);
     const container = pod === undefined ? undefined : mainContainer(pod);
     if (pod !== undefined && container !== undefined) {
@@ -259,29 +317,92 @@ export class KubeLogsComponent {
     return this.i18n.t(key);
   }
 
-  private follow(choice: LogChoice): Observable<KeelLogLine> {
+  private everyPod(): number {
+    return Math.max(this.total(), this.pods().length);
+  }
+
+  private holding(choice: LogChoice): string[] {
+    return this.pods()
+      .filter(
+        (pod) =>
+          (choice.pod === null || pod.name === choice.pod) &&
+          pod.containers.some(
+            (container) =>
+              container.name === choice.container && (!choice.previous || container.restarts > 0),
+          ),
+      )
+      .map((pod) => pod.name);
+  }
+
+  private single(choice: LogChoice, pod: string): Observable<KeelLogLine> {
+    const follow = this.follower(false);
+    return follow(
+      { ...choice, pod },
+      1,
+    )({
+      note: (text) => this.zone.run(() => this.endedBecause.set(text)),
+      phase: (phase) =>
+        this.zone.run(() => {
+          this.phase.set(phase);
+          if (phase === 'broken' || phase === 'waiting') {
+            this.interrupted.emit();
+          }
+        }),
+    });
+  }
+
+  private merged(choice: LogChoice): Observable<readonly KeelLogLine[]> {
+    const follow = this.follower(true);
+    const { container, previous } = choice;
+    const pods$ = this.listed.pipe(
+      startWith(undefined),
+      map(() => this.holding(choice)),
+    );
+    return mergeLogs(pods$, (pod, streams) => follow({ pod, container, previous }, streams), {
+      limit: this.limit,
+      state: ({ phase, note }) =>
+        this.zone.run(() => {
+          this.phase.set(phase);
+          this.endedBecause.set(note);
+        }),
+      interrupted: () => this.zone.run(() => this.interrupted.emit()),
+    });
+  }
+
+  private follower(patient: boolean): (ask: LogAsk, streams: number) => MergedFeed {
     const source = this.source();
     const { since, until } = boundsOf(this.period());
-    return followLog(
-      { previous: choice.previous, until },
-      {
-        retried: this.retried,
-        note: (text) => this.zone.run(() => this.endedBecause.set(text)),
-        open: (resumed) =>
-          this.client.stream(source.func, source.params(choice, resumed ?? since ?? null)),
-        allowed: () => this.allowed(source.func),
-        refusal: (note) =>
-          [FORBIDDEN_REASON, UNAUTHORIZED_REASON].some(
-            (reason) => note === this.i18n.t(LOG_BROKEN_NOTE, { reason: this.i18n.t(reason) }),
-          ),
-        phase: (phase) =>
-          this.zone.run(() => {
-            this.phase.set(phase);
-            if (phase === 'broken' || phase === 'waiting') {
-              this.interrupted.emit();
-            }
-          }),
-      },
+    return (ask, streams) => (report) =>
+      followLog(
+        { previous: ask.previous, until, patient: patient && !ask.previous && until === null },
+        {
+          retried: this.retried,
+          note: (text) => report.note(text),
+          open: (resumed) => {
+            const from = resumed ?? since ?? null;
+            const params = source.params(ask, from, tailOf(streams, from));
+            return this.client.stream(source.func, params);
+          },
+          allowed: () => this.allowed(source.func),
+          refusal: (note) =>
+            [FORBIDDEN_REASON, UNAUTHORIZED_REASON].some(
+              (reason) => note === this.i18n.t(LOG_BROKEN_NOTE, { reason: this.i18n.t(reason) }),
+            ),
+          phase: (phase) => report.phase(phase),
+          lasting: () => this.running(ask),
+        },
+      );
+  }
+
+  private running({ pod, container }: LogAsk): boolean {
+    const finite = untracked(this.finite);
+    return untracked(this.pods).some(
+      (candidate) =>
+        candidate.name === pod &&
+        candidate.containers.some(
+          (found) =>
+            found.name === container && (found.state !== 'ended' || (!found.init && !finite)),
+        ),
     );
   }
 

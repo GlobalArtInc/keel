@@ -10,6 +10,7 @@ export type LogPhase = 'live' | 'waiting' | 'broken' | 'ended' | 'refused';
 export interface LogAsked {
   previous: boolean;
   until: string | null;
+  patient?: boolean;
 }
 
 export interface LogFeed {
@@ -19,9 +20,13 @@ export interface LogFeed {
   refusal(note: string): boolean;
   phase(phase: LogPhase): void;
   note(text: string | null): void;
+  lasting?(): boolean;
 }
 
-export function followLog({ previous, until }: LogAsked, feed: LogFeed): Observable<KeelLogLine> {
+export function followLog(
+  { previous, until, patient }: LogAsked,
+  feed: LogFeed,
+): Observable<KeelLogLine> {
   return new Observable<KeelLogLine>((subscriber) => {
     const end = until === null ? null : Date.parse(until);
     const seen = new Set<string>();
@@ -41,12 +46,16 @@ export function followLog({ previous, until }: LogAsked, feed: LogFeed): Observa
       }
     };
 
-    const retry = (): void => {
-      show('waiting');
+    const connectIn = (pause: number): void => {
       timer = setTimeout(() => {
         timer = null;
         connect();
-      }, delay);
+      }, pause);
+    };
+
+    const retry = (): void => {
+      show('waiting');
+      connectIn(delay);
       delay = Math.min(delay * 2, RECONNECT_MAX_MS);
     };
 
@@ -55,12 +64,17 @@ export function followLog({ previous, until }: LogAsked, feed: LogFeed): Observa
       let skipped = false;
       let broken = false;
       let refused = false;
+      let hushed = false;
       const mine = ++attempt;
       if (last === null) {
         show('live');
       }
       source = feed.open(last === null ? null : new Date(last).toISOString()).subscribe({
         next: (line) => {
+          if (patient && line.level === 'debug') {
+            hushed = true;
+            return;
+          }
           const told = { time: line.at ?? null, text: line.text };
           if (line.level !== 'info') {
             if (line.level === 'error') {
@@ -110,6 +124,10 @@ export function followLog({ previous, until }: LogAsked, feed: LogFeed): Observa
           if (refused) {
             show('broken');
           } else if (broken && !previous) {
+            retry();
+          } else if (hushed) {
+            connectIn(RECONNECT_MIN_MS);
+          } else if (patient && feed.lasting?.()) {
             retry();
           } else {
             show('ended');

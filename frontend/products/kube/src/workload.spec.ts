@@ -25,7 +25,7 @@ import {
   type WorkloadPage,
 } from './workload/workload';
 import { FakeAside } from './shared/beside.fixtures';
-import { RECONNECT_MIN_MS } from './workload/follow-log';
+import { RECONNECT_MAX_MS, RECONNECT_MIN_MS } from './workload/follow-log';
 import { KubeWorkloadComponent } from './workload/workload.component';
 import {
   HEALTHY,
@@ -39,6 +39,8 @@ import {
 import { WORKLOAD_YAML } from './workload/yaml';
 
 const EN = resolve(__dirname, '../../../../products/kube/crates/kube-clusters/i18n/en.json');
+
+const ONE_POD: WorkloadPage = { ...HEALTHY, pods: [HEALTHY.pods[0]], podsTotal: 1 };
 
 const DONE = { id: 'wl_1', status: 'progress', ready: 2, wanted: 5, seen: true };
 
@@ -506,7 +508,7 @@ describe('the page of a workload', () => {
   }));
 
   it('reconnects a broken log with a growing pause, without lines twice', async () => {
-    const { client, screen, fixture } = await render(HEALTHY, {
+    const { client, screen, fixture } = await render(ONE_POD, {
       descriptors: [{ name: WORKLOAD_LOG } as Descriptor],
     });
     screen.selectTab(2);
@@ -532,7 +534,7 @@ describe('the page of a workload', () => {
   });
 
   it('does not reconnect after a refusal of the right', async () => {
-    const { client, screen, fixture, find } = await render(HEALTHY);
+    const { client, screen, fixture, find } = await render(ONE_POD);
     screen.selectTab(2);
     await settle(fixture);
     jest.useFakeTimers();
@@ -547,7 +549,7 @@ describe('the page of a workload', () => {
   });
 
   it('shows the reason the server sent for the end of a log', async () => {
-    const { client, screen, fixture, find } = await render(HEALTHY);
+    const { client, screen, fixture, find } = await render(ONE_POD);
     screen.selectTab(2);
     await settle(fixture);
     jest.useFakeTimers();
@@ -563,7 +565,7 @@ describe('the page of a workload', () => {
   });
 
   it('draws a line of the cluster as text', async () => {
-    const { client, screen, fixture, element } = await render(HEALTHY);
+    const { client, screen, fixture, element } = await render(ONE_POD);
     screen.selectTab(2);
     await settle(fixture);
 
@@ -575,5 +577,120 @@ describe('the page of a workload', () => {
 
     expect(element.querySelector('keel-log img')).toBeNull();
     expect(element.querySelector('keel-log .text')?.textContent).toContain('<img src=x');
+  });
+
+  it('follows every pod from the start and keeps that choice when one is left', async () => {
+    const left: WorkloadPage = { ...ONE_POD, podsTotal: 30 };
+    const { client, screen, fixture, find } = await render(HEALTHY, {
+      answers: { [WORKLOAD_GET]: [ok(HEALTHY), ok(left)] },
+    });
+    screen.selectTab(2);
+    await settle(fixture);
+
+    expect(screen.choice()).toEqual({ pod: null, container: 'checkout', previous: false });
+    expect(client.streams.map((stream) => stream.params)).toEqual(
+      HEALTHY.pods.map(({ name }) => ({
+        id: 'wl_1',
+        pod: name,
+        container: 'checkout',
+        previous: false,
+        tail: 500,
+      })),
+    );
+    expect(find('.some')).toBeNull();
+
+    screen.load();
+    await settle(fixture);
+
+    expect(screen.choice()?.pod).toBeNull();
+    expect(client.streams).toHaveLength(3);
+    expect(find('.some')?.textContent).toContain('kube.workload.view.logs.some');
+    screen.selectTab(0);
+    await settle(fixture);
+    expect(client.feed(WORKLOAD_LOG).observed).toBe(false);
+  });
+
+  it('opens the log of the only pod by its name', async () => {
+    const { client, screen, fixture } = await render(ONE_POD);
+    screen.selectTab(2);
+    await settle(fixture);
+
+    expect(screen.choice()?.pod).toBe(HEALTHY.pods[0].name);
+    expect(client.streams.map((stream) => stream.params)).toEqual([
+      { id: 'wl_1', pod: HEALTHY.pods[0].name, container: 'checkout', previous: false },
+    ]);
+  });
+
+  it('reads the previous run only of the pods that restarted', async () => {
+    const { client, screen, fixture, find } = await render(TROUBLED);
+    screen.selectTab(2);
+    await settle(fixture);
+    const before = client.streams.length;
+    expect(find('.previous')).not.toBeNull();
+
+    screen.choice.set({ pod: null, container: 'checkout', previous: true });
+    await settle(fixture);
+
+    expect(client.streams.slice(before).map((stream) => stream.params)).toEqual([
+      { id: 'wl_1', pod: SICK_POD, container: 'checkout', previous: true },
+    ]);
+  });
+
+  it('opens the quiet stream of one of all pods again', async () => {
+    const { client, screen, fixture } = await render(HEALTHY);
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    client.feed(WORKLOAD_LOG).next({ at: null, level: 'debug', text: 'quiet' });
+    client.feed(WORKLOAD_LOG).complete();
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+
+    expect(client.streams).toHaveLength(4);
+    expect(client.streams[3].params).toMatchObject({
+      pod: HEALTHY.pods[2].name,
+      since: '2026-12-25T17:00:00.000Z',
+    });
+    expect(client.callsOf(WORKLOAD_GET)).toHaveLength(1);
+    jest.useRealTimers();
+  });
+
+  it('opens the ended stream again while the container still runs', async () => {
+    const { client, screen, fixture } = await render(HEALTHY);
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    client.feed(WORKLOAD_LOG).complete();
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+
+    expect(client.streams).toHaveLength(4);
+    expect(client.streams[3].params).toMatchObject({
+      pod: HEALTHY.pods[2].name,
+      since: '2026-12-25T17:00:00.000Z',
+    });
+    jest.useRealTimers();
+  });
+
+  it.each([
+    ['Deployment', 4],
+    ['Job', 3],
+  ])('after an ended container of a %s has %i streams', async (kind, streams) => {
+    const done = HEALTHY.pods.map((pod) => ({
+      ...pod,
+      containers: pod.containers.map((container) => ({ ...container, state: 'ended' as const })),
+    }));
+    const { client, screen, fixture } = await render({ ...HEALTHY, kind, pods: done });
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client.feed(WORKLOAD_LOG).complete();
+    await jest.advanceTimersByTimeAsync(RECONNECT_MAX_MS);
+
+    expect(client.streams).toHaveLength(streams);
+    jest.useRealTimers();
   });
 });

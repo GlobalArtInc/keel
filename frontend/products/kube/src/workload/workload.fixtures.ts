@@ -1,3 +1,4 @@
+import type { LogLine } from '@globalart/keel/meta';
 import type { PodView, WorkloadPage } from './workload';
 import type { WorkloadYaml, WorkloadYamlChecked } from './yaml';
 
@@ -272,4 +273,28 @@ export const RISKY_CHECKED: WorkloadYamlChecked = {
   ],
   changesTotal: 2,
   risks: [{ code: 'privileged', container: 'checkout' }, { code: 'host_path' }],
+};
+
+function line(second: string, text: string): LogLine {
+  return { at: `2026-12-25T17:${second}Z`, level: 'info', text };
+}
+
+export const POD_LINES: Readonly<Record<string, readonly LogLine[]>> = {
+  'checkout-6d9f7c-4kqzt': [
+    line('14:12.229', 'api is listening on port 3000'),
+    line('15:02.114', 'request finished: 200'),
+    line('15:04.771', 'slow query: 812 ms'),
+  ],
+  'checkout-6d9f7c-8xw2m': [
+    line('14:13.018', 'no pending migrations'),
+    line('14:13.160', 'api is listening on port 3000'),
+    line('15:03.000', 'request finished: 204'),
+    line('15:06.208', 'request finished: 200'),
+  ],
+  'checkout-6d9f7c-p7d5s': [
+    line('14:15.402', 'applying all pending migrations'),
+    line('14:15.551', 'api is listening on port 3000'),
+    line('15:02.310', 'request finished: 200'),
+    line('15:06.915', 'request finished: 200'),
+  ],
 };

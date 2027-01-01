@@ -583,9 +583,17 @@ export class KubeObjectComponent {
   });
   protected readonly logPods = computed<LogPod[]>(() => {
     const page = this.page();
-    return page === null || page.containers.length === 0
-      ? []
-      : [{ name: page.name, containers: page.containers }];
+    if (page === null || page.containers.length === 0) {
+      return [];
+    }
+    const containers = page.containers.map(({ name, init, ready, restarts, status }) => ({
+      name,
+      init,
+      ready,
+      restarts,
+      state: status,
+    }));
+    return [{ name: page.name, containers }];
   });
   readonly choice = linkedSignal<readonly LogPod[], LogChoice | null>({
     source: () => this.logPods(),
