@@ -1035,9 +1035,12 @@ does; after "Stay" the old choice is kept.
 
 The panel takes 53% of the working area, from 560 to 880 px. Its edge is a separator that the mouse
 drags and the arrow keys move, and Home and End take to its narrowest and widest; it keeps the panel
-at 480 px or more and 440 px of the list in sight, and a double click gives the usual width back. The
-chosen share of the area is one for every panel of a person, in other tabs of the browser too, and is
-stored under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual
+at 480 px or more and 440 px of the list in sight, and a double click gives the usual width back. It
+always shows a grip, and takes the accent color while the mouse is on it or drags it and while it has
+the focus from the keyboard.
+
+The chosen share of the area is one for every panel of a person, in other tabs of the browser too, and
+is stored under `keel.aside.v1.<principal>` as `{ "share": 0.53 }`; anything else there means the usual
 width.
 "Full width", and `KeelAside.widen()`, give the panel everything to the right of the menu, the
 right rail included, with a link back to the list in its header, and do not make the content anew.
