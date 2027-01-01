@@ -1,11 +1,16 @@
+mod certificate;
+mod master_cf;
 mod signer;
+mod submission;
 
 use std::time::Duration;
 
 use keel::setup::{BY_NAME_ALONE, Fault, Found, Package, Refresh, Rights, Service, Setup};
-use keel_hosting_mail::wiring::{Line, MAIN_CF, POSTCONF, lines_of, value_of};
+use keel_hosting_mail::wiring::{Line, MAIN_CF, MASTER_CF, POSTCONF, lines_of, value_of};
 
+use self::certificate::PEM;
 use self::signer::{RSPAMD, Signer};
+use self::submission::Submission;
 
 const POSTFIX: &str = "postfix";
 const DOVECOT: &str = "dovecot-core";
@@ -54,6 +59,8 @@ const PASSWORD_FILE: &str = "/etc/dovecot/keel/keel-panel-passwd";
 const DOVECOT_CONF: &str = "/etc/dovecot/dovecot.conf";
 const DOVECOT_FOLDER: &str = "/etc/dovecot";
 const DROP_INS: &str = "/etc/dovecot/conf.d";
+const ALL_DROP_INS: &str = "conf.d/*.conf";
+const OUR_DROP_IN: &str = "conf.d/90-keel-panel.conf";
 const DROP_IN: &str = "/etc/dovecot/conf.d/90-keel-panel.conf";
 const VMAIL: Owner = Owner {
     name: USER,
@@ -110,6 +117,7 @@ const UCFQ: &str = "ucfq";
 const DEBCONF: &str = "debconf-set-selections";
 const USERADD: &str = "useradd";
 const POSTMAP: &str = "postmap";
+const POSTQUEUE: &str = "postqueue";
 const DOVECONF: &str = "doveconf";
 const FOR_A_QUESTION: Duration = Duration::from_secs(20);
 const FOR_A_CHANGE: Duration = Duration::from_secs(60);
@@ -181,11 +189,21 @@ const SETTINGS: [Setting; 4] = [
     },
 ];
 
+const MESSAGE_SIZE: Setting = Setting {
+    name: "message_size_limit",
+    standard: "10240000",
+    ours: "50000000",
+};
+const LARGER: u64 = 50_000_000;
+const HOLDS_A_MESSAGE: [&str; 2] = ["mailbox_size_limit", "virtual_mailbox_limit"];
 const DROP_IN_TEXT: &str = "mail_driver = maildir
 mail_path = ~/Maildir
 mail_inbox_path = ~/Maildir
 mail_uid = vmail
 mail_gid = vmail
+passdb pam {
+  skip = unauthenticated
+}
 passdb passwd-file {
   passwd_file_path = /etc/dovecot/keel/keel-panel-passwd
 }
@@ -198,6 +216,40 @@ mail_plugins {
 quota \"User quota\" {
   driver = count
 }
+auth_mechanisms {
+  plain = yes
+  login = yes
+}
+service auth {
+  unix_listener /var/spool/postfix/private/keel-auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
+namespace inbox {
+  inbox = yes
+  mailbox Drafts {
+    special_use = \\Drafts
+    auto = subscribe
+  }
+  mailbox Sent {
+    special_use = \\Sent
+    auto = subscribe
+  }
+  mailbox Junk {
+    special_use = \\Junk
+    auto = subscribe
+  }
+  mailbox Trash {
+    special_use = \\Trash
+    auto = subscribe
+  }
+  mailbox Archive {
+    special_use = \\Archive
+    auto = subscribe
+  }
+}
 service lmtp {
   unix_listener /var/spool/postfix/private/dovecot-lmtp {
     mode = 0600
@@ -208,6 +260,9 @@ service lmtp {
 protocol lmtp {
   auth_username_format = %{user | lower}
 }
+";
+const DOVECOT_PAIR: &str = "ssl_server_cert_file = /etc/ssl/keel/keel-panel-mail.pem
+ssl_server_key_file = /etc/ssl/keel/keel-panel-mail.pem
 ";
 
 pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -236,11 +291,19 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let settings = lines_of(main.content().unwrap_or_default());
     let pointed = pointed(&settings)?;
     let has_postfix = !to_come.contains(&POSTFIX);
-    let mut signer = Signer::of(setup, has_postfix)?;
+    let master = setup.file(MASTER_CF)?;
+    let mut submission = Submission::of(setup, master.content())?;
+    let mut wired = submission.wired().to_vec();
+    let mut signer = Signer::of(setup, has_postfix, &master, &mut wired)?;
     let drop_in = setup.file(DROP_IN)?;
     reads_drop_ins(setup, to_come)?;
+    let has_dovecot = !to_come.contains(&DOVECOT);
+    let drop_in_text = match has_dovecot && certificate::is_given_to_dovecot(setup)? {
+        true => DROP_IN_TEXT.to_owned(),
+        false => [DROP_IN_TEXT, DOVECOT_PAIR].concat(),
+    };
     if setup.is_check() {
-        rehearse(setup, to_come, &drop_in)?;
+        rehearse(setup, to_come, &drop_in, &drop_in_text)?;
     }
     user(setup, &VMAIL)?;
     if signer.is_some() {
@@ -256,14 +319,26 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     if passwords.content().is_none() {
         setup.write(&passwords, b"", SECRET, None)?;
     }
+    let pair = setup.file(PEM)?;
+    let is_changed = pair.content().is_none()
+        || drop_in.content() != Some(drop_in_text.as_bytes())
+        || master.content() != Some(submission.wired());
+    submission.prepare(setup, is_changed)?;
+    certificate::place(setup, &pair)?;
     let mut changes = match &mut signer {
         Some(signer) => signer.prepare(setup)?,
         None => Vec::new(),
     };
     changes.push(Change {
+        file: MASTER_CF,
+        found: master,
+        after: wired,
+        service: &POSTFIX_UNIT,
+    });
+    changes.push(Change {
         file: DROP_IN,
         found: drop_in,
-        after: DROP_IN_TEXT.as_bytes().to_vec(),
+        after: drop_in_text.into_bytes(),
         service: &DOVECOT_UNIT,
     });
     changes.push(Change {
@@ -279,7 +354,8 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         }
     }
     if !setup.is_check()
-        && let Err(refused) = accepted(setup, signer.is_some())
+        && let Err(refused) =
+            accepted(setup, signer.is_some()).and_then(|()| submission.accepted(setup))
     {
         for change in written.into_iter().rev() {
             setup.say(&format!("==> put {} back as it was", change.file));
@@ -288,10 +364,16 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         if let Some(signer) = &signer {
             signer.put_back(setup)?;
         }
+        submission.put_back(setup)?;
         return Err(refused);
     }
+    let is_interrupted = setup.is_stale(&DOVECOT_UNIT)?;
     setup.service(&DOVECOT_UNIT)?;
     setup.service(&POSTFIX_UNIT)?;
+    if is_interrupted && !setup.is_check() && !setup.is_off(&POSTFIX_UNIT)? {
+        try_the_queue_again(setup);
+    }
+    submission.finish(setup)?;
     match signer {
         Some(signer) => signer.turn_on(setup),
         None => signer::stand_aside(setup),
@@ -321,6 +403,14 @@ fn prepare(setup: &mut Setup<'_>, missing: &[&'static str]) -> Result<(), Fault>
     match missing.contains(&RSPAMD) && is_absent(setup, RSPAMD)? {
         true => signer::keep_the_stock_one_off(setup),
         false => Ok(()),
+    }
+}
+
+fn try_the_queue_again(setup: &mut Setup<'_>) {
+    if let Err(fault) = setup.done(POSTQUEUE, &["-f"], FOR_A_QUESTION) {
+        setup.say(&format!(
+            "a letter that came while dovecot was restarted waits some minutes for the next try of postfix: {fault}"
+        ));
     }
 }
 
@@ -573,13 +663,10 @@ fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str]) -> Result<(), Fault> {
         None if to_come.contains(&DOVECOT) => return Ok(()),
         text => text.unwrap_or_default(),
     };
-    let is_read = text.lines().any(|line| {
-        let mut words = line.split_whitespace();
-        let is_include = matches!(words.next(), Some("!include" | "!include_try"));
-        let file = words.next().unwrap_or_default();
-        let file = file.strip_prefix("/etc/dovecot/").unwrap_or(file);
-        is_include && matches!(file, "conf.d/*.conf" | "conf.d/90-keel-panel.conf")
-    });
+    let is_read = text
+        .lines()
+        .filter_map(included)
+        .any(|(_, file)| matches!(file, ALL_DROP_INS | OUR_DROP_IN));
     match is_read {
         true => Ok(()),
         false => Err(Fault::refused(
@@ -591,10 +678,18 @@ fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str]) -> Result<(), Fault> {
     }
 }
 
-fn rehearse(setup: &Setup<'_>, to_come: &[&str], drop_in: &Found) -> Result<(), Fault> {
-    let is_ours_or_absent = drop_in
-        .content()
-        .is_none_or(|text| text == DROP_IN_TEXT.as_bytes());
+fn included(line: &str) -> Option<(&str, &str)> {
+    let mut words = line.split_whitespace();
+    let verb = words.next()?;
+    if !matches!(verb, "!include" | "!include_try") {
+        return None;
+    }
+    let file = words.next()?;
+    Some((verb, file.strip_prefix("/etc/dovecot/").unwrap_or(file)))
+}
+
+fn rehearse(setup: &Setup<'_>, to_come: &[&str], drop_in: &Found, ours: &str) -> Result<(), Fault> {
+    let is_ours_or_absent = drop_in.content().is_none_or(|text| text == ours.as_bytes());
     if !to_come.contains(&DOVECOT) && is_ours_or_absent {
         dovecot_accepts(setup)?;
     }
@@ -631,8 +726,18 @@ fn accepts(
     args: &[&str],
     key: &'static str,
 ) -> Result<(), Fault> {
+    answer_of(setup, program, args, key).map(drop)
+}
+
+fn answer_of(
+    setup: &Setup<'_>,
+    program: &'static str,
+    args: &[&str],
+    key: &'static str,
+) -> Result<String, Fault> {
     let answer = setup.ask(program, args, FOR_A_CHANGE)?;
-    answer.whole().map(drop).map_err(|fault| match fault {
+    let whole = answer.whole().map(|answer| answer.out);
+    whole.map_err(|fault| match fault {
         Fault::Failed { message, .. } => Fault::refused(
             key,
             format!(
@@ -712,6 +817,16 @@ impl Setting {
     }
 }
 
+fn has_room_for_larger(lines: &[Line<'_>]) -> bool {
+    let size = value_of(lines, MESSAGE_SIZE.name);
+    let holds = |name: &&str| {
+        let limit = value_of(lines, name);
+        let limit_holds = |limit| limit == 0 || limit >= LARGER;
+        limit.is_empty() || limit.parse::<u64>().is_ok_and(limit_holds)
+    };
+    MESSAGE_SIZE.is_free(&size) && HOLDS_A_MESSAGE.iter().all(holds)
+}
+
 fn pointed(lines: &[Line<'_>]) -> Result<Vec<u8>, Fault> {
     let (mut taken, mut left) = (Vec::new(), Vec::new());
     for setting in &SETTINGS {
@@ -737,6 +852,9 @@ fn pointed(lines: &[Line<'_>]) -> Result<Vec<u8>, Fault> {
                 taken.join(", ")
             ),
         ));
+    }
+    if has_room_for_larger(lines) {
+        left.push(&MESSAGE_SIZE);
     }
     let mut after = Vec::new();
     for (name, line) in lines {
@@ -765,11 +883,12 @@ mod tests {
     use keel::sdk::serde_json::{self, Value, json};
     use keel::setup::Asked;
 
+    use super::submission::{OWN as OWN_SENDS, READY as SENDS, SENDERS, SERVICES};
     use super::*;
     use crate::setup::tests::ONE_AT_A_TIME;
 
     const HERE: &str = "#!/bin/sh\nhere=${0%/usr/bin/*}\n";
-    const PROGRAMS: [(&str, &str); 13] = [
+    const PROGRAMS: [(&str, &str); 14] = [
         (
             "apt-get",
             r#"echo "apt-get $1" >>"$here/log"
@@ -847,8 +966,18 @@ done
             "echo \"postmap $1\" >>\"$here/log\"\necho built >\"$here${1#hash:}.db\"\n",
         ),
         (
+            POSTQUEUE,
+            "echo \"postqueue $1\" >>\"$here/log\"\n[ ! -e \"$here/queue-fails\" ] || exit 1\n",
+        ),
+        (
             DOVECONF,
             r#"[ ! -e "$here/bad-dovecot" ] || { echo "dovecot.conf: bad" >&2; exit 1; }
+if [ "$1" = -c ]; then
+  [ "$3 $4" = "ssl_server/cert_file ssl_server/key_file" ] || exit 0
+  { cat "$2"; sed -n 's/^!include[_try]* //p' "$2" | while read -r file; do [ ! -e "$here$file" ] || cat "$here$file"; done; } \
+    | awk '$1 ~ /(cert|key)_file$/ { sub("^ssl_server_", "", $1); print "ssl_server {\n  " $1 " = " $3 "\n}" }'
+  exit
+fi
 [ ! -e "$here/late-dovecot" ] || [ ! -e "$here/etc/dovecot/conf.d/90-keel-panel.conf" ] || { echo "late" >&2; exit 1; }
 "#,
         ),
@@ -861,13 +990,13 @@ done
             r#"[ ! -e "$here/bad-postfix" ] || { echo "main.cf: bad" >&2; exit 1; }
 if [ "$1" = -xP ]; then
   [ ! -e "$here/deaf-master" ] || exit 0
-  sed -n -e 's|^  -o cleanup_service_name=|pickup/unix/cleanup_service_name = |p' \
-    -e 's|^  -vo \([a-z_]*\)=|pickup/unix/\1 = |p' \
-    -e 's|^  -o header_checks=|keel-cleanup/unix/header_checks = |p' \
-    -e 's|^  -o milter_macro_daemon_name=|keel-cleanup/unix/milter_macro_daemon_name = |p' \
-    -e 's|^  -o { non_smtpd_milters = |keel-cleanup/unix/non_smtpd_milters = |p' "$here/etc/postfix/master.cf"
+  sed -n -e 's|^\([^ #][^ ]*\) *\([a-z]*\) .*|\1/\2|p' -e 's|^  -v*o {* *\([a-z_]*\) *= *|  \1 = |p' \
+    "$here/etc/postfix/master.cf" | while IFS= read -r line; do
+    case $line in "  "*) echo "$service/${line#  }" ;; *) service=$line ;; esac
+  done
   exit
 fi
+[ "$1" != -xh ] || { echo mail.example.test; exit; }
 [ -e "$here/deaf-postfix" ] || cat "$here/etc/postfix/main.cf"
 "#,
         ),
@@ -881,7 +1010,6 @@ fi
     const POLICY: &str =
         "dovecot-core:\n  Installed: 1:2.4.1+dfsg1-6\n  Candidate: 1:2.4.1+dfsg1-6\n";
     const FIRST: &str = "postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\n";
-    const MASTER_CF: &str = "/etc/postfix/master.cf";
     const STOCK_MASTER: &str = "pickup unix n - y 60 1 pickup\ncleanup unix n - y - 0 cleanup\n";
     const FILTER_CONF: &str = "/etc/keel-mail-filter/rspamd.conf";
     const READY: &str = "/etc/keel-mail-filter/ready";
@@ -923,6 +1051,7 @@ fi
             };
             fs::create_dir_all(room.path("run")).unwrap();
             fs::create_dir_all(room.path("var/lib")).unwrap();
+            fs::create_dir_all(room.path("etc/ssl")).unwrap();
             for (name, script) in PROGRAMS {
                 let path = format!("usr/bin/{name}");
                 room.put(&path, &(HERE.to_owned() + script));
@@ -1035,6 +1164,9 @@ fi
                     "write /etc/postfix/keel/keel-panel-aliases",
                     "build /etc/postfix/keel/keel-panel-aliases.db",
                     "write /etc/dovecot/keel/keel-panel-passwd",
+                    "write /etc/postfix/keel/keel-panel-senders",
+                    "make /etc/ssl/keel",
+                    "write /etc/ssl/keel/keel-panel-mail.pem",
                     "make /etc/keel-mail-filter",
                     "make /var/lib/keel-panel-dkim",
                     "make /var/lib/keel-mail-filter",
@@ -1049,6 +1181,7 @@ fi
                     "start dovecot.service",
                     "enable postfix.service",
                     "start postfix.service",
+                    "write /etc/postfix/keel/submission-ready",
                     "write /etc/keel/mail-keys.key",
                     "enable keel-mail-filter.service",
                     "start keel-mail-filter.service",
@@ -1069,6 +1202,7 @@ postmap hash:/etc/postfix/keel/keel-panel-mailboxes
 postmap hash:/etc/postfix/keel/keel-panel-aliases
 restart dovecot.service
 reload postfix.service
+postqueue -f
 enable keel-mail-filter.service
 start keel-mail-filter.service
 ";
@@ -1089,6 +1223,9 @@ start keel-mail-filter.service
             ("/var/lib/keel-panel-dkim", 0o750),
             ("/var/lib/keel-mail-filter", 0o700),
             (SEAL, 0o600),
+            (SENDERS, 0o644),
+            (PEM, 0o600),
+            (SENDS, 0o644),
         ] {
             let found = fs::metadata(room.path(path)).unwrap().mode();
             assert_eq!(found & 0o7777, mode, "{path}");
@@ -1208,10 +1345,13 @@ start keel-mail-filter.service
         let failed = room.run(APPLY);
         assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
         assert!(!room.path("dovecot.service.active").exists());
-        room.run(APPLY).unwrap();
+        room.put("queue-fails", "");
+        let said = room.run(APPLY).unwrap();
+        let note = "a letter that came while dovecot was restarted waits";
+        assert!(said.iter().any(|line| line.contains(note)), "{said:?}");
         assert!(room.path("dovecot.service.active").exists());
         let log = room.read("log");
-        let end = "restart dovecot.service\nstart dovecot.service\nreload postfix.service\nenable keel-mail-filter.service\nstart keel-mail-filter.service\n";
+        let end = "restart dovecot.service\nstart dovecot.service\nreload postfix.service\npostqueue -f\nenable keel-mail-filter.service\nstart keel-mail-filter.service\n";
         assert!(log.ends_with(end), "{log}");
         assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }
@@ -1341,7 +1481,7 @@ start keel-mail-filter.service
         older.put(TENTH, "mine");
         older.put(DROP_IN, "older");
         older.run(APPLY).unwrap();
-        assert_eq!(older.read(DROP_IN), DROP_IN_TEXT);
+        assert_eq!(older.read(DROP_IN), [DROP_IN_TEXT, DOVECOT_PAIR].concat());
     }
 
     #[test]
@@ -1446,21 +1586,22 @@ start keel-mail-filter.service
             master.replace("cleanup unix n - y", own)
         };
         let glued = |master: &str| skips(master).replace("  -o receive", "  -vo receive");
+        let unsigned = STOCK_MASTER.to_owned() + SERVICES;
         for (file, own, ours, left) in [
             (
                 MAIN_CF,
                 main.clone() + "non_smtpd_milters = inet:a\n",
                 &main,
-                STOCK_MASTER.to_owned(),
+                unsigned.clone(),
             ),
             (
                 MAIN_CF,
                 main.clone() + "header_checks = pcre:/a\n",
                 &main,
-                STOCK_MASTER.to_owned(),
+                unsigned.clone(),
             ),
-            (MASTER_CF, skips(&signed), &signed, skips(STOCK_MASTER)),
-            (MASTER_CF, glued(&signed), &signed, glued(STOCK_MASTER)),
+            (MASTER_CF, skips(&signed), &signed, skips(&unsigned)),
+            (MASTER_CF, glued(&signed), &signed, glued(&unsigned)),
         ] {
             let is_filter = file == MAIN_CF;
             room.put(file, &own);
@@ -1532,7 +1673,7 @@ start keel-mail-filter.service
             ),
             "{refused:?}"
         );
-        assert_eq!(room.read(MASTER_CF), STOCK_MASTER);
+        assert_eq!(room.read(MASTER_CF), unsigned);
         assert!(!room.path(READY).exists() && !room.path(OWN_FILTER).exists());
 
         let smtps = "smtps inet n - y - - smtpd\n  -vo cleanup_service_name=keel-cleanup\n";
@@ -1556,7 +1697,7 @@ start keel-mail-filter.service
         room.put("reload-fails", "");
         let failed = room.run(APPLY);
         assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
-        assert_eq!(room.read(MASTER_CF), STOCK_MASTER);
+        assert_eq!(room.read(MASTER_CF), unsigned);
         room.remove("reload-fails");
         room.put("postfix.service.active", "");
         room.put("log", "");
@@ -1601,8 +1742,8 @@ start keel-mail-filter.service
             let is_note = |line: &&String| line.starts_with("note: ") && line.contains(named);
             assert_eq!(said.iter().filter(is_note).count(), 1, "{said:?}");
             assert!(room.read(MAIN_CF).contains("virtual_transport = lmtp:"));
-            assert_eq!(room.read(DROP_IN), DROP_IN_TEXT);
-            assert_eq!(room.read(MASTER_CF), master);
+            assert_eq!(room.read(DROP_IN), [DROP_IN_TEXT, DOVECOT_PAIR].concat());
+            assert_eq!(room.read(MASTER_CF), [master, SERVICES].concat());
             assert_eq!(room.read(KEEL_POLICY), KEEL_POLICY_TEXT);
             assert_eq!(
                 fs::read_dir(room.path("/etc/keel-mail-filter"))
@@ -1692,7 +1833,7 @@ start keel-mail-filter.service
         for part in ["etc", "var/lib"] {
             fs::remove_dir_all(room.path(part).join("keel-mail-filter")).unwrap();
         }
-        for file in [SEAL, "keel-mail-filter.service.active", "log"] {
+        for file in [SEAL, SENDS, "keel-mail-filter.service.active", "log"] {
             room.remove(file);
         }
         room.put(&format!("{AGENT}.active"), "");
@@ -1736,6 +1877,161 @@ start keel-mail-filter.service
     }
 
     #[test]
+    fn a_server_of_an_earlier_release_gets_the_services_of_mail_programs() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        let sends = [MASTER_CF, DROP_IN, MAIN_CF].map(|file| room.read(file));
+        room.put(MASTER_CF, &sends[0].replace(SERVICES, ""));
+        room.put(DROP_IN, "older");
+        room.put(MAIN_CF, &sends[2].replace("message_size_limit", "#"));
+        for file in [PEM, SENDERS, SENDS, "log"] {
+            room.remove(file);
+        }
+        assert_eq!(
+            room.json()["changes"],
+            json!([
+                "write /etc/postfix/keel/keel-panel-senders",
+                "write /etc/ssl/keel/keel-panel-mail.pem",
+                "write /etc/postfix/master.cf",
+                "write /etc/dovecot/conf.d/90-keel-panel.conf",
+                "write /etc/postfix/main.cf",
+                "restart dovecot.service",
+                "reload postfix.service",
+                "write /etc/postfix/keel/submission-ready",
+            ])
+        );
+        let before = [MASTER_CF, DROP_IN, MAIN_CF].map(|file| room.read(file));
+        room.put("late-postfix", "");
+        assert!(room.run(APPLY).is_err());
+        let after = [MASTER_CF, DROP_IN, MAIN_CF].map(|file| room.read(file));
+        assert_eq!(after, before);
+        assert!(!room.path(SENDS).exists() && !room.path("log").exists());
+
+        room.remove("late-postfix");
+        let pair = room.read(PEM);
+        room.run(APPLY).unwrap();
+        assert_eq!(room.read(PEM), pair);
+        assert_eq!(room.read(MASTER_CF), before[0].clone() + SERVICES);
+        assert_eq!(room.read(DROP_IN), sends[1]);
+        assert_eq!(
+            room.read("log"),
+            "restart dovecot.service\nreload postfix.service\npostqueue -f\n"
+        );
+        assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+    }
+
+    #[test]
+    fn a_submission_of_the_server_is_left_alone_and_the_rest_of_the_mail_works() {
+        let own = STOCK_MASTER.to_owned() + "submission inet n - y - - smtpd\n  -o a=b\n";
+        let sockets = "sl local_address rem_address st\n0: 00000000:01D1 00000000:0000 0A\n";
+        for (master, listening) in [(own.as_str(), ""), (STOCK_MASTER, sockets)] {
+            let room = Room::with_mail();
+            room.put(MASTER_CF, master);
+            room.put("/proc/net/tcp", listening);
+            let answer = room.json();
+            assert_eq!(answer["notes"][0]["key"], "own_submission", "{answer}");
+            room.run(APPLY).unwrap();
+            let wired = room.read(MASTER_CF);
+            assert!(!wired.contains("keel-submit") && wired.contains("keel-cleanup"));
+            assert_eq!(wired.contains("  -o a=b\n"), master == own);
+            assert!(room.read(MAIN_CF).contains("virtual_transport = lmtp:"));
+            assert!(room.path(OWN_SENDS).exists() && !room.path(SENDS).exists());
+            let before = room.files();
+            assert_eq!(room.json()["changes"], json!([]));
+            assert_eq!(
+                room.run(APPLY).unwrap().last().unwrap(),
+                "nothing to change"
+            );
+            assert_eq!(room.files(), before);
+
+            room.put(MASTER_CF, STOCK_MASTER);
+            room.put("/proc/net/tcp", "");
+            room.run(APPLY).unwrap();
+            assert!(room.read(MASTER_CF).contains(SERVICES));
+            assert!(!room.path(OWN_SENDS).exists() && room.path(SENDS).exists());
+
+            room.put(
+                MASTER_CF,
+                &(room.read(MASTER_CF) + "587 inet n - y - - smtpd\n"),
+            );
+            room.run(APPLY).unwrap();
+            let wired = room.read(MASTER_CF);
+            assert!(!wired.contains("keel-submit") && wired.contains("587 inet"));
+            assert!(room.path(OWN_SENDS).exists() && !room.path(SENDS).exists());
+        }
+    }
+
+    #[test]
+    fn a_port_of_a_service_root_took_out_may_be_taken_by_another_program() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        let sends = room.read(MASTER_CF);
+        let both: Vec<&str> = SERVICES.split_inclusive("keel-submit\n").collect();
+        let [first, second] = both[..] else {
+            panic!("{both:?}");
+        };
+        room.put(MASTER_CF, &sends.replace(first, "#submissions inet\n"));
+        for (port, is_taken) in [("024B", false), ("01D1", true)] {
+            room.put(
+                "/proc/net/tcp",
+                &format!("sl local_address rem_address st\n0: 00000000:{port} 00000000:0000 0A\n"),
+            );
+            room.run(APPLY).unwrap();
+            let wired = room.read(MASTER_CF);
+            assert_eq!(wired.contains(first), !is_taken, "{wired}");
+            assert_eq!(wired.contains(second), !is_taken, "{wired}");
+            assert_eq!(room.path(OWN_SENDS).exists(), is_taken);
+            room.put(MASTER_CF, &wired.replace(first, ""));
+        }
+    }
+
+    #[test]
+    fn a_certificate_root_gives_dovecot_stays() {
+        let room = Room::with_mail();
+        room.put(
+            DOVECOT_CONF,
+            "!include_try conf.d/*.conf\n!include_try own-tls.conf\n",
+        );
+        room.run(APPLY).unwrap();
+        let block = "ssl_server {\n  cert_file = /etc/ssl/own.pem\n}\n";
+        for (file, text) in [
+            (
+                "/etc/dovecot/conf.d/10-ssl.conf",
+                "ssl_server_cert_file = /etc/ssl/own.pem\n",
+            ),
+            ("/etc/dovecot/conf.d/11-own.conf", block),
+            ("/etc/dovecot/own-tls.conf", block),
+            ("/etc/dovecot/private/dovecot.pem", "the one of root"),
+        ] {
+            room.put(file, text);
+            room.run(APPLY).unwrap();
+            assert_eq!(room.read(DROP_IN), DROP_IN_TEXT, "{file}");
+            room.remove(file);
+            room.run(APPLY).unwrap();
+            assert_eq!(room.read(DROP_IN), [DROP_IN_TEXT, DOVECOT_PAIR].concat());
+        }
+    }
+
+    #[test]
+    fn larger_letters_are_let_in_only_where_nothing_is_set_against_them() {
+        for (text, is_larger) in [
+            ("myhostname = a\n", true),
+            (
+                "message_size_limit = 10240000\nmailbox_size_limit = 0\n",
+                true,
+            ),
+            ("message_size_limit = 20480000\n", false),
+            ("mailbox_size_limit = 20000000\n", false),
+            ("virtual_mailbox_limit = $mailbox_size_limit\n", false),
+        ] {
+            let after = String::from_utf8(pointed(&lines_of(text.as_bytes())).unwrap()).unwrap();
+            let limits = after.matches("message_size_limit = 50000000\n").count();
+            assert_eq!(limits, usize::from(is_larger), "{after}");
+            assert!(!is_larger || !after.contains("10240000"), "{after}");
+        }
+    }
+
+    #[test]
     fn the_settings_replace_free_values_and_leave_the_rest_of_the_file() {
         let text = concat!(
             "# virtual_transport = lmtp:a\n",
@@ -1760,6 +2056,7 @@ start keel-mail-filter.service
             "virtual_mailbox_domains = hash:/etc/postfix/keel/keel-panel-domains\n",
             "virtual_alias_maps = hash:/etc/postfix/keel/keel-panel-aliases\n",
             "virtual_transport = lmtp:unix:private/dovecot-lmtp\n",
+            "message_size_limit = 50000000\n",
         );
         assert_eq!(after, wanted);
         let again = pointed(&lines_of(wanted.as_bytes())).unwrap();

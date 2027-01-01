@@ -137,6 +137,8 @@ async fn a_mailbox_lands_in_the_virtual_maps_and_the_passwd_file() {
         map(&site, "aliases"),
         "box@example.org box@example.org, me@example.net\ninfo@example.org box@example.org\n"
     );
+    let senders = "box@example.org box@example.org\ninfo@example.org box@example.org\n";
+    assert_eq!(map(&site, "senders"), senders);
     let home = site.path("maildirs").join(format!("keel-panel-{id}"));
     let line = passwd_file(&site);
     let (user, rest) = line.split_once(':').expect("a passwd line");
@@ -185,15 +187,38 @@ async fn a_mailbox_lands_in_the_virtual_maps_and_the_passwd_file() {
         Some("hosting.mail.mailbox.error.exists")
     );
 
+    let reloads = || {
+        let calls = site.calls();
+        let is_reload = |call: &&String| *call == "systemctl reload postfix";
+        calls.iter().filter(is_reload).count()
+    };
+    let before = reloads();
     account(&harness, "suspend").await;
     eventually("the suspended mailbox refuses logins", async || {
         passwd_file(&site).ends_with("userdb_quota_storage_size=512M nologin=y\n")
     })
     .await;
     assert_eq!(map(&site, "mailboxes").lines().count(), 1);
+    assert_eq!(map(&site, "senders"), "");
+    assert_eq!(reloads(), before + 1);
+    let held = json!({ "domain": domain, "local": "held", "password": PASSWORD });
+    let held = created(&harness, Who::Admin, MAILBOX_CREATE, held).await;
+    state_is(&harness, "hosting_mailbox", &held, "active").await;
+    assert_eq!(map(&site, "senders"), "");
+    let resumed = "box@example.org box@example.org\nheld@example.org held@example.org\ninfo@example.org box@example.org\n";
     account(&harness, "resume").await;
-    eventually("the resumed mailbox takes logins again", async || {
-        passwd_file(&site).ends_with("userdb_quota_storage_size=512M\n")
+    eventually(
+        "the resumed mailboxes take logins and send again",
+        async || !passwd_file(&site).contains("nologin=y") && map(&site, "senders") == resumed,
+    )
+    .await;
+    data(
+        &harness
+            .call(Who::A1, MAILBOX_DELETE, json!({ "ids": [held] }))
+            .await,
+    );
+    eventually("the other mailbox is gone", async || {
+        map(&site, "senders") == senders
     })
     .await;
 
@@ -235,6 +260,7 @@ async fn a_mailbox_lands_in_the_virtual_maps_and_the_passwd_file() {
     eventually("the maildir is removed", async || !home.exists()).await;
     assert_eq!(map(&site, "mailboxes"), "");
     assert_eq!(map(&site, "aliases"), "");
+    assert_eq!(map(&site, "senders"), "");
     assert_eq!(passwd_file(&site), "");
     assert_eq!(map(&site, "domains"), "example.org OK\n");
 }
@@ -321,7 +347,8 @@ async fn a_failing_postfix_check_rolls_back() {
         [BROKEN]
     );
     assert_eq!(map(&site, "mailboxes"), mailboxes);
-    assert_eq!(passwd_file(&site), passwd);
+    assert!(passwd_file(&site).starts_with(&passwd));
+    assert!(passwd_file(&site).contains("second@example.org:{ARGON2ID}"));
     assert_eq!(postmaps(&site), before);
     assert_eq!(
         rows(
@@ -377,6 +404,27 @@ async fn a_failing_postfix_check_rolls_back() {
         .await;
     assert_eq!(data(&reply)["aliases"], json!([]));
     assert_eq!(data(&reply)["forwards"], json!([]));
+}
+
+#[tokio::test]
+async fn a_suspended_mailbox_takes_no_login_when_postfix_does_not_read_its_maps() {
+    let site = Site::new();
+    let harness = mail(&site, composed(&site)).boot().await;
+    let domain = domain_of_a1(&harness, "example.org").await;
+    let held = mailbox(&harness, &domain, "box").await;
+    state_is(&harness, "hosting_mailbox", &held, "active").await;
+    assert!(!passwd_file(&site).contains("nologin=y"));
+
+    site.break_check("postfix", true);
+    account(&harness, "suspend").await;
+    state_is(&harness, "hosting_mailbox", &held, "error").await;
+    assert!(passwd_file(&site).ends_with("nologin=y\n"));
+    assert!(map(&site, "senders").contains("box@example.org"));
+
+    site.break_check("postfix", false);
+    account(&harness, "resume").await;
+    state_is(&harness, "hosting_mailbox", &held, "active").await;
+    assert!(!passwd_file(&site).contains("nologin=y"));
 }
 
 #[tokio::test]

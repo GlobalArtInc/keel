@@ -70,9 +70,15 @@ const PANEL: &str = "panel";
 const ACCESS: &str = "access";
 const ACCESS_RULES: &str = "etc/ssh/sshd_config.d/keel-panel-access.conf";
 const ACCESS_UNREAD: &str = "run/keel-setup/ssh.service.stale";
-const MAIL_MARKS: [&str; 2] = [
-    "etc/keel-mail-filter/ready",
-    "etc/keel-mail-filter/own-filter",
+const MAIL_MARKS: [[&str; 2]; 2] = [
+    [
+        "etc/keel-mail-filter/ready",
+        "etc/keel-mail-filter/own-filter",
+    ],
+    [
+        "etc/postfix/keel/submission-ready",
+        "etc/postfix/keel/own-submission",
+    ],
 ];
 
 #[derive(Default)]
@@ -251,7 +257,7 @@ fn dns_unprepared(policy: &Policy) -> bool {
 }
 
 fn mail_unfinished(policy: &Policy) -> bool {
-    MAIL_MARKS.iter().all(|mark| {
+    let is_missing = |mark: &str| {
         let mark = policy.tools().system_root.join(mark);
         match mark.try_exists() {
             Ok(is_there) => !is_there,
@@ -264,7 +270,10 @@ fn mail_unfinished(policy: &Policy) -> bool {
                 false
             }
         }
-    })
+    };
+    MAIL_MARKS
+        .iter()
+        .any(|marks| marks.iter().all(|mark| is_missing(mark)))
 }
 
 fn access(policy: &Policy) -> Presence {

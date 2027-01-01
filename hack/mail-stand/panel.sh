@@ -276,9 +276,12 @@ are_not_in_the_journal() {
   [ -s work/sealed ] && ! grep -qFf work/sealed work/journal "$STAND_LOG"
 }
 deleted_domain() {
+  local reloads
+  reloads=$(dovecot_reloads)
   must X1 "the mail domain beta.test" "deleted" "it is not" deletes_beta || return 0
   verdict X1 "its key, its record and its rows" "gone" "something stays" \
     eventually 60 is_gone_without_a_trace
+  eventually 30 has_reloaded_since "$reloads" && sleep 1
   mail_from site-b box@alpha.test <<<'From: web@beta.test' || true
   expect_unsigned X2 "beta.test by its owner after that"
   verdict X2 "beta.test made again the same day" "it gets another selector within 2 minutes" \

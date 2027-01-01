@@ -499,7 +499,8 @@ the release, which installs `rspamd` and wires the signer of the mail the progra
 into postfix (see "Setups of products" in [docs/design/09-operations.md](../docs/design/09-operations.md)).
 Where postfix hands that mail to a filter of the server already, the command wires nothing and says so, and
 keel does not sign that mail; once the filter is gone, `keel panel setup mail` wires the signer. When the
-command refuses, the installation goes on: the mail works unsigned, and the report says so. On a server an earlier release
+command refuses, the installation goes on: the mail is received, mail programs may be unable to send, what
+the server sends is unsigned, and the report says so. On a server an earlier release
 prepared the row Mail of the components turns unfinished after an update, and its button does the same.
 `hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that
@@ -609,8 +610,9 @@ of the bundle use: the certificates under `certs`, and `postfix`, `dovecot`, `ma
 
 Mail domains and mailboxes belong to an account. After each change the three virtual maps of
 postfix (`keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`) are rendered into
-`/etc/postfix/keel`, the root `mail`, each checked with `postfix.check`, then the `postmap` entry
-of `exec_allow` rebuilds them and postfix is reloaded; the passwd-file `keel-panel-passwd` of
+`/etc/postfix/keel`, the root `mail`, with `keel-panel-senders`, which says what mailbox sends from which
+address, each checked with `postfix.check`, then the `postmap` entry
+of `exec_allow` rebuilds the three and postfix is reloaded; the passwd-file `keel-panel-passwd` of
 dovecot, owned by `dovecot` with mode 0640 and carrying `{ARGON2ID}` hashes, is rendered into
 `/etc/dovecot/keel`, the root `dovecot`, checked with `dovecot.check` and dovecot reloaded. A
 mailbox's home is `/var/lib/keel-panel-mail/keel-panel-<mailbox id>`, the root `maildirs`, which
@@ -620,7 +622,8 @@ keys `virtual_mailbox_domains`, `virtual_mailbox_maps`, `virtual_alias_maps` and
 `virtual_transport = lmtp:unix:private/dovecot-lmtp`, and the dovecot drop-in
 `/etc/dovecot/conf.d/90-keel-panel.conf` that reads the passwd-file and listens for LMTP in the
 spool of postfix, and keeps the domain in the LMTP lookup, because the distribution's
-`20-lmtp.conf` strips it. It also points the INBOX at the maildir root, because the
+`20-lmtp.conf` strips it. It lets dovecot skip PAM, which the distribution's
+`auth-system.conf.ext` asks first, so that only mailboxes sign in. It also points the INBOX at the maildir root, because the
 distribution's `10-mail.conf` points it at `/var/mail`.
 
 FTP accounts belong to a site and are virtual users of vsftpd, named as typed (`hp_<name>` on a

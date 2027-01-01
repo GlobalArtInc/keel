@@ -519,7 +519,7 @@ fn a_whole_bind_is_partial_until_the_index_of_the_zones_is_there_and_its_configu
 }
 
 #[test]
-fn a_whole_mail_is_partial_until_its_setup_has_left_a_mark() {
+fn a_whole_mail_is_partial_until_its_setup_has_left_a_mark_of_each_part() {
     let server = Server::new();
     let seen = || {
         let args = json!({ "program": "mail" });
@@ -543,12 +543,20 @@ fn a_whole_mail_is_partial_until_its_setup_has_left_a_mark() {
     }
     server.set("etc/keel-mail-filter/rspamd.conf", "");
     assert_eq!(seen(), ["partial", "partial"], "the setup was cut short");
-    for mark in ["ready", "own-filter"] {
-        let mark = format!("etc/keel-mail-filter/{mark}");
-        server.set(&mark, "");
-        assert_eq!(seen(), ["installed", "installed"], "{mark}");
-        fs::remove_file(server.path(&mark)).unwrap();
-        assert_eq!(seen(), ["partial", "partial"], "{mark}");
+    for signer in ["ready", "own-filter"] {
+        let signer = format!("etc/keel-mail-filter/{signer}");
+        server.set(&signer, "");
+        assert_eq!(seen(), ["partial", "partial"], "no mark of the sending");
+        for sending in ["submission-ready", "own-submission"] {
+            let sending = format!("etc/postfix/keel/{sending}");
+            server.set(&sending, "");
+            assert_eq!(seen(), ["installed", "installed"], "{signer} {sending}");
+            fs::remove_file(server.path(&signer)).unwrap();
+            assert_eq!(seen(), ["partial", "partial"], "{sending}");
+            server.set(&signer, "");
+            fs::remove_file(server.path(&sending)).unwrap();
+        }
+        fs::remove_file(server.path(&signer)).unwrap();
     }
 }
 

@@ -32,12 +32,14 @@ const MAPS_ROOT: &str = "mail";
 const PASSWD_ROOT: &str = "dovecot";
 const MAILDIRS_ROOT: &str = "maildirs";
 const DUMPS_ROOT: &str = "dumps";
-const MAPS: [&str; 3] = [DOMAINS_FILE, MAILBOXES_FILE, ALIASES_FILE];
+const BUILT: [&str; 3] = [DOMAINS_FILE, MAILBOXES_FILE, ALIASES_FILE];
+const MAPS: [&str; 4] = [DOMAINS_FILE, MAILBOXES_FILE, ALIASES_FILE, SENDERS_FILE];
 const PENDING_FILE: &str = "keel-panel-maps.pending";
 const DROP_IN_PREFIX: &str = "keel-panel-";
 const DOMAINS_FILE: &str = "keel-panel-domains";
 const MAILBOXES_FILE: &str = "keel-panel-mailboxes";
 const ALIASES_FILE: &str = "keel-panel-aliases";
+const SENDERS_FILE: &str = "keel-panel-senders";
 const PASSWD_FILE: &str = "keel-panel-passwd";
 const ARCHIVE_FILE: &str = "keel-panel-maildirs.tar";
 const ARCHIVE_ENTRY: &str = "maildirs.tar";
@@ -118,7 +120,7 @@ impl Rebuild {
 struct Standing {
     maps: Maps,
     marked: bool,
-    texts: Option<[String; 3]>,
+    texts: Option<[String; 4]>,
 }
 
 impl Standing {
@@ -250,7 +252,7 @@ impl Mail {
         }
         standing.marked = placed.contains(PENDING_FILE);
         if standing.marked
-            || MAPS
+            || BUILT
                 .iter()
                 .any(|map| !placed.contains(&format!("{map}.db")))
         {
@@ -370,7 +372,54 @@ async fn render(
         domain_entries(&domains),
         mailbox_entries(&mailboxes),
         alias_entries(&mailboxes),
+        sender_entries(&mailboxes),
     ];
+    let mapped = map(host, standing, rebuild, &entries).await;
+    let passwords = host
+        .template(PASSWD_TEMPLATE)
+        .vars(&json!({ "mailboxes": accounts(&mailboxes, config) }))
+        .dest(PASSWD_ROOT, PASSWD_FILE)
+        .mode(PASSWD_MODE)
+        .owner(PASSWD_OWNER)
+        .group(PASSWD_OWNER)
+        .validate(DOVECOT_CHECK)
+        .reload(DOVECOT)
+        .apply()
+        .await;
+    if let (Err(_), Err(error)) = (&mapped, &passwords) {
+        tracing::warn!(
+            error = %error,
+            "the passwords of the mailboxes could not be written either, after the maps of the mail failed"
+        );
+    }
+    mapped?;
+    passwords?;
+    Ok(Rendered {
+        domains: domains
+            .into_iter()
+            .filter(|row| row.state != STATE_ACTIVE)
+            .map(|row| Unsettled {
+                id: row.id,
+                updated_at: row.updated_at,
+            })
+            .collect(),
+        mailboxes: mailboxes
+            .into_iter()
+            .filter(|row| row.state != STATE_ACTIVE)
+            .map(|row| Unsettled {
+                id: row.id,
+                updated_at: row.updated_at,
+            })
+            .collect(),
+    })
+}
+
+async fn map(
+    host: &Host<'_>,
+    standing: &mut Standing,
+    rebuild: Rebuild,
+    entries: &[Vec<Entry>; 4],
+) -> Result<()> {
     let texts = entries.each_ref().map(|entries| text_of(entries));
     let known = standing.maps;
     let expected = !standing.marked
@@ -382,7 +431,7 @@ async fn render(
         standing.mark(host).await?;
     }
     let mut changed = false;
-    for (file, entries) in MAPS.into_iter().zip(&entries) {
+    for (file, entries) in MAPS.into_iter().zip(entries) {
         if host
             .template(MAP_TEMPLATE)
             .vars(&json!({ "entries": entries }))
@@ -408,43 +457,16 @@ async fn render(
     }
     if rebuild.is_due(standing.maps) {
         host.exec(POSTMAP).await?;
-        standing.unmark(host).await;
         host.services()
             .refresh(POSTFIX, Some(POSTFIX_CHECK))
             .await?;
+        standing.unmark(host).await;
         standing.maps = Maps::Built;
     }
-    host.template(PASSWD_TEMPLATE)
-        .vars(&json!({ "mailboxes": accounts(&mailboxes, config) }))
-        .dest(PASSWD_ROOT, PASSWD_FILE)
-        .mode(PASSWD_MODE)
-        .owner(PASSWD_OWNER)
-        .group(PASSWD_OWNER)
-        .validate(DOVECOT_CHECK)
-        .reload(DOVECOT)
-        .apply()
-        .await?;
-    Ok(Rendered {
-        domains: domains
-            .into_iter()
-            .filter(|row| row.state != STATE_ACTIVE)
-            .map(|row| Unsettled {
-                id: row.id,
-                updated_at: row.updated_at,
-            })
-            .collect(),
-        mailboxes: mailboxes
-            .into_iter()
-            .filter(|row| row.state != STATE_ACTIVE)
-            .map(|row| Unsettled {
-                id: row.id,
-                updated_at: row.updated_at,
-            })
-            .collect(),
-    })
+    Ok(())
 }
 
-async fn differ(host: &Host<'_>, texts: &[String; 3]) -> Result<bool> {
+async fn differ(host: &Host<'_>, texts: &[String; 4]) -> Result<bool> {
     for (file, text) in MAPS.into_iter().zip(texts) {
         match host.fs().read(&Dest::new(MAPS_ROOT, file)).await {
             Ok(placed) if placed.content == *text => {}
@@ -483,16 +505,31 @@ fn mailbox_entries(mailboxes: &[mailbox::Model]) -> Vec<Entry> {
         .collect()
 }
 
+fn aliases_of(row: &mailbox::Model) -> impl Iterator<Item = Entry> + '_ {
+    let domain = row.address.split_once('@').map_or("", |(_, domain)| domain);
+    row.aliases.0.iter().map(move |alias| Entry {
+        key: format!("{alias}@{domain}"),
+        value: row.address.clone(),
+    })
+}
+
+fn sender_entries(mailboxes: &[mailbox::Model]) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for row in mailboxes.iter().filter(|row| !row.suspended) {
+        entries.push(Entry {
+            key: row.address.clone(),
+            value: row.address.clone(),
+        });
+        entries.extend(aliases_of(row));
+    }
+    entries.sort_by(|a, b| a.key.cmp(&b.key));
+    entries
+}
+
 fn alias_entries(mailboxes: &[mailbox::Model]) -> Vec<Entry> {
     let mut entries = Vec::new();
     for row in mailboxes {
-        let domain = row.address.split_once('@').map_or("", |(_, domain)| domain);
-        for alias in &row.aliases.0 {
-            entries.push(Entry {
-                key: format!("{alias}@{domain}"),
-                value: row.address.clone(),
-            });
-        }
+        entries.extend(aliases_of(row));
         if !row.forwards.0.is_empty() {
             let targets: Vec<&str> = std::iter::once(row.address.as_str())
                 .chain(row.forwards.0.iter().map(String::as_str))
@@ -598,6 +635,21 @@ mod tests {
                 ("info@example.org".to_owned(), "box@example.org".to_owned()),
                 ("sales@example.org".to_owned(), "box@example.org".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_mailbox_sends_from_its_own_addresses_and_a_suspended_one_from_none() {
+        let mut suspended = mailbox("m3", "held@example.org", &["paused"], &[]);
+        suspended.suspended = true;
+        let rows = [
+            mailbox("m1", "box@example.org", &["info"], &["me@example.com"]),
+            mailbox("m2", "desk@example.net", &[], &[]),
+            suspended,
+        ];
+        assert_eq!(
+            text_of(&sender_entries(&rows)),
+            "box@example.org box@example.org\ndesk@example.net desk@example.net\ninfo@example.org box@example.org\n"
         );
     }
 

@@ -6,17 +6,19 @@ cd "$(dirname "$0")"
 
 SSH_PORT=${STAND_SSH_PORT:-2222}
 MEM=${STAND_MEM:-4096}
-BEFORE=${STAND_BEFORE:-0.8.0-rc.75}
 CHANNEL=${STAND_CHANNEL:-https://dl.globalart.hu/keel}
 CHANNEL_WAIT=${STAND_CHANNEL_WAIT:-300}
 ROOT=../..
+SIGNS_NOTHING=0.8.0-rc.75
+SENDS_NOTHING=0.8.0-rc.90
+BEFORE=
 SCENARIO=
 KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/agent.yaml
   bin/deploy/systemd/keel-mail-filter.service release.pub channel/version channel/beta/manifest.json)
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh <fresh | panel | update | --fetch>
+usage: hack/mail-stand/run.sh <fresh | panel | update | sending | sending-update | --fetch>
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
 the mail that the programs of a server send, as the product panel sets it up.
@@ -29,11 +31,17 @@ panel installs keel of this tree with the products dns and panel and makes two a
 a mail domain each: which letters the panel signs by itself, and what becomes of the keys, the records
 and the table when a user, a key or a domain goes: see panel.sh.
 
-update installs keel $BEFORE, a release without the signer, or the one \$STAND_BEFORE names, updates
+update installs keel $SIGNS_NOTHING, a release without the signer, or the one \$STAND_BEFORE names, updates
 it to keel of this tree and finishes the row Mail of the components, with letters on their way all
 the time, and says that the domains made before it are signed then: see update.sh. The signed manifest
 and the archive of that release are downloaded here first, for up to $CHANNEL_WAIT s, and the machine
 gets them from itself; its installer verifies the signature and the checksum as always.
+
+sending installs keel of this tree: who may send from a mail program, over 465 and 587, and from which
+address, and what the setup does beside a submission of somebody else: see sending.sh.
+
+sending-update installs keel $SENDS_NOTHING, a release whose mailboxes only receive, or the one
+\$STAND_BEFORE names, updates it as update does and finishes the row Mail: see sending-update.sh.
 
 It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the products dns and
 panel, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
@@ -45,8 +53,12 @@ EOF
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
-  fresh|panel|update) SCENARIO=$1 ;;
+  fresh|panel|update|sending|sending-update) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
+esac
+case $SCENARIO in
+  update) BEFORE=${STAND_BEFORE:-$SIGNS_NOTHING} ;;
+  sending-update) BEFORE=${STAND_BEFORE:-$SENDS_NOTHING} ;;
 esac
 for file in "${KEEL_FILES[@]}"; do
   [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
@@ -107,8 +119,8 @@ installer_of_the_release() {
 copy_stand() {
   local kit=$WORK/kit part=bin
   mkdir -p "$kit"
-  cp fresh.sh panel.sh update.sh mail.sh ask-agent.py ../containers-stand/lib.sh "$kit/"
-  if [ "$SCENARIO" = update ]; then
+  cp ./*.sh ./*.py ../containers-stand/lib.sh "$kit/"
+  if [ -n "$BEFORE" ]; then
     part=channel
     cp "$STAND_KEEL/release.pub" "$kit/"
     installer_of_the_release >"$kit/install-before.sh"
@@ -119,7 +131,7 @@ copy_stand() {
 }
 
 require_virtualisation
-[ "$SCENARIO" != update ] || release_before
+[ -z "$BEFORE" ] || release_before
 fetch_image
 make_key
 make_seed stand "$SEED"

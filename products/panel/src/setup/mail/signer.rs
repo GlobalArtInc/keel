@@ -14,6 +14,7 @@ use keel_hosting_mail::wiring::{
 use rand::TryRng;
 use rand::rngs::SysRng;
 
+use super::master_cf::entries_of;
 use super::{Change, FOR_A_CHANGE, Owner, PLAIN, POSTFIX_UNIT, accepts};
 
 pub(super) const RSPAMD: &str = "rspamd";
@@ -107,6 +108,7 @@ pub(super) struct Signer {
     files: Vec<Change>,
     policy: Option<(Found, String)>,
     ready: Found,
+    is_rewired: bool,
     is_wired: bool,
     is_unmarked: bool,
 }
@@ -181,7 +183,7 @@ fn other_filter(setup: &Setup<'_>) -> Result<Option<Other>, Fault> {
     let (main, master) = (setup.file(MAIN_CF)?, setup.file(MASTER_CF)?);
     let written = wiring::other_filter(
         &lines_of(main.content().unwrap_or_default()),
-        &master_cf::entries_of(master.content().unwrap_or_default()),
+        &entries_of(master.content().unwrap_or_default()),
     );
     let is_there = main.content().is_some() && master.content().is_some() && setup.has(POSTCONF);
     if written.is_some() || !is_there {
@@ -192,14 +194,18 @@ fn other_filter(setup: &Setup<'_>) -> Result<Option<Other>, Fault> {
 }
 
 impl Signer {
-    pub(super) fn of(setup: &mut Setup<'_>, has_postfix: bool) -> Result<Option<Self>, Fault> {
+    pub(super) fn of(
+        setup: &mut Setup<'_>,
+        has_postfix: bool,
+        master: &Found,
+        wired: &mut Vec<u8>,
+    ) -> Result<Option<Self>, Fault> {
         let other = other_filter(setup)?;
         if let Some(other) = other.as_ref().filter(|other| !other.is_filter) {
             return Err(own_milter(&other.found, LEFT_ALONE));
         }
-        let master = setup.file(MASTER_CF)?;
-        let (wired, is_wired) = match master.content() {
-            Some(before) => master_cf::wired(before)?,
+        let (after, is_wired) = match master.content() {
+            Some(_) => master_cf::wired(wired)?,
             None if has_postfix => {
                 return Err(Fault::refused(
                     "own_master_cf",
@@ -208,7 +214,10 @@ impl Signer {
                     ),
                 ));
             }
-            None => (master_cf::SERVICE.as_bytes().to_vec(), false),
+            None => (
+                [wired.as_slice(), master_cf::SERVICE.as_bytes()].concat(),
+                false,
+            ),
         };
         if let Some(Other { found, .. }) = other {
             setup.say(&format!(
@@ -225,16 +234,13 @@ impl Signer {
                 service,
             });
         }
-        files.push(Change {
-            file: MASTER_CF,
-            found: master,
-            after: wired,
-            service: &POSTFIX_UNIT,
-        });
+        let is_rewired = after != *wired;
+        *wired = after;
         Ok(Some(Self {
             files,
             policy: allowed(setup)?,
             ready: setup.file(READY)?,
+            is_rewired,
             is_wired,
             is_unmarked: false,
         }))
@@ -242,7 +248,7 @@ impl Signer {
 
     pub(super) fn prepare(&mut self, setup: &mut Setup<'_>) -> Result<Vec<Change>, Fault> {
         let changes = |change: &Change| change.found.content() != Some(change.after.as_slice());
-        if self.policy.is_some() || self.files.iter().any(changes) {
+        if self.policy.is_some() || self.is_rewired || self.files.iter().any(changes) {
             setup.remove(&self.ready)?;
             self.is_unmarked = self.ready.content().is_some();
         }

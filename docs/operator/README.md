@@ -165,6 +165,24 @@ virtual mailboxes of its own, the command refuses before anything changes and sa
 of the programs of the server goes through a filter of the server, the command leaves that as it is, and the
 panel does not sign that mail; after you have removed the filter, run `keel panel setup mail` again.
 
+People read and send the mail of a mailbox in any mail program, on a phone or a computer. Enter:
+
+| Setting | Value |
+|---|---|
+| User name | the whole address of the mailbox, such as `box@example.org` |
+| Password | the password of the mailbox |
+| Incoming mail (IMAP) | the name of the server, port 993, SSL/TLS |
+| Outgoing mail (SMTP) | the name of the server, port 465, SSL/TLS, or port 587, STARTTLS |
+
+The name of the server is what `postconf -h myhostname` prints. Its certificate is self-signed for now, so
+the program asks once whether to trust it. When you give dovecot a certificate of your own, run
+`keel panel setup mail` after that, and IMAP uses yours; 465 and 587 keep the one of keel. A mailbox sends from its own address and its aliases, in letters
+of up to 50 MB; a mailbox of a suspended account sends nothing. Only mailboxes sign in: the users of the
+system, `root` among them, cannot read or send mail here with their passwords. Open the ports 465, 587 and 993 in the
+firewall of the provider when there is one. These letters are not signed with DKIM yet. After an update from an
+older version, Mail server is shown as unfinished under "Components"; finish it there. When the server
+already has a submission of its own, the command leaves it alone and says so (`own_submission`).
+
 `keel panel setup ftp` installs vsftpd when it is missing and points it at the FTP accounts of the
 panel; the `/etc/vsftpd.conf` of the package is kept as `/etc/vsftpd.conf.orig`. A running vsftpd with
 the file of the package switches to virtual accounts only: open sessions drop, logins of system users

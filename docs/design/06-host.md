@@ -570,10 +570,12 @@ whole: whether the configuration is in place is known to the check alone, and Ke
 every read of a list. `bind` also needs the index `keel-dns-zones.conf` in `/etc/bind/keel` or in the
 root `named` of the policy, and is `partial` without it, so a BIND that root installed by hand is
 offered for finishing. The installer, `keel dns setup` and the manual way that came before them all
-make the index, and no package does. `mail` also needs one of two marks in `/etc/keel-mail-filter` and is
-`partial` without them: `ready`, the signer of the mail that the programs of the server send is set up, or
-`own-filter`, that mail goes through a filter of the server and keel does not sign it
-([09-operations.md](09-operations.md)). The setup writes the mark last. So a server whose mail an earlier release set up is offered for finishing,
+make the index, and no package does. `mail` also needs one of two marks in `/etc/keel-mail-filter` and
+one of two in `/etc/postfix/keel`, and is `partial` while a pair is missing: `ready`, the signer of the
+mail that the programs of the server send is set up, or `own-filter`, that mail goes through a filter of
+the server and keel does not sign it; `submission-ready`, the mailboxes send from mail programs, or
+`own-submission`, another submission of the server is there and keel adds none
+([09-operations.md](09-operations.md)). The setup writes each mark after the work it stands for. So a server whose mail an earlier release set up is offered for finishing,
 also when root has installed rspamd there, and so is one whose setup was cut short. The agent only looks whether the file is there and reads nothing of the
 configuration; when it cannot tell, it logs that and takes the program as prepared. `web` is
 `installed` with nginx and any PHP-FPM, whatever modules PHP has, since a module may have been removed
@@ -1640,7 +1642,7 @@ typed:
 | `hosting-web` | `vhosts`, `pools-8.2`, `pools-8.3`, `pools-8.4` | `panel/nginx-site.conf.j2` checked by `nginx.test`, `panel/php-fpm-pool.conf.j2` by `php<version>-fpm.test`, reloading `nginx` and `php<version>-fpm`; the pool's socket is named after the site id, since a unix socket path holds 107 bytes and php-fpm cuts a longer one; the server block carries `disable_symlinks if_not_owner from=<home>`, so a tenant never serves another tenant's files through a link, the document root and the directories above it included (see below), and a suspended site answers `403` inside `location /`, after the challenge location; a site with a `target` forwards `location /` to an application of a near address, which the template checks itself (see below); the document root and its first page are made as the hosting user before the server block; the row keeps `php_applied`, so the pool of the previous version is removed only after the server block points at the new one |
 | `hosting-ssl` | `certs` (`keel-panel-<id>.crt` `0644` and `.key` `0600`, a fresh id per installation so the previous pair stays valid until `nginx -t` accepts the new block), `acme` (`keel-panel-<token>`, served by a regex location through `alias` and removed when the order ends) | the server block again with `listen 443 ssl` |
 | `hosting-db` | `dumps` | `mariadb.exec`; the `exec_allow` entries `mariadb` and `mariadb-dump` |
-| `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest`; the contributed operations `hosting.mail.key.*` and `hosting.mail.sign.*` of the class `mail_signing` (see "The keys that sign the mail") |
+| `hosting-mail` | `mail` (the maps `keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases` and `keel-panel-senders`), `dovecot` (`keel-panel-passwd`, owned by `dovecot`, `0640`), `maildirs` (`keel-panel-<mailbox id>`, owned by `vmail`) | `panel/postfix-map.j2` checked by `postfix.check`, then the `exec_allow` entry `postmap` and a reload of `postfix` while a rebuild is pending; `panel/dovecot-passwd.j2` checked by `dovecot.check`; passwords as `{ARGON2ID}` hashes with `m=19456,t=2,p=1`, which the libsodium build of dovecot verifies; the backup of the maildirs through the `exec_allow` entry `mail.archive` with a `dest`; the contributed operations `hosting.mail.key.*` and `hosting.mail.sign.*` of the class `mail_signing` (see "The keys that sign the mail") |
 | `hosting-ftp` | `ftp` (`keel-panel-passwd`, one `login:hash` line per active account, SHA-512 crypt with 5000 rounds, as `pam_pwdfile` reads through crypt(3)), `ftp-users` (an account root: one file per login, whose `guest_username` maps the session onto the site's hosting user and `local_root` sets the chroot) | `panel/vsftpd-passwd.j2` and `panel/vsftpd-user.conf.j2`, both root's with mode `0600` and checked by `vsftpd.check`, which parses the configuration and exits at the version flag before binding; vsftpd reads both at each login, so nothing is reloaded |
 | `hosting-backup` | `backups` (`keel-panel-<backup id>.tar.zst` with `manifest.json`, `files/`, `databases/<name>.sql`, `postgresql/<name>.dump` and `mail/<address>/`), `dumps` | the contributed operations `hosting.backup.pack`, `hosting.backup.unpack` and `hosting.backup.vouch` of the class `backup`, which the section grants with the roots it may reach (`archives`, `homes`, `maildirs`, `dumps` and, for an archive that comes back, `transfer`, the root of that name when the key is missing) |
 | `hosting-services` | none | `host.service.*` over the policy's one `services` list, shared by every product |
@@ -4083,12 +4085,17 @@ deleted does not work after a start either; a host without them gets none. Nothi
 is said while the component is turned off or its packages, `postfix` and `dovecot-core` or `vsftpd`,
 are not installed; nothing is installed for the sake of the rows. That, an agent that does not answer
 and a write that is refused are looked at again after 2 seconds and then at growing intervals, up to an
-hour. The three maps of postfix and the passwd-file of dovecot are written for all mailboxes at once,
+hour. The four maps of postfix and the passwd-file of dovecot are written for all mailboxes at once,
 whether the account has a hosting user on the host or not, since a mailbox belongs to `vmail`; dovecot
 makes the maildir with the first letter. `postmap` runs when a map was written, and at a start also when one
-of the three `.db` files is missing or a row is not `active` yet. Before the first changed map the
-panel writes the empty file `keel-panel-maps.pending` beside the maps and removes it after `postmap`,
-so a start that finds it builds the maps again; neither postfix nor the installer reads it.
+of the three `.db` files is missing or a row is not `active` yet; one reload of postfix follows it. The
+fourth map, `keel-panel-senders`, is the text file itself: postfix reads it only when it is reloaded, and
+until then a mailbox that was suspended or an alias that was removed may still send. The passwd-file is
+written after the maps, and also when a step of postfix failed, so a suspended mailbox takes no login over
+IMAP then either; the row still carries the error of postfix. Before the first
+changed map the panel writes the empty file `keel-panel-maps.pending` beside the maps and removes it after
+that reload, so a start that finds it builds the maps and reloads postfix again; neither postfix nor the
+installer reads it.
 
 A login of vsftpd without its own file would sign in with the settings all logins share, so
 `hosting-ftp` writes the files of the logins first and the list of passwords after them, at a start and

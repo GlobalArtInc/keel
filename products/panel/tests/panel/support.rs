@@ -168,6 +168,9 @@ impl Site {
         let signer = dir.path().join("system/etc/keel-mail-filter");
         fs::create_dir_all(&signer).expect("the directory of the signer");
         fs::write(signer.join("ready"), "").expect("the mark of a signer that is set up");
+        let postfix = dir.path().join("system/etc/postfix/keel");
+        fs::create_dir_all(&postfix).expect("the directory of the maps");
+        fs::write(postfix.join("submission-ready"), "").expect("the mark of a set up submission");
         let site = Self { dir };
         fs::write(site.path("passwd"), "root:x:0:0:root:/root:/bin/sh\n").expect("passwd");
         fs::write(site.path("group"), "root:x:0:\n").expect("group");

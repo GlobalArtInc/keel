@@ -110,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, panel, update]
+        scenario: [fresh, panel, update, sending, sending-update]
 
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache
