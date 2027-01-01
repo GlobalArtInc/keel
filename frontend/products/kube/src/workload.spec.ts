@@ -674,12 +674,15 @@ describe('the page of a workload', () => {
     jest.useRealTimers();
   });
 
-  it('leaves the stream of an ended container ended', async () => {
+  it.each([
+    ['Deployment', 4],
+    ['Job', 3],
+  ])('after an ended container of a %s has %i streams', async (kind, streams) => {
     const done = HEALTHY.pods.map((pod) => ({
       ...pod,
       containers: pod.containers.map((container) => ({ ...container, state: 'ended' as const })),
     }));
-    const { client, screen, fixture } = await render({ ...HEALTHY, pods: done });
+    const { client, screen, fixture } = await render({ ...HEALTHY, kind, pods: done });
     screen.selectTab(2);
     await settle(fixture);
     jest.useFakeTimers();
@@ -687,7 +690,7 @@ describe('the page of a workload', () => {
     client.feed(WORKLOAD_LOG).complete();
     await jest.advanceTimersByTimeAsync(RECONNECT_MAX_MS);
 
-    expect(client.streams).toHaveLength(3);
+    expect(client.streams).toHaveLength(streams);
     jest.useRealTimers();
   });
 });
