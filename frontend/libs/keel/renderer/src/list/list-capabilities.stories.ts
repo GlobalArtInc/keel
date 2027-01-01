@@ -255,6 +255,32 @@ function workloadRows(): KeelDecorator {
   );
 }
 
+function longNameRow(id: string, name: string) {
+  return { id, name, type: 'A', value: '203.0.113.84', ttl: 300, owner: 'shop' };
+}
+
+const LONG_NAME_ROWS = [
+  longNameRow('l0', 'shop-monitoring-stack-alertmanager-with-a-long-name-0'),
+  longNameRow('l1', 'shop-monitoring-stack-alertmanager-with-a-long-name-1'),
+  longNameRow('l2', 'shop-monitoring-stack-alertmanager-with-a-long-name-2'),
+];
+
+const LONG_NAMES: Descriptor = {
+  ...DESCRIPTOR,
+  ui: {
+    title: 'story.record.list.title',
+    columns: [
+      { key: 'name', type: 'text', primary: true },
+      { key: 'type', type: 'tag', hues: HUES },
+      { key: 'value', type: 'text' },
+      { key: 'ttl', type: 'number' },
+      { key: 'owner', type: 'text' },
+    ],
+    actions: [{ id: 'delete', role: 'delete', function: 'story.record.delete', confirm: true }],
+    row_actions: ['delete'],
+  },
+};
+
 function withStoryList(answer: unknown, descriptor: Descriptor = DESCRIPTOR): KeelDecorator {
   return (story) => {
     const dump = keelDump('admin');
@@ -554,6 +580,42 @@ async function readByScrolling(canvasElement: HTMLElement): Promise<void> {
     timeout: 5000,
   });
 }
+
+export const LongNamesFit: Story = {
+  name: 'Long names fit the place at 1100',
+  globals: { viewport: { value: 'desktop' } },
+  parameters: {
+    viewport: {
+      options: { desktop: { name: 'Desktop', styles: { width: '1100px', height: '900px' } } },
+    },
+  },
+  decorators: [
+    withStoryList(
+      okEnvelope({ data: LONG_NAME_ROWS, total: LONG_NAME_ROWS.length, totals: null }),
+      LONG_NAMES,
+    ),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByText('shop-monitoring-stack-alertmanager-with-a-long-name-0'),
+    ).toBeInTheDocument();
+    const scroll = canvasElement.querySelector<HTMLElement>('phx-list-table .scroll');
+    const head = canvasElement.querySelector<HTMLElement>('phx-list-table .cell_actions');
+    if (scroll === null || head === null) {
+      throw new Error('the table or the actions cell of its head is not there');
+    }
+    await expect(scroll.scrollWidth - scroll.clientWidth).toBeLessThanOrEqual(1);
+    const buttons = head.querySelectorAll<HTMLElement>('button');
+    const density = buttons[buttons.length - 1];
+    if (density === undefined) {
+      throw new Error('no button in the actions cell of the head');
+    }
+    await expect(density.getBoundingClientRect().right).toBeLessThanOrEqual(
+      scroll.getBoundingClientRect().right + 1,
+    );
+  },
+};
 
 export const ReadByScrolling: Story = {
   name: 'Read by scrolling at 1440',
