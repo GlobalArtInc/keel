@@ -286,6 +286,7 @@ export interface LogContainer {
   init: boolean;
   ready: boolean;
   restarts: number;
+  state?: ContainerView['state'];
 }
 
 export interface LogPod {
