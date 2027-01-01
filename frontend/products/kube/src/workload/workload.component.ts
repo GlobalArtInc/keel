@@ -125,6 +125,12 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   );
 }
 
+function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
+  return held.pod === null
+    ? pods.some((pod) => pod.containers.some((container) => container.name === held.container))
+    : pods.some((pod) => pod.name === held.pod);
+}
+
 @Component({
   selector: 'keel-kube-workload',
   imports: [
@@ -372,6 +378,8 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 [pods]="page.pods"
                 [choice]="choice()"
                 [reason]="page.podsReason ?? page.reason"
+                [name]="page.name"
+                [total]="page.podsTotal"
                 [blocked]="blocked()"
                 (chosen)="choice.set($event)"
                 (interrupted)="refresh()"
@@ -456,14 +464,16 @@ export class KubeWorkloadComponent {
     source: () => this.page()?.pods ?? [],
     computation: (pods, previous) => {
       const held = previous?.value ?? null;
-      if (held !== null && (pods.length === 0 || pods.some((pod) => pod.name === held.pod))) {
+      if (held !== null && (pods.length === 0 || stillThere(pods, held))) {
         return held;
       }
       const pod = pods[0];
       const container = pod === undefined ? undefined : mainContainer(pod);
-      return pod === undefined || container === undefined
-        ? null
-        : { pod: pod.name, container: container.name, previous: false };
+      if (pod === undefined || container === undefined) {
+        return null;
+      }
+      const every = held?.pod === null || pods.length > 1;
+      return { pod: every ? null : pod.name, container: container.name, previous: false };
     },
     equal: sameChoice,
   });

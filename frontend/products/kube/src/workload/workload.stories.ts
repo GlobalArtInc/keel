@@ -1,10 +1,12 @@
-import type { Envelope } from '@globalart/keel/meta';
+import { KeelClient } from '@globalart/keel/client';
+import type { Envelope, LogLine } from '@globalart/keel/meta';
 import { KEEL_VIEW_CONTEXT } from '@globalart/keel/renderer';
-import { errorEnvelope, okEnvelope, withKeel } from '@globalart/keel/testing';
+import { errorEnvelope, keelStoryClient, okEnvelope, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
+import { Observable } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
 import { BESIDE } from '../shared/beside-story.fixtures';
-import { WORKLOAD_GET, type WorkloadPage } from './workload';
+import { WORKLOAD_GET, type LogAsk, type WorkloadPage } from './workload';
 import { KubeWorkloadComponent, type WorkloadTab } from './workload.component';
 import {
   CHECKED,
@@ -12,6 +14,7 @@ import {
   MANAGED,
   OPENED,
   PARTIAL,
+  POD_LINES,
   RISKY_CHECKED,
   SILENT,
   TROUBLED,
@@ -58,6 +61,25 @@ export const SilentCluster: Story = shown(SILENT);
 export const PartialAnswer: Story = shown(PARTIAL);
 
 export const Log: Story = shown(TROUBLED, 'logs');
+
+function speaking(page: WorkloadPage): KeelClient {
+  const client = keelStoryClient({ messages: en, calls: { [WORKLOAD_GET]: okEnvelope(page) } });
+  client.stream = (_func, params) =>
+    new Observable<LogLine>((subscriber) => {
+      POD_LINES[(params as LogAsk).pod]?.forEach((line) => subscriber.next(line));
+    });
+  return client;
+}
+
+export const LogAllPods: Story = {
+  ...shown(HEALTHY, 'logs'),
+  decorators: [
+    applicationConfig({
+      providers: [{ provide: KeelClient, useFactory: () => speaking(HEALTHY) }],
+    }),
+    ...[shown(HEALTHY).decorators ?? []].flat(),
+  ],
+};
 
 async function found(root: HTMLElement, selector: string): Promise<HTMLElement> {
   for (let round = 0; round < 100; round++) {
