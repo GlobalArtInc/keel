@@ -14,6 +14,7 @@ pub mod history;
 mod interface;
 mod interface_address;
 mod inventory;
+mod lifecycle;
 pub mod limits;
 mod listing;
 mod machine;
@@ -72,6 +73,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         r.contribute(op);
     }
     limits::register(r);
+    r.contribute(lifecycle::contribution());
     r.contribute(hold());
     r.contribute(checks());
     r.before(create::CREATE, create::prepare);

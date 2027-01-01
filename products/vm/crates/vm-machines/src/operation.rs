@@ -408,13 +408,16 @@ pub async fn begin(tx: &Db, begin: Begin<'_>) -> Result<Id> {
 }
 
 pub(crate) async fn locked(tx: &Db, machine: &str) -> Result<machine::Model> {
+    living(tx, machine).await?.ok_or_else(not_found)
+}
+
+pub(crate) async fn living(tx: &Db, machine: &str) -> Result<Option<machine::Model>> {
     within_transaction(tx)?;
-    machine::Entity::find_by_id(machine)
+    let found = machine::Entity::find_by_id(machine)
         .lock_exclusive()
         .one(tx)
-        .await?
-        .filter(|machine| machine.deleted_at.is_none())
-        .ok_or_else(not_found)
+        .await?;
+    Ok(found.filter(|machine| machine.deleted_at.is_none()))
 }
 
 pub(crate) async fn refuse_busy(tx: &Db, machine: &str) -> Result<()> {

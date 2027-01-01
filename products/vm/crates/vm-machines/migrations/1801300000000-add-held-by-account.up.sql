@@ -1,0 +1,2 @@
+ALTER TABLE vm_machine
+    ADD COLUMN held_by_account BOOLEAN NOT NULL DEFAULT FALSE;

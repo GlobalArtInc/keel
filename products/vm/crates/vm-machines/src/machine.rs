@@ -37,6 +37,7 @@ pub struct Model {
     pub restart_needed: bool,
     pub protected: bool,
     pub hold: bool,
+    pub held_by_account: bool,
     pub seed_sealed: bool,
     pub started_at: Option<DateTimeUtc>,
     pub seal_task_id: Option<String>,
@@ -70,6 +71,10 @@ impl Model {
 
     pub(crate) fn is_left_off(&self) -> bool {
         self.state == State::Stopped.as_str() && self.is_meant_to_run()
+    }
+
+    pub(crate) fn number(&self) -> keel::sdk::Result<Id> {
+        self.id.parse().map_err(|_| self.unreadable("id"))
     }
 
     pub(crate) fn node(&self) -> keel::sdk::Result<Id> {

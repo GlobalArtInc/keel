@@ -14,6 +14,7 @@ use keel_vm_machines::secret;
 use crate::addresses::merge;
 use crate::advance::{DISK_MIB, Stand};
 use crate::images::{image, refused};
+use crate::lifecycle::untold_suspension;
 use crate::machines::limit;
 use crate::support::{MAIN, data, eventually, execute, rows};
 
@@ -313,8 +314,7 @@ async fn a_spent_limit_and_an_account_out_of_service_leave_nothing_behind() {
     execute(panel, &format!("{leaving}'{}'", accounts.a2)).await;
     refused(&site.create(Who::Reseller, for_a2).await, "account");
 
-    let above = json!({ "id": accounts.reseller });
-    data(&panel.call(Who::Admin, "keel.account.suspend", above).await);
+    execute(panel, &untold_suspension(accounts.reseller)).await;
     let for_a1 = json!({ "account": accounts.a1, "name": "mail" });
     let reply = site.create(Who::Admin, for_a1).await;
     let key = refused(&reply, "account");

@@ -51,7 +51,16 @@ async fn deleted(call: &Call<Pick>) -> Result<()> {
     let machine = operation::locked(tx, &seen.id).await?;
     operation::refuse_busy(tx, &machine.id).await?;
     let numbers = serde_json::to_value(BackNumbers::fresh())?;
-    begun(call, &machine, OperationKind::Delete, numbers, DELETED).await
+    let asked_by = Some(&call.principal().id);
+    begun(
+        call,
+        &machine,
+        OperationKind::Delete,
+        asked_by,
+        numbers,
+        DELETED,
+    )
+    .await
 }
 
 async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {

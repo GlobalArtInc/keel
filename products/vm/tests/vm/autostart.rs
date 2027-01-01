@@ -6,6 +6,7 @@ use keel_vm_agent::names::MACHINE_START;
 use keel_vm_agent::testing::Break;
 
 use crate::create::Site;
+use crate::lifecycle::untold_suspension;
 use crate::observe::{DOUBT, OFF, ON, WANTED};
 use crate::power::{LIST, START, STOP};
 use crate::run::REFUSED;
@@ -185,12 +186,12 @@ async fn a_machine_that_may_not_run_or_has_no_storage_is_left_off_until_nothing_
     assert_eq!(site.power(machine).await, WANTED);
     site.stand.mount();
 
-    let above = json!({ "id": panel.fixtures().accounts.reseller });
-    let suspended = panel.call(Who::Admin, "keel.account.suspend", above.clone());
-    data(&suspended.await);
+    let above = panel.fixtures().accounts.reseller;
+    execute(panel, &untold_suspension(above)).await;
     site.stand.looked().await;
     assert_eq!(site.power(machine).await, WANTED);
-    data(&panel.call(Who::Admin, "keel.account.resume", above).await);
+    let back = format!("UPDATE keel_account SET state = 'active' WHERE id = '{above}'");
+    execute(panel, &back).await;
 
     for (change, back) in [
         ("hold = true", "hold = false"),

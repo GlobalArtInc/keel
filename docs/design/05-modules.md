@@ -3549,6 +3549,17 @@ once the rules of the network stand. By then an earlier call may have reached th
 `vm.host.inventory` shows it off or not at all and `unknown` otherwise. `want` stays as it is, and when it says by then
 that the machine is to be off, `off` follows instead of the refusal. A creation is not asked.
 
+A suspended account takes the power from its machines and from those of every account below it. The `on_suspend` of the
+module goes over them by id in one transaction, each under the locks a stop takes: it writes `hold` and `want`,
+`stopped`, and does what `vm.machine.stop` does, a new operation or `power_off` in the open one, so a machine that is
+being made or started at that moment ends whole and off. A creation that goes back, a machine in `error` and one that
+is meant to be deleted get no operation. A start is refused at once with `vm.machine.error.out_of_service`, whoever
+asks, also before the module has heard of the suspension: it reads the chain of accounts under the lock of the machine.
+`held_by_account` remembers that the `hold` is the work of a suspension. `on_resume` takes away only such a `hold`, and
+only from machines whose whole chain is in service again, so a machine below another suspended account stays held. It
+starts nothing: `want` is `stopped`, and the person starts the machine. The history tells both, `suspended` and
+`released`.
+
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal of the node ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless
 it was the panel that started it, as told below. It is
