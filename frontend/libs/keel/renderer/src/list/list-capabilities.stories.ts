@@ -26,7 +26,7 @@ const MESSAGES: Messages = {
       list: { title: 'DNS records' },
       empty: 'No records yet',
       anyType: 'any',
-      column: { name: 'Name', type: 'Type', value: 'Value', ttl: 'TTL' },
+      column: { name: 'Name', type: 'Type', value: 'Value', ttl: 'TTL', owner: 'Owner' },
       action: { delete: 'Delete' },
     },
     method: {
@@ -280,6 +280,14 @@ const LONG_NAMES: Descriptor = {
     row_actions: ['delete'],
   },
 };
+
+function clippingAncestor(node: HTMLElement): HTMLElement {
+  let element: HTMLElement | null = node;
+  while (element !== null && getComputedStyle(element).textOverflow !== 'ellipsis') {
+    element = element.parentElement;
+  }
+  return element ?? node;
+}
 
 function withStoryList(answer: unknown, descriptor: Descriptor = DESCRIPTOR): KeelDecorator {
   return (story) => {
@@ -582,11 +590,11 @@ async function readByScrolling(canvasElement: HTMLElement): Promise<void> {
 }
 
 export const LongNamesFit: Story = {
-  name: 'Long names fit the place at 1100',
+  name: 'Long names fit the place at 820',
   globals: { viewport: { value: 'desktop' } },
   parameters: {
     viewport: {
-      options: { desktop: { name: 'Desktop', styles: { width: '1100px', height: '900px' } } },
+      options: { desktop: { name: 'Desktop', styles: { width: '820px', height: '900px' } } },
     },
   },
   decorators: [
@@ -597,23 +605,25 @@ export const LongNamesFit: Story = {
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(
-      await canvas.findByText('shop-monitoring-stack-alertmanager-with-a-long-name-0'),
-    ).toBeInTheDocument();
+    const name = await canvas.findByText('shop-monitoring-stack-alertmanager-with-a-long-name-0');
+    const clipped = clippingAncestor(name);
+    await expect(clipped.scrollWidth).toBeGreaterThan(clipped.clientWidth);
+    for (const label of ['Name', 'Type', 'Value', 'TTL', 'Owner']) {
+      await expect(canvas.getByText(label)).toBeVisible();
+    }
     const scroll = canvasElement.querySelector<HTMLElement>('phx-list-table .scroll');
     const head = canvasElement.querySelector<HTMLElement>('phx-list-table .cell_actions');
     if (scroll === null || head === null) {
       throw new Error('the table or the actions cell of its head is not there');
     }
     await expect(scroll.scrollWidth - scroll.clientWidth).toBeLessThanOrEqual(1);
-    const buttons = head.querySelectorAll<HTMLElement>('button');
-    const density = buttons[buttons.length - 1];
-    if (density === undefined) {
-      throw new Error('no button in the actions cell of the head');
+    const buttons = [...head.querySelectorAll<HTMLElement>('button')];
+    await expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      await expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(
+        scroll.getBoundingClientRect().right + 1,
+      );
     }
-    await expect(density.getBoundingClientRect().right).toBeLessThanOrEqual(
-      scroll.getBoundingClientRect().right + 1,
-    );
   },
 };
 
