@@ -84,7 +84,7 @@ interface Grip {
       background: var(--phx-accent);
       box-shadow: 0 0 0 3px var(--phx-ground);
     }
-    :host(:focus-visible:not(.pointed)) {
+    :host(:focus-visible) {
       outline: 2px solid transparent;
       outline-offset: -2px;
     }
