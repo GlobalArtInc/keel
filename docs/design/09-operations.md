@@ -563,17 +563,21 @@ on offer, masks `rspamd.service` when rspamd is not installed, and answers the q
 `Internet Site` with the name of `/etc/mailname`, or else of the host; where a `main.cf` was left by a
 postfix that was removed, `No configuration`, which leaves that file as it is. Then it adds the system
 user `vmail`, makes `/etc/postfix/keel`, `/etc/dovecot/keel` and `/var/lib/keel-panel-mail`, the three
-empty maps with their `.db` files and the empty passwd-file, each only when it is missing, and writes
-these two files and those of the signer below. The three directories belong to keel, so one that is
+empty maps with their `.db` files, the empty map of the senders and the empty passwd-file, each only when
+it is missing, and writes these three files and those of the signer below. The three directories belong to keel, so one that is
 there with another owner or mode gets the right ones; what is in it is not touched. The files:
 
 - `/etc/dovecot/conf.d/90-keel-panel.conf`, which belongs to keel: other contents are replaced;
 - `/etc/postfix/main.cf`, where the settings `virtual_mailbox_domains`, `virtual_mailbox_maps`,
   `virtual_alias_maps` and `virtual_transport` are added when they are not set, are empty or hold the
   default of postfix. A value that names the map of keel, alone or among others, is left as it is.
+  `message_size_limit` becomes 50 MB when it is not set or holds the default of postfix and neither
+  `mailbox_size_limit` nor `virtual_mailbox_limit` is set below that: postfix delivers nothing to a mailbox
+  whose limit is smaller than that of a letter. 50 000 000 bytes lie below the default of both;
+- `/etc/postfix/master.cf`, with the services for mail programs and those of the signer, both below.
 
-Then `doveconf -n` and `postfix check` have to pass, `postconf` has to show the four settings and the
-two services of the signer, and `rspamadm configtest` has to accept the configuration of the signer,
+Then `doveconf -n` and `postfix check` have to pass, `postconf` has to show the four settings, the three
+services for mail programs and the two services of the signer, and `rspamadm configtest` has to accept the configuration of the signer,
 else every file is put back as it was. A change of the first file restarts `dovecot.service`, one of
 the second or of `master.cf` reloads `postfix.service`. The check of the setup asks `postconf -n`
 instead of `postfix check`, since that one also writes to the spool of postfix.
@@ -611,6 +615,46 @@ would hold, the setup looks whether dovecot has somebody to serve:
   a repeat after a run that failed or was killed is not refused, and a dovecot root installed after
   such a run is looked at like any other. Without an entry, after the log was rotated for instance,
   dovecot counts as somebody else's.
+
+#### Sending from mail programs
+
+The owner of a mailbox sends with the address of the mailbox and its password over 465 (TLS from the
+start) or 587 (STARTTLS, without which nothing is taken). Port 25 stays as it was and takes no login. In
+`master.cf` stand three services of keel, `submissions`, `submission` and, without TLS for the server
+itself, `127.0.0.1:1587`. Everything about logins is set on them and not in `main.cf`.
+
+- Dovecot checks the password over `/var/spool/postfix/private/keel-auth`, which only postfix reaches. The
+  services run without chroot and take `permit_sasl_authenticated,reject` for the client, the relay, the
+  sender and the recipient, whatever `main.cf` says about them.
+- `/etc/postfix/keel/keel-panel-senders` says who sends from which address: a mailbox from its own address
+  and its aliases. An address letters are forwarded to gives no right. The panel writes it with the other
+  maps ([06-host.md](06-host.md)). A suspended mailbox is not in it, and that is what stops it: dovecot
+  answers postfix that its password is right, and postfix does not look at `nologin`. A user of the
+  system whom dovecot knows through PAM is not in it either.
+- The map is not asked about a letter without a sender, so these services refuse the empty address. A
+  receipt some mail programs send without one is refused with it.
+- The address of the envelope is checked and the header `From` is not yet, and the letters are not signed
+  yet: the signer knows the programs of the server alone.
+- `/etc/ssl/keel/keel-panel-mail.pem`, `0600` of root, holds a key and its certificate for `myhostname`.
+  The setup makes a self-signed pair when the file is missing. The three services and dovecot read it. When
+  dovecot has another certificate than the one of its package, in `dovecot.conf`, `local.conf`, a file of
+  `conf.d` or in place of `/etc/dovecot/private/dovecot.pem`, it keeps that one.
+- `90-keel-panel.conf` also adds the login method `login` to `plain` and the folders Drafts, Sent, Junk,
+  Trash and Archive, which every mail program finds by their use.
+
+When `master.cf` has a service `submission`, `submissions` or `smtps`, or one on the ports 465, 587 or 1587,
+that is not of keel, or when another program listens on one of these ports while keel has no service there,
+the setup adds none, takes out those of keel and says so with the key `own_submission`; `--check --json`
+has it in `notes`. That is no refusal: the rest of the mail works and is finished. Postfix ends when it
+cannot take a port of `master.cf`, so the ports are looked at before the file is written.
+
+The setup leaves a mark in `/etc/postfix/keel`: `submission-ready` when the services are there, or
+`own-submission`. It removes the first before it changes anything they need and writes either one once postfix
+has been reloaded. While there is neither, as after an update from a release without these services, the
+panel shows the mail as unfinished and its button runs the setup. `uninstall.sh` leaves the services in
+place with the rest of the mail.
+
+#### The signer
 
 The signer puts a DKIM signature on the letters the programs of the server hand to `sendmail`: PHP,
 cron, scripts. It is a second rspamd beside the one of the distribution, which stays off: the unit

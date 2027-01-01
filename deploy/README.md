@@ -609,8 +609,9 @@ of the bundle use: the certificates under `certs`, and `postfix`, `dovecot`, `ma
 
 Mail domains and mailboxes belong to an account. After each change the three virtual maps of
 postfix (`keel-panel-domains`, `keel-panel-mailboxes`, `keel-panel-aliases`) are rendered into
-`/etc/postfix/keel`, the root `mail`, each checked with `postfix.check`, then the `postmap` entry
-of `exec_allow` rebuilds them and postfix is reloaded; the passwd-file `keel-panel-passwd` of
+`/etc/postfix/keel`, the root `mail`, with `keel-panel-senders`, which says what mailbox sends from which
+address, each checked with `postfix.check`, then the `postmap` entry
+of `exec_allow` rebuilds the three and postfix is reloaded; the passwd-file `keel-panel-passwd` of
 dovecot, owned by `dovecot` with mode 0640 and carrying `{ARGON2ID}` hashes, is rendered into
 `/etc/dovecot/keel`, the root `dovecot`, checked with `dovecot.check` and dovecot reloaded. A
 mailbox's home is `/var/lib/keel-panel-mail/keel-panel-<mailbox id>`, the root `maildirs`, which

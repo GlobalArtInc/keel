@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+cd "$(dirname "$0")" || exit 1
+
+BEFORE=${STAND_BEFORE:-}
+
+usage() {
+  cat <<EOT
+usage: sending-update.sh
+
+Runs inside the throwaway Debian 13 machine as root. run.sh puts beside it what it puts beside
+update.sh, and sending-lib.sh and client.py.
+
+The release \$STAND_BEFORE, whose mailboxes only receive, is installed with the product panel. Two
+accounts get two mailboxes each. Then it is updated to the keel of this tree and the unfinished row
+Mail of the components is turned on.
+
+It says that letters arrive before the update, after it, while Mail is being finished and after that,
+that the panel writes the map of the senders by itself, that the row Mail is unfinished until then, and
+that the mailboxes made before the update send from mail programs after it.
+EOT
+}
+
+case "${1:-}" in
+  '') ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+if [ -z "$BEFORE" ]; then
+  echo "STAND_BEFORE names no release" >&2
+  exit 2
+fi
+# shellcheck source=hack/mail-stand/mail.sh
+. ./mail.sh
+# shellcheck source=hack/mail-stand/before.sh
+. ./before.sh
+# shellcheck source=hack/mail-stand/sending-lib.sh
+. ./sending-lib.sh
+
+expect_delivered() {
+  mail_of_a
+  if delivered "$PROMPT"; then
+    ok "$1" "$2" "delivered in $SPENT s"
+  else
+    fail "$1" "$2" "not delivered in $PROMPT s"
+  fi
+}
+only_receives() { has_no_sending && [ -z "$(listeners)" ]; }
+has_all_senders() { [ "$(wc -l <"$SENDERS")" = 8 ]; }
+
+scenario() {
+  AFTER=$(cat channel/version)
+  must P1 "keel $BEFORE with the product panel" "installed" "it is not" installs_the_release_before \
+    || { shows_the_end_of_the_installer >&2; return 0; }
+  people
+  must P2 "two accounts with two mailboxes each" "made by the panel" "they are not" \
+    boxes_with_aliases || return 0
+  verdict P3 "the server of that release" "nobody sends with a password" "somebody does" only_receives
+  verdict P3 "its row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
+  expect_delivered M1 "a letter before the update"
+
+  must P4 "the update to keel $AFTER" "it runs" "it does not" updates || return 0
+  expect_delivered M2 "a letter after the update"
+  verdict P5 "the map of the senders" "written by the panel with the eight addresses" "it is not" \
+    eventually 90 has_all_senders
+  verdict P5 "the services of the mail programs" "not there yet" "they are" only_receives
+  verdict P5 "the row Mail after the update" "unfinished, with a button that finishes it" \
+    "it is not" eventually 90 is_unfinished
+
+  finished F1 "" || return 0
+  verdict F2 "the row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
+  verdict F2 "the services of the mail programs" "465 and 587 for everybody, 1587 for the server alone" \
+    "they are not" has_sending
+  must F3 "the certificate of the mail" "one file with its key" "it is not" knows_the_certificate \
+    || return 0
+  works_from_mail_programs F3
+  expect_refused F4 "the address of another mailbox" \
+    553 587 box@alpha.test desk@alpha.test box@beta.test
+  verdict F4 "IMAP on 993" "the same certificate, and the five folders with their use, subscribed" \
+    "it is not" has_the_folders box@beta.test
+  expect_delivered M3 "a letter of a program after that"
+  verdict F5 "a second Turn on" "no task, and nothing changes" "it changes something" repeats_quietly
+  verdict F5 "a second setup" "it changes no file, no package and restarts nothing" \
+    "it changes something" changes_nothing
+}
+
+host_name
+scenario | tee -a out/results.txt

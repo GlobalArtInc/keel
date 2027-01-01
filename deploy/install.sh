@@ -1436,6 +1436,40 @@ mail_plugins {
 quota "User quota" {
   driver = count
 }
+auth_mechanisms {
+  plain = yes
+  login = yes
+}
+service auth {
+  unix_listener /var/spool/postfix/private/keel-auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
+namespace inbox {
+  inbox = yes
+  mailbox Drafts {
+    special_use = \Drafts
+    auto = subscribe
+  }
+  mailbox Sent {
+    special_use = \Sent
+    auto = subscribe
+  }
+  mailbox Junk {
+    special_use = \Junk
+    auto = subscribe
+  }
+  mailbox Trash {
+    special_use = \Trash
+    auto = subscribe
+  }
+  mailbox Archive {
+    special_use = \Archive
+    auto = subscribe
+  }
+}
 service lmtp {
   unix_listener /var/spool/postfix/private/dovecot-lmtp {
     mode = 0600

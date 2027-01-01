@@ -195,6 +195,7 @@ pub struct Setup<'a> {
     found: Vec<&'static str>,
     packages: Vec<&'static str>,
     changes: Vec<String>,
+    notes: Vec<Value>,
     brought: BTreeSet<&'static str>,
     stale: BTreeSet<&'static str>,
     marked: BTreeSet<&'static str>,
@@ -262,6 +263,7 @@ impl<'a> Setup<'a> {
             found: Vec::new(),
             packages: Vec::new(),
             changes: Vec::new(),
+            notes: Vec::new(),
             brought: BTreeSet::new(),
             stale: BTreeSet::new(),
             marked: BTreeSet::new(),
@@ -306,12 +308,15 @@ impl<'a> Setup<'a> {
             }
             Err(fault) => return Err(fault),
         };
-        let answer = json!({
+        let mut answer = json!({
             "found": self.found,
             "packages": self.packages,
             "changes": self.changes,
             "refusal": refusal,
         });
+        if !self.notes.is_empty() {
+            answer["notes"] = json!(self.notes);
+        }
         let answer = answer.to_string();
         match answer.len() < ANSWER {
             true => Ok(answer),
@@ -333,6 +338,11 @@ impl<'a> Setup<'a> {
 
     pub fn say(&mut self, line: &str) {
         (self.say)(line);
+    }
+
+    pub fn note(&mut self, key: &'static str, detail: &str) {
+        self.notes.push(json!({ "key": key, "detail": detail }));
+        self.say(&format!("note: {detail} ({key})"));
     }
 
     pub fn plan(&mut self, what: &str) -> bool {

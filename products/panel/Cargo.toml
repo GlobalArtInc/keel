@@ -32,13 +32,13 @@ keel-hosting-web = { workspace = true }
 keel-import = { workspace = true }
 md-5 = { workspace = true }
 rand = { workspace = true }
+rcgen = { workspace = true }
 
 [dev-dependencies]
 keel-dns = { workspace = true }
 keel-kernel = { workspace = true }
 keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "stats", "backup", "peers", "svc"] }
 keel-testkit = { workspace = true }
-rcgen = { workspace = true }
 rustls = { workspace = true }
 tar = { workspace = true }
 tempfile = { workspace = true }

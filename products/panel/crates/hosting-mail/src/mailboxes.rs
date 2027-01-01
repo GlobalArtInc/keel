@@ -4,6 +4,8 @@ use keel::sdk::sea_orm::{
     QueryFilter, QueryOrder, Set, Statement,
 };
 use keel::sdk::serde_json;
+use keel::sdk::system::AccountSource;
+use keel::types::AccountState;
 
 use crate::domains::{Batch, Deleted, OPTIONS, apply_after_commit, state_column};
 use crate::host::{Changed, Mail};
@@ -154,6 +156,9 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
                 refuse_taken(tx, None, &owner.id, &local, &aliases).await?;
                 let password_hash = names::hash(&params.password).await?;
                 let now = call.require::<dyn Clock>()?.now();
+                let accounts = call.require::<dyn AccountSource>()?;
+                let held = accounts.held_by_id(account, tx).await?;
+                let is_active = held.is_some_and(|held| held.state == AccountState::Active);
                 let row = mailbox::ActiveModel {
                     id: Set(Id::generate().to_string()),
                     account_id: Set(account.to_string()),
@@ -164,7 +169,7 @@ pub(crate) fn create(mail: Arc<Mail>) -> FunctionDef {
                     quota: Set(quota_of(params.quota)),
                     aliases: Set(Names(aliases)),
                     forwards: Set(Names(forwards)),
-                    suspended: Set(false),
+                    suspended: Set(!is_active),
                     state: Set(STATE_PENDING.to_owned()),
                     error: Set(None),
                     created_at: Set(now),

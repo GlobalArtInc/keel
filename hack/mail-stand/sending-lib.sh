@@ -1,0 +1,95 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034
+SENDERS=/etc/postfix/keel/keel-panel-senders
+SENDS=/etc/postfix/keel/submission-ready
+OWN_SENDS=/etc/postfix/keel/own-submission
+PAIR=/etc/ssl/keel/keel-panel-mail.pem
+DROP_IN=/etc/dovecot/conf.d/90-keel-panel.conf
+SAID=
+declare -A OWNERS PASSWORDS
+
+mailbox_of() {
+  local domain=$1 id=$2 name=$3 alias=$4
+  PASSWORDS[$name@$domain]=$(openssl rand -hex 16)
+  made hosting.mail.mailbox.create "domain=$id" "local=$name" \
+    "password=${PASSWORDS[$name@$domain]}" quota=64 "aliases=[\"$alias\"]" \
+    && eventually 60 grep -q "^$name@$domain:" /etc/dovecot/keel/keel-panel-passwd
+}
+boxes_with_aliases() {
+  local domain id
+  for domain in alpha.test beta.test; do
+    OWNERS[$domain]=$(made keel.account.create kind=user) || return 1
+    id=$(made hosting.mail.domain.create "name=$domain" "account=${OWNERS[$domain]}") || return 1
+    mailbox_of "$domain" "$id" box info && mailbox_of "$domain" "$id" desk sales || return 1
+  done
+}
+knows_the_certificate() { openssl x509 -in "$PAIR" -out work/server.crt; }
+
+send() {
+  local way=$1 login=$2 from=$3 to=$4
+  letter "$to" <<<"From: $from"
+  SAID=$(STAND_PASSWORD=${PASSWORD:-${PASSWORDS[$login]:-none}} \
+    python3 -I client.py send "$way" "$login" "$from" "$to" <work/letter 2>&1)
+  log "+ $way as $login, from <$from> to $to, letter $NUMBER: $SAID"
+}
+sends() { send "$@" && [[ $SAID == 250* ]]; }
+is_refused() {
+  local code=$1
+  shift
+  send "$@" && [[ $SAID == "$code "* ]]
+}
+expect_sent() {
+  local number=$1 what=$2
+  shift 2
+  if ! sends "$@"; then
+    fail "$number" "$what" "refused: ${SAID##*$'\n'}"
+  elif ! delivered "$PROMPT"; then
+    fail "$number" "$what" "taken and not delivered in $PROMPT s"
+  else
+    ok "$number" "$what" "taken and delivered in $SPENT s"
+  fi
+}
+expect_refused() {
+  local number=$1 what=$2
+  shift 2
+  if is_refused "$@"; then
+    ok "$number" "$what" "refused: $SAID"
+  else
+    fail "$number" "$what" "not refused with $1: ${SAID##*$'\n'}"
+  fi
+}
+
+reads_mail() {
+  local login=$1
+  STAND_PASSWORD=${PASSWORDS[$login]} python3 -I client.py folders "$login" >work/folders 2>&1
+}
+has_the_folders() {
+  local name
+  reads_mail "$1" || { cat work/folders; return 1; }
+  cat work/folders
+  for name in Drafts Sent Junk Trash Archive; do
+    grep '^list ' work/folders | grep -F "\\$name" | grep -qE " \"?$name\"?\$" \
+      && grep '^lsub ' work/folders | grep -qE " \"?$name\"?\$" || return 1
+  done
+}
+listeners() { ss -Hlnt | awk '{ print $4 }' | grep -E ':(465|587|1587)$' | sort -u; }
+listens_no_more() { [ -z "$(listeners)" ]; }
+listens_as_told() {
+  listeners
+  listeners | grep -q ':465$' && listeners | grep -q ':587$' \
+    && [ "$(listeners | grep ':1587$')" = 127.0.0.1:1587 ]
+}
+has_sending() {
+  [ "$(grep -c 'syslog_name=postfix/keel-' "$MASTER_CF")" = 3 ] && listens_as_told \
+    && [ -e "$SENDS" ] && [ ! -e "$OWN_SENDS" ]
+}
+has_no_sending() {
+  ! grep -F keel-submit "$MASTER_CF" && [ ! -e "$SENDS" ]
+}
+works_from_mail_programs() {
+  local number=$1
+  expect_sent "$number" "a mailbox over 465 with the method LOGIN, to another domain" \
+    465 box@alpha.test box@alpha.test box@beta.test
+  expect_sent "$number" "the same mailbox over 587 as its alias" \
+    587 box@alpha.test info@alpha.test box@beta.test
+}

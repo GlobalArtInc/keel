@@ -66,11 +66,12 @@ fn listed(site: &Site) -> Vec<String> {
         .collect()
 }
 
-fn mail_files(site: &Site) -> [PathBuf; 4] {
+fn mail_files(site: &Site) -> [PathBuf; 5] {
     [
         site.path("mail/keel-panel-domains"),
         site.path("mail/keel-panel-mailboxes"),
         site.path("mail/keel-panel-aliases"),
+        site.path("mail/keel-panel-senders"),
         site.path("dovecot/keel-panel-passwd"),
     ]
 }
@@ -454,7 +455,7 @@ async fn maps_that_were_written_but_not_built_are_built_at_the_next_start() {
             .and_then(|root| root.modified())
             .expect("the root of the maps")
     };
-    let (before, line) = (touched(), read(&mail_files(&site)[3..]));
+    let (before, line) = (touched(), read(&mail_files(&site)[4..]));
     let edit = json!({ "id": ids[1], "password": "another horse battery", "quota": 0 });
     data(
         &harness
@@ -462,7 +463,7 @@ async fn maps_that_were_written_but_not_built_are_built_at_the_next_start() {
             .await,
     );
     eventually("the new password is written", async || {
-        read(&mail_files(&site)[3..]) != line
+        read(&mail_files(&site)[4..]) != line
     })
     .await;
     assert_eq!(touched(), before);
@@ -494,7 +495,7 @@ async fn the_files_of_the_mail_come_back_once_the_server_has_it_and_answers() {
             .flatten()
             .all(|text| text.contains("example.org"))
     );
-    let absent = vec![None; 4];
+    let absent = vec![None; 5];
 
     let postmaps = count(&site, &["postmap "]);
     let database = harness.stop().await;
@@ -557,7 +558,7 @@ async fn the_files_of_the_mail_come_back_once_the_server_has_it_and_answers() {
     let database = harness.stop().await;
     let harness = again().database(database).boot().await;
     eventually("nothing is left of the deleted domain", async || {
-        read(&files) == vec![Some(String::new()); 4]
+        read(&files) == vec![Some(String::new()); 5]
     })
     .await;
     let database = harness.stop().await;

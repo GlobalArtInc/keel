@@ -316,10 +316,22 @@ processes() { sort -n "/sys/fs/cgroup/system.slice/$UNIT/cgroup.procs"; }
 rights() { [ "$(stat -c '%U:%G %a' "$1")" = "$2" ]; }
 is_shut_file() { ! runuser -u "$1" -- head -c 1 "$2"; }
 
+without_sending() {
+  awk '/^[^ #]/ { skips = 0 }
+    /^(submissions|submission|127\.0\.0\.1:1587) inet / {
+      if (held != "") print held
+      held = $0
+      next
+    }
+    held != "" { skips = /syslog_name=postfix\/keel-/; if (!skips) print held; held = "" }
+    !skips
+    END { if (held != "") print held }' "$1"
+}
 snapshot() {
   local file unit
   for file in "$MAIN_CF" "$MASTER_CF" "$POLICY" "$POLICY.before-mail" "$SEAL" \
-    /etc/dovecot/conf.d/90-keel-panel.conf "/etc/$FILTER" "/etc/$FILTER"/* \
+    /etc/dovecot/conf.d/90-keel-panel.conf /etc/ssl/keel/keel-panel-mail.pem \
+    /etc/postfix/keel /etc/postfix/keel/* "/etc/$FILTER" "/etc/$FILTER"/* \
     "/etc/systemd/system/$UNIT" "$KEYS" "/var/lib/$FILTER"; do
     if [ -f "$file" ]; then
       printf '%s %s\n' "$(stat -c '%n %U:%G %a %i' "$file")" "$(sha256sum <"$file")"
