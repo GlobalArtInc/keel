@@ -12,7 +12,7 @@ use crate::autostart::WORK_AGAIN;
 use crate::create::{Site, error};
 use crate::run::{BACK, PUT_AGAIN, REFUSED, RUNNING, STOPPED};
 use crate::support::{PATIENCE, data, eventually, execute};
-use crate::undo::{LEFT, held_at, meet_at_the_operation};
+use crate::undo::{LEFT, held_at, held_at_the_facts, meet_at_the_operation};
 
 pub const START: &str = "vm.machine.start";
 pub const STOP: &str = "vm.machine.stop";
@@ -333,6 +333,34 @@ async fn a_start_without_an_answer_is_not_sent_again_once_its_machine_is_banned(
         site.comes_to(machine, &closed).await;
         assert_eq!(calls(&site.stand.node, MACHINE_START), sent);
     }
+}
+
+#[tokio::test]
+async fn a_machine_banned_while_its_rules_go_up_is_not_started_after_them() {
+    let site = Site::roomy().await;
+    let machine = site.made_powered_off().await;
+    let node = Arc::clone(&site.stand.node);
+    let act = move |_: &FakeHypervisor| node.unplug();
+    let node = &site.stand.node;
+    node.hypervisor().before_call(HypervisorCall::Start, 1, act);
+    site.obeys(START, machine).await;
+    let silent = "unknown running | create done net -, start running start - | created";
+    site.comes_to(machine, silent).await;
+
+    let mut held = held_at_the_facts(node);
+    held.is_reached().await;
+    let sent = [NET_APPLY, MACHINE_START].map(|op| calls(node, op));
+    node.plug();
+    let goes_up = async || calls(node, NET_APPLY) > sent[0];
+    eventually("the rules on their way", goes_up).await;
+    execute(&site.stand.panel, HOLD).await;
+    held.let_go();
+
+    let closed =
+        format!("unknown running | create done net -, start failed start {HELD} | created,failed");
+    site.comes_to(machine, &closed).await;
+    let now = [NET_APPLY, MACHINE_START].map(|op| calls(node, op));
+    assert_eq!(now, [sent[0] + 1, sent[1]]);
 }
 
 #[tokio::test]

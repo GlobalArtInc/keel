@@ -668,11 +668,13 @@ impl Drive<'_> {
         let mut is_unknown = self.is_unknown;
         let mut tries = Tries::default();
         loop {
-            self.allowed().await?;
             let ruled: Result<()> = self.attended(self.remote.op(NET_APPLY, &net)).await?;
             let is_asked = ruled.is_ok();
             let told: Result<MachineStarted> = match ruled {
-                Ok(()) => self.attended(self.remote.op(MACHINE_START, &start)).await?,
+                Ok(()) => {
+                    self.allowed().await?;
+                    self.attended(self.remote.op(MACHINE_START, &start)).await?
+                }
                 Err(error) => Err(error),
             };
             let error = match told {

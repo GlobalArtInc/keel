@@ -3544,10 +3544,10 @@ A start that waited in the queue or after a failure looks again at what may have
 locks of the operation and of the machine the steps `net` and `start` ask whether the machine has `hold`,
 `vm.machine.error.held`, and whether its account and every one above it are active,
 `vm.machine.error.out_of_service`. A start that may not go on ends as `failed` with that reason before the node is told
-anything, and the machine stays as it was. The same is asked before every repeat of `vm.machine.start`. By then an
-earlier call may have reached the node, so the machine is `stopped` when `vm.host.inventory` shows it off or not at all
-and `unknown` otherwise. `want` stays as it is, and when it says by then that the machine is to be off, `off` follows
-instead of the refusal. A creation is not asked.
+to start anything, and the machine stays as it was. The same is asked right before every call of `vm.machine.start`,
+once the rules of the network stand. By then an earlier call may have reached the node, so the machine is `stopped` when
+`vm.host.inventory` shows it off or not at all and `unknown` otherwise. `want` stays as it is, and when it says by then
+that the machine is to be off, `off` follows instead of the refusal. A creation is not asked.
 
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal of the node ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless

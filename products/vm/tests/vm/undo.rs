@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::sync::mpsc;
+use std::thread;
 
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
@@ -14,7 +15,7 @@ use keel_vm_agent::names::{
     DISK_CREATE, DISK_TRASH, MACHINE_FORGET, MACHINE_PUT, MACHINE_START, MACHINE_STOP, NET_APPLY,
     NET_CHECK, NET_DROP, SEED_WRITE,
 };
-use keel_vm_agent::testing::{Break, FakeHypervisor, HypervisorCall};
+use keel_vm_agent::testing::{Break, FakeHypervisor, FakeNode, HypervisorCall};
 use keel_vm_machines::limits::MACHINES;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
@@ -177,14 +178,27 @@ impl Held {
     }
 }
 
-pub fn held_at(hypervisor: &FakeHypervisor, call: HypervisorCall) -> Held {
+fn hold() -> (Held, impl FnOnce() + Send + 'static) {
     let (tell, reached) = oneshot::channel();
     let (let_go, held) = mpsc::channel();
-    hypervisor.before_call(call, 1, move |_| {
+    let wait = move || {
         tell.send(()).expect("a test that waits for the node");
         held.recv().expect("a test that lets the node go on");
-    });
-    Held { reached, let_go }
+    };
+    (Held { reached, let_go }, wait)
+}
+
+pub fn held_at(hypervisor: &FakeHypervisor, call: HypervisorCall) -> Held {
+    let (held, wait) = hold();
+    hypervisor.before_call(call, 1, move |_| wait());
+    held
+}
+
+pub fn held_at_the_facts(node: &FakeNode) -> Held {
+    let (held, wait) = hold();
+    let facts = node.facts().clone();
+    thread::spawn(move || facts.change(|_| wait()));
+    held
 }
 
 pub async fn meet_at_the_operation(
