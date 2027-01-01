@@ -4,7 +4,7 @@ import { ActivatedRoute } from '@angular/router';
 import type { Descriptor, Messages } from '@globalart/keel/meta';
 import { okEnvelope, pageEnvelope, withKeel } from '@globalart/keel/testing';
 import { moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
-import { expect, userEvent, waitFor, within } from 'storybook/test';
+import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import { KeelListComponent } from '../list/list.component';
 import { AT_PARAM, SELECTED_PARAM } from '../master-detail/selection';
 import { KeelScreenComponent } from '../screen';
@@ -216,5 +216,13 @@ export const EdgeMoved: Story = {
     await expect(getComputedStyle(edge, '::before').width).toBe('4px');
     edge.blur();
     await expect(getComputedStyle(edge, '::before').width).toBe('2px');
+    edge.setPointerCapture = () => undefined;
+    const box = edge.getBoundingClientRect();
+    const clientX = box.x + box.width / 2;
+    fireEvent.pointerDown(edge, { button: 0, clientX });
+    fireEvent.pointerUp(edge, { button: 0, clientX });
+    await expect(getComputedStyle(edge, '::before').width).toBe('2px');
+    await userEvent.keyboard('{ArrowLeft}');
+    await expect(getComputedStyle(edge, '::before').width).toBe('4px');
   },
 };
