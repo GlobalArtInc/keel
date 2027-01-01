@@ -1528,12 +1528,44 @@ describe('the columns that do not fit', () => {
     const fixture = await render(client());
     const element: HTMLElement = fixture.nativeElement;
     expect(shown(element)).toEqual(['name', 'records', 'status', 'dnssec', 'account']);
-    fixture.componentInstance.width.set(440);
+    fixture.componentInstance.width.set(484);
     await settle(fixture);
     expect(shown(element)).toEqual(['name', 'records', 'status']);
     fixture.componentInstance.width.set(2000);
     await settle(fixture);
     expect(shown(element)).toEqual(['name', 'records', 'status', 'dnssec', 'account']);
+  });
+
+  function lowerBound(width: PhxColumn<Row>['width']): number {
+    if (typeof width === 'number') {
+      return width;
+    }
+    return Number(/minmax\((\d+)px/.exec(String(width))?.[1]);
+  }
+
+  it('leaves room for both buttons of the head when the main column takes the spare width', async () => {
+    const zones = ZONES.map((zone) => ({ ...zone, name: 'x'.repeat(80) }));
+    const fixture = await render(
+      new KeelMockClient({
+        boot: BOOT,
+        descriptors: [LIST],
+        catalogue: { lang: 'en', messages: MESSAGES },
+        answers: {
+          'dns.zone.list': page(zones, { records: 8 }),
+          'keel.account.options': ok(ACCOUNTS),
+        },
+      }),
+    );
+    const element: HTMLElement = fixture.nativeElement;
+    fixture.componentInstance.width.set(850);
+    await settle(fixture);
+    const visible = shown(element);
+    expect(visible).toEqual(['name', 'records', 'status', 'dnssec', 'account']);
+    const floor = fixture.componentInstance
+      .tableColumns()
+      .filter((column) => visible.includes(column.key))
+      .reduce((sum, column) => sum + lowerBound(column.width), 0);
+    expect(floor).toBe(850 - 100 - 46);
   });
 
   it('a stored choice of the user wins over the automatic hiding', async () => {
