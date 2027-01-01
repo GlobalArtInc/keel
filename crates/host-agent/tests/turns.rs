@@ -109,6 +109,10 @@ impl Pending {
         assert_eq!(answer["ok"], false, "{answer}");
         answer["error"]["key"].as_str().unwrap().to_owned()
     }
+
+    fn leave(self) {
+        self.0.shutdown(Shutdown::Both).unwrap();
+    }
 }
 
 struct Site {
@@ -346,7 +350,7 @@ fn a_deletion_whose_caller_leaves_while_it_waits_for_the_new_home_is_never_done(
     site.eventually("the new home is looked up", || {
         site.called("getent kd_alice") > 2
     });
-    drop(left);
+    left.leave();
     let again = site.demo(DELETE, json!({ "name": "kd_alice" }));
     assert_eq!(site.called("usermod kd_alice"), 0);
 
