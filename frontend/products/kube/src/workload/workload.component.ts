@@ -116,6 +116,7 @@ function tabNamed(name: string | null): WorkloadTab {
 
 const REFUSALS: readonly string[] = [NAMESPACE_REASON, FORBIDDEN_REASON, UNAUTHORIZED_REASON];
 const WITHDRAWN: readonly string[] = ['forbidden', 'not_found'];
+const FINITE_KINDS: readonly string[] = ['Job', 'CronJob'];
 
 function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   return (
@@ -380,6 +381,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
                 [reason]="page.podsReason ?? page.reason"
                 [name]="page.name"
                 [total]="page.podsTotal"
+                [finite]="finite()"
                 [blocked]="blocked()"
                 (chosen)="choice.set($event)"
                 (interrupted)="refresh()"
@@ -511,6 +513,7 @@ export class KubeWorkloadComponent {
     const page = this.page();
     return page?.actions.includes('rollback') ? previousVersion(page.versions) : null;
   });
+  protected readonly finite = computed(() => FINITE_KINDS.includes(this.page()?.kind ?? ''));
   protected readonly blocked = computed(() => {
     const page = this.page();
     return [page?.reason, page?.podsReason].some((reason) => !!reason && REFUSALS.includes(reason));

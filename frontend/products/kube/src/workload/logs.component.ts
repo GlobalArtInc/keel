@@ -191,6 +191,7 @@ export class KubeLogsComponent {
   readonly blocked = input(false);
   readonly name = input('');
   readonly total = input(0);
+  readonly finite = input(false);
 
   readonly chosen = output<LogChoice>();
   readonly interrupted = output<void>();
@@ -394,10 +395,14 @@ export class KubeLogsComponent {
   }
 
   private running({ pod, container }: LogAsk): boolean {
+    const finite = untracked(this.finite);
     return untracked(this.pods).some(
       (candidate) =>
         candidate.name === pod &&
-        candidate.containers.some((found) => found.name === container && found.state !== 'ended'),
+        candidate.containers.some(
+          (found) =>
+            found.name === container && (found.state !== 'ended' || (!found.init && !finite)),
+        ),
     );
   }
 
