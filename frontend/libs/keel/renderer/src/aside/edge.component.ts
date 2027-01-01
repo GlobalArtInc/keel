@@ -69,13 +69,13 @@ interface Grip {
       }
     }
     :host(.held)::before,
-    :host(:focus-visible)::before {
+    :host(:focus-visible:not(.pointed))::before {
       inset-inline-start: 2px;
       width: 4px;
       background: var(--phx-accent);
     }
     :host(.held)::after,
-    :host(:focus-visible)::after {
+    :host(:focus-visible:not(.pointed))::after {
       inset-inline-start: 0;
       width: 8px;
       height: 56px;
@@ -84,7 +84,7 @@ interface Grip {
       background: var(--phx-accent);
       box-shadow: 0 0 0 3px var(--phx-ground);
     }
-    :host(:focus-visible) {
+    :host(:focus-visible:not(.pointed)) {
       outline: 2px solid transparent;
       outline-offset: -2px;
     }
@@ -99,6 +99,7 @@ interface Grip {
     '[attr.aria-valuemax]': 'width.limits().max',
     '[attr.aria-valuetext]': 'spoken()',
     '[class.held]': 'held()',
+    '[class.pointed]': 'pointed()',
     '(pointerdown)': 'grab($event)',
     '(pointermove)': 'drag($event)',
     '(pointerup)': 'release()',
@@ -109,6 +110,8 @@ interface Grip {
     '(keydown.arrowRight)': 'nudge($event, -1)',
     '(keydown.home)': 'place($event, width.limits().min)',
     '(keydown.end)': 'place($event, width.limits().max)',
+    '(keydown)': 'pointed.set(false)',
+    '(blur)': 'pointed.set(false)',
   },
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -117,6 +120,7 @@ export class KeelAsideEdgeComponent {
 
   protected readonly width = inject(KeelAsideWidth);
   protected readonly held = signal(false);
+  protected readonly pointed = signal(false);
   protected readonly spoken = computed(() => {
     const size = this.width.size();
     return size === null ? null : `${size} px`;
@@ -130,6 +134,7 @@ export class KeelAsideEdgeComponent {
       return;
     }
     event.preventDefault();
+    this.pointed.set(true);
     this.host.nativeElement.focus({ preventScroll: true });
     this.host.nativeElement.setPointerCapture?.(event.pointerId);
     this.grip = { x: event.clientX, width, moved: false };
