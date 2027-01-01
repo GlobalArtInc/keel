@@ -659,7 +659,9 @@ cannot take a port of `master.cf`, so the ports are looked at before the file is
 The setup leaves a mark in `/etc/postfix/keel`: `submission-ready` when the services are there, or
 `own-submission`. It removes the first before it changes anything they need and writes either one once postfix
 has been reloaded. While there is neither, as after an update from a release without these services, the
-panel shows the mail as unfinished and its button runs the setup. `uninstall.sh` leaves the services in
+panel shows the mail as unfinished and its button runs the setup. A letter that comes in the second in which
+the setup restarts dovecot is put off by postfix, for about five minutes by itself, so the setup has postfix
+try its queue again at once. `uninstall.sh` leaves the services in
 place with the rest of the mail.
 
 #### The signer

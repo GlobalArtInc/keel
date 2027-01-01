@@ -117,6 +117,7 @@ const UCFQ: &str = "ucfq";
 const DEBCONF: &str = "debconf-set-selections";
 const USERADD: &str = "useradd";
 const POSTMAP: &str = "postmap";
+const POSTQUEUE: &str = "postqueue";
 const DOVECONF: &str = "doveconf";
 const FOR_A_QUESTION: Duration = Duration::from_secs(20);
 const FOR_A_CHANGE: Duration = Duration::from_secs(60);
@@ -366,8 +367,12 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         submission.put_back(setup)?;
         return Err(refused);
     }
+    let is_interrupted = setup.is_stale(&DOVECOT_UNIT)?;
     setup.service(&DOVECOT_UNIT)?;
     setup.service(&POSTFIX_UNIT)?;
+    if is_interrupted && !setup.is_check() && !setup.is_off(&POSTFIX_UNIT)? {
+        try_the_queue_again(setup);
+    }
     submission.finish(setup)?;
     match signer {
         Some(signer) => signer.turn_on(setup),
@@ -398,6 +403,14 @@ fn prepare(setup: &mut Setup<'_>, missing: &[&'static str]) -> Result<(), Fault>
     match missing.contains(&RSPAMD) && is_absent(setup, RSPAMD)? {
         true => signer::keep_the_stock_one_off(setup),
         false => Ok(()),
+    }
+}
+
+fn try_the_queue_again(setup: &mut Setup<'_>) {
+    if let Err(fault) = setup.done(POSTQUEUE, &["-f"], FOR_A_QUESTION) {
+        setup.say(&format!(
+            "a letter that came while dovecot was restarted waits some minutes for the next try of postfix: {fault}"
+        ));
     }
 }
 
@@ -953,6 +966,10 @@ done
             "echo \"postmap $1\" >>\"$here/log\"\necho built >\"$here${1#hash:}.db\"\n",
         ),
         (
+            POSTQUEUE,
+            "echo \"postqueue $1\" >>\"$here/log\"\n[ ! -e \"$here/queue-fails\" ] || exit 1\n",
+        ),
+        (
             DOVECONF,
             r#"[ ! -e "$here/bad-dovecot" ] || { echo "dovecot.conf: bad" >&2; exit 1; }
 if [ "$1" = -c ]; then
@@ -1185,6 +1202,7 @@ postmap hash:/etc/postfix/keel/keel-panel-mailboxes
 postmap hash:/etc/postfix/keel/keel-panel-aliases
 restart dovecot.service
 reload postfix.service
+postqueue -f
 enable keel-mail-filter.service
 start keel-mail-filter.service
 ";
@@ -1327,10 +1345,13 @@ start keel-mail-filter.service
         let failed = room.run(APPLY);
         assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
         assert!(!room.path("dovecot.service.active").exists());
-        room.run(APPLY).unwrap();
+        room.put("queue-fails", "");
+        let said = room.run(APPLY).unwrap();
+        let note = "a letter that came while dovecot was restarted waits";
+        assert!(said.iter().any(|line| line.contains(note)), "{said:?}");
         assert!(room.path("dovecot.service.active").exists());
         let log = room.read("log");
-        let end = "restart dovecot.service\nstart dovecot.service\nreload postfix.service\nenable keel-mail-filter.service\nstart keel-mail-filter.service\n";
+        let end = "restart dovecot.service\nstart dovecot.service\nreload postfix.service\npostqueue -f\nenable keel-mail-filter.service\nstart keel-mail-filter.service\n";
         assert!(log.ends_with(end), "{log}");
         assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }
@@ -1894,7 +1915,7 @@ start keel-mail-filter.service
         assert_eq!(room.read(DROP_IN), sends[1]);
         assert_eq!(
             room.read("log"),
-            "restart dovecot.service\nreload postfix.service\n"
+            "restart dovecot.service\nreload postfix.service\npostqueue -f\n"
         );
         assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }

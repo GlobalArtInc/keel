@@ -216,6 +216,7 @@ switch_account() {
   ctl "keel.account.$1" "id=${OWNERS[alpha.test]}" | jq -e '.data.changed'
 }
 suspended() {
+  local reloads
   must A1 "keel.account.suspend of the account of alpha.test" "done" "refused" \
     switch_account suspend || return 0
   verdict A1 "the account of alpha.test is suspended" "its addresses leave the map of the senders" \
@@ -231,11 +232,25 @@ suspended() {
   fi
   expect_sent A4 "a mailbox of the other account writes to it" \
     465 box@beta.test box@beta.test box@alpha.test
+  reloads=$(dovecot_reloads)
   must A5 "keel.account.resume of that account" "done" "refused" switch_account resume || return 0
   verdict A5 "the account is resumed" "its four addresses are back in the map" "they are not" \
     eventually 30 has_senders alpha.test 4
+  eventually 30 has_reloaded_since "$reloads" && sleep 1
   eventually 30 sends 465 box@alpha.test box@alpha.test box@beta.test || true
   works_from_mail_programs A5
+}
+
+arrives_after_the_restart() {
+  echo '# of an earlier release' >>"$DROP_IN"
+  run_fact systemctl stop dovecot.service
+  smtp_from root box@beta.test box@alpha.test <<<'From: box@beta.test' && eventually 30 is_put_off
+  run_fact systemctl start dovecot.service
+  is_put_off && set_up && grep -F 'restart dovecot.service' work/setup.log && eventually "$PROMPT" arrived
+}
+interrupted() {
+  verdict L1 "a letter that came while dovecot was down, after a setup that restarts dovecot" \
+    "it arrives in $PROMPT s" "it does not" arrives_after_the_restart
 }
 
 asks_json() {
@@ -338,6 +353,7 @@ scenario() {
   addresses
   suspended
   certificate_of_root
+  interrupted
   beside_another_submission
   beside_another_program
   refused

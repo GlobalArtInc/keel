@@ -244,6 +244,12 @@ delivered() {
   [ "$status" -ne 0 ] || cp "$LETTER" "out/logs/letter-$NUMBER.eml"
   return "$status"
 }
+is_put_off() { postqueue -j | jq -e 'select(.queue_name == "deferred")'; }
+dovecot_reloads() {
+  journalctl --sync
+  journalctl -q --no-pager -o cat -u dovecot.service | grep -cF 'SIGHUP received' || true
+}
+has_reloaded_since() { [ "$(dovecot_reloads)" -gt "$1" ]; }
 headers() { sed '/^$/q' "$LETTER" | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n[[:space:]]\+/ /g'; }
 signatures() { headers | grep -i '^dkim-signature:' || true; }
 is_unsigned() { [ -z "$(signatures)" ]; }
