@@ -114,15 +114,15 @@ async fn the_machines_of_a_node_that_was_started_again_run_again_and_four_at_mos
 }
 
 #[tokio::test]
-async fn four_starts_without_an_end_hold_the_others_up_for_a_quarter_of_an_hour_and_no_longer() {
+async fn starts_without_an_end_hold_the_others_up_for_a_quarter_of_an_hour_until_eight_are_open() {
     let site = Site::roomy().await;
-    for number in 0..5 {
+    for number in 0..9 {
         site.runs(&format!("web-{number}")).await;
     }
     site.stand.looked().await;
     site.without_work().await;
     site.node_is_started_again("boot-1");
-    for (seconds, open) in [(0, "4"), (TERM, "4"), (1, "5")] {
+    for (seconds, open) in [(0, "4"), (TERM, "4"), (1, "8"), (TERM + 1, "8")] {
         site.stand.runs_for(seconds).await;
         assert_eq!(site.row(OPEN).await, open, "{seconds}");
     }

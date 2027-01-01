@@ -3635,11 +3635,12 @@ The internal function `vm.machine.autostart` locks the row of the machine, looks
 the boot to `tried_boot` and opens an ordinary operation `start` without a principal; `numbers` keep `isAutostart`. At
 most four operations `start` are open on a node when this look adds one, whoever asked for them, and the other machines
 wait for the next looks. One that was opened more than 15 minutes ago is not counted, so starts without an end do not
-hold up the others; it stays open and goes on. The node keeps its own limit, `starts` in `agent.yaml`, and answers `host.error.busy` above it.
-The event `started` of such an operation has the reason `vm.machine.autostarted`. A refusal ends it like any other, with
-the reason in the history, but `want` stays `running`: the panel does not try again in this boot, and does after the
-next one. A start that was open when the node went down is not doubled. It goes on first, and when the node answers it
-with what it did before, the machine is found off in another boot and started once more.
+hold up the others; it stays open and goes on. No machine is added while eight are open, however old they are. The node
+keeps its own limit, `starts` in `agent.yaml`, and answers `host.error.busy` above it. The event `started` of such an
+operation has the reason `vm.machine.autostarted`. A refusal ends it like any other, with the reason in the history, but
+`want` stays `running`: the panel does not try again in this boot, and does after the next one. A start that was open
+when the node went down is not doubled. It goes on first, and when the node answers it with what it did before, the
+machine is found off in another boot and started once more.
 
 The settings disk of a machine holds the keys, the password and the settings of the customer until the machine has run
 for `seal_after_seconds` without a break. Then it is sealed: written again without the secrets, with the same instance,

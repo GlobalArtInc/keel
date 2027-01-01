@@ -25,6 +25,7 @@ use crate::{disk, machine};
 const AUTOSTART: &str = "vm.machine.autostart";
 pub(crate) const ACCOUNT: &str = "\"vm_machine\".\"account_id\"";
 const AT_ONCE: usize = 4;
+const AT_MOST: usize = 8;
 const COUNTED_FOR: TimeDelta = TimeDelta::minutes(15);
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -87,7 +88,9 @@ pub(crate) async fn look(
     let going = operation::begun_on(&links.db, node, &[OperationKind::Start]).await?;
     let counted_since = links.clock.now() - COUNTED_FOR;
     let counted = going.iter().filter(|open| open.created_at >= counted_since);
-    let mut free = AT_ONCE.saturating_sub(counted.count());
+    let mut free = AT_ONCE
+        .saturating_sub(counted.count())
+        .min(AT_MOST.saturating_sub(going.len()));
     if free == 0 {
         return Ok(());
     }
