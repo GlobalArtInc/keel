@@ -334,10 +334,6 @@ impl row::Model {
         self.numbers.get(STOPPER).and_then(Value::as_str)
     }
 
-    pub(crate) fn is_way_forward(&self) -> bool {
-        !self.is_deletion() && (!self.is_creation() || self.is_powering_off())
-    }
-
     pub(crate) fn asked_by(&self) -> Option<&str> {
         self.stopper()
             .filter(|_| self.is_powering_off())

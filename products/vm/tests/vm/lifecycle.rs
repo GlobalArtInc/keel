@@ -253,6 +253,68 @@ async fn a_machine_that_is_busy_when_its_account_is_deleted_ends_that_first_and_
 }
 
 #[tokio::test]
+async fn a_creation_the_node_does_not_take_back_is_followed_by_one_deletion_and_no_more() {
+    let kept = "create failed stop vm.machine.error.epoch";
+    for (refusals, end) in [
+        (
+            3,
+            format!("stopped deleted | {kept}, delete done drop - | created,failed,deleted"),
+        ),
+        (
+            6,
+            format!(
+                "error deleted | {kept}, delete failed stop vm.machine.error.still_on | \
+                 created,failed,failed"
+            ),
+        ),
+    ] {
+        let site = Site::roomy().await;
+        let hypervisor = site.stand.node.hypervisor();
+        site.refuses_the_rules_once_it_started();
+        for _ in 0..refusals {
+            let refused = HypervisorError::Refused("the power stays on".to_owned());
+            hypervisor.fail_next(HypervisorCall::Destroy, refused, Break::Before);
+        }
+        let mut held = held_at(hypervisor, HypervisorCall::Destroy);
+        let machine = site.machine("web", json!({})).await;
+        held.is_reached().await;
+        site.loses_the_account().await;
+        held.let_go();
+        site.comes_to(machine, &end).await;
+        site.stand.looked().await;
+        assert_eq!(site.power(machine).await, end);
+        if refusals == 3 {
+            assert_eq!(site.row(ADDRESSES).await, "resting");
+            site.is_off_the_node(machine);
+            site.nothing_is_left(1).await;
+        }
+    }
+
+    let site = Site::roomy().await;
+    let node = Arc::clone(&site.stand.node);
+    let act = move |_: &FakeHypervisor| node.unplug();
+    let hypervisor = site.stand.node.hypervisor();
+    hypervisor.before_call(HypervisorCall::Domain, 1, act);
+    let machine = site.machine("web", json!({})).await;
+    site.comes_to(machine, "creating running | create running net - | created")
+        .await;
+    site.loses_the_account().await;
+    let goes_back = "creating deleted | create running trash - | created";
+    site.comes_to(machine, goes_back).await;
+    for _ in 0..3 {
+        let failed = HypervisorError::Refused("the disk of the node fails".to_owned());
+        hypervisor.fail_next(HypervisorCall::Domain, failed, Break::Before);
+    }
+    site.stand.node.plug();
+    let end = "stopped deleted | create failed trash host.error.io, delete done drop - | \
+               created,failed,deleted";
+    site.comes_to(machine, end).await;
+    assert_eq!(site.row(ADDRESSES).await, "resting");
+    site.is_off_the_node(machine);
+    site.nothing_is_left(1).await;
+}
+
+#[tokio::test]
 async fn a_creation_the_node_has_not_heard_of_goes_with_its_account_at_once() {
     let site = Site::roomy().await;
     site.without_work().await;

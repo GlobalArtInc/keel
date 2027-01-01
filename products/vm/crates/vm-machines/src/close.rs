@@ -198,7 +198,7 @@ pub(crate) async fn ended<P: Send + Sync + 'static>(
     machine: &machine::Model,
 ) -> Result<()> {
     operation::keep(call.tx()?, open.clone()).await?;
-    if machine.want != DELETED || !open.is_way_forward() {
+    if machine.want != DELETED || open.is_deletion() {
         return Ok(());
     }
     let asked_by = open.stopper().map(|id| open.number(STOPPER, id));

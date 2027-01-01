@@ -3568,7 +3568,10 @@ every machine and then, in one transaction, deletes the secrets, writes `want`, 
 - opens an operation `delete` for a machine without an open one;
 - takes a creation that did not come to `start` back, at once when the node has not heard of the machine;
 - leaves an operation that already takes the machine away as it is;
-- has any other operation power the machine off, and the transaction that ends it, well or not, opens the `delete`.
+- has any other operation power the machine off.
+
+The transaction that ends an operation while the machine is still there, well or not, opens the `delete`, also when the
+node refused to take a creation back. Only a `delete` the node refuses is not followed by another.
 
 The account goes right after it, and its limits with it. The machines keep its number until the node confirms, as in
 any deletion, and so do their addresses; an administrator finds them in the list meanwhile. The card of such a machine
