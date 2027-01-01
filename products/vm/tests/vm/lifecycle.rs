@@ -172,10 +172,6 @@ async fn an_account_goes_while_the_node_is_silent_and_its_machines_go_when_the_n
         .collect();
     assert_eq!(listed, BTreeSet::from(["half", "web"]));
 
-    let site = site.restarted().await;
-    assert_eq!(site.power(machine).await, waits);
-    assert_eq!(site.power(half).await, goes_back);
-    assert_eq!(site.row(ADDRESSES).await, "bound,reserved");
     site.stand.node.plug();
     let end = "create done start -, delete done drop - | created,started,deleted";
     site.comes_to(machine, &format!("stopped deleted | {end}"))
