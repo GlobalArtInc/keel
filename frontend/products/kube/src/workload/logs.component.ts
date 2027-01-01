@@ -334,7 +334,7 @@ export class KubeLogsComponent {
   }
 
   private single(choice: LogChoice, pod: string): Observable<KeelLogLine> {
-    const follow = this.follower();
+    const follow = this.follower(false);
     return follow(
       { ...choice, pod },
       1,
@@ -351,7 +351,7 @@ export class KubeLogsComponent {
   }
 
   private merged(choice: LogChoice): Observable<readonly KeelLogLine[]> {
-    const follow = this.follower();
+    const follow = this.follower(true);
     const { container, previous } = choice;
     const pods$ = this.listed.pipe(
       startWith(undefined),
@@ -368,12 +368,12 @@ export class KubeLogsComponent {
     });
   }
 
-  private follower(): (ask: LogAsk, streams: number) => MergedFeed {
+  private follower(patient: boolean): (ask: LogAsk, streams: number) => MergedFeed {
     const source = this.source();
     const { since, until } = boundsOf(this.period());
     return (ask, streams) => (report) =>
       followLog(
-        { previous: ask.previous, until },
+        { previous: ask.previous, until, patient: patient && !ask.previous && until === null },
         {
           retried: this.retried,
           note: (text) => report.note(text),

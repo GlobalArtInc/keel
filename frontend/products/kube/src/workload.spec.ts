@@ -635,4 +635,24 @@ describe('the page of a workload', () => {
       { id: 'wl_1', pod: SICK_POD, container: 'checkout', previous: true },
     ]);
   });
+
+  it('opens the quiet stream of one of all pods again', async () => {
+    const { client, screen, fixture } = await render(HEALTHY);
+    screen.selectTab(2);
+    await settle(fixture);
+    jest.useFakeTimers();
+
+    client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    client.feed(WORKLOAD_LOG).next({ at: null, level: 'debug', text: 'quiet' });
+    client.feed(WORKLOAD_LOG).complete();
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+
+    expect(client.streams).toHaveLength(4);
+    expect(client.streams[3].params).toMatchObject({
+      pod: HEALTHY.pods[2].name,
+      since: '2026-12-25T17:00:00.000Z',
+    });
+    expect(client.callsOf(WORKLOAD_GET)).toHaveLength(1);
+    jest.useRealTimers();
+  });
 });

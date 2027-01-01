@@ -37,6 +37,7 @@ interface Followed {
   note: string | null;
   noted: number;
   gone: boolean;
+  answered: boolean;
   time: number;
   subscription: Subscription;
 }
@@ -102,14 +103,24 @@ export function mergeLogs(
     };
     const deadline = setTimeout(flush, FIRST_MAX_MS);
 
+    const settle = (): void => {
+      if (!first) {
+        return;
+      }
+      clearTimeout(quiet);
+      if (followed.size > 0 && [...followed.values()].every((stream) => stream.answered)) {
+        quiet = setTimeout(flush, QUIET_MS);
+      }
+    };
+
     const take = (stream: Followed, line: KeelLogLine): void => {
       if (line.time) {
         stream.time = new Date(line.time).getTime() || stream.time;
       }
       held.push({ at: stream.time, line });
+      stream.answered = true;
       if (first) {
-        clearTimeout(quiet);
-        quiet = setTimeout(flush, QUIET_MS);
+        settle();
       } else {
         batch ??= setTimeout(flush, BATCH_MS);
       }
@@ -135,6 +146,7 @@ export function mergeLogs(
         note: null,
         noted: 0,
         gone: false,
+        answered: false,
         time: 0,
         subscription: new Subscription(),
       };
@@ -145,6 +157,10 @@ export function mergeLogs(
       )({
         phase: (phase) => {
           stream.phase = phase;
+          if (!stream.answered && phase !== 'live') {
+            stream.answered = true;
+            settle();
+          }
           if (phase === 'waiting' || phase === 'broken' || phase === 'ended') {
             host.interrupted();
           }
@@ -185,6 +201,7 @@ export function mergeLogs(
           start(pod, streams);
         }
       }
+      settle();
       tell();
     };
 
