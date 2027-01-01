@@ -3540,8 +3540,17 @@ The card and the list say with `operation.willStop` that the machine will be off
 without an open operation and is still meant to run has `leftOff.meantToRun` in both, and only such a one is offered to
 be powered off while it is off: the stop writes `want`, and the panel does not start the machine by itself any more.
 
+A start that waited in the queue or after a failure looks again at what may have changed since it was opened. Under the
+locks of the operation and of the machine the steps `net` and `start` ask whether the machine has `hold`,
+`vm.machine.error.held`, and whether its account and every one above it are active,
+`vm.machine.error.out_of_service`. A start that may not go on ends as `failed` with that reason before the node is told
+anything, and the machine stays as it was. The same is asked before every repeat of `vm.machine.start`. By then an
+earlier call may have reached the node, so the machine is `stopped` when `vm.host.inventory` shows it off or not at all
+and `unknown` otherwise. `want` stays as it is, and when it says by then that the machine is to be off, `off` follows
+instead of the refusal. A creation is not asked.
+
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
-A refusal ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless
+A refusal of the node ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless
 it was the panel that started it, as told below. It is
 `stopped` when the node said that it did not start it, `vm.machine.error.refused`, or shows it off or not at all in
 `vm.host.inventory`, and `unknown` otherwise. A stop that was asked for in the meantime makes the refusal of a start no

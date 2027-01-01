@@ -10,6 +10,7 @@ use crate::close::{
 use crate::falls::{Falls, fell};
 use crate::history::EventKind;
 use crate::operation::{self, DONE, OperationKind, Stage, row};
+use crate::power::ban;
 use crate::state::State;
 use crate::{machine, secret};
 
@@ -34,6 +35,10 @@ pub(crate) enum Change {
     Refuse {
         error: String,
         detail: Option<String>,
+        #[serde(rename = "isOff")]
+        is_off: bool,
+    },
+    Banned {
         #[serde(rename = "isOff")]
         is_off: bool,
     },
@@ -113,6 +118,19 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
         return changed_back(call, open, change).await;
     }
     let is_before_the_power = !open.has_come_to_the_power();
+    let is_on_the_way = matches!(
+        change,
+        Change::Step {
+            step: Stage::Net | Stage::Start
+        }
+    );
+    if is_before_the_power && is_on_the_way && open.kind()? == OperationKind::Start {
+        let machine = held(tx, &open).await?;
+        if let Some(error) = ban(tx, &machine.id).await? {
+            let is_off = machine.state == State::Stopped.as_str();
+            return banned(call, open, &machine, error, is_off).await;
+        }
+    }
     let next = match change {
         Change::Silent { is_silent } => {
             if !is_before_the_power {
@@ -126,6 +144,15 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
             detail,
             is_off,
         } => return refused(call, open, error, detail.clone(), *is_off).await,
+        Change::Banned { is_off } if open.kind()? == OperationKind::Start => {
+            let machine = held(tx, &open).await?;
+            return match ban(tx, &machine.id).await? {
+                Some(error) if !open.is_powering_off() => {
+                    banned(call, open, &machine, error, *is_off).await
+                }
+                _ => Ok(direction(&open)),
+            };
+        }
         Change::Cancel if open.is_committed() => return Ok(direction(&open)),
         Change::Cancel => {
             let left = cancelled(call, open).await?;
@@ -193,6 +220,25 @@ async fn refused(
         wants(tx, &open.machine_id, State::Stopped.as_str()).await?;
     }
     left(call, open.refused(error, detail), state, error).await?;
+    Ok(Verdict::Ended)
+}
+
+async fn banned(
+    call: &Call<OperationChange>,
+    open: row::Model,
+    machine: &machine::Model,
+    error: &str,
+    is_off: bool,
+) -> Result<Verdict> {
+    if !machine.is_meant_to_run() {
+        return kept(call.tx()?, at(open, Stage::Off)?).await;
+    }
+    let state = if is_off {
+        State::Stopped
+    } else {
+        State::Unknown
+    };
+    left(call, open.refused(error, None), state, error).await?;
     Ok(Verdict::Ended)
 }
 

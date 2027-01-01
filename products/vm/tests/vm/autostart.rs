@@ -16,7 +16,7 @@ pub const AGAIN: &str = "running running | create done start -, start done start
     created,started,stopped,started";
 const OPEN: &str = "SELECT count(*)::text FROM vm_operation \
     WHERE kind = 'start' AND ended_at IS NULL";
-const WORK_AGAIN: &str = "DROP TRIGGER vm_test_hold ON task_job";
+pub const WORK_AGAIN: &str = "DROP TRIGGER vm_test_hold ON task_job";
 const STARTED: &str = "SELECT concat_ws(' ', reason, principal IS NULL, operation_id IS NOT NULL) \
     FROM vm_machine_event WHERE kind = 'started' ORDER BY id DESC LIMIT 1";
 

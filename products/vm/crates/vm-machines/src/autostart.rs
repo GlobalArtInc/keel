@@ -22,7 +22,7 @@ use crate::view::within_transaction;
 use crate::{disk, machine};
 
 const AUTOSTART: &str = "vm.machine.autostart";
-const ACCOUNT: &str = "\"vm_machine\".\"account_id\"";
+pub(crate) const ACCOUNT: &str = "\"vm_machine\".\"account_id\"";
 const AT_ONCE: usize = 4;
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
