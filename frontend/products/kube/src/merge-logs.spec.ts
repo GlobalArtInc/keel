@@ -1,6 +1,7 @@
 import type { KeelLogLine } from '@globalart/keel/log';
+import type { LogLine } from '@globalart/keel/meta';
 import { BehaviorSubject, Subject, type Subscription } from 'rxjs';
-import type { LogPhase } from './workload/follow-log';
+import { RECONNECT_MIN_MS, followLog, type LogPhase } from './workload/follow-log';
 import { podLabels } from './workload/format';
 import {
   BATCH_MS,
@@ -70,6 +71,30 @@ describe('the merged log of pods', () => {
     jest.advanceTimersByTime(1);
 
     expect(batches).toEqual([['b2 first', 'a1 third', 'a1 its tail', 'b2 same moment']]);
+  });
+
+  it('starts the quiet pause of the first batch when every pod has answered', () => {
+    const { pod, batches } = merge(['shop-api-a1', 'shop-api-b2']);
+
+    pod('shop-api-a1').lines.next(at(2, 'early answer'));
+    jest.advanceTimersByTime(QUIET_MS * 3);
+    pod('shop-api-b2').report.phase('ended');
+    jest.advanceTimersByTime(QUIET_MS - 1);
+    expect(batches).toEqual([]);
+    jest.advanceTimersByTime(1);
+
+    expect(batches).toEqual([['a1 early answer']]);
+  });
+
+  it('does not hold the first batch for a silent pod longer than two seconds', () => {
+    const { pod, batches } = merge(['shop-api-a1', 'shop-api-b2']);
+
+    pod('shop-api-a1').lines.next(at(2, 'alone'));
+    jest.advanceTimersByTime(FIRST_MAX_MS - 1);
+    expect(batches).toEqual([]);
+    jest.advanceTimersByTime(1);
+
+    expect(batches).toEqual([['a1 alone']]);
   });
 
   it('waits no longer than two seconds for the first batch', () => {
@@ -156,6 +181,43 @@ describe('the merged log of pods', () => {
     expect(pod('shop-db-0').lines.observed).toBe(false);
     expect(pod('shop-db-1').lines.observed).toBe(false);
     expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a quiet stream of a pod', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('is opened again from the last time and does not end', () => {
+    jest.useFakeTimers();
+    const opened: Subject<LogLine>[] = [];
+    const since: (string | null)[] = [];
+    const phases: LogPhase[] = [];
+    const lines: string[] = [];
+    const subscription = followLog(
+      { previous: false, until: null, patient: true },
+      {
+        retried: new Subject<void>(),
+        open: (from) => {
+          since.push(from);
+          opened.push(new Subject<LogLine>());
+          return opened[opened.length - 1];
+        },
+        allowed: () => Promise.resolve(true),
+        refusal: () => false,
+        phase: (phase) => phases.push(phase),
+        note: () => undefined,
+      },
+    ).subscribe((line) => lines.push(line.text));
+
+    opened[0].next({ at: '2026-12-25T17:00:01Z', level: 'info', text: 'one' });
+    opened[0].next({ at: null, level: 'debug', text: 'quiet for a while' });
+    opened[0].complete();
+    jest.advanceTimersByTime(RECONNECT_MIN_MS);
+
+    expect(since).toEqual([null, '2026-12-25T17:00:01.000Z']);
+    expect(phases).toEqual(['live']);
+    expect(lines).toEqual(['one']);
+    subscription.unsubscribe();
   });
 });
 
