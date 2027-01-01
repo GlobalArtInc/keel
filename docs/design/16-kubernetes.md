@@ -608,6 +608,13 @@ and `since` for what came after a moment, at most 5000 lines of it. `previous` i
 are named in the audit when they open, look at the stored connection every 3 seconds and close when
 its address, key, rights or namespaces have changed or cannot be checked.
 
+On the page of a workload with more than one pod the log starts with all of them. The server does not
+change: the panel opens one `kube.workload.log` per pod and merges the lines by their time, each line
+named after its pod. The first lines come as one batch, later batches every 250 ms, and the order
+between batches is not repaired. At most 20 pods are followed at once, 4 when the panel is served over
+HTTP/1.1, and `tail` is lowered so that together they bring about 1500 lines, or 10000 with a period.
+A pod that appears joins the same log; a pod that leaves is read until its stream stops.
+
 **The terminal of a pod**, `kube.pod.terminal`, is a byte stream (`r.pipe`,
 [05-modules.md](05-modules.md)) of level `admin` with a permission of its own. It takes the address
 of the pod as `id`, `container` and `shell`, which must both be named because the audit repeats

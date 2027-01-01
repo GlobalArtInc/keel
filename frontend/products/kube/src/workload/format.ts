@@ -390,3 +390,26 @@ export function eventText(event: EventView, workload: string, t: Translate): str
       : event.name;
   return `${short}: ${text}`;
 }
+
+const LABEL_MAX = 14;
+const NUMBERED = /-\d+$/;
+
+function shortened(name: string): string {
+  return name.length > LABEL_MAX ? `…${name.slice(1 - LABEL_MAX)}` : name;
+}
+
+export function podLabels(names: readonly string[]): Map<string, string> {
+  const ends = new Map(
+    names
+      .filter((name) => !NUMBERED.test(name))
+      .map((name) => [name, name.slice(name.lastIndexOf('-') + 1)]),
+  );
+  const seen = [...ends.values()];
+  return new Map(
+    names.map((name) => {
+      const end = ends.get(name);
+      const own = end !== undefined && seen.indexOf(end) === seen.lastIndexOf(end);
+      return [name, shortened(own ? end : name)];
+    }),
+  );
+}

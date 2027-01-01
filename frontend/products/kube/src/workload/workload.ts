@@ -114,6 +114,8 @@ export const KEYS = {
   logPod: `${VIEW}.logs.pod`,
   logContainer: `${VIEW}.logs.container`,
   logPrevious: `${VIEW}.logs.previous`,
+  logAll: `${VIEW}.logs.all`,
+  logSome: `${VIEW}.logs.some`,
   logRefused: `${VIEW}.logs.refused`,
   logNoPod: `${VIEW}.logs.none`,
   restartTitle: `${VIEW}.confirm.restartTitle`,
@@ -268,6 +270,12 @@ export interface WorkloadDone {
 }
 
 export interface LogChoice {
+  pod: string | null;
+  container: string;
+  previous: boolean;
+}
+
+export interface LogAsk {
   pod: string;
   container: string;
   previous: boolean;
@@ -288,14 +296,19 @@ export interface LogPod {
 export interface LogSource {
   func: string;
   id: string;
-  params(choice: LogChoice, since: string | null): Record<string, unknown>;
+  params(choice: LogAsk, since: string | null, tail: number | null): Record<string, unknown>;
 }
 
 export function workloadLog(id: string): LogSource {
   return {
     func: WORKLOAD_LOG,
     id,
-    params: (choice, since) => (since === null ? { id, ...choice } : { id, ...choice, since }),
+    params: (choice, since, tail) => ({
+      id,
+      ...choice,
+      ...(since === null ? {} : { since }),
+      ...(tail === null ? {} : { tail }),
+    }),
   };
 }
 
