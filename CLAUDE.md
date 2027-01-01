@@ -2,8 +2,7 @@
 
 Keel is the framework every product of the line is built on. Read `docs/design/01-overview.md`
 before touching anything; the rest of `docs/design/` is the specification, and `docs/plan.md` is
-the order of work. When code and design disagree, fix one of them in the same change. Where the
-work stopped and what comes next is in `HANDOFF.md`.
+the order of work. When code and design disagree, fix one of them in the same change.
 
 ## Rules
 
