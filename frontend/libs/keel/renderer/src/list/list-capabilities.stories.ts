@@ -260,9 +260,18 @@ function longNameRow(id: string, name: string) {
 }
 
 const LONG_NAME_ROWS = [
-  longNameRow('l0', 'shop-monitoring-stack-alertmanager-with-a-long-name-0'),
-  longNameRow('l1', 'shop-monitoring-stack-alertmanager-with-a-long-name-1'),
-  longNameRow('l2', 'shop-monitoring-stack-alertmanager-with-a-long-name-2'),
+  longNameRow(
+    'l0',
+    'shop-monitoring-stack-alertmanager-with-a-very-long-name-for-the-second-region-0',
+  ),
+  longNameRow(
+    'l1',
+    'shop-monitoring-stack-alertmanager-with-a-very-long-name-for-the-second-region-1',
+  ),
+  longNameRow(
+    'l2',
+    'shop-monitoring-stack-alertmanager-with-a-very-long-name-for-the-second-region-2',
+  ),
 ];
 
 const LONG_NAMES: Descriptor = {
@@ -605,7 +614,9 @@ export const LongNamesFit: Story = {
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const name = await canvas.findByText('shop-monitoring-stack-alertmanager-with-a-long-name-0');
+    const name = await canvas.findByText(
+      'shop-monitoring-stack-alertmanager-with-a-very-long-name-for-the-second-region-0',
+    );
     const clipped = clippingAncestor(name);
     await expect(clipped.scrollWidth).toBeGreaterThan(clipped.clientWidth);
     for (const label of ['Name', 'Type', 'Value', 'TTL', 'Owner']) {
