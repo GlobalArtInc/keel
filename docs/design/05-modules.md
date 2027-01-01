@@ -3553,7 +3553,7 @@ A suspended account takes the power from its machines and from those of every ac
 module goes over them by id in one transaction, each under the locks a stop takes: it writes `hold` and `want`,
 `stopped`, and does what `vm.machine.stop` does, a new operation or `power_off` in the open one, so a machine that is
 being made or started at that moment ends whole and off. A creation that goes back, a machine in `error` and one that
-is meant to be deleted get no operation. A start is refused at once with `vm.machine.error.out_of_service`, whoever
+is meant to be deleted get no operation, nor does one that was held and off before. A start is refused at once with `vm.machine.error.out_of_service`, whoever
 asks, also before the module has heard of the suspension: it reads the chain of accounts under the lock of the machine.
 `held_by_account` remembers that the `hold` is the work of a suspension. `on_resume` takes away only such a `hold`, and
 only from machines whose whole chain is in service again, so a machine below another suspended account stays held. It
@@ -3571,8 +3571,9 @@ every machine and then, in one transaction, deletes the secrets, writes `want`, 
 - has any other operation power the machine off, and the transaction that ends it, well or not, opens the `delete`.
 
 The account goes right after it, and its limits with it. The machines keep its number until the node confirms, as in
-any deletion, and so do their addresses; an administrator sees them meanwhile. What the node refuses for good is left
-in `error` for an administrator to delete again.
+any deletion, and so do their addresses; an administrator finds them in the list meanwhile. The card of such a machine
+and another `vm.machine.delete` of it answer `keel.error.not_found`, since the kernel lets nobody reach a row by its
+number once its account is gone, so what the node refuses for good stays in `error` with its address.
 
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal of the node ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless

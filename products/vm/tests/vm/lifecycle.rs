@@ -1,11 +1,13 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::types::ErrorCode;
 use keel_testkit::{Who, tokio};
-use keel_vm_agent::hypervisor::HypervisorError;
+use keel_vm_agent::hypervisor::{DomainState, Hypervisor, HypervisorError};
 use keel_vm_agent::testing::{Break, FakeHypervisor, HypervisorCall};
 
 use crate::create::{Site, error};
-use crate::power::{START, STOP};
+use crate::power::{LIST, START, STOP};
 use crate::run::RUNNING;
 use crate::support::{data, eventually, execute, rows};
 use crate::undo::held_at;
@@ -65,8 +67,8 @@ async fn the_machines_at_or_below_a_suspended_account_go_off_and_start_by_hand_o
     let machine = site.machine("web", json!({})).await;
     site.becomes(machine, RUNNING).await;
     let banned = site.machine("banned", json!({ "start": false })).await;
-    site.comes_to(banned, "stopped stopped | create done net - | created")
-        .await;
+    let banned_off = "stopped stopped | create done net - | created";
+    site.comes_to(banned, banned_off).await;
     let ban = format!("UPDATE vm_machine SET hold = TRUE WHERE id = '{banned}'");
     execute(&site.stand.panel, &ban).await;
     let own = json!({ "name": "own", "memoryMib": 512, "pool6": null });
@@ -79,8 +81,6 @@ async fn the_machines_at_or_below_a_suspended_account_go_off_and_start_by_hand_o
     let off = "stopped stopped | create done start -, stop done off - | \
                created,started,suspended,stopped";
     site.comes_to(machine, off).await;
-    let banned_off = "stopped stopped | create done net -, stop done off - | created,stopped";
-    site.comes_to(banned, banned_off).await;
     site.on_hold(&["banned", "web"]).await;
     assert!(!site.is_on(machine));
     assert!(site.is_on(own));
@@ -125,7 +125,9 @@ async fn a_machine_whose_account_is_suspended_while_it_is_made_or_started_ends_o
         held.let_go();
         site.comes_to(machine, &format!("stopped stopped | {end}"))
             .await;
-        assert!(!site.is_on(machine));
+        let found = site.stand.node.hypervisor().domain(machine.into());
+        let state = found.map(|domain| domain.state);
+        assert_ne!(state, Ok(DomainState::Running));
     }
 
     let site = Site::roomy().await;
@@ -162,9 +164,13 @@ async fn an_account_goes_while_the_node_is_silent_and_its_machines_go_when_the_n
     site.comes_to(half, goes_back).await;
     assert_eq!(site.row(SECRETS).await, "0");
     assert_eq!(site.row(ADDRESSES).await, "bound,reserved");
-    for (id, name) in [(machine, "web"), (half, "half")] {
-        assert_eq!(site.card(Who::Admin, id).await["name"], json!(name));
-    }
+    let list = site.stand.panel.call(Who::Admin, LIST, json!({})).await;
+    let listed = data(&list)["data"].as_array().expect("machines");
+    let listed: BTreeSet<&str> = listed
+        .iter()
+        .filter_map(|row| row["name"].as_str())
+        .collect();
+    assert_eq!(listed, BTreeSet::from(["half", "web"]));
 
     let site = site.restarted().await;
     assert_eq!(site.power(machine).await, waits);

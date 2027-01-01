@@ -64,7 +64,7 @@ async fn held_off(
         return Ok(());
     }
     let tx = call.tx()?;
-    let is_off_already = machine.held_by_account
+    let is_off_already = machine.hold
         && machine.state == State::Stopped.as_str()
         && machine.want == State::Stopped.as_str();
     wants(tx, &machine.id, State::Stopped.as_str()).await?;
