@@ -14,6 +14,11 @@ pub(crate) struct Inventory<'a> {
     is_over: bool,
 }
 
+pub(crate) struct Told<'a> {
+    pub(crate) machines: HashMap<Id, &'a MachineSeen>,
+    pub(crate) is_node_stopping: bool,
+}
+
 impl<'a> Inventory<'a> {
     pub(crate) fn of(links: &'a Links, node: Id) -> Self {
         Self {
@@ -49,7 +54,7 @@ impl<'a> Inventory<'a> {
         &mut self,
         last: Id,
         boot: Option<&str>,
-    ) -> Result<Option<HashMap<Id, &MachineSeen>>> {
+    ) -> Result<Option<Told<'_>>> {
         let node = self.node;
         let Some(pages) = self.through(last).await? else {
             return Ok(None);
@@ -59,9 +64,10 @@ impl<'a> Inventory<'a> {
             return Ok(None);
         }
         let machines = pages.iter().flat_map(|page| &page.machines);
-        Ok(Some(
-            machines.map(|machine| (machine.id, machine)).collect(),
-        ))
+        Ok(Some(Told {
+            machines: machines.map(|machine| (machine.id, machine)).collect(),
+            is_node_stopping: pages.iter().any(|page| page.stopping),
+        }))
     }
 
     async fn ask(&mut self) -> Result<()> {
