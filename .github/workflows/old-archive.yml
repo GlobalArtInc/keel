@@ -1,0 +1,73 @@
+name: Archive of an old release
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'hack/old-archive.sh'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release whose archive is taken
+        default: 0.6.2
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: old-archive-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  archive:
+    name: an installation of the release and its backup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      VERSION: ${{ inputs.version || '0.6.2' }}
+
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+
+      - name: Take the archive
+        run: |
+          mkdir old-archive
+          hack/old-archive.sh "$VERSION" "old-archive/keel-$VERSION.tar.zst"
+
+      - name: Keep the archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: old-archive
+          path: old-archive
+          compression-level: 0
+          retention-days: 30
+          if-no-files-found: error
