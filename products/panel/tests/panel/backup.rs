@@ -819,6 +819,54 @@ async fn a_restore_names_the_mailboxes_of_the_backup_the_panel_has_no_more() {
 }
 
 #[tokio::test]
+async fn a_restore_leaves_the_document_root_of_a_site_of_another_account_in_place() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, root) = hosted(&harness, &site).await;
+    let blog = root.join("blog");
+    symlink("elsewhere", &blog).expect("a link");
+    let backup = backed_up(&harness, &site_id).await;
+    fs::remove_file(&blog).expect("the link goes");
+    let user = rows(&harness, "SELECT id FROM hosting_user")
+        .await
+        .remove(0);
+    let asked = json!({ "user": user, "domain": "blog.example.org", "root": "public/blog" });
+    let other = created(&harness, "hosting.site.create", asked).await;
+    state_is(&harness, "hosting_site", &other, "active").await;
+    let team = create(&harness, Who::A2, "team").await;
+    state_becomes(&harness, &team, "active").await;
+
+    let a2 = harness.fixtures().accounts.a2;
+    let of_another_account =
+        format!("UPDATE hosting_site SET account_id = '{a2}' WHERE id = '{other}'");
+    let in_a_home_below = format!(
+        "WITH moved AS (UPDATE hosting_user SET home = (SELECT home FROM hosting_user WHERE id = '{user}') || '/public' WHERE id = '{team}') UPDATE hosting_site SET user_id = '{team}', root = 'blog' WHERE id = '{other}'"
+    );
+    for change in [of_another_account, in_a_home_below] {
+        execute(&harness, &change).await;
+        let pick = json!({ "id": backup["id"] });
+        let reply = harness.call(Who::A1, "hosting.backup.restore", pick).await;
+        let task = data(&reply)["task"]["id"].as_str().expect("a task");
+        let ended = format!(
+            "SELECT state || ' ' || coalesce(error_json::text, '') FROM task_job WHERE id = '{task}'"
+        );
+        eventually("the restore stops and names the directory", async || {
+            let seen = rows(&harness, &ended).await.join("");
+            seen.starts_with("failed ") && seen.contains("public/blog: ")
+        })
+        .await;
+        assert!(blog.join("index.html").is_file(), "{change}");
+        let names = fs::read_dir(&root).expect("the root");
+        let aside = names
+            .map(|entry| entry.expect("an entry").file_name())
+            .filter(|name| name.to_string_lossy().contains(".before-restore-"))
+            .count();
+        assert_eq!(aside, 0, "{change}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_backup_cut_by_a_restart_becomes_an_error_that_can_be_deleted() {
     let site = Site::new();
     let harness = panel(&site, None).await;

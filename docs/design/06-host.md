@@ -1741,6 +1741,16 @@ to be moved by hand; it never falls back to a rename that could replace somethin
 error on the way begins with the path of the entry: from the home for a file of the site, from the top of the
 archive for the rest.
 
+A directory that is the document root of another site, or has one below it, is neither removed, not even an
+empty one, nor renamed: `unpack` stops at that entry with `host.error.io` and says to give the other site
+another root or to put the files back from the downloaded backup. What was written before that entry stays.
+The agent knows no sites, so the panel sends `inner_roots`, the roots of all sites of the server that lie
+below the root of this one, whoever owns them, as paths from that root; `Sites::roots_below` finds them by the
+homes the panel recorded. They are compared part by part, like the paths of the archive. The field is left out
+when there are none. An agent from before this field refuses a request with it before it touches anything,
+with `host.error.outdated` on a node of another version and `host.error.args` otherwise; without it an agent
+restores as before.
+
 The mail of an archive, everything under `mail/`, holds directories and regular files alone. All mailboxes
 of the server belong to one user of the system, so nothing in a mailbox may lead out of it. `pack` leaves
 out whatever else lies in a maildir, a link above all. `unpack` never writes such an entry, a hard link

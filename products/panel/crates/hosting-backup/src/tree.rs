@@ -363,7 +363,7 @@ pub(crate) fn unpack<R: Read>(
             settle(&dir, placement.uid, placement.gid, mode)?;
         }
         EntryType::Regular => {
-            clear(&parent, last, aside)?;
+            clear(&parent, last, relative, aside)?;
             let file = File::from(at::openat(
                 &parent,
                 *last,
@@ -381,7 +381,7 @@ pub(crate) fn unpack<R: Read>(
             let Some(target) = entry.link_name()? else {
                 return Ok(false);
             };
-            clear(&parent, last, aside)?;
+            clear(&parent, last, relative, aside)?;
             at::symlinkat(target.as_ref(), &parent, *last)?;
             let stat = at::statat(&parent, *last, AtFlags::SYMLINK_NOFOLLOW)?;
             if stat.st_uid != placement.uid || stat.st_gid != placement.gid {
@@ -407,25 +407,58 @@ fn settle(file: &File, uid: u32, gid: u32, mode: u32) -> io::Result<()> {
     file.set_permissions(Permissions::from_mode(mode))
 }
 
-fn clear(parent: &OwnedFd, name: &OsStr, aside: &mut Aside<'_>) -> io::Result<()> {
+fn clear(parent: &OwnedFd, name: &OsStr, relative: &Path, aside: &mut Aside<'_>) -> io::Result<()> {
     match lookup(parent, name)?.map(|stat| FileType::from_raw_mode(stat.st_mode)) {
         None => Ok(()),
-        Some(FileType::Directory) => match at::unlinkat(parent, name, AtFlags::REMOVEDIR) {
-            Err(Errno::NOTEMPTY | Errno::EXIST) => aside.take(parent, name),
-            removed => Ok(removed?),
-        },
+        Some(FileType::Directory) => {
+            aside.refuse_a_root(relative)?;
+            match at::unlinkat(parent, name, AtFlags::REMOVEDIR) {
+                Err(Errno::NOTEMPTY | Errno::EXIST) => aside.take(parent, name),
+                removed => Ok(removed?),
+            }
+        }
         Some(_) => Ok(at::unlinkat(parent, name, AtFlags::empty())?),
     }
 }
 
 pub(crate) struct Aside<'d> {
     day: &'d str,
+    roots: &'d [PathBuf],
     pub(crate) name: Option<OsString>,
 }
 
 impl<'d> Aside<'d> {
     pub(crate) fn on(day: &'d str) -> Self {
-        Self { day, name: None }
+        Self::among(day, &[])
+    }
+
+    pub(crate) fn among(day: &'d str, roots: &'d [PathBuf]) -> Self {
+        Self {
+            day,
+            roots,
+            name: None,
+        }
+    }
+
+    fn refuse_a_root(&self, relative: &Path) -> io::Result<()> {
+        let Some(below) = self
+            .roots
+            .iter()
+            .find_map(|root| root.strip_prefix(relative).ok())
+        else {
+            return Ok(());
+        };
+        let whose = if below.as_os_str().is_empty() {
+            "this directory is the document root of another site".to_owned()
+        } else {
+            format!(
+                "the document root of another site is in this directory, at {}",
+                shown(below)
+            )
+        };
+        Err(io::Error::other(format!(
+            "{whose}, and the backup holds a file or a link in its place; give that site another document root, or download the backup and put its files back without this one"
+        )))
     }
 
     fn take(&mut self, parent: &OwnedFd, name: &OsStr) -> io::Result<()> {
@@ -779,18 +812,18 @@ mod tests {
 
         fs::create_dir(site.path().join(name)).unwrap();
         let mut aside = Aside::on(DAY);
-        clear(&parent, name, &mut aside).unwrap();
+        clear(&parent, name, Path::new(name), &mut aside).unwrap();
         assert_eq!(aside.name, None);
 
         fill("one");
-        clear(&parent, name, &mut aside).unwrap();
+        clear(&parent, name, Path::new(name), &mut aside).unwrap();
         assert_eq!(aside.name.as_deref(), Some(OsStr::new(first)));
         assert_eq!(read(first), "one");
 
         fs::remove_dir_all(site.path().join(first)).unwrap();
         symlink(outside.path(), site.path().join(first)).unwrap();
         fill("two");
-        clear(&parent, name, &mut aside).unwrap();
+        clear(&parent, name, Path::new(name), &mut aside).unwrap();
         assert_eq!(aside.name.as_deref(), Some(OsStr::new(second)));
         assert_eq!(read(second), "two");
         assert_eq!(
@@ -799,7 +832,7 @@ mod tests {
         );
 
         symlink(outside.path(), site.path().join(name)).unwrap();
-        clear(&parent, name, &mut Aside::on(DAY)).unwrap();
+        clear(&parent, name, Path::new(name), &mut Aside::on(DAY)).unwrap();
         assert!(fs::symlink_metadata(site.path().join(name)).is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
     }

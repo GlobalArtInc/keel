@@ -171,6 +171,7 @@ pub trait Sites: Send + Sync {
     async fn taken(&self, db: &Db, names: &[String]) -> Result<Option<String>>;
     async fn forwarding(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>>;
     async fn roots(&self, db: &Db, sites: &[String]) -> Result<BTreeMap<String, String>>;
+    async fn roots_below(&self, db: &Db, path: &str) -> Result<Vec<String>>;
     async fn php_lacking(
         &self,
         db: &Db,

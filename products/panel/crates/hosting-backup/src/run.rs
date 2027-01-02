@@ -152,6 +152,7 @@ struct Target {
     user: Id,
     home: String,
     root: String,
+    path: String,
 }
 
 pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Result<backup::Model> {
@@ -220,6 +221,7 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
         postgres: postgres_dumps_of(&id, &postgres),
         mailboxes: maildirs(mailboxes),
         outside: None,
+        inner_roots: Vec::new(),
     };
     let work = Work {
         call,
@@ -537,6 +539,10 @@ async fn aimed<P>(
             .map(|address| skipped(MAILBOX_KIND, address, MAILBOX_GONE)),
     );
     mailboxes.retain(|mailbox| row.mailboxes.0.contains(&mailbox.address));
+    let inner_roots = call
+        .require::<dyn Sites>()?
+        .roots_below(db, &target.path)
+        .await?;
     let run = Id::generate().to_string();
     Ok(Aim {
         account: target.account,
@@ -550,6 +556,7 @@ async fn aimed<P>(
             postgres: postgres_dumps_of(&run, &postgres),
             mailboxes: maildirs(mailboxes),
             outside: None,
+            inner_roots,
         },
         passed,
     })
@@ -1093,6 +1100,7 @@ async fn target<P>(call: &Call<P>, view: &SiteView) -> Result<Target> {
         user,
         home,
         root: root.root,
+        path: root.path,
     })
 }
 

@@ -115,6 +115,8 @@ pub(crate) struct SiteArchive {
     pub(crate) mailboxes: Vec<MailboxDir>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) outside: Option<Outside>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) inner_roots: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -311,6 +313,7 @@ struct Taking<'r> {
     dumps: BTreeMap<&'r str, &'r Path>,
     postgres: BTreeMap<&'r str, &'r Path>,
     maildirs: BTreeMap<&'r str, &'r Path>,
+    inner_roots: &'r [PathBuf],
     sizes: BTreeMap<String, u64>,
     opened: BTreeMap<String, (OwnedFd, Placement)>,
     room: Room,
@@ -324,6 +327,7 @@ struct Resolved {
     dumps: Vec<(String, PathBuf)>,
     postgres: Vec<(String, PathBuf)>,
     maildirs: Vec<(String, PathBuf)>,
+    inner_roots: Vec<PathBuf>,
     owner: u32,
     deadline: Instant,
 }
@@ -648,6 +652,7 @@ fn read(file: File, resolved: &Resolved, limits: Limits, is_foreign: bool) -> io
         dumps: by_name(&resolved.dumps),
         postgres: by_name(&resolved.postgres),
         maildirs: by_name(&resolved.maildirs),
+        inner_roots: &resolved.inner_roots,
         sizes: BTreeMap::new(),
         opened: BTreeMap::new(),
         room: limits.room,
@@ -752,7 +757,7 @@ impl Taking<'_> {
             [section, rest @ ..] if *section == FILES_DIR && !rest.is_empty() => {
                 let relative: PathBuf = rest.iter().collect();
                 let place = self.site.join(&relative);
-                let mut aside = Aside::on(&self.day);
+                let mut aside = Aside::among(&self.day, self.inner_roots);
                 let (root, placement) = (&self.root, self.placement);
                 let unpacked = tree::unpack(entry, root, &relative, placement, room, &mut aside);
                 if let Some(name) = aside.name {
@@ -908,13 +913,24 @@ fn resolve(
     args: &SiteArchive,
     time: Duration,
 ) -> Result<Resolved, AgentOpError> {
-    let relative = PathBuf::from(&args.root);
-    if args.root.is_empty() || args.root.len() > NAME_MAX || tree::names(&relative).is_err() {
-        return Err(AgentOpError::new(
+    let relative = plain(&args.root).ok_or_else(|| {
+        AgentOpError::new(
             ERROR_ARGS,
             format!("{} is not a document root under the home", args.root),
-        ));
-    }
+        )
+    })?;
+    let inner_roots = args
+        .inner_roots
+        .iter()
+        .map(|root| {
+            plain(root).ok_or_else(|| {
+                AgentOpError::new(
+                    ERROR_ARGS,
+                    format!("{root} is not the document root of a site under that of this one"),
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let placed = |database: &str, dump: &str| {
         if !database_name(database) {
             return Err(AgentOpError::new(
@@ -957,9 +973,16 @@ fn resolve(
         dumps,
         postgres,
         maildirs,
+        inner_roots,
         owner: scope.caller_uid(),
         deadline: Instant::now() + time,
     })
+}
+
+fn plain(path: &str) -> Option<PathBuf> {
+    let relative = PathBuf::from(path);
+    let is_plain = !path.is_empty() && path.len() <= NAME_MAX && tree::names(&relative).is_ok();
+    is_plain.then_some(relative)
 }
 
 fn database_name(name: &str) -> bool {
@@ -1203,6 +1226,7 @@ mod tests {
                 },
             ],
             outside: None,
+            inner_roots: Vec::new(),
         }
     }
 
@@ -1751,6 +1775,48 @@ mod tests {
     }
 
     #[test]
+    fn the_document_root_of_another_site_stays_where_it_is() {
+        for (standing, inner_root, is_empty, is_spared) in [
+            ("blog", "blog", false, true),
+            ("blog", "blog", true, true),
+            ("blog", "blog/public/", false, true),
+            ("blog", "blog//./public", false, true),
+            ("blog", "blog2", false, false),
+            ("blog/cache", "blog", false, false),
+        ] {
+            let scope = Scope::new();
+            let coming = crafted(&scope, |builder| {
+                let path = format!("files/{standing}");
+                link(builder, &path, EntryType::Symlink, "old");
+            });
+            let asked = SiteArchive {
+                inner_roots: vec![inner_root.to_owned()],
+                ..coming
+            };
+            let dir = scope
+                .path("www/keel-panel-alice/public_html")
+                .join(standing);
+            fs::create_dir_all(&dir).unwrap();
+            if !is_empty {
+                fs::write(dir.join("own.txt"), "kept").unwrap();
+            }
+            let case = format!("{standing} {inner_root} {is_empty}");
+            let unpacked = unpack(&scope, asked);
+            if !is_spared {
+                assert_eq!(unpacked.unwrap().set_aside.count, 1, "{case}");
+                continue;
+            }
+            let stopped = unpacked.unwrap_err();
+            assert_eq!(stopped.key(), ERROR_IO, "{case}");
+            let named = format!("public_html/{standing}: ");
+            assert!(stopped.detail().contains(&named), "{}", stopped.detail());
+            let beside = fs::read_dir(dir.parent().unwrap()).unwrap().count();
+            assert_eq!((dir.is_dir(), beside), (true, 1), "{case}");
+            assert_eq!(dir.join("own.txt").exists(), !is_empty, "{case}");
+        }
+    }
+
+    #[test]
     fn the_reason_of_a_stop_and_what_it_moved_aside_fit_into_one_answer() {
         let scope = Scope::new();
         let long = |index: usize| format!("{index:02}{}", "я".repeat(90));
@@ -2231,6 +2297,8 @@ mod tests {
         for (change, key) in [
             (json!({ "root": "../other" }), ERROR_ARGS),
             (json!({ "root": "/etc" }), ERROR_ARGS),
+            (json!({ "inner_roots": ["blog", "../other"] }), ERROR_ARGS),
+            (json!({ "inner_roots": [""] }), ERROR_ARGS),
             (json!({ "archive": "../keel-panel-x" }), ERROR_POLICY),
             (json!({ "home": "hp_alice" }), ERROR_POLICY),
             (

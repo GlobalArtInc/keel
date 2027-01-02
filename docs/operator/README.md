@@ -893,6 +893,11 @@ A restore never deletes a directory that has something in it. When the backup ho
 same name, the directory stays beside it as `<name>.before-restore-<date>`, and the log of the task names it.
 Delete it once nothing in it is needed.
 
+The directory of another site is not moved. When the backup of `example.com` holds a file or a link named
+`blog`, and another site now opens from `example.com/blog`, the restore stops there and names the directory.
+Give that site another directory and restore again, or download the backup and put the files back without that
+one. The files written before the restore stopped stay.
+
 A backup of a site leaves 1 GiB free on the disk with `/var/lib/keel-panel-backups`; with less it is listed
 as failed and the older ones stay.
 
