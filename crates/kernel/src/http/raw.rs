@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::multipart::{Field, Multipart, MultipartError};
-use axum::extract::{FromRequest, Path, Query, Request, State};
+use axum::extract::{FromRequest, Path, Query, RawPathParams, Request, State};
 use axum::http::header::{
     ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE,
 };
@@ -13,7 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures::StreamExt;
 use keel_sdk::multipart::{PARAMS_LIMIT, PARAMS_PART};
-use keel_sdk::system::{Endpoint, EndpointMethod, EndpointRequest};
+use keel_sdk::system::{Credential, Endpoint, EndpointMethod, EndpointRequest};
 use keel_sdk::{Download, KeelError};
 use keel_types::{ErrorCode, FieldError, FileAttrs, Kind, Level};
 use serde_json::{Map, Value};
@@ -29,12 +29,38 @@ use crate::dispatcher::{Plan, RAW_PREFIX, file_encoding, file_too_large, file_ty
 use crate::registry::Function;
 
 const NO_STORE: &str = "no-store";
+const JSON: &str = "application/json";
 const OCTET_STREAM: &str = "application/octet-stream";
-const MULTIPART: &str = "multipart/form-data";
+pub(super) const MULTIPART: &str = "multipart/form-data";
 
 pub const BODY_NOT_MULTIPART_KEY: &str = "keel.error.body_not_multipart";
 pub const PART_UNKNOWN_KEY: &str = "keel.error.part_unknown";
 pub const PART_REPEATED_KEY: &str = "keel.error.part_repeated";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Takes {
+    Parameters,
+    Files,
+    Anything,
+}
+
+pub(super) fn takes(live: &Live, path: &RawPathParams) -> Takes {
+    let part = |wanted: &str| {
+        path.iter()
+            .find(|(key, _)| *key == wanted)
+            .map(|(_, value)| value)
+    };
+    let (Some(module), Some(name)) = (part("module"), part("name")) else {
+        return Takes::Parameters;
+    };
+    if endpoint(live, module, name, EndpointMethod::Post).is_some() {
+        return Takes::Anything;
+    }
+    match resolve(live, module, name) {
+        Some(function) if function.def().kind() == Kind::Upload => Takes::Files,
+        _ => Takes::Parameters,
+    }
+}
 
 pub(super) async fn get(
     State(state): State<Arc<Shared>>,
@@ -311,19 +337,16 @@ async fn multipart(request: Request, function: &Function) -> Result<Value, KeelE
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .eq_ignore_ascii_case(MULTIPART)
-        });
+        .is_some_and(|value| is_of(value, MULTIPART));
     if !is_multipart {
         return Err(
             KeelError::validation(BODY_NOT_MULTIPART_KEY).param("function", function.name())
         );
     }
+    let by_token = matches!(
+        auth::credential(request.headers()),
+        Some(Credential::Bearer(_))
+    );
     let (parts, body) = request.into_parts();
     let bytes = collect(body, limit).await?;
     let request = Request::from_parts(parts, Body::from(bytes));
@@ -339,6 +362,9 @@ async fn multipart(request: Request, function: &Function) -> Result<Value, KeelE
         }
         seen_parts.push(name.clone());
         if name == PARAMS_PART {
+            if !by_token && field.content_type().is_none_or(|kind| !is_of(kind, JSON)) {
+                return Err(KeelError::forbidden("keel.error.cross_site"));
+            }
             let bytes = read_part(field, PARAMS_LIMIT as u64)
                 .await?
                 .ok_or_else(|| {
@@ -374,6 +400,13 @@ async fn multipart(request: Request, function: &Function) -> Result<Value, KeelE
         params.insert(name, Value::String(value));
     }
     Ok(Value::Object(params))
+}
+
+fn is_of(value: &str, kind: &str) -> bool {
+    value
+        .split(';')
+        .next()
+        .is_some_and(|essence| essence.trim().eq_ignore_ascii_case(kind))
 }
 
 async fn collect(body: Body, limit: u64) -> Result<Vec<u8>, KeelError> {
