@@ -3,6 +3,8 @@ mod mail;
 #[cfg(feature = "access")]
 mod ssh;
 mod web;
+#[cfg(feature = "webmail")]
+mod webmail;
 
 use std::ffi::OsString;
 
@@ -29,6 +31,9 @@ struct Cli {
 enum Action {
     #[command(subcommand, about = "Prepare the programs of one part of the panel")]
     Setup(Part),
+    #[cfg(feature = "webmail")]
+    #[command(about = "Serve the mailboxes of this server to browsers, on a unix socket")]
+    Webmail(webmail::Asked),
 }
 
 #[derive(Debug, Subcommand)]
@@ -112,6 +117,10 @@ fn run(args: &[OsString]) -> ExitCode {
                 setup::perform(asked, |setup| ssh::steps(setup, keep_shell.as_ref()))
             }
         },
+        #[cfg(feature = "webmail")]
+        Ok(Cli {
+            action: Action::Webmail(asked),
+        }) => webmail::perform(&asked),
         Err(error) => {
             let _ = error.print();
             ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
@@ -163,6 +172,9 @@ mod tests {
         for wrong in ["--json", "--turn-on", "--keep-shell", "--keep-shell=a,"] {
             assert_eq!(code(&["setup", "ssh", wrong]), ExitCode::from(2));
         }
+        let webmail = code(&["webmail", "--help"]);
+        assert_eq!(webmail == ExitCode::SUCCESS, cfg!(feature = "webmail"));
+        assert_eq!(code(&["webmail", "--config"]), ExitCode::from(2));
         assert_eq!(code(&["setup", "post"]), ExitCode::from(2));
         assert_eq!(code(&["setup"]), ExitCode::from(2));
     }

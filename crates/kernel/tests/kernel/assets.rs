@@ -17,6 +17,9 @@ const MAIN: &[u8] = b"console.log('keel');";
 const MAIN_BR: &[u8] = b"\x0b\x09\x80brotli";
 const POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
+const NO_DOCUMENT: &str =
+    "default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+
 fn frontend() -> Frontend {
     Frontend::from_files([
         ("index.html", INDEX.as_bytes()),
@@ -137,6 +140,11 @@ fn assert_index(answer: &Answer, path: &str) {
         "{path}"
     );
     assert!(answer.header(REQUEST_ID.as_str()).is_some(), "{path}");
+    let opener = answer.header("cross-origin-opener-policy");
+    assert_eq!(
+        opener, None,
+        "{path}: a page of a mount would keep hold of its window"
+    );
 }
 
 #[tokio::test]
@@ -179,7 +187,10 @@ async fn a_hashed_asset_is_immutable_for_a_year_and_has_a_brotli_twin_when_accep
     );
     assert_eq!(plain.header(VARY.as_str()), Some("Accept-Encoding"));
     assert_eq!(plain.header(CONTENT_ENCODING.as_str()), None);
-    assert_eq!(plain.header(CONTENT_SECURITY_POLICY.as_str()), None);
+    assert_eq!(
+        plain.header(CONTENT_SECURITY_POLICY.as_str()),
+        Some(NO_DOCUMENT)
+    );
     let compressed = bench
         .send(
             Method::GET,
@@ -256,7 +267,17 @@ async fn a_missing_asset_is_404_while_the_api_keeps_its_envelope_and_the_probes_
     let health = bench.get("/healthz").await;
     assert_eq!(health.status, StatusCode::OK);
     assert_eq!(health.json(), json!({ "status": "ok" }));
-    assert_eq!(health.header(CONTENT_SECURITY_POLICY.as_str()), None);
+    for path in [
+        "/healthz",
+        "/readyz",
+        "/api/v1/nothing",
+        "/mcp",
+        "/missing.png",
+    ] {
+        let policy = bench.get(path).await;
+        let policy = policy.header(CONTENT_SECURITY_POLICY.as_str());
+        assert_eq!(policy, Some(NO_DOCUMENT), "{path}");
+    }
     bench.finish().await;
 }
 

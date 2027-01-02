@@ -26,7 +26,9 @@ installer refuses a volume and a bridge that are not there and changes nothing, 
 make the volume, and one command brings the panel and prepares the server. A machine is made, let into
 by SSH and deleted. Then a browser on this machine reaches the panel through a forwarded port: the setup
 link makes the administrator, who makes a machine on the screen with a password, is let into it by SSH
-with that password and deletes it with the button, see browser.mjs.
+with that password and deletes it with the button, see browser.mjs. At last the server restarts
+under a machine that runs: its guest has to go off by itself before the agent and the panel do
+and before the volume is unmounted, and the machine runs again without anybody.
 setup: a server with Keel that has another product than vm. The check before the setup, --check, the commands of the
 screen for the volume, a source of backports under another key, a setup that is killed and
 repeated, the packages without libvirt-daemon-system and a machine they run, the hold, a
@@ -63,7 +65,7 @@ case "$scenario" in
     CPUS=4
     wanted="K1 H1 H2 H3 L1 L2 N1 K3 K4 K5 $(numbered Q) Q-hold Q-access Q1 Q2 Q3 D1 D2 D3 D4 D5 D6
       E1 M1 M2 M3 M4 M5 Z1 Z2 Z3 Z4 Z5
-      B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B14"
+      B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B14 R1 R2 R3 R4 R5 R6 R7 R8"
     ;;
   setup)
     mem=6144
@@ -240,6 +242,15 @@ setup() {
   check V0 "the server with the disk back" "in reach" "out of reach" in_reach
   phase volume_back
 }
+install() {
+  local status=0
+  phase install
+  browser || status=$?
+  phase before_reboot
+  check R3 "the server after a reboot" "in reach" "out of reach" restarts
+  phase after_reboot
+  return "$status"
+}
 neighbour() {
   send_the_guest
   phase neighbour
@@ -294,7 +305,7 @@ run_scenario() {
   in_reach || { tail -n 60 "$SERIAL"; die "the machine did not answer over SSH within ${BOOT_WAIT}s"; }
   send
   case "$scenario" in
-    install) phase install; browser ;;
+    install) install ;;
     setup) setup ;;
     neighbour) neighbour ;;
     bridge|bridge-static) bridge netplan ;;

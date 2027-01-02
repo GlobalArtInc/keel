@@ -12,7 +12,7 @@ name = "keel"
 path = "src/main.rs"
 
 [features]
-default = ["access", "cluster", "containers", "demo", "demo-host", "dns", "kube", "panel", "vm"]
+default = ["access", "cluster", "containers", "demo", "demo-host", "dns", "kube", "panel", "vm", "webmail"]
 access = ["panel", "keel-panel/access"]
 cluster = ["keel-system/cluster"]
 containers = ["dep:keel-containers"]
@@ -24,6 +24,7 @@ kube = ["dep:keel-kube"]
 panel = ["dep:keel-panel"]
 plugins = ["keel-system/plugins"]
 vm = ["dep:keel-vm"]
+webmail = ["panel", "keel-panel/webmail"]
 
 [dependencies]
 keel = { workspace = true }

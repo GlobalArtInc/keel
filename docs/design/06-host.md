@@ -37,12 +37,13 @@ attacker the operation catalogue, constrained by policy, not a shell.
 
 ## Processes and who talks to whom
 
-On a host there are three kinds of process, plus local clients.
+On a host there are four kinds of process, plus local clients.
 
 | Process | Identity | Listens on | Connects to |
 |---------|----------|------------|-------------|
 | `keel serve` | uid `keel`; the unit grants no capability except `CAP_NET_BIND_SERVICE` | the TLS port (HTTP and SSE) and `/run/keel/core.sock` with peer-credential checks | Postgres over its unix socket; the privileged process over `/run/keel/agent.sock` (only while `host` is loaded); plugin processes over their stdio |
 | `keel privileged` | root | `/run/keel/agent.sock`; a connection is accepted from uid `keel` and, for reads and the commands of the console, from root, checked with `SO_PEERCRED` ([13-cluster.md](13-cluster.md), "Who calls the agent") | nothing — it initiates no connection |
+| `keel panel webmail` | uid `keel-webmail`; no capability, no network (`PrivateNetwork`), and the configuration, the sockets and the data of the kernel are closed to it | `/run/keel-webmail/http.sock`, in a directory only the group `keel` enters | dovecot over `/run/keel-mail/imap.sock` |
 | a plugin | a separate uid `kp_<id>` per plugin, started by `privileged` | its stdio, JSON Lines | the `serve` process, over the socket `privileged` hands to it; its stderr is a pipe `privileged` reads into bounded `plugin output` records (see "Audit") |
 
 The `serve` process is the kernel: the HTTP and SSE transports, the dispatcher, the Postgres
@@ -67,7 +68,7 @@ on that socket yield a principal of level `owner`, whose call context records th
 root before it connects ([09-operations.md](09-operations.md)); the rule above against a credential
 change inside the process is about `privileged`, which goes on as root.
 
-So the arrows are: plugin → `serve`; plugin (stderr) → `privileged`; `ctl` and `install.sh` → `serve`; `serve` → `privileged`.
+So the arrows are: plugin → `serve`; plugin (stderr) → `privileged`; `ctl` and `install.sh` → `serve`; `serve` → `privileged`; `serve` → `keel panel webmail`.
 Beside them only root at the console of the host, with `keel agent`, connects to the privileged
 process, and the privileged process never initiates a connection. In a cluster it does not either: on
 a node the service of the link, which is not root, calls the panel and carries its operations to the
@@ -89,6 +90,7 @@ request beyond the version to install ([09-operations.md](09-operations.md)).
 | kernel unit | `keel.service` — `User=keel`, `NoNewPrivileges`, `ProtectSystem=strict`, `CAP_NET_BIND_SERVICE` |
 | privileged unit | `keel-privileged.service` — root |
 | update trigger | `keel-update.path` |
+| mail client of the browser | `keel-webmail.service` — `User=keel-webmail`, `PrivateNetwork`, `ProtectSystem=strict` ([09-operations.md](09-operations.md), "The mailboxes in the browser") |
 | agent socket | `/run/keel/agent.sock` |
 | policy | `/etc/keel/agent.yaml` |
 | template overrides | `/etc/keel/templates/` |
@@ -575,9 +577,12 @@ one of two in `/etc/postfix/keel`, and is `partial` while a pair is missing: `re
 mail that the programs of the server send is set up, or `own-filter`, that mail goes through a filter of
 the server and keel does not sign it; `submission-ready`, the mailboxes send from mail programs, or
 `own-submission`, another submission or a filter of the server is there and keel adds none
-([09-operations.md](09-operations.md)). The setup writes each mark after the work it stands for. So a server whose mail an earlier release set up is offered for finishing,
-also when root has installed rspamd there, and so is one whose setup was cut short. The agent only looks whether the file is there and reads nothing of the
-configuration; when it cannot tell, it logs that and takes the program as prepared. `web` is
+([09-operations.md](09-operations.md)). Where the binary carries the mail client of the browser,
+it also needs one of two in `/etc/keel-webmail`: `ready`, or `turned-off`, root has turned the client off.
+The setup writes each mark after the work it stands for. So a server whose mail an earlier release set
+up is offered for finishing, also when root has installed rspamd there, and so is one whose setup was cut
+short. The agent only looks whether the file is there and reads nothing of the configuration; when it
+cannot tell, it logs that and takes the program as prepared. `web` is
 `installed` with nginx and any PHP-FPM, whatever modules PHP has, since a module may have been removed
 on purpose. None of the four is removed from here.
 
@@ -3456,6 +3461,43 @@ still come up later, and a `stop` in between is done for good without a word to 
 the `start` until its number has a final answer and sends the `stop` after that.
 `reset` and `reboot` leave no state behind that tells whether they happened: after a lost answer the repeat
 does them again. `resume` of a machine that runs is a success.
+
+#### When the node goes down
+
+Left to itself systemd kills the QEMU of a machine together with its scope, and the guest loses its power. So
+`keel-vm-guests.service`, which [`keel vm setup`](13-cluster.md#how-a-server-is-prepared-for-machines) writes and turns
+on, goes first and asks the guests. It does nothing while the node is up. Its `ExecStop` is `keel vm shutdown`:
+
+1. it ends at once, without a word to libvirt, when the agent keeps no record of a machine. Otherwise it asks systemd
+   whether the node goes down, as `stopping` of the inventory does. When it does not, as at a `systemctl stop` by hand or
+   in `uninstall.sh`, the machines run on and the command ends;
+2. it presses the power button of every machine that runs and has a record of the agent, of all at once. A machine
+   somebody else keeps in libvirt is not touched, and neither is a paused one, whose guest could not answer;
+3. it looks once a second which of them still run, asks those that came up in the meantime and repeats a question that
+   failed. A guest that still runs is asked again every 30 seconds, since one that was booting misses the button;
+4. it ends when none runs, or after 180 seconds for all of them together. What is left is named in the journal, the
+   paused ones among it, and loses its power with the node. When libvirt does not answer from the beginning, it gives up after 10 seconds.
+
+The unit is ordered after `keel.service`, `keel-link.service`, `keel-privileged.service`, `libvirtd` and the network, and
+systemd stops units the other way round: all of these work until the guests are off, and the panel hears `stopping` in
+the meantime. libvirt puts the scope of every machine before `virt-guest-shutdown.target`. The unit wants that target and
+comes after it, which keeps systemd from ending a scope until the unit is done.
+
+The volume of a storage is mounted with `nofail`, and nothing of systemd would keep it mounted for the guests. `keel vm
+setup` therefore writes the directories of the storages into a drop-in of the unit, `keel-vm-storages.conf`, as
+`WantsMountsFor=`: the volumes are unmounted after the unit is done. A storage added to `agent.yaml` by hand is in it after
+the next `keel vm setup`. When a volume is missing at the boot, the unit waits until systemd gives its disk up, 90 seconds
+by default, and starts without it.
+
+When `agent.yaml` cannot be read, or its section `vm` is not valid, the command says so in the journal and goes on with the
+defaults of the section rather than leave the guests without a question.
+
+The unit asks only while it is active. After a `systemctl stop keel-vm-guests` by hand it is inactive, and the guests lose
+their power with the node unless `systemctl start keel-vm-guests`, `keel vm setup` or a boot came before. An update of Keel
+neither turns the unit on nor writes the drop-in: a node prepared by a version without them needs `keel vm setup` once more.
+
+`libvirt-guests` is not used for it. It asks every machine of libvirt, those of others among them, one after another with
+300 seconds for each. A server where it is on for the machines of somebody else keeps it, and then both ask.
 
 #### The seed
 

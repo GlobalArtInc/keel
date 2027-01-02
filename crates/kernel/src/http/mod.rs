@@ -13,6 +13,7 @@ mod instance;
 mod lines;
 mod live;
 mod mcp;
+mod mount;
 mod opening;
 mod pipe;
 mod plain;
@@ -56,6 +57,7 @@ use events::{SSE_KEEP_ALIVE, Streams};
 use gate::Gate;
 use live::Live;
 use mcp::Pace;
+use mount::Mounted;
 use opening::Prefaced;
 use pipe::Pipes;
 use plain::Greeted;
@@ -69,6 +71,7 @@ pub use events::{
 };
 pub use i18n::Catalogue;
 pub use lines::{END_EVENT, LINE_EVENT};
+pub use mount::Mount;
 pub use pipe::{PIPE_PATH, PipeOptions};
 pub use raw::{BODY_NOT_MULTIPART_KEY, PART_REPEATED_KEY, PART_UNKNOWN_KEY};
 pub use reply::{IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION, REQUEST_ID};
@@ -106,6 +109,7 @@ pub struct HttpOptions {
     pub home_patience: Duration,
     pub pipes: PipeOptions,
     pub assistant_patience: Duration,
+    pub mounts: Vec<&'static Mount>,
 }
 
 impl Default for HttpOptions {
@@ -120,6 +124,7 @@ impl Default for HttpOptions {
             home_patience: PATIENCE,
             pipes: PipeOptions::default(),
             assistant_patience: ASSISTANT_PATIENCE,
+            mounts: Vec::new(),
         }
     }
 }
@@ -283,7 +288,7 @@ impl Http {
             ))
             .layer(middleware::from_fn(cookie::clear_former))
             .route("/instance", get(instance::serve));
-        Router::new()
+        let router = Router::new()
             .route("/healthz", get(healthz))
             .route("/readyz", get(readyz))
             .route("/brand/logo.svg", get(brand::effective_logo))
@@ -292,7 +297,13 @@ impl Http {
             .route("/brand/{id}/mark.svg", get(brand::product_mark))
             .route(MCP_PATH, any(mcp::serve))
             .nest(API_PREFIX, api)
-            .fallback(fallback)
+            .fallback(fallback);
+        let mounts = self.state.options.mounts.iter().copied();
+        mounts
+            .fold(router, |router, mount| {
+                router.merge(Mounted::new(mount, &self.state).routes())
+            })
+            .layer(middleware::map_response(reply::apart))
             .layer(middleware::from_fn(reply::request_id))
             .with_state(self.state.clone())
     }

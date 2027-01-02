@@ -70,6 +70,32 @@ export default tseslint.config(
     languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
   },
   {
+    files: ['e2e/webmail/*.mjs'],
+    languageOptions: {
+      globals: Object.fromEntries(
+        [
+          'Blob',
+          'BroadcastChannel',
+          'Buffer',
+          'EventSource',
+          'SharedWorker',
+          'URL',
+          'URLSearchParams',
+          'WebSocket',
+          'Worker',
+          'XMLHttpRequest',
+          'document',
+          'fetch',
+          'location',
+          'navigator',
+          'origin',
+          'setTimeout',
+          'window',
+        ].map((name) => [name, 'readonly']),
+      ),
+    },
+  },
+  {
     files: ['**/*.js'],
     extends: [js.configs.recommended],
     languageOptions: { sourceType: 'commonjs', globals: { __dirname: 'readonly' } },

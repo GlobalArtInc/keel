@@ -3,6 +3,8 @@ name: mail stand
 on:
   pull_request:
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'hack/mail-stand/**'
       - 'hack/containers-stand/lib.sh'
       - 'hack/release.py'
@@ -11,13 +13,20 @@ on:
       - 'deploy/uninstall.sh'
       - 'deploy/agent.yaml'
       - 'deploy/systemd/keel-mail-filter.service'
+      - 'deploy/systemd/keel-webmail.service'
       - 'crates/keel/src/setup.rs'
       - 'crates/keel/src/policy_text.rs'
       - 'crates/keel/src/privileged/**'
       - 'crates/host-agent/src/policy.rs'
       - 'crates/host-agent/src/software/**'
       - 'crates/kernel/src/backup/**'
+      - 'crates/kernel/src/http/mod.rs'
+      - 'crates/kernel/src/http/mount.rs'
+      - 'crates/kernel/src/http/proxy.rs'
+      - 'crates/kernel/src/http/seats.rs'
       - 'crates/kernel/src/keel/components/**'
+      - 'products/panel/src/lib.rs'
+      - 'frontend/e2e/webmail/**'
       - 'products/panel/src/setup/**'
       - 'products/panel/crates/hosting-mail/migrations/**'
       - 'products/panel/crates/hosting-mail/src/**'
@@ -69,11 +78,27 @@ jobs:
         with:
           shared-key: test
 
-      - name: Build keel with demo, dns and panel, without its frontend
+      - name: Give it a version above the release this tree grew from
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          case $version in
+            *-*) above=$version.stand ;;
+            *) above=${version%.*}.$((${version##*.} + 1))-stand ;;
+          esac
+          sed -i "s/^version = \"$version\"\$/version = \"$above\"/" Cargo.toml
+          grep -x "version = \"$above\"" Cargo.toml
+
+      - name: Build keel with demo, dns, panel and webmail, without its frontend
         run: |
           mkdir -p frontend/dist/shell "$STAND_KEEL/bin/deploy"
           echo '<!doctype html>' >frontend/dist/shell/index.html
-          cargo build -p keel-bin --no-default-features --features demo,dns,panel
+          cleaner=()
+          for crate in keel-webmail ammonia html5ever markup5ever tendril string_cache cssparser; do
+            for setting in opt-level=3 debug-assertions=false overflow-checks=false; do
+              cleaner+=(--config "profile.dev.package.$crate.$setting")
+            done
+          done
+          cargo build "${cleaner[@]}" -p keel-bin --no-default-features --features demo,dns,panel,webmail
           cargo build -p keel-release
           cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/bin/"
           cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
@@ -110,7 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, panel, update, sending, submit, sending-update]
+        scenario: [fresh, panel, update, sending, submit, sending-update, webmail, webmail-update]
 
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache
@@ -143,6 +168,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           test -e /dev/kvm
+
+      - name: Set up the frontend toolchain
+        if: matrix.scenario == 'webmail'
+        uses: ./.github/actions/frontend-setup
+
+      - name: Install the browsers that read the mail
+        if: matrix.scenario == 'webmail'
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
+          echo '127.0.0.1 mail.stand.test' | sudo tee -a /etc/hosts
 
       - name: Prove the signer of the mail
         run: |

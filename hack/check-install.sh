@@ -245,6 +245,10 @@ check "install.sh installs the link of a node from the release" grep -qF 'instal
 check "install.sh names the unit of the link" grep -qxF 'LINK_UNIT=keel-link.service' deploy/install.sh
 check "install.sh neither enables nor starts the link of a node" test -z "$(grep -E 'systemctl .*(LINK_UNIT|keel-link)|^ENABLED_UNITS=.*keel-link' deploy/install.sh)"
 check "uninstall.sh removes the link of a node" grep -qE '^UNITS=\(.*\bkeel-link\.service\b' deploy/uninstall.sh
+check "uninstall.sh removes the unit of the guests" grep -qE '^UNITS=\(.*\bkeel-vm-guests\.service\b' deploy/uninstall.sh
+check "uninstall.sh names the drop-in of the guests the setup writes" grep -qxF "const DROP_IN: &str = \"/etc/systemd/system/keel-vm-guests.service.d/$(sed -nE 's|^GUESTS_DROP_IN=\$GUESTS_DROP_IN_DIR/||p' deploy/uninstall.sh)\";" products/vm/src/setup.rs
+check "keel-vm-guests.service asks the guests when it stops and has more time than they do" test "$(unit_value keel-vm-guests.service ExecStop) $(unit_value keel-vm-guests.service TimeoutStopSec)" = "/opt/keel/bin/current vm shutdown 210"
+check "keel-vm-guests.service stops before the panel, the agent and the link of a node" grep -qxF 'After=keel.service keel-link.service keel-privileged.service' deploy/systemd/keel-vm-guests.service
 check "install.sh enables the listed units" grep -qF 'systemctl enable "${ENABLED_UNITS[@]}"' deploy/install.sh
 check "install.sh installs every listed unit into the unit directory" grep -qF 'install -m 0644 -o root -g root "$OPT/versions/$version/deploy/systemd/$unit" "$UNIT_DIR/$unit"' deploy/install.sh
 check "install.sh starts the privileged unit and the update trigger" grep -qF 'systemctl start keel-privileged.service keel-update.path' deploy/install.sh
@@ -281,10 +285,16 @@ check "host-vm.sh --help prints the usage and exits 0" prints_usage hack/host-vm
 check "host-vm.sh proves the refusal outside file_roots in the journal" grep -qF 'check "the refusal is in the journal with its request id"' hack/host-vm.sh
 check "host-vm.sh proves the rollback of a broken template without downtime" grep -qF 'check "$NAMED_UNIT was not restarted"' hack/host-vm.sh
 check "host-vm.sh proves the user inside the uid range" grep -qF 'check "the uid $uid is inside the uid range of the policy"' hack/host-vm.sh
-check "keel.service, keel-link.service and keel-mail-filter.service alone drop privileges with NoNewPrivileges" test "$(grep -l '^NoNewPrivileges=yes$' deploy/systemd/* | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel-mail-filter.service deploy/systemd/keel.service "
-check "the kernel unit, the link of a node and the mail filter are the only ones that are not root" test "$(grep -L '^User=root$' deploy/systemd/*.service | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel-mail-filter.service deploy/systemd/keel.service "
+check "keel.service, keel-link.service, keel-mail-filter.service and keel-webmail.service alone drop privileges with NoNewPrivileges" test "$(grep -l '^NoNewPrivileges=yes$' deploy/systemd/* | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel-mail-filter.service deploy/systemd/keel-webmail.service deploy/systemd/keel.service "
+check "the kernel unit, the link of a node, the mail filter and the mail client are the only ones that are not root" test "$(grep -L '^User=root$' deploy/systemd/*.service | tr '\n' ' ')" = "deploy/systemd/keel-link.service deploy/systemd/keel-mail-filter.service deploy/systemd/keel-webmail.service deploy/systemd/keel.service "
 check "keel-mail-filter.service runs as a user of its own" test "$(unit_value keel-mail-filter.service User)" = "keel-mail-filter"
 check "keel-mail-filter.service reaches no network" test "$(unit_value keel-mail-filter.service PrivateNetwork)" = "yes"
+check "keel-webmail.service runs as a user of its own" test "$(unit_value keel-webmail.service User)" = "keel-webmail"
+check "keel-webmail.service reaches no network" test "$(unit_value keel-webmail.service PrivateNetwork) $(unit_value keel-webmail.service RestrictAddressFamilies)" = "yes AF_UNIX"
+check "keel-webmail.service stays off until the mail is set up" test "$(unit_value keel-webmail.service ConditionPathExists)" = "/etc/keel-webmail/config.yaml"
+check "keel-webmail.service outlives a letter that takes its memory" test "$(unit_value keel-webmail.service MemoryMax) $(unit_value keel-webmail.service OOMPolicy)" = "256M continue"
+check "keel-webmail.service sees neither the secrets of keel nor the mailboxes nor the sites" test "$(unit_value keel-webmail.service InaccessiblePaths | tr '\n' ' ')" = "-/etc/keel -/run/keel -/run/postgresql -/var/lib/keel -/var/lib/keel-panel-mail -/var/lib/keel-panel-dkim -/var/www "
+check "a release that does not know the mail client is not asked for it over and over" test "$(unit_value keel-webmail.service RestartPreventExitStatus)" = 2
 check "keel-link.service runs as keel" test "$(unit_value keel-link.service User)" = "keel"
 check "keel-link.service gets a copy of node.yaml from systemd" test "$(unit_value keel-link.service LoadCredential)" = "node.yaml:/etc/keel/node.yaml"
 check "keel-link.service keeps its keys in a directory of its own" test "$(unit_value keel-link.service StateDirectory) $(unit_value keel-link.service StateDirectoryMode)" = "keel-link 0700"
@@ -374,7 +384,7 @@ done
 
 for unit in deploy/systemd/*.service; do
   case ${unit##*/} in
-    keel-podman.service | keel-guard.service | keel-mail-filter.service) continue ;;
+    keel-podman.service | keel-guard.service | keel-mail-filter.service | keel-vm-guests.service) continue ;;
   esac
   line=$(sed -nE 's|^ExecStart=/opt/keel/bin/current (.*)$|\1|p' "$unit")
   check "$unit starts a subcommand of the binary" test -n "$line"
@@ -1457,6 +1467,8 @@ UNIT_DIR=$dir/units
 UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
 NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
 NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
+GUESTS_DROP_IN_DIR=$UNIT_DIR/keel-vm-guests.service.d
+GUESTS_DROP_IN=$GUESTS_DROP_IN_DIR/keel-vm-storages.conf
 NODE_STATE=$dir/state
 JOBS_DROP_IN_DIR=$dir/jobs.d
 TASK_LIMITS_DIR=$UNIT_DIR/keel-panel-.slice.d
@@ -1494,7 +1506,8 @@ guard_warns() {
 }
 
 node_dir=$(mktemp -d)
-mkdir -p "$node_dir/units/keel-privileged.service.d" "$node_dir/state"
+mkdir -p "$node_dir/units/keel-privileged.service.d" "$node_dir/units/keel-vm-guests.service.d" "$node_dir/state"
+touch "$node_dir/units/keel-vm-guests.service.d/keel-vm-storages.conf"
 mkdir -p "$node_dir/guard/versions/a" "$node_dir/guard/versions/b"
 ln -s versions/a "$node_dir/guard/current"
 ln -s versions/b "$node_dir/guard/next"
@@ -1505,6 +1518,7 @@ touch "$node_dir/units/keel-panel-.slice.d/limits.conf" "$node_dir/journald@keel
 touch "$node_dir/units/keel-privileged.service.d/keel-node.conf" "$node_dir/state/identity.json" "$node_dir/units/keel-guard.service"
 check "uninstall.sh runs on a node" uninstall_under "$node_dir" keep
 check "uninstall.sh removes the drop-in of a node and keeps its key" test ! -e "$node_dir/units/keel-privileged.service.d" -a -f "$node_dir/state/identity.json"
+check "uninstall.sh removes the drop-in of the unit of the guests" test ! -e "$node_dir/units/keel-vm-guests.service.d"
 check "uninstall.sh removes the limits of the tasks of the accounts and keeps their output" test ! -e "$node_dir/units/keel-panel-.slice.d" -a ! -e "$node_dir/journald@keel-tasks.conf" -a -d "$node_dir/logs/a.keel-tasks"
 check "uninstall.sh removes the unit of the firewall" test ! -e "$node_dir/units/keel-guard.service"
 check "uninstall.sh keeps the versions of the rules and nothing that puts one of them in force" test "$(cd "$node_dir/guard" && echo * versions/*)" = "versions versions/a versions/b"
@@ -1595,7 +1609,7 @@ node_out=$(run_uninstall "$node_dir" --yes --purge)
 check "uninstall.sh takes a panel with a node.yaml left beside its config.yaml for a panel" test "$(grep -cE '^asked|panel still lists' <<<"$node_out") $(grep -c '^call drop_database' <<<"$node_out")" = "0 1"
 rm -rf "$node_dir"
 for file in deploy/systemd/*; do
-  check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_|GUARD_|MAIL_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh
+  check "uninstall.sh removes ${file##*/} wherever it was installed" grep -qE "^(CONTAINER_|GUARD_|MAIL_|WEBMAIL_)?UNITS=\\(.*\\b${file##*/}\\b" deploy/uninstall.sh
 done
 
 remove_signer_under() {
@@ -1649,6 +1663,51 @@ printf '# keel-cleanup was here\n' >>"$mail_dir/master.cf"
 remove_signer_under "$mail_dir"
 check "a second uninstall.sh reloads postfix and then removes them" test "$(signer_left "$mail_dir")" = "none 1 2"
 rm -rf "$mail_dir"
+
+remove_webmail_under() {
+  bash -c '
+eval "$(sed "\$d" deploy/uninstall.sh)"
+set -Eeuo pipefail
+dir=$1
+UNIT_DIR=$dir/units
+WEBMAIL_DROP_IN=$dir/91.conf
+WEBMAIL_FILES=("$dir/tmpfiles.conf" "$dir/run")
+WEBMAIL_LIB=$dir/lib
+has_systemd() { return 0; }
+systemctl() {
+  echo "$* $([ -e "$dir/91.conf" ] && echo with || echo without) $([ -e "$dir/run" ] && echo run)" >>"$dir/calls"
+  [ "$1" != is-active ] || [ -e "$dir/active" ] || return 3
+  [ "$1" != restart ] || [ ! -e "$dir/restart-fails" ]
+}
+getent() { [ "$2" = keel-webmail ]; }
+userdel() { echo "userdel $*" >>"$dir/calls"; }
+remove_webmail
+[ ! -e "$dir/purge" ] || remove_webmail_data
+' bash "$1" >/dev/null 2>"$1/said"
+}
+for state in active stopped restart-fails bare; do
+  web_dir=$(mktemp -d)
+  mkdir -p "$web_dir/units" "$web_dir/lib"
+  touch "$web_dir/units/keel-webmail.service" "$web_dir/calls" "$web_dir/$state"
+  if [ "$state" != bare ]; then
+    mkdir "$web_dir/run"
+    touch "$web_dir/91.conf" "$web_dir/tmpfiles.conf"
+  fi
+  if [ "$state" = restart-fails ]; then touch "$web_dir/active"; fi
+  remove_webmail_under "$web_dir"
+  case $state in
+    active | restart-fails) turned='restart dovecot.service without run,' ;;
+    *) turned='' ;;
+  esac
+  check "uninstall.sh closes dovecot to the client before it takes away what the client uses ($state)" test "$(grep -E '^(restart|stop keel)' "$web_dir/calls" | sed 's/ $//' | tr '\n' ',')" = "${turned}stop keel-webmail.service without$([ "$state" = bare ] || echo ' run'),"
+  check "and leaves the sessions alone without --purge ($state)" test "$(cd "$web_dir" && echo units/* run* lib 91* tmpfiles*)" = 'units/* run* lib 91* tmpfiles*'
+  check "and says when dovecot has not come back ($state)" test "$(grep -c 'dovecot has not come back' "$web_dir/said")" = "$([ "$state" = restart-fails ] && echo 1 || echo 0)"
+  touch "$web_dir/purge"
+  remove_webmail_under "$web_dir"
+  check "uninstall.sh --purge removes the sessions and the user of the client ($state)" test "$([ -e "$web_dir/lib" ] && echo kept || echo gone) $(grep -c '^userdel keel-webmail$' "$web_dir/calls")" = "gone 1"
+  rm -rf "$web_dir"
+done
+check "uninstall.sh names the files the setup of the client writes" grep -qF "const WEBMAIL_DROP_IN: &str = \"$(sed -n 's/^WEBMAIL_DROP_IN=//p' deploy/uninstall.sh)\"" products/panel/src/setup/mail.rs
 
 remove_access_under() {
   bash -c '

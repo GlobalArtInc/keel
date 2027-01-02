@@ -9,6 +9,7 @@ repository.workspace = true
 
 [features]
 access = ["keel-host-agent/access"]
+webmail = ["keel-host-agent/webmail"]
 
 [dependencies]
 async-trait = { workspace = true }

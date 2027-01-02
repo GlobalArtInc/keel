@@ -290,6 +290,8 @@ prepares them again. The same goes for what `keel vm setup` did with `--product 
 | `keel-update.service` | root | `keel privileged update --from-request`, the root half of an update |
 | `keel-link.service` | `keel` | `keel link`, on a node of a cluster alone: the link to its panel; off until `keel agent enroll` |
 | `keel-mail-filter.service` | `keel-mail-filter` | rspamd with the configuration of keel: the signer of the mail the programs of the server send; off until `keel panel setup mail` |
+| `keel-webmail.service` | `keel-webmail` | `keel panel webmail`: shows the mailboxes of the server in the browser, behind `/webmail` of the panel; has no network; off until `keel panel setup mail` |
+| `keel-vm-guests.service` | root | nothing while the server is up; when it goes down, `keel vm shutdown`, which asks the guests of KeelVM to shut down; off until `keel vm setup` |
 
 After the installer exits, `keel privileged` is the only process of keel running as root, which
 `ps -eo user,comm | grep keel` shows.
@@ -502,6 +504,8 @@ keel does not sign that mail; once the filter is gone, `keel panel setup mail` w
 command refuses, the installation goes on: the mail is received, mail programs may be unable to send, what
 the server sends is unsigned, and the report says so. On a server an earlier release
 prepared the row Mail of the components turns unfinished after an update, and its button does the same.
+The command also turns on `keel-webmail.service`, with which the owner of a mailbox reads it in the browser
+under `/webmail` of the address of the panel ("The mailboxes in the browser" in the same document).
 `hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that
 `systemctl show keel -p ReadWritePaths` names the transfer root. Turning `panel` on later in
@@ -926,8 +930,23 @@ addresses, so a host reached by another address gets a name warning as well. A `
 `trusted_proxies` in `config.yaml` lists the proxy addresses, and the proxy speaks TLS to the
 listener with the certificate or its own trust. The entry is required: a proxy left out of the list
 counts as one client, so everybody behind it shares the places of one address, at most 57 connections
-and 16 bodies of calls without a sign-in at the same time, and the panel turns the rest away. The
-setup link the installer printed creates the first administrator and signs them in; the same login
+and 16 bodies of calls without a sign-in at the same time, and the panel turns the rest away. Where
+mailboxes are read in the browser, such a proxy has to leave the path as it came and to name the host with
+the port the visitor sees. In nginx that is a `proxy_pass` without a path, and `Host` or
+`X-Forwarded-Host` from `$http_host`:
+
+```nginx
+location / {
+    proxy_pass https://127.0.0.1:1500;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+With a path in `proxy_pass` nginx decodes `%2f`, and a broken-into mail client could then reach the calls of
+the panel from its page; a wrong name only leaves that page empty.
+
+The setup link the installer printed creates the first administrator and signs them in; the same login
 over the API afterwards:
 
 ```
@@ -1027,7 +1046,7 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*) and removes the limits of the tasks of the accounts
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-schedule, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, /var/lib/keel-panel-dkim, the journal keel-tasks with the output of the tasks of the accounts, the users keel and keel-mail-filter, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-schedule, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, /var/lib/keel-panel-dkim, /var/lib/keel-webmail, the journal keel-tasks with the output of the tasks of the accounts, the users keel, keel-mail-filter and keel-webmail, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 
@@ -1054,6 +1073,10 @@ mail alone is taken out of postfix, together with `keel-mail-filter.service`, `/
 `systemctl unmask rspamd.service` gives it back. `--purge` also removes the keys in
 `/var/lib/keel-panel-dkim` and the user `keel-mail-filter`.
 
+The mail client of the browser goes as well: `keel-webmail.service`, `/etc/keel-webmail`, its line in
+`/etc/tmpfiles.d` and `/etc/dovecot/conf.d/91-keel-panel-webmail.conf`, after which dovecot is restarted; the
+letters stay where they are. `--purge` also removes `/var/lib/keel-webmail` and the user `keel-webmail`.
+
 After `keel panel setup ssh` the rules in `/etc/ssh/sshd_config.d/keel-panel-access.conf` and the groups
 `keel-panel-clients` and `keel-panel-shell` stay without `--purge`: with the rules gone the accounts of the
 sites could log in by the keys in their own directories again. `--purge` removes them with
@@ -1075,6 +1098,9 @@ force and the nftables table `keel_guard` go, and the ports it closed are open a
 the versions of the rules stay in `/var/lib/keel-guard`, but nothing loads them: keel installed again
 starts with the firewall off, and it is turned on in the panel, with its trial. `--purge` removes them.
 The script warns when `nft` fails or does not answer. The package `nftables` stays.
+
+The machines of KeelVM run on after both, and `keel-vm-guests.service` is removed: nobody asks their guests to shut
+down any more when the server does, so turn them off first or run `systemctl enable --now libvirt-guests` afterwards.
 
 ## The firewall
 
@@ -1150,8 +1176,8 @@ setup that stopped leaves behind:
 
 - nothing but the panel, when it refused before its first change, as it does beside an older libvirt;
 - otherwise what it did until then: `keel-vm.sources` and the pin `keel-vm` in `/etc/apt`, the packages of
-  libvirt and QEMU and their hold, `libvirt-guests` switched off, prepared storages, the section `vm` in
-  `agent.yaml` and the file as it was before. The same command goes on from there.
+  libvirt and QEMU and their hold, `libvirt-guests` switched off, `keel-vm-guests.service` with
+  its drop-in, prepared storages, the section `vm` in `agent.yaml` and the file as it was before. The same command goes on from there.
 
 ```
 keel vm setup --check                                    # says what would be done and changes nothing
@@ -1168,6 +1194,11 @@ keel vm setup --bridge br0:untagged:120,200-299          # names a bridge and th
 - Without a volume or a bridge the command still ends well and says what to add. When anything else is missing
   after its work, such as the isolation of the machines, it ends with an error.
 - Proxmox VE is refused, although it is a Debian 13: it keeps machines and packages of its own.
+- When the server goes down or restarts, `keel-vm-guests.service` asks the guests of KeelVM to shut down and waits for
+  them, 3 minutes at most. `journalctl -b -1 -u keel-vm-guests` names those that did not.
+  After a `systemctl stop keel-vm-guests` by hand the unit is inactive and asks nobody when the server goes down: run
+  `systemctl start keel-vm-guests`. On a server prepared by an older version run `keel vm setup` again after the
+  update, which does not turn the unit on by itself, and again when you add a storage to `agent.yaml` by hand.
 - Machines libvirt keeps for somebody else are not touched. The command then also leaves `libvirt-guests`,
   the autostart and `apt-mark hold` alone and says so.
 - A libvirt older than 12.8.0 is not upgraded; the command stops before it changes anything and prints the

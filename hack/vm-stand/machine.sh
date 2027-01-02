@@ -179,7 +179,8 @@ switches_itself_off() {
   went_off && eventually "$FOR_AN_END" is_meant_to_be_off \
     && [ "$(operations_of_it)" = "$operations" ]
 }
-is_meant_to_be_off() { [ "$(count_of vm_machine "id = '$MACHINE' AND want = 'stopped'")" = 1 ]; }
+is_meant_to_be() { [ "$(count_of vm_machine "id = '$MACHINE' AND want = '$1'")" = 1 ]; }
+is_meant_to_be_off() { is_meant_to_be stopped; }
 is_started_again() {
   local before=$BOOTED
   call vm.machine.start "id=$MACHINE" && runs || return 1
@@ -219,10 +220,10 @@ starts_of_the_panel() {
 }
 runs_again_by_itself() {
   local before
-  recalls debian || return 1
+  recalls "$1" || return 1
   before=$BOOTED
   eventually "$FOR_A_START" is_on || return 1
-  keeps_the_console debian-after-the-reboot
+  keeps_the_console "$1-after-the-reboot"
   lets_us_in && boot_of_the_guest && [ "$BOOTED" != "$before" ] \
     && [ "$(operations_of_it)" = $((OPERATIONS + 1)) ] && [ "$(starts_of_the_panel)" = 1 ]
 }
@@ -433,7 +434,7 @@ phase_machine_rebooted() {
     "it is not" eventually 180 knows_the_server
   verdict R5 "the machine of Debian, which nobody started" \
     "running after one start by the panel, the guest has booted anew and SSH answers" \
-    "it is not so" runs_again_by_itself
+    "it is not so" runs_again_by_itself debian
   verdict R6 "every other machine that is meant to run" "running, in the panel and in libvirt" \
     "it is not so" all_run_that_are_meant_to
   verdict R7 "the machine that was off before the reboot" "off, with no operation of its own" \

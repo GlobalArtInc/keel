@@ -124,6 +124,9 @@ pub(crate) async fn look(
     let Some(told) = inventory.machines(last, Some(boot)).await? else {
         return Ok(());
     };
+    if told.is_node_stopping {
+        return Ok(());
+    }
     for raise in raises {
         let Raise { machine, epoch, .. } = raise;
         let seen = told.machines.get(&machine);

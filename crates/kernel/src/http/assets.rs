@@ -28,6 +28,7 @@ const RESERVED_PREFIXES: &[&str] = &[
     "/readyz",
     "/brand/",
     "/mcp/",
+    "/webmail/",
     "/.well-known/oauth-protected-resource",
     "/.well-known/oauth-authorization-server",
 ];
@@ -263,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reserved_prefixes_are_the_api_the_probes_the_brand_and_the_assistant_routes() {
+    fn the_reserved_prefixes_are_the_api_the_probes_the_brand_the_assistant_and_the_mounts() {
         for path in [
             "/api/",
             "/api/v1/nothing",
@@ -274,6 +275,8 @@ mod tests {
             "/brand/logo.svg",
             "/mcp",
             "/mcp/",
+            "/webmail",
+            "/webmail/inbox",
             "/.well-known/oauth-protected-resource",
             "/.well-known/oauth-protected-resource/mcp",
             "/.well-known/oauth-authorization-server",

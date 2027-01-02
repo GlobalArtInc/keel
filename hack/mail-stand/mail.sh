@@ -70,6 +70,7 @@ install_keel() {
 }
 
 ctl() { (cd /var/lib/keel && runuser -u keel -- "$KEEL" ctl "$@" --out json) 2>>"$STAND_LOG"; }
+panel_answers() { ctl keel.component.list | jq -e 'has("data")'; }
 made() {
   local answer
   answer=$(ctl "$@") || true
@@ -344,14 +345,17 @@ snapshot() {
   for file in "$MAIN_CF" "$MASTER_CF" "$POLICY" "$POLICY.before-mail" "$SEAL" \
     /etc/dovecot/conf.d/90-keel-panel.conf /etc/ssl/keel/keel-panel-mail.pem \
     /etc/postfix/keel /etc/postfix/keel/* "/etc/$FILTER" "/etc/$FILTER"/* \
-    "/etc/systemd/system/$UNIT" "$KEYS" "/var/lib/$FILTER"; do
+    "/etc/systemd/system/$UNIT" "$KEYS" "/var/lib/$FILTER" \
+    /etc/dovecot/conf.d/91-keel-panel-webmail.conf /etc/keel-webmail /etc/keel-webmail/* \
+    /etc/tmpfiles.d/keel-webmail.conf /etc/systemd/system/keel-webmail.service; do
     if [ -f "$file" ]; then
       printf '%s %s\n' "$(stat -c '%n %U:%G %a %i' "$file")" "$(sha256sum <"$file")"
     elif [ -e "$file" ]; then
       stat -c '%n %U:%G %a %i' "$file"
     fi
   done
-  for unit in postfix.service dovecot.service keel.service keel-privileged.service "$UNIT"; do
+  for unit in postfix.service dovecot.service keel.service keel-privileged.service "$UNIT" \
+    keel-webmail.service; do
     systemctl show --property Id,MainPID,NRestarts,ExecMainStartTimestampMonotonic "$unit"
   done
   systemctl is-enabled rspamd.service || true

@@ -149,7 +149,9 @@ same rule: the kernel never imports them. `keel-client`, the Rust client of the 
 alone among the workspace crates and the SDK does not import it either; `keel-conformance` is a
 client on it, and a product module crate may depend on it as on `keel-host`, as `dns-peer` does to
 reach a neighbouring installation ([05-modules.md](05-modules.md)); `hack/check-deps.sh` holds the
-rules.
+rules. The crate `keel-webmail`, the mail client of the browser, comes from a repository of its own and knows
+nothing about Keel; only the bundle `keel-panel` may depend on it
+([09-operations.md](09-operations.md#the-mailboxes-in-the-browser)).
 
 ### How products relate to each other
 

@@ -5,20 +5,24 @@ cd "$(dirname "$0")"
 . ../containers-stand/lib.sh
 
 SSH_PORT=${STAND_SSH_PORT:-2222}
+PANEL_PORT=${STAND_PANEL_PORT:-1500}
+PANEL=mail.stand.test:$PANEL_PORT
+READER=box@beta.test
 MEM=${STAND_MEM:-4096}
 CHANNEL=${STAND_CHANNEL:-https://dl.globalart.hu/keel}
 CHANNEL_WAIT=${STAND_CHANNEL_WAIT:-300}
 ROOT=../..
 SIGNS_NOTHING=0.8.0-rc.75
 SENDS_NOTHING=0.8.0-rc.90
+READS_NOTHING=0.8.0-rc.97
 BEFORE=
 SCENARIO=
 KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/agent.yaml
-  bin/deploy/systemd/keel-mail-filter.service release.pub channel/version channel/beta/manifest.json)
+  bin/deploy/systemd/keel-mail-filter.service bin/deploy/systemd/keel-webmail.service release.pub channel/version channel/beta/manifest.json)
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | --fetch>
+usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | webmail | webmail-update | --fetch>
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
 the mail that the programs of a server send, as the product panel sets it up.
@@ -47,8 +51,18 @@ signer or dovecot is away: see submit.sh.
 sending-update installs keel $SENDS_NOTHING, a release whose mailboxes only receive, or the one
 \$STAND_BEFORE names, updates it as update does and finishes the row Mail: see sending-update.sh.
 
+webmail installs keel of this tree and reads a mailbox through /webmail of the panel: what reaches the mail
+client and what comes back, what its process may touch, what goes on while it is stopped, and what is there
+after a reboot of the machine: see webmail.sh. Before the reboot a person signs in to it in Chromium, Firefox
+and WebKit of this machine, which needs the dependencies of frontend/, those browsers of playwright and the
+name mail.stand.test for 127.0.0.1: see frontend/e2e/webmail/client.spec.ts.
+
+webmail-update installs keel $READS_NOTHING, a release whose mailboxes are not read in the browser, or the one
+\$STAND_BEFORE names, updates it as update does, says that the update alone changes nothing of the mail and
+finishes the row Mail: see webmail-update.sh.
+
 It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the products dns and
-panel, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
+panel and with webmail, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
 version that names it) and release.pub, the key the channel is signed with. Output goes to
 \$STAND_OUT: results.md and logs/. --fetch only downloads and verifies the image.
 EOF
@@ -57,12 +71,13 @@ EOF
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
-  fresh|panel|update|sending|submit|sending-update) SCENARIO=$1 ;;
+  fresh|panel|update|sending|submit|sending-update|webmail|webmail-update) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
 esac
 case $SCENARIO in
   update) BEFORE=${STAND_BEFORE:-$SIGNS_NOTHING} ;;
   sending-update) BEFORE=${STAND_BEFORE:-$SENDS_NOTHING} ;;
+  webmail-update) BEFORE=${STAND_BEFORE:-$READS_NOTHING} ;;
 esac
 for file in "${KEEL_FILES[@]}"; do
   [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
@@ -148,9 +163,52 @@ answers_ssh "$SSH_PORT" 5 "$!" || {
 }
 copy_stand
 
+run_inside() {
+  inside "STAND_BEFORE=$BEFORE timeout 2400 bash /root/stand/$SCENARIO.sh $*" </dev/null 2>&1 \
+    | tee -a "$OUT/transcript.log"
+}
+
+password_of_the_reader() {
+  # shellcheck disable=SC2016
+  inside 'bash -c '\''. /root/stand/work/passwords && printf %s "${PASSWORDS[$1]}"'\'' -- '"$READER" </dev/null
+}
+reads_in_browsers() {
+  local password way status=0
+  password=$(password_of_the_reader) && [ -n "$password" ] || return 1
+  inside -N -L "127.0.0.1:$PANEL_PORT:127.0.0.1:1500" </dev/null >"$OUT/tunnel.log" 2>&1 &
+  way=$!
+  eventually 15 curl -sko /dev/null "https://$PANEL/readyz" || status=1
+  (
+    cd "$ROOT/frontend"
+    env "KEEL_E2E_URL=https://$PANEL" "KEEL_E2E_MAIL_LOGIN=$READER" "KEEL_E2E_MAIL_PASSWORD=$password" \
+      pnpm exec playwright test -c e2e/webmail/playwright.config.ts client
+  ) || status=1
+  pkill -P "$way" || status=1
+  return "$status"
+}
+
 finished=1
-inside "STAND_BEFORE=$BEFORE timeout 2400 bash /root/stand/$SCENARIO.sh" </dev/null 2>&1 | tee "$OUT/transcript.log" || finished=
+: >"$OUT/transcript.log"
+run_inside || finished=
+refused=
+if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
+  reads_in_browsers 2>&1 | tee -a "$OUT/transcript.log" || refused=1
+  if ! reboot_machine "$SSH_PORT" 5; then
+    serial_tail "$SERIAL"
+    die "the machine is not back within ${BOOT_WAIT}s after the reboot"
+  fi
+  say "the machine is back after the reboot"
+  run_inside --after-reboot || finished=
+fi
 inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
+if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
+  browsers="a person who reads a letter in Chromium, Firefox and WebKit and follows its link"
+  if [ -z "$refused" ]; then
+    ok W5 "$browsers" "sees both, and the policies refuse nothing"
+  else
+    fail W5 "$browsers" "does not; see the transcript"
+  fi >>"$OUT/results.txt"
+fi
 if [ -z "$finished" ]; then
   tail -n 80 "$OUT/logs/mail.log" || true
   printf 'FAIL E0 harness — %s.sh did not reach its end; see the logs\n' "$SCENARIO" \

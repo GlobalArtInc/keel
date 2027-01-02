@@ -8107,7 +8107,7 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   --features panel`; `cargo build -p keel-bin --no-default-features --features containers`, `cargo
   build -p keel-bin --no-default-features --features vm` and `cargo check -p keel-bin --features
   plugins`. The job `build` runs `cargo build -p keel-bin` and hands the binary to the jobs
-  `binary`, `conformance` and `browser`. The job `binary`: `hack/prove-binary.sh target/debug/keel`,
+  `binary`, `conformance`, `browser` and `webmail`. The job `binary`: `hack/prove-binary.sh target/debug/keel`,
   `hack/check-install.sh target/debug/keel`, `hack/check-release.sh target/debug/keel`,
   `hack/descriptors.sh target/debug/keel`, `cargo run -p keel-dev -- i18n missing --dump
   contracts/dump` and `hack/check-docs.sh target/debug/keel`. The
@@ -8115,7 +8115,8 @@ candidate string, and the release binary carrying `dns` and `panel` at `1.0.0`.
   `pnpm exec playwright install chromium` once, `hack/e2e.sh target/debug/keel` and
   `hack/peers-e2e.sh target/debug/keel`; the scripts that start the binary speak https to it with
   the certificate it generates under the site's data
-  directory. The job `frontend-tests`, in `frontend/`, two halves of the Jest tests after `pnpm
+  directory. The job `webmail`: `pnpm exec playwright install --with-deps chromium firefox webkit` and
+  `hack/webmail-e2e.sh target/debug/keel`. The job `frontend-tests`, in `frontend/`, two halves of the Jest tests after `pnpm
   install --frozen-lockfile`: `pnpm test --shard=1/2` and `pnpm test --shard=2/2`. The job
   `frontend`, in `frontend/`: `pnpm install --frozen-lockfile`, `pnpm generate` followed by `git
   diff --exit-code`, `pnpm lint`, `pnpm format`, `pnpm build`, `node tools/stamp.mjs` and, in

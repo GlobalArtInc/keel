@@ -3697,7 +3697,7 @@ the audit.
 What this look wrote is where the panel starts machines by itself. A machine is started when all of this holds:
 
 - it is meant to run, is `stopped`, has no `hold`, was made and has no open operation;
-- the node says that it is off, by the rules of the look above;
+- the node says that it is off, by the rules of the look above, and does not say that it is going down;
 - the boot of the node is another one than `seen_boot`, so a machine that went off while its node ran on stays off;
 - the panel has not tried it in this boot yet, `vm_machine.tried_boot`;
 - its account and every one above it are active;
@@ -3866,6 +3866,8 @@ fn main() -> keel::ExitCode {
         .module(&keel_system::backup::MODULE).module(&keel_system::plugins::MODULE).module(&keel_system::peers::MODULE)
         .module(&keel_system::svc::MODULE).module(&keel_system::stats::MODULE)
         .product(&keel_dns::MANIFEST).product(&keel_panel::MANIFEST);
+    #[cfg(feature = "webmail")]
+    let runtime = runtime.mount(&keel_panel::WEBMAIL);
     #[cfg(feature = "cluster")]
     let runtime = runtime.module(&keel_system::cluster::MODULE);
     #[cfg(feature = "demo")]

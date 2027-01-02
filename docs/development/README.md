@@ -123,8 +123,8 @@ from the action `.github/actions/shell`, which keeps the built directory in the 
 the sources in `frontend/`, the dictionaries, `contracts/` and the demo brand, and installs node and
 builds only when no shell of exactly these sources is there; the job `frontend`, the musl release of
 the Build workflow, `release.yml` and `publish-npm.yml` build from the sources every time. The tests,
-`hack/prove-binary.sh`, `hack/conformance.sh`, `hack/descriptors.sh`, `hack/e2e.sh` and
-`hack/peers-e2e.sh` use the Postgres superuser connection in `KEEL_TEST_DATABASE_URL`, from which
+`hack/prove-binary.sh`, `hack/conformance.sh`, `hack/descriptors.sh`, `hack/e2e.sh`,
+`hack/peers-e2e.sh` and `hack/webmail-e2e.sh` use the Postgres superuser connection in `KEEL_TEST_DATABASE_URL`, from which
 every test creates and drops a database of its own; when the variable is unset, `keel-testkit`
 starts the container `keel-testkit-postgres` from `postgres:16` through the local Docker socket,
 keeps it running for the next test process and prints the URL it uses, which is the path the
@@ -197,6 +197,8 @@ hack/check-docs.sh target/debug/keel
 pnpm exec playwright install chromium
 hack/e2e.sh target/debug/keel
 hack/peers-e2e.sh target/debug/keel
+pnpm exec playwright install --with-deps chromium firefox webkit
+hack/webmail-e2e.sh target/debug/keel
 hack/check-test-databases.sh
 ```
 
@@ -267,7 +269,11 @@ sees a signed event delivered once though its delivery is repeated, and revokes 
 `401`. The two reach each other through relays on plain HTTP, since neither trusts the self-signed
 certificate of the other; the relay in front of the `panel` side drops the answer of the first
 delivery, so the `dns` side reads it as failed and `webhook.delivery.retry` resends it under a later
-signature. Every script that starts the binary speaks https to it with the certificate the binary
+signature. `hack/webmail-e2e.sh` starts one installation with a hostile service on the socket of the mail
+client and runs `frontend/e2e/webmail/` in Chromium, Firefox and WebKit: no page of that service calls the
+panel, reads an answer of it or keeps hold of its window, and the same page does all of it on an address where
+the bounds of the panel are missing. It needs `sudo`, makes the user `keel-webmail` and is for a throwaway
+machine. Every script that starts the binary speaks https to it with the certificate the binary
 generates under the site's data directory. `hack/check-install.sh` checks the installer under
 `deploy/`: `bash -n` and shellcheck over the scripts, `--help` printing the usage, every subcommand
 and flag they call found in the built binary's `--help`, every function they call defined in the
