@@ -1803,8 +1803,10 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - The installation's own network is guarded: `webhook.subscription.set` refuses on `url` with
   `webhook.error.url_private` a scheme other than `https`, an IP literal and a host that resolves to
   a private address: loopback, link-local, private (RFC 1918), unique-local, `0.0.0.0/8`, the shared
-  addresses of carriers `100.64.0.0/10`, `255.255.255.255`, `::`, and an IPv6 address that carries one
-  of these IPv4 ones, mapped (`::ffff:0:0/96`) or translated (`64:ff9b::/96`). The sender resolves the
+  addresses of carriers `100.64.0.0/10`, `192.0.0.0/24`, the benchmark networks `198.18.0.0/15`, the
+  reserved `240.0.0.0/4` with `255.255.255.255`, `::`, the former site-local `fec0::/10`, an IPv6
+  address that carries one of these IPv4 ones, mapped (`::ffff:0:0/96`) or translated (`64:ff9b::/96`),
+  and all of `64:ff9b:1::/48` and of 6to4 `2002::/16`, whatever they carry. The sender resolves the
   name again at send time, fails the attempt with the same error when any answer is private and pins
   the checked addresses on the request, so a rebinding name reaches nothing. The setting
   `webhook.private_targets` (admin level, `false` by default) opens that network to the

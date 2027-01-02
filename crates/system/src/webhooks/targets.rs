@@ -91,13 +91,15 @@ fn translated(ip: Ipv6Addr) -> Option<Ipv4Addr> {
 pub fn is_private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            let [first, second, ..] = v4.octets();
+            let [first, second, third, _] = v4.octets();
             v4.is_loopback()
                 || v4.is_link_local()
                 || v4.is_private()
-                || v4.is_broadcast()
                 || first == 0
+                || first >= 240
                 || (first == 100 && (64..128).contains(&second))
+                || (first == 198 && (18..20).contains(&second))
+                || (first, second, third) == (192, 0, 0)
         }
         IpAddr::V6(v6) => match v6.to_ipv4_mapped().or_else(|| translated(v6)) {
             Some(v4) => is_private(IpAddr::V4(v4)),
@@ -106,6 +108,10 @@ pub fn is_private(ip: IpAddr) -> bool {
                     || v6.is_unspecified()
                     || v6.is_unique_local()
                     || v6.is_unicast_link_local()
+                    || matches!(
+                        v6.segments(),
+                        [0x2002, ..] | [0x64, 0xff9b, 1, ..] | [0xfec0..=0xfeff, ..]
+                    )
             }
         },
     }
@@ -227,18 +233,30 @@ mod tests {
             "0.255.255.255",
             "100.64.0.0",
             "100.127.255.255",
+            "192.0.0.0",
+            "192.0.0.255",
+            "198.18.0.0",
+            "198.19.255.255",
+            "240.0.0.0",
             "255.255.255.255",
             "::1",
             "::",
             "fc00::1",
             "fd12::1",
             "fe80::1",
+            "fec0::",
+            "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2002::",
+            "2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "64:ff9b:1::",
+            "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
             "::ffff:127.0.0.1",
             "::ffff:10.1.2.3",
             "::ffff:100.64.0.1",
             "64:ff9b::10.1.2.3",
             "64:ff9b::169.254.169.254",
             "64:ff9b::0.0.0.0",
+            "64:ff9b::198.18.0.1",
         ] {
             assert!(is_private(private.parse().unwrap()), "{private}");
         }
@@ -250,11 +268,19 @@ mod tests {
             "1.0.0.0",
             "100.63.255.255",
             "100.128.0.0",
-            "255.255.255.254",
+            "191.255.255.255",
+            "192.0.1.0",
+            "198.17.255.255",
+            "198.20.0.0",
+            "239.255.255.255",
             "2606:4700::1111",
+            "2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2003::",
             "::ffff:8.8.8.8",
             "64:ff9b::8.8.8.8",
             "64:ff9b::1:0:0",
+            "64:ff9b:0:ffff:ffff:ffff:ffff:ffff",
+            "64:ff9b:2::",
         ] {
             assert!(!is_private(public.parse().unwrap()), "{public}");
         }
