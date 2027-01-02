@@ -36,7 +36,7 @@ const NOTHING = '—';
             <th scope="col" class="number wide">{{ t(keys.age) }}</th>
             @if (withUsage()) {
               <th scope="col" class="number wide">{{ t(keys.cpu) }}</th>
-              <th scope="col">{{ t(keys.memory) }}</th>
+              <th scope="col" class="memory">{{ t(keys.memory) }}</th>
             }
             <th scope="col" class="number restarts">{{ t(keys.restarts) }}</th>
             @if (removable()) {

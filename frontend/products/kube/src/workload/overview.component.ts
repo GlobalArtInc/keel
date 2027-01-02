@@ -248,6 +248,9 @@ let fields = 0;
       .column:only-child {
         grid-column: 1 / -1;
       }
+      .scale {
+        margin-block: -7px;
+      }
       .sided {
         column-gap: 0;
         align-items: stretch;
