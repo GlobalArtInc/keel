@@ -175,7 +175,7 @@ password_of_the_reader() {
 reads_in_browsers() {
   local password way status=0
   password=$(password_of_the_reader) && [ -n "$password" ] || return 1
-  inside -N -L "127.0.0.1:$PANEL_PORT:127.0.0.1:1500" </dev/null &
+  inside -N -L "127.0.0.1:$PANEL_PORT:127.0.0.1:1500" </dev/null >"$OUT/tunnel.log" 2>&1 &
   way=$!
   eventually 15 curl -sko /dev/null "https://$PANEL/readyz" || status=1
   (
@@ -183,7 +183,7 @@ reads_in_browsers() {
     env "KEEL_E2E_URL=https://$PANEL" "KEEL_E2E_MAIL_LOGIN=$READER" "KEEL_E2E_MAIL_PASSWORD=$password" \
       pnpm exec playwright test -c e2e/webmail/playwright.config.ts client
   ) || status=1
-  kill "$way"
+  pkill -P "$way" || status=1
   return "$status"
 }
 
