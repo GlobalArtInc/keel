@@ -979,7 +979,7 @@ Five remarks apply to the whole breakdown.
   hidden, semver-exempt `keel_sdk::system`, and the kernel implements it. Each step names the
   additions it makes there; the kernel keeps importing none of the modules.
 - The installation listens on plain HTTP until TLS arrives in M3 (done by M3 step 9b), while the
-  session cookie is `__Host-keel_session` and carries `Secure` from its first version, as the
+  session cookie is `__Host-Http-keel_session` and carries `Secure` from its first version, as the
   design fixes. The clients of M1 — the testkit, `hack/prove-binary.sh`, `keel-conformance` — keep
   and return the cookie themselves; a browser is not a client before M2.
 - There is no `trusted_proxies` before M3 (done by M3 step 9c), so the client address of a request
@@ -1022,8 +1022,9 @@ the design names the trait and leaves its multiplicity open, and this step write
 cookie through `keel_sdk::system::SessionChange { Set(Secret) | Clear }`, recorded on the call and
 carried out by the dispatcher's `Reply`; the dispatcher copies a recorded `SessionChange` into
 `Reply` only for a committed call, so a call that fails at any stage after the handler recorded it
-answers without `Set-Cookie`. The transport turns `Set` into `Set-Cookie: __Host-keel_session=ks_…;
-Path=/; Secure; HttpOnly; SameSite=Lax` without `Max-Age`, since the row decides validity, and
+answers without `Set-Cookie`. The transport turns `Set` into
+`Set-Cookie: __Host-Http-keel_session=ks_…; Path=/; Secure; HttpOnly; SameSite=Lax`
+without `Max-Age`, since the row decides validity, and
 `Clear` into the same cookie with `Max-Age=0`. The transport applies the cross-site rule of
 `crates/kernel/src/http/auth.rs` to every API request that is not a `Bearer` request, not only to
 requests carrying the cookie, so a guest form that sets a cookie is refused from a foreign `Origin`
@@ -1053,8 +1054,9 @@ while no source is composed and M1 composes none.
 
 - In `crates/kernel/tests/kernel/http.rs`, a stub authenticator contributed by a test module answers a
   `Session` credential with a principal and `session: Some(…)`; a stub function answering
-  `SessionChange::Set` makes the reply carry `Set-Cookie: __Host-keel_session=…; Path=/; Secure;
-  HttpOnly; SameSite=Lax` without `Max-Age`, and `Clear` the same cookie with `Max-Age=0`; a stub
+  `SessionChange::Set` makes the reply carry
+  `Set-Cookie: __Host-Http-keel_session=…; Path=/; Secure; HttpOnly; SameSite=Lax`
+  without `Max-Age`, and `Clear` the same cookie with `Max-Age=0`; a stub
   function that records `SessionChange::Set` and then returns an error answers `4xx` without
   `Set-Cookie`; the handler reads `client().ip` as `127.0.0.1`, `client().user_agent` as the header
   sent and `client().session` as the stub's value, and over the socket `client()` is `None`.
@@ -1961,7 +1963,7 @@ Seven remarks apply to the whole breakdown.
   step 6a is its first consumer and starts with the pin.
 - The frontend is a browser client of the M1 kernel, which listens on plain HTTP until TLS arrives
   in M3 (done by M3 step 9b, which retired the localhost rule of this remark), while the session
-  cookie is `__Host-keel_session` with `Secure`. A browser accepts such a
+  cookie is `__Host-Http-keel_session` with `Secure`. A browser accepts such a
   cookie on plain HTTP from `localhost` and `127.0.0.1` alone, which is where Playwright,
   `hack/e2e.sh` and the demo through an SSH port forward run; any other plain-HTTP origin gets no
   session before M3, and the plan says so rather than weakening the cookie. The client sends no CSRF
@@ -6987,8 +6989,9 @@ until the first attempt commits and is then answered from the idempotency store,
 acceptance test proves by holding `keel_account` until the retry waits behind the first attempt.
 `Credential::token`, `peer` and `session` take a `kat_`, `kpt_` or `ks_` value of visible characters
 without `"`, `,`, `;` and `\`; the first two travel as `Bearer`, the session as the cookie
-`__Host-keel_session`, which the cross-site check admits since the client sends neither `Origin` nor
-`Sec-Fetch-Site`, and the session a login sets is read from its `Set-Cookie` into `Answer::session`.
+`__Host-Http-keel_session`, which the cross-site check admits since the client sends neither
+`Origin` nor `Sec-Fetch-Site`, and the session a login sets is read from its `Set-Cookie` into
+`Answer::session`.
 `OnBehalf::new(origin, external_id)` admits an origin of a name, a lowercase ASCII letter followed
 by up to 63 lowercase letters, digits and `_`, then `:` and a canonical instance id, and an external
 id of 1 to 256 characters of the alphabet of `EXTERNAL_PATTERN`: the grammar by which the

@@ -1187,9 +1187,10 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   backup contains no usable keys. `auth` generates the `kpt_` token of a link, 32 random bytes as
   hex, and its authenticator claims `ks_` and `kat_` alone: `peers` contributes the authenticator
   of `kpt_` ([07-ecosystem.md](07-ecosystem.md)).
-- The session cookie is `__Host-keel_session`, one for the installation whatever products are
-  enabled; the `__Host-` prefix is why the installation listens on TLS only from its first start
-  ([09-operations.md](09-operations.md)).
+- The session cookie is `__Host-Http-keel_session`, one for the installation whatever products are
+  enabled; the `__Host-Http-` prefix is why the installation listens on TLS only from its first
+  start ([09-operations.md](09-operations.md)), and what it asks of a browser is in
+  [10-contracts.md](10-contracts.md).
 - A session ends after `auth.session.idle_minutes` (30) without a request and at the latest
   `auth.session.absolute_hours` (12) after the sign-in; its cookie has no age and goes with the
   browser. A person may ask to be kept signed in on the device with `remember` at the first step of

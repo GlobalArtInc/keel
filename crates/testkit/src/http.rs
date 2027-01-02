@@ -435,15 +435,15 @@ mod tests {
     #[test]
     fn the_session_cookie_is_read_back_from_set_cookie_as_a_cookie_header_value() {
         let set = parse(
-            b"HTTP/1.1 200 OK\r\nSet-Cookie: __Host-keel_session=ks_1; Path=/; Secure; HttpOnly; SameSite=Lax\r\n\r\n{}",
+            b"HTTP/1.1 200 OK\r\nSet-Cookie: __Host-Http-keel_session=ks_1; Path=/; Secure; HttpOnly; SameSite=Lax\r\n\r\n{}",
         )
         .unwrap();
         assert_eq!(
             set.session_cookie().as_deref(),
-            Some("__Host-keel_session=ks_1")
+            Some("__Host-Http-keel_session=ks_1")
         );
         let cleared = parse(
-            b"HTTP/1.1 200 OK\r\nSet-Cookie: __Host-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0\r\n\r\n{}",
+            b"HTTP/1.1 200 OK\r\nSet-Cookie: __Host-Http-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0\r\n\r\n{}",
         )
         .unwrap();
         assert_eq!(cleared.session_cookie(), None);

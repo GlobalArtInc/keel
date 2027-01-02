@@ -281,6 +281,7 @@ impl Http {
                 self.state.clone(),
                 auth::authenticate,
             ))
+            .layer(middleware::from_fn(cookie::clear_former))
             .route("/instance", get(instance::serve));
         Router::new()
             .route("/healthz", get(healthz))

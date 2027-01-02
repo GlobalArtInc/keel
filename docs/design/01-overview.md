@@ -43,7 +43,7 @@ What belongs to the installation is the same on every host, whatever products ar
 | units               | `keel.service`, `keel-privileged.service`, `keel-update.path`         |
 | directories         | `/opt/keel`, `/etc/keel`, `/var/lib/keel`, `/run/keel`                |
 | database            | `keel`, one schema `keel`; tables keep their module prefix            |
-| session cookie      | `__Host-keel_session`                                                 |
+| session cookie      | `__Host-Http-keel_session`                                            |
 | listen port         | one per installation; the default is open ([11-decisions.md](11-decisions.md)) |
 
 The hosting product's id is `panel`, not `host`: `host` is the id of the module that `keel-host`
