@@ -290,6 +290,7 @@ prepares them again. The same goes for what `keel vm setup` did with `--product 
 | `keel-update.service` | root | `keel privileged update --from-request`, the root half of an update |
 | `keel-link.service` | `keel` | `keel link`, on a node of a cluster alone: the link to its panel; off until `keel agent enroll` |
 | `keel-mail-filter.service` | `keel-mail-filter` | rspamd with the configuration of keel: the signer of the mail the programs of the server send; off until `keel panel setup mail` |
+| `keel-webmail.service` | `keel-webmail` | `keel panel webmail`: shows the mailboxes of the server in the browser, behind `/webmail` of the panel; has no network; off until `keel panel setup mail` |
 
 After the installer exits, `keel privileged` is the only process of keel running as root, which
 `ps -eo user,comm | grep keel` shows.
@@ -502,6 +503,8 @@ keel does not sign that mail; once the filter is gone, `keel panel setup mail` w
 command refuses, the installation goes on: the mail is received, mail programs may be unable to send, what
 the server sends is unsigned, and the report says so. On a server an earlier release
 prepared the row Mail of the components turns unfinished after an update, and its button does the same.
+The command also turns on `keel-webmail.service`, with which the owner of a mailbox reads it in the browser
+under `/webmail` of the address of the panel ("The mailboxes in the browser" in the same document).
 `hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that
 `systemctl show keel -p ReadWritePaths` names the transfer root. Turning `panel` on later in
@@ -1027,7 +1030,7 @@ describes, or install on a fresh machine with `--product panel`.
 
 ```
 ./uninstall.sh            # stops and disables the units, removes them, the sockets under /run/keel, /usr/local/bin/keel and /opt/keel; ends the jobs that run (keel-job-*) and removes the limits of the tasks of the accounts
-./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-schedule, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, /var/lib/keel-panel-dkim, the journal keel-tasks with the output of the tasks of the accounts, the users keel and keel-mail-filter, and drops the database keel and the role keel
+./uninstall.sh --purge    # also removes /etc/keel (config.yaml and agent.yaml), /var/lib/keel, /var/lib/keel-software, /var/lib/keel-schedule, /var/lib/keel-agent, /var/lib/keel-link, /var/lib/keel-guard, /run/keel, /run/keel-agent, /var/lib/keel-panel-dkim, /var/lib/keel-webmail, the journal keel-tasks with the output of the tasks of the accounts, the users keel, keel-mail-filter and keel-webmail, and drops the database keel and the role keel
 ./uninstall.sh --purge --keep-backups   # the same, leaving the archives under /var/lib/keel/backups in place
 ```
 
@@ -1053,6 +1056,10 @@ mail alone is taken out of postfix, together with `keel-mail-filter.service`, `/
 `/var/lib/keel-mail-filter`: the mail goes on unsigned. `rspamd.service`, which keel masked, stays masked;
 `systemctl unmask rspamd.service` gives it back. `--purge` also removes the keys in
 `/var/lib/keel-panel-dkim` and the user `keel-mail-filter`.
+
+The mail client of the browser goes as well: `keel-webmail.service`, `/etc/keel-webmail`, its line in
+`/etc/tmpfiles.d` and `/etc/dovecot/conf.d/91-keel-webmail.conf`, after which dovecot is restarted; the
+letters stay where they are. `--purge` also removes `/var/lib/keel-webmail` and the user `keel-webmail`.
 
 After `keel panel setup ssh` the rules in `/etc/ssh/sshd_config.d/keel-panel-access.conf` and the groups
 `keel-panel-clients` and `keel-panel-shell` stay without `--purge`: with the rules gone the accounts of the

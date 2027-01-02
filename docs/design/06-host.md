@@ -37,12 +37,13 @@ attacker the operation catalogue, constrained by policy, not a shell.
 
 ## Processes and who talks to whom
 
-On a host there are three kinds of process, plus local clients.
+On a host there are four kinds of process, plus local clients.
 
 | Process | Identity | Listens on | Connects to |
 |---------|----------|------------|-------------|
 | `keel serve` | uid `keel`; the unit grants no capability except `CAP_NET_BIND_SERVICE` | the TLS port (HTTP and SSE) and `/run/keel/core.sock` with peer-credential checks | Postgres over its unix socket; the privileged process over `/run/keel/agent.sock` (only while `host` is loaded); plugin processes over their stdio |
 | `keel privileged` | root | `/run/keel/agent.sock`; a connection is accepted from uid `keel` and, for reads and the commands of the console, from root, checked with `SO_PEERCRED` ([13-cluster.md](13-cluster.md), "Who calls the agent") | nothing — it initiates no connection |
+| `keel panel webmail` | uid `keel-webmail`; no capability, no network (`PrivateNetwork`), and the configuration, the sockets and the data of the kernel are closed to it | `/run/keel-webmail/http.sock`, in a directory only the group `keel` enters | dovecot over `/run/keel-mail/imap.sock` |
 | a plugin | a separate uid `kp_<id>` per plugin, started by `privileged` | its stdio, JSON Lines | the `serve` process, over the socket `privileged` hands to it; its stderr is a pipe `privileged` reads into bounded `plugin output` records (see "Audit") |
 
 The `serve` process is the kernel: the HTTP and SSE transports, the dispatcher, the Postgres
@@ -67,7 +68,7 @@ on that socket yield a principal of level `owner`, whose call context records th
 root before it connects ([09-operations.md](09-operations.md)); the rule above against a credential
 change inside the process is about `privileged`, which goes on as root.
 
-So the arrows are: plugin → `serve`; plugin (stderr) → `privileged`; `ctl` and `install.sh` → `serve`; `serve` → `privileged`.
+So the arrows are: plugin → `serve`; plugin (stderr) → `privileged`; `ctl` and `install.sh` → `serve`; `serve` → `privileged`; `serve` → `keel panel webmail`.
 Beside them only root at the console of the host, with `keel agent`, connects to the privileged
 process, and the privileged process never initiates a connection. In a cluster it does not either: on
 a node the service of the link, which is not root, calls the panel and carries its operations to the
@@ -89,6 +90,7 @@ request beyond the version to install ([09-operations.md](09-operations.md)).
 | kernel unit | `keel.service` — `User=keel`, `NoNewPrivileges`, `ProtectSystem=strict`, `CAP_NET_BIND_SERVICE` |
 | privileged unit | `keel-privileged.service` — root |
 | update trigger | `keel-update.path` |
+| mail client of the browser | `keel-webmail.service` — `User=keel-webmail`, `PrivateNetwork`, `ProtectSystem=strict` ([09-operations.md](09-operations.md), "The mailboxes in the browser") |
 | agent socket | `/run/keel/agent.sock` |
 | policy | `/etc/keel/agent.yaml` |
 | template overrides | `/etc/keel/templates/` |
@@ -575,7 +577,8 @@ one of two in `/etc/postfix/keel`, and is `partial` while a pair is missing: `re
 mail that the programs of the server send is set up, or `own-filter`, that mail goes through a filter of
 the server and keel does not sign it; `submission-ready`, the mailboxes send from mail programs, or
 `own-submission`, another submission or a filter of the server is there and keel adds none
-([09-operations.md](09-operations.md)). The setup writes each mark after the work it stands for. So a server whose mail an earlier release set up is offered for finishing,
+([09-operations.md](09-operations.md)). Where the binary carries the mail client of the browser,
+`/etc/keel-webmail/ready` is the third it needs. The setup writes each mark after the work it stands for. So a server whose mail an earlier release set up is offered for finishing,
 also when root has installed rspamd there, and so is one whose setup was cut short. The agent only looks whether the file is there and reads nothing of the
 configuration; when it cannot tell, it logs that and takes the program as prepared. `web` is
 `installed` with nginx and any PHP-FPM, whatever modules PHP has, since a module may have been removed
