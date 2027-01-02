@@ -40,6 +40,7 @@ runs. Another such container is taken under management then, and the engine is r
 new one is checked: Docker starts the previous one again and it gets its place back with its restart
 policy, Podman leaves it stopped and the new one stays. Each of the two writers holds a lock on a
 file in the volume and leaves a mark when the other one has it.
+With Podman podman-restart.service is enabled before the reboot, so that it starts the previous one.
 stranger: keel containers address gives the panel another address, so run.sh becomes a stranger.
 leave: the containers and the rules outlive the service, and uninstall.sh stops the
 containers, keeps them and the port of the name server of Podman, and removes the
@@ -386,6 +387,9 @@ before() {
   names wanted older
   started_at >out/once
   env "KEEL_TEST_POLICY=$policy" bash checks/85-signals.sh "$variant" before
+  if [ "$engine" = podman ]; then
+    run_fact systemctl enable podman-restart.service
+  fi
   comes_past_keel heirloom
   is_taken_over "$policy" heirloom 041
 }
