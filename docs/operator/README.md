@@ -877,6 +877,9 @@ itself, and the question before a restore names its size. For a restore the disk
 `/var/lib/keel-panel-backups` for one archive and 1 GiB. With less the restore fails and the site stays as
 it was. Other backups and restores wait meanwhile.
 
+A backup of a site leaves 1 GiB free on the disk with `/var/lib/keel-panel-backups`; with less it is listed
+as failed and the older ones stay.
+
 Every restore also leaves 1 GiB free on the disks it writes the files, the dumps and the letters to. When
 that much would not stay, it ends with an error halfway, and what was written by then stays. Free some room
 and restore the backup again.

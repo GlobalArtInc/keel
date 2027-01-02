@@ -35,7 +35,7 @@ impl Room {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("unpacking it has to leave {spare} bytes free on the disk, and {free} are free")]
+#[error("at least {spare} bytes of the disk have to stay free, and {free} are free")]
 struct Full {
     spare: u64,
     free: u64,

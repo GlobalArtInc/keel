@@ -280,12 +280,13 @@ fn home_and_maildirs(args: &SiteArchive) -> AgentHome {
 }
 
 fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
-    pack_owned(scope, args, tree::owner)
+    pack_within(scope, args, ROOM, tree::owner)
 }
 
-fn pack_owned(
+fn pack_within(
     scope: &dyn AgentScope,
     args: SiteArchive,
+    room: Room,
     owner_of: impl Fn(&OwnedFd) -> io::Result<u32>,
 ) -> Result<Contents, AgentOpError> {
     if args.outside.is_some() {
@@ -302,11 +303,12 @@ fn pack_owned(
     discard(&temporary).map_err(|error| failed(&temporary, &error))?;
     let file = tree::create_file(&temporary, resolved.owner)
         .map_err(|error| failed(&temporary, &error))?;
-    let written = write(file, &args, copies, &resolved, owner_of).and_then(|(contents, digest)| {
-        seal::record(&resolved.archive, &digest)?;
-        std::fs::rename(&temporary, &resolved.archive)?;
-        Ok(contents)
-    });
+    let written =
+        write(&file, &args, copies, &resolved, room, owner_of).and_then(|(contents, digest)| {
+            seal::record(&resolved.archive, &digest)?;
+            std::fs::rename(&temporary, &resolved.archive)?;
+            Ok(contents)
+        });
     match written {
         Ok(mut contents) => {
             contents.bytes = std::fs::symlink_metadata(&resolved.archive)
@@ -341,14 +343,16 @@ fn copies(dumps: &[PostgresDump]) -> Result<Vec<PostgresCopy>, AgentOpError> {
 }
 
 fn write(
-    file: File,
+    file: &File,
     args: &SiteArchive,
     copies: Vec<PostgresCopy>,
     resolved: &Resolved,
+    room: Room,
     owner_of: impl Fn(&OwnedFd) -> io::Result<u32>,
 ) -> io::Result<(Contents, String)> {
+    let sparing = Sparing::new(file, room, || room::free(file));
     let mut builder = Builder::new(Timed::new(
-        zstd::Encoder::new(Hashing::new(file), LEVEL)?,
+        zstd::Encoder::new(Hashing::new(sparing), LEVEL)?,
         resolved.deadline,
     ));
     let manifest = Manifest {
@@ -399,7 +403,7 @@ fn write(
         left_out_first = left_out_first.or_else(|| mail.left_out_first());
         mailboxes.push(address.clone());
     }
-    let (file, digest) = builder.into_inner()?.into_inner().finish()?.finish();
+    let (_, digest) = builder.into_inner()?.into_inner().finish()?.finish();
     file.sync_all()?;
     Ok((
         Contents {
@@ -1629,6 +1633,25 @@ mod tests {
     }
 
     #[test]
+    fn an_archive_that_leaves_too_little_room_is_given_up_and_the_one_before_it_stays() {
+        let scope = Scope::new();
+        site(&scope);
+        pack(&scope, args()).unwrap();
+        let next = SiteArchive {
+            archive: "keel-panel-b2.tar.zst".to_owned(),
+            ..args()
+        };
+        let room = Room {
+            spare: u64::MAX,
+            ..ROOM
+        };
+        let refused = pack_within(&scope, next, room, tree::owner).unwrap_err();
+        assert_eq!(refused.key(), ERROR_NO_SPACE, "{}", refused.detail());
+        assert_eq!(fs::read_dir(scope.path("backups")).unwrap().count(), 2);
+        assert!(scope.path("backups").join(ARCHIVE).exists());
+    }
+
+    #[test]
     fn a_site_is_packed_with_its_dumps_and_maildirs_and_unpacked_over_what_changed() {
         let scope = Scope::new();
         site(&scope);
@@ -1751,14 +1774,14 @@ mod tests {
             ..args()
         };
 
-        let refused = pack_owned(&scope, next(), owned_by_another_in(&home)).unwrap_err();
+        let refused = pack_within(&scope, next(), ROOM, owned_by_another_in(&home)).unwrap_err();
         assert_eq!(refused.key(), STRANGERS, "{}", refused.detail());
         assert_eq!(fs::read(&archive).unwrap(), before);
         assert_eq!(fs::read_dir(scope.path("backups")).unwrap().count(), 2);
 
         fs::remove_file(scope.path(INDEX)).unwrap();
         symlink("nowhere", scope.path(INDEX)).unwrap();
-        let bare = pack_owned(&scope, next(), owned_by_another_in(&home)).unwrap();
+        let bare = pack_within(&scope, next(), ROOM, owned_by_another_in(&home)).unwrap();
         assert_eq!((bare.files, bare.left_out), (1, Some(0)));
     }
 
@@ -1767,7 +1790,7 @@ mod tests {
         let scope = Scope::new();
         site(&scope);
         let maildirs = scope.path("maildirs");
-        let packed = pack_owned(&scope, args(), owned_by_another_in(&maildirs)).unwrap();
+        let packed = pack_within(&scope, args(), ROOM, owned_by_another_in(&maildirs)).unwrap();
         assert_eq!(packed.files, 1);
         assert_eq!(packed.mailboxes, ["info@a.org"]);
         let mut answer = serde_json::to_value(&packed).unwrap();
