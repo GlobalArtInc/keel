@@ -95,7 +95,7 @@ scenario() {
 
   watches_imap
   finished F1 "" || { rm -f work/watching; return 0; }
-  verdict F1 "IMAP during that task" "silent for $((SILENCE / 1000)) s at most, a restart of dovecot" \
+  verdict F1 "IMAP during that task" "silent for $((SILENCE / 1000)) s at most beside the stop of dovecot" \
     "silent for longer" was_silent_for_a_restart
   verdict F2 "the row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
   verdict F2 "the services of the mail programs" "465 and 587 listen" \
