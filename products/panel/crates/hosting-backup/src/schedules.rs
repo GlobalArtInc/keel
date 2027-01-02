@@ -505,10 +505,7 @@ pub(crate) fn create() -> FunctionDef {
                 places.storage.as_deref(),
             )?;
             let site = run::site_of(&call, &params.site).await?;
-            let owner: Id = site
-                .account_id
-                .parse()
-                .map_err(|_| KeelError::internal("hosting.backup.error.site_row"))?;
+            let owner = owner_of(&site.account_id, &site.domain)?;
             let owner = call.resolve_account(Some(owner)).await?.to_string();
             let tx = call.tx()?;
             if let Some(storage) = &places.storage {
@@ -713,4 +710,26 @@ async fn load<C: ConnectionTrait>(db: &C, id: &Id) -> Result<schedule::Model> {
 
 fn missing(id: &Id) -> KeelError {
     KeelError::not_found(MISSING).param("id", id.to_string())
+}
+
+fn owner_of(account: &str, domain: &str) -> Result<Id> {
+    account
+        .parse()
+        .map_err(|_| KeelError::internal(run::SITE_ROW).param("site", domain))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_site_whose_owner_cannot_be_read_is_named() {
+        let error = owner_of("not-an-id", "example.org").unwrap_err();
+        assert_eq!(error.params()["site"], "example.org");
+        assert_eq!(
+            keel::types::unfilled(include_str!("../i18n/en.json"), error.key(), error.params()),
+            Some(Vec::new()),
+            "{error:?}"
+        );
+    }
 }

@@ -139,9 +139,7 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
     let port = taken.port()?;
     let cipher = call.require::<dyn SecretCipher>()?;
     let made = secrets::make(app, cipher.as_ref())?;
-    let images = app
-        .images()
-        .map_err(|error| KeelError::internal(UNKNOWN_APP).source(error))?;
+    let images = app.images().map_err(|error| broken_app(&app.id, error))?;
     let options = Options {
         fields: filled.values,
         user: wanted.user,
@@ -171,8 +169,7 @@ async fn begin(call: &Call<Wanted>, shelf: &Shelf) -> Result<Begun> {
         id: Set(id.clone()),
         server_id: Set(server.id),
         app: Set(app.id.clone()),
-        revision: Set(i32::try_from(app.revision)
-            .map_err(|error| KeelError::internal(UNKNOWN_APP).source(error))?),
+        revision: Set(i32::try_from(app.revision).map_err(|error| broken_app(&app.id, error))?),
         version: Set(app.version.clone()),
         name: Set(name.clone()),
         stack_id: Set(None),
@@ -228,4 +225,29 @@ pub(crate) async fn user_name<P: Send + Sync>(
         .find(|choice| choice.value == user)
         .map(|choice| choice.label)
         .ok_or_else(|| KeelError::not_found(USER_GONE).field("user"))
+}
+
+pub(crate) fn broken_app(
+    app: &str,
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> KeelError {
+    KeelError::internal(UNKNOWN_APP)
+        .param("app", app)
+        .source(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_catalogue_entry_that_cannot_be_used_is_named() {
+        let error = broken_app("blog", std::io::Error::other("no such image"));
+        assert_eq!(error.params()["app"], "blog");
+        assert_eq!(
+            keel::types::unfilled(include_str!("../i18n/en.json"), error.key(), error.params()),
+            Some(Vec::new()),
+            "{error:?}"
+        );
+    }
 }

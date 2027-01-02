@@ -49,6 +49,12 @@ fn io_error(step: &'static str, error: io::Error) -> KeelError {
         .source(error)
 }
 
+pub(crate) fn stopped(error: keel::sdk::tokio::task::JoinError) -> KeelError {
+    KeelError::internal(ERROR_IO)
+        .param("code", "task")
+        .source(error)
+}
+
 fn errno(step: &'static str) -> impl Fn(Errno) -> KeelError {
     move |error| io_error(step, error.into())
 }
@@ -366,6 +372,8 @@ pub(crate) fn buffered<R: Read>(reader: R) -> BufReader<R> {
 
 #[cfg(test)]
 mod tests {
+    use keel_testkit::tokio;
+
     use super::*;
 
     #[test]
@@ -394,5 +402,17 @@ mod tests {
         assert_eq!(readable(512), "512 B");
         assert_eq!(readable(1536), "1.5 KiB");
         assert_eq!(readable(64 * 1024 * 1024), "64.0 MiB");
+    }
+
+    #[tokio::test]
+    async fn a_task_that_stops_names_its_step() {
+        let task = tokio::spawn(async { panic!("gone") });
+        let error = stopped(task.await.unwrap_err());
+        assert_eq!(error.params()["code"], "task");
+        assert_eq!(
+            keel::types::unfilled(include_str!("../i18n/en.json"), error.key(), error.params()),
+            Some(Vec::new()),
+            "{error:?}"
+        );
     }
 }

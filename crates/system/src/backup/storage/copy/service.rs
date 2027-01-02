@@ -528,7 +528,31 @@ fn unfit(field: &str) -> KeelError {
 }
 
 pub(super) fn unread(row: &Model, field: &str) -> KeelError {
+    unread_of(&row.id, field)
+}
+
+pub(super) fn unread_of(id: &str, field: &str) -> KeelError {
     KeelError::internal(ERROR_ROW)
-        .param("id", row.id.as_str())
+        .param("id", id)
         .param("field", field)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_row_that_cannot_be_read_names_the_copy_and_the_field() {
+        let error = unread_of("not-an-id", "id");
+        assert_eq!(error.params()["field"], "id");
+        assert_eq!(
+            keel_sdk::types::unfilled(
+                include_str!("../../../../i18n/backup/en.json"),
+                error.key(),
+                error.params()
+            ),
+            Some(Vec::new()),
+            "{error:?}"
+        );
+    }
 }

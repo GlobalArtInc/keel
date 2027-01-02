@@ -308,7 +308,7 @@ fn taking(options: &Options, state: &str) -> Option<Taking> {
 async fn stage(call: &Call<Pick>, row: &app::Model, app: &App) -> Stage {
     match row.step.as_str() {
         PREPARE => Stage::Check,
-        SETUP if !row.setup_done => match not_pulled(call, &app.setup).await {
+        SETUP if !row.setup_done => match not_pulled(call, &app.id, &app.setup).await {
             Ok(Some(_)) => Stage::Download,
             Ok(None) => Stage::Prepare,
             Err(error) => {

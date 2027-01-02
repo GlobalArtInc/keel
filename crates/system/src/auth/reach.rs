@@ -59,10 +59,7 @@ fn standing_of(row: &principal::Model, caller: &Principal) -> Result<(Id, Standi
     let id: Id = row.id.parse().map_err(|_| {
         KeelError::internal("keel.principal.error.id_unknown").param("id", row.id.as_str())
     })?;
-    let level: Level = row
-        .level
-        .parse()
-        .map_err(|_| KeelError::internal("keel.principal.error.level_unknown"))?;
+    let level = stored_level(&row.id, &row.level)?;
     if strictly_below(level, caller).is_err() {
         return Ok((id, Standing::NotBelow(level)));
     }
@@ -72,6 +69,14 @@ fn standing_of(row: &principal::Model, caller: &Principal) -> Result<(Id, Standi
             .param("account", row.account_id.as_str())
     })?;
     Ok((id, Standing::Below(account)))
+}
+
+fn stored_level(id: &str, level: &str) -> Result<Level> {
+    level.parse().map_err(|_| {
+        KeelError::internal("keel.principal.error.level_unknown")
+            .param("id", id)
+            .param("level", level)
+    })
 }
 
 pub(super) async fn page_below(
@@ -455,5 +460,21 @@ mod tests {
                 "keel.error.not_found"
             );
         }
+    }
+
+    #[test]
+    fn a_stored_level_off_the_ladder_names_the_user_and_the_level() {
+        let error = stored_level("01J9K00000000000000000000K", "chief").unwrap_err();
+        assert_eq!(error.key(), "keel.principal.error.level_unknown");
+        assert_eq!(error.params()["level"], "chief");
+        assert_eq!(
+            keel_sdk::types::unfilled(
+                include_str!("../../../kernel/i18n/en.json"),
+                error.key(),
+                error.params()
+            ),
+            Some(Vec::new()),
+            "{error:?}"
+        );
     }
 }
