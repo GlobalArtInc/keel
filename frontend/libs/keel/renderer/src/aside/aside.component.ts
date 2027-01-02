@@ -36,6 +36,7 @@ import {
   PhxIconButtonComponent,
   PhxIconComponent,
   PhxLoaderComponent,
+  PhxResizeEdgeComponent,
 } from '@globalart/phoenix-ui';
 import {
   distinctUntilChanged,
@@ -60,12 +61,11 @@ import { KEEL_WORKSPACE } from '../workspace';
 import { AT_LIMIT, encodeAt, hasRowField, holdsRowParams, parseAt } from './address';
 import { KeelAside, type KeelAsideRows } from './aside';
 import { KEEL_ASIDE_CONTENT, type KeelAsideContent } from './content';
-import { KeelAsideEdgeComponent } from './edge.component';
 import { followFocus, isEscapeForPanel } from './focus';
 import { menuIconOf } from './menu-icon';
 import { KeelAsideShownDirective } from './shown.directive';
 import { ASIDE_STATE, entryOf, pageOf, reachOf, type AsideEntry } from './trail';
-import { KeelAsideWidth } from './width';
+import { KeelAsideWidth, WIDTH_STEP } from './width';
 
 const PAUSE_MS = 250;
 const DENIED: readonly string[] = ['not_found', 'forbidden'];
@@ -132,12 +132,12 @@ function isSettled(event: RouterEvent): boolean {
 @Component({
   selector: 'keel-aside',
   imports: [
-    KeelAsideEdgeComponent,
     KeelAsideShownDirective,
     NgTemplateOutlet,
     PhxIconButtonComponent,
     PhxIconComponent,
     PhxLoaderComponent,
+    PhxResizeEdgeComponent,
   ],
   template: `
     <div class="under" [attr.inert]="frame() ? '' : null"><ng-content /></div>
@@ -159,8 +159,17 @@ function isSettled(event: RouterEvent): boolean {
         [attr.aria-label]="region()"
         [style.width.px]="full() ? null : width.size()"
       >
-        @if (!full() && width.size() !== null) {
-          <keel-aside-edge [label]="labels().resize" />
+        @if (!full() && width.size(); as size) {
+          <phx-resize-edge
+            [label]="labels().resize"
+            [size]="size"
+            [min]="width.limits().min"
+            [max]="width.limits().max"
+            [step]="step"
+            (resized)="width.resize($event)"
+            (settled)="width.keep()"
+            (restored)="width.reset()"
+          />
         }
         <header class="head">
           @if (full()) {
@@ -474,6 +483,7 @@ export class KeelAsideComponent implements KeelAside {
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   private readonly shown = viewChild(KeelAsideShownDirective);
   protected readonly width = inject(KeelAsideWidth);
+  protected readonly step = WIDTH_STEP;
   private readonly list = contentChild(KeelListComponent);
 
   private readonly rows = signal<KeelAsideRows | null>(null);
