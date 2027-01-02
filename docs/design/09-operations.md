@@ -1056,17 +1056,25 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
   are the name and the address of the visitor. A request without a single valid name or without an address is a
   `400`. What the browser sent as `X-Real-IP`, `Forwarded`, `X-Forwarded-*`, `Authorization`, `Upgrade` or a
   header of the connection is dropped.
+- Before a byte is sent the kernel looks who listens. The service owns the directory of its socket and can put
+  anything in its place, also a link to a socket of keel that takes commands from the user `keel`. So the
+  process behind the socket, as `SO_PEERCRED` names it, has to run as the owner of that directory, and this owner
+  has to be neither root nor the user of the kernel. The directory is made by root in a directory of root, so
+  the service can change neither it nor its owner, and the mount names no user that could differ from the one
+  of the unit. Anything else is a `503` and a warning with both numbers.
 - Of the cookies only those the mount names pass, in both directions. The session of the panel never does, even
   when a mount names it.
 - An answer is passed on as it comes, neither collected nor compressed, with its own `Cache-Control` and
-  `Content-Security-Policy`; the panel adds none. `Clear-Site-Data`, `Strict-Transport-Security`, `Alt-Svc` and
-  `Service-Worker-Allowed` are dropped, since they would speak for the whole site.
+  `Content-Security-Policy`; the panel adds none. `Clear-Site-Data`, `Strict-Transport-Security`, `Alt-Svc`,
+  `Service-Worker-Allowed`, `NEL`, `Report-To` and `Reporting-Endpoints` are dropped, since they would speak for
+  the whole site.
 - Every request has a connection of its own, which ends when the browser leaves. The body of a request is read
   whole first, within 10 seconds. The service has 2 seconds to take the connection, 35 to begin its answer and
   60 between two parts of it.
-- At most 480 requests are on their way at once, and at most 128 of one address. An address also gets no more
-  than an eighth of the places that are still free, so 53 on an idle server; only the addresses of the server
-  itself get the whole 128.
+- At most 480 requests are on their way at once. An address gets no more than an eighth of the places that are
+  still free, so one address alone comes to 53 and, the fuller the server, to fewer; an IPv6 address counts as
+  its network of 64 bits. The bound of 128 for one address is thus reached by the loopback addresses alone,
+  which take none of the 480 places.
 - A socket that is missing, refuses, breaks or is late, and a request without a place, give `503` with
   `Retry-After: 5`. A stop of `keel serve` ends the answers that are still on their way at once.
 - The log names the mount and what went wrong, never a cookie, a query or a body. A service that does not run

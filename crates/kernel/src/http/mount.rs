@@ -1,5 +1,8 @@
+use std::fs::Metadata;
 use std::io;
 use std::net::IpAddr;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,6 +21,8 @@ use hyper::body::Incoming;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper_util::rt::TokioIo;
 use ipnet::IpNet;
+use nix::unistd::geteuid;
+use tokio::fs;
 use tokio::net::UnixStream;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -37,6 +42,7 @@ const NO_STORE: &str = "no-store";
 const NOTHING: &str = "default-src 'none'";
 const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED: &str = "x-forwarded-";
+const ROOT: u32 = 0;
 
 // https://www.rfc-editor.org/rfc/rfc9110#section-7.6.1
 const BETWEEN_TWO: [&str; 9] = [
@@ -59,9 +65,12 @@ const NOT_ASKED: [&str; 7] = [
     "host",
     "x-real-ip",
 ];
-const OF_THE_WHOLE_SITE: [&str; 4] = [
+const OF_THE_WHOLE_SITE: [&str; 7] = [
     "alt-svc",
     "clear-site-data",
+    "nel",
+    "report-to",
+    "reporting-endpoints",
     "service-worker-allowed",
     "strict-transport-security",
 ];
@@ -89,9 +98,16 @@ const PATIENCE: Patience = Patience {
     silence: Duration::from_secs(60),
 };
 
+#[derive(Clone, Copy)]
+struct Identity {
+    panel: u32,
+    service: fn(&Metadata) -> u32,
+}
+
 #[derive(Clone)]
 pub(super) struct Mounted {
     mount: &'static Mount,
+    identity: Identity,
     trusted: Arc<[IpNet]>,
     readiness: Arc<Readiness>,
     seats: Seats,
@@ -116,6 +132,10 @@ enum Refusal {
     Closed(#[source] io::Error),
     #[error("the socket did not take the connection in time")]
     Busy,
+    #[error("the directory of the socket, of uid {0}, is not one of a service")]
+    Unowned(u32),
+    #[error("uid {listener} listens on the socket in place of uid {service}")]
+    Foreign { listener: u32, service: u32 },
     #[error("the answer did not begin in time")]
     Silent,
     #[error("the answer is broken: {0}")]
@@ -146,6 +166,10 @@ impl Mounted {
     pub(super) fn new(mount: &'static Mount, state: &Shared) -> Self {
         Self {
             mount,
+            identity: Identity {
+                panel: geteuid().as_raw(),
+                service: Metadata::uid,
+            },
             trusted: state.options.trusted_proxies.as_slice().into(),
             readiness: state.readiness.clone(),
             seats: Seats::shrinking(PLACES, PLACES_PER_ADDRESS),
@@ -216,17 +240,40 @@ impl Mounted {
             .map_err(|_| Refusal::TooSlow)?
             .map_err(|_| Refusal::TooLarge)?;
         let request = self.mount.passed_on(&head, visitor, body)?;
-        let connecting = UnixStream::connect(self.mount.socket);
-        let stream = timeout(self.patience.connect, connecting)
+        let stream = timeout(self.patience.connect, self.connected())
             .await
-            .map_err(|_| Refusal::Busy)?
-            .map_err(Refusal::Closed)?;
+            .map_err(|_| Refusal::Busy)??;
         let mut line = Line::over(stream).await.map_err(Refusal::Broken)?;
         let answer = timeout(self.patience.answer, line.sender.send_request(request))
             .await
             .map_err(|_| Refusal::Silent)?
             .map_err(Refusal::Broken)?;
         Ok((answer, line))
+    }
+
+    async fn connected(&self) -> Result<UnixStream, Refusal> {
+        let service = self.service().await?;
+        let stream = UnixStream::connect(self.mount.socket)
+            .await
+            .map_err(Refusal::Closed)?;
+        let listener = stream.peer_cred().map_err(Refusal::Closed)?.uid();
+        match listener == service {
+            true => Ok(stream),
+            false => Err(Refusal::Foreign { listener, service }),
+        }
+    }
+
+    async fn service(&self) -> Result<u32, Refusal> {
+        let socket = Path::new(self.mount.socket);
+        let directory = socket.parent().unwrap_or(socket);
+        let found = fs::symlink_metadata(directory)
+            .await
+            .map_err(Refusal::Closed)?;
+        let owner = (self.identity.service)(&found);
+        match found.is_dir() && owner != ROOT && owner != self.identity.panel {
+            true => Ok(owner),
+            false => Err(Refusal::Unowned(owner)),
+        }
     }
 }
 
@@ -296,6 +343,8 @@ impl Refusal {
             | Self::Stopping
             | Self::Closed(_)
             | Self::Busy
+            | Self::Unowned(_)
+            | Self::Foreign { .. }
             | Self::Silent
             | Self::Broken(_)
             | Self::Switching => StatusCode::SERVICE_UNAVAILABLE,
@@ -308,7 +357,12 @@ impl Refusal {
                 error.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ),
-            Self::Busy | Self::Silent | Self::Broken(_) | Self::Switching => true,
+            Self::Busy
+            | Self::Unowned(_)
+            | Self::Foreign { .. }
+            | Self::Silent
+            | Self::Broken(_)
+            | Self::Switching => true,
             _ => false,
         }
     }
@@ -446,6 +500,10 @@ mod tests {
         answer: LONG,
         silence: LONG,
     };
+    const ITS_OWN: Identity = Identity {
+        panel: u32::MAX,
+        service: |_| geteuid().as_raw(),
+    };
 
     struct Stub {
         listener: Option<UnixListener>,
@@ -468,6 +526,7 @@ mod tests {
                 listener: Some(listener),
                 mounted: Mounted {
                     mount,
+                    identity: ITS_OWN,
                     trusted: [IpNet::from(IpAddr::from([10, 0, 0, 1]))].into(),
                     readiness: Readiness::new(),
                     seats: Seats::new(4, 2),
@@ -669,6 +728,9 @@ mod tests {
                  Connection: X-Once\r\n\
                  Content-Length: 2\r\n\
                  Content-Security-Policy: default-src 'self'\r\n\
+                 NEL: {\"report_to\":\"a\",\"max_age\":1}\r\n\
+                 Report-To: {\"group\":\"a\",\"max_age\":1}\r\n\
+                 Reporting-Endpoints: a=\"https://evil.example\"\r\n\
                  Service-Worker-Allowed: /\r\n\
                  Set-Cookie: __Host-beside=one; Path=/; Secure\r\n\
                  Set-Cookie: __Host-keel_session=two; Path=/; Secure\r\n\
@@ -741,6 +803,39 @@ mod tests {
         is_refused(&stub.ask(get("/beside", &[])).await, away);
         std::fs::remove_file(stub.mounted.mount.socket).expect("no socket");
         is_refused(&stub.ask(get("/beside", &[])).await, away);
+    }
+
+    #[tokio::test]
+    async fn whoever_listens_in_place_of_the_service_is_told_nothing() {
+        let mut stub = Stub::new(QUICK);
+        stub.mounted.identity.service = |_| geteuid().as_raw() + 1;
+        let (answer, heard) = tokio::join!(stub.ask(get("/beside", &[])), async {
+            let mut stream = stub.accept().await;
+            let mut heard = Vec::new();
+            stream.read_to_end(&mut heard).await.expect("the end");
+            heard
+        });
+        is_refused(&answer, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(heard, b"");
+    }
+
+    #[tokio::test]
+    async fn a_directory_of_root_or_of_the_panel_is_not_one_of_a_service() {
+        let of_root = Identity {
+            service: |_| ROOT,
+            ..ITS_OWN
+        };
+        let of_the_panel = Identity {
+            panel: geteuid().as_raw(),
+            service: Metadata::uid,
+        };
+        for identity in [of_root, of_the_panel] {
+            let mut stub = Stub::new(QUICK);
+            stub.mounted.identity = identity;
+            let refused = stub.ask(get("/beside", &[])).await;
+            is_refused(&refused, StatusCode::SERVICE_UNAVAILABLE);
+            assert!(timeout(SOON, stub.accept()).await.is_err());
+        }
     }
 
     #[tokio::test]
