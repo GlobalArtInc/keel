@@ -25,7 +25,13 @@ import {
   plainClick,
 } from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
-import { PhxConfirmService, PhxThemeService, PhxToastService } from '@globalart/phoenix-ui';
+import {
+  PhxConfirmService,
+  PhxDrawerService,
+  PhxModalService,
+  PhxThemeService,
+  PhxToastService,
+} from '@globalart/phoenix-ui';
 import { mergeMap, of, tap, throwError, timer, type Observable } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
@@ -306,6 +312,26 @@ describe('KeelShellComponent', () => {
       TestBed.inject(PhxToastService).closeAll();
       TestBed.resetTestingModule();
     }
+  });
+
+  it('the end of the session closes the dialogs left open and leads to the sign-in form', async () => {
+    const client = new DelegatedClient();
+    const fixture = await delegated(client);
+    const closed = [
+      jest.spyOn(TestBed.inject(PhxConfirmService), 'closeAll'),
+      jest.spyOn(TestBed.inject(PhxModalService), 'closeAll'),
+      jest.spyOn(TestBed.inject(PhxDrawerService), 'closeAll'),
+    ];
+    const confirmed = TestBed.inject(PhxConfirmService).confirm('Delete it?');
+    client.current = { ...BOOT, principal: null };
+    client.expire();
+    await settle(fixture);
+    await settle(fixture);
+    for (const closing of closed) {
+      expect(closing).toHaveBeenCalled();
+    }
+    expect(await confirmed).toBe(false);
+    expect(TestBed.inject(Router).url).toContain('/login');
   });
 
   it('a return on the own will tells nothing', async () => {

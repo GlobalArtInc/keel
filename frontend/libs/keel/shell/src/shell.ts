@@ -286,6 +286,7 @@ export class KeelShellComponent {
       return;
     }
     const current = this.navigatingTo() ?? this.router.url;
+    this.dialogs.forEach((dialog) => dialog.closeAll());
     this.startup.reset();
     void this.router.navigateByUrl(loginUrl(this.router, current));
   }
