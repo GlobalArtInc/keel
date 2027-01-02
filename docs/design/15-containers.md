@@ -828,15 +828,25 @@ when its daemon starts, and on Podman `podman-restart.service` does it at a boot
 - every look at the new container during its check is one at the previous one too. When that one
   runs, the new one is stopped, the previous one gets its name back and the change fails with
   `containers.failed.previous_runs`. A previous one that Docker with `live-restore` or a person
-  starts during the check may run beside the new one until the next look, for about 5 seconds;
+  starts during the check runs beside the new one until the next look. That is usually about 5
+  seconds, but it is not promised: one thread carries on all the changes, so a stop in another one
+  may take up to 10 minutes, and after an error the next look comes up to 30 seconds later;
+- a way back starts the previous container only when the new one is stopped. When the new one cannot
+  be stopped, a previous one that runs beside it is stopped, the reason is
+  `containers.failed.new_left`, and the service tries again;
+- an `adopt` removes the previous container only while the new one runs, or has ended with 0 and is
+  not one to run always. A new one that is down is started and checked from the beginning, also
+  after a reboot, and when it does not come up the previous one returns. When the previous one is
+  gone already, there is no way back and the new one is kept;
 - an `adopt` is done only when the previous container is stopped and removed. While the engine
   refuses that, the operation stays open at its last step with `containers.failed.previous_left`,
-  which says that the new container is in use, and the service tries again. The new container is
-  started after a fall or a reboot like any other meanwhile, but not while the previous one runs;
+  which says that the new container is in use, and the service tries again. Between the tries it
+  looks about every 5 seconds whether the new one has fallen;
 - Keel does not change the previous container, so after a way back it has the restart policy it had.
 
-A paused previous container counts as one that runs: it is resumed and stopped, and a way back starts
-it.
+A paused previous container counts as one that runs: it is resumed and stopped, and after a way back
+it runs. A container Podman is still stopping counts so too: Podman calls it `stopping` and not
+running, although its processes live until the grace period ends.
 
 ## 12. Formats
 

@@ -303,8 +303,8 @@ fn the_old_container_stays_down_until_the_new_one_is_stopped_and_gone() {
     assert_eq!(advance().unwrap(), Progress::Going { step });
     assert_eq!(stuck(), None);
     for _ in 0..2 {
-        assert_eq!(key(advance()), "failed.engine_refused");
-        assert_eq!(stuck(), refused);
+        assert_eq!(key(advance()), "failed.new_left");
+        assert_eq!(stuck().as_deref(), Some("containers.failed.new_left"));
         assert_eq!(room.fake.world().running(), [NEW]);
         assert!(room.ports.closed.lock().unwrap().is_empty());
     }
@@ -908,12 +908,18 @@ pub(super) const TAKEN: &str = "blog-01jfz3qk5v8n2m4r6t7w9xy001";
 pub(super) const PARKED: &str = "blog-previous-01jfz3qk5v8n2m4r6t7w9xy001";
 
 pub(super) fn take_over(room: &Room) -> ContainerId {
+    take_over_as(room, "always")
+}
+
+fn take_over_as(room: &Room, restart: &str) -> ContainerId {
     let foreign = room.fake.world().put("blog", |inspect| {
         alone(inspect);
         inspect["HostConfig"]["RestartPolicy"] = json!({ "Name": "always" });
         set_running(inspect, true, 0);
     });
-    let request = json!({ "op": op(1), "id": foreign, "spec": plain("blog") });
+    let mut spec = plain("blog");
+    spec["restart"] = json!(restart);
+    let request = json!({ "op": op(1), "id": foreign, "spec": spec });
     let begun = room.server().adopt(&asked(request)).unwrap();
     assert_eq!(begun, Progress::Going { step: Step::Check });
     assert_eq!(room.fake.world().names(), [TAKEN, PARKED]);
@@ -1031,9 +1037,13 @@ fn ended(progress: Progress) -> Outcome {
 }
 
 #[test]
-fn a_paused_container_is_stopped_before_the_new_one_starts() {
-    let fails = Some(("start", NEW.to_owned()));
-    for (refusing, left) in [(None, NEW), (fails, OLD)] {
+fn a_paused_or_a_stopping_container_is_stopped_before_the_new_one_starts() {
+    let fails = || Some(("start", NEW.to_owned()));
+    for (status, refusing, left) in [
+        ("paused", None, NEW),
+        ("paused", fails(), OLD),
+        ("stopping", None, NEW),
+    ] {
         let room = shop_on_podman();
         let old = own(&room);
         {
@@ -1041,14 +1051,120 @@ fn a_paused_container_is_stopped_before_the_new_one_starts() {
             world.refusing = refusing;
             let state = &mut world.containers.get_mut(old.as_str()).unwrap()["State"];
             state["Running"] = json!(false);
-            state["Paused"] = json!(true);
-            state["Status"] = json!("paused");
+            state["Paused"] = json!(status == "paused");
+            state["Status"] = json!(status);
             world.calls.clear();
         }
         update(&room.server(), 2, &old).unwrap();
-        let first = room.fake.calls().into_iter().take(2);
-        let wanted = ["unpause", "stop"].map(|call| format!("POST containers/{old}/{call}"));
-        assert_eq!(first.collect::<Vec<_>>(), wanted);
+        let wanted: &[&str] = match status {
+            "paused" => &["unpause", "stop"],
+            _ => &["stop"],
+        };
+        let wanted = wanted.iter();
+        let wanted: Vec<String> = wanted
+            .map(|call| format!("POST containers/{old}/{call}"))
+            .collect();
+        assert!(room.fake.calls().starts_with(&wanted), "{status}");
         assert_eq!(only_running(&room), left);
     }
+}
+
+#[test]
+fn a_previous_container_paused_or_stopping_runs_again_after_the_way_back() {
+    for (room, status) in [
+        (shop(), "paused"),
+        (shop_on_podman(), "paused"),
+        (shop_on_podman(), "stopping"),
+    ] {
+        let old = own(&room);
+        let server = room.server();
+        let request: UpdateStart = asked(json!({ "op": op(2), "id": old, "digest": DIGESTS[1] }));
+        let begun = server.update_start(&request).unwrap();
+        assert_eq!(begun, Progress::Going { step: Step::Check });
+        {
+            let mut world = room.fake.world();
+            let is_docker = !world.is_podman;
+            let state = &mut world.containers.get_mut(old.as_str()).unwrap()["State"];
+            state["Running"] = json!(is_docker);
+            state["Paused"] = json!(status == "paused");
+            state["Status"] = json!(status);
+        }
+        let refused = failed(finish(&server, &op(2), Ok(begun)).unwrap());
+        assert_eq!(refused, "containers.failed.previous_runs");
+        assert_eq!(only_running(&room), OLD);
+        let world = room.fake.world();
+        assert_eq!(world.containers[old.as_str()]["State"]["Paused"], false);
+    }
+}
+
+#[test]
+fn the_previous_container_is_stopped_while_the_new_one_cannot_be() {
+    let room = shop();
+    let foreign = take_over(&room);
+    set_state(&room, PARKED, true);
+    room.fake.world().refusing = Some(("stop", TAKEN.to_owned()));
+    let server = room.server();
+    let advance = || server.advance(&op(1), SystemTime::now());
+    let step = Step::UndoStop;
+    assert_eq!(advance().unwrap(), Progress::Going { step });
+    for _ in 0..2 {
+        assert_eq!(key(advance()), "failed.new_left");
+        assert_eq!(room.fake.world().running(), [TAKEN]);
+        let why = server.update_state(&op(1)).unwrap().stuck.unwrap();
+        assert_eq!(why.key(), "containers.failed.new_left");
+        assert_eq!(why.params()["container"], TAKEN);
+    }
+    room.fake.world().refusing = None;
+    let refused = failed(finish(&server, &op(1), advance()).unwrap());
+    assert_eq!(refused, "containers.failed.previous_runs");
+    is_back_as_it_was(&room, &foreign);
+}
+
+#[test]
+fn a_previous_container_is_removed_only_while_the_new_one_runs_or_has_ended_well() {
+    for (restart, code, is_removed) in [("always", 0, false), ("no", 1, false), ("no", 0, true)] {
+        let room = shop();
+        let foreign = take_over_as(&room, restart);
+        let server = room.server();
+        let late = SystemTime::now() + Duration::from_secs(120);
+        let step = Step::Commit;
+        assert_eq!(
+            server.advance(&op(1), late).unwrap(),
+            Progress::Going { step }
+        );
+        {
+            let mut world = room.fake.world();
+            let new = world.id_of(TAKEN);
+            set_running(world.containers.get_mut(&new).unwrap(), false, code);
+            world.crashing = Some(image_id(0));
+        }
+        let begun = server.advance(&op(1), late);
+        if is_removed {
+            new_id(ended(begun.unwrap()));
+            assert_eq!(room.fake.world().names(), [TAKEN]);
+            continue;
+        }
+        let step = Step::Start;
+        assert_eq!(begun.as_ref().unwrap(), &Progress::Going { step });
+        let refused = failed(finish(&server, &op(1), begun).unwrap());
+        assert_eq!(refused, "containers.failed.exited");
+        is_back_as_it_was(&room, &foreign);
+    }
+}
+
+#[test]
+fn a_new_container_is_never_removed_when_the_previous_one_is_gone() {
+    let room = shop();
+    take_over(&room);
+    {
+        let mut world = room.fake.world();
+        let former = world.id_of(PARKED);
+        world.containers.remove(&former).unwrap();
+        let new = world.id_of(TAKEN);
+        set_running(world.containers.get_mut(&new).unwrap(), false, 1);
+    }
+    let server = room.server();
+    let begun = server.advance(&op(1), SystemTime::now());
+    new_id(finish(&server, &op(1), begun).unwrap());
+    assert_eq!(room.fake.world().names(), [TAKEN]);
 }

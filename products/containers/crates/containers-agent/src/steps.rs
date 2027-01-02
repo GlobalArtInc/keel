@@ -39,7 +39,7 @@ const HEALTHY_FOR: Duration = Duration::from_secs(60);
 const MOST_PATIENCE: Duration = Duration::from_secs(15 * 60);
 const DESCRIBED_WITHIN: Duration = Duration::from_secs(60);
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
-pub(crate) const RAISED_WITHIN: Duration = Duration::from_secs(90);
+const RAISED_WITHIN: Duration = Duration::from_secs(90);
 const RAISED_BY_PODMAN: [&str; 2] = ["always", "unless-stopped"];
 const USUAL_GRACE: u64 = 10;
 const MOST_GRACE: u64 = 600;
@@ -485,10 +485,17 @@ impl Server {
     pub(crate) fn check_anew(&self, guard: &Guard<'_>, now: SystemTime) -> Result<(), Refused> {
         let operations = self.store.operations();
         for op in self.unfinished_changes()? {
-            let operation = operations.get(&op)?;
-            let is_started =
-                |one: &Operation| matches!(Step::of(one), Ok(Step::Start | Step::Check));
-            if operation.as_ref().is_some_and(is_started) && !self.is_led(&op) {
+            let Some(operation) = operations.get(&op)? else {
+                continue;
+            };
+            let is_to_start = match Step::of(&operation) {
+                Ok(Step::Start | Step::Check) => true,
+                Ok(Step::Commit) => self
+                    .taken_over(&operation)?
+                    .is_some_and(|(made, _)| made.spec.restart != Restart::No),
+                _ => false,
+            };
+            if is_to_start && !self.is_led(&op) {
                 self.go(guard, &op, Step::Start, now)?;
             }
         }
@@ -1012,7 +1019,13 @@ impl Server {
                         }
                         self.stop_returned(operation)?;
                     }
-                    Step::Commit => self.stop_former(operation)?,
+                    Step::Commit => {
+                        if self.has_new_fallen(operation)? {
+                            return self.start_new_again(operation, now);
+                        }
+                        self.stop_former(operation)?;
+                    }
+                    Step::UndoStart => self.end_its_stop(operation).map_err(Refused::passing)?,
                     _ => {}
                 }
                 let held = self.hold().map_err(|refused| match step.is_undoing() {
@@ -1056,7 +1069,13 @@ impl Server {
         let operations = self.store.operations();
         let next = match step {
             Step::Stop | Step::Rename | Step::Create => Step::UndoRemove,
-            Step::Start | Step::Check => Step::UndoStop,
+            Step::Start | Step::Check => match self.taken_over(operation)? {
+                Some((_, former)) if !is_there(&self.connect()?, former.id.as_str())? => {
+                    tracing::error!(op = %operation.id, %refused, "the previous container is gone, so the new one stays");
+                    return self.go(guard, &operation.id, Step::Commit, now);
+                }
+                _ => Step::UndoStop,
+            },
             Step::UndoRename => Step::UndoStart,
             Step::UndoStart => return self.give_up(guard, operation, refused, now),
             Step::Commit | Step::UndoStop | Step::UndoRemove => return Err(refused.clone()),
@@ -1160,31 +1179,6 @@ impl Server {
             })
     }
 
-    pub(crate) fn former_of<'a>(
-        &self,
-        container: &'a ContainerRecord,
-    ) -> Result<Option<&'a Former>, Refused> {
-        let pending = container.pending.as_ref();
-        let Some((op, former)) =
-            pending.and_then(|pending| Some((&pending.operation, pending.former.as_ref()?)))
-        else {
-            return Ok(None);
-        };
-        let operation = self.store.operations().get(op)?;
-        let is_at_the_end = operation.is_some_and(|operation| {
-            operation.outcome.is_none() && matches!(Step::of(&operation), Ok(Step::Commit))
-        });
-        Ok(is_at_the_end.then_some(former))
-    }
-
-    pub(crate) fn is_in_the_way(&self, look: &Look, former: &Former, is_early: bool) -> bool {
-        look.find(former.id.as_str()).is_some_and(|container| {
-            let inspect = &container.inspect.raw;
-            container.is_alive()
-                || (is_early && self.may_yet_be_raised(look.client.kind(), inspect))
-        })
-    }
-
     fn stop_returned(&self, operation: &Operation) -> Result<(), Refused> {
         let underway = self.underway(operation)?;
         let client = self.connect()?;
@@ -1195,12 +1189,56 @@ impl Server {
         }
     }
 
-    fn stop_former(&self, operation: &Operation) -> Result<(), Refused> {
+    pub(crate) fn waits_for_its_new_one(&self, op: &OperationId) -> bool {
+        let has_fallen = self.store.operations().get(op).map_err(Refused::from);
+        let has_fallen = has_fallen.and_then(|operation| match operation {
+            Some(one) if matches!(Step::of(&one), Ok(Step::Commit)) => self.has_new_fallen(&one),
+            _ => Ok(false),
+        });
+        has_fallen.unwrap_or_else(|refused| {
+            tracing::warn!(%op, %refused, "it is not known whether the new container runs");
+            false
+        })
+    }
+
+    fn has_new_fallen(&self, operation: &Operation) -> Result<bool, Refused> {
+        let Some((made, former)) = self.taken_over(operation)? else {
+            return Ok(false);
+        };
+        let id = &made.bound.as_ref().ok_or_else(broken)?.id;
+        let client = self.connect()?;
+        if !is_there(&client, former.id.as_str())? {
+            return Ok(false);
+        }
+        match client.containers(READING).inspect(id.as_str()) {
+            Ok(found) => Ok(has_fallen(&found.typed.state, made.spec.restart)),
+            Err(EngineError::NotFound { .. }) => Ok(true),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn start_new_again(&self, operation: &Operation, now: SystemTime) -> Result<Progress, Refused> {
+        if self.is_going_down(self.connect()?.kind())? {
+            let until = seconds(now) + LOOK_AGAIN.as_secs();
+            return Ok(Progress::Waiting { until });
+        }
+        tracing::warn!(op = %operation.id, "the new container does not run, so it is started and checked again");
+        self.move_on(operation, Step::Start, now)
+    }
+
+    fn taken_over(&self, operation: &Operation) -> Result<Option<(Made, Former)>, Refused> {
         let number = operation.container.ok_or_else(broken)?;
-        let record = self.store.containers().get(number)?;
-        let pending = record.and_then(|record| record.pending);
+        let Some(record) = self.store.containers().get(number)? else {
+            return Ok(None);
+        };
+        let pending = record.pending;
         let pending = pending.filter(|pending| pending.operation == operation.id);
-        let Some(former) = pending.and_then(|pending| pending.former) else {
+        let former = pending.and_then(|pending| pending.former);
+        Ok(former.map(|former| (record.current, former)))
+    }
+
+    fn stop_former(&self, operation: &Operation) -> Result<(), Refused> {
+        let Some((_, former)) = self.taken_over(operation)? else {
             return Ok(());
         };
         let look = self.look()?;
@@ -1208,6 +1246,16 @@ impl Server {
             Some(container) if container.is_alive() => halt(&look, container)
                 .map_err(|refused| previous_left(&container.seen.name, refused)),
             _ => Ok(()),
+        }
+    }
+
+    fn end_its_stop(&self, operation: &Operation) -> Result<(), Refused> {
+        let underway = self.underway(operation)?;
+        let look = self.look()?;
+        let is_stopping = |one: &&Watched| one.is_alive() && !one.is_running() && !one.is_paused();
+        match look.find(&underway.replaced()?.id).filter(is_stopping) {
+            Some(container) => halt(&look, container),
+            None => Ok(()),
         }
     }
 
@@ -1392,6 +1440,14 @@ impl Server {
         }
         let underway = self.underway(operation)?;
         let new = underway.successor()?.clone();
+        let is_down = |one: &Watched| has_fallen(&one.inspect.typed.state, new.spec.restart);
+        if underway.change == Change::Adopt
+            && look.find(&underway.replaced()?.id).is_some()
+            && underway.successor_in(look)?.is_none_or(is_down)
+        {
+            let until = seconds(now) + LOOK_AGAIN.as_secs();
+            return Ok(Progress::Waiting { until });
+        }
         let old = Made {
             engine_name: engine_name(&underway.parked())?,
             ..underway.record.current.clone()
@@ -1442,14 +1498,12 @@ impl Server {
         let underway = self.underway(operation)?;
         let look = self.look()?;
         if let Some(container) = underway.successor_in(&look)? {
-            let (id, grace) = (&container.seen.id, grace_of(&container.inspect.raw));
+            let id = &container.seen.id;
             let is_kept = underway.change == Change::Revert;
             if container.is_alive() {
                 self.close_before_the_stop(&look, underway.number)?;
-                if container.is_paused() {
-                    unpause(&look, id)?;
-                }
-                stop(&look, id, grace)?;
+                halt(&look, container)
+                    .map_err(|refused| leave_the_new_one(&look, &underway, container, refused))?;
             } else if is_kept
                 && is_prepared(&look, &container.inspect.typed.state)
                 && let Err(refused) = stop_and_free(&look, id, Duration::ZERO)
@@ -1513,8 +1567,15 @@ impl Server {
             return self.go(&held.guard, &operation.id, Step::UndoStop, now);
         }
         if underway.pending.was_running {
-            let replaced = underway.replaced()?;
-            self.start_checked(held, held.look.expect(&replaced.id)?)?;
+            let (look, replaced) = (&held.look, underway.replaced()?);
+            let previous = look.expect(&replaced.id)?;
+            if previous.is_paused() {
+                unpause(look, &replaced.id)?;
+                let turn = Turn::Started(&replaced.id);
+                self.lay_or_tell(&held.guard, Some(&look.client), turn);
+            } else {
+                self.start_checked(held, previous)?;
+            }
         }
         let failure = operation
             .cause
@@ -1598,6 +1659,19 @@ fn grace_of(inspect: &Value) -> Duration {
     Duration::from_secs(seconds.min(MOST_GRACE))
 }
 
+fn has_fallen(state: &ContainerState, restart: Restart) -> bool {
+    let has_ended = state.status == "exited" && state.exit_code == 0 && restart != Restart::Always;
+    !is_alive(state) && !has_ended
+}
+
+fn is_there(client: &Client, id: &str) -> Result<bool, Refused> {
+    match client.containers(READING).inspect(id) {
+        Ok(_) => Ok(true),
+        Err(EngineError::NotFound { .. }) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn is_up(client: &Client, id: &str) -> Result<bool, Refused> {
     match client.containers(READING).inspect(id) {
         Ok(found) => Ok(is_alive(&found.typed.state)),
@@ -1616,6 +1690,29 @@ fn halt(look: &Look, container: &Watched) -> Result<(), Refused> {
         false => Duration::ZERO,
     };
     stop_and_free(look, id, grace)
+}
+
+fn leave_the_new_one(look: &Look, underway: &Underway, new: &Watched, refused: Refused) -> Refused {
+    if let Err(left) = stop_beside(look, underway, new) {
+        let op = &underway.pending.operation;
+        tracing::error!(%op, %refused, %left, "the previous container is not stopped beside the new one");
+        return left;
+    }
+    if refused.is_passing() {
+        return refused;
+    }
+    Refused::new("containers.failed.new_left")
+        .with("container", &new.seen.name)
+        .with("why", refused.key())
+        .with("message", refused)
+}
+
+fn stop_beside(look: &Look, underway: &Underway, new: &Watched) -> Result<(), Refused> {
+    let replaced = underway.replaced()?;
+    if !is_up(&look.client, &new.seen.id)? || !is_up(&look.client, &replaced.id)? {
+        return Ok(());
+    }
+    halt(look, look.expect(&replaced.id)?)
 }
 
 fn stop_and_free(look: &Look, id: &str, grace: Duration) -> Result<(), Refused> {

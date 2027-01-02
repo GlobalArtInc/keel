@@ -8,8 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use keel_containers_agent::Want::{self, Running, Stopped};
 use keel_containers_agent::{
-    Clock, Entry, Keeper, Moment, Outcome, Pending, Progress, Recreate, Refused, Server, Step,
-    Store, UpdateStart,
+    Clock, Driver, Entry, Keeper, Moment, Outcome, Pending, Progress, Recreate, Refused, Server,
+    Step, Store, UpdateStart,
 };
 use keel_containers_rules::kind::Kind;
 use keel_containers_rules::names::Name;
@@ -17,7 +17,7 @@ use keel_containers_rules::policy::Span;
 use nix::unistd::geteuid;
 use serde_json::{Value, json};
 
-use super::fake::{Cut, DIGESTS, REMAP, set_running};
+use super::fake::{Cut, DIGESTS, REMAP, image_id, set_running};
 use super::steps::{PARKED, TAKEN, set_state, take_over};
 use super::{Room, asked, create, key, op, own, plain, shop, shop_on_podman, spec};
 
@@ -450,33 +450,44 @@ fn a_new_container_waits_until_podman_has_raised_the_others_and_no_longer_than_i
 }
 
 #[test]
-fn a_new_container_is_raised_while_the_previous_one_cannot_be_removed() {
+fn one_of_the_two_runs_while_the_previous_one_cannot_be_removed() {
     let room = shop();
     take_over(&room);
     room.fake.world().refusing = Some(("remove", PARKED.to_owned()));
     boot(&room, "one");
     let time = Time::default();
-    let mut keeper = begin(&room, &time).unwrap();
-    let mut driver = keeper.driver();
-    time.pass(Duration::from_secs(70));
+    let mut driver = begin(&room, &time).unwrap().driver();
+    let is_at = |name: &str| {
+        assert_eq!(step(&room, 1).unwrap(), (Some(name.to_owned()), None));
+        assert_eq!(room.fake.world().running(), [TAKEN]);
+    };
+    let pass_the_check = |driver: &mut Driver| {
+        time.pass(Duration::from_secs(70));
+        driver.round();
+        is_at("commit");
+    };
     driver.round();
-    assert_eq!(step(&room, 1).unwrap(), (Some("commit".to_owned()), None));
-    fall(&room, TAKEN, 1);
-    keeper.pass();
-    assert_eq!(room.fake.world().running(), [TAKEN]);
+    pass_the_check(&mut driver);
 
     fall(&room, TAKEN, 1);
-    set_state(&room, PARKED, true);
-    time.pass(HALF_A_MINUTE);
-    keeper.pass();
-    assert_eq!(room.fake.world().running(), [PARKED]);
     driver.round();
-    assert!(room.fake.world().running().is_empty());
-    keeper.pass();
-    time.pass(Duration::from_secs(5));
-    keeper.pass();
-    assert_eq!(room.fake.world().running(), [TAKEN]);
-    assert_eq!(step(&room, 1).unwrap(), (Some("commit".to_owned()), None));
+    is_at("check");
+    pass_the_check(&mut driver);
+
+    fall(&room, TAKEN, 0);
+    set_state(&room, PARKED, true);
+    boot(&room, "two");
+    let mut driver = begin(&room, &time).unwrap().driver();
+    driver.round();
+    is_at("check");
+    pass_the_check(&mut driver);
+
+    fall(&room, TAKEN, 1);
+    room.fake.world().crashing = Some(image_id(0));
+    driver.round();
+    let (_, outcome) = step(&room, 1).unwrap();
+    assert!(matches!(outcome, Some(Outcome::Failed(_))), "{outcome:?}");
+    assert_eq!(room.fake.world().running(), ["blog"]);
 }
 
 #[test]
@@ -507,10 +518,7 @@ fn a_way_back_that_is_stuck_is_tried_again_and_becomes_a_problem() {
     }
     let problems = room.server().problems().unwrap();
     assert!(problems[0].container.is_some());
-    assert_eq!(
-        problems[0].failure.key(),
-        "containers.failed.engine_refused"
-    );
+    assert_eq!(problems[0].failure.key(), "containers.failed.new_left");
     room.fake.world().refusing = None;
     driver.round();
     keeper.pass();

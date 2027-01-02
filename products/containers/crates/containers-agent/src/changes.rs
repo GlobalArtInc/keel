@@ -21,7 +21,7 @@ use crate::files::{Content, FileText, Owner};
 use crate::folders::Inside;
 use crate::keys::Mark;
 use crate::lock::Guard;
-use crate::look::{Look, Watched};
+use crate::look::{Look, Watched, is_alive};
 use crate::operations::{Begun, Done, Outcome};
 use crate::refused::Refused;
 use crate::server::{CHANGING, Held, READING, Server};
@@ -970,7 +970,7 @@ pub(crate) fn stop(look: &Look, id: &str, grace: Duration) -> Result<(), Refused
     match stopped {
         Err(EngineError::NotFound { .. }) => Ok(()),
         other => settled(look, id, other, |state| {
-            !state.running && !is_prepared(look, state)
+            !is_alive(state) && !is_prepared(look, state)
         }),
     }
 }
@@ -995,7 +995,7 @@ pub(crate) fn remove(look: &Look, id: &str) -> Result<(), Refused> {
 
 pub(crate) fn clear(look: &Look, id: &str) -> Result<(), Refused> {
     let found = look.client.containers(READING).inspect(id);
-    if found.is_ok_and(|found| found.typed.state.running)
+    if found.is_ok_and(|found| is_alive(&found.typed.state))
         && let Err(refused) = stop(look, id, Duration::ZERO)
     {
         tracing::warn!(id, %refused, "a container to be removed does not stop");

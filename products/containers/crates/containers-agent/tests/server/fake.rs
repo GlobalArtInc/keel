@@ -438,6 +438,7 @@ impl World {
         let running = inspect["State"]["Running"] == true;
         let is_paused = inspect["State"]["Paused"] == true;
         let is_prepared = inspect["State"]["Status"] == "initialized";
+        let is_stopping = inspect["State"]["Status"] == "stopping";
         match (method, rest) {
             ("GET", ["json"]) => return (200, inspect.clone()),
             ("GET", ["logs"]) => return (200, json!(self.log)),
@@ -445,11 +446,16 @@ impl World {
             ("POST" | "DELETE", ["start" | "stop"] | []) if is_paused && self.is_podman => {
                 return (500, json!({ "message": "the container is paused" }));
             }
+            ("POST", ["start"]) if is_stopping => {
+                return (500, json!({ "message": "the container is being stopped" }));
+            }
             ("POST", ["start"]) if running => return (304, Value::Null),
             ("POST", ["stop"]) if inspect["State"]["Status"] == "created" => {}
             ("POST", ["stop"]) if is_prepared && self.keeps_prepared => {}
             ("POST", ["stop"]) if self.keeps_running.as_deref() == Some(id) => {}
-            ("POST", ["stop"]) if !running && !is_prepared => return (304, Value::Null),
+            ("POST", ["stop"]) if !running && !is_prepared && !is_stopping => {
+                return (304, Value::Null);
+            }
             ("POST", ["start" | "restart"]) => {
                 let fails = crashing.is_some_and(|image| inspect["Image"] == image);
                 set_running(inspect, !fails, i64::from(fails));

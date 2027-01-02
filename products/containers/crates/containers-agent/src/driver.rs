@@ -109,8 +109,9 @@ impl Driver {
         let now = (self.clock)().passed;
         if let Some(trouble) = self.troubles.get(op)
             && trouble.after > now
+            && !self.server.waits_for_its_new_one(op)
         {
-            return trouble.after.saturating_sub(now);
+            return trouble.after.saturating_sub(now).min(AGAIN);
         }
         for _ in 0..STEPS_AT_ONCE {
             match self.server.advance_unled(op, (self.clock)().wall) {
