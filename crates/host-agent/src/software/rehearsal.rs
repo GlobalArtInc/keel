@@ -542,9 +542,11 @@ fn a_whole_mail_is_partial_until_its_setup_has_left_a_mark_of_each_part() {
         assert_eq!(seen(), ["partial", "partial"], "{signer}");
     }
     server.set("etc/keel-mail-filter/rspamd.conf", "");
-    let (client, sends) = ("etc/keel-webmail/ready", "etc/keel-webmail/sends");
-    server.set(client, "");
-    server.set(sends, "");
+    let [client, sends, keeps] =
+        ["ready", "sends", "keeps-entries"].map(|mark| format!("etc/keel-webmail/{mark}"));
+    for mark in [&client, &sends, &keeps] {
+        server.set(mark, "");
+    }
     assert_eq!(seen(), ["partial", "partial"], "the setup was cut short");
     for signer in ["ready", "own-filter"] {
         let signer = format!("etc/keel-mail-filter/{signer}");
@@ -559,8 +561,9 @@ fn a_whole_mail_is_partial_until_its_setup_has_left_a_mark_of_each_part() {
                 false => "installed",
             };
             for (mark, others) in [
-                (client, &["turned-off"][..]),
-                (sends, &["reads-only", "turned-off"][..]),
+                (&client, &["turned-off"][..]),
+                (&sends, &["reads-only", "turned-off"][..]),
+                (&keeps, &["turned-off"][..]),
             ] {
                 fs::remove_file(server.path(mark)).unwrap();
                 assert_eq!(seen(), [without_client; 2], "{mark} is not there");

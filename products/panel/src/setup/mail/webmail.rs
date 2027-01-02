@@ -36,6 +36,7 @@ const READS: &str = "socket: /run/keel-webmail/http.sock
 imap_socket: /run/keel-mail/imap.sock
 state_dir: /var/lib/keel-webmail
 base_path: /webmail
+senders_map: /etc/postfix/keel/keel-panel-senders
 ";
 const SENDS_TOO: &str = "smtp_socket: /run/keel-mail/submit.sock
 ";
@@ -58,6 +59,7 @@ const CARRIER_TEXT: &str = include_str!("webmail/keel-webmail-submit.service");
 const READY: &str = "/etc/keel-webmail/ready";
 const SENDS: &str = "/etc/keel-webmail/sends";
 const READS_ONLY: &str = "/etc/keel-webmail/reads-only";
+const KEEPS: &str = "/etc/keel-webmail/keeps-entries";
 const TURNED_OFF: &str = "/etc/keel-webmail/turned-off";
 const WAS_ON: &str = "/etc/keel-webmail/was-on";
 const WAS_SENDING: &str = "/etc/keel-webmail/was-sending";
@@ -67,6 +69,7 @@ const TMPFILES: &str = "systemd-tmpfiles";
 const LIMIT: &str = "mail_max_userip_connections";
 const FOR_IMAP: &str = "protocol=imap";
 const WIDER: u32 = 50;
+const HALVES: [&str; 4] = ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"];
 
 pub(super) enum Client {
     Absent,
@@ -220,7 +223,8 @@ impl Webmail {
             false => (READS_ONLY, SENDS),
         };
         unmark(setup, gone)?;
-        mark(setup, left)
+        mark(setup, left)?;
+        mark(setup, KEEPS)
     }
 
     fn sends(&self) -> bool {
@@ -324,7 +328,7 @@ pub(super) fn make_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
 }
 
 pub(super) fn withdraw(setup: &mut Setup<'_>) -> Result<(), Fault> {
-    for file in [READY, SENDS, READS_ONLY] {
+    for file in [READY, SENDS, READS_ONLY, KEEPS] {
         unmark(setup, file)?;
     }
     let drop_in = setup.file(WEBMAIL_DROP_IN)?;
@@ -389,11 +393,19 @@ fn config_text(sends: bool) -> String {
     }
 }
 
+fn closed_to_the_network() -> String {
+    let closed = |half: &str| {
+        format!("remote {half} {{\n  protocol imap {{\n    imap_metadata = no\n  }}\n}}\n")
+    };
+    HALVES.map(closed).concat()
+}
+
 fn drop_in(is_wide: bool) -> String {
     let wider = match is_wide {
         true => String::new(),
         false => format!("  {LIMIT} = {WIDER}\n"),
     };
+    let closed = closed_to_the_network();
     format!(
         "service anvil {{
   unix_listener anvil-auth-penalty {{
@@ -406,10 +418,16 @@ service imap-login {{
     user = {USER}
   }}
 }}
+mail_attribute {{
+  dict file {{
+    path = %{{home}}/Maildir/dovecot-attributes
+  }}
+}}
 protocol imap {{
   imap_fetch_failure = no-after
+  imap_metadata = yes
 {wider}}}
-"
+{closed}"
     )
 }
 
@@ -438,8 +456,9 @@ fn is_wide(limit: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::DROP_IN_TEXT;
     use super::super::master_cf::entries_of;
-    use super::super::submission::SERVICES;
+    use super::super::submission::{SENDERS, SERVICES};
     use super::*;
 
     #[test]
@@ -458,6 +477,22 @@ mod tests {
     }
 
     #[test]
+    fn what_the_client_keeps_in_a_mailbox_lies_where_its_copy_takes_it() {
+        assert!(DROP_IN_TEXT.contains("\nmail_path = ~/Maildir\n"));
+        for is_wide in [false, true] {
+            let text = drop_in(is_wide);
+            assert!(text.contains("\n    path = %{home}/Maildir/dovecot-attributes\n"));
+            assert!(text.contains("\n  imap_metadata = yes\n"));
+            for half in HALVES {
+                let closed = format!(
+                    "\n}}\nremote {half} {{\n  protocol imap {{\n    imap_metadata = no\n  }}\n}}\n"
+                );
+                assert!(text.contains(&closed), "{half}");
+            }
+        }
+    }
+
+    #[test]
     fn the_client_is_told_of_the_folders_the_server_makes_for_it() {
         for folder in SOCKETS {
             assert!(TEMPORARY_TEXT.contains(&format!("d {folder} ")), "{folder}");
@@ -465,6 +500,7 @@ mod tests {
         }
         assert!(drop_in(false).contains("/run/keel-mail/imap.sock"));
         assert!(UNIT_TEXT.contains(&format!("ConditionPathExists={CONFIG}\n")));
+        assert!(READS.contains(&format!("\nsenders_map: {SENDERS}\n")));
     }
 
     #[test]
@@ -509,6 +545,7 @@ mod tests {
             assert_eq!(config.base_path.prefix(), crate::WEBMAIL.path);
             assert_eq!(config.state_dir, std::path::Path::new(OWNER.home));
             assert_eq!(config.smtp_socket, submit.map(Into::into));
+            assert_eq!(config.senders_map, Some(SENDERS.into()));
         }
     }
 }

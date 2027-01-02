@@ -11,8 +11,10 @@ from pathlib import Path
 NAME = "mail.stand.test"
 CERTIFICATE = "work/server.crt"
 SUBMIT = "/run/keel-mail/submit.sock"
+READ = "/run/keel-mail/imap.sock"
 ADDRESSES = {"25": "127.0.0.1", "25-outside": "192.0.2.1"}
 NOBODY = "-"
+ENTRY = "/private/vendor/keel/stand"
 
 
 def trusted():
@@ -22,11 +24,26 @@ def trusted():
     return context
 
 
+def untrusted():
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
 class OverUnix(smtplib.SMTP):
     def _get_socket(self, host, port, timeout):
         line = socket.socket(socket.AF_UNIX)
         line.settimeout(timeout)
         line.connect(SUBMIT)
+        return line
+
+
+class ReadOverUnix(imaplib.IMAP4):
+    def _create_socket(self, timeout):
+        line = socket.socket(socket.AF_UNIX)
+        line.settimeout(60)
+        line.connect(READ)
         return line
 
 
@@ -133,6 +150,34 @@ def enter(login):
     return "let in"
 
 
+def entry(login, *values):
+    with ReadOverUnix() as imap:
+        imap.login(login, os.environ["STAND_PASSWORD"])
+        asked = [("SETMETADATA", f'({ENTRY} "{value}")') for value in values]
+        for name, what in [*asked, ("GETMETADATA", f"({ENTRY})")]:
+            status, told = imap._simple_command(name, '""', what)
+            if status != "OK":
+                sys.exit(f"{name}: {status} {told}")
+        _, lines = imap.response("METADATA")
+    parts = [line if isinstance(line, tuple) else (line,) for line in lines if line]
+    return b"".join(part for line in parts for part in line).decode()
+
+
+def entries_outside(login):
+    answers = []
+    for way in [
+        lambda: imaplib.IMAP4("127.0.0.1"),
+        lambda: imaplib.IMAP4_SSL("::1", ssl_context=untrusted()),
+        lambda: imaplib.IMAP4_SSL("192.0.2.1", ssl_context=untrusted()),
+    ]:
+        with way() as imap:
+            imap.login(login, os.environ["STAND_PASSWORD"])
+            for name, what in [("SETMETADATA", f'({ENTRY} "theirs")'), ("GETMETADATA", f"({ENTRY})")]:
+                status, _ = imap._simple_command(name, '""', what)
+                answers.append(status)
+    return " ".join(answers)
+
+
 def greets():
     try:
         with socket.create_connection(("127.0.0.1", 143), timeout=2) as line:
@@ -154,6 +199,7 @@ def silence(while_there):
 
 
 def main():
+    imaplib.Commands.update(GETMETADATA=("AUTH",), SETMETADATA=("AUTH",))
     verb, *args = sys.argv[1:]
     verbs = {
         "send": send,
@@ -162,6 +208,8 @@ def main():
         "twice": twice,
         "folders": folders,
         "enter": enter,
+        "entry": entry,
+        "entries-outside": entries_outside,
         "silence": silence,
     }
     print(verbs[verb](*args))

@@ -15,6 +15,7 @@ ROOT=../..
 SIGNS_NOTHING=0.8.0-rc.75
 SENDS_NOTHING=0.8.0-rc.90
 READS_NOTHING=0.8.0-rc.97
+KEEPS_NOTHING=0.8.0-rc.102
 BEFORE=
 SCENARIO=
 KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/agent.yaml
@@ -22,7 +23,8 @@ KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/ag
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | webmail | webmail-update | --fetch |
+usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | webmail | webmail-update |
+                              boxes-update | --fetch |
                               --releases <directory>>
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
@@ -63,6 +65,11 @@ then turned off for the tests marked @reads-only, which find nothing to write wi
 webmail-update installs keel $READS_NOTHING, a release whose mailboxes are not read in the browser, or the one
 \$STAND_BEFORE names, updates it as update does, says that the update alone changes nothing of the mail and
 finishes the row Mail: see webmail-update.sh.
+
+boxes-update installs keel $KEEPS_NOTHING, a release whose client knows one mailbox and no settings, or the one
+\$STAND_BEFORE names, lets postfix send over another server by hand, updates it as update does, says that
+the mailbox is read and sends in the browser before the row Mail is finished and has a second one beside it
+after that: see boxes-update.sh.
 
 It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the products dns and
 panel and with webmail, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
@@ -119,7 +126,7 @@ take_release() {
 take_all_releases() {
   local version missed=
   CHANNEL_DEADLINE=$((SECONDS + CHANNEL_WAIT))
-  for version in "$SIGNS_NOTHING" "$SENDS_NOTHING" "$READS_NOTHING"; do
+  for version in "$SIGNS_NOTHING" "$SENDS_NOTHING" "$READS_NOTHING" "$KEEPS_NOTHING"; do
     take_release "$version" || missed=$MISSED
   done
   [ -z "$missed" ] || die "$missed"
@@ -133,13 +140,14 @@ case "${1:-}" in
     RELEASES=$2
     take_all_releases
     exit 0 ;;
-  fresh|panel|update|sending|submit|sending-update|webmail|webmail-update) SCENARIO=$1 ;;
+  fresh|panel|update|sending|submit|sending-update|webmail|webmail-update|boxes-update) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
 esac
 case $SCENARIO in
   update) BEFORE=${STAND_BEFORE:-$SIGNS_NOTHING} ;;
   sending-update) BEFORE=${STAND_BEFORE:-$SENDS_NOTHING} ;;
   webmail-update) BEFORE=${STAND_BEFORE:-$READS_NOTHING} ;;
+  boxes-update) BEFORE=${STAND_BEFORE:-$KEEPS_NOTHING} ;;
 esac
 for file in "${KEEL_FILES[@]}"; do
   [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
