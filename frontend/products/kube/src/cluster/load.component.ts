@@ -34,11 +34,6 @@ export interface PeriodChoice {
   label: string;
 }
 
-export interface LineSummary {
-  line: LoadLine;
-  text: string;
-}
-
 @Component({
   selector: 'keel-kube-load',
   imports: [
@@ -78,8 +73,6 @@ export interface LineSummary {
         }
         @if (series().length && times().length) {
           <phx-chart
-            class="plot"
-            [class.single]="times().length === 1"
             type="line"
             [series]="series()"
             [labels]="labels()"
@@ -87,14 +80,12 @@ export interface LineSummary {
             [area]="false"
             [smooth]="false"
             [legend]="false"
+            [points]="times().length === 1"
+            axisLabels="ends"
+            [summary]="summary()"
             [valueFormat]="format"
-            [label]="alternative()"
             [locale]="locale()"
           />
-          <div class="ends" aria-hidden="true">
-            <span>{{ labels()[0] }}</span>
-            <span>{{ labels()[labels().length - 1] }}</span>
-          </div>
           <phx-chart-legend [items]="legend()" [toggleable]="false" [label]="t(keys.legend)" />
           @if (since(); as text) {
             <p class="since">{{ text }}</p>
@@ -102,11 +93,6 @@ export interface LineSummary {
           @if (gaps()) {
             <p class="gaps">{{ t(keys.gaps) }}</p>
           }
-          <ul class="alternative">
-            @for (line of summary(); track line.line) {
-              <li>{{ line.text }}</li>
-            }
-          </ul>
         } @else {
           <p class="empty">{{ t(keys.noLoad) }}</p>
         }
@@ -137,38 +123,10 @@ export interface LineSummary {
       margin: 0;
       color: var(--phx-ink-muted);
     }
-    .plot ::ng-deep .point {
-      display: none;
-    }
-    .plot.single ::ng-deep .point {
-      display: inline;
-    }
-    .plot ::ng-deep text.axis[text-anchor='middle'] {
-      display: none;
-    }
-    .ends {
-      display: flex;
-      justify-content: space-between;
-      margin-top: -12px;
-      padding: 0 12px 0 44px;
-      font: var(--phx-text-12);
-      color: var(--phx-ink-muted);
-    }
     .loading {
       display: flex;
       justify-content: center;
       padding: 24px 0;
-    }
-    .alternative {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip: rect(0, 0, 0, 0);
-      white-space: nowrap;
-      border: 0;
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -226,29 +184,20 @@ export class KubeLoadComponent {
       color: COLORS[line],
     })),
   );
-  protected readonly summary = computed<LineSummary[]>(() =>
+  protected readonly summary = computed<string[]>(() =>
     this.data().series.flatMap(({ line, values }) =>
       values.length === 0
         ? []
         : [
-            {
-              line,
-              text: this.i18n.t(KEYS.summary, {
-                name: this.i18n.t(KEYS[line]),
-                value: this.format(values[values.length - 1] ?? 0),
-                min: this.format(Math.min(...values)),
-                max: this.format(Math.max(...values)),
-              }),
-            },
+            this.i18n.t(KEYS.summary, {
+              name: this.i18n.t(KEYS[line]),
+              value: this.format(values[values.length - 1] ?? 0),
+              min: this.format(Math.min(...values)),
+              max: this.format(Math.max(...values)),
+            }),
           ],
     ),
   );
-  protected readonly alternative = computed(() =>
-    this.summary()
-      .map((line) => line.text)
-      .join('. '),
-  );
-
   protected pick(period: LoadPeriod): void {
     if (period !== this.period()) {
       this.picked.emit(period);
