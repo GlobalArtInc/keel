@@ -457,7 +457,7 @@ async fn only_a_token_of_an_assistant_enters_and_every_other_credential_gets_one
     ] {
         answers.push(ask(&http, token, "tools/list", json!({})).await);
     }
-    let cookie = format!("__Host-keel_session={good}");
+    let cookie = format!("__Host-Http-keel_session={good}");
     let headers = [json, ("cookie", cookie.as_str())];
     answers.push(http.request("POST", "/mcp", &headers, Some("{}")).await);
     for answer in answers {

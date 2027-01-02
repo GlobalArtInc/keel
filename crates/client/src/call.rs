@@ -157,7 +157,10 @@ mod tests {
             &[
                 ("x-keel-meta-version", "m-0011223344556677"),
                 ("x-keel-idempotent-replay", "true"),
-                (SET_COOKIE.as_str(), "__Host-keel_session=ks_abc; Path=/"),
+                (
+                    SET_COOKIE.as_str(),
+                    "__Host-Http-keel_session=ks_abc; Path=/",
+                ),
             ],
             json!({ "ok": true, "data": { "data": [], "total": 0 }, "meta": { "requestId": "req-1" } }),
         );

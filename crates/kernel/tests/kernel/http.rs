@@ -1670,7 +1670,7 @@ async fn a_recorded_session_change_becomes_the_cookie_of_a_committed_call_only()
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     assert_eq!(
         set.header(axum::http::header::SET_COOKIE),
-        Some("__Host-keel_session=ks_probe; Path=/; Secure; HttpOnly; SameSite=Lax")
+        Some("__Host-Http-keel_session=ks_probe; Path=/; Secure; HttpOnly; SameSite=Lax")
     );
     let clear = bench
         .call("probe.cookie", None, json!({ "change": "clear" }))
@@ -1678,7 +1678,7 @@ async fn a_recorded_session_change_becomes_the_cookie_of_a_committed_call_only()
     assert_eq!(clear.status, StatusCode::OK, "{}", clear.body);
     assert_eq!(
         clear.header(axum::http::header::SET_COOKIE),
-        Some("__Host-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+        Some("__Host-Http-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
     );
     let failed = bench
         .call(
@@ -1834,11 +1834,75 @@ async fn a_refused_session_cookie_is_cleared_and_a_refused_bearer_is_not() {
     assert_eq!(stale.key(), "keel.error.unauthenticated");
     assert_eq!(
         stale.header(axum::http::header::SET_COOKIE),
-        Some("__Host-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+        Some("__Host-Http-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
     );
     let bearer = bench.get("/api/v1/call/probe.ping", Some("nobody")).await;
     assert_eq!(bearer.status, StatusCode::UNAUTHORIZED, "{}", bearer.body);
     assert_eq!(bearer.header(axum::http::header::SET_COOKIE), None);
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn the_former_session_cookie_signs_nobody_in_and_every_answer_to_it_clears_it() {
+    const FORMER_CLEARED: &str =
+        "__Host-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
+    let bench = bench().await;
+    let former = format!("__Host-keel_session={}", user());
+    let current = format!("{former}; {SESSION_COOKIE}={}", user());
+    let stale = format!("{former}; {SESSION_COOKIE}=nobody");
+    for (cookie, func, params, status, level, set) in [
+        (
+            &former,
+            "probe.ping",
+            json!({}),
+            StatusCode::OK,
+            json!("guest"),
+            vec![FORMER_CLEARED],
+        ),
+        (
+            &current,
+            "probe.ping",
+            json!({}),
+            StatusCode::OK,
+            json!("user"),
+            vec![FORMER_CLEARED],
+        ),
+        (
+            &stale,
+            "probe.ping",
+            json!({}),
+            StatusCode::UNAUTHORIZED,
+            json!(null),
+            vec![
+                "__Host-Http-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+                FORMER_CLEARED,
+            ],
+        ),
+        (
+            &former,
+            "probe.cookie",
+            json!({ "change": "set" }),
+            StatusCode::OK,
+            json!(null),
+            vec![
+                "__Host-Http-keel_session=ks_probe; Path=/; Secure; HttpOnly; SameSite=Lax",
+                FORMER_CLEARED,
+            ],
+        ),
+    ] {
+        let answer = bench
+            .post(func, None, &[(COOKIE.as_str(), cookie.as_str())], params)
+            .await;
+        assert_eq!(answer.status, status, "{}", answer.body);
+        assert_eq!(answer.body["data"]["level"], level, "{}", answer.body);
+        let cookies: Vec<&str> = answer
+            .headers
+            .get_all(axum::http::header::SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().expect("text"))
+            .collect();
+        assert_eq!(cookies, set, "{func}");
+    }
     bench.finish().await;
 }
 

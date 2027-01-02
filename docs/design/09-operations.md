@@ -204,7 +204,7 @@ One installation per host; nothing is namespaced by product:
 | cluster `17/clients`        | databases of clients, only after PostgreSQL is installed in the panel |
 
 Products on one host share the unix user, the sockets, the listen port, the session cookie
-`__Host-keel_session` and the database. What remains per product is the drop-in prefix
+`__Host-Http-keel_session` and the database. What remains per product is the drop-in prefix
 `keel-<product>-` for configuration files it owns and the operating-system user prefix, both in
 the product's section of `agent.yaml` ([06-host.md](06-host.md)).
 
@@ -999,12 +999,12 @@ but that it may not run sudo, stops the setup.
 
 ## TLS
 
-Keel listens on TLS from its very first start. The session cookie carries the `__Host-` prefix
-([03-access.md](03-access.md)), and a browser does not store such a cookie for a plain HTTP origin —
-a first visit over plain HTTP by IP address would leave the operator unable to log in. There is no
-plain listener and no second port, which would be one more thing to open and to explain: the TLS port
-itself answers a plain request with a redirect to `https://` and never with a page, so nobody sees a
-login page whose cookie the browser would refuse. The pair is the one `tls.cert` and
+Keel listens on TLS from its very first start. The session cookie carries the `__Host-Http-` prefix
+([10-contracts.md](10-contracts.md)), and a browser does not store such a cookie for a plain HTTP
+origin — a first visit over plain HTTP by IP address would leave the operator unable to log in.
+There is no plain listener and no second port, which would be one more thing to open and to explain:
+the TLS port itself answers a plain request with a redirect to `https://` and never with a page, so
+nobody sees a login page whose cookie the browser would refuse. The pair is the one `tls.cert` and
 `tls.key` name in `config.yaml`, or the one the binary generates at first start under
 `<data_dir>/tls` (`cert.pem`, `key.pem` with mode `0600` in a `0700` directory) with rcgen: an ECDSA
 P-256 key and a certificate valid for ten years whose subject alternative names are the host name,
@@ -1143,9 +1143,10 @@ Headers do not bound everything. What is left, and no header closes:
   It reads them as foreign input: none of it gives a right, and the service at the other end ties such a sign-in to
   the person and the session.
 - No browser lets a page write over the session cookie, but in Chromium and Firefox hundreds of other cookies
-  push it out, and the page then puts one of its own in its place. It can only put one it knows, so the person
-  ends up signed out or in the account of somebody else, as after a link to `/logout` or to `/login?key=…`; it
-  reads and uses none of the panel's own.
+  push it out, and the person is signed out, as after a link to `/logout`. A browser that knows the
+  `__Host-Http-` prefix ([10-contracts.md](10-contracts.md)) lets no page put a cookie of its own in that
+  place; an older one does. The page can only put one it knows, so there the person may end up in the account
+  of somebody else, as after a link to `/login?key=…`. It reads and uses none of the panel's own.
 - A reverse proxy that decodes `%2f` before it passes a path on makes `/webmail/..%2fapi` a path of the panel
   ("Running KeelPanel" in `deploy/README.md`).
 

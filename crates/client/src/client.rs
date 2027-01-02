@@ -16,8 +16,8 @@ use crate::error::Error;
 use crate::feed::Feed;
 use crate::tls::{self, Trust};
 use crate::{
-    ANSWER_LIMIT, ATTEMPTS, BACKOFF, BACKOFF_MAX, CONNECT_TIMEOUT, IDEMPOTENT_REPLAY,
-    INSTANCE_PATH, SESSION_COOKIE, TIMEOUT, VERSION,
+    ANSWER_LIMIT, ATTEMPTS, BACKOFF, BACKOFF_MAX, CONNECT_TIMEOUT, FORMER_SESSION_COOKIE,
+    IDEMPOTENT_REPLAY, INSTANCE_PATH, SESSION_COOKIE, TIMEOUT, VERSION,
 };
 
 const JSON: &str = "application/json";
@@ -454,12 +454,18 @@ impl Response {
     }
 
     pub fn session(&self) -> Option<Credential> {
+        [SESSION_COOKIE, FORMER_SESSION_COOKIE]
+            .into_iter()
+            .find_map(|name| self.session_named(name))
+    }
+
+    fn session_named(&self, name: &str) -> Option<Credential> {
         self.headers
             .get_all(SET_COOKIE)
             .iter()
             .filter_map(|value| value.to_str().ok())
             .filter_map(|cookie| cookie.split(';').next())
-            .filter_map(|pair| pair.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='))
+            .filter_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
             .find_map(|value| Credential::session(value).ok())
     }
 
@@ -679,7 +685,10 @@ mod tests {
         let guest = client
             .prepare(&Request::get("/healthz").credential(session), None)
             .unwrap();
-        assert_eq!(guest.headers["cookie"], "__Host-keel_session=ks_0a1b");
+        assert_eq!(
+            guest.headers["cookie"],
+            "__Host-Http-keel_session=ks_0a1b; __Host-keel_session=ks_0a1b"
+        );
         assert!(!guest.headers.contains_key("authorization"));
         for refused in [
             Request::get("healthz"),
@@ -709,7 +718,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(
             SET_COOKIE,
-            HeaderValue::from_static("__Host-keel_session=ks_secret"),
+            HeaderValue::from_static("__Host-Http-keel_session=ks_secret"),
         );
         let response = Response {
             url: "https://dns.example/api/v1/call/auth.token.create".to_owned(),
@@ -723,12 +732,12 @@ mod tests {
     }
 
     #[test]
-    fn the_session_a_login_sets_is_read_from_its_cookie() {
+    fn the_session_a_login_sets_is_read_from_its_cookie_under_either_name() {
         let mut headers = HeaderMap::new();
         headers.append(SET_COOKIE, HeaderValue::from_static("other=1; Path=/"));
         headers.append(
             SET_COOKIE,
-            HeaderValue::from_static("__Host-keel_session=ks_abc; Path=/; Secure; HttpOnly"),
+            HeaderValue::from_static("__Host-Http-keel_session=ks_abc; Path=/; Secure; HttpOnly"),
         );
         let response = Response {
             url: "https://dns.example/api/v1/call/auth.login".to_owned(),
@@ -740,7 +749,32 @@ mod tests {
             response.session(),
             Some(Credential::session("ks_abc").unwrap())
         );
+        let mut former = HeaderMap::new();
+        former.append(
+            SET_COOKIE,
+            HeaderValue::from_static("__Host-keel_session=ks_old; Path=/; Secure; HttpOnly"),
+        );
+        let mut response = Response {
+            headers: former,
+            ..response
+        };
+        assert_eq!(
+            response.session(),
+            Some(Credential::session("ks_old").unwrap())
+        );
+        response.headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("__Host-Http-keel_session=ks_abc; Path=/; Secure; HttpOnly"),
+        );
+        assert_eq!(
+            response.session(),
+            Some(Credential::session("ks_abc").unwrap())
+        );
         let mut cleared = HeaderMap::new();
+        cleared.append(
+            SET_COOKIE,
+            HeaderValue::from_static("__Host-Http-keel_session=; Path=/; Max-Age=0"),
+        );
         cleared.append(
             SET_COOKIE,
             HeaderValue::from_static("__Host-keel_session=; Path=/; Max-Age=0"),

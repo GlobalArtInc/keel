@@ -96069,7 +96069,7 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "__Host-keel_session"
+        "name": "__Host-Http-keel_session"
       }
     }
   }

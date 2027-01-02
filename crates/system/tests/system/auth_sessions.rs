@@ -103,7 +103,7 @@ async fn login_sets_the_cookie_and_the_session_drives_boot_lists_and_forbidden_f
     let set_cookie = answer.set_cookie().expect("a Set-Cookie header");
     let (pair, attributes) = set_cookie.split_once("; ").expect("attributes");
     let (name, token) = pair.split_once('=').expect("a name and a value");
-    assert_eq!(name, "__Host-keel_session");
+    assert_eq!(name, "__Host-Http-keel_session");
     assert!(token.starts_with(TOKEN_PREFIX), "{token}");
     assert_eq!(token.len(), TOKEN_PREFIX.len() + 64);
     assert_eq!(attributes, "Path=/; Secure; HttpOnly; SameSite=Lax");
@@ -156,7 +156,7 @@ async fn login_sets_the_cookie_and_the_session_drives_boot_lists_and_forbidden_f
     assert_eq!(logout.json()["data"]["revoked"], json!(true));
     assert_eq!(
         logout.set_cookie(),
-        Some("__Host-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
+        Some("__Host-Http-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0")
     );
     let reasons = harness
         .database()

@@ -29,7 +29,7 @@ use crate::grants;
 use crate::loader::REQUIRED_LANGUAGE;
 use crate::registry::Registry;
 
-pub const SESSION_COOKIE: &str = "__Host-keel_session";
+pub const SESSION_COOKIE: &str = "__Host-Http-keel_session";
 pub const GUEST_LOGIN: &str = "guest";
 pub const ON_BEHALF_OF: &str = "x-keel-on-behalf-of";
 pub const ON_BEHALF_REFUSED: &str = "keel.error.on_behalf";
@@ -369,15 +369,18 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    cookie_named(headers, SESSION_COOKIE).filter(|value| !value.is_empty())
+}
+
+pub(super) fn cookie_named<'a>(headers: &'a HeaderMap, wanted: &str) -> Option<&'a str> {
     headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == SESSION_COOKIE)
+        .find(|(name, _)| *name == wanted)
         .map(|(_, value)| value.trim())
-        .filter(|value| !value.is_empty())
 }
 
 pub(super) fn cross_site(method: &Method, headers: &HeaderMap, authority: Option<&str>) -> bool {
@@ -473,18 +476,19 @@ mod tests {
     fn a_bearer_token_wins_over_the_session_cookie() {
         let both = headers(&[
             ("authorization", "Bearer kat_1"),
-            ("cookie", "__Host-keel_session=ks_1"),
+            ("cookie", "__Host-Http-keel_session=ks_1"),
         ]);
         match credential(&both) {
             Some(Credential::Bearer(token)) => assert_eq!(token.expose(), "kat_1"),
             other => panic!("expected a bearer credential, got {other:?}"),
         }
-        let cookie = headers(&[("cookie", "theme=dark; __Host-keel_session=ks_2 ; x=1")]);
+        let cookie = headers(&[("cookie", "theme=dark; __Host-Http-keel_session=ks_2 ; x=1")]);
         match credential(&cookie) {
             Some(Credential::Session(token)) => assert_eq!(token.expose(), "ks_2"),
             other => panic!("expected a session credential, got {other:?}"),
         }
         assert!(credential(&headers(&[("cookie", "theme=dark")])).is_none());
+        assert!(credential(&headers(&[("cookie", "__Host-keel_session=ks_3")])).is_none());
         assert!(credential(&headers(&[("authorization", "Basic abc")])).is_none());
         assert!(credential(&headers(&[("authorization", "Bearer ")])).is_none());
         assert!(credential(&headers(&[("authorization", "bearer lower")])).is_some());

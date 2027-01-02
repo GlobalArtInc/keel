@@ -413,7 +413,7 @@ async fn a1_revokes_its_other_session_then_the_current_one_and_each_cookie_dies_
     assert_eq!(self_revoked.status, 200, "{}", self_revoked.body);
     assert_eq!(
         self_revoked.set_cookie(),
-        Some("__Host-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"),
+        Some("__Host-Http-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"),
         "{:?}",
         self_revoked.headers
     );
