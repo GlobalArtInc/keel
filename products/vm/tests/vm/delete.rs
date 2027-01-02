@@ -1,16 +1,18 @@
 use std::fs;
 
 use keel::prelude::*;
-use keel::sdk::chrono::TimeDelta;
+use keel::sdk::chrono::{SecondsFormat, TimeDelta};
 use keel::types::{CallError, ErrorCode};
 use keel_testkit::{Reply, Who, tokio};
 use keel_vm_agent::hypervisor::{Hypervisor, HypervisorError};
 use keel_vm_agent::names::{DISK_TRASH, MACHINE_FORGET, MACHINE_STOP, NET_DROP};
 use keel_vm_agent::testing::{Break, HypervisorCall};
+use keel_vm_machines::limits::DISK;
 
-use crate::advance::calls;
+use crate::advance::{DISK_MIB, calls};
 use crate::create::{Site, error};
 use crate::images::refused;
+use crate::machines::limit;
 use crate::power::{START, STOP};
 use crate::run::{BACK, RUNNING};
 use crate::support::{data, eventually, execute, rows};
@@ -25,6 +27,11 @@ const DELETING: &str = "vm.machine.error.busy.delete";
 const HALF_DELETED: &str = "vm.machine.error.half_deleted";
 const STILL_ON: &str = "vm.machine.error.still_on";
 const EPOCH: &str = "vm.machine.error.epoch";
+const TRASH_FULL: &str = "vm.disk.error.trash";
+const TRASHED: &str = "SELECT concat_ws(' ', trash.account_id, trash.node_id = machine.node_id, \
+    storage.name, trash.written_mib) FROM vm_trash trash \
+    JOIN vm_machine machine ON machine.id = trash.machine_id \
+    JOIN vm_node_storage storage ON storage.id = trash.storage_id";
 const ADDRESS: &str = "SELECT address.state FROM vm_address_lease lease \
     JOIN vm_address address ON address.id = lease.address_id WHERE lease.holder = ";
 
@@ -97,7 +104,7 @@ async fn a_machine_on_or_off_is_deleted_and_leaves_the_node_and_the_limits_free(
         let end = format!("stopped deleted | {made}, {GONE} | {told},deleted");
         site.comes_to(machine, &end).await;
         site.is_off_the_node(machine);
-        site.nothing_is_left(gone + 1).await;
+        site.only_the_trash_is_left(gone + 1, gone + 1).await;
         assert_eq!(site.address(machine).await, "resting");
         assert_eq!(site.stand.files("trash").len(), gone + 1);
         for op in BACK {
@@ -137,6 +144,9 @@ async fn nothing_is_let_go_until_the_node_confirms_it_though_the_panel_stops_and
         site.comes_to(machine, &waits).await;
         site.is_full().await;
         assert_eq!(site.address(machine).await, "bound", "{op}");
+        let trashed = gone + usize::from([MACHINE_FORGET, NET_DROP].contains(&op));
+        let left = format!("1 1 1 {trashed} {}", gone + 1);
+        assert_eq!(site.row(LEFT).await, left, "{op}");
 
         node.plug();
         let end = format!("stopped deleted | {MADE}, {GONE} | created,started,deleted");
@@ -144,7 +154,7 @@ async fn nothing_is_let_go_until_the_node_confirms_it_though_the_panel_stops_and
         assert_eq!(calls(&node, op) - asked, 2, "{op}");
         assert_eq!(site.address(machine).await, "resting", "{op}");
         site.is_off_the_node(machine);
-        site.nothing_is_left(gone + 1).await;
+        site.only_the_trash_is_left(gone + 1, gone + 1).await;
     }
 }
 
@@ -180,7 +190,9 @@ async fn a_machine_the_node_does_not_let_go_keeps_all_it_holds_until_it_is_delet
         let kept = format!("error deleted | {failed} | created,started,failed");
         site.comes_to(machine, &kept).await;
         assert_eq!(site.address(machine).await, "bound", "{step}");
-        assert_eq!(site.row(LEFT).await, format!("1 1 1 0 {}", gone + 1));
+        let trashed = gone + usize::from(step == "drop");
+        let left = format!("1 1 1 {trashed} {}", gone + 1);
+        assert_eq!(site.row(LEFT).await, left);
         site.is_full().await;
         for function in [START, STOP] {
             site.is_refused(function, machine, HALF_DELETED).await;
@@ -192,7 +204,7 @@ async fn a_machine_the_node_does_not_let_go_keeps_all_it_holds_until_it_is_delet
         site.comes_to(machine, &end).await;
         assert_eq!(site.address(machine).await, "resting", "{step}");
         site.is_off_the_node(machine);
-        site.nothing_is_left(gone + 1).await;
+        site.only_the_trash_is_left(gone + 1, gone + 1).await;
     }
 }
 
@@ -213,7 +225,7 @@ async fn a_machine_the_hypervisor_has_and_the_node_has_no_record_of_keeps_its_ad
     let kept = format!("error deleted | {failed} | created,started,failed");
     site.comes_to(machine, &kept).await;
     assert_eq!(site.address(machine).await, "bound");
-    assert_eq!(site.row(LEFT).await, "1 1 1 0 1");
+    assert_eq!(site.row(LEFT).await, "1 1 1 1 1");
     assert_eq!(calls(&node, NET_DROP), 0);
 
     let undefined = node.hypervisor().undefine(machine.into());
@@ -289,4 +301,32 @@ async fn the_address_of_a_deleted_machine_is_given_out_again_after_its_rest_and_
     site.deletes_all("vm.network.delete", "vm_network").await;
     let storage = "vm_node_storage WHERE name = 'local'";
     site.deletes_all("vm.node.storage.delete", storage).await;
+}
+
+#[tokio::test]
+async fn deleted_disks_count_against_the_disk_limit_for_a_day_and_never_hold_a_deletion() {
+    let site = Site::roomy().await;
+    let panel = &site.stand.panel;
+    let account = panel.fixtures().accounts.a1;
+    limit(panel, account, DISK, DISK_MIB << 20).await;
+    let row = format!("{account} t local {DISK_MIB}");
+    for deleted in 1..=2 {
+        let machine = site.made_and_started().await;
+        site.is_deleted(machine).await;
+        assert_eq!(rows(panel, TRASHED).await, vec![row.clone(); deleted]);
+    }
+    let until = panel.clock().now() + TimeDelta::days(1);
+    let early = TimeDelta::days(1) - TimeDelta::seconds(1);
+    for wait in [TimeDelta::zero(), early] {
+        panel.clock().advance(wait);
+        let reply = site.create(Who::A1, json!({})).await;
+        let refused = error(&reply);
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert_eq!(refused.key, TRASH_FULL);
+        let until = until.to_rfc3339_opts(SecondsFormat::Secs, true);
+        assert_eq!(refused.params["until"], json!(until));
+    }
+    panel.clock().advance(TimeDelta::seconds(1));
+    site.stand.poll().await;
+    site.made_and_started().await;
 }
