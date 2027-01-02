@@ -109,3 +109,17 @@ test('a person sends a letter with a file and finds it in both folders', async (
   await chooseFolder(page, 'INBOX');
   await expectTheSheet(page, subject);
 });
+
+test(
+  'a person is offered nothing to write with, as the server cannot send',
+  { tag: '@reads-only' },
+  async ({ page }) => {
+    await signIn(page);
+    await row(page, 'enclosure').locator('.hit').click();
+    await expect(page.getByTestId('attachment')).toHaveCount(1);
+
+    await expect(page.getByTestId('compose')).toHaveCount(0);
+    await expect(page.getByTestId('reply')).toHaveCount(0);
+    await expect(page.getByTestId('forward')).toHaveCount(0);
+  },
+);
