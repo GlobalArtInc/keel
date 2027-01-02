@@ -3,17 +3,21 @@ use std::path::Path;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::ConnectionTrait;
+use keel::types::Via;
 use keel_hosting_web::api::Sites;
 use keel_testkit::{Harness, Who, tokio};
 
-use crate::certificates::{uploaded, with_certificates};
+use crate::certificates::{upload, uploaded, with_certificates};
 use crate::remote::execute;
-use crate::support::{OLDER_PHP, PHP, Site, create, data, eventually, rows, state_becomes};
+use crate::support::{
+    OLDER_PHP, PHP, Site, create, data, eventually, rows, run_job, state_becomes,
+};
 
 const SITE_CREATE: &str = "hosting.site.create";
 const SITE_DELETE: &str = "hosting.site.delete";
 const USER_DELETE: &str = "hosting.user.delete";
 const BUSY: &str = "hosting.site.error.user_busy";
+const REMOVING: &str = "hosting.site.error.removing";
 const SITES: &str = "SELECT domain FROM hosting_site";
 const STOP_HERE: &str = "CREATE FUNCTION stop_here() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the panel stops here'; END $$";
 const MARK: &str = "BEFORE UPDATE OF taken_down ON hosting_site";
@@ -224,19 +228,7 @@ async fn a_certificate_that_is_not_installed_leaves_the_server_block_with_the_on
     fs::create_dir_all(site.pool_of(OLDER_PHP, domain).join("held"))
         .expect("an old pool that cannot be removed");
 
-    let key = rcgen::KeyPair::generate().expect("a key");
-    let certificate = rcgen::CertificateParams::new(vec![domain.to_owned()])
-        .expect("certificate parameters")
-        .self_signed(&key)
-        .expect("a certificate");
-    let replaced = harness
-        .call(
-            Who::A1,
-            "hosting.certificate.upload",
-            json!({ "site": id, "certificate": certificate.pem(), "key": key.serialize_pem() }),
-        )
-        .await;
-    data(&replaced);
+    data(&upload(&harness, &id, domain).await);
     eventually("the new pair is taken back", async || {
         rows(&harness, "SELECT state FROM hosting_certificate").await == ["error"]
             && names(&site.path("certs")).len() == 2
@@ -283,5 +275,87 @@ async fn a_certificate_that_cannot_be_withdrawn_does_not_keep_the_others() {
         assert_eq!(block.contains("listen 443 ssl;"), secure, "{block}");
     }
     assert!(names_only_files_that_are_there(&site));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_being_deleted_gets_no_certificate_and_no_ftp_account() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let directory =
+        json!({ "key": "hosting.certificate.directory", "value": "https://127.0.0.1:9/directory" });
+    data(&harness.call(Who::Admin, "settings.set", directory).await);
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let domain = "shop.example";
+    let id = hosted(&harness, &user, domain).await;
+    uploaded(&harness, &site, &id, domain).await;
+    let block = fs::read_to_string(site.vhost(domain)).expect("the server block");
+
+    site.break_check("nginx", true);
+    let deleted = harness
+        .call(Who::A1, SITE_DELETE, json!({ "ids": [id] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    let waiting = "SELECT state FROM hosting_site WHERE error IS NOT NULL";
+    eventually("the site waits with an error", async || {
+        rows(&harness, waiting).await == ["removing"]
+    })
+    .await;
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET kind = 'acme', state = 'error', error = 'an earlier reason', installed = NULL, not_after = NULL, reissue_at = created_at",
+    )
+    .await;
+    let row = "SELECT to_jsonb(c)::text FROM hosting_certificate c";
+    let before = rows(&harness, row).await;
+
+    let asked = harness
+        .call(
+            Who::A1,
+            "hosting.certificate.request",
+            json!({ "site": id }),
+        )
+        .await;
+    let sent = upload(&harness, &id, domain).await;
+    let login = harness
+        .call(
+            Who::A1,
+            "hosting.ftp.create",
+            json!({ "site": id, "name": "late", "password": "correct horse battery" }),
+        )
+        .await;
+    for refused in [&asked, &sent, &login] {
+        let error = refused.error().expect("the site is going");
+        assert_eq!(error.key, REMOVING);
+    }
+    fs::write(site.vhost(domain), block).expect("the block is there again");
+    for job in ["hosting.certificate.reissue", "hosting.certificate.renew"] {
+        run_job(&harness, job).await;
+    }
+    assert_eq!(rows(&harness, row).await, before);
+    let orders = "SELECT id FROM task_job WHERE function = 'hosting.certificate.issue'";
+    assert!(rows(&harness, orders).await.is_empty());
+    assert!(
+        rows(&harness, "SELECT id FROM hosting_ftp_user")
+            .await
+            .is_empty()
+    );
+
+    let mut module = harness.principal(Who::A1).clone();
+    module.via = Via::Internal;
+    let certificate = rows(&harness, "SELECT id FROM hosting_certificate").await;
+    let order = harness
+        .call_as_principal(
+            &module,
+            "hosting.certificate.issue",
+            json!({ "id": certificate[0] }),
+        )
+        .await;
+    assert_eq!(order.error().expect("the site is going").key, REMOVING);
+    assert_eq!(
+        rows(&harness, "SELECT error FROM hosting_certificate").await,
+        [REMOVING]
+    );
     harness.finish().await;
 }

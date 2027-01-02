@@ -1073,6 +1073,10 @@ impl Sites for Renderer {
             .collect())
     }
 
+    async fn claim(&self, db: &Db, site: &Id) -> Result<()> {
+        functions::claim(db, site).await.map(drop)
+    }
+
     async fn taken_down(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>> {
         Ok(site::Entity::find()
             .filter(site::Column::Id.is_in(sites))

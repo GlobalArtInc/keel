@@ -1,7 +1,9 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, TransactionTrait,
+};
 use keel::sdk::system::{ContextExt, TaskRunner};
 use keel::types::ErrorCode;
 use keel_hosting_web::api::Sites;
@@ -17,6 +19,7 @@ const SCHEDULE: &str = "*/10 * * * *";
 const AT_ONCE: u64 = 10;
 const PAUSE_MAX_HOURS: i64 = 24;
 const INTERRUPTED: &str = "hosting.certificate.error.interrupted";
+const NO_DATABASE: &str = "keel.error.service_missing";
 const UPLOAD_INTERRUPTED: &str = "hosting.certificate.error.upload_interrupted";
 
 pub(crate) fn job() -> CronJob {
@@ -111,7 +114,7 @@ async fn order_due(call: &Call<Nothing>, store: &Store) -> Result<u64> {
                 continue;
             }
         }
-        if !take(db, &row, now).await? {
+        if !take_standing(db, &*sites, &row, now).await? {
             continue;
         }
         runner
@@ -120,6 +123,35 @@ async fn order_due(call: &Call<Nothing>, store: &Store) -> Result<u64> {
         spawned += 1;
     }
     Ok(spawned)
+}
+
+async fn take_standing(
+    db: &Db,
+    sites: &dyn Sites,
+    row: &certificate::Model,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let missing = || KeelError::internal(NO_DATABASE).param("service", "database");
+    let tx = Db::from_transaction(db.connection().ok_or_else(missing)?.begin().await?);
+    let taken = match sites.claim(&tx, &parse_id(&row.site_id)?).await {
+        Ok(()) => take(&tx, row, now).await?,
+        Err(error) if matches!(error.code(), ErrorCode::Conflict | ErrorCode::NotFound) => {
+            tracing::debug!(
+                domain = row.domain,
+                error = error.key(),
+                "the site of a certificate is being deleted, so nothing is ordered for it"
+            );
+            false
+        }
+        Err(error) => return Err(error),
+    };
+    tx.into_transaction()
+        .ok()
+        .flatten()
+        .ok_or_else(missing)?
+        .commit()
+        .await?;
+    Ok(taken)
 }
 
 pub(crate) async fn take<C: ConnectionTrait>(

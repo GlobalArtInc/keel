@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::Duration as Span;
-use keel_testkit::{Builder, Harness, Who, tokio};
+use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 
 use crate::remote::execute;
 use crate::restored::forget_the_marks_of;
@@ -49,20 +49,23 @@ async fn hosted(harness: &Harness, site: &Site, user: &str, domain: &str) -> (St
     (id, stem)
 }
 
-pub(crate) async fn uploaded(harness: &Harness, site: &Site, id: &str, domain: &str) -> String {
+pub(crate) async fn upload(harness: &Harness, id: &str, domain: &str) -> Reply {
     let key = rcgen::KeyPair::generate().expect("a key");
     let certificate = rcgen::CertificateParams::new(vec![domain.to_owned()])
         .expect("certificate parameters")
         .self_signed(&key)
         .expect("a certificate");
-    let uploaded = harness
+    harness
         .call(
             Who::A1,
             "hosting.certificate.upload",
             json!({ "site": id, "certificate": certificate.pem(), "key": key.serialize_pem() }),
         )
-        .await;
-    data(&uploaded);
+        .await
+}
+
+pub(crate) async fn uploaded(harness: &Harness, site: &Site, id: &str, domain: &str) -> String {
+    data(&upload(harness, id, domain).await);
     let sql = format!(
         "SELECT installed FROM hosting_certificate WHERE domain = '{domain}' AND state = 'active' AND confirmed"
     );

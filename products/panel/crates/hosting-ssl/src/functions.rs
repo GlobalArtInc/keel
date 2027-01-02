@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
@@ -7,7 +9,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec};
 use keel::types::ErrorCode;
-use keel_hosting_web::api::site_choices;
+use keel_hosting_web::api::{Sites, site_choices};
 
 use crate::acme::{self, DIRECTORY, Directory, EMAIL};
 use crate::certificate::{
@@ -316,6 +318,12 @@ pub(crate) fn renew(store: Arc<Store>) -> FunctionDef {
                 }
                 let tx = call.tx()?;
                 let now = store.now()?;
+                let standing: BTreeSet<String> = call
+                    .require::<dyn Sites>()?
+                    .standing(tx)
+                    .await?
+                    .into_iter()
+                    .collect();
                 let due = certificate::Entity::find()
                     .filter(
                         Condition::any()
@@ -331,6 +339,9 @@ pub(crate) fn renew(store: Arc<Store>) -> FunctionDef {
                     .await?;
                 let mut orders = Vec::with_capacity(due.len());
                 for row in due {
+                    if !standing.contains(&row.site_id) {
+                        continue;
+                    }
                     let again = row.installed.is_none() && row.reissue_at.is_some();
                     if !again || take(tx, &row, now).await? {
                         orders.push((row.id, again));
@@ -379,6 +390,10 @@ async fn issue_one(call: &Call<Pick>, store: &Arc<Store>) -> Result<Issued> {
     )
     .await?;
     let outcome = async {
+        installer
+            .sites()
+            .claim(db, &parse_id(&row.site_id)?)
+            .await?;
         if paused(call)? {
             return Err(KeelError::unavailable(PAUSED));
         }
@@ -477,6 +492,9 @@ async fn claim<P>(
     let tx = call.tx()?;
     let account = call
         .resolve_account(Some(parse_id(&site.account_id)?))
+        .await?;
+    call.require::<dyn Sites>()?
+        .claim(tx, &parse_id(&site.id)?)
         .await?;
     let now = store.now()?;
     let existing = certificate::Entity::find()

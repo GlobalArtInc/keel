@@ -2506,16 +2506,21 @@ of the certificate are removed after that commit, so no server block ever names 
 there. `Sites::taken_down` tells `hosting-ssl` which sites are off the server and holds their rows
 until the transaction ends; the order of the hooks does not matter.
 
-While the agent does not answer or refuses a step, the row stays in `removing` with the error, and its
-certificate stays too; every step may be repeated. The module tries again by itself, after 30 seconds
-and then more rarely, up to once an hour, and at every start. The problem `hosting.site.stuck`,
-critical and for the admins alone, names the site and the error until the row is gone. The FTP
-accounts and backups of the site go with the first step. A site in `removing` keeps its domain and its
-place in the limit, its hosting user is not deleted before it (`hosting.site.error.user_busy`), and it
-refuses an edit, own lines, another address and a repeat of `publish` with
-`hosting.site.error.removing`. The deletion of an account takes its sites off the server before the
-certificates go and fails, to be repeated, when a step was refused. A program that is not installed
-any more has nothing to take off, so a site of a removed PHP version can be deleted.
+While the agent does not answer or refuses a step, the row stays in `removing` with the error, and
+its certificate stays too; every step may be repeated. The module tries again by itself, after 30
+seconds and then more rarely, up to once an hour, and at every start. The problem
+`hosting.site.stuck`, critical and for the admins alone, names the site and the error until the row
+is gone. The FTP accounts and backups of the site go with the first step. A site in `removing` keeps
+its domain and its place in the limit, its hosting user is not deleted before it
+(`hosting.site.error.user_busy`), and it refuses an edit, own lines, another address, a repeat of
+`publish`, a certificate, ordered or uploaded, and a new FTP account with
+`hosting.site.error.removing`. `Sites::claim` gives that answer to another module and holds the row
+of the site until the transaction ends, so the site cannot begin to go before the certificate is
+`pending`. An order that was queued before asks again before its first step, and the orders the
+panel repeats by itself pass such a site over. The deletion of an account takes its sites off the
+server before the certificates go and fails, to be repeated, when a step was refused. A program that
+is not installed any more has nothing to take off, so a site of a removed PHP version can be
+deleted.
 
 A site that forwards has one more step before these, since its server block would go on sending the
 domain of one customer to a port that another one has by then: the block is rendered without an
