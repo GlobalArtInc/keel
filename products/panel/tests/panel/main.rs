@@ -28,6 +28,7 @@ mod dns_peer;
 mod files;
 mod ftp;
 mod home;
+mod leaving;
 mod mail;
 mod mail_signing;
 mod menu;

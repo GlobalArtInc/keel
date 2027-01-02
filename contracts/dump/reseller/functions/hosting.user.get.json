@@ -96,6 +96,12 @@
         "type": "string",
         "format": "date-time"
       },
+      "problem": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "retryable": {
         "type": [
           "boolean",

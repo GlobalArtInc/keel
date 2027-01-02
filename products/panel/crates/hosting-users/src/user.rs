@@ -37,6 +37,9 @@ pub struct Model {
     #[serde(skip)]
     #[schemars(skip)]
     pub confirmed: bool,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub behind: bool,
     pub principal_id: Option<String>,
     pub full_name: Option<String>,
     #[schemars(extend("x-keel" = json!({ "level": "reseller" })))]
@@ -82,14 +85,16 @@ pub(crate) fn not_refused() -> Condition {
         .add(Column::OnHost.eq(true))
 }
 
-pub(crate) fn made(row: &Model) -> bool {
-    match row.on_host {
-        Some(made) => made,
-        None => row.state == STATE_ACTIVE || row.state == STATE_SUSPENDED,
-    }
+pub(crate) fn behind() -> Condition {
+    Condition::all()
+        .add(Column::Behind.eq(true))
+        .add(Column::Confirmed.eq(true))
+        .add(Column::Uid.is_not_null())
+        .add(Column::State.is_in([STATE_ACTIVE, STATE_SUSPENDED]))
+        .add(not_refused())
 }
 
-pub(crate) fn sends_drop(row: &Model) -> bool {
+pub(crate) fn may_hold(row: &Model) -> bool {
     match row.on_host {
         Some(made) => made,
         None => row.state != STATE_PENDING,

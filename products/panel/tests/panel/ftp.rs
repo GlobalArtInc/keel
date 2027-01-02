@@ -178,6 +178,39 @@ async fn an_ftp_account_is_chrooted_under_its_site() {
 }
 
 #[tokio::test]
+async fn a_login_made_while_its_account_is_suspended_stays_out_until_the_account_is_resumed() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let a1 = json!({ "id": harness.fixtures().accounts.a1 });
+    let alice = user(&harness, Who::A1, "alice").await;
+    let web = site_of(&harness, Who::A1, &alice, "example.com").await;
+    let suspended = harness
+        .call(Who::Reseller, "keel.account.suspend", a1.clone())
+        .await;
+    data(&suspended);
+
+    let reply = harness
+        .call(
+            Who::Reseller,
+            CREATE,
+            json!({ "site": web, "name": "late", "password": PASSWORD }),
+        )
+        .await;
+    assert_eq!(data(&reply)["suspended"], json!(true));
+    let id = data(&reply)["id"].as_str().expect("an id").to_owned();
+    state_is(&harness, &id, "active").await;
+    assert!(logins(&site).is_empty());
+
+    let resumed = harness.call(Who::Reseller, "keel.account.resume", a1).await;
+    data(&resumed);
+    eventually("the login comes in with its account", async || {
+        logins(&site) == ["hp_late"]
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_directory_outside_the_site_is_refused() {
     let site = Site::new();
     let harness = panel(&site).await;

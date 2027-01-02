@@ -1308,7 +1308,7 @@ async fn a_shell_changed_while_the_account_is_made_reaches_the_host() {
 }
 
 #[tokio::test]
-async fn a_late_removal_of_a_deleted_user_leaves_the_account_another_user_made_under_its_name() {
+async fn a_name_is_given_again_only_after_a_late_removal_which_leaves_the_new_account_alone() {
     let site = Site::new();
     let harness = composed(&site).boot().await;
     let a1 = harness.fixtures().accounts.a1;
@@ -1332,7 +1332,17 @@ async fn a_late_removal_of_a_deleted_user_leaves_the_account_another_user_made_u
         async || site.lookups("hp_dup") > 0,
     )
     .await;
+    let early = harness
+        .call(Who::A2, "hosting.user.create", json!({ "name": "dup" }))
+        .await;
+    refused(&early, "name", "hosting.user.error.leaving");
     site.break_check("getent", false);
+    eventually("the removal is over", async || {
+        rows(&harness, "SELECT name FROM hosting_user_removal")
+            .await
+            .is_empty()
+    })
+    .await;
     let other = create(&harness, Who::A2, "dup").await;
     state_becomes(&harness, &other, "active").await;
     tokio::time::sleep(Duration::from_secs(3)).await;

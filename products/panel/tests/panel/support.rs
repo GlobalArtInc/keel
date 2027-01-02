@@ -46,7 +46,7 @@ fi
 "#;
 const GETENT: &str = "if [ -f ROOT/hold-getent ]; then : > ROOT/held-getent; while [ -f ROOT/hold-getent ]; do sleep 0.05; done; rm -f ROOT/held-getent; fi\necho \"$*\" >> ROOT/getent.log\nif [ -f ROOT/getent.broken ]; then echo \"getent: ROOT/passwd is unreadable\" >&2; exit 3; fi\ndb=$1; shift\n[ \"${1:-}\" = -- ] && shift\ncase $db in passwd) file=ROOT/passwd;; group) file=ROOT/group;; *) exit 1;; esac\nif [ $# -eq 0 ]; then cat \"$file\"; exit 0; fi\nif [ -f \"ROOT/hide-$db-$1\" ]; then rm \"ROOT/hide-$db-$1\"; exit 2; fi\nline=$(awk -F: -v k=\"$1\" '$1 == k || $3 == k' \"$file\")\n[ -n \"$line\" ] || exit 2\nprintf '%s\\n' \"$line\"\n";
 const USERADD: &str = "echo \"useradd $*\" >> LOG\nuid=; gid=; shell=; home=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --uid) uid=$2; shift 2;;\n    --gid) gid=$2; shift 2;;\n    --shell) shell=$2; shift 2;;\n    --home-dir) home=$2; shift 2;;\n    --create-home) mkdir -p \"$home\"; shift;;\n    --no-create-home) shift;;\n    *) echo \"useradd: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nprintf '%s:x:%s:%s::%s:%s\\n' \"$1\" \"$uid\" \"$gid\" \"$home\" \"$shell\" >> ROOT/passwd\n";
-const USERDEL: &str = "echo \"userdel $*\" >> LOG\nfor last; do :; done\nhome=$(awk -F: -v k=\"$last\" '$1 == k {print $6}' ROOT/passwd)\nif [ \"$1\" = --remove ] && [ -n \"$home\" ]; then rm -rf \"$home\"; fi\nawk -F: -v k=\"$last\" '$1 != k' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd\n";
+const USERDEL: &str = "echo \"userdel $*\" >> LOG\nif [ -f ROOT/userdel.broken ]; then echo 'userdel: cannot lock /etc/passwd; try again later.' >&2; exit 1; fi\nfor last; do :; done\nhome=$(awk -F: -v k=\"$last\" '$1 == k {print $6}' ROOT/passwd)\nif [ \"$1\" = --remove ] && [ -n \"$home\" ]; then rm -rf \"$home\"; fi\nawk -F: -v k=\"$last\" '$1 != k' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd\n";
 const GROUPADD: &str =
     "echo \"groupadd $*\" >> LOG\nprintf '%s:x:%s:\\n' \"$3\" \"$2\" >> ROOT/group\n";
 const GROUPDEL: &str = "echo \"groupdel $*\" >> LOG\nawk -F: -v k=\"$1\" '$1 != k' ROOT/group > ROOT/group.new && mv ROOT/group.new ROOT/group\n";
@@ -133,7 +133,7 @@ case $op in
   *) exit 2 ;;
 esac
 "#;
-const USERMOD: &str = "echo \"usermod $*\" >> LOG\nif [ -f ROOT/hold-usermod ]; then : > ROOT/held-usermod; while [ -f ROOT/hold-usermod ]; do sleep 0.05; done; rm -f ROOT/held-usermod; fi\nshell=; lock=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --shell) shell=$2; shift 2;;\n    --expiredate) shift 2;;\n    --lock) lock=yes; shift;;\n    --unlock) lock=no; shift;;\n    *) echo \"usermod: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nif [ \"$lock\" = yes ]; then : > ROOT/locked-$1; fi\nif [ \"$lock\" = no ]; then rm -f ROOT/locked-$1; fi\nif [ -n \"$shell\" ]; then awk -F: -v OFS=: -v k=\"$1\" -v s=\"$shell\" '$1 == k { $7 = s } { print }' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd; fi\nexit 0\n";
+const USERMOD: &str = "echo \"usermod $*\" >> LOG\nfor last; do :; done\nif [ -f \"ROOT/refused-$last\" ]; then echo 'usermod: cannot lock /etc/passwd; try again later.' >&2; exit 1; fi\nif [ -f ROOT/hold-usermod ]; then : > ROOT/held-usermod; while [ -f ROOT/hold-usermod ]; do sleep 0.05; done; rm -f ROOT/held-usermod; fi\nshell=; lock=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --shell) shell=$2; shift 2;;\n    --expiredate) shift 2;;\n    --lock) lock=yes; shift;;\n    --unlock) lock=no; shift;;\n    *) echo \"usermod: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nif [ \"$lock\" = yes ]; then : > ROOT/locked-$1; fi\nif [ \"$lock\" = no ]; then rm -f ROOT/locked-$1; fi\nif [ -n \"$shell\" ]; then awk -F: -v OFS=: -v k=\"$1\" -v s=\"$shell\" '$1 == k { $7 = s } { print }' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd; fi\nexit 0\n";
 
 pub(crate) struct Site {
     dir: tempfile::TempDir,
@@ -420,6 +420,15 @@ impl Site {
 
     pub(crate) fn locked(&self, user: &str) -> bool {
         self.path(&format!("locked-{user}")).exists()
+    }
+
+    pub(crate) fn refuse_usermod(&self, user: &str, refused: bool) {
+        let flag = self.path(&format!("refused-{user}"));
+        if refused {
+            fs::write(flag, "").expect("the flag of a refused account");
+        } else {
+            fs::remove_file(flag).expect("the flag of a refused account is removed");
+        }
     }
 
     pub(crate) fn silence(&self, tool: &str, silent: bool) {

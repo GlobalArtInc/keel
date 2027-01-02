@@ -16,12 +16,13 @@ use crate::asked::{self, Asked};
 use crate::close::CLOSE;
 use crate::form::{LINKED, PRINCIPAL_GET, onto, renamed, text};
 use crate::host::{Dropped, EXISTS, Effects};
+use crate::making::Making;
 use crate::naming::Policy;
 use crate::password::PASSWORD;
 use crate::provision::PROVISION;
 use crate::repair::REPAIR;
-use crate::rows::{Figures, Rows, masks, shown};
-use crate::{PRODUCT, user};
+use crate::rows::{Figures, Rows, masks, problem, shown};
+use crate::{PRODUCT, removal, user};
 
 pub(crate) const READ: &str = "hosting.user.read";
 pub(crate) const MANAGE: &str = "hosting.user.manage";
@@ -41,6 +42,7 @@ const ON_HOST: &str = "hosting.user.error.host";
 const RESERVED: &str = "hosting.user.error.reserved";
 pub(crate) const HOME_TAKEN: &str = "hosting.user.error.home";
 const REFUSED: &str = "hosting.user.error.refused";
+const LEAVING: &str = "hosting.user.error.leaving";
 const UNAVAILABLE: &str = "keel.error.unavailable";
 pub(crate) const NAME: &str = r"^[a-z][a-z0-9_-]{0,31}$";
 const UNIQUE_PRINCIPAL: &str = "principal_id";
@@ -97,6 +99,7 @@ struct Deleted {
 struct Card {
     #[serde(flatten)]
     row: user::Model,
+    problem: Option<String>,
     retryable: Option<bool>,
 }
 
@@ -148,6 +151,8 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                 (crate::rows::PROBLEM_FAILED, Tone::Danger),
                 (crate::rows::PROBLEM_MISSING, Tone::Danger),
                 (crate::rows::PROBLEM_UNCONFIRMED, Tone::Warning),
+                (crate::rows::PROBLEM_NOT_LOCKED, Tone::Danger),
+                (crate::rows::PROBLEM_NOT_UNLOCKED, Tone::Warning),
             ]))
             .column(
                 Column::new("shell", ColumnType::Boolean)
@@ -236,9 +241,12 @@ pub(crate) fn get() -> FunctionDef {
         .handler(|call: Call<Pick>| async move {
             let row = load(call.db(), &call.params().id).await?;
             let now = call.require::<dyn Clock>()?.now();
+            let retryable = user::waits_for_retry(&row, now);
+            let row = shown(row, masks(&call).await?);
             Ok(Card {
-                retryable: Some(user::waits_for_retry(&row, now)),
-                row: shown(row, masks(&call).await?),
+                problem: problem(&row).map(str::to_owned),
+                retryable: Some(retryable),
+                row,
             })
         })
 }
@@ -274,6 +282,7 @@ pub(crate) fn create() -> FunctionDef {
                 error: Set(None),
                 on_host: Set(None),
                 confirmed: Set(false),
+                behind: Set(false),
                 principal_id: Set(params.principal.map(|principal| principal.to_string())),
                 full_name: Set(text(params.full_name.as_deref())),
                 comment: Set(text(params.comment.as_deref())),
@@ -283,6 +292,7 @@ pub(crate) fn create() -> FunctionDef {
             .insert(tx)
             .await
             .map_err(|error| inserted(error, &name))?;
+            refuse_leaving(tx, &name).await?;
             let effects = Effects::of(&call)?;
             let id = row.id.clone();
             call.after_commit(move |ctx| async move { effects.create(&ctx, &id).await });
@@ -298,8 +308,7 @@ pub(crate) fn delete() -> FunctionDef {
         .owned::<user::Entity>()
         .handler(|call: Call<Batch>| async move {
             let ids: Vec<String> = call.params().ids.iter().map(ToString::to_string).collect();
-            let tx = call.tx()?;
-            let (deleted, rows) = drop_rows(tx, user::Column::Id.is_in(ids)).await?;
+            let (deleted, rows) = drop_rows(&call, user::Column::Id.is_in(ids)).await?;
             remove_after_commit(&call, rows)?;
             Ok(Deleted { deleted })
         })
@@ -368,10 +377,13 @@ async fn account_hints<P>(
     account_labels(call, rows.iter().map(|row| row.account_id.as_str())).await
 }
 
-pub(crate) async fn drop_rows<C: ConnectionTrait>(
-    db: &C,
+pub(crate) async fn drop_rows<P>(
+    call: &Call<P>,
     filter: impl keel::sdk::sea_orm::sea_query::IntoCondition,
 ) -> Result<(u64, Vec<Dropped>)> {
+    let db = call.tx()?;
+    let making = call.require::<Making>()?;
+    let now = call.require::<dyn Clock>()?.now();
     let condition = filter.into_condition();
     let rows = user::Entity::find()
         .filter(condition.clone())
@@ -384,19 +396,18 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
         .exec(db)
         .await?
         .rows_affected;
-    Ok((
-        deleted,
-        rows.into_iter()
-            .filter(user::sends_drop)
-            .map(|row| Dropped {
-                id: row.id,
-                name: row.name,
-                uid: row.uid.filter(|_| row.confirmed),
-                home: row.home,
-                confirmed: row.confirmed,
-            })
-            .collect(),
-    ))
+    let dropped: Vec<Dropped> = rows
+        .into_iter()
+        .filter(|row| row.on_host != Some(false))
+        .map(|row| {
+            let made = making.made(&row.id);
+            Dropped::of(row, made, now)
+        })
+        .collect();
+    for row in &dropped {
+        removal::owe(db, row.owed()).await?;
+    }
+    Ok((deleted, dropped))
 }
 
 pub(crate) fn remove_after_commit<P>(call: &Call<P>, rows: Vec<Dropped>) -> Result<()> {
@@ -469,6 +480,7 @@ async fn check_typed(
         return Ok(Before::Proceed);
     }
     let name = system_name(&naming, typed)?;
+    refuse_leaving(call.db(), &name).await?;
     let subject = asked::named(&name);
     if !outer && asked.take(call, &subject) {
         return Ok(Before::Proceed);
@@ -562,6 +574,15 @@ async fn refuse_taken<C: ConnectionTrait>(db: &C, name: &str) -> Result<()> {
             .param("name", name)),
         None => Ok(()),
     }
+}
+
+async fn refuse_leaving(db: &Db, name: &str) -> Result<()> {
+    if removal::keeps_name(db, name).await? {
+        return Err(KeelError::conflict(LEAVING)
+            .field("name")
+            .param("name", name));
+    }
+    Ok(())
 }
 
 async fn held_by(call: &Call<UserCreate>, principal: Id, account: Id) -> Result<()> {

@@ -24,7 +24,6 @@ struct Left {
     tries: u32,
     due: Option<DateTime<Utc>>,
     told: Option<Told>,
-    gone: bool,
 }
 
 #[derive(Default)]
@@ -87,14 +86,6 @@ impl Making {
         {
             left.told = Some(Told::Unsure);
         }
-    }
-
-    pub(crate) fn lose_row(&self, id: &str) {
-        self.left().entry(id.to_owned()).or_default().gone = true;
-    }
-
-    pub(crate) fn gone(&self, id: &str) -> bool {
-        self.left().get(id).is_some_and(|left| left.gone)
     }
 
     pub(crate) fn rest(&self, id: &str) {
