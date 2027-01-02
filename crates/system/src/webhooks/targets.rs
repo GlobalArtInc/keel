@@ -205,7 +205,7 @@ mod tests {
 
     fn told(error: &KeelError) {
         let text = include_str!("../../i18n/webhooks/en.json");
-        let missing = keel_sdk::types::unfilled(text, error.key(), error.params());
+        let missing = keel_testkit::unfilled(text, error.key(), error.params());
         assert!(
             missing.is_none_or(|missing| missing.is_empty()),
             "{error:?}"

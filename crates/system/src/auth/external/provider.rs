@@ -1012,7 +1012,7 @@ mod tests {
             let error = Trouble::Answer(reason).error("Staff");
             let key = format!("auth.error.provider_answer_{}", reason.as_str());
             assert_eq!(error.key(), key);
-            let missing = keel_sdk::types::unfilled(text, &key, error.params());
+            let missing = keel_testkit::unfilled(text, &key, error.params());
             assert!(
                 missing.is_none_or(|missing| missing.is_empty()),
                 "{error:?}"

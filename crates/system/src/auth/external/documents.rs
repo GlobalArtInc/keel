@@ -437,7 +437,7 @@ mod tests {
         ] {
             let key = wrong.error_key();
             assert_eq!(key, format!("auth.error.issuer_{}", wrong.as_str()));
-            let missing = keel_sdk::types::unfilled(text, key, &Default::default());
+            let missing = keel_testkit::unfilled(text, key, &Default::default());
             assert!(missing.is_none_or(|missing| missing.is_empty()), "{key}");
         }
     }
