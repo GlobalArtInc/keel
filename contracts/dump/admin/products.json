@@ -58,6 +58,7 @@
       "hosting_backup",
       "hosting_service",
       "hosting_schedule",
+      "hosting_access",
       "import"
     ]
   },
