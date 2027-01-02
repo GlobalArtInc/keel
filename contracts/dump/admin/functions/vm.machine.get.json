@@ -452,6 +452,54 @@
         }
       },
       {
+        "id": "protect",
+        "role": "button",
+        "function": "vm.machine.protect",
+        "icon": "lock",
+        "params": {
+          "id": "$screen.params.id",
+          "to": "on"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "empty": "disks"
+            },
+            {
+              "truthy": "operation"
+            },
+            {
+              "truthy": "protected"
+            }
+          ]
+        }
+      },
+      {
+        "id": "unprotect",
+        "role": "button",
+        "function": "vm.machine.protect",
+        "icon": "lock-open",
+        "params": {
+          "id": "$screen.params.id",
+          "to": "off"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "empty": "disks"
+            },
+            {
+              "truthy": "operation"
+            },
+            {
+              "not": {
+                "truthy": "protected"
+              }
+            }
+          ]
+        }
+      },
+      {
         "id": "delete",
         "role": "button",
         "function": "vm.machine.delete",

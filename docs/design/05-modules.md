@@ -3588,10 +3588,8 @@ only from machines whose whole chain is in service again, so a machine below ano
 starts nothing: `want` is `stopped`, and the person starts the machine. The history tells both, `suspended` and
 `released`.
 
-Deleting an account deletes its machines and waits for no node. Before anything begins a `within` hook of
-`keel.account.delete` refuses it while a machine of the account is `protected`, `vm.machine.error.protected` with the
-name of the machine, and the account stays as it was. The `on_delete` of the module asks once more under the lock of
-every machine and then, in one transaction, deletes the secrets, writes `want`, `deleted`, and
+Deleting an account deletes its machines, the protected ones too, and waits for no node. The `on_delete` of the module
+locks every machine and, in one transaction, deletes the secrets, writes `want`, `deleted`, and
 
 - opens an operation `delete` for a machine without an open one;
 - takes a creation that did not come to `start` back, at once when the node has not heard of the machine;
@@ -3630,6 +3628,13 @@ number of the disk, with the account and an `until` a day ahead. A disk that is 
 neither a repeated step nor another deletion counts it twice or longer. It counts with its full size, `size_mib`, since
 the node does not tell what a disk takes. Nothing of this refuses a deletion: a trash above `vm.disk` refuses only the
 next creation, `vm.disk.error.trash` with the time the nearest disk goes.
+
+`vm.machine.protect` with `to`, `on` or `off`, writes `protected` and belongs to the same people. It keeps a machine from
+being deleted by mistake, by whoever asks for it: `vm.machine.delete` refuses a protected one with
+`vm.machine.error.protected` and its name, and the preview below says the same with `refused` in place of a confirmation.
+Everything else is done to such a machine as to any other. The call is refused while an operation is open and, with
+`vm.machine.error.half_deleted`, after a deletion that failed; that one goes on however `protected` was set. Only the
+deletion of the whole account does not ask for it.
 
 Before the call the panel asks `vm.machine.delete.preview`, which words the confirmation: the disk and that it is erased
 in a day, the addresses, and the place in the limits that is freed once the node has confirmed, left out for a machine of

@@ -1,0 +1,47 @@
+{
+  "keel": 1,
+  "name": "vm.machine.protect",
+  "module": "vm",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "Protect",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "to": {
+        "$ref": "#/$defs/VmMachineProtection"
+      }
+    },
+    "required": [
+      "id",
+      "to"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      },
+      "VmMachineProtection": {
+        "type": "string",
+        "enum": [
+          "on",
+          "off"
+        ]
+      }
+    }
+  },
+  "result": {
+    "title": "null",
+    "type": "null"
+  }
+}

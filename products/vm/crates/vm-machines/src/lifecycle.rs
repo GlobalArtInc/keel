@@ -14,35 +14,15 @@ use crate::delete::gone;
 use crate::history::{self, Entry, EventKind};
 use crate::numbers::PowerNumbers;
 use crate::operation::{self, OperationKind, row};
-use crate::power::{Pick, begun, sent_off, taken};
+use crate::power::{begun, sent_off, taken};
 use crate::state::State;
 use crate::{machine, secret};
-
-const PROTECTED: &str = "vm.machine.error.protected";
 
 pub(crate) fn contribution() -> AccountLifecycle {
     AccountLifecycle::new()
         .on_suspend(|call: Call<Id>| async move { suspended(&call).await })
         .on_resume(|call: Call<Id>| async move { resumed(&call).await })
         .on_delete(|call: Call<Id>| async move { deleted(&call).await })
-}
-
-pub(crate) async fn refuse_protected(call: Call<Value>) -> Result<()> {
-    let Pick { id } = serde_json::from_value(call.params().clone())?;
-    let found = machine::Entity::find()
-        .filter(machine::Column::AccountId.eq(id.to_string()))
-        .filter(machine::Column::DeletedAt.is_null())
-        .filter(machine::Column::Want.ne(DELETED))
-        .filter(machine::Column::Protected.eq(true))
-        .order_by_asc(machine::Column::Id)
-        .limit(1)
-        .one(call.tx()?)
-        .await?;
-    found.map_or(Ok(()), |machine| Err(protected(&machine)))
-}
-
-fn protected(machine: &machine::Model) -> KeelError {
-    KeelError::conflict(PROTECTED).param("name", machine.name.as_str())
 }
 
 async fn suspended(call: &Call<Id>) -> Result<()> {
@@ -108,9 +88,6 @@ async fn deleted(call: &Call<Id>) -> Result<()> {
 }
 
 async fn let_go(call: &Call<Id>, machine: &machine::Model, open: Option<row::Model>) -> Result<()> {
-    if machine.protected && machine.want != DELETED {
-        return Err(protected(machine));
-    }
     let tx = call.tx()?;
     secret::forget(tx, &machine.number()?).await?;
     let asked_by = &call.principal().id;

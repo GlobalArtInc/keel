@@ -20,6 +20,8 @@ use crate::undo::{LEFT, held_at};
 
 const DELETE: &str = "vm.machine.delete";
 const PREVIEW: &str = "vm.machine.delete.preview";
+const PROTECT: &str = "vm.machine.protect";
+const PROTECTED: &str = "vm.machine.error.protected";
 const GET: &str = "vm.machine.get";
 const MADE: &str = "create done start -";
 const GONE: &str = "delete done drop -";
@@ -38,6 +40,18 @@ const ADDRESS: &str = "SELECT address.state FROM vm_address_lease lease \
 impl Site {
     async fn address(&self, machine: Id) -> String {
         self.row(&format!("{ADDRESS}'{machine}'")).await
+    }
+
+    async fn protects(&self, who: Who, machine: Id, to: &str) -> Reply {
+        let params = json!({ "id": machine, "to": to });
+        self.stand.panel.call(who, PROTECT, params).await
+    }
+
+    pub async fn is_protected(&self, who: Who, machine: Id, to: &str) {
+        let reply = self.protects(who, machine, to).await;
+        assert!(reply.error().is_none(), "{to}: {:?}", reply.error());
+        let card = self.card(Who::A1, machine).await;
+        assert_eq!(card["protected"], json!(to == "on"));
     }
 
     async fn is_deleted(&self, machine: Id) {
@@ -329,4 +343,63 @@ async fn deleted_disks_count_against_the_disk_limit_for_a_day_and_never_hold_a_d
     panel.clock().advance(TimeDelta::seconds(1));
     site.stand.poll().await;
     site.made_and_started().await;
+}
+
+#[tokio::test]
+async fn a_protected_machine_is_deleted_only_once_somebody_it_belongs_to_has_lifted_that() {
+    let site = Site::roomy().await;
+    let machine = site.made_and_started().await;
+    for who in [Who::A2, Who::Unrelated] {
+        let hidden = site.protects(who, machine, "on").await;
+        assert_eq!(error(&hidden).code, ErrorCode::NotFound, "{who:?}");
+    }
+    for _ in 0..2 {
+        site.is_protected(Who::A1, machine, "on").await;
+    }
+    assert_eq!(site.told(machine).await, "running,running");
+    for who in [Who::A1, Who::Reseller, Who::Admin] {
+        let reply = site.asks(who, DELETE, machine).await;
+        let refusal = error(&reply);
+        assert_eq!(
+            (refusal.code, refusal.key.as_str()),
+            (ErrorCode::Conflict, PROTECTED)
+        );
+        assert_eq!(refusal.params["name"], json!("web"));
+        let reply = site.asks(who, PREVIEW, machine).await;
+        assert_eq!(data(&reply)["refused"], json!(true), "{who:?}");
+        assert_eq!(data(&reply)["items"], json!([]), "{who:?}");
+    }
+    let untouched = format!("running running | {MADE} | created,started");
+    assert_eq!(site.power(machine).await, untouched);
+
+    site.is_protected(Who::Reseller, machine, "off").await;
+    let reply = site.asks(Who::A1, PREVIEW, machine).await;
+    assert!(data(&reply)["refused"].is_null());
+    let mut held = held_at(site.stand.node.hypervisor(), HypervisorCall::Destroy);
+    site.obeys(DELETE, machine).await;
+    held.is_reached().await;
+    let late = site.protects(Who::A1, machine, "on").await;
+    assert_eq!(error(&late).key, DELETING);
+    held.let_go();
+    let gone = format!("stopped deleted | {MADE}, {GONE} | created,started,deleted");
+    site.comes_to(machine, &gone).await;
+}
+
+#[tokio::test]
+async fn a_deletion_that_was_left_half_way_goes_on_whatever_the_protection_says() {
+    let site = Site::roomy().await;
+    let machine = site.made_and_started().await;
+    let refused = AgentOpError::new(EPOCH, "the test refuses the rules");
+    site.stand.node.firewall().fail_next(refused);
+    site.obeys(DELETE, machine).await;
+    let failed = format!("{MADE}, delete failed drop {EPOCH}");
+    let kept = format!("error deleted | {failed} | created,started,failed");
+    site.comes_to(machine, &kept).await;
+    let late = site.protects(Who::A1, machine, "on").await;
+    assert_eq!(error(&late).key, HALF_DELETED);
+
+    execute(&site.stand.panel, "UPDATE vm_machine SET protected = TRUE").await;
+    site.obeys(DELETE, machine).await;
+    let end = format!("stopped deleted | {failed}, {GONE} | created,started,failed,deleted");
+    site.comes_to(machine, &end).await;
 }

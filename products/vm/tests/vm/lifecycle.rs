@@ -19,7 +19,6 @@ const RESUME: &str = "keel.account.resume";
 const DELETE: &str = "keel.account.delete";
 const HELD: &str = "vm.machine.error.held";
 const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
-const PROTECTED: &str = "vm.machine.error.protected";
 const SECRETS: &str = "SELECT count(*)::text FROM vm_machine_secret";
 const ADDRESSES: &str = "SELECT string_agg(state, ',' ORDER BY state) FROM vm_address";
 const ON_HOLD: &str = "SELECT name FROM vm_machine WHERE hold ORDER BY name";
@@ -386,30 +385,16 @@ async fn a_creation_the_node_has_not_heard_of_goes_with_its_account_at_once() {
 }
 
 #[tokio::test]
-async fn a_protected_machine_keeps_its_account_and_a_suspended_account_is_deleted_as_any_other() {
+async fn a_suspended_account_is_deleted_as_any_other_and_takes_a_protected_machine_with_it() {
     let site = Site::roomy().await;
-    let panel = &site.stand.panel;
-    let account = panel.fixtures().accounts.a1;
+    let account = site.stand.panel.fixtures().accounts.a1;
     let machine = site.made_powered_off().await;
+    site.is_protected(Who::A1, machine, "on").await;
     site.switches(SUSPEND, account).await;
     let off = "create done net -, stop done off -";
     let kept = format!("stopped stopped | {off} | created,suspended,stopped");
     site.comes_to(machine, &kept).await;
 
-    execute(panel, "UPDATE vm_machine SET protected = TRUE").await;
-    let params = json!({ "id": account });
-    let reply = panel.call(Who::Reseller, DELETE, params).await;
-    let refusal = error(&reply);
-    assert_eq!(
-        (refusal.code, refusal.key.as_str()),
-        (ErrorCode::Conflict, PROTECTED)
-    );
-    assert_eq!(refusal.params["name"], json!("web"));
-    let state = format!("SELECT state FROM keel_account WHERE id = '{account}'");
-    assert_eq!(site.row(&state).await, "suspended");
-    assert_eq!(site.power(machine).await, kept);
-
-    execute(panel, "UPDATE vm_machine SET protected = FALSE").await;
     site.loses_the_account().await;
     let end =
         format!("stopped deleted | {off}, delete done drop - | created,suspended,stopped,deleted");
