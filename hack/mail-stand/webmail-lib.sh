@@ -6,6 +6,8 @@ CLIENT_SOCKET=/run/keel-webmail/http.sock
 MAIL_SOCKET=/run/keel-mail/imap.sock
 CLIENT_DROP_IN=/etc/dovecot/conf.d/91-keel-panel-webmail.conf
 PENALTY=/run/dovecot/anvil-auth-penalty
+REFUSED="default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox"
+BOUND="default-src https://$PANEL/webmail/; script-src https://$PANEL/webmail/;"
 JAR=work/browser.jar
 BOX=
 ABOUT=
@@ -55,7 +57,7 @@ opens() {
 is_away() {
   is_answered 503 away /api/me && [ "$(header_of away retry-after)" = 5 ] \
     && [ "$(header_of away cache-control)" = no-store ] \
-    && [ "$(header_of away content-security-policy)" = "default-src 'none'" ]
+    && [ "$(header_of away content-security-policy)" = "$REFUSED" ]
 }
 has_the_penalty() { python3 -I -c "$CONNECT" "$PENALTY"; }
 has_no_penalty() { ! has_the_penalty && [ ! -e "$PENALTY" ]; }
@@ -65,9 +67,13 @@ leads_to_the_page() {
 }
 shows_the_page() {
   is_answered 200 page / || return 1
-  header_of page content-security-policy | tee work/policy
-  [ "$(wc -l <work/policy)" = 1 ] \
+  is_bound_by_the_panel page \
     && grep -F "default-src 'none'; script-src 'self'; style-src 'self';" work/policy
+}
+is_bound_by_the_panel() {
+  header_of "$1" content-security-policy | tee work/policy
+  [ "$(wc -l <work/policy)" = 2 ] && grep -F "$BOUND" work/policy \
+    && [ "$(header_of "$1" cross-origin-opener-policy)" = same-origin ]
 }
 starts_its_program() {
   local script

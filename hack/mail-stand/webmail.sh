@@ -67,7 +67,7 @@ installed() {
 
 shown() {
   verdict W1 "/webmail" "it leads to /webmail/" "it does not" leads_to_the_page
-  verdict W1 "/webmail/" "the page, with the policy of the client alone" "it is not" shows_the_page
+  verdict W1 "/webmail/" "the page, with the policy of the client and that of the panel" "it is not" shows_the_page
   verdict W1 "the program of the page" "it is served" "it is not" starts_its_program
 }
 
@@ -76,9 +76,8 @@ passes_as() {
     "https://$PANEL/webmail/api/me")" = "200 $2" ]
 }
 only_the_letter_can_be_framed() {
-  header_of text content-security-policy | tee work/policy
-  [ "$(wc -l <work/policy)" = 1 ] && grep -F "frame-ancestors 'self'" work/policy || return 1
-  is_answered 200 me /api/me && header_of me content-security-policy | grep -F "frame-ancestors 'none'"
+  is_bound_by_the_panel text && ! grep -F "frame-ancestors 'none'" work/policy || return 1
+  is_answered 200 me /api/me && is_bound_by_the_panel me && grep -F "frame-ancestors 'none'" work/policy
 }
 puts_a_letter() {
   {

@@ -107,7 +107,7 @@ scenario() {
   verdict F2 "the row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
   must W1 "a mailbox made before the update, at the page of the panel" "signed in" "it is not" \
     signs_in_the_browser box@beta.test || return 0
-  verdict W1 "/webmail/" "the page, with the policy of the client" "it is not" shows_the_page
+  verdict W1 "/webmail/" "the page, with the policy of the client and that of the panel" "it is not" shows_the_page
   verdict W1 "the penalty of dovecot" "gone" "it is not" has_no_penalty
   works_as_before M3
   verdict B1 "the client under keel $BEFORE again" "it ends and is not started over and over" \
