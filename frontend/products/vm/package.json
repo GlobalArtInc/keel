@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel-vm",
-  "version": "0.8.0-rc.99",
+  "version": "0.8.0-rc.100",
   "private": true,
   "description": "The KeelVM product package: the vm product id, its brand, its menu group icon and the screen of a new machine for the shell",
   "repository": {
