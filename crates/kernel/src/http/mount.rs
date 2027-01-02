@@ -1256,7 +1256,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_socket_that_does_not_answer_is_a_service_to_ask_again() {
-        let mut stub = Stub::new(Patience {
+        let stub = Stub::new(Patience {
             answer: SOON,
             ..QUICK
         });
