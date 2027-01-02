@@ -199,9 +199,9 @@ describe('the page of a cluster', () => {
       cluster: 'kc_1',
       namespaces: 'data,shop,web',
     });
-    expect(text('.problems .narrowed')).toBe('Showing 3 chosen namespaces');
+    expect(text('.problems .description')).toBe('Showing 3 chosen namespaces');
     expect(text('.problems .elsewhere')).toBe('2 more in other namespaces');
-    expect(text('.events .narrowed')).toBe('Showing 3 chosen namespaces');
+    expect(text('.events .description')).toBe('Showing 3 chosen namespaces');
     expect(text('.ready')).toBe('4 problems');
     expect(text('[data-row="nodes"]')).toBe('4 of 4 ready');
     expect(text('[data-row="workloads"]')).toContain('Showing 3 chosen namespaces');
@@ -228,7 +228,7 @@ describe('the page of a cluster', () => {
     expect(text('[data-row="nodes"]')).toBe('4 of 4 ready');
     expect(text('[data-row="pods"]')).toBe('42 of 440, with the system ones');
     expect(text('[data-row="managed"]')).toBe('Flux, 6 of 7 workloads');
-    expect(find('.narrowed, .elsewhere')).toBeNull();
+    expect(find('keel-kube-card .description, .elsewhere')).toBeNull();
     expect(text('.may [data-row="change"]')).toContain(
       'Change workloads and their settings in shop and data Yes',
     );

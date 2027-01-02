@@ -41,10 +41,10 @@ import {
   PhxRadioComponent,
   PhxRadioGroupComponent,
   PhxToastService,
+  PhxCommandLineComponent,
 } from '@globalart/phoenix-ui';
 import { merge } from 'rxjs';
 import { KubeChecksComponent } from '../cluster-connect/checks.component';
-import { KubeCommandComponent } from '../cluster-connect/command.component';
 import {
   CHOICE_ERROR,
   CLUSTER_MANIFEST,
@@ -111,7 +111,7 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     ReactiveFormsModule,
     KeelFindingsComponent,
     KubeChecksComponent,
-    KubeCommandComponent,
+    PhxCommandLineComponent,
     KubeContextsComponent,
     KubeManifestComponent,
     KubeNamespacesComponent,
@@ -154,7 +154,8 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                       <p class="notice">{{ notice }}</p>
                     }
                     @for (command of done.cleanupCommand; track $index) {
-                      <keel-kube-command
+                      <phx-command-line
+                        wrap
                         class="cleanup-command"
                         [text]="command"
                         [label]="t(keys.removeOld)"
@@ -173,7 +174,8 @@ function watched<T>(control: FormControl<T>): Signal<T> {
               </phx-form-row>
               <phx-form-row [label]="t(connect.apply)">
                 <div class="cell">
-                  <keel-kube-command
+                  <phx-command-line
+                    wrap
                     class="apply-command"
                     [text]="done.applyCommand ?? ''"
                     [label]="t(connect.apply)"
@@ -314,7 +316,8 @@ function watched<T>(control: FormControl<T>): Signal<T> {
                         (retry)="loadTokenCommand()"
                       />
                     } @else {
-                      <keel-kube-command
+                      <phx-command-line
+                        wrap
                         class="token-command"
                         [text]="tokenCommand() ?? ''"
                         [label]="t(connect.showToken)"

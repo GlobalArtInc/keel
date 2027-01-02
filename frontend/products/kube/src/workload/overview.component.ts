@@ -172,6 +172,13 @@ let fields = 0;
     strong {
       font-weight: 600;
     }
+    p {
+      margin: 0;
+    }
+    .open-logs,
+    .open-pods {
+      align-self: flex-start;
+    }
     .muted,
     .unread {
       color: var(--phx-ink-muted);

@@ -9,8 +9,8 @@ import {
   PhxDropdownTriggerDirective,
   PhxIconButtonComponent,
   PhxIconComponent,
+  PhxPanelComponent,
 } from '@globalart/phoenix-ui';
-import { ContainersCardComponent } from './card.component';
 import {
   KEYS,
   type ContainerPage,
@@ -82,17 +82,17 @@ function homeOf(ports: PortView[], inside: string): number {
 @Component({
   selector: 'keel-containers-address',
   imports: [
-    ContainersCardComponent,
     PhxButtonComponent,
     PhxDropdownComponent,
     PhxDropdownItemComponent,
     PhxDropdownTriggerDirective,
     PhxIconButtonComponent,
     PhxIconComponent,
+    PhxPanelComponent,
   ],
   template: `
     @if (lines().length || failure() || page().canChangePorts) {
-      <keel-containers-card class="address" [heading]="t(keys.address)">
+      <phx-panel padding="compact" collapsible stacked class="address" [title]="t(keys.address)">
         @if (lines().length) {
           <div class="ports">
             <table>
@@ -218,7 +218,7 @@ function homeOf(ports: PortView[], inside: string): number {
             </button>
           </div>
         }
-      </keel-containers-card>
+      </phx-panel>
     }
   `,
   styles: [

@@ -39,6 +39,7 @@ import {
   PhxTextButtonComponent,
   PhxToastService,
   type PhxSwitcherOption,
+  PhxCommandLineComponent,
 } from '@globalart/phoenix-ui';
 import { merge } from 'rxjs';
 import { EDIT_KEYS } from '../cluster-edit/edit';
@@ -53,7 +54,6 @@ import {
 import { KubeNamespacesComponent } from '../shared/namespaces.component';
 import { KubeReadsComponent } from '../shared/reads.component';
 import { KubeChecksComponent } from './checks.component';
-import { KubeCommandComponent } from './command.component';
 import { KubeContextsComponent } from './contexts.component';
 import { KubeManifestComponent } from './manifest.component';
 import { KubeSecretComponent } from './secret.component';
@@ -105,7 +105,7 @@ function watched<T>(control: FormControl<T>): Signal<T> {
     ReactiveFormsModule,
     KeelFindingsComponent,
     KubeChecksComponent,
-    KubeCommandComponent,
+    PhxCommandLineComponent,
     KubeContextsComponent,
     KubeManifestComponent,
     KubeNamespacesComponent,
@@ -260,7 +260,8 @@ function watched<T>(control: FormControl<T>): Signal<T> {
             </phx-form-row>
             <phx-form-row [label]="t(keys.command)">
               <div class="cell">
-                <keel-kube-command
+                <phx-command-line
+                  wrap
                   class="apply-command"
                   [text]="commands()?.applyCommand ?? ''"
                   [label]="t(keys.command)"
@@ -277,7 +278,8 @@ function watched<T>(control: FormControl<T>): Signal<T> {
           >
             <phx-form-row [label]="t(keys.showToken)">
               <div class="cell">
-                <keel-kube-command
+                <phx-command-line
+                  wrap
                   class="token-command"
                   [text]="commands()?.tokenCommand ?? ''"
                   [label]="t(keys.showToken)"

@@ -15,9 +15,12 @@ import {
   injectKeelViewContext,
   invalidations,
 } from '@globalart/keel/renderer';
-import { PhxBadgeComponent, PhxPageHeaderComponent } from '@globalart/phoenix-ui';
+import {
+  PhxBadgeComponent,
+  PhxPageHeaderComponent,
+  PhxCommandLineComponent,
+} from '@globalart/phoenix-ui';
 import { KEYS as CONNECT_KEYS } from '../cluster-connect/connect';
-import { KubeCommandComponent } from '../cluster-connect/command.component';
 import { injectAside, injectAsideAbout } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
 import { KubeCardComponent } from '../shared/card.component';
@@ -40,7 +43,7 @@ import { KubeChartVersionsComponent } from './versions.component';
     KubeChartFactsComponent,
     KubeChartInstalledComponent,
     KubeChartVersionsComponent,
-    KubeCommandComponent,
+    PhxCommandLineComponent,
     KubeNoticesComponent,
     KubePendingComponent,
     KubeRefusalComponent,
@@ -104,7 +107,8 @@ import { KubeChartVersionsComponent } from './versions.component';
           </div>
           <div class="column">
             <keel-kube-card data-section="command" [heading]="t(keys.install)">
-              <keel-kube-command
+              <phx-command-line
+                wrap
                 [text]="page.command"
                 [label]="t(keys.command)"
                 [copyLabel]="t(connect.copyCommand)"
@@ -142,12 +146,10 @@ import { KubeChartVersionsComponent } from './versions.component';
     }
     .about,
     .note {
+      margin: 0;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
       overflow-wrap: anywhere;
-    }
-    .about {
-      margin: 0;
     }
     .deprecated {
       align-self: center;

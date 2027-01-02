@@ -359,6 +359,9 @@ type Acting = 'recheck' | 'disconnect';
     .link:focus-visible {
       outline: var(--phx-focus-ring);
     }
+    .open-events {
+      align-self: flex-start;
+    }
     .reads {
       display: flex;
       flex-wrap: wrap;

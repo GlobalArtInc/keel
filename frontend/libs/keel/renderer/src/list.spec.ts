@@ -2033,7 +2033,7 @@ describe('a list whose page carries a notice', () => {
     );
     expect(panel.textContent).toContain('No answer');
     expect(panel.textContent).toContain('The host is silent.');
-    expect(panel.querySelector('.note__code')?.textContent).toBe('systemctl status dock');
+    expect(panel.querySelector('.note__command code')?.textContent).toBe('systemctl status dock');
     expect(panel.querySelector('phx-clipboard')).not.toBeNull();
     must(panel.querySelector<HTMLButtonElement>('button[data-notice-open]'), 'open').click();
     expect(opened).toHaveBeenCalledWith({ screen: 'dns.zone.edit', params: { id: 'z1' } });
@@ -2340,11 +2340,11 @@ describe('the relative moments of a full list', () => {
     );
     const fixture = await render(mock, SEEN);
     const element: HTMLElement = fixture.nativeElement;
-    const age = must(element.querySelector('.body [data-column="seen"] keel-age'), 'age');
+    const age = must(element.querySelector('.body [data-column="seen"] phx-age'), 'age');
     const short = (): string => age.querySelector('[aria-hidden]')?.textContent ?? '';
     expect(short()).toMatch(/^4\s?(h|ч)/);
     expect(age.getAttribute('title')).toMatch(/\d{4}/);
-    expect(age.querySelector('.sr')?.textContent).toBe(age.getAttribute('title'));
+    expect(age.querySelector('.phx-visually-hidden')?.textContent).toBe(age.getAttribute('title'));
     expect(ticking()).toHaveLength(1);
     const [index] = ticking();
     clock.mockReturnValue(started + 3_600_000);
