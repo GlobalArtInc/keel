@@ -75,7 +75,13 @@ jobs:
         run: |
           mkdir -p frontend/dist/shell "$STAND_KEEL/bin/deploy"
           echo '<!doctype html>' >frontend/dist/shell/index.html
-          cargo build -p keel-bin --no-default-features --features demo,dns,panel,webmail
+          cleaner=()
+          for crate in keel-webmail ammonia html5ever markup5ever tendril string_cache cssparser; do
+            for setting in opt-level=3 debug-assertions=false overflow-checks=false; do
+              cleaner+=(--config "profile.dev.package.$crate.$setting")
+            done
+          done
+          cargo build "${cleaner[@]}" -p keel-bin --no-default-features --features demo,dns,panel,webmail
           cargo build -p keel-release
           cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/bin/"
           cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \

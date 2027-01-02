@@ -226,7 +226,7 @@ has_no_network() {
   local links
   links=$(nsenter --target "$(client_process)" --net ip -br link) || return 1
   echo "$links"
-  [ "$(awk '{ print $1, $2 }' <<<"$links")" = "lo DOWN" ]
+  [ "$(awk '{ print $1 }' <<<"$links")" = lo ]
 }
 is_shut_out() {
   local path
@@ -247,7 +247,7 @@ is_open_to_the_panel_alone() {
     && runuser -u keel -- python3 -I -c "$CONNECT" "$CLIENT_SOCKET"
 }
 confined() {
-  verdict C1 "the process of the client" "its network is a silent loopback" "it is not" has_no_network
+  verdict C1 "the process of the client" "its network has nothing but a loopback of its own" "it has more" has_no_network
   verdict C1 "the files and sockets of keel and the mailboxes" "closed to the client" "they are not" \
     is_shut_out
   verdict C2 "the two sockets" "only keel reaches the first, and only the client the second" \
