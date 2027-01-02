@@ -8,8 +8,8 @@ import {
   PhxDropdownItemComponent,
   PhxDropdownTriggerDirective,
   PhxIconButtonComponent,
+  PhxPanelComponent,
 } from '@globalart/phoenix-ui';
-import { ContainersCardComponent } from './card.component';
 import { KEYS, REMOVE_ACTION, bytes, type ContainerPage, type FileRow } from './container';
 import { Files, PUBLICATION_STYLES, type Offered } from './publications';
 import { TABLE_STYLES } from './table.styles';
@@ -28,16 +28,16 @@ interface Headings {
 @Component({
   selector: 'keel-containers-files',
   imports: [
-    ContainersCardComponent,
     PhxButtonComponent,
     PhxDropdownComponent,
     PhxDropdownItemComponent,
     PhxDropdownTriggerDirective,
     PhxIconButtonComponent,
+    PhxPanelComponent,
   ],
   template: `
     @if (lines().length || page().canChangeFiles || failure()) {
-      <keel-containers-card class="files" [heading]="t(keys.files)">
+      <phx-panel padding="compact" collapsible stacked class="files" [title]="t(keys.files)">
         @if (lines().length) {
           <table>
             <thead>
@@ -127,7 +127,7 @@ interface Headings {
             <button phxButton type="button" class="again" (click)="load()">{{ t(retry) }}</button>
           </div>
         }
-      </keel-containers-card>
+      </phx-panel>
     }
   `,
   styles: [

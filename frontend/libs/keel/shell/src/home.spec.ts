@@ -422,7 +422,7 @@ describe('the home dashboard', () => {
     expect(element.querySelector('[data-chart-summary] li')).not.toBeNull();
     expect(element.textContent).toContain('Acme Ltd');
     expect(mock.homes).toEqual([{}]);
-    expect(element.querySelector('keel-sparkline')).toBeNull();
+    expect(element.querySelector('phx-sparkline')).toBeNull();
     expect(mock.calls).toEqual([]);
     const cards = [ZONES_WIDGET, ABOUT, NOTE_LIST, STATS_SERIES];
     expect(described.mock.calls.filter(([func]) => cards.includes(func))).toEqual([]);
@@ -485,7 +485,7 @@ describe('the home dashboard', () => {
       'received from other servers: 3',
     );
     expect(element.querySelector('phx-widget-card')).toBeNull();
-    const sparkline = tile?.querySelector('keel-sparkline');
+    const sparkline = tile?.querySelector('phx-sparkline');
     expect(sparkline?.getAttribute('data-points')).toBe('3');
     expect(sparkline?.querySelector('svg')?.getAttribute('aria-label')).toBe('Last 7 days');
   });

@@ -28,9 +28,9 @@ import {
   PhxPageHeaderComponent,
   PhxPanelComponent,
   PhxToastService,
+  PhxCommandLineComponent,
 } from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
-import { KubeCommandComponent } from '../cluster-connect/command.component';
 import { KEYS as CONNECT_KEYS } from '../cluster-connect/connect';
 import { KubeManifestComponent } from '../cluster-connect/manifest.component';
 import { CLUSTER_RECHECK } from '../cluster/cluster';
@@ -43,7 +43,7 @@ import { CLUSTER_RIGHTS, RIGHTS_KEYS, type ClusterRights, type Rechecked } from 
   selector: 'keel-kube-rights',
   imports: [
     KubeCardComponent,
-    KubeCommandComponent,
+    PhxCommandLineComponent,
     KubeManifestComponent,
     PhxBannerComponent,
     PhxButtonComponent,
@@ -102,7 +102,8 @@ import { CLUSTER_RIGHTS, RIGHTS_KEYS, type ClusterRights, type Rechecked } from 
           @if (rights.cleanupCommand; as command) {
             <keel-kube-card class="cleanup" [heading]="t(keys.cleanup)">
               <p class="why hint">{{ t(keys.cleanupHint) }}</p>
-              <keel-kube-command
+              <phx-command-line
+                wrap
                 class="cleanup-command"
                 [text]="command"
                 [label]="t(keys.cleanup)"
@@ -114,7 +115,8 @@ import { CLUSTER_RIGHTS, RIGHTS_KEYS, type ClusterRights, type Rechecked } from 
             <keel-kube-manifest [control]="manifest" [fresh]="true" />
           </keel-kube-card>
           <keel-kube-card class="apply" [heading]="t(connect.apply)">
-            <keel-kube-command
+            <phx-command-line
+              wrap
               class="apply-command"
               [text]="rights.applyCommand ?? ''"
               [label]="t(connect.apply)"

@@ -345,7 +345,7 @@ export const ServerNew: Story = {
     await waitFor(() => expect(canvasElement.querySelectorAll('phx-form-section')).toHaveLength(3));
     await expect(canvasElement.querySelector('keel-note[data-tone=warning]')).not.toBeNull();
     await expect(
-      canvasElement.querySelector('keel-note[data-tone=info] .note__code'),
+      canvasElement.querySelector('keel-note[data-tone=info] .note__command code'),
     ).not.toBeNull();
     await expect(canvasElement.querySelector('button.save')?.textContent?.trim()).toBe(
       'Check and save',

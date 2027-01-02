@@ -406,7 +406,7 @@ function storedWidth(): string | null {
 }
 
 async function mouse(type: string, clientX: number): Promise<void> {
-  element('keel-aside-edge').dispatchEvent(
+  element('phx-resize-edge').dispatchEvent(
     new MouseEvent(type, { button: 0, clientX, bubbles: true }),
   );
   await settle();
@@ -1118,17 +1118,17 @@ describe('a panel beside a list', () => {
     lay(1440);
     await open(ONE);
     expect(widthOfPanel()).toBe('763px');
-    expect(element('keel-aside-edge').getAttribute('aria-valuenow')).toBe('763');
-    expect(element('keel-aside-edge').getAttribute('aria-valuemax')).toBe('1000');
+    expect(element('phx-resize-edge').getAttribute('aria-valuenow')).toBe('763');
+    expect(element('phx-resize-edge').getAttribute('aria-valuemax')).toBe('1000');
 
-    await key('keel-aside-edge', 'ArrowLeft');
+    await key('phx-resize-edge', 'ArrowLeft');
     expect(widthOfPanel()).toBe('795px');
-    await key('keel-aside-edge', 'ArrowRight');
+    await key('phx-resize-edge', 'ArrowRight');
     expect(widthOfPanel()).toBe('763px');
-    expect(element('keel-aside-edge').getAttribute('aria-valuetext')).toBe('763 px');
-    await key('keel-aside-edge', 'Home');
+    expect(element('phx-resize-edge').getAttribute('aria-valuetext')).toBe('763 px');
+    await key('phx-resize-edge', 'Home');
     expect(widthOfPanel()).toBe('480px');
-    await key('keel-aside-edge', 'End');
+    await key('phx-resize-edge', 'End');
     expect(widthOfPanel()).toBe('1000px');
 
     await mouse('pointerdown', 700);
@@ -1159,7 +1159,7 @@ describe('a panel beside a list', () => {
     expect(element('.layer').classList).toContain('wide');
     expect(element('.layer').style.getPropertyValue('--keel-aside-left')).toBe('264px');
     expect(widthOfPanel()).toBe('');
-    expect(find('keel-aside-edge')).toBeNull();
+    expect(find('phx-resize-edge')).toBeNull();
     const listName = TestBed.inject(KeelI18n).t('dns.zone.list.title');
     expect(element('.to-list').textContent).toContain(listName);
 
@@ -1203,17 +1203,17 @@ describe('a panel beside a list', () => {
       expect(element('.layer').classList).toContain('wide');
       expect(find('.to-list')).not.toBeNull();
       expect(find('.width')).toBeNull();
-      expect(find('keel-aside-edge')).toBeNull();
+      expect(find('phx-resize-edge')).toBeNull();
 
       lay(1440);
       seen.forEach((change) => change());
       await settle();
       expect(element('.layer').classList).not.toContain('wide');
       expect(find('.to-list')).toBeNull();
-      expect(find('keel-aside-edge')).not.toBeNull();
+      expect(find('phx-resize-edge')).not.toBeNull();
       expect(made).toHaveLength(1);
 
-      for (const lost of ['keel-aside-edge', '.width']) {
+      for (const lost of ['phx-resize-edge', '.width']) {
         element(lost).focus();
         lay(900);
         seen.forEach((change) => change());

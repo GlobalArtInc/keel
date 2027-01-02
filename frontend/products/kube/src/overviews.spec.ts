@@ -133,7 +133,7 @@ describe('the overview of autoscaling', () => {
       cluster: 'kc_1',
       namespaces: 'shop',
     });
-    expect(text('.attention .narrowed')).toBe('Showing 1 chosen namespace');
+    expect(text('.attention .description')).toBe('Showing 1 chosen namespace');
     expect(text('.attention .elsewhere')).toBe('2 more in other namespaces');
     expect(text('.pending .elsewhere')).toBe('1 more in other namespaces');
     expect(text('.attention .good')).toBe('No problems in the chosen namespaces');
@@ -255,8 +255,8 @@ describe('the overview of Flux', () => {
   it('labels the narrowed cards and counts the failures elsewhere', async () => {
     const { text } = await fluxOverview(ok(flux.NARROWED));
 
-    expect(text('.failures .narrowed')).toBe('Showing 3 chosen namespaces');
-    expect(text('.latest .narrowed')).toBe('Showing 3 chosen namespaces');
+    expect(text('.failures .description')).toBe('Showing 3 chosen namespaces');
+    expect(text('.latest .description')).toBe('Showing 3 chosen namespaces');
     expect(text('.failures .elsewhere')).toBe('2 more in other namespaces');
     TestBed.resetTestingModule();
 

@@ -1,5 +1,6 @@
 import { NgZone, effect, inject, signal, type Signal } from '@angular/core';
 import type { Column } from '@globalart/keel/meta';
+import type { PhxAgeFormat } from '@globalart/phoenix-ui';
 import { relativeFormatter } from '../intl';
 
 export const RELATIVE_TICK_MS = 30_000;
@@ -26,6 +27,17 @@ export function relativeText(now: number, then: number, locale: string): string 
   }
   const [unit, size] = STEPS.find(([, step]) => seconds >= step) ?? STEPS[4];
   return format.format(-Math.floor(seconds / size), unit);
+}
+
+const ageFormats = new Map<string, PhxAgeFormat>();
+
+export function ageFormatOf(locale: string): PhxAgeFormat {
+  let found = ageFormats.get(locale);
+  if (found === undefined) {
+    found = (then, now) => relativeText(now, then, locale);
+    ageFormats.set(locale, found);
+  }
+  return found;
 }
 
 export function isRelative(column: Column): boolean {
