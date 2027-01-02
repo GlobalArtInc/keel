@@ -845,9 +845,9 @@ mod tests {
 
     fn told(error: &KeelError) {
         let text = include_str!("../i18n/en.json");
-        let missing = keel_testkit::unfilled(text, error.key(), error.params());
-        assert!(
-            missing.is_none_or(|missing| missing.is_empty()),
+        assert_eq!(
+            keel_testkit::unfilled(text, error.key(), error.params()),
+            Some(Vec::new()),
             "{error:?}"
         );
     }
