@@ -82,14 +82,18 @@ puts_a_letter() {
 a_long_report() {
   perl -e 'my $row = "<tr><td style=\"padding:4px;color:#102030\">A line of a long report</td>"
     . "<td align=\"right\"><a href=\"https://example.org/\">1 024,00</a></td></tr>\n";
-    print "<table>", $row x (1024 * 1024 / length($row) - 1), "</table>\n"'
+    print "<table>", $row x (1024 * 1024 / (length($row) + 1) - 1), "</table>\n"'
 }
 is_cleaned_whole() {
-  local rows
+  local rows since
   a_long_report >work/report.html
   rows=$(grep -c '<tr>' work/report.html)
-  puts_a_letter report <work/report.html && opens report && cat work/letter.body \
-    && jq -e '.isReduced == false' work/letter.body \
+  puts_a_letter report <work/report.html || return 1
+  since=${EPOCHREALTIME/./}
+  opens report || return 1
+  echo "cleaned twice and read in $(((${EPOCHREALTIME/./} - since) / 1000)) ms"
+  cat work/letter.body
+  jq -e '.isReduced == false' work/letter.body \
     && [ "$(grep -o '<tr>' work/text.body | wc -l)" = "$rows" ]
 }
 is_shown_as_text() {
