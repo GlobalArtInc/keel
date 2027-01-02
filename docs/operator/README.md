@@ -1127,7 +1127,9 @@ runuser -u keel -- keel ctl backup.list
   tried again: the panel starts, and its dashboard and the notifications of the administrators name the
   reason and say which database serves, the previous one or that of the copy. In the second case files
   of the copy are missing; remove the reason and start the restore again. `journalctl -u keel` holds the
-  whole error. A deletion takes the copy from this server and from the storage.
+  whole error. A restore with `keel restore` that fails is told the same way. To put the problem away
+  without another restore, run `rm /var/lib/keel/restore.unfinished` as root. A deletion takes the copy
+  from this server and from the storage.
 - The schedule never sends or removes archives you make yourself. An archive that waits for its restore
   at the next start is not removed either, and cannot be deleted.
 
