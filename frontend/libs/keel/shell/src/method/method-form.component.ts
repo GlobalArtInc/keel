@@ -451,6 +451,11 @@ export class KeelMethodFormComponent {
     });
   }
 
+  unsaved(): boolean {
+    const state = this.held();
+    return state.phase === 'ready' && state.form.group.dirty;
+  }
+
   load(): void {
     const started = ++this.sequence;
     this.drop();
@@ -519,7 +524,11 @@ export class KeelMethodFormComponent {
     const envelope = await this.call(this.func, this.body(form), options);
     this.busy.set(null);
     if (!envelope.ok) {
-      if (!this.destroyed) {
+      if (this.destroyed) {
+        this.toasts.danger(describeError(this.i18n, envelope.error), {
+          title: this.i18n.t(form.title),
+        });
+      } else {
         this.refused(form, envelope.error);
       }
       return;
@@ -530,6 +539,7 @@ export class KeelMethodFormComponent {
       return;
     }
     this.forgetSecrets(form);
+    form.group.markAsPristine();
     this.navigation.leave();
   }
 

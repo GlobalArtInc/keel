@@ -111,6 +111,17 @@ async function render(
   return fixture;
 }
 
+function type(fixture: ComponentFixture<unknown>, value: string): void {
+  const element = fixture.nativeElement as HTMLElement;
+  const number = element.querySelector<HTMLInputElement>('phx-number-field input');
+  if (number === null) {
+    throw new Error('no number field');
+  }
+  number.value = value;
+  number.dispatchEvent(new Event('input'));
+  fixture.detectChanges();
+}
+
 function overlay(): HTMLElement {
   const container = document.querySelector<HTMLElement>('.cdk-overlay-container');
   if (container === null) {
@@ -206,6 +217,34 @@ describe('the settings value form of the shell', () => {
     );
     expect(element.querySelector('keel-findings')).toBeNull();
     expect(view?.getAttribute('data-phase')).toBe('ready');
+  });
+
+  it('a typed value counts as unsaved until it is saved', async () => {
+    const fixture = await render({
+      [SETTINGS_GET]: ok(row()),
+      [SETTINGS_SET]: ok(row({ value: 16 })),
+    });
+    jest.spyOn(TestBed.inject(KeelNavigation), 'back').mockImplementation(() => {});
+    expect(fixture.componentInstance.unsaved()).toBe(false);
+    type(fixture, '16');
+    expect(fixture.componentInstance.unsaved()).toBe(true);
+    fixture.nativeElement.querySelector('button.save').click();
+    await settle(fixture);
+    expect(fixture.componentInstance.unsaved()).toBe(false);
+  });
+
+  it('a refusal that arrives after the form was left is told in a toast', async () => {
+    const fixture = await render({
+      [SETTINGS_GET]: ok(row()),
+      [SETTINGS_SET]: { ok: false, error: { code: 'forbidden', key: 'keel.error.forbidden' } },
+    });
+    const danger = jest.spyOn(TestBed.inject(PhxToastService), 'danger');
+    fixture.nativeElement.querySelector('button.save').click();
+    fixture.destroy();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(danger).toHaveBeenCalledWith('You are not allowed to do this', {
+      title: `Setting ${MIN_LENGTH}`,
+    });
   });
 
   it('a missing key shows the not-found page without reading a row', async () => {

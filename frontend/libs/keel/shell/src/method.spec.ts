@@ -136,6 +136,11 @@ async function render(
     leave,
     success,
     find,
+    unsaved: () => fixture.componentInstance.unsaved(),
+    async quit(): Promise<void> {
+      fixture.destroy();
+      await new Promise((done) => setTimeout(done, 0));
+    },
     shown: () =>
       [...element.querySelectorAll('keel-field')].map((field) => field.getAttribute('data-field')),
     input: (name: string) =>
@@ -168,6 +173,37 @@ describe('the sign-in method form of the shell', () => {
   afterEach(() => {
     TestBed.inject(PhxToastService).closeAll();
     TestBed.resetTestingModule();
+  });
+
+  it('typed input counts as unsaved until the method is saved', async () => {
+    const page = await render(
+      METHOD_UPDATE,
+      { [METHOD_GET]: ok(STORED), [METHOD_UPDATE]: ok(STORED) },
+      { id: FIRST },
+    );
+    expect(page.unsaved()).toBe(false);
+    await page.type('name', 'Staff');
+    expect(page.unsaved()).toBe(true);
+    await page.click('button.save');
+    expect(page.leave).toHaveBeenCalled();
+    expect(page.unsaved()).toBe(false);
+  });
+
+  it('a refusal that arrives after the form was left is told in a toast', async () => {
+    const page = await render(
+      METHOD_UPDATE,
+      {
+        [METHOD_GET]: ok(STORED),
+        [METHOD_UPDATE]: refused('auth.error.issuer', 'issuer', { reason: 'mismatch' }),
+      },
+      { id: FIRST },
+    );
+    const danger = jest.spyOn(TestBed.inject(PhxToastService), 'danger');
+    page.find('button.save').click();
+    await page.quit();
+    expect(danger).toHaveBeenCalledWith('The issuer address does not fit (mismatch)', {
+      title: expect.any(String),
+    });
   });
 
   it('the cards are a radiogroup the arrows walk and the fields follow the chosen kind', async () => {

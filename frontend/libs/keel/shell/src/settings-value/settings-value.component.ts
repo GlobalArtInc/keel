@@ -172,6 +172,7 @@ export class KeelSettingsValueComponent {
   private readonly widgets = injectKeelWidgets();
   private readonly held = signal<SettingState>({ phase: 'loading' });
   private sequence = 0;
+  private destroyed = false;
 
   readonly state = this.held.asReadonly();
 
@@ -206,7 +207,15 @@ export class KeelSettingsValueComponent {
 
   constructor() {
     this.load();
-    inject(DestroyRef).onDestroy(() => this.drop());
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      this.drop();
+    });
+  }
+
+  unsaved(): boolean {
+    const state = this.held();
+    return state.phase === 'ready' && state.form.group.dirty;
   }
 
   load(): void {
@@ -249,9 +258,16 @@ export class KeelSettingsValueComponent {
       return;
     }
     const envelope = await state.form.submit();
-    if (envelope === null || !envelope.ok) {
+    if (envelope === null) {
       return;
     }
+    if (!envelope.ok) {
+      if (this.destroyed) {
+        this.toasts.danger(describeError(this.i18n, envelope.error), { title: this.title() });
+      }
+      return;
+    }
+    state.form.group.markAsPristine();
     this.toasts.success(this.i18n.t(DONE_KEY, { action: this.title() }));
     this.navigation.back();
   }
