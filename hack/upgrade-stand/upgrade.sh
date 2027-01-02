@@ -134,7 +134,8 @@ installs_the_stable_release() {
 }
 
 backs_the_panel_up() {
-  as_keel backup --out "$BACKUP" && cp "$BACKUP" "out/backup/panel-backup-$STABLE.tar.zst"
+  runuser -u keel -- mkdir -p "${BACKUP%/*}" && as_keel backup --out "$BACKUP" \
+    && cp "$BACKUP" "out/backup/panel-backup-$STABLE.tar.zst"
 }
 
 is_offered_the_update() {

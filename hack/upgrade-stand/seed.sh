@@ -176,9 +176,14 @@ has_the_zone() {
 }
 
 has_the_site_backup() {
+  local answer task
   made hosting.backup.schedule.create "site=${SITE[static.test]}" 'schedule=0 3 29 2 *' keep=3 || return 1
-  ID[backup]=$(made hosting.backup.create "site=${SITE[static.test]}") || return 1
-  becomes_active hosting.backup.list "${ID[backup]}"
+  answer=$(ctl hosting.backup.create "site=${SITE[static.test]}") || true
+  printf 'hosting.backup.create: %s\n' "$answer"
+  task=$(jq -er '.data.task.id' <<<"$answer") || return 1
+  eventually 300 task_ends_well "$task" || return 1
+  ID[backup]=$(ctl hosting.backup.list pageSize=100 | jq -er --arg site "${SITE[static.test]}" \
+    '.data.data[] | select(.siteId == $site and .state == "active") | .id')
 }
 
 suspends_the_client() {
