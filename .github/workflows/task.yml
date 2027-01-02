@@ -655,7 +655,7 @@ jobs:
           cargo build --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features access
 
       - name: The panel of a release, without the access
-        run: cargo check --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,kube,panel,containers,webmail
+        run: cargo check --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,kube,panel,containers,webmail,vm
 
       - name: The setup of sshd against the sshd of each
         run: hack/access-stand/run.sh ssh "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/debug/keel"

@@ -129,7 +129,7 @@ Any bundle the binary carries may be enabled; there are no editions and no licen
 installation has every function.
 
 The first bundles are `demo` (dogfood, no host access, compiled in only in development and CI),
-KeelDNS (`dns`), KeelPanel (`panel`) and KeelVM (`vm`, not yet part of the release builds);
+KeelDNS (`dns`), KeelPanel (`panel`) and KeelVM (`vm`);
 KeelBill (`bill`) and KeelIP (`ip`) come later on the same binary. Delivery, directories and units
 of the installation are in [09-operations.md](09-operations.md); the milestone order is in
 [../plan.md](../plan.md).

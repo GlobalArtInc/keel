@@ -3128,7 +3128,7 @@ custom views, the file manager and the configuration editor, are in
 
 KeelVM, the product `vm`, is `products/vm` with its module crates under `products/vm/crates/`. It
 manages KVM virtual machines; the bundle names the `host` module and its own modules. The cargo
-feature `vm` is among the default ones of `bin/keel` and not yet in the release builds. The whole menu
+feature `vm` is among the default ones of `bin/keel` and in the release builds. The whole menu
 is one area, Machines: the section `vm/machines` with `own_menu()`, which `vm-nodes` declares, with
 the item Machines, the branches Cluster, Images and Networks and the item Storages. `vm-nodes` keeps what the machines will run on and asks the nodes about themselves. Its
 functions are for the operator, `Level::Admin` without permission keys, since clusters and nodes
