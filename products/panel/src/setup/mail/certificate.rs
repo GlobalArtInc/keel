@@ -8,8 +8,8 @@ use rcgen::{
 };
 
 use super::{
-    ALL_DROP_INS, DOVECONF, DOVECOT_CONF, DOVECOT_FOLDER, DROP_IN, DROP_INS, FOR_A_QUESTION,
-    OUR_DROP_IN, answer_of, included,
+    ALL_DROP_INS, DOVECONF, DOVECOT_CONF, DOVECOT_FOLDER, DROP_INS, FOR_A_QUESTION, OUR_DROP_INS,
+    answer_of, included, is_ours,
 };
 
 pub(super) const PEM: &str = "/etc/ssl/keel/keel-panel-mail.pem";
@@ -94,12 +94,11 @@ pub(super) fn is_given_to_dovecot(setup: &Setup<'_>) -> Result<bool, Fault> {
     Ok(packaged.is_some() && packaged != setup.text(SNAKEOIL)?)
 }
 
-fn without_ours(setup: &Setup<'_>) -> Result<String, Fault> {
+pub(super) fn without_ours(setup: &Setup<'_>) -> Result<String, Fault> {
     let mut others = String::new();
     for name in setup.names(DROP_INS)? {
-        let file = format!("{DROP_INS}/{name}");
-        if name.ends_with(".conf") && !name.starts_with('.') && file != DROP_IN {
-            others.push_str(&format!("!include {file}\n"));
+        if name.ends_with(".conf") && !name.starts_with('.') && !is_ours(&name) {
+            others.push_str(&format!("!include {DROP_INS}/{name}\n"));
         }
     }
     let text = setup.text(DOVECOT_CONF)?.unwrap_or_default();
@@ -107,7 +106,7 @@ fn without_ours(setup: &Setup<'_>) -> Result<String, Fault> {
         .lines()
         .map(|line| match included(line) {
             Some((_, ALL_DROP_INS)) => others.clone(),
-            Some((_, OUR_DROP_IN)) => String::new(),
+            Some((_, file)) if OUR_DROP_INS.contains(&file) => String::new(),
             Some((verb, file)) if !file.starts_with('/') => {
                 format!("{verb} {DOVECOT_FOLDER}/{file}\n")
             }

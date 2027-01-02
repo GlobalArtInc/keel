@@ -2,6 +2,7 @@ mod certificate;
 mod master_cf;
 mod signer;
 mod submission;
+mod webmail;
 
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use keel_hosting_mail::wiring::{Line, MAIN_CF, MASTER_CF, POSTCONF, lines_of, va
 use self::certificate::PEM;
 use self::signer::{RSPAMD, Signer};
 use self::submission::Submission;
+use self::webmail::Webmail;
 
 const POSTFIX: &str = "postfix";
 const DOVECOT: &str = "dovecot-core";
@@ -60,8 +62,12 @@ const DOVECOT_CONF: &str = "/etc/dovecot/dovecot.conf";
 const DOVECOT_FOLDER: &str = "/etc/dovecot";
 const DROP_INS: &str = "/etc/dovecot/conf.d";
 const ALL_DROP_INS: &str = "conf.d/*.conf";
-const OUR_DROP_IN: &str = "conf.d/90-keel-panel.conf";
+const OUR_DROP_INS: [&str; 2] = [
+    "conf.d/90-keel-panel.conf",
+    "conf.d/91-keel-panel-webmail.conf",
+];
 const DROP_IN: &str = "/etc/dovecot/conf.d/90-keel-panel.conf";
+const WEBMAIL_DROP_IN: &str = "/etc/dovecot/conf.d/91-keel-panel-webmail.conf";
 const VMAIL: Owner = Owner {
     name: USER,
     home: MAILDIRS,
@@ -305,12 +311,19 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         true => DROP_IN_TEXT.to_owned(),
         false => [DROP_IN_TEXT, DOVECOT_PAIR].concat(),
     };
+    let webmail = match cfg!(feature = "webmail") {
+        true => Some(Webmail::of(setup, has_dovecot)?),
+        false => None,
+    };
     if setup.is_check() {
         rehearse(setup, to_come, &drop_in, &drop_in_text)?;
     }
     user(setup, &VMAIL)?;
     if signer.is_some() {
         user(setup, &signer::OWNER)?;
+    }
+    if webmail.is_some() {
+        user(setup, &webmail::OWNER)?;
     }
     for (folder, rights) in FOLDERS {
         setup.own_folder(folder, rights)?;
@@ -372,16 +385,43 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         submission.put_back(setup)?;
         return Err(refused);
     }
+    let mut refused = None;
+    if let Some(webmail) = &webmail
+        && let Err(fault) = webmail.join(setup)
+    {
+        if setup.is_check() {
+            return Err(fault);
+        }
+        refused = Some(fault);
+    }
     let is_interrupted = setup.is_stale(&DOVECOT_UNIT)?;
-    setup.service(&DOVECOT_UNIT)?;
+    if let Err(fault) = setup.service(&DOVECOT_UNIT) {
+        let is_taken_back = match &webmail {
+            Some(webmail) if refused.is_none() => webmail.take_back(setup)?,
+            _ => false,
+        };
+        if !is_taken_back {
+            return Err(fault);
+        }
+        setup.service(&DOVECOT_UNIT)?;
+        refused = Some(fault);
+    }
     setup.service(&POSTFIX_UNIT)?;
     if is_interrupted && !setup.is_check() && !setup.is_off(&POSTFIX_UNIT)? {
         try_the_queue_again(setup);
     }
     submission.finish(setup)?;
     match signer {
-        Some(signer) => signer.turn_on(setup),
-        None => signer::stand_aside(setup),
+        Some(signer) => signer.turn_on(setup)?,
+        None => signer::stand_aside(setup)?,
+    }
+    match (webmail, refused) {
+        (_, Some(fault)) => Err(Fault::refused(
+            "webmail",
+            format!("the mail is set up and works, its client in the browser is not: {fault}"),
+        )),
+        (Some(webmail), None) => webmail.turn_on(setup),
+        (None, None) => Ok(()),
     }
 }
 
@@ -542,7 +582,7 @@ fn own_files(setup: &Setup<'_>) -> Result<Vec<String>, Fault> {
         }
     }
     for name in setup.names(DROP_INS)? {
-        if is_part(&name) {
+        if is_part(&name) && !is_ours(&name) {
             files.push(format!("{DROP_INS}/{name}"));
         }
     }
@@ -668,11 +708,12 @@ fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str]) -> Result<(), Fault> {
         None if to_come.contains(&DOVECOT) => return Ok(()),
         text => text.unwrap_or_default(),
     };
-    let is_read = text
-        .lines()
-        .filter_map(included)
-        .any(|(_, file)| matches!(file, ALL_DROP_INS | OUR_DROP_IN));
-    match is_read {
+    let is_read = |ours: &str| {
+        let mut files = text.lines().filter_map(included);
+        files.any(|(_, file)| file == ALL_DROP_INS || file == ours)
+    };
+    let [mailboxes, client] = OUR_DROP_INS;
+    match is_read(mailboxes) && (is_read(client) || !cfg!(feature = "webmail")) {
         true => Ok(()),
         false => Err(Fault::refused(
             "own_dovecot_conf",
@@ -681,6 +722,12 @@ fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str]) -> Result<(), Fault> {
             ),
         )),
     }
+}
+
+fn is_ours(drop_in: &str) -> bool {
+    OUR_DROP_INS
+        .iter()
+        .any(|ours| ours.strip_prefix("conf.d/") == Some(drop_in))
 }
 
 fn included(line: &str) -> Option<(&str, &str)> {
@@ -893,7 +940,7 @@ mod tests {
     use crate::setup::tests::ONE_AT_A_TIME;
 
     const HERE: &str = "#!/bin/sh\nhere=${0%/usr/bin/*}\n";
-    const PROGRAMS: [(&str, &str); 14] = [
+    const PROGRAMS: [(&str, &str); 15] = [
         (
             "apt-get",
             r#"echo "apt-get $1" >>"$here/log"
@@ -977,6 +1024,11 @@ done
         (
             DOVECONF,
             r#"[ ! -e "$here/bad-dovecot" ] || { echo "dovecot.conf: bad" >&2; exit 1; }
+if [ "$*" = "-c $2 -f protocol=imap mail_max_userip_connections" ]; then
+  ! grep -q "9[01]-keel-panel" "$2" || exit 1
+  echo "mail_max_userip_connections = $(cat "$here/limit" 2>/dev/null || echo 10)"
+  exit
+fi
 if [ "$1" = -c ]; then
   [ "$3 $4" = "ssl_server/cert_file ssl_server/key_file" ] || exit 0
   { cat "$2"; sed -n 's/^!include[_try]* //p' "$2" | while read -r file; do [ ! -e "$here$file" ] || cat "$here$file"; done; } \
@@ -984,6 +1036,14 @@ if [ "$1" = -c ]; then
   exit
 fi
 [ ! -e "$here/late-dovecot" ] || [ ! -e "$here/etc/dovecot/conf.d/90-keel-panel.conf" ] || { echo "late" >&2; exit 1; }
+[ ! -e "$here/late-webmail" ] || [ ! -e "$here/etc/dovecot/conf.d/91-keel-panel-webmail.conf" ] || { echo "late client" >&2; exit 1; }
+"#,
+        ),
+        (
+            "systemd-tmpfiles",
+            r#"echo "systemd-tmpfiles $*" >>"$here/log"
+[ ! -e "$here/tmpfiles-fails" ] || exit 1
+mkdir -p "$here/run/keel-webmail" "$here/run/keel-mail"
 "#,
         ),
         (
@@ -1024,6 +1084,9 @@ fi
     const KEEL_POLICY_TEXT: &str = include_str!("../../../../deploy/agent.yaml");
     const AGENT: &str = "keel-privileged.service";
     const FILTER: &str = "keel-mail-filter.service";
+    const WEBMAIL: &str = "keel-webmail.service";
+    const WEBMAIL_CONFIG: &str = "/etc/keel-webmail/config.yaml";
+    const WEBMAIL_READY: &str = "/etc/keel-webmail/ready";
     const INSTALLER: &str = include_str!("../../../../deploy/install.sh");
     const TENTH: &str = "/etc/dovecot/conf.d/10-mail.conf";
     const INBOX: &str = "/var/mail/anna";
@@ -1071,6 +1134,7 @@ fi
             room.put("stock-master", STOCK_MASTER);
             room.put(KEEL_POLICY, KEEL_POLICY_TEXT);
             fs::create_dir_all(room.path("etc/systemd/system")).unwrap();
+            fs::create_dir_all(room.path("etc/tmpfiles.d")).unwrap();
             room
         }
 
@@ -1159,6 +1223,7 @@ fi
                     "install postfix dovecot-core dovecot-imapd dovecot-lmtpd rspamd",
                     "add the user vmail",
                     "add the user keel-mail-filter",
+                    "add the user keel-webmail",
                     "make /etc/postfix/keel",
                     "make /etc/dovecot/keel",
                     "make /var/lib/keel-panel-mail",
@@ -1183,6 +1248,12 @@ fi
                     "write /etc/postfix/master.cf",
                     "write /etc/dovecot/conf.d/90-keel-panel.conf",
                     "write /etc/postfix/main.cf",
+                    "make /etc/keel-webmail",
+                    "write /etc/keel-webmail/config.yaml",
+                    "write /etc/systemd/system/keel-webmail.service",
+                    "write /etc/tmpfiles.d/keel-webmail.conf",
+                    "make /run/keel-webmail and /run/keel-mail",
+                    "write /etc/dovecot/conf.d/91-keel-panel-webmail.conf",
                     "enable dovecot.service",
                     "start dovecot.service",
                     "enable postfix.service",
@@ -1192,6 +1263,9 @@ fi
                     "enable keel-mail-filter.service",
                     "start keel-mail-filter.service",
                     "write /etc/keel-mail-filter/ready",
+                    "enable keel-webmail.service",
+                    "start keel-webmail.service",
+                    "write /etc/keel-webmail/ready",
                 ],
                 "refusal": null,
             })
@@ -1203,14 +1277,18 @@ mask rspamd.service
 apt-get install
 useradd --system --home-dir /var/lib/keel-panel-mail --no-create-home --shell /usr/sbin/nologin --user-group vmail
 useradd --system --home-dir /var/lib/keel-mail-filter --no-create-home --shell /usr/sbin/nologin --user-group keel-mail-filter
+useradd --system --home-dir /var/lib/keel-webmail --no-create-home --shell /usr/sbin/nologin --user-group keel-webmail
 postmap hash:/etc/postfix/keel/keel-panel-domains
 postmap hash:/etc/postfix/keel/keel-panel-mailboxes
 postmap hash:/etc/postfix/keel/keel-panel-aliases
+systemd-tmpfiles --create /etc/tmpfiles.d/keel-webmail.conf
 restart dovecot.service
 reload postfix.service
 postqueue -f
 enable keel-mail-filter.service
 start keel-mail-filter.service
+enable keel-webmail.service
+start keel-webmail.service
 ";
         assert_eq!(room.read("log"), log);
         assert_eq!(
@@ -1232,6 +1310,9 @@ start keel-mail-filter.service
             (SENDERS, 0o644),
             (PEM, 0o600),
             (SENDS, 0o644),
+            (WEBMAIL_DROP_IN, 0o644),
+            (WEBMAIL_CONFIG, 0o640),
+            (WEBMAIL_READY, 0o644),
         ] {
             let found = fs::metadata(room.path(path)).unwrap().mode();
             assert_eq!(found & 0o7777, mode, "{path}");
@@ -1329,7 +1410,10 @@ start keel-mail-filter.service
         room.remove("postfix.service.active");
         let turned = || {
             let log = room.read("log");
-            let is_of_mail = |line: &&str| line.contains(".service") && !line.contains(FILTER);
+            let is_of_mail = |line: &&str| {
+                line.contains(".service")
+                    && ![FILTER, WEBMAIL].iter().any(|unit| line.contains(unit))
+            };
             let lines = log.lines().filter(is_of_mail);
             lines.map(str::to_owned).collect::<Vec<_>>()
         };
@@ -1348,16 +1432,18 @@ start keel-mail-filter.service
     fn a_dovecot_that_did_not_come_back_is_started_by_the_repeat() {
         let room = Room::with_mail();
         room.put("restart-fails", "");
+        room.put("start-fails", "");
         let failed = room.run(APPLY);
         assert!(matches!(failed, Err(Fault::Failed { .. })), "{failed:?}");
         assert!(!room.path("dovecot.service.active").exists());
+        room.remove("start-fails");
         room.put("queue-fails", "");
         let said = room.run(APPLY).unwrap();
         let note = "a letter that came while dovecot was restarted waits";
         assert!(said.iter().any(|line| line.contains(note)), "{said:?}");
         assert!(room.path("dovecot.service.active").exists());
         let log = room.read("log");
-        let end = "restart dovecot.service\nstart dovecot.service\nreload postfix.service\npostqueue -f\nenable keel-mail-filter.service\nstart keel-mail-filter.service\n";
+        let end = "restart dovecot.service\nstart dovecot.service\nsystemd-tmpfiles --create /etc/tmpfiles.d/keel-webmail.conf\nstart dovecot.service\nreload postfix.service\npostqueue -f\nenable keel-mail-filter.service\nstart keel-mail-filter.service\nenable keel-webmail.service\nstart keel-webmail.service\n";
         assert!(log.ends_with(end), "{log}");
         assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }
@@ -1365,7 +1451,7 @@ start keel-mail-filter.service
     #[test]
     fn what_cannot_be_prepared_is_refused_before_anything_changes() {
         type Case = (&'static str, &'static str, fn(&Room));
-        let cases: [Case; 27] = [
+        let cases: [Case; 29] = [
             ("not_debian", "apt-get", |room| {
                 room.remove("usr/bin/apt-get")
             }),
@@ -1416,6 +1502,10 @@ start keel-mail-filter.service
                 let users = room.read(USERS) + "keel-mail-filter:x:7:7\n";
                 room.put(USERS, &users);
             }),
+            ("webmail_taken", "keel-webmail", |room| {
+                let users = room.read(USERS) + "keel-webmail:x:7:7\n";
+                room.put(USERS, &users);
+            }),
             ("own_dovecot_conf", TENTH, |room| room.put(TENTH, "mine")),
             ("own_dovecot_conf", TENTH, |room| {
                 room.remove("installed");
@@ -1438,6 +1528,10 @@ start keel-mail-filter.service
             ("own_dovecot_conf", "!include conf.d/*.conf", |room| {
                 room.put(DROP_IN, "");
                 room.put(DOVECOT_CONF, "# !include conf.d/*.conf\n");
+            }),
+            ("own_dovecot_conf", "!include conf.d/*.conf", |room| {
+                room.put(DROP_IN, "");
+                room.put(DOVECOT_CONF, "!include conf.d/90-keel-panel.conf\n");
             }),
             ("dovecot_check", "dovecot.conf: bad", |room| {
                 room.put("bad-dovecot", "");
@@ -1580,6 +1674,76 @@ start keel-mail-filter.service
         assert!(room.run(APPLY).is_err());
         assert_eq!(room.files(), before);
         assert!(room.path(READY).exists());
+    }
+
+    #[test]
+    fn a_dovecot_that_does_not_take_the_client_goes_on_without_it() {
+        for broken in ["late-webmail", "restart-fails", "tmpfiles-fails"] {
+            let room = Room::with_mail();
+            room.put(broken, "");
+            let refused = room.run(APPLY).unwrap_err();
+            assert!(
+                matches!(&refused, Fault::Refused { key: "webmail", detail } if detail.contains("the mail is set up")),
+                "{broken}: {refused:?}"
+            );
+            assert!(room.path(DROP_IN).exists(), "{broken}");
+            for file in [WEBMAIL_DROP_IN, WEBMAIL_READY, &format!("{WEBMAIL}.active")] {
+                assert!(!room.path(file).exists(), "{broken}: {file}");
+            }
+            for done in [READY, SENDS, "dovecot.service.active"] {
+                assert!(room.path(done).exists(), "{broken}: {done}");
+            }
+            room.remove(broken);
+            room.run(APPLY).unwrap();
+            assert!(room.path(WEBMAIL_READY).exists(), "{broken}");
+            assert!(room.path(&format!("{WEBMAIL}.active")).exists(), "{broken}");
+            assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+        }
+    }
+
+    #[test]
+    fn a_server_whose_mail_has_no_client_gets_it_with_one_restart_of_dovecot() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        for folder in ["etc/keel-webmail", "run/keel-webmail", "run/keel-mail"] {
+            fs::remove_dir_all(room.path(folder)).unwrap();
+        }
+        for file in [
+            WEBMAIL_DROP_IN,
+            "/etc/tmpfiles.d/keel-webmail.conf",
+            "/etc/systemd/system/keel-webmail.service",
+            &format!("{WEBMAIL}.enabled"),
+            &format!("{WEBMAIL}.active"),
+            "log",
+        ] {
+            room.remove(file);
+        }
+        room.put("limit", "100");
+        assert_eq!(room.json()["refusal"], Value::Null);
+        room.run(APPLY).unwrap();
+        assert_eq!(
+            room.read("log"),
+            "systemd-tmpfiles --create /etc/tmpfiles.d/keel-webmail.conf\nrestart dovecot.service\npostqueue -f\nenable keel-webmail.service\nstart keel-webmail.service\n"
+        );
+        assert!(!room.read(WEBMAIL_DROP_IN).contains("userip"));
+
+        room.put("limit", "20");
+        room.put("log", "");
+        assert_eq!(
+            room.json()["changes"],
+            json!([
+                "remove /etc/keel-webmail/ready",
+                "write /etc/dovecot/conf.d/91-keel-panel-webmail.conf",
+                "restart dovecot.service",
+                "write /etc/keel-webmail/ready",
+            ])
+        );
+        room.run(APPLY).unwrap();
+        assert!(
+            room.read(WEBMAIL_DROP_IN)
+                .contains("userip_connections = 50\n")
+        );
+        assert!(room.path(WEBMAIL_READY).exists());
     }
 
     #[test]
