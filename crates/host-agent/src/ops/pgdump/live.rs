@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::Cluster;
 use super::script::Staging;
+use super::{Cluster, swept};
 use crate::ops::{Context, answered};
 use crate::policy::Policy;
 use crate::protocol::{ERROR_BUSY, ERROR_EXEC_FAILED, Failure};
@@ -315,6 +315,35 @@ fn a_live_cluster_keeps_a_neighbour_out_of_a_restore_and_disarms_a_role_it_holds
     .unwrap();
     live.dump();
     assert_eq!(live.root(LEFT), "0");
+}
+
+#[test]
+#[ignore = "needs the PostgreSQL 17 binaries in KEEL_TEST_POSTGRESQL_BIN"]
+fn a_live_cluster_loses_what_an_interrupted_restore_left_once_an_agent_starts() {
+    let live = Live::start();
+    live.shop();
+    let cluster = Cluster::open(&live.context.policy, Instant::now()).unwrap();
+    let held = cluster.held("shop").unwrap();
+    for (database, mark) in [("shop", "0011223344556677"), ("gone", "8899aabbccddeeff")] {
+        let staging = Staging::new(database, held.oid, mark, "secret".to_owned());
+        let script = staging
+            .create(Duration::from_secs(3600))
+            .replace("gone_owner", "shop_owner");
+        cluster.keeper(&script, None, None).unwrap();
+    }
+    live.root("CREATE DATABASE \"keel.notes\"");
+    assert_eq!(live.root(LEFT), "5");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap()
+        .block_on(swept(&live.context))
+        .unwrap();
+    assert_eq!(
+        live.root("SELECT string_agg(datname::text, ' ' ORDER BY datname) FROM pg_database WHERE datname LIKE 'keel.%' OR datname = 'shop'"),
+        "keel.notes shop"
+    );
+    assert_eq!(live.root(LEFT), "1");
 }
 
 #[test]

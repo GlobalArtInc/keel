@@ -2,17 +2,20 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::Output;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nix::fcntl::OFlag;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use self::script::{HELD, Staging, VERSION};
+use self::script::{HELD, MARK_BYTES, Staging, VERSION};
 use super::locks::{Claim, Locks};
 use super::turns::Object;
-use super::{Call, Dest, exec, parse, seal};
+use super::{Call, Context, Dest, exec, parse, seal};
+use crate::agent::{self, Stopped};
 use crate::policy::Policy;
 use crate::process::{self, Input};
 use crate::protocol::{
@@ -71,7 +74,6 @@ const LOGIN_LIMIT: usize = 63;
 const ACCESS_LIMIT: usize = 1000;
 const RANDOM: &str = "/dev/urandom";
 const SECRET_BYTES: usize = 32;
-const MARK_BYTES: usize = 8;
 const REDACTED: &str = "***";
 const DETAIL_LIMIT: usize = 2000;
 const RESERVE: u64 = 1024 * 1024 * 1024;
@@ -82,6 +84,8 @@ const MAJOR: u32 = 17;
 const MAJOR_DIVISOR: u32 = 10_000;
 const SWAP_LIMIT: Duration = Duration::from_secs(10 * 60);
 const SWEEP_LIMIT: Duration = Duration::from_secs(5 * 60);
+const SWEEP_PAUSE: Duration = Duration::from_secs(60);
+const SWEEP_PATIENCE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -239,6 +243,86 @@ fn import(call: &Call<'_>, since: Instant, args: Import) -> Result<Value, Failur
     Ok(json!({}))
 }
 
+pub(crate) async fn sweep_restores(context: Arc<Context>, mut stopped: Stopped) {
+    if let Err(refused) = software::permitted(&context.policy, PROGRAM) {
+        tracing::debug!(detail = %refused.detail, "no restore of PostgreSQL can have left anything");
+        return;
+    }
+    let mut told = None;
+    while let Err(failure) = swept(&context).await {
+        if told.as_ref() != Some(&failure) {
+            if failure.key == ERROR_UNAVAILABLE {
+                tracing::debug!(detail = %failure.detail, "what PostgreSQL restores left is looked for when the cluster runs");
+            } else {
+                tracing::warn!(
+                    key = %failure.key,
+                    detail = %failure.detail,
+                    "what a stopped agent left of a PostgreSQL restore may still be there"
+                );
+            }
+        }
+        if failure.key == ERROR_UNSUPPORTED {
+            return;
+        }
+        told = Some(failure);
+        tokio::select! {
+            () = agent::told(&mut stopped) => return,
+            () = tokio::time::sleep(SWEEP_PAUSE) => {}
+        }
+    }
+}
+
+async fn swept(context: &Arc<Context>) -> Result<(), Failure> {
+    let left = agent::apart(context, |context| {
+        let cluster = Cluster::open(&context.policy, Instant::now())?;
+        cluster.supported()?;
+        let names = cluster.keeper(&script::names(), None, Some(SWEEP_LIMIT))?;
+        Ok(script::leftovers(&names))
+    })
+    .await?;
+    let mut outcome = Ok(());
+    for left in left {
+        let mut held = None;
+        if let Some(database) = &left.database {
+            let claim = context
+                .locks
+                .objects([Object::PostgresDatabase(database.clone())]);
+            let expired = pin!(tokio::time::sleep(SWEEP_PATIENCE));
+            match claim.hold(SWEEP_PATIENCE, expired).await {
+                Ok(turn) => held = Some(turn),
+                Err(busy) => {
+                    tracing::info!(
+                        database,
+                        detail = %busy.detail,
+                        "a dump or a restore of the database runs; it removes itself what an earlier one left"
+                    );
+                    continue;
+                }
+            }
+        }
+        let cleaned = agent::apart(context, move |context| {
+            let _held = held;
+            let cluster = Cluster::open(&context.policy, Instant::now())?;
+            let detail = cluster.clean(&script::sweep_one(&left))?;
+            if detail.is_empty() {
+                tracing::info!(?left, "what a stopped agent left of a PostgreSQL restore is removed");
+            } else {
+                tracing::warn!(
+                    ?left,
+                    %detail,
+                    "something of a PostgreSQL restore stays behind; the next start of the agent tries to remove it again"
+                );
+            }
+            Ok(())
+        })
+        .await;
+        if cleaned.is_err() {
+            outcome = cleaned;
+        }
+    }
+    outcome
+}
+
 impl<'p> Cluster<'p> {
     fn open(policy: &'p Policy, since: Instant) -> Result<Self, Failure> {
         software::permitted(policy, PROGRAM)?;
@@ -383,14 +467,9 @@ impl<'p> Cluster<'p> {
     }
 
     fn sweep(&self, database: &str) {
-        let left = match self.psql(
-            &script::sweep(&script::key(database)),
-            None,
-            Some(SWEEP_LIMIT),
-        ) {
-            Ok(output) => cut(String::from_utf8_lossy(&output.stderr).trim()).to_owned(),
-            Err(failure) => failure.detail,
-        };
+        let left = self
+            .clean(&script::sweep(database))
+            .unwrap_or_else(|failure| failure.detail);
         if !left.is_empty() {
             tracing::warn!(
                 database,
@@ -398,6 +477,11 @@ impl<'p> Cluster<'p> {
                 "something of a PostgreSQL restore stays behind; the next dump or restore of the database tries to remove it again"
             );
         }
+    }
+
+    fn clean(&self, script: &str) -> Result<String, Failure> {
+        let output = self.psql(script, None, Some(SWEEP_LIMIT))?;
+        Ok(cut(String::from_utf8_lossy(&output.stderr).trim()).to_owned())
     }
 
     fn keeper(

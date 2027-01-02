@@ -1617,6 +1617,42 @@ fn a_starting_agent_removes_only_the_dumps_and_downloads_an_agent_left_unfinishe
 }
 
 #[test]
+fn a_starting_agent_removes_what_an_interrupted_restore_of_postgresql_left() {
+    let dir = Site::tree();
+    let root = dir.path().to_owned();
+    let left = "00112233445566778899aabbccddeeff.0011223344556677";
+    stub(
+        &root,
+        "setpriv",
+        "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+    );
+    stub(
+        &root,
+        "psql",
+        &format!(
+            "input=$(cat)\ncase $input in\n  *server_version_num*) echo 170006;;\n  *'UNION SELECT'*) echo keel.restore.{left};;\n  *) printf '%s\\n' \"$input\" > ROOT/swept.part; mv ROOT/swept.part ROOT/swept;;\nesac\n"
+        ),
+    );
+    fs::create_dir(root.join("cluster")).unwrap();
+    fs::write(root.join("cluster/.s.PGSQL.5433"), "").unwrap();
+    let policy = format!(
+        "policy:\n  software: {{ allow: [postgresql] }}\n  tools: {{ setpriv: {root}/bin/setpriv, postgresql_bin: {root}/bin, postgresql_socket: {root}/cluster }}\n",
+        root = root.display()
+    );
+    let _site = Site::launch(dir, &policy, "restores", own_uid());
+    let started = Instant::now();
+    while !root.join("swept").exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "nothing was swept"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let script = fs::read_to_string(root.join("swept")).unwrap();
+    assert!(script.contains(&left.replace('.', "[.]")), "{script}");
+}
+
+#[test]
 fn a_symlink_planted_at_the_socket_path_leaves_its_target_alone_on_the_rebind() {
     let mut site = Site::start("socket-link");
     let target = site.root().join("sentinel");

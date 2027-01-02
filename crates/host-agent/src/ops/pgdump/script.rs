@@ -1,8 +1,10 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
 const KEY_BYTES: usize = 16;
+pub(super) const MARK_BYTES: usize = 8;
 
 pub(super) const VERSION: &str = "SHOW server_version_num;\n";
 
@@ -33,8 +35,61 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(super) fn sweep(key: &str) -> String {
-    let roles = format!("r.rolname ~ '^keel[.]restore[.]{key}[.]'");
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Leftover {
+    pub(super) database: Option<String>,
+    key: String,
+    mark: String,
+}
+
+pub(super) fn names() -> String {
+    let left = format!(
+        "'^keel[.](restore|replaced)[.][0-9a-f]{{{}}}[.][0-9a-f]{{{}}}$'",
+        2 * KEY_BYTES,
+        2 * MARK_BYTES
+    );
+    format!(
+        "SELECT d.datname::text FROM pg_database d WHERE d.datname ~ '^[a-z][a-z0-9_-]*$' OR d.datname ~ {left} \
+         UNION SELECT r.rolname::text FROM pg_roles r WHERE r.rolname ~ {left};\n"
+    )
+}
+
+pub(super) fn leftovers(names: &str) -> BTreeSet<Leftover> {
+    let databases: BTreeMap<String, &str> = names
+        .lines()
+        .filter(|name| !name.contains('.'))
+        .map(|name| (key(name), name))
+        .collect();
+    let hex = |text: &str, bytes: usize| {
+        text.len() == 2 * bytes && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    names
+        .lines()
+        .filter_map(|name| {
+            let name = name.strip_prefix("keel.")?;
+            let (key, mark) = name
+                .strip_prefix("restore.")
+                .or_else(|| name.strip_prefix("replaced."))?
+                .split_once('.')?;
+            (hex(key, KEY_BYTES) && hex(mark, MARK_BYTES)).then(|| Leftover {
+                database: databases.get(key).map(|&name| name.to_owned()),
+                key: key.to_owned(),
+                mark: mark.to_owned(),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn sweep(database: &str) -> String {
+    sweep_all(&format!("{}[.]", key(database)))
+}
+
+pub(super) fn sweep_one(left: &Leftover) -> String {
+    sweep_all(&format!("{}[.]{}$", left.key, left.mark))
+}
+
+fn sweep_all(named: &str) -> String {
+    let roles = format!("r.rolname ~ '^keel[.]restore[.]{named}'");
     let ended = format!(
         r"SELECT format('SELECT pg_terminate_backend(%s, 5000)', a.pid)
 FROM pg_stat_activity a JOIN pg_roles r ON r.oid = a.usesysid WHERE {roles}
@@ -43,7 +98,7 @@ FROM pg_stat_activity a JOIN pg_roles r ON r.oid = a.usesysid WHERE {roles}
     format!(
         r"\unset ON_ERROR_STOP
 SELECT format('ALTER DATABASE %I IS_TEMPLATE false', d.datname), format('DROP DATABASE %I WITH (FORCE)', d.datname)
-FROM pg_database d WHERE d.datname ~ '^keel[.](restore|replaced)[.]{key}[.]'
+FROM pg_database d WHERE d.datname ~ '^keel[.](restore|replaced)[.]{named}'
 \gexec
 {ended}
 SELECT format('ALTER ROLE %I NOLOGIN PASSWORD NULL', r.rolname) FROM pg_roles r WHERE {roles}

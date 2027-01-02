@@ -52,6 +52,7 @@ pub(crate) use extension::{Returned, of_the_agent};
 pub use jobs::Jobs;
 pub use leaving::Leaving;
 pub(crate) use locks::{Claim, Held};
+pub(crate) use pgdump::sweep_restores;
 pub(crate) use unfinished::clear as clear_unfinished;
 pub(crate) use user::silence;
 

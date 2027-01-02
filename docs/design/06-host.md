@@ -1657,8 +1657,17 @@ again, and the agent logs a warning.
 
 The replaced database and the role are removed after the exchange, one statement at a time: an error
 in one is logged and stops neither the rest nor the operation. What a stop of the agent leaves,
-databases `keel.restore.*` and `keel.replaced.*` and roles `keel.restore.*`, the next dump or import
-of the same database removes the same way; no name the panel gives carries a dot.
+databases `keel.restore.*` and `keel.replaced.*` and roles `keel.restore.*`, the next agent removes
+the same way once it has started, and so does the next dump or import of the same database; no name
+the panel gives carries a dot.
+
+The starting agent does this beside its work. It looks every minute until the cluster runs, lists
+these names and the databases in one statement and removes each of the names by itself. A name whose
+`<key>` is that of a database is removed while the agent holds that database, and passed over when a
+dump or an import holds it, which removes such names itself. A name whose database is gone belongs to
+no import that runs, since an import needs its database from the beginning to the end, and a later one
+has another `<mark>`. On a host whose policy does not allow the program `postgresql` nothing is looked
+for.
 
 The two operations stand outside the lock of the host, since the code of a client runs in them: a
 constraint or a materialized view that sleeps would hold every other operation. Each takes the object
