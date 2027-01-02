@@ -54,7 +54,6 @@ cross-bumping six to eight separate npm packages. The whole library is released 
 | `@globalart/keel/client`   | `call()`, list adapter, download and upload, SSE, notifications and problems, auth and idempotency, dates | yes  |
 | `@globalart/keel/forms`    | schema + `ui` to a reactive form; pages, conditions, wizard       | yes     |
 | `@globalart/keel/renderer` | renderers by `kind`, the object renderer; view registry with generic fallback | yes |
-| `@globalart/keel/terminal` | a terminal over a byte stream the host provides                   | yes     |
 | `@globalart/keel/shell`    | `bootstrapKeel()`, layout, navigation, login, theme, system screens | yes   |
 | `@globalart/keel/testing`  | mock client, principal fixtures, Storybook decorators, Playwright | yes     |
 
@@ -1056,25 +1055,26 @@ work at once on closing; what the panel showed stays inert and unchanged until t
 unsaved input is not asked about again, and it is then destroyed. A row opened in that time cuts the
 movement short.
 
-### `/terminal`
+### The terminal, the log and the comparison
 
-A widget that knows nothing about a product. Containers, Kubernetes and the console of a virtual
-machine place it on their own screens, it is an entry point of its own so that a screen pays only
-for what it shows, and its labels are `keel.terminal.*`. A live log and a comparison of two texts
-are `phx-log-view` of `@globalart/phoenix-ui/log` and `phx-diff` of `@globalart/phoenix-ui/diff`,
-labelled by `phx.*`; the renderer of a stream loads the log in a `@defer` block.
+They are widgets of phoenix-ui, not entry points of this package: `phx-terminal` of
+`@globalart/phoenix-ui/terminal`, `phx-log-view` of `@globalart/phoenix-ui/log` and `phx-diff` of
+`@globalart/phoenix-ui/diff`, labelled by `phx.*`. The renderer of a stream loads the log in a
+`@defer` block. The xterm.js packages are optional peers of phoenix-ui, so the application that
+shows a terminal depends on them. A screen gives `phx-terminal` a `PhxPipeDuplex` over
+`KeelPipes.open` with `once`, and closes it when the screen is destroyed.
 
-- `keel-terminal` takes a `KeelDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
+- `phx-terminal` takes a `PhxDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
   signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is
   the host's, and so is the session: the widget never closes it on its own. xterm.js is loaded when
   the first terminal is drawn. What the terminal prints is hostile: the operating system commands
   that set the title, write the clipboard (OSC 52) or hide a link behind other text (OSC 8) are
   swallowed, and a link opens only for `http` and `https`, in a new tab without an opener.
 
-  A session has an xterm.js instance of its own, which speaks to its `KeelDuplex` and to no other. A
+  A session has an xterm.js instance of its own, which speaks to its `PhxDuplex` and to no other. A
   new `duplex` and `retry()` dispose of the instance with its queue of unparsed output and start a
   clean one, and an open question about a paste is withdrawn. A host that restarts a session without
-  being asked by `retry()` hands over a new `KeelDuplex`.
+  being asked by `retry()` hands over a new `PhxDuplex`.
 
   Pasted text loses its control characters except tabs and line breaks. Text with a line break is
   confirmed first: the dialog shows all of it, wrapped and scrolled but never cut, with ↵ after each

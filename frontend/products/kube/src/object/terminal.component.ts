@@ -15,17 +15,17 @@ import { KeelDates, KeelI18n, KeelPipes } from '@globalart/keel/client';
 import type { CallError } from '@globalart/keel/meta';
 import { describeError, injectKeelViewContext } from '@globalart/keel/renderer';
 import {
-  KeelPipeDuplex,
-  KeelTerminalComponent,
-  type KeelTerminalSize,
-} from '@globalart/keel/terminal';
-import {
   PhxBannerComponent,
   PhxButtonComponent,
   PhxPanelComponent,
   PhxSelectComponent,
   type PhxSelectOption,
 } from '@globalart/phoenix-ui';
+import {
+  PhxPipeDuplex,
+  PhxTerminalComponent,
+  type PhxTerminalSize,
+} from '@globalart/phoenix-ui/terminal';
 import { injectAside } from '../shared/aside';
 import { TIME } from '../shared/time';
 import { mainContainer } from '../workload/format';
@@ -53,7 +53,7 @@ function reachable(containers: readonly ObjectContainer[]): ObjectContainer[] {
 @Component({
   selector: 'keel-kube-pod-terminal',
   imports: [
-    KeelTerminalComponent,
+    PhxTerminalComponent,
     PhxBannerComponent,
     PhxButtonComponent,
     PhxPanelComponent,
@@ -119,9 +119,9 @@ function reachable(containers: readonly ObjectContainer[]): ObjectContainer[] {
           @if (ending(); as ending) {
             <phx-banner class="ending" status="warning" role="status">{{ ending }}</phx-banner>
           }
-          <keel-terminal [duplex]="duplex" [retryText]="t(keys.open)">
+          <phx-terminal [duplex]="duplex" [retryText]="t(keys.open)">
             {{ t(keys.idle) }}
-          </keel-terminal>
+          </phx-terminal>
         } @else {
           <p class="idle">{{ t(keys.idle) }}</p>
         }
@@ -181,7 +181,7 @@ export class KubePodTerminalComponent {
   protected readonly editClusterKey = OBJECT_KEYS.editCluster;
   protected readonly switchedOff = TERMINAL_OFF_REASON;
 
-  readonly duplex = signal<KeelPipeDuplex | null>(null);
+  readonly duplex = signal<PhxPipeDuplex<CallError> | null>(null);
   readonly used = computed(() => this.duplex() !== null);
   readonly live = computed(() => {
     const duplex = this.duplex();
@@ -246,9 +246,7 @@ export class KubePodTerminalComponent {
     }
     this.refusal.set(null);
     this.duplex.set(
-      new KeelPipeDuplex((size) =>
-        this.pipes.open(POD_TERMINAL, this.params(size), { once: true }),
-      ),
+      new PhxPipeDuplex((size) => this.pipes.open(POD_TERMINAL, this.params(size), { once: true })),
     );
   }
 
@@ -273,13 +271,13 @@ export class KubePodTerminalComponent {
     return this.i18n.t(key, params);
   }
 
-  private giveUp(duplex: KeelPipeDuplex): void {
+  private giveUp(duplex: PhxPipeDuplex<CallError>): void {
     this.refusal.set(duplex.error());
     this.openedAt.set(null);
     this.duplex.set(null);
   }
 
-  private params(size: KeelTerminalSize): Record<string, unknown> {
+  private params(size: PhxTerminalSize): Record<string, unknown> {
     return {
       id: this.pod(),
       container: this.container(),
