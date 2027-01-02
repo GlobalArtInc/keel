@@ -7,8 +7,6 @@ const ENTRY_POINTS = [
   'client',
   'forms',
   'renderer',
-  'log',
-  'diff',
   'terminal',
   'shell',
   'testing',
