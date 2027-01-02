@@ -437,7 +437,7 @@ impl<'d> Aside<'d> {
                     return Ok(());
                 }
                 Err(Errno::EXIST) => {}
-                Err(error) => return Err(error.into()),
+                Err(error) => return Err(unmoved(error)),
             }
         }
         Err(io::Error::new(
@@ -445,6 +445,19 @@ impl<'d> Aside<'d> {
             format!("a directory is in the way, and {ASIDE_TRIES} were moved aside before it"),
         ))
     }
+}
+
+fn unmoved(error: Errno) -> io::Error {
+    let reason = io::Error::from(error);
+    if !matches!(error, Errno::INVAL | Errno::XDEV) {
+        return reason;
+    }
+    io::Error::new(
+        reason.kind(),
+        format!(
+            "this directory is in the way, and the panel cannot move it aside on its file system; move it to another place yourself and restore again ({reason})"
+        ),
+    )
 }
 
 fn aside_of(name: &OsStr, day: &str, attempt: u32) -> OsString {
@@ -789,6 +802,22 @@ mod tests {
         clear(&parent, name, &mut Aside::on(DAY)).unwrap();
         assert!(fs::symlink_metadata(site.path().join(name)).is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_directory_its_file_system_cannot_move_is_left_to_the_administrator() {
+        for (error, is_explained) in [
+            (Errno::INVAL, true),
+            (Errno::XDEV, true),
+            (Errno::ACCESS, false),
+        ] {
+            let bare = io::Error::from(error);
+            let told = unmoved(error);
+            assert_eq!(told.kind(), bare.kind());
+            let text = told.to_string();
+            assert!(text.contains(&bare.to_string()), "{text}");
+            assert_eq!(text.contains("move it to another place"), is_explained);
+        }
     }
 
     #[test]
