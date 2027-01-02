@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
+use std::os::unix::fs::{
+    DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown,
+};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
@@ -552,6 +554,19 @@ impl<'a> Setup<'a> {
         }
         self.still(found, found.content())?;
         self.take_away(found.file)
+    }
+
+    pub fn remove_socket(&mut self, socket: &str) -> Result<(), Fault> {
+        let path = self.path(socket);
+        let is_there = match fs::symlink_metadata(&path) {
+            Ok(found) => found.file_type().is_socket(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(source) => return Err(at(&path)(source)),
+        };
+        if !is_there || !self.plan(&format!("remove {socket}")) {
+            return Ok(());
+        }
+        gone(fs::remove_file(&path)).map_err(at(&path))
     }
 
     pub fn withdraw(&mut self, found: &Found, service: &Service) -> Result<(), Fault> {

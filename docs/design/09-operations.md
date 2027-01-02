@@ -694,6 +694,9 @@ mail and does not send any.
   which one visitor would bring on all; the client counts the failures itself, by the address of the visitor
   and by the mailbox. It raises `mail_max_userip_connections` of IMAP to 50 unless the server allows at least as
   much.
+- dovecot leaves the socket of that penalty, `/run/dovecot/anvil-auth-penalty`, behind when it stops. Nobody
+  listens on it then, and a login process that finds it tries it for five seconds, in which nobody signs in.
+  So the setup removes it before the restart.
 - dovecot does not start while `/run/keel-mail` is missing. So the setup makes the directories before it
   restarts dovecot, and the uninstaller takes the file away before the directories.
 - The setup restarts dovecot for this file, together with what else has changed, and only once. When dovecot

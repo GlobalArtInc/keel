@@ -42,7 +42,7 @@ fi
 # shellcheck source=hack/mail-stand/webmail-lib.sh
 . ./webmail-lib.sh
 
-SILENCE=8000
+SILENCE=4000
 WATCH=
 
 expect_delivered() {

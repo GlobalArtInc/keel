@@ -928,6 +928,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs::{self, Permissions};
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::net::UnixListener;
     use std::path::PathBuf;
     use std::process::Command;
     use std::sync::{MutexGuard, PoisonError};
@@ -1172,6 +1173,13 @@ fi
 
         fn remove(&self, path: &str) {
             fs::remove_file(self.path(path)).unwrap();
+        }
+
+        fn leave_the_penalty(&self) -> PathBuf {
+            let socket = self.path("run/dovecot/anvil-auth-penalty");
+            fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            drop(UnixListener::bind(&socket).unwrap());
+            socket
         }
 
         fn run(&self, asked: Asked) -> Result<Vec<String>, Fault> {
@@ -1681,7 +1689,9 @@ start keel-webmail.service
         for broken in ["late-webmail", "restart-fails", "tmpfiles-fails"] {
             let room = Room::with_mail();
             room.put(broken, "");
+            let penalty = room.leave_the_penalty();
             let refused = room.run(APPLY).unwrap_err();
+            assert_eq!(penalty.exists(), broken != "restart-fails", "{broken}");
             assert!(
                 matches!(&refused, Fault::Refused { key: "webmail", detail } if detail.contains("the mail is set up")),
                 "{broken}: {refused:?}"
@@ -1719,8 +1729,11 @@ start keel-webmail.service
             room.remove(file);
         }
         room.put("limit", "100");
+        let penalty = room.leave_the_penalty();
         assert_eq!(room.json()["refusal"], Value::Null);
+        assert!(penalty.exists());
         room.run(APPLY).unwrap();
+        assert!(!penalty.exists());
         assert_eq!(
             room.read("log"),
             "systemd-tmpfiles --create /etc/tmpfiles.d/keel-webmail.conf\nrestart dovecot.service\npostqueue -f\nenable keel-webmail.service\nstart keel-webmail.service\n"

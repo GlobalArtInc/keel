@@ -46,6 +46,7 @@ const UNIT_FILE: &str = "/etc/systemd/system/keel-webmail.service";
 const UNIT_TEXT: &str = include_str!("../../../../../deploy/systemd/keel-webmail.service");
 const READY: &str = "/etc/keel-webmail/ready";
 
+const PENALTY: &str = "/run/dovecot/anvil-auth-penalty";
 const TMPFILES: &str = "systemd-tmpfiles";
 const LIMIT: &str = "mail_max_userip_connections";
 const FOR_IMAP: &str = "protocol=imap";
@@ -91,7 +92,13 @@ impl Webmail {
         setup.own_file(CONFIG, FOR_THE_CLIENT)?;
         setup.write(&self.unit, UNIT_TEXT.as_bytes(), PLAIN, Some(&UNIT))?;
         self.make_the_folders_of_the_sockets(setup)?;
-        self.open_dovecot(setup)
+        self.open_dovecot(setup)?;
+        if let Err(fault) = setup.remove_socket(PENALTY) {
+            setup.say(&format!(
+                "nobody signs in for five seconds after the restart of dovecot: {fault}"
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn take_back(&self, setup: &mut Setup<'_>) -> Result<bool, Fault> {
