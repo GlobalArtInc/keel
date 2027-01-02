@@ -235,6 +235,16 @@ const TO_HTTPS: &str = r#"    if ($scheme = https) {
     }
 "#;
 
+const OWN_COOKIE: &str = r#"    if ($keel_cookie ~ "^(?:(.*?); *__Host-(?:Http-)?keel_(?:session|mail_known|mail)=[^;]*(.*)|__Host-(?:Http-)?keel_(?:session|mail_known|mail)=[^;]*(?:; *)?(.*))$") {
+        set $keel_cookie "$1$2$3";
+    }
+"#;
+
+const COOKIES_LEFT: &str = r#"    if ($keel_cookie ~ "(?:^|; *)__Host-(?:Http-)?keel_(?:session|mail_known|mail)=") {
+        set $keel_cookie "";
+    }
+"#;
+
 fn block(site: &Site, tls: &str, acme: &str, port: u16) -> String {
     let home = site.home("alice").display().to_string();
     let (set, to_https) = if tls.is_empty() {
@@ -242,13 +252,15 @@ fn block(site: &Site, tls: &str, acme: &str, port: u16) -> String {
     } else {
         ("    set $keel_to_https on;\n", TO_HTTPS)
     };
+    let own = OWN_COOKIE.repeat(4);
     format!(
         r#"server {{
     listen 80;
     listen [::]:80;
 {tls}    server_name {DOMAIN} {ALIAS};
 {set}    disable_symlinks if_not_owner from={home};
-    client_max_body_size 100m;
+    set $keel_cookie $http_cookie;
+{own}{COOKIES_LEFT}    client_max_body_size 100m;
     set $keel_upgrade "";
     set $keel_connection close;
     if ($http_upgrade ~* "^websocket$") {{
@@ -267,6 +279,7 @@ fn block(site: &Site, tls: &str, acme: &str, port: u16) -> String {
         proxy_http_version 1.1;
         proxy_read_timeout 300s;
         proxy_set_header Host $host;
+        proxy_set_header Cookie $keel_cookie;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Host $host;

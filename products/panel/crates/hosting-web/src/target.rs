@@ -62,10 +62,13 @@ fn is_shared(address: Ipv4Addr) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use keel::client::SESSION_COOKIE;
     use minijinja::{Environment, ErrorKind, UndefinedBehavior};
+    use regex::Regex;
 
     use super::*;
 
+    const FORMER_SESSION_COOKIE: &str = "__Host-keel_session";
     const TEMPLATE: &str = include_str!("../templates/panel/nginx-site.conf.j2");
 
     const ADMITTED: [(&str, u16); 12] = [
@@ -183,6 +186,80 @@ mod tests {
         assert!(at("set $keel_to_https on;") < own, "{block}");
         assert!(own < at("if ($scheme = https) {"), "{block}");
         assert!(own < at("if ($keel_to_https = on) {"), "{block}");
+    }
+
+    fn passed_on(block: &str, sent: &str) -> String {
+        let quoted = |line: &str| {
+            let (_, rest) = line.split_once('"').expect("an opening quote");
+            rest.rsplit_once('"').expect("a closing quote").0.to_owned()
+        };
+        let mut lines = block
+            .lines()
+            .skip_while(|line| *line != "    set $keel_cookie $http_cookie;");
+        lines.next().expect("the cookies of the request");
+        let mut cookies = sent.to_owned();
+        while let Some(line) = lines.next() {
+            if !line.starts_with("    if ($keel_cookie ~ ") {
+                break;
+            }
+            let pattern = Regex::new(&quoted(line)).expect("a pattern");
+            let change = quoted(lines.next().expect("the change"));
+            if let Some(found) = pattern.captures(&cookies) {
+                let mut changed = String::new();
+                found.expand(&change, &mut changed);
+                cookies = changed;
+            }
+            assert_eq!(lines.next(), Some("    }"));
+        }
+        cookies
+    }
+
+    #[test]
+    fn a_site_is_sent_its_own_cookies_as_they_came_and_none_of_the_panel() {
+        let forwarding = served(json!({ "address": "127.0.0.1", "port": 3000, "own_body": false }));
+        let mut php = vars(Value::Null);
+        php["socket"] = json!("/run/php/a.sock");
+        let php = rendered(php);
+        for (block, sends, passes) in [
+            (
+                forwarding.expect("a block that forwards"),
+                "        proxy_set_header Cookie $keel_cookie;\n",
+                "        proxy_pass ",
+            ),
+            (
+                php.expect("a block with PHP"),
+                "        fastcgi_param HTTP_COOKIE $keel_cookie if_not_empty;\n",
+                "        fastcgi_pass ",
+            ),
+        ] {
+            assert!(block.contains(sends) && block.contains(passes), "{block}");
+            for name in [SESSION_COOKIE, FORMER_SESSION_COOKIE]
+                .into_iter()
+                .chain(["__Host-keel_mail", "__Host-keel_mail_known"])
+            {
+                for (sent, kept) in [
+                    ("", ""),
+                    ("a=1; b=\"2 3\";c==", "a=1; b=\"2 3\";c=="),
+                    ("OWN=x", ""),
+                    ("OWN=x; a=1;  b=2", "a=1;  b=2"),
+                    ("a=1; OWN=x; b=2", "a=1; b=2"),
+                    ("a=1;OWN=", "a=1"),
+                    ("OWN=x; OWN=y; a=OWN; OWN=z", "a=OWN"),
+                    ("aOWN=x; OWN_2=y", "aOWN=x; OWN_2=y"),
+                ] {
+                    let (sent, kept) = (sent.replace("OWN", name), kept.replace("OWN", name));
+                    assert_eq!(passed_on(&block, &sent), kept, "{sent}");
+                }
+            }
+            let all = format!(
+                "{SESSION_COOKIE}=a; x=1; {FORMER_SESSION_COOKIE}=b; __Host-keel_mail=c; y=2; __Host-keel_mail_known=d"
+            );
+            assert_eq!(passed_on(&block, &all), "x=1; y=2");
+            let many = format!("a=1; {}", format!("{SESSION_COOKIE}=x; ").repeat(9));
+            assert!(!passed_on(&block, &many).contains(SESSION_COOKIE));
+        }
+        let plain = served(Value::Null).expect("a block of files");
+        assert!(!plain.contains("keel_cookie"), "{plain}");
     }
 
     #[test]

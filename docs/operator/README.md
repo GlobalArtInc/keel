@@ -1306,8 +1306,9 @@ not stay, and an update never returns to a version older than the previous one.
 After an update the panel writes the files `keel-panel-*.conf` of the sites anew, for nginx and php-fpm.
 Lines added to them by hand are not kept: before the update move them into the configuration of the site
 or into a template of your own. A `panel/nginx-site.conf.j2` of your own under `/etc/keel/templates` stays
-in force, so compare it with the one of the new version and bring it up to date. Only a site on https
-whose certificate the panel does not hold keeps its file, until you upload that certificate to the panel.
+in force, so compare it with the one of the new version and bring it up to date; the lines with
+`$keel_cookie` pass a site its own cookies. Only a site on https whose certificate the panel does not hold
+keeps its file, until you upload that certificate to the panel.
 
 A site with a certificate sends http to https by itself. To keep a site open over http as well, for one
 when a firewall closes port 443, add `set $keel_to_https off;` to the configuration of the site.

@@ -4118,6 +4118,11 @@ overrides of the site stand before both, so a `location ~ \.phar$` of an adminis
 `location` by prefix needs `^~` for that. A site that forwards has no such rule: its application gets
 these requests.
 
+The server block of a site that runs PHP or forwards passes on the cookies of the site alone: the header
+`Cookie` goes without the session of Keel, under its present and its former name, and without the two
+cookies of the webmail. The others keep their text and their order, and a request with none left goes
+without the header. A header that still holds one of the four after four passes is dropped whole.
+
 At every start `hosting-web` renders the files of the sites that are there once more in the
 background, so a site made by an older version gets the template of the new one without an edit. A
 file that is already current costs neither a check nor a reload, except that nginx is reloaded once
@@ -4138,12 +4143,12 @@ case. A site whose TLS stands in a `panel/nginx-site.conf.j2` of the operator st
 until the certificate is uploaded to the panel.
 
 A block that was refused stays as it was and is tried again after 30 seconds and then at growing
-intervals, up to an hour. Where the block in force does not check the document root, or serves files
-without the 404 for the sources of PHP, the log says so at the level of an error with the domain, and
-the problem `hosting.site.outdated`, critical and for the admins alone, names the site and the
-reason. It closes with the next poll after a block of the site was accepted, by a retry or by an
-edit, or after the site was deleted. A site whose block is not on the host has no such problem, even
-when its user is missing too. While the agent does not answer at all, nothing is known of the blocks:
+intervals, up to an hour. Where the block in force does not check the document root, serves files
+without the 404 for the sources of PHP or lacks the lines for the cookies above, the log says so at the
+level of an error with the domain, and the problem `hosting.site.outdated`, critical and for the admins
+alone, names the site and the reason. It closes with the next poll after a block of the site was
+accepted, by a retry or by an edit, or after the site was deleted. A site whose block is not on the host
+has no such problem, even when its user is missing too. While the agent does not answer at all, nothing is known of the blocks:
 the log says that, and the open problems stand. A `panel/nginx-site.conf.j2` an operator placed under
 `/etc/keel/templates` wins over the new text and has to be brought up to date by hand.
 

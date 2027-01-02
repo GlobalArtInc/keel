@@ -71,9 +71,15 @@ async fn an_override_is_rendered_into_the_server_block_and_the_pool_and_answered
     let vhost = read(&site.vhost(DOMAIN));
     assert!(
         vhost.contains(&format!(
-            "disable_symlinks if_not_owner from={};\n    client_max_body_size 64m;\n\n    location /status {{\n        return 204;\n    }}\n\n",
+            "disable_symlinks if_not_owner from={};\n    set $keel_cookie $http_cookie;\n",
             site.home("alice").display()
         )),
+        "{vhost}"
+    );
+    assert!(
+        vhost.contains(
+            "        set $keel_cookie \"\";\n    }\n    client_max_body_size 64m;\n\n    location /status {\n        return 204;\n    }\n\n"
+        ),
         "{vhost}"
     );
     let pool = read(&site.pool(DOMAIN));

@@ -35,6 +35,16 @@ const CERTS: &str = "certs";
 const SERVES_FILES: &str = "    location ~ /\\.(?!well-known/) {\n";
 const NO_SOURCES: &str =
     "    location ~* \\.(php[0-9]*|phtml|pht|phps|phar)$ {\n        return 404;\n    }\n";
+const PASSES_ON: [(&str, &str); 2] = [
+    (
+        "        fastcgi_pass ",
+        "        fastcgi_param HTTP_COOKIE $keel_cookie if_not_empty;\n",
+    ),
+    (
+        "        proxy_pass ",
+        "        proxy_set_header Cookie $keel_cookie;\n",
+    ),
+];
 const DROP_IN_PREFIX: &str = "keel-panel-";
 const SOCKETS: &str = "/run/php";
 const MODE: &str = "0644";
@@ -1245,7 +1255,11 @@ fn checks_links(block: &str, home: &str) -> bool {
 }
 
 fn unguarded(block: &str, home: &str) -> bool {
-    !checks_links(block, home) || (block.contains(SERVES_FILES) && !block.contains(NO_SOURCES))
+    !checks_links(block, home)
+        || (block.contains(SERVES_FILES) && !block.contains(NO_SOURCES))
+        || PASSES_ON
+            .iter()
+            .any(|(pass, guard)| block.contains(pass) && !block.contains(guard))
 }
 
 fn forwards(row: &site::Model) -> bool {
@@ -1345,6 +1359,18 @@ mod tests {
         ));
         assert!(unguarded(&format!("{check}{SERVES_FILES}"), home));
         assert!(unguarded(&format!("{SERVES_FILES}{NO_SOURCES}"), home));
+    }
+
+    #[test]
+    fn a_block_that_passes_requests_on_needs_the_cookies_without_those_of_the_panel() {
+        let home = "/home/alice";
+        let check = format!("    {}\n", link_check(home));
+        for (pass, guard) in PASSES_ON {
+            let bare = format!("{check}{pass}somewhere;\n");
+            assert!(unguarded(&bare, home), "{bare}");
+            let guarded = format!("{check}{guard}{pass}somewhere;\n");
+            assert!(!unguarded(&guarded, home), "{guarded}");
+        }
     }
 
     #[test]
