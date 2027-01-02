@@ -10,6 +10,7 @@ mod lifecycle;
 mod messages;
 mod poll;
 mod problems;
+mod prune;
 mod sender;
 mod started;
 mod templates;
@@ -36,6 +37,7 @@ pub use functions::{
 pub use lifecycle::{Dropped, drop_account};
 pub use messages::Note;
 pub use poll::{JOB_ID as POLL_JOB, SCHEDULE as POLL_SCHEDULE};
+pub use prune::{DAYS as DELIVERY_DAYS, JOB_ID as PRUNE_JOB};
 pub use sender::{LADDER, MAX_ATTEMPTS, PROBLEM_KEY as DELIVERY_FAILED};
 pub use templates::{
     ERROR_PLACEHOLDER as ERROR_TEMPLATE_PLACEHOLDER, ERROR_TWICE as ERROR_TEMPLATE_TWICE,
@@ -97,6 +99,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn Texts>()
         .require::<dyn OutboxSubscriber>()
         .contribute(poll::job(sources.clone()))
+        .contribute(prune::job())
         .contribute(AccountLifecycle::new().on_delete(lifecycle::forget))
         .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
         .contribute(
@@ -190,7 +193,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_module_registers_its_functions_hides_the_internal_ones_and_contributes_the_poll_job() {
+    fn the_module_registers_its_functions_hides_the_internal_ones_and_contributes_its_jobs() {
         let mut registrar = Registrar::new(MODULE.id);
         (MODULE.init)(&mut registrar).expect("init registers");
         let registrations = registrar
@@ -318,7 +321,10 @@ mod tests {
             .of::<super::super::cron::api::CronJob>()
             .map(|job| (job.id(), job.schedule()))
             .collect();
-        assert_eq!(jobs, [(POLL_JOB, POLL_SCHEDULE)]);
+        assert_eq!(
+            jobs,
+            [(POLL_JOB, POLL_SCHEDULE), (PRUNE_JOB, prune::SCHEDULE)]
+        );
         let widgets: Vec<(&str, Option<u32>)> = registrations
             .contributions
             .of::<DashboardWidget>()

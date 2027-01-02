@@ -155,11 +155,13 @@ async fn step(started: &Started, seq: &mut u64) -> Result<usize> {
 }
 
 pub async fn run(started: Arc<Started>) {
-    let mut seq = match cursor(&started.db).await {
-        Ok(seq) => seq,
-        Err(error) => {
-            tracing::error!(error = %error, "the channels cursor could not be read; starting from the beginning");
-            0
+    let mut seq = loop {
+        match cursor(&started.db).await {
+            Ok(seq) => break seq,
+            Err(error) => {
+                tracing::error!(error = %error, "the channels cursor could not be read; retrying");
+                tokio::time::sleep(RETRY_PAUSE).await;
+            }
         }
     };
     let mut latest = started.subscriber.latest();

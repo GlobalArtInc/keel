@@ -1,0 +1,1 @@
+DROP INDEX notify_delivery_created_at;

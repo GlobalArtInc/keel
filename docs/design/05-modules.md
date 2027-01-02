@@ -1243,7 +1243,10 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   own alone. So does a token created in the session a login key opened: it is the work of the person
   who entered, not of the token that issued the key.
 - Sessions can be listed and revoked, `auth.session.list` and `auth.session.revoke`, each
-  principal its own below `reseller`; revoking a session takes its `su` child. The password
+  principal its own below `reseller`; revoking a session takes its `su` child. The daily job
+  `auth.session.prune`, at 02:30, deletes a session 90 days after it ended, revoked or timed out, and
+  a session with a `su` child only once the child is gone; the last sign-in `auth.method.list` shows
+  for a method is that of the sessions still kept. The password
   policy refuses a password shorter than `auth.password.min_length` or equal to the login. The
   lockout counts failures per `(login, client address)` pair: `auth.lockout.threshold` failures
   within `auth.lockout.minutes` lock that pair alone, so an attacker locks only its own address
@@ -1744,6 +1747,10 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   sender, and the last pause, 12h, repeats from then on; a written outcome forgets the pause. So a
   failure of the database loses no mail however long it lasts, and a row that can never be written is
   sent twice a day and not at every poll. `webhooks` does the same.
+- The daily job `notify.delivery.prune`, at 02:20, deletes the rows of `notify_delivery` created more
+  than 30 days ago, whatever their state; messages and problems stay. A consumer that cannot read its
+  cursor waits and reads it again, here and in `webhooks`, since a start from the first event would
+  send what the pruning forgot.
 - A delivery to one recipient, since M5: the internal `notify.send_to { principal, template,
   params, unverified? }` resolves the principal's address through `AddressSource`, read at call
   time and not declared, so `notify` boots without `auth`, refuses an unconfirmed address unless
@@ -1803,6 +1810,11 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   attempt, so a subscription whose subscriber is below `admin` or unknown posts to no private address
   and its deliveries name the reason in `lastError`. An administrator who wants a client's events at
   a private address places the subscription in the client's account as its own.
+- The daily job `webhook.delivery.prune`, at 02:10, deletes the rows of `webhook_delivery` created
+  more than 30 days ago, whatever their state, and clears `webhook.dead_letter` of a subscription with
+  no delivery given up left to retry. Like the other two jobs of this kind, `auth.session.prune` and
+  `notify.delivery.prune`, it deletes a thousand rows at a time, each batch on its own, so a run cut
+  short loses nothing and the next one goes on. No job deletes from `audit_call`.
 - Delivery reads the outbox at-least-once with its own cursor, `webhook_cursor`, through
   `OutboxSubscriber`, one delivery per enabled subscription whose masks match the event type and
   whose scope admits the event's subject ([02-functions.md](02-functions.md)). An event another

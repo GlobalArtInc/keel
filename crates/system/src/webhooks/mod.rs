@@ -5,6 +5,7 @@ mod functions;
 mod lifecycle;
 mod masks;
 mod peer;
+mod prune;
 mod sender;
 mod signature;
 mod started;
@@ -29,6 +30,7 @@ pub use functions::subscriptions::{
 };
 pub use lifecycle::{Dropped, drop_account};
 pub use peer::HEADER as PEER_HEADER;
+pub use prune::{DAYS as DELIVERY_DAYS, JOB_ID as PRUNE_JOB};
 pub use sender::{
     ACCOUNT_PLACES, ERROR_INSTANCE, LADDER, LINK_PLACES, MAX_ATTEMPTS, PLACES,
     PROBLEM_KEY as DEAD_LETTER,
@@ -75,6 +77,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn SettingsSource>()
         .contribute(AccountLifecycle::new().on_delete(lifecycle::forget))
         .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
+        .contribute(prune::job())
         .contribute(
             SettingDef::new(PRIVATE_TARGETS_KEY, schema_for!(bool))
                 .default(false)
