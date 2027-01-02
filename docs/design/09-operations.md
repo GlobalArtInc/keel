@@ -702,7 +702,8 @@ mail and sends it.
   a process.
 - A search by sender, recipient, subject or date reads what dovecot keeps of every letter anyway. A search by
   the text of letters needs the index of `dovecot-flatcurve`, which `90-keel-panel.conf` turns on with
-  `fts_autoindex = no`: nothing is indexed at delivery, dovecot indexes a folder at the first search by text in
+  `fts_autoindex = no` and `fts_search_add_missing = body-search-only`, where Debian says `yes` to both:
+  nothing is indexed at delivery or by a search of the headers, dovecot indexes a folder at the first search by text in
   it and what has arrived since at the next one, and it finds words by their beginning and not by a part in the
   middle. The same file adds `X-TEXT-INDEX` to what IMAP says it can, which is how the client knows that it
   may search by text; on a server whose setup has not run since, the client answers that it cannot. The index

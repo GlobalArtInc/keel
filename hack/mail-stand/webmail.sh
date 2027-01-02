@@ -465,21 +465,23 @@ puts_a_russian_letter() {
     'Протокол собрания: ёлка поставлена.' | doveadm save -u "$SOUGHT" -m INBOX
 }
 home_of_the_sought() { doveadm user -f home "$SOUGHT"; }
+databases_of() { find "$1" -path '*/fts-flatcurve/*' -name iamglass; }
 has_no_index() {
   local home found
-  home=$(home_of_the_sought) && [ -d "$home" ] && found=$(find "$home" -type d -name fts-flatcurve) \
-    && [ -z "$found" ]
+  home=$(home_of_the_sought) && [ -d "$home" ] && found=$(databases_of "$home") && [ -z "$found" ]
 }
 has_an_index() {
   local home
-  home=$(home_of_the_sought) && find "$home" -type d -name fts-flatcurve | grep .
+  home=$(home_of_the_sought) && databases_of "$home" | grep .
 }
-finds_by_text() {
+finds_by() {
   local said
-  said=$(STAND_PASSWORD=${PASSWORDS[$SOUGHT]} python3 -I client.py search "$SOUGHT" "$1") || return 1
-  echo "$1: $said"
-  [ "$said" = "found $2" ]
+  said=$(STAND_PASSWORD=${PASSWORDS[$SOUGHT]} python3 -I client.py search "$SOUGHT" "$1" "$2") \
+    || return 1
+  echo "$1 $2: $said"
+  [ "$said" = "found $3" ]
 }
+finds_by_text() { finds_by TEXT "$@"; }
 takes_the_index_with_it() {
   local home id
   home=$(home_of_the_sought) && [ -d "$home" ] || return 1
@@ -491,7 +493,8 @@ takes_the_index_with_it() {
 searched() {
   must T1 "a mailbox with a letter in Russian" "made" "it is not" makes_a_mailbox_to_search || return 1
   must T1 "the letter" "saved" "it is not" puts_a_russian_letter || return 1
-  verdict T1 "the mailbox before a search" "its letters are not indexed" "they are" has_no_index
+  verdict T1 "a search by the subject" "the letter is found" "it is not" finds_by SUBJECT minutes 1
+  verdict T1 "the mailbox after it" "its letters are not indexed" "they are" has_no_index
   verdict T1 "a search over IMAP for a word of the text, in capitals" "the letter is found" "it is not" \
     finds_by_text ПРОТОКОЛ 1
   verdict T1 "the index of the text" "built by that search" "it is not there" has_an_index

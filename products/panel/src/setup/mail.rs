@@ -227,6 +227,7 @@ mail_plugins {
   fts_flatcurve = yes
 }
 fts_autoindex = no
+fts_search_add_missing = body-search-only
 fts_search_read_fallback = no
 fts_search_timeout = 12s
 language_filters = lowercase normalizer-icu
