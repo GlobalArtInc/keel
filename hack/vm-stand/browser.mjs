@@ -46,9 +46,24 @@ function secret(value) {
   return value;
 }
 
+function lookedUp(held, key) {
+  if (typeof held?.[key] === 'string') {
+    return held[key];
+  }
+  const parts = key.split('.');
+  for (let taken = 1; taken < parts.length; taken += 1) {
+    const inner = held?.[parts.slice(0, taken).join('.')];
+    const found = typeof inner === 'object' && lookedUp(inner, parts.slice(taken).join('.'));
+    if (found) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
 function word(key) {
-  const found = key.split('.').reduce((held, part) => held?.[part], messages);
-  if (typeof found !== 'string') {
+  const found = lookedUp(messages, key);
+  if (found === undefined) {
     throw new Error(`the Russian catalogue has no ${key}`);
   }
   return found;
