@@ -24,7 +24,8 @@ with the panel alone, which keel backup fetch and keel restore bring back. Two c
 disk then restore all sites: one to the end, one with the panel killed while a site unpacks.
 Everything is judged by content: see inside.sh.
 
-It needs \$STAND_KEEL, a directory with the binary keel, built with the product panel, and the
+It needs \$STAND_KEEL, a directory with the binary keel, built with the product panel and the feature access, which brings
+the schedule, and the
 directory deploy, and docker and the aws command. Output goes to \$STAND_OUT: results.md,
 results.txt and logs/. --fetch only downloads and verifies the image.
 EOF

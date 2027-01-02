@@ -66,10 +66,10 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Build keel with panel
+      - name: Build keel with panel and the tasks by the clock
         run: |
           mkdir -p "$STAND_KEEL/deploy"
-          cargo build -p keel-bin --no-default-features --features panel
+          cargo build -p keel-bin --no-default-features --features access
           cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/"
           cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
             deploy/config-sample.yaml deploy/systemd "$STAND_KEEL/deploy/"
