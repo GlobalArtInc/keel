@@ -31,7 +31,7 @@ import {
   type CannedAnswer,
   type CannedHome,
 } from '@globalart/keel/testing';
-import { isFractionLabel, thinned } from './home/chart';
+import { CHART_RANGES, isFractionLabel, thinned } from './home/chart';
 import { startRefresh } from './home/refresh';
 import { PhxToastService, PhxWidgetGridComponent } from '@globalart/phoenix-ui';
 import { Subject, of, throwError } from 'rxjs';
@@ -303,7 +303,8 @@ function ranges(element: HTMLElement): (string | null)[] {
 }
 
 function pickRange(element: HTMLElement, range: HomeRange): void {
-  element.querySelector<HTMLButtonElement>(`[role="radio"][data-range="${range}"]`)?.click();
+  const pills = element.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  pills[CHART_RANGES.indexOf(range)]?.click();
 }
 
 function overlay(selector: string): HTMLElement[] {
@@ -419,7 +420,7 @@ describe('the home dashboard', () => {
     expect(element.querySelectorAll('phx-widget-card phx-skeleton')).toHaveLength(0);
     expect(element.querySelectorAll('phx-prop')).toHaveLength(2);
     expect(element.querySelectorAll('keel-compact-table tbody tr')).toHaveLength(1);
-    expect(element.querySelector('[data-chart-summary] li')).not.toBeNull();
+    expect(element.querySelector('phx-chart ul li')).not.toBeNull();
     expect(element.textContent).toContain('Acme Ltd');
     expect(mock.homes).toEqual([{}]);
     expect(element.querySelector('phx-sparkline')).toBeNull();
@@ -719,8 +720,8 @@ describe('the home dashboard', () => {
     const pills = [...(resources?.querySelectorAll('[role="radio"]') ?? [])];
     expect(pills.map((pill) => pill.textContent?.trim())).toEqual(['Today', 'Week', '30 days']);
     expect(ranges(element)).toEqual(['true', 'false', 'false']);
-    const summary = [...(resources?.querySelectorAll('[data-chart-summary] li') ?? [])].map(
-      (line) => line.textContent?.trim(),
+    const summary = [...(resources?.querySelectorAll('phx-chart ul li') ?? [])].map((line) =>
+      line.textContent?.trim(),
     );
     expect(summary).toEqual([
       'demo.cpu: 3 % now, from 1 % to 3 %',

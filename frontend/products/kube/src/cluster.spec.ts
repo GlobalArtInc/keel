@@ -369,25 +369,39 @@ describe('the page of a cluster', () => {
 
   it('says that readings are missing inside the period and ends the axis at drawn ones', async () => {
     const points = without(2, 4);
-    const { text, find } = await render(FULL, {
+    const { text, find, chart } = await render(FULL, {
       answers: { [CLUSTER_LOAD]: ok({ ...LOAD, points }) },
     });
 
     expect(text('.load .gaps')).toBe('Part of this period has no readings');
     expect(find('.load .since')).toBeNull();
-    expect(text('.load .ends span:first-child')).toBe(drawnAt(points[0].at));
-    expect(text('.load .ends span:last-child')).toBe(drawnAt(points[3].at));
+    expect(chart()?.axisLabels()).toBe('ends');
+    expect(chart()?.labels()[0]).toBe(drawnAt(points[0].at));
+    expect(chart()?.labels().at(-1)).toBe(drawnAt(points[3].at));
   });
 
   it('says since when there are readings if the history starts inside the period', async () => {
     const points = without(0, 1);
-    const { text, find } = await render(FULL, {
+    const { text, find, chart } = await render(FULL, {
       answers: { [CLUSTER_LOAD]: ok({ ...LOAD, points }) },
     });
 
     expect(text('.load .since')).toBe(`Readings since ${drawnAt(points[2].at)}`);
     expect(find('.load .gaps')).toBeNull();
-    expect(text('.load .ends span:first-child')).toBe(drawnAt(points[2].at));
+    expect(chart()?.labels()[0]).toBe(drawnAt(points[2].at));
+  });
+
+  it('dots a single reading only and reads every line out', async () => {
+    const many = await render(FULL);
+    expect(many.chart()?.points()).toBe(false);
+    TestBed.resetTestingModule();
+
+    const { chart, element } = await render(FULL, {
+      answers: { [CLUSTER_LOAD]: ok({ ...LOAD, points: LOAD.points.slice(0, 1) }) },
+    });
+
+    expect(chart()?.points()).toBe(true);
+    expect(element.querySelectorAll('.load phx-chart ul li')).toHaveLength(2);
   });
 
   it('asks for the chosen period and drops a late answer', async () => {
