@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, BodyDataStream, Bytes, to_bytes};
+use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{
     ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
@@ -307,7 +307,7 @@ impl Mounted {
             return Err(Refusal::TooLarge);
         }
         let Some(length) = length.filter(|length| *length > SMALL) else {
-            let limit = self.mount.body_limit.min(SMALL);
+            let limit = length.unwrap_or(SMALL).min(self.mount.body_limit);
             return Ok((read(body, limit, self.patience.body).await?, None));
         };
         let place = self.large.seat(visitor.address).ok_or(Refusal::Full)?;
@@ -549,10 +549,24 @@ async fn serve(State(mounted): State<Mounted>, request: Request) -> Response {
 }
 
 async fn read(body: Body, limit: usize, patience: Duration) -> Result<Bytes, Refusal> {
-    timeout(patience, to_bytes(body, limit))
+    let reading = async {
+        let mut chunks = body.into_data_stream();
+        let mut bytes = Vec::<u8>::new();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|_| Refusal::TooLarge)?;
+            if chunk.len() > limit - bytes.len() {
+                return Err(Refusal::TooLarge);
+            }
+            if bytes.is_empty() {
+                bytes.reserve_exact(limit);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes.into())
+    };
+    timeout(patience, reading)
         .await
         .map_err(|_| Refusal::TooSlow)?
-        .map_err(|_| Refusal::TooLarge)
 }
 
 async fn stopping(drained: &mut watch::Receiver<bool>) {
@@ -1094,6 +1108,32 @@ mod tests {
         });
         let late = stub.ask(post(PEER, Some(LIMIT), never())).await;
         is_refused(&late, StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn a_body_that_comes_by_the_byte_holds_no_buffer_it_came_in() {
+        struct Buffer {
+            bytes: Vec<u8>,
+            _held: Arc<()>,
+        }
+        impl AsRef<[u8]> for Buffer {
+            fn as_ref(&self) -> &[u8] {
+                &self.bytes
+            }
+        }
+        let held = Arc::new(());
+        let buffers = held.clone();
+        let chunks = stream::iter(0..SMALL).map(move |_| {
+            assert_eq!(Arc::strong_count(&buffers), 2, "an earlier buffer is held");
+            let buffer = Bytes::from_owner(Buffer {
+                bytes: vec![b'x'; 8192],
+                _held: buffers.clone(),
+            });
+            Ok::<_, io::Error>(buffer.slice(..1))
+        });
+        let read = read(Body::from_stream(chunks), SMALL, LONG).await;
+        assert_eq!(read.expect("a body").len(), SMALL);
+        assert_eq!(Arc::strong_count(&held), 1);
     }
 
     #[tokio::test]
