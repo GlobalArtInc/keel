@@ -31,7 +31,7 @@ const ROUND = 150;
 const AFTER_RESIZE = 400;
 const ACTION_LIMIT = 8000;
 const LOAD_LIMIT = 45_000;
-const ROWS_TRIED = 5;
+const ROWS_TRIED = 10;
 const WIZARD_STEPS = 8;
 const SAMPLES = 25;
 
@@ -39,7 +39,8 @@ const MAIN = 'phx-layout keel-screen';
 const DIALOG = '[role="alertdialog"], .cdk-overlay-container [role="dialog"]';
 const ASIDE = 'keel-aside section[role="dialog"]';
 const OVERLAYS = '[role="alertdialog"]:visible, [role="dialog"]:visible, [role="menu"]:visible';
-const ROWS = `${MAIN} [role="row"]:has(.kebab)`;
+const ROWS = `${MAIN} [role="row"]:has([role="cell"], [role="gridcell"])`;
+const KEBAB = '.kebab:visible';
 
 function flatten(messages, prefix, into) {
   for (const [key, value] of Object.entries(messages)) {
@@ -181,7 +182,8 @@ const funcOf = (url) => decodeURIComponent(pathOf(url).split('/').pop());
 
 await context.route(/\/api\/v1\/(call|x)\//, async (route) => {
   const func = funcOf(route.request().url());
-  if (modes.size === 0 || ALLOWED_WRITES.has(func) || modes.get(func) === 'read') {
+  const streamed = pathOf(route.request().url()).startsWith('/api/v1/x/');
+  if (streamed ? route.request().method() === 'GET' : modes.size === 0 || ALLOWED_WRITES.has(func) || modes.get(func) === 'read') {
     await route.continue();
     return;
   }
@@ -215,7 +217,11 @@ page.on('response', async (response) => {
   }
   try {
     const body = await response.json();
-    answers.set(funcOf(response.url()), body.data);
+    const func = funcOf(response.url());
+    const held = answers.get(func);
+    if (!Array.isArray(held?.data) || body.data?.data?.length >= held.data.length) {
+      answers.set(func, body.data);
+    }
   } catch (error) {
     if (!/No resource with given identifier|Target closed|navigation/.test(error.message)) {
       current?.notes.push(`the answer of ${path} was not read: ${error.message}`);
@@ -290,6 +296,10 @@ async function measure() {
             if (node.hasAttribute(host)) {
               return node;
             }
+          }
+          const author = document.querySelector(`[${host}]`);
+          if (author !== null) {
+            return author;
           }
         }
         for (let node = element; node !== null; node = node.parentElement) {
@@ -557,18 +567,78 @@ async function confirmation(entry) {
   await shut();
 }
 
+function holds(expression, row) {
+  const [[operator, operand]] = Object.entries(expression);
+  if (operator === 'and') {
+    return operand.every((item) => holds(item, row));
+  }
+  if (operator === 'or') {
+    return operand.some((item) => holds(item, row));
+  }
+  if (operator === 'not') {
+    return !holds(operand, row);
+  }
+  if (operator === 'truthy') {
+    return Boolean(row[operand]);
+  }
+  if (operator === 'empty') {
+    const value = row[operand];
+    return value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0);
+  }
+  const [field, expected] = operand;
+  const value = row[field];
+  const tests = {
+    eq: () => value === expected,
+    ne: () => value !== expected,
+    gt: () => value > expected,
+    lt: () => value < expected,
+    in: () => expected.includes(value),
+    matches: () => new RegExp(expected).test(String(value)),
+  };
+  return tests[operator]?.() ?? false;
+}
+
+function followLinks(descriptor, rows, params) {
+  const ui = descriptor.ui ?? {};
+  const key = descriptor.key ?? 'id';
+  const open = rows.filter((row) => !ui.fixed_if || !holds(ui.fixed_if, row)).slice(0, ROWS_TRIED);
+  const targets = (row) => [
+    ...(ui.columns ?? []).map((column) => {
+      const chosen = (column.links ?? []).find((link) => row !== undefined && holds(link.when, row));
+      return chosen === undefined ? column.to : chosen.screen ? chosen : undefined;
+    }),
+    ui.detail,
+  ];
+  for (const row of open.length > 0 ? open : [undefined]) {
+    for (const link of targets(row).filter(Boolean)) {
+      const wanted = link.params ?? {};
+      if (row !== undefined || !usesRows(wanted)) {
+        enqueue(link.screen, tokens(wanted, row, key, params));
+      } else {
+        note(descriptor.name, `link to ${link.screen}`, 'the list has no row that opens');
+      }
+    }
+  }
+}
+
 async function openMenuOfRow(index) {
-  await page.locator(ROWS).nth(index).locator('.kebab').first().click();
+  await page.locator(ROWS).nth(index).locator(KEBAB).first().click();
   await page.getByRole('menuitem').first().waitFor();
 }
 
 async function rowActions(descriptor, actions, rows, params, home) {
+  await go(home);
   const count = Math.min(await page.locator(ROWS).count(), ROWS_TRIED);
+  let menus = 0;
   const left = new Map(actions.map((action) => [action.id, action]));
   for (let index = 0; index < count && left.size > 0 && Date.now() < deadline; index++) {
     let offered;
     try {
       await go(home);
+      if ((await page.locator(ROWS).nth(index).locator(KEBAB).count()) === 0) {
+        continue;
+      }
+      menus++;
       await openMenuOfRow(index);
       offered = (await page.getByRole('menuitem').allInnerTexts()).map((text) => text.trim());
     } catch (error) {
@@ -598,7 +668,7 @@ async function rowActions(descriptor, actions, rows, params, home) {
     }
   }
   for (const action of left.values()) {
-    note(descriptor.name, action.id, count === 0 ? 'the list has no row with a menu' : `none of the first ${count} rows offers it`);
+    note(descriptor.name, action.id, menus === 0 ? 'the list has no row with a menu' : `none of the first ${menus} rows with a menu offers it`);
   }
 }
 
@@ -611,6 +681,10 @@ async function toolbarAction(descriptor, action, rows, params, home, onRows) {
   const picks = action.role === 'delete' || action.role === 'group' || Object.values(action.params ?? {}).includes('$selected');
   const button = `${MAIN} [data-action="${action.id}"]`;
   if (action.screen && !picks) {
+    if (rows.length === 0 && usesRows(action.params ?? {})) {
+      note(descriptor.name, action.id, 'needs a row and there is none');
+      return;
+    }
     enqueue(action.screen, tokens(action.params ?? {}, rows[0], descriptor.key ?? 'id', params));
     return;
   }
@@ -637,7 +711,11 @@ async function toolbarAction(descriptor, action, rows, params, home, onRows) {
       note(descriptor.name, action.id, 'the button is not offered on this screen');
       return;
     }
-    await found.click();
+    if (await found.isVisible()) {
+      await found.click();
+    } else {
+      await found.dispatchEvent('click');
+    }
     await settle();
     if (action.screen) {
       await capture(entry);
@@ -704,10 +782,10 @@ async function fill(wizard, entry) {
     }
   }
   for (const input of await wizard.locator('input:not([type="checkbox"]):not([type="radio"]):not([role="combobox"])').all()) {
-    if (!(await input.isVisible()) || !(await input.isEditable()) || (await input.inputValue()) !== '') {
+    const type = await input.getAttribute('type');
+    if (type === 'file' || !(await input.isVisible()) || !(await input.isEditable()) || (await input.inputValue()) !== '') {
       continue;
     }
-    const type = await input.getAttribute('type');
     const group = await input.evaluate((element) => element.closest('[role="group"]')?.getAttribute('aria-label') ?? element.closest('[role="group"]')?.textContent ?? '');
     if (type === 'password') {
       await input.fill('Walk-probe-1234567');
@@ -798,22 +876,10 @@ async function walkScreen({ func, address }) {
     await steps(func, arrived);
   }
   if (descriptor.kind === 'list') {
-    const answer = answers.get(func);
+    const answer = answers.get(ui.read ?? func);
     const rows = Array.isArray(answer?.data) ? answer.data : [];
     const onRows = new Set(ui.row_actions ?? []);
-    const key = descriptor.key ?? 'id';
-    const links = (ui.columns ?? []).flatMap((column) => [
-      ...(column.to ? [column.to] : []),
-      ...(column.links ?? []).filter((link) => link.screen),
-    ]);
-    for (const link of [...links, ...(ui.detail ? [ui.detail] : [])]) {
-      const wanted = link.params ?? {};
-      if (rows.length > 0 || !usesRows(wanted)) {
-        enqueue(link.screen, tokens(wanted, rows[0], key, params));
-      } else {
-        note(func, `link to ${link.screen}`, 'the list is empty');
-      }
-    }
+    followLinks(descriptor, rows, params);
     if (answer?.notice?.open) {
       enqueue(answer.notice.open.screen, answer.notice.open.params ?? {});
     }

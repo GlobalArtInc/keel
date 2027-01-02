@@ -8,7 +8,8 @@ usage: server.sh <prepare|key|seed|journal> [panel|dns]
 Runs as root inside the throwaway Debian 13 machine of the walk stand. bin/ beside it holds the keel
 binary, built with panel and dns, and the deploy directory of the release; run.sh puts them there.
 
-prepare <product>: installs the product on every address.
+prepare <product>: installs the product on every address; panel comes with dns, which its mail
+domains need to prove whose a name is.
 key: prints the setup key of an installation without an administrator.
 seed <product>: creates the administrator with \$STAND_PASSWORD, a reseller, two users and the data
 the screens show. A function the machine cannot serve is named in a line "seed skipped".
@@ -50,7 +51,9 @@ quiet() { call "$@" >/dev/null; }
 id_of() { call "$@" | jq -er .data.id; }
 
 skipped() {
-  printf '==> stand: seed skipped: %s: %s\n' "$1" "$(head -n 3 <<<"$2" | cut -c1-300)"
+  local reason
+  reason=$(jq -c .error <<<"$2" 2>/dev/null) || reason=$(tr '\n' ' ' <<<"$2")
+  printf '==> stand: seed skipped: %s: %s\n' "$1" "${reason:0:400}"
 }
 
 optional() {
@@ -92,9 +95,11 @@ settled() {
 }
 
 install_product() {
+  local products=$1
+  [ "$1" != panel ] || products=panel,dns
   apt-get update -q
   apt-get install -y -q --no-install-recommends jq curl ca-certificates openssl e2fsprogs
-  bash bin/deploy/install.sh --product "$1" --binary "$PWD/bin/keel" --listen 0.0.0.0:1500 --yes
+  bash bin/deploy/install.sh --product "$products" --binary "$PWD/bin/keel" --listen 0.0.0.0:1500 --yes
   eventually 90 answers
 }
 
@@ -139,6 +144,7 @@ seed_people() {
 
 seed_platform() {
   local who
+  optional settings.set key=auth.shell_url 'value="https://127.0.0.1:1500"'
   for who in root res1 alice; do
     optional auth.token.create --as "$who" name=ci-deploy
   done
@@ -178,6 +184,7 @@ seed_panel() {
   settled listed_as hosting.database.list "$database" active
   optional hosting.database.user.create --as alice name=shop_app "owner=$shop" \
     "password=\"$STAND_PASSWORD\"" "databases=[\"$database\"]"
+  quiet dns.zone.create --as alice name=shop-walk.example
   domain=$(id_of hosting.mail.domain.create --as alice name=shop-walk.example)
   settled listed_as hosting.mail.domain.list "$domain" active
   optional hosting.mail.mailbox.create --as alice "domain=$domain" local=box "password=\"$STAND_PASSWORD\""
