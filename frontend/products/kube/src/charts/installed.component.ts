@@ -68,7 +68,6 @@ import { CHART_KEYS, type InstalledRelease } from './chart';
     phx-badge {
       font: var(--phx-text-14);
     }
-    .flux-note,
     table ~ .unread {
       margin-top: 12px;
     }

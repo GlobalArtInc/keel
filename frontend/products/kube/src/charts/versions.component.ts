@@ -44,7 +44,7 @@ import { CHART_KEYS, FIRST_VERSIONS, publishedText, type ChartVersion } from './
   styles: `
     .more,
     .cut {
-      margin: 12px 0 0;
+      margin: 0;
       font: var(--phx-text-14);
     }
   `,

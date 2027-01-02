@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import { PhxPanelComponent } from '@globalart/phoenix-ui';
 import { ContainersAddressComponent } from './address.component';
-import { ContainersCardComponent } from './card.component';
 import {
   HEALTH_TONES,
   KEYS,
@@ -29,13 +29,13 @@ interface Fact {
 
 @Component({
   selector: 'keel-containers-overview',
-  imports: [ContainersAddressComponent, ContainersCardComponent, ContainersFilesComponent],
+  imports: [ContainersAddressComponent, ContainersFilesComponent, PhxPanelComponent],
   template: `
     <div class="columns">
       <div class="column">
         <keel-containers-address [page]="page()" />
         @if (meters().length || policies().length) {
-          <keel-containers-card class="limits" [heading]="t(keys.limits)">
+          <phx-panel padding="compact" collapsible stacked class="limits" [title]="t(keys.limits)">
             @for (meter of meters(); track meter.label) {
               <div class="meter-row">
                 <div class="meter-head">
@@ -57,10 +57,16 @@ interface Fact {
                 }
               </dl>
             }
-          </keel-containers-card>
+          </phx-panel>
         }
         @if (page().volumes.length) {
-          <keel-containers-card class="volumes" [heading]="t(keys.volumes)">
+          <phx-panel
+            padding="compact"
+            collapsible
+            stacked
+            class="volumes"
+            [title]="t(keys.volumes)"
+          >
             <table>
               <thead>
                 <tr>
@@ -88,12 +94,12 @@ interface Fact {
                 }
               </tbody>
             </table>
-          </keel-containers-card>
+          </phx-panel>
         }
       </div>
       <div class="column">
         @if (page().health; as health) {
-          <keel-containers-card class="health" [heading]="t(keys.health)">
+          <phx-panel padding="compact" collapsible stacked class="health" [title]="t(keys.health)">
             <dl class="facts">
               @if (health.result) {
                 <dt>{{ t(keys.result) }}</dt>
@@ -114,18 +120,24 @@ interface Fact {
                 <dd>{{ t(keys.failures, { count: health.retries }) }}</dd>
               }
             </dl>
-          </keel-containers-card>
+          </phx-panel>
         }
-        <keel-containers-card class="image" [heading]="t(keys.image)">
+        <phx-panel padding="compact" collapsible stacked class="image" [title]="t(keys.image)">
           <dl class="facts">
             @for (fact of imageFacts(); track fact.label) {
               <dt>{{ fact.label }}</dt>
               <dd>{{ fact.value }}</dd>
             }
           </dl>
-        </keel-containers-card>
+        </phx-panel>
         @if (page().variables.length) {
-          <keel-containers-card class="variables" [heading]="t(keys.variables)">
+          <phx-panel
+            padding="compact"
+            collapsible
+            stacked
+            class="variables"
+            [title]="t(keys.variables)"
+          >
             <table>
               <thead>
                 <tr>
@@ -142,11 +154,17 @@ interface Fact {
                 }
               </tbody>
             </table>
-          </keel-containers-card>
+          </phx-panel>
         }
         <keel-containers-files [page]="page()" />
         @if (secrets().length) {
-          <keel-containers-card class="secrets" [heading]="t(keys.secrets)">
+          <phx-panel
+            padding="compact"
+            collapsible
+            stacked
+            class="secrets"
+            [title]="t(keys.secrets)"
+          >
             <table>
               <thead>
                 <tr>
@@ -163,7 +181,7 @@ interface Fact {
                 }
               </tbody>
             </table>
-          </keel-containers-card>
+          </phx-panel>
         }
       </div>
     </div>

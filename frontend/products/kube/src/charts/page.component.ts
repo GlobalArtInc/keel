@@ -142,12 +142,10 @@ import { KubeChartVersionsComponent } from './versions.component';
     }
     .about,
     .note {
+      margin: 0;
       font: var(--phx-text-14);
       color: var(--phx-ink-muted);
       overflow-wrap: anywhere;
-    }
-    .about {
-      margin: 0;
     }
     .deprecated {
       align-self: center;

@@ -117,13 +117,18 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
 
     <ng-template #happened>
       @if (eventful()) {
-        <keel-kube-card
-          data-section="events"
-          [heading]="t(eventKeys.events)"
-          [action]="allEvents()?.text ?? null"
-          [actionLabel]="allEvents()?.label ?? null"
-          (acted)="eventsOpened.emit()"
-        >
+        <keel-kube-card data-section="events" [heading]="t(eventKeys.events)">
+          @if (allEvents(); as all) {
+            <button
+              phxPanelActions
+              type="button"
+              class="more"
+              [attr.aria-label]="all.label"
+              (click)="eventsOpened.emit()"
+            >
+              {{ all.text }}
+            </button>
+          }
           <keel-kube-pod-events
             [events]="page().events"
             [total]="page().eventsTotal"
@@ -158,7 +163,19 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
       color: var(--phx-ink);
     }
     .forward-note {
+      margin: 0;
       color: var(--phx-ink-muted);
+    }
+    .more {
+      padding: 0;
+      font: var(--phx-text-14);
+      color: var(--phx-accent-text);
+      cursor: pointer;
+      background: none;
+      border: 0;
+    }
+    .more:focus-visible {
+      outline: var(--phx-focus-ring);
     }
   `,
   styleUrl: '../shared/columns.css',

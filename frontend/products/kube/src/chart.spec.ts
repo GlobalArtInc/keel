@@ -132,7 +132,7 @@ describe('the page of a chart', () => {
       cluster: CHART.cluster?.id,
       namespaces: 'shop,reports',
     });
-    expect(find('[data-section="installed"] .narrowed')?.textContent).toBe(
+    expect(find('[data-section="installed"] .description')?.textContent).toBe(
       'Showing 2 chosen namespaces',
     );
   });

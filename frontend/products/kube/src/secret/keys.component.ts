@@ -123,9 +123,6 @@ const CLOSED_ID = 'keel-kube-secret-closed';
     .mono {
       font-family: var(--phx-font-mono);
     }
-    .closed {
-      margin-bottom: 12px;
-    }
     textarea {
       box-sizing: border-box;
       width: 100%;
