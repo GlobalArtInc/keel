@@ -35,6 +35,8 @@ ACCESS_RULES=/etc/ssh/sshd_config.d/keel-panel-access.conf
 ACCESS_RULES_SUMS=(db24e584b48582e81be1b43b1f619f7359023bf86c475905868c13f420cfa5b5)
 ACCESS_LIB=/var/lib/keel-access
 ACCESS_KEYS=/var/lib/keel-access/keys
+ACCESS_ROOTS=/var/lib/keel-access/roots
+ACCESS_LIMITS=keel.conf
 ACCESS_GROUPS=(keel-panel-clients keel-panel-shell)
 CONTAINER_SLICE=keel-containers.slice
 CONTAINER_PARENT_SLICE=keel.slice
@@ -57,6 +59,8 @@ TASK_LOGS=(/var/log/journal/*.keel-tasks /run/log/journal/*.keel-tasks)
 AGENT_RUN=/run/keel-agent
 LINK=/usr/local/bin/keel
 PG_SOCKET_DIR=/run/postgresql
+MOUNTS=/proc/self/mountinfo
+LINGER=/var/lib/systemd/linger
 
 purge=0
 keep_backups=0
@@ -117,8 +121,11 @@ go with --purge alone.
 On a server prepared by keel panel setup ssh the rules of sshd in
 $ACCESS_RULES and the groups
 ${ACCESS_GROUPS[*]} stay without --purge: the accounts of the
-sites go on without a password and without the keys in their own directories. With
---purge the rules, the groups and $ACCESS_KEYS go, and those
+sites go on without a password and without the keys in their own directories. The keys
+keel has written to $ACCESS_KEYS stay in force too: an account
+without a shell reaches its files by them until the server restarts. With --purge the
+keys go first and the sessions opened by them end, then go the directories those
+accounts saw, the limits of their sessions, the rules and the groups, and those
 accounts log in the way the rest of sshd_config allows. sshd reads its files again when
 that closes none of its addresses and does not shut out root who runs this over SSH.
 Rules with the lines of somebody else in them are kept beside under a name sshd does
@@ -773,12 +780,73 @@ login_of_this_session() {
   cat /proc/self/loginuid
 }
 
-root_in_the_files_of_sshd() {
+all_of_root_in_the_files_of_sshd() {
   local from=192.0.2.1 there=192.0.2.2 port=22
   if [[ ${SSH_CONNECTION:-} =~ ^([0-9a-fA-F:.]+)\ [0-9]+\ ([0-9a-fA-F:.]+)\ ([0-9]+)$ ]]; then
     from=${BASH_REMATCH[1]} there=${BASH_REMATCH[2]} port=${BASH_REMATCH[3]}
   fi
-  sshd -T -C "user=root,host=$from,addr=$from,laddr=$there,lport=$port" | grep -E '^(permitrootlogin|passwordauthentication|(allow|deny)(users|groups)) '
+  sshd -T -C "user=root,host=$from,addr=$from,laddr=$there,lport=$port"
+}
+
+root_in_the_files_of_sshd() {
+  all_of_root_in_the_files_of_sshd | grep -E '^(permitrootlogin|passwordauthentication|(allow|deny)(users|groups)) '
+}
+
+said_of() {
+  sed -n "s/^$2 //p" <<<"$1"
+}
+
+has_root_a_key() {
+  local home file
+  if said_of "$1" '\(authorizedkeyscommand\|trustedusercakeys\)' | grep -qvx none; then
+    return 0
+  fi
+  home=$(getent passwd root | cut -d: -f6)
+  for file in $(said_of "$1" authorizedkeysfile); do
+    file=${file//%h/$home}
+    file=${file//%u/root}
+    file=${file//%U/0}
+    [[ $file == /* ]] || file=$home/$file
+    if [ -f "$file" ] && grep -qE '(^|[[:space:]])(ssh|ecdsa|sk)-' <<<"$(grep -viE '^[[:space:]]*#|command=' "$file")"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+has_root_a_password() {
+  [[ $(getent shadow root | cut -d: -f2) == [!*\!]* ]]
+}
+
+lets_root_in() {
+  local login list method ways=' ' missing
+  login=$(said_of "$1" permitrootlogin)
+  if [ "$login" = forced-commands-only ]; then
+    return 1
+  fi
+  if [ "$(said_of "$1" pubkeyauthentication)" = yes ] && has_root_a_key "$1"; then
+    ways+='publickey '
+  fi
+  if [ "$login" = yes ] && has_root_a_password; then
+    [ "$(said_of "$1" passwordauthentication)" != yes ] || ways+='password '
+    [ "$(said_of "$1" kbdinteractiveauthentication)" != yes ] || ways+='keyboard-interactive '
+  fi
+  [ "$(said_of "$1" gssapiauthentication)" != yes ] || ways+='gssapi-with-mic '
+  [ "$(said_of "$1" hostbasedauthentication)" != yes ] || ways+='hostbased '
+  for list in $(said_of "$1" authenticationmethods | grep . || echo any); do
+    missing=
+    for method in ${list//,/ }; do
+      if [ "$method" = any ]; then
+        [ "$ways" != ' ' ] || missing=1
+      elif [[ $ways != *" ${method%%:*} "* ]]; then
+        missing=1
+      fi
+    done
+    if [ -z "$missing" ]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 in_one_line() {
@@ -791,7 +859,7 @@ what_may_shut_root_out() {
     return
   fi
   for list in denyusers allowusers denygroups allowgroups; do
-    names=$(sed -n "s/^$list //p" <<<"$1")
+    names=$(said_of "$1" "$list")
     if [ -z "$names" ]; then
       continue
     fi
@@ -849,6 +917,10 @@ reread_sshd() {
     leave_sshd "it does not answer where it listens" "Run systemctl $way ssh.service with this session open and see that you can log in"
     return
   fi
+  if is_root_in_over_ssh && { ! shut=$(all_of_root_in_the_files_of_sshd) || ! lets_root_in "$shut"; }; then
+    leave_sshd "by its files root has no way in, no key they take and no password they take, and this is a session of root over SSH: sshd may not have read that, and then root could not log in any more" "Put a key of yours into /root/.ssh/authorized_keys, see that it lets you in, and run systemctl $way ssh.service with this session open"
+    return
+  fi
   say "note: sshd reads all of its files again, so what somebody has changed there since it read them last takes effect too; for root they say $(in_one_line <<<"$root")"
   if systemctl "$way" ssh.service && sshd_answers "$addresses"; then
     return
@@ -878,8 +950,78 @@ set_rules_aside() {
   say "warning: somebody has changed the rules of keel for SSH, so they are kept as $kept, which sshd does not read, and sshd has not been made to read its files again. What sshd has read of the lines of somebody else holds until it reads its files the next time, at the next start of the server at the latest, and not after that. If somebody needs them to log in, root among them, put them into another file of ${ACCESS_RULES%/*} whose name ends in .conf, see that sshd -t ends well and that the files of sshd name every address ss -ltnp shows for it, and $turn with this session open" >&2
 }
 
+mounted_in() {
+  local place
+  while read -r _ _ _ _ place _; do
+    printf -v place '%b' "${place//\\/\\0}"
+    if [[ $place == "$1"/* ]]; then
+      printf '%s\n' "$place"
+    fi
+  done <"$MOUNTS"
+}
+
+take_away_the_keys() {
+  local file name uid
+  for file in "$ACCESS_KEYS"/*; do
+    if [ ! -f "$file" ]; then
+      continue
+    fi
+    name=${file##*/}
+    uid=$(sed -n '1s/^# keel access 1 uid=\([1-9][0-9]*\) .*/\1/p' "$file")
+    rm -f "$file"
+    if [ -z "$uid" ] || [ "$uid" != "$(id -u -- "$name" 2>/dev/null)" ]; then
+      continue
+    fi
+    rm -f "${LINGER:?}/$name"
+    if has_systemd && command -v loginctl >/dev/null; then
+      loginctl terminate-user "$uid" 2>/dev/null || true
+    fi
+    pkill -KILL -x -u "$uid" 'sshd|sshd-session' || [ "$?" -eq 1 ] \
+      || say "warning: the sessions of $name over SSH are not ended; end the processes sshd and sshd-session of $name" >&2
+  done
+  rm -rf --one-file-system "$ACCESS_KEYS"
+  say "removed $ACCESS_KEYS"
+}
+
+take_away_the_roots() {
+  local root place
+  for root in "$ACCESS_ROOTS"/*; do
+    if [ -L "$root" ] || [ ! -d "$root" ]; then
+      continue
+    fi
+    while read -r place; do
+      [ -z "$place" ] || umount --lazy -- "$place" || true
+    done <<<"$(mounted_in "$root" | tac)"
+    if [ -n "$(mounted_in "$root")" ]; then
+      say "warning: $root stays: the files of a site are mounted in it" >&2
+    elif ! find "$root" -xdev -depth -type d -exec rmdir -- {} +; then
+      say "warning: $root is not empty and stays" >&2
+    fi
+  done
+}
+
+take_away_the_limits() {
+  local file gone=
+  for file in "$UNIT_DIR"/user-*.slice.d/"$ACCESS_LIMITS"; do
+    if [ -f "$file" ]; then
+      rm -f "$file"
+      rmdir "${file%/*}" 2>/dev/null || true
+      gone=1
+    fi
+  done
+  if [ -n "$gone" ] && has_systemd; then
+    systemctl daemon-reload || true
+  fi
+}
+
 remove_access() {
   local group entry
+  if [ -e "$ACCESS_KEYS" ]; then
+    begin "removing the keys that let the accounts of the sites in over SSH"
+    take_away_the_keys
+  fi
+  take_away_the_roots
+  take_away_the_limits
   if [ -e "$ACCESS_RULES" ]; then
     begin "removing the rules of SSH for the accounts of the sites"
     if are_rules_of_keel; then
@@ -897,13 +1039,9 @@ remove_access() {
       say "removed the group $group"
     fi
   done
-  if [ ! -e "$ACCESS_LIB" ]; then
-    return
-  fi
-  rm -rf --one-file-system "$ACCESS_KEYS"
-  for entry in "$ACCESS_LIB"/roots/* "$ACCESS_LIB/roots" "$ACCESS_LIB"; do
+  for entry in "$ACCESS_ROOTS" "$ACCESS_LIB"; do
     if [ -e "$entry" ] && ! rmdir "$entry"; then
-      say "warning: $entry is not empty and stays: the files of a site may be mounted in it" >&2
+      say "warning: $entry is not empty and stays" >&2
     fi
   done
 }
@@ -1090,7 +1228,7 @@ report() {
   else
     say "keel is removed from $(hostname). Kept: $ETC, $LIB, $SOFTWARE, $SCHEDULE, $AGENT, the unix user keel and the database keel."
     if [ -e "$ACCESS_RULES" ]; then
-      say "Kept as well: $ACCESS_RULES and the groups ${ACCESS_GROUPS[*]}, so that the accounts of the sites do not get back the entry over SSH they had before keel."
+      say "Kept as well: $ACCESS_RULES and the groups ${ACCESS_GROUPS[*]}, so that the accounts of the sites do not get back the entry over SSH they had before keel. The keys in $ACCESS_KEYS still let them in, and nobody watches over them any more; rm -rf $ACCESS_KEYS ends that for new sessions."
     fi
     say "Run uninstall.sh --purge to remove them as well."
   fi

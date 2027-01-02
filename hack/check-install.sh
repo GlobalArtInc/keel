@@ -1733,7 +1733,11 @@ dir=$1
 ACCESS_RULES=$dir/rules.conf
 ACCESS_LIB=$dir/lib
 ACCESS_KEYS=$dir/lib/keys
-if [ -e "$dir/root" ] || [ -e "$dir/lists" ] || [ -e "$dir/named" ]; then SSH_CONNECTION="10.0.0.1 40000 10.0.0.2 22"; else unset SSH_CONNECTION; fi
+ACCESS_ROOTS=$dir/lib/roots
+UNIT_DIR=$dir/units
+MOUNTS=$dir/mounts
+LINGER=$dir/linger
+if [ -e "$dir/root" ] || [ -e "$dir/lists" ] || [ -e "$dir/named" ] || [ -e "$dir/keyless" ]; then SSH_CONNECTION="10.0.0.1 40000 10.0.0.2 22"; else unset SSH_CONNECTION; fi
 login_of_this_session() { echo 0; }
 command() { [ "$*" != "-v ss" ] || [ ! -e "$dir/unseen" ]; }
 has_systemd() { return 0; }
@@ -1780,7 +1784,20 @@ sshd_greets() {
   [ "$1" != ::1 ] || return 1
   [ ! -e "$dir/dies" ] || ! grep -q "^reload ssh.service$" "$dir/calls"
 }
-getent() { [ "$2" = keel-panel-clients ]; }
+getent() {
+  case "$*" in
+    "shadow root") if [ -e "$dir/keyless" ]; then echo "root:*:1::::::"; else echo "root:hash:1::::::"; fi ;;
+    "passwd root") echo "root:x:0:0::$dir/home:/bin/bash" ;;
+    *) [ "$2" = keel-panel-clients ] ;;
+  esac
+}
+id() { if [ "${3-}" = shop ]; then echo 4242; elif [ "${3-}" ]; then return 1; else /usr/bin/id "$@"; fi; }
+loginctl() { echo "loginctl $*" >>"$dir/calls"; }
+pkill() { echo "pkill $*" >>"$dir/calls"; }
+umount() {
+  echo "umount $*" >>"$dir/calls"
+  [ -e "$dir/held" ] || : >"$MOUNTS"
+}
 groupdel() { echo "groupdel $*" >>"$dir/calls"; }
 remove_access
 ' bash "$1" >"$1/told" 2>"$1/said"
@@ -1789,11 +1806,18 @@ access_left() {
   printf '%s %s\n' "$(cd "$1" && find rules* lib 2>/dev/null | sort | tr '\n' ',')" \
     "$(grep -E '^(reload|restart|stop|start|asked|groupdel) ' "$1/calls" | tr '\n' ',')"
 }
-for state in ready stopped broken socket left kills dies lost uncovered taken unseen root lists named changed; do
+for state in ready stopped broken socket left kills dies lost uncovered taken unseen root lists named keyless held changed; do
   ssh_dir=$(mktemp -d)
-  mkdir -p "$ssh_dir/lib/keys" "$ssh_dir/lib/roots/shop/files"
-  cp products/panel/src/setup/ssh/keel-panel-access.conf "$ssh_dir/rules.conf"
-  touch "$ssh_dir/lib/keys/shop" "$ssh_dir/calls" "$ssh_dir/$state"
+  mkdir -p "$ssh_dir"/{lib/keys,lib/roots/shop/www/files,linger,units/user-4242.slice.d}
+  cp products/panel/crates/hosting-access/src/keel-panel-access.conf "$ssh_dir/rules.conf"
+  touch "$ssh_dir/calls" "$ssh_dir/$state" "$ssh_dir/linger/shop" "$ssh_dir/units/user-4242.slice.d/keel.conf"
+  echo '# keel access 1 uid=4242 opens=files sessions=kept' >"$ssh_dir/lib/keys/shop"
+  echo '# keel access 1 uid=4243 opens=files sessions=kept' >"$ssh_dir/lib/keys/left"
+  echo 'ssh-ed25519 AAAA by hand' >"$ssh_dir/lib/keys/root"
+  echo "36 25 8:1 /files $ssh_dir/lib/roots/shop/www/files rw,nosuid,nodev shared:1 - ext4 /dev/sda1 rw" >"$ssh_dir/mounts"
+  if [ "$state" = held ]; then
+    echo a-page >"$ssh_dir/lib/roots/shop/www/files/page"
+  fi
   if [ "$state" = changed ]; then
     echo 'PermitRootLogin yes' >>"$ssh_dir/rules.conf"
     echo kept >"$ssh_dir/rules.changed"
@@ -1801,17 +1825,24 @@ for state in ready stopped broken socket left kills dies lost uncovered taken un
   remove_access_under "$ssh_dir"
   still=0
   kept=''
+  stays=''
   case $state in
     lost) turned='reload ssh.service,asked 127.0.0.1 22,asked 127.0.0.1 22,' ;;
-    ready|named) turned='reload ssh.service,asked 127.0.0.1 22,' ;;
+    ready|named|held) turned='reload ssh.service,asked 127.0.0.1 22,' ;;
     socket) turned='stop ssh.service,asked 127.0.0.1 2222,' ;;
     left) turned='restart ssh.service,asked 127.0.0.1 22,' ;;
     dies) turned='reload ssh.service,asked 127.0.0.1 22,start ssh.service,asked 127.0.0.1 22,' ;;
     stopped) turned='' ;;
-    changed) turned='' still=1 kept=,rules.changed,rules.changed.2 ;;
+    changed) turned='' still=1 kept='rules.changed,rules.changed.2,' ;;
     *) turned='' still=1 ;;
   esac
-  check "uninstall.sh --purge takes the rules of SSH back ($state) and never empties the directory of a site" test "$(access_left "$ssh_dir")" = "lib,lib/roots,lib/roots/shop,lib/roots/shop/files$kept, ${turned}groupdel keel-panel-clients,"
+  if [ "$state" = held ]; then
+    stays='lib,lib/roots,lib/roots/shop,lib/roots/shop/www,lib/roots/shop/www/files,lib/roots/shop/www/files/page,'
+    check "and warns about the files of a site that stay mounted" grep -qF "$ssh_dir/lib/roots/shop stays: the files of a site are mounted in it" "$ssh_dir/said"
+  fi
+  check "uninstall.sh --purge takes the keys and the rules of SSH back ($state) and never empties the directory of a site" test "$(access_left "$ssh_dir")" = "$stays$kept ${turned}groupdel keel-panel-clients,"
+  check "and first ends the sessions of the accounts with a key, and of nobody else ($state)" test "$(head -n 3 "$ssh_dir/calls" | tr '\n' ,)" = "loginctl terminate-user 4242,pkill -KILL -x -u 4242 sshd|sshd-session,umount --lazy -- $ssh_dir/lib/roots/shop/www/files,"
+  check "and takes away the services that outlive a session and the limits ($state)" test -z "$(find "$ssh_dir/linger" "$ssh_dir/units" -mindepth 1)"
   check "and warns about the entry the sites get back ($state)" grep -qF 'log in over SSH the way the rest of sshd_config allows again' "$ssh_dir/said"
   check "and says when sshd has not read its files again ($state)" test "$(grep -c 'sshd has not been made to read its files again' "$ssh_dir/said")" = "$still"
   check "and says before it reads them what they say of root ($state)" test "$(grep -c 'for root they say permitrootlogin yes, passwordauthentication yes' "$ssh_dir/told")" = "$([ -z "$turned" ] && echo 0 || echo 1)"
@@ -1820,6 +1851,7 @@ for state in ready stopped broken socket left kills dies lost uncovered taken un
     taken) check "and names the address sshd could not open" grep -qF 'its files name 127.0.0.1:2224, and' "$ssh_dir/said" ;;
     unseen) check "and names the package of ss" grep -qF 'apt-get install iproute2' "$ssh_dir/said" ;;
     root) check "and says that root would be shut out" grep -qF 'its files say permitrootlogin no, which' "$ssh_dir/said" ;;
+    keyless) check "and says that root would have no way in" grep -qF 'root has no way in, no key they take and no password they take' "$ssh_dir/said" ;;
     lists) check "and names the list root may not be on" grep -qF 'its files say allowusers anna, allowusers root@10.0.0.1, which' "$ssh_dir/said" ;;
     named) check "and names the lists in the note" grep -qF 'yes, allowusers anna, allowusers root, denygroups guests' "$ssh_dir/told" ;;
     changed)
@@ -1830,8 +1862,9 @@ for state in ready stopped broken socket left kills dies lost uncovered taken un
   rm -rf "$ssh_dir"
 done
 check "uninstall.sh removes the rules of SSH with --purge alone" test "$(grep -c '^ *remove_access$' deploy/uninstall.sh) $(uninstall_line '    remove_access')" = "1 $(($(uninstall_line '    remove_mail_keys') + 1))"
-check "uninstall.sh knows the sum of the rules the setup writes" grep -qE "^ACCESS_RULES_SUMS=\(.*\b$(sha256sum <products/panel/src/setup/ssh/keel-panel-access.conf | cut -d' ' -f1)\b.*\)\$" deploy/uninstall.sh
-check "uninstall.sh names the rules the setup writes" grep -qF "const DROP_IN: &str = \"$(sed -n 's/^ACCESS_RULES=//p' deploy/uninstall.sh)\"" products/panel/src/setup/ssh.rs
+check "uninstall.sh knows the sum of the rules the setup writes" grep -qE "^ACCESS_RULES_SUMS=\(.*\b$(sha256sum <products/panel/crates/hosting-access/src/keel-panel-access.conf | cut -d' ' -f1)\b.*\)\$" deploy/uninstall.sh
+check "uninstall.sh names the rules the setup writes" grep -qF "const DROP_IN: &str = \"$(sed -n 's/^ACCESS_RULES=//p' deploy/uninstall.sh)\"" products/panel/crates/hosting-access/src/rules.rs
+check "uninstall.sh reads the files of the keys the agent writes" grep -qF "const HEAD: &str = \"$(sed -n "s/.*'1s.^\(# keel access 1\) uid=.*/\1/p" deploy/uninstall.sh)\"" products/panel/crates/hosting-access/src/agent/keys.rs
 
 node_part=$(sed -n '/^check_node_args() {/,/^main() {/p' deploy/install.sh)
 check "the installer of a node never names Postgres" test "$(grep -ciE 'postgres|psql|pg_|run_keel|keel-update|keel\.service' <<<"$node_part")" = "0"
