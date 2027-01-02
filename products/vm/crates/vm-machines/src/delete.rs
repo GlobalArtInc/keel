@@ -50,8 +50,17 @@ async fn deleted(call: &Call<Pick>) -> Result<()> {
     let seen = reached(call, &call.params().id.to_string()).await?;
     let machine = operation::locked(tx, &seen.id).await?;
     operation::refuse_busy(tx, &machine.id).await?;
+    gone(call, &machine, Some(&call.principal().id)).await
+}
+
+pub(crate) async fn gone<P: Send + Sync + 'static>(
+    call: &Call<P>,
+    machine: &machine::Model,
+    asked_by: Option<&Id>,
+) -> Result<()> {
     let numbers = serde_json::to_value(BackNumbers::fresh())?;
-    begun(call, &machine, OperationKind::Delete, numbers, DELETED).await
+    let kind = OperationKind::Delete;
+    begun(call, machine, kind, asked_by, numbers, DELETED).await
 }
 
 async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {

@@ -10,6 +10,7 @@ use tokio::time::timeout;
 use crate::advance::calls;
 use crate::autostart::WORK_AGAIN;
 use crate::create::{Site, error};
+use crate::lifecycle::untold_suspension;
 use crate::run::{BACK, PUT_AGAIN, REFUSED, RUNNING, STOPPED};
 use crate::support::{PATIENCE, data, eventually, execute};
 use crate::undo::{LEFT, held_at, held_at_the_facts, meet_at_the_operation};
@@ -289,8 +290,7 @@ async fn a_start_that_waited_while_its_machine_was_banned_is_closed_and_the_node
             } else {
                 accounts.a1
             };
-            let suspended = panel.call(Who::Admin, "keel.account.suspend", json!({ "id": id }));
-            data(&suspended.await);
+            execute(panel, &untold_suspension(id)).await;
         }
         execute(panel, WORK_AGAIN).await;
 

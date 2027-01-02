@@ -117,7 +117,6 @@ struct Drive<'a> {
     machine: Id,
     epoch: i64,
     is_unknown: bool,
-    is_start: bool,
     watch: Attention<'a>,
 }
 
@@ -247,7 +246,6 @@ impl Links {
             machine: own("id", &machine.id)?,
             epoch: machine.epoch,
             is_unknown: machine.state == State::Unknown.as_str(),
-            is_start: open.kind()? == OperationKind::Start,
             watch: Attention {
                 db: &self.db,
                 operation,
@@ -646,7 +644,14 @@ impl Drive<'_> {
         let Links { db, cipher, .. } = self.links;
         let unreadable = || KeelError::internal(NO_SECRET).param("id", machine.to_string());
         let secrets = secret::read(db, cipher.as_ref(), &machine).await?;
-        let secrets = secrets.ok_or_else(unreadable)?;
+        let Some(secrets) = secrets else {
+            let open = operation::going(db, &self.watch.operation).await?;
+            return Err(match open {
+                None => Halt::Ended,
+                Some(open) if open.is_undone() => Halt::Undone,
+                Some(_) => unreadable().into(),
+            });
+        };
         let secrets: SeedSecrets =
             serde_json::from_str(secrets.expose()).map_err(|_| unreadable())?;
         Ok(SeedWriteArgs {
@@ -693,7 +698,7 @@ impl Drive<'_> {
 
     async fn allowed(&self) -> Step<()> {
         let Self { links, machine, .. } = self;
-        if !self.is_start || ban(&links.db, &machine.to_string()).await?.is_none() {
+        if ban(&links.db, &machine.to_string()).await?.is_none() {
             return Ok(());
         }
         let is_off = self.is_off().await?;

@@ -23,7 +23,7 @@ pub(crate) const FAILED: &str = "failed";
 pub(crate) const CANCELLED: &str = "cancelled";
 const FALLS: &str = "falls";
 const SEEDED: &str = "seeded";
-const STOPPER: &str = "stopper";
+pub(crate) const STOPPER: &str = "stopper";
 const BOOT: &str = "boot";
 
 pub(crate) mod row {
@@ -330,9 +330,12 @@ impl row::Model {
         })
     }
 
+    pub(crate) fn stopper(&self) -> Option<&str> {
+        self.numbers.get(STOPPER).and_then(Value::as_str)
+    }
+
     pub(crate) fn asked_by(&self) -> Option<&str> {
-        let stopper = self.numbers.get(STOPPER).and_then(Value::as_str);
-        stopper
+        self.stopper()
             .filter(|_| self.is_powering_off())
             .or(self.principal.as_deref())
     }
@@ -408,13 +411,16 @@ pub async fn begin(tx: &Db, begin: Begin<'_>) -> Result<Id> {
 }
 
 pub(crate) async fn locked(tx: &Db, machine: &str) -> Result<machine::Model> {
+    living(tx, machine).await?.ok_or_else(not_found)
+}
+
+pub(crate) async fn living(tx: &Db, machine: &str) -> Result<Option<machine::Model>> {
     within_transaction(tx)?;
-    machine::Entity::find_by_id(machine)
+    let found = machine::Entity::find_by_id(machine)
         .lock_exclusive()
         .one(tx)
-        .await?
-        .filter(|machine| machine.deleted_at.is_none())
-        .ok_or_else(not_found)
+        .await?;
+    Ok(found.filter(|machine| machine.deleted_at.is_none()))
 }
 
 pub(crate) async fn refuse_busy(tx: &Db, machine: &str) -> Result<()> {

@@ -14,6 +14,7 @@ pub mod history;
 mod interface;
 mod interface_address;
 mod inventory;
+mod lifecycle;
 pub mod limits;
 mod listing;
 mod machine;
@@ -43,6 +44,7 @@ use seal::StoredMachines;
 
 const READ: &str = "vm.machine.read";
 const MANAGE: &str = "vm.machine.manage";
+const ACCOUNT_DELETE: &str = "keel.account.delete";
 
 static MIGRATIONS: migrator::Migrations =
     migrator::embed!("$CARGO_MANIFEST_DIR/migrations").table("keel_migration_vm");
@@ -72,9 +74,11 @@ fn init(r: &mut Registrar) -> Result<()> {
         r.contribute(op);
     }
     limits::register(r);
+    r.contribute(lifecycle::contribution());
     r.contribute(hold());
     r.contribute(checks());
     r.before(create::CREATE, create::prepare);
+    r.within(ACCOUNT_DELETE, lifecycle::refuse_protected);
     r.contribute(ConfigSection::new::<MachineConfig>(config::SECTION));
     r.contribute(AfterPoll::new("vm.machine", move |polled| {
         let operations = Arc::clone(&tended);

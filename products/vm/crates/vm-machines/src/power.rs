@@ -94,8 +94,8 @@ pub(crate) async fn ban(db: &Db, machine: &str) -> Result<Option<&'static str>> 
         .one(db)
         .await?;
     Ok(match found.ok_or_else(not_found)? {
-        (true, _) => Some(HELD),
-        (false, false) => Some(OUT_OF_SERVICE),
+        (_, false) => Some(OUT_OF_SERVICE),
+        (true, true) => Some(HELD),
         (false, true) => None,
     })
 }
@@ -104,12 +104,16 @@ async fn started(call: &Call<Pick>) -> Result<()> {
     let tx = call.tx()?;
     let seen = reached(call, &call.params().id.to_string()).await?;
     let machine = operation::locked(tx, &seen.id).await?;
+    let ban = ban(tx, &machine.id).await?;
+    if ban == Some(OUT_OF_SERVICE) {
+        return Err(KeelError::conflict(OUT_OF_SERVICE));
+    }
     operation::refuse_busy(tx, &machine.id).await?;
     if machine.state == State::Running.as_str() {
         return Ok(());
     }
-    if machine.hold {
-        return Err(KeelError::conflict(HELD));
+    if let Some(ban) = ban {
+        return Err(KeelError::conflict(ban));
     }
     if machine.want == DELETED {
         return Err(KeelError::conflict(HALF_DELETED));
@@ -121,35 +125,49 @@ async fn started(call: &Call<Pick>) -> Result<()> {
 }
 
 async fn stopped(call: &Call<Pick>) -> Result<()> {
-    let tx = call.tx()?;
     let seen = reached(call, &call.params().id.to_string()).await?;
+    let taken = taken(call.tx()?, &seen.id).await?;
+    let (machine, open) = taken.ok_or_else(not_found)?;
+    if let Some(open) = open {
+        return sent_off(call, &machine, open).await;
+    }
+    if machine.want == DELETED {
+        return Err(KeelError::conflict(HALF_DELETED));
+    }
+    if machine.state == State::Error.as_str() {
+        return Ok(());
+    }
+    powered(call, &machine, OperationKind::Stop, State::Stopped).await
+}
+
+pub(crate) async fn taken(
+    tx: &Db,
+    machine: &str,
+) -> Result<Option<(machine::Model, Option<row::Model>)>> {
     loop {
-        if let Some(open) = operation::open(tx, &seen.id).await? {
+        if let Some(open) = operation::open(tx, machine).await? {
             if let Some(open) = operation::hold(tx, &open.id).await? {
-                return stopped_within(call, open).await;
+                return Ok(Some((held(tx, &open).await?, Some(open))));
             }
             continue;
         }
         tx.execute_unprepared(SAVEPOINT).await?;
-        let machine = operation::locked(tx, &seen.id).await?;
-        if operation::open(tx, &machine.id).await?.is_some() {
+        let found = operation::living(tx, machine).await?;
+        if operation::open(tx, machine).await?.is_some() {
             tx.execute_unprepared(ROLLBACK).await?;
             continue;
         }
         tx.execute_unprepared(RELEASE).await?;
-        if machine.want == DELETED {
-            return Err(KeelError::conflict(HALF_DELETED));
-        }
-        if machine.state == State::Error.as_str() {
-            return Ok(());
-        }
-        return powered(call, &machine, OperationKind::Stop, State::Stopped).await;
+        return Ok(found.map(|machine| (machine, None)));
     }
 }
 
-async fn stopped_within(call: &Call<Pick>, open: row::Model) -> Result<()> {
+pub(crate) async fn sent_off<P: Send + Sync>(
+    call: &Call<P>,
+    machine: &machine::Model,
+    open: row::Model,
+) -> Result<()> {
     let tx = call.tx()?;
-    let machine = held(tx, &open).await?;
     if machine.is_meant_to_run() {
         wants(tx, &machine.id, State::Stopped.as_str()).await?;
     }
@@ -163,7 +181,7 @@ async fn stopped_within(call: &Call<Pick>, open: row::Model) -> Result<()> {
         open.stopped_by(&call.principal().id)?
     };
     operation::keep(tx, next).await?;
-    poke(call, &machine)
+    poke(call, machine)
 }
 
 async fn powered(
@@ -173,21 +191,23 @@ async fn powered(
     want: State,
 ) -> Result<()> {
     let numbers = serde_json::to_value(PowerNumbers::fresh())?;
-    begun(call, machine, kind, numbers, want.as_str()).await
+    let asked_by = Some(&call.principal().id);
+    begun(call, machine, kind, asked_by, numbers, want.as_str()).await
 }
 
-pub(crate) async fn begun(
-    call: &Call<Pick>,
+pub(crate) async fn begun<P: Send + Sync + 'static>(
+    call: &Call<P>,
     machine: &machine::Model,
     kind: OperationKind,
+    principal: Option<&Id>,
     numbers: Value,
     want: &str,
 ) -> Result<()> {
     let tx = call.tx()?;
     let begin = Begin {
-        machine: &call.params().id,
+        machine: &machine.number()?,
         kind,
-        principal: Some(&call.principal().id),
+        principal,
         numbers,
         at: call.require::<dyn Clock>()?.now(),
     };

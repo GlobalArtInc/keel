@@ -3547,7 +3547,37 @@ locks of the operation and of the machine the steps `net` and `start` ask whethe
 to start anything, and the machine stays as it was. The same is asked right before every call of `vm.machine.start`,
 once the rules of the network stand. By then an earlier call may have reached the node, so the machine is `stopped` when
 `vm.host.inventory` shows it off or not at all and `unknown` otherwise. `want` stays as it is, and when it says by then
-that the machine is to be off, `off` follows instead of the refusal. A creation is not asked.
+that the machine is to be off, `off` follows instead of the refusal. A creation is asked only there, and it does not fail:
+the machine is whole by then, so `want` becomes `stopped` unless it is `deleted`, and `off` follows.
+
+A suspended account takes the power from its machines and from those of every account below it. The `on_suspend` of the
+module goes over them by id in one transaction, each under the locks a stop takes: it writes `hold` and `want`,
+`stopped`, and does what `vm.machine.stop` does, a new operation or `power_off` in the open one, so a machine that is
+being made or started at that moment ends whole and off. A creation that goes back, a machine in `error` and one that
+is meant to be deleted get no operation, nor does one that was held and off before. A start is refused at once with `vm.machine.error.out_of_service`, whoever
+asks, also before the module has heard of the suspension: it reads the chain of accounts under the lock of the machine.
+`held_by_account` remembers that the `hold` is the work of a suspension. `on_resume` takes away only such a `hold`, and
+only from machines whose whole chain is in service again, so a machine below another suspended account stays held. It
+starts nothing: `want` is `stopped`, and the person starts the machine. The history tells both, `suspended` and
+`released`.
+
+Deleting an account deletes its machines and waits for no node. Before anything begins a `within` hook of
+`keel.account.delete` refuses it while a machine of the account is `protected`, `vm.machine.error.protected` with the
+name of the machine, and the account stays as it was. The `on_delete` of the module asks once more under the lock of
+every machine and then, in one transaction, deletes the secrets, writes `want`, `deleted`, and
+
+- opens an operation `delete` for a machine without an open one;
+- takes a creation that did not come to `start` back, at once when the node has not heard of the machine;
+- leaves an operation that already takes the machine away as it is;
+- has any other operation power the machine off.
+
+The transaction that ends an operation while the machine is still there, well or not, opens the `delete`, also when the
+node refused to take a creation back. Only a `delete` the node refuses is not followed by another.
+
+The account goes right after it, and its limits with it. The machines keep its number until the node confirms, as in
+any deletion, and so do their addresses; an administrator finds them in the list meanwhile. The card of such a machine
+and another `vm.machine.delete` of it answer `keel.error.not_found`, since the kernel lets nobody reach a row by its
+number once its account is gone, so what the node refuses for good stays in `error` with its address.
 
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal of the node ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless

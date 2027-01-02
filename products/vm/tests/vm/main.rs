@@ -7,6 +7,7 @@ mod delete;
 mod delivery;
 mod form;
 mod images;
+mod lifecycle;
 mod limits;
 mod machines;
 mod networks;
