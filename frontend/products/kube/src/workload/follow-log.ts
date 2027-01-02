@@ -4,6 +4,8 @@ import { Observable, type Subscription } from 'rxjs';
 
 export const RECONNECT_MIN_MS = 1000;
 export const RECONNECT_MAX_MS = 30_000;
+export const SETTLED_MS = 5000;
+export const SILENCE_MS = 3000;
 
 export type LogPhase = 'live' | 'waiting' | 'broken' | 'ended' | 'refused';
 
@@ -34,12 +36,22 @@ export function followLog(
     let delay = RECONNECT_MIN_MS;
     let source: Subscription | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let silence: ReturnType<typeof setTimeout> | null = null;
+    let hurry = 0;
     let stopped = false;
     let attempt = 0;
     let shown: LogPhase | null = null;
     let noted = false;
 
+    const answered = (): void => {
+      if (silence !== null) {
+        clearTimeout(silence);
+        silence = null;
+      }
+    };
+
     const show = (phase: LogPhase): void => {
+      answered();
       if (phase !== shown) {
         shown = phase;
         feed.phase(phase);
@@ -59,6 +71,18 @@ export function followLog(
       delay = Math.min(delay * 2, RECONNECT_MAX_MS);
     };
 
+    const reopen = (lasted: number): void => {
+      const early = lasted < SETTLED_MS;
+      const pause = early ? hurry : 0;
+      hurry = early ? Math.min(hurry * 2 || RECONNECT_MIN_MS, RECONNECT_MAX_MS) : 0;
+      delay = RECONNECT_MIN_MS;
+      if (pause === 0) {
+        connect();
+      } else {
+        connectIn(pause);
+      }
+    };
+
     const connect = (): void => {
       let resumed = last !== null;
       let skipped = false;
@@ -66,6 +90,8 @@ export function followLog(
       let refused = false;
       let hushed = false;
       const mine = ++attempt;
+      const opened = Date.now();
+      let fed = false;
       if (last === null) {
         show('live');
       }
@@ -117,6 +143,7 @@ export function followLog(
               seen.add(line.text);
             }
           }
+          fed = true;
           delay = RECONNECT_MIN_MS;
           subscriber.next({ ...told, level: null });
         },
@@ -134,15 +161,23 @@ export function followLog(
           }
         },
         error: () => {
-          show('waiting');
+          const lasted = Date.now() - opened;
+          const quiet = !broken && (fed || lasted >= SETTLED_MS);
+          if (!quiet) {
+            show('waiting');
+          } else if (last !== null) {
+            silence = setTimeout(() => show('waiting'), SILENCE_MS);
+          }
           void feed.allowed().then((allowed) => {
             if (stopped || mine !== attempt) {
               return;
             }
-            if (allowed) {
-              retry();
-            } else {
+            if (!allowed) {
               show('refused');
+            } else if (quiet) {
+              reopen(lasted);
+            } else {
+              retry();
             }
           });
         },
@@ -150,6 +185,7 @@ export function followLog(
     };
 
     const halt = (): void => {
+      answered();
       source?.unsubscribe();
       if (timer !== null) {
         clearTimeout(timer);
@@ -160,6 +196,7 @@ export function followLog(
     const again = feed.retried.subscribe(() => {
       halt();
       delay = RECONNECT_MIN_MS;
+      hurry = 0;
       connect();
     });
 

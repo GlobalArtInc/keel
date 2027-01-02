@@ -471,6 +471,24 @@ describe('the page of a container', () => {
     expect(rows().some((row) => row.textContent?.includes('The log ended'))).toBe(false);
   });
 
+  it('brings back a log that broke while live without saying so', async () => {
+    const { client, rows, phase, drawn } = await openLog();
+    client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    client.feed(CONTAINER_LOGS).error(new Error('the stream closed'));
+    await drawn();
+    expect(client.streams[1].params).toEqual({
+      id: HEALTHY.id,
+      since: '2026-12-25T17:00:00.000Z',
+    });
+
+    client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:01Z', level: 'info', text: 'two' });
+    await drawn();
+
+    expect(phase()).toBe('live');
+    expect(rows()).toHaveLength(2);
+  });
+
   it('ends with the log of a stopped container and does not ask again', async () => {
     const stopped: ContainerPage = { ...HEALTHY, status: 'stopped', isRunning: false };
     const { client, find, fixture, phase } = await openLog(stopped);
