@@ -30,15 +30,24 @@ const MESSAGES = {
   },
 };
 
+class StillResizeObserver implements ResizeObserver {
+  readonly observe = () => undefined;
+  readonly unobserve = () => undefined;
+  readonly disconnect = () => undefined;
+}
+
+globalThis.ResizeObserver ??= StillResizeObserver;
+
 async function settle(fixture: ComponentFixture<unknown>): Promise<void> {
   fixture.detectChanges();
   await fixture.whenStable();
   await new Promise((done) => setTimeout(done, 0));
+  await new Promise((done) => requestAnimationFrame(done));
   fixture.detectChanges();
 }
 
 function texts(element: HTMLElement): string[] {
-  return [...element.querySelectorAll('phx-log-view .line .text')].map(
+  return [...element.querySelectorAll('phx-log-view .log__row .log__text')].map(
     (line) => line.textContent?.trim() ?? '',
   );
 }
@@ -77,7 +86,7 @@ describe('keel-stream', () => {
     expect(client.streams).toEqual([{ func: STREAM, params: {} }]);
     expect(element.querySelector('phx-page-header')?.textContent).toContain('Log');
     expect(element.querySelector('phx-badge')?.textContent?.trim()).toBe('Live');
-    expect(element.querySelector('phx-log-view [role="log"]')?.getAttribute('aria-label')).toBe(
+    expect(element.querySelector('phx-log-view [role="region"]')?.getAttribute('aria-label')).toBe(
       'Log',
     );
 
@@ -90,18 +99,18 @@ describe('keel-stream', () => {
     await settle(harness.fixture);
     expect(texts(element)).toEqual(['one', 'two', 'three']);
 
-    const toggle = element.querySelector<HTMLButtonElement>('phx-log-view button.toggle');
+    const toggle = element.querySelector<HTMLButtonElement>('phx-log-view [data-action="pause"]');
     toggle?.click();
     await settle(harness.fixture);
-    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(toggle?.textContent?.trim()).toBe('Resume');
     feed.next({ level: 'info', text: 'four' });
     await settle(harness.fixture);
     expect(texts(element)).toEqual(['one', 'two', 'three']);
-    expect(toggle?.querySelector('.pending')?.textContent?.trim()).toBe('+1');
+    expect(element.querySelector('phx-log-view [data-waiting]')?.textContent).toContain('1');
 
     toggle?.click();
     await settle(harness.fixture);
-    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle?.textContent?.trim()).toBe('Pause');
     expect(texts(element)).toEqual(['one', 'two', 'three', 'four']);
 
     feed.complete();

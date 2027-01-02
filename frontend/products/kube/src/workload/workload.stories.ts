@@ -5,7 +5,7 @@ import { errorEnvelope, keelStoryClient, okEnvelope, withKeel } from '@globalart
 import { applicationConfig, type Meta, type StoryObj } from '@storybook/angular';
 import { Observable } from 'rxjs';
 import en from '../../../../../products/kube/crates/kube-clusters/i18n/en.json';
-import { BESIDE } from '../shared/beside-story.fixtures';
+import { BESIDE, BESIDE_WIDE } from '../shared/beside-story.fixtures';
 import { WORKLOAD_GET, type LogAsk, type WorkloadPage } from './workload';
 import { KubeWorkloadComponent, type WorkloadTab } from './workload.component';
 import {
@@ -48,9 +48,19 @@ function shown(page: WorkloadPage, tab: WorkloadTab = 'overview'): Story {
 
 export const Healthy: Story = shown(HEALTHY);
 
-export const BesideList: Story = {
-  decorators: [...[shown(HEALTHY).decorators ?? []].flat(), ...BESIDE],
-};
+function besideList(page: WorkloadPage, place = BESIDE): Story {
+  return { decorators: [...[shown(page).decorators ?? []].flat(), ...place] };
+}
+
+const KEPT_BY_FLUX: WorkloadPage = { ...HEALTHY, manager: MANAGED.manager };
+
+export const BesideList: Story = besideList(HEALTHY);
+
+export const BesideListManaged: Story = besideList(KEPT_BY_FLUX);
+
+export const BesideListWide: Story = besideList(KEPT_BY_FLUX, BESIDE_WIDE);
+
+export const BesideListTroubled: Story = besideList(MANAGED, BESIDE_WIDE);
 
 export const Troubled: Story = shown(TROUBLED);
 

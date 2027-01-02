@@ -36,6 +36,9 @@ import { SECRET_KEYS, type SecretPage } from './secret';
       display: block;
       container: kube-secret / inline-size;
     }
+    :host .columns {
+      column-gap: 32px;
+    }
   `,
   styleUrl: '../shared/columns.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

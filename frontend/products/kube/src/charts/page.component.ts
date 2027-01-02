@@ -16,7 +16,7 @@ import {
   invalidations,
 } from '@globalart/keel/renderer';
 import {
-  PhxBadgeComponent,
+  PhxChipComponent,
   PhxPageHeaderComponent,
   PhxCommandLineComponent,
 } from '@globalart/phoenix-ui';
@@ -47,7 +47,7 @@ import { KubeChartVersionsComponent } from './versions.component';
     KubeNoticesComponent,
     KubePendingComponent,
     KubeRefusalComponent,
-    PhxBadgeComponent,
+    PhxChipComponent,
     PhxPageHeaderComponent,
   ],
   template: `
@@ -55,17 +55,20 @@ import { KubeChartVersionsComponent } from './versions.component';
       <div class="page">
         <phx-page-header
           [compact]="aside === null"
+          [plain]="aside !== null"
           [title]="page.chart.name"
           [leading]="aside === null ? 'close' : null"
           (leadingClick)="leave()"
         >
-          <span phxTitleSuffix class="place">
-            {{ page.chart.version }} · {{ page.repository.name }}
-          </span>
           @if (page.chart.deprecated) {
-            <phx-badge phxTitleSuffix class="deprecated" color="warning">
+            <phx-chip phxTitleSuffix rounded dot class="deprecated" color="warning">
               {{ t(keys.deprecated) }}
-            </phx-badge>
+            </phx-chip>
+          }
+          @if (aside === null) {
+            <span phxTitleSuffix class="place">
+              {{ page.chart.version }} · {{ page.repository.name }}
+            </span>
           }
         </phx-page-header>
         @if (page.chart.description; as description) {
@@ -134,12 +137,7 @@ import { KubeChartVersionsComponent } from './versions.component';
       <keel-kube-pending [failure]="reader.failure()" (retried)="load()" />
     }
   `,
-  styleUrls: [
-    '../shared/page.css',
-    '../shared/header.css',
-    '../shared/columns.css',
-    '../shared/aside.css',
-  ],
+  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/columns.css'],
   styles: `
     .page {
       container: kube-chart / inline-size;
@@ -151,9 +149,8 @@ import { KubeChartVersionsComponent } from './versions.component';
       color: var(--phx-ink-muted);
       overflow-wrap: anywhere;
     }
-    .deprecated {
-      align-self: center;
-      font: var(--phx-text-14);
+    :host(.beside) {
+      gap: 16px;
     }
     .refused,
     keel-kube-chart-facts {
@@ -212,7 +209,12 @@ export class KubeChartPageComponent {
       const page = this.page();
       return page === null
         ? null
-        : { name: page.chart.name, kind: this.i18n.t(CHART_KEYS.title), namespace: null };
+        : {
+            name: page.chart.name,
+            kind: this.i18n.t(CHART_KEYS.title),
+            namespace: null,
+            cluster: page.cluster?.name ?? null,
+          };
     });
     this.load();
     const events = inject(KeelEvents).dataInvalidate$;

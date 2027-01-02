@@ -24,10 +24,12 @@ import {
   invalidations,
 } from '@globalart/keel/renderer';
 import {
+  PhxChipComponent,
   PhxPageHeaderComponent,
   PhxTabComponent,
   PhxTabGroupComponent,
   type PhxTabGroupAppearance,
+  PhxTooltipDirective,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
 import { filter } from 'rxjs';
@@ -35,6 +37,7 @@ import { ageText, eventRows, missingPart, missingText, placeText } from '../obje
 import { elsewhere, objectPick, type Opening } from '../object/object';
 import { injectAside, injectAsideAbout } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
+import { managerBadge } from '../shared/chip';
 import { KubeEventsPanelComponent } from '../shared/events-panel.component';
 import { keptPage, lostRefusal } from '../shared/held';
 import { KubeNoticesComponent } from '../shared/notices.component';
@@ -69,9 +72,11 @@ const TABS: readonly SecretTabEntry[] = [
     KubePendingComponent,
     KubeRefusalComponent,
     KubeSecretOverviewComponent,
+    PhxChipComponent,
     PhxPageHeaderComponent,
     PhxTabComponent,
     PhxTabGroupComponent,
+    PhxTooltipDirective,
   ],
   template: `
     @if (page(); as page) {
@@ -94,7 +99,11 @@ const TABS: readonly SecretTabEntry[] = [
           (selectedIndexChange)="selectTab($event)"
         >
           @for (entry of tabs; track entry.id) {
-            <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
+            <phx-tab
+              [label]="t(entry.label)"
+              [icon]="aside === null ? entry.icon : null"
+              [badge]="entry.id === 'events' ? page.events.length || null : null"
+            >
               @if (current() === entry.id) {
                 <ng-container *ngTemplateOutlet="content" />
               }
@@ -110,17 +119,32 @@ const TABS: readonly SecretTabEntry[] = [
       @if (page(); as page) {
         <phx-page-header
           [compact]="aside === null"
+          [plain]="aside !== null"
           [title]="page.name"
           [leading]="aside === null ? 'close' : null"
           [tabbed]="tabbed()"
           (leadingClick)="leave()"
         >
-          <span phxTitleSuffix class="place">{{ place() }}</span>
+          @if (managedBy(); as managedBy) {
+            <phx-chip
+              phxTitleSuffix
+              rounded
+              icon="git-branch"
+              class="manager"
+              tabindex="0"
+              [phxTooltip]="managedBy.title"
+            >
+              {{ managedBy.name }}
+            </phx-chip>
+          }
           @if (unmanaged(); as text) {
-            <span phxActions class="age managed-missing">{{ text }}</span>
+            <span phxTitleSuffix class="age managed-missing">{{ text }}</span>
           }
           @if (age(); as age) {
-            <span phxActions class="age">{{ age }}</span>
+            <span phxTitleSuffix class="age">{{ age }}</span>
+          }
+          @if (aside === null) {
+            <span phxTitleSuffix class="place">{{ place() }}</span>
           }
         </phx-page-header>
       }
@@ -151,15 +175,20 @@ const TABS: readonly SecretTabEntry[] = [
       }
     </ng-template>
   `,
-  styleUrls: [
-    '../shared/page.css',
-    '../shared/header.css',
-    '../shared/aside.css',
-    '../shared/tabs.css',
-  ],
+  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/tabs.css'],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;
+    }
+    :host(.beside) {
+      gap: 16px;
+      overflow: visible;
+    }
+    :host(.beside) phx-tab-group {
+      --phx-tabs-bleed: 1rem;
+    }
+    :host(.beside) .page {
+      padding-top: 16px;
     }
   `,
   host: { '[class.beside]': 'aside !== null' },
@@ -186,7 +215,7 @@ export class KubeSecretPageComponent {
   readonly failed = signal<CallError | null>(null);
 
   protected readonly tabs = TABS;
-  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'inline';
+  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'flush';
   protected readonly tabbed = computed(() => this.aside === null && this.page()?.refusal === null);
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
@@ -202,6 +231,10 @@ export class KubeSecretPageComponent {
   protected readonly place = computed(() => {
     const page = this.page();
     return page === null ? '' : placeText(page);
+  });
+  protected readonly managedBy = computed(() => {
+    const managed = this.page()?.managed;
+    return managed ? managerBadge(managed.by, this.translate) : null;
   });
   protected readonly unmanaged = computed(() => {
     const page = this.page();
@@ -229,7 +262,10 @@ export class KubeSecretPageComponent {
       replaceScreen(moved, this.navigation, this.router, this.workspace, this.aside);
       return;
     }
-    injectAsideAbout(this.page);
+    injectAsideAbout(() => {
+      const page = this.page();
+      return page === null ? null : { ...page, cluster: page.cluster.name };
+    });
     injectTabName(SECRET_GET, () => {
       const page = this.page();
       return page === null

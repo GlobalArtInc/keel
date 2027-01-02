@@ -942,7 +942,7 @@ function selectingClick(event: Event): MouseEvent | null {
       gap: 16px;
       min-height: 0;
     }
-    .bare {
+    div.bare {
       display: flex;
       flex-direction: column;
       gap: 12px;

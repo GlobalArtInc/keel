@@ -8,6 +8,7 @@ import {
   PhxNotFoundComponent,
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
+import { injectAside } from './aside';
 
 @Component({
   selector: 'keel-kube-pending',
@@ -17,12 +18,12 @@ import {
       @if (error.code === 'not_found') {
         <phx-not-found [title]="describe(error)" [actionLabel]="null" />
       } @else {
-        <phx-panel>
+        <phx-panel [plain]="beside">
           <phx-error [text]="describe(error)" [retryLabel]="t(retry)" (retry)="retried.emit()" />
         </phx-panel>
       }
     } @else {
-      <phx-panel>
+      <phx-panel [plain]="beside">
         <div class="loading"><phx-loader [size]="24" /></div>
       </phx-panel>
     }
@@ -46,6 +47,7 @@ export class KubePendingComponent {
 
   private readonly i18n = inject(KeelI18n);
 
+  protected readonly beside = injectAside() !== null;
   protected readonly retry = RETRY_KEY;
 
   protected t(key: string): string {

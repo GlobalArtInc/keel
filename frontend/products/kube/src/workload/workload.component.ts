@@ -27,6 +27,7 @@ import type { CallError, Envelope } from '@globalart/keel/meta';
 import {
   PhxBannerComponent,
   PhxButtonComponent,
+  PhxChipComponent,
   PhxConfirmService,
   PhxErrorComponent,
   PhxLoaderComponent,
@@ -37,20 +38,16 @@ import {
   PhxTabGroupComponent,
   type PhxTabGroupAppearance,
   PhxToastService,
+  PhxToolbarButtonComponent,
+  PhxToolbarComponent,
+  PhxTooltipDirective,
   type PhxConfirmOptions,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
 import { firstValueFrom, interval } from 'rxjs';
-import {
-  duration,
-  gitLink,
-  mainContainer,
-  moment,
-  previousVersion,
-  readiness,
-  versionText,
-} from './format';
+import { mainContainer, moment, previousVersion, readiness, versionText } from './format';
 import { injectAside, injectAsideAbout } from '../shared/aside';
+import { chipColor, managerBadge } from '../shared/chip';
 import { injectTabName } from '../shared/tab-name';
 import { KubeLogsComponent } from './logs.component';
 import { KubeOverviewComponent } from './overview.component';
@@ -143,6 +140,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
     KubeYamlComponent,
     PhxBannerComponent,
     PhxButtonComponent,
+    PhxChipComponent,
     PhxErrorComponent,
     PhxLoaderComponent,
     PhxNotFoundComponent,
@@ -150,6 +148,9 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
     PhxPanelComponent,
     PhxTabComponent,
     PhxTabGroupComponent,
+    PhxToolbarButtonComponent,
+    PhxToolbarComponent,
+    PhxTooltipDirective,
   ],
   providers: [KubeYamlStore],
   host: {
@@ -165,7 +166,11 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
         (selectedIndexChange)="selectTab($event)"
       >
         @for (entry of tabs(); track entry.id) {
-          <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
+          <phx-tab
+            [label]="t(entry.label)"
+            [icon]="aside === null ? entry.icon : null"
+            [badge]="badge(entry.id)"
+          >
             @if (tab() === entry.id) {
               <ng-container *ngTemplateOutlet="content" />
             }
@@ -177,12 +182,12 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
         @if (error.code === 'not_found') {
           <phx-not-found [title]="describe(error)" [actionLabel]="null" />
         } @else {
-          <phx-panel>
+          <phx-panel [plain]="aside !== null">
             <phx-error [text]="describe(error)" [retryLabel]="t(retry)" (retry)="load()" />
           </phx-panel>
         }
       } @else {
-        <phx-panel>
+        <phx-panel [plain]="aside !== null">
           <div class="loading"><phx-loader [size]="24" /></div>
         </phx-panel>
       }
@@ -192,24 +197,48 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
       @if (page(); as page) {
         <phx-page-header
           [compact]="aside === null"
+          [plain]="aside !== null"
           [title]="page.name"
           [leading]="aside === null ? 'close' : null"
           [tabbed]="tabbed"
           (leadingClick)="leave()"
         >
-          <span phxTitleSuffix class="place">
-            {{ page.cluster }} · {{ page.namespace }} ·
-            {{ t('kube.workload.kind.' + page.kind) }}
-          </span>
-          <span phxActions class="ready" [attr.data-tone]="readiness()?.tone">
-            {{ readiness()?.text }}
-          </span>
+          @if (readiness(); as state) {
+            <phx-chip
+              phxTitleSuffix
+              rounded
+              dot
+              class="ready"
+              [color]="chipColor(state.tone)"
+              [attr.data-tone]="state.tone"
+            >
+              {{ state.text }}
+            </phx-chip>
+          }
+          @if (managedBy(); as managedBy) {
+            <phx-chip
+              phxTitleSuffix
+              rounded
+              icon="git-branch"
+              class="manager"
+              tabindex="0"
+              [phxTooltip]="managedBy.title"
+            >
+              {{ managedBy.name }}
+            </phx-chip>
+          }
+          @if (aside === null) {
+            <span phxTitleSuffix class="place">
+              {{ page.cluster }} · {{ page.namespace }} ·
+              {{ t('kube.workload.kind.' + page.kind) }}
+            </span>
+          }
           @if (tab() !== 'yaml' && (restartable() || editable() || returnTo())) {
-            <div phxToolbar class="buttons">
+            <phx-toolbar phxToolbar>
               @if (restartable()) {
                 <button
-                  phxButton="primary"
-                  type="button"
+                  phxToolbarButton
+                  primary
                   icon="rotate-cw"
                   class="restart"
                   [loading]="acting() === 'restart'"
@@ -221,8 +250,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
               }
               @if (editable()) {
                 <button
-                  phxButton
-                  type="button"
+                  phxToolbarButton
                   icon="pencil"
                   class="edit-yaml"
                   [disabled]="!page.live"
@@ -233,8 +261,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
               }
               @if (returnTo(); as version) {
                 <button
-                  phxButton
-                  type="button"
+                  phxToolbarButton
                   icon="undo-2"
                   class="go-back"
                   [loading]="acting() === 'rollback'"
@@ -244,13 +271,13 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
                   {{ t(keys.back) }}
                 </button>
               }
-            </div>
+            </phx-toolbar>
           }
           @if (tab() === 'yaml') {
-            <div phxToolbar class="buttons editing">
+            <phx-toolbar phxToolbar>
               <button
-                phxButton="primary"
-                type="button"
+                phxToolbarButton
+                primary
                 icon="circle-check"
                 class="check-change"
                 [loading]="yaml.checking()"
@@ -260,8 +287,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
                 {{ t(yamlKeys.check) }}
               </button>
               <button
-                phxButton
-                type="button"
+                phxToolbarButton
                 icon="undo-2"
                 class="discard"
                 [disabled]="!yaml.dirty() || yaml.applying()"
@@ -270,8 +296,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
                 {{ t(yamlKeys.discard) }}
               </button>
               <button
-                phxButton
-                type="button"
+                phxToolbarButton
                 icon="copy"
                 class="copy-yaml"
                 [disabled]="yaml.opened() === null"
@@ -279,7 +304,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
               >
                 {{ t(yamlKeys.copy) }}
               </button>
-            </div>
+            </phx-toolbar>
           }
         </phx-page-header>
       }
@@ -313,26 +338,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
               </phx-banner>
             }
           }
-          @if (managed(); as managed) {
-            @if (tab() !== 'yaml') {
-              <phx-banner class="managed" status="warning">
-                <strong>{{ managed.title }}</strong> {{ managed.text }}
-                @if (managed.link) {
-                  <a
-                    phxBannerActions
-                    phxButton
-                    icon="external-link"
-                    class="open-git"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    [href]="managed.link"
-                  >
-                    {{ t(keys.openGit) }}
-                  </a>
-                }
-              </phx-banner>
-            }
-          } @else if (page.managerReason) {
+          @if (page.manager === null && page.managerReason) {
             <phx-banner class="partial" status="info">{{ t(page.managerReason) }}</phx-banner>
           }
 
@@ -350,13 +356,14 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
               />
             }
             @case ('pods') {
-              <phx-panel>
+              <phx-panel [plain]="aside !== null">
                 @if (page.podsReason ?? (page.live ? null : page.reason); as reason) {
                   <p class="note">{{ unread(reason) }}</p>
                 } @else {
                   <keel-kube-pods
                     [pods]="page.pods"
-                    [withMemory]="page.usageReason === null"
+                    [resources]="page.resources"
+                    [withUsage]="page.usageReason === null"
                     [removable]="page.actions.includes('delete_pod')"
                     [busy]="busy()"
                     (opened)="openPod($event)"
@@ -391,7 +398,7 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
               <keel-kube-yaml [name]="page.name" [manager]="page.manager" />
             }
             @case ('versions') {
-              <phx-panel>
+              <phx-panel [plain]="aside !== null">
                 @if (page.versionsReason ?? (page.live ? null : page.reason); as reason) {
                   <p class="note">{{ unread(reason) }}</p>
                 } @else {
@@ -409,18 +416,23 @@ function stillThere(pods: readonly PodView[], held: LogChoice): boolean {
       }
     </ng-template>
   `,
-  styleUrls: [
-    '../shared/page.css',
-    '../shared/header.css',
-    '../shared/aside.css',
-    '../shared/tabs.css',
-  ],
+  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/tabs.css'],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;
     }
-    strong {
-      font-weight: 600;
+    :host(.beside) {
+      gap: 16px;
+      overflow: visible;
+    }
+    :host(.beside) phx-tab-group {
+      --phx-tabs-bleed: 1rem;
+    }
+    :host(.beside) .page {
+      padding-top: 16px;
+    }
+    :host(.beside) .page > keel-kube-overview:first-child {
+      margin-top: -16px;
     }
     .note {
       margin: 12px 0 0;
@@ -493,7 +505,8 @@ export class KubeWorkloadComponent {
   protected readonly yamlKeys = YAML_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly lostKey = LOST_ERROR;
-  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'inline';
+  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'flush';
+  protected readonly chipColor = chipColor;
   protected readonly tabbed = this.aside === null;
   protected readonly tabIndex = computed(() =>
     this.tabs().findIndex((entry) => entry.id === this.tab()),
@@ -505,6 +518,10 @@ export class KubeWorkloadComponent {
   protected readonly readiness = computed(() => {
     const page = this.page();
     return page === null ? null : readiness(page, this.translate);
+  });
+  protected readonly managedBy = computed(() => {
+    const manager = this.page()?.manager;
+    return manager ? managerBadge(manager.tool, this.translate) : null;
   });
   protected readonly restartable = computed(
     () => this.page()?.actions.includes('restart') === true,
@@ -527,34 +544,6 @@ export class KubeWorkloadComponent {
         })
       : '';
   });
-  protected readonly managed = computed(() => {
-    const page = this.page();
-    const manager = page?.manager;
-    if (!page || !manager) {
-      return null;
-    }
-    const title = this.i18n.t(KEYS.manages, {
-      manager: this.managerName(manager),
-      name: page.name,
-    });
-    if (page.managerReason !== null) {
-      return {
-        title,
-        text: this.i18n.t(KEYS.sourceUnread, { reason: this.i18n.t(page.managerReason) }),
-        link: null,
-      };
-    }
-    const undone = manager.intervalSeconds
-      ? this.i18n.t(KEYS.undoesWithin, {
-          interval: duration(manager.intervalSeconds, this.translate),
-        })
-      : this.i18n.t(KEYS.undoes);
-    const keep = manager.path
-      ? this.i18n.t(KEYS.keepPath, { path: manager.path })
-      : this.i18n.t(KEYS.keep);
-    return { title, text: `${undone} ${keep}`, link: gitLink(manager.address) };
-  });
-
   constructor() {
     effect(() => {
       const error = this.failure();
@@ -573,6 +562,7 @@ export class KubeWorkloadComponent {
             name: page.name,
             kind: this.i18n.t(`kube.workload.kind.${page.kind}`),
             namespace: page.namespace,
+            cluster: page.cluster,
           };
     });
     injectTabName(WORKLOAD_GET, () => {
@@ -768,6 +758,14 @@ export class KubeWorkloadComponent {
 
   protected t(key: string, params?: Record<string, unknown>): string {
     return this.i18n.t(key, params);
+  }
+
+  protected badge(tab: WorkloadTab): number | null {
+    const page = this.page();
+    if (tab === 'pods') {
+      return page?.podsTotal || null;
+    }
+    return (tab === 'versions' && page?.versions.length) || null;
   }
 
   protected describe(error: CallError): string {

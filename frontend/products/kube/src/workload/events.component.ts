@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import { PhxIconComponent } from '@globalart/phoenix-ui';
 import { KubeEventTableComponent, eventKind } from '../shared/event-table.component';
 import { eventText, moment } from './format';
 import { KEYS, type EventView } from './workload';
@@ -8,7 +9,7 @@ const SHOWN = 4;
 
 @Component({
   selector: 'keel-kube-events',
-  imports: [KubeEventTableComponent],
+  imports: [KubeEventTableComponent, PhxIconComponent],
   template: `
     @if (rows().length) {
       <keel-kube-event-table [rows]="rows()" />
@@ -20,12 +21,20 @@ const SHOWN = 4;
         </p>
       }
     } @else {
-      <p class="none">{{ t(keys.noEvents) }}</p>
+      <p class="none">
+        <phx-icon name="circle-check" color="success" [size]="16" />
+        <span>{{ t(keys.noEvents) }}</span>
+      </p>
     }
   `,
   styles: `
     p {
       margin: 0;
+    }
+    .none {
+      display: flex;
+      gap: 8px;
+      align-items: center;
     }
   `,
   styleUrl: '../shared/table.css',
