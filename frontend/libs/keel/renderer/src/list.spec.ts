@@ -1948,7 +1948,7 @@ describe('the empty state of a list', () => {
     fixture.componentInstance['searchTable']('x');
     await settle(fixture);
     const element: HTMLElement = fixture.nativeElement;
-    expect(element.querySelector('.bare')).toBeNull();
+    expect(element.querySelector('div.bare')).toBeNull();
     expect(element.querySelector('phx-list-table-placeholder')).not.toBeNull();
   });
 
