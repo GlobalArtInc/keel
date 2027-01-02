@@ -12,6 +12,16 @@ pub static WEBMAIL: keel::Mount = keel::Mount {
     socket: "/run/keel-webmail/http.sock",
     cookies: &["__Host-keel_mail", "__Host-keel_mail_known"],
     body_limit: 512 * 1024,
+    off_pages: &[
+        keel::OffPage {
+            language: "en",
+            html: include_str!("webmail/off.en.html"),
+        },
+        keel::OffPage {
+            language: "ru",
+            html: include_str!("webmail/off.ru.html"),
+        },
+    ],
 };
 
 const LOGO: &str = "product.panel.logo";
@@ -90,6 +100,20 @@ mod tests {
     use super::*;
 
     const PLATFORM_FILL: &str = "#3a69e4";
+
+    #[cfg(feature = "webmail")]
+    #[test]
+    fn the_pages_of_mail_that_is_off_are_in_english_first_and_load_nothing() {
+        let languages: Vec<&str> = WEBMAIL.off_pages.iter().map(|page| page.language).collect();
+        assert_eq!(languages, ["en", "ru"]);
+        for page in WEBMAIL.off_pages {
+            let language = format!("<html lang=\"{}\">", page.language);
+            assert!(page.html.contains(&language), "{language}");
+            for loads in ["<script", "<style", "<link", "src=", "href=", "url("] {
+                assert!(!page.html.contains(loads), "{language} has {loads}");
+            }
+        }
+    }
 
     #[test]
     fn the_bundle_names_its_modules_the_dns_bridge_and_one_group() {

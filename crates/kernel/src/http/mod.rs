@@ -71,7 +71,7 @@ pub use events::{
 };
 pub use i18n::Catalogue;
 pub use lines::{END_EVENT, LINE_EVENT};
-pub use mount::Mount;
+pub use mount::{Mount, OffPage};
 pub use pipe::{PIPE_PATH, PipeOptions};
 pub use raw::{BODY_NOT_MULTIPART_KEY, PART_REPEATED_KEY, PART_UNKNOWN_KEY};
 pub use reply::{IDEMPOTENCY_KEY, IDEMPOTENT_REPLAY, META_VERSION, REQUEST_ID};
