@@ -306,15 +306,11 @@ async fn logins_and_password_changes_are_masked_and_no_session_token_key_or_fact
         ),
     )
     .await;
-    let opened = format!(
-        "auth.key.redeem committed {} -",
-        redeemed_as(&a1, harness.principal(Who::Owner).id)
-    );
     assert_eq!(
         functions,
         [
             "auth.key.issue committed - -",
-            opened.as_str(),
+            "auth.key.redeem committed - -",
             "auth.token.create committed - -",
             "auth.totp.confirm committed - -",
             "auth.totp.enroll committed - -",
@@ -347,19 +343,8 @@ async fn logins_and_password_changes_are_masked_and_no_session_token_key_or_fact
     harness.finish().await;
 }
 
-fn redeemed_as(principal: &Principal, issued_by: Id) -> String {
-    format!(
-        "{{\"issuedBy\": \"{issued_by}\", \"redirect\": \"/f/note.list\", \"principal\": {{\"id\": \"{}\", \"actor\": null, \"level\": \"{}\", \"login\": \"{}\", \"account\": \"{}\"}}}}",
-        principal.id,
-        principal.level.as_str(),
-        principal.login,
-        principal.account_id
-    )
-}
-
 #[tokio::test]
-async fn a_login_key_over_the_session_of_another_person_leaves_who_was_there_who_came_and_who_sent_them()
- {
+async fn a_login_key_over_the_session_of_another_person_names_only_who_was_there_in_the_trail() {
     let (harness, http) = boot().await;
     let a1 = harness.principal(Who::A1);
     let a2 = harness.principal(Who::A2);
@@ -385,22 +370,30 @@ async fn a_login_key_over_the_session_of_another_person_leaves_who_was_there_who
     assert_eq!(
         rows(
             &harness,
-            "SELECT status || ' ' || coalesce(error_key, '-') || ' ' || principal_id || ' ' || principal_login || ' ' || params_redacted::text || ' ' || coalesce(after::text, '-') FROM audit_call WHERE function = 'auth.key.redeem' ORDER BY status"
+            "SELECT status || ' ' || coalesce(error_key, '-') || ' ' || principal_id || ' ' || principal_login || ' ' || coalesce(actor_login, '-') || ' ' || account_id || ' ' || params_redacted::text || ' ' || coalesce(subject, '-') || ' ' || coalesce(after::text, '-') FROM audit_call WHERE function = 'auth.key.redeem' ORDER BY status"
         )
         .await,
         [
             format!(
-                "committed - {} a2 {{\"key\": \"***\", \"replace\": \"{}\"}} {}",
-                a2.id,
-                a2.id,
-                redeemed_as(a1, harness.principal(Who::Admin).id)
+                "committed - {} a2 - {} {{\"key\": \"***\", \"replace\": \"{}\"}} - -",
+                a2.id, a2.account_id, a2.id
             ),
             format!(
-                "failed auth.error.key_other {} a2 {{\"key\": \"***\"}} -",
-                a2.id
+                "failed auth.error.key_other {} a2 - {} {{\"key\": \"***\"}} - -",
+                a2.id, a2.account_id
             ),
         ]
     );
+    for stranger in [a1.id, a1.account_id, harness.principal(Who::Admin).id] {
+        let named = rows(
+            &harness,
+            &format!(
+                "SELECT count(*)::text FROM audit_call c WHERE function = 'auth.key.redeem' AND c::text LIKE '%{stranger}%'"
+            ),
+        )
+        .await;
+        assert_eq!(named, ["0"], "{stranger} reached the trail");
+    }
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }

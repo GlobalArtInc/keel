@@ -264,7 +264,6 @@ pub fn redeem() -> FunctionDef {
         .mode(Mode::Write)
         .level(Level::Guest)
         .unowned()
-        .audit_result()
         .ui(Form::new("auth.key.redeem.title").page("main", ["key"]))
         .handler(|call: Call<Redeem>| async move {
             let client = http_client(&call)?;

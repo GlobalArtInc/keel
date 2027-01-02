@@ -398,10 +398,10 @@ calling as itself and a token it minted included; the customer lies below the le
 link or the answer is `403 auth.error.not_below`; the key's `issued_by` is the principal of the
 link. The trail of the installation therefore records the customer as the principal and the link
 as the actor of the key, the redeem answers that principal as `issuedBy`, and the session is an
-ordinary one of the customer without an actor. The audit row of the redeem keeps its result, as for
-any one-click login: whose session opened and the `issuedBy` that leads to the link. Its principal
-is whoever was signed in when the key arrived, and nobody for a guest. A call through a peer, as the
-link or for a customer, gets the `url` absolute under the installation's public address,
+ordinary one of the customer without an actor. The redeem is a guest call, so its audit row names
+no principal and records no result, as for any one-click login: the session reaches the link
+through the `issued_by` of its key and the key's audit row alone. A call through a peer, as the link
+or for a customer, gets the `url` absolute under the installation's public address,
 `<auth.shell_url>/login?key=…`, when that setting holds an `http` or `https` address, and the
 relative path otherwise; local callers keep the relative path the shell navigates to.
 
@@ -443,7 +443,11 @@ the holder is the person who entered, never the user they work as, because it is
 ends. The key is checked first: an expired, spent or unknown one answers `401 auth.error.key` and
 names nobody. Without a session cookie, with a Bearer token or with a session of the same person the
 redeem asks nothing and `replace` changes nothing. The question leaves a `failed` audit row and the
-consent a `committed` one with `replace` among its params.
+consent a `committed` one with `replace` among its params. Both name whoever was signed in and lie
+in the account of that principal, under `auth.su` the account of the user they work as, where its
+people may read them. So neither names the person of the link nor keeps the result: whose session
+opened is told by the new session and by the key, with its `principal_id` and `issued_by`, and by
+the audit row of its issue.
 
 The `auth` module keeps issued keys as `auth_login_key(key_hash, principal_id, issued_by,
 redirect, expires_at, used_at, created_at, link_principal_id)`. A credential minted through a link
