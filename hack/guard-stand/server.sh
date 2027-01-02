@@ -348,6 +348,7 @@ cluster_on() {
   eventually 120 answers
 }
 invite() { ctl cluster.node.invite --as "$ADMIN" name=outside; }
+uninvite() { ctl cluster.node.remove --as "$ADMIN" "id=$1" name=outside; }
 approve() { ctl cluster.node.approve --as "$ADMIN" "id=$1" "fingerprint=$2"; }
 nodes_listen() { [ -n "$(ss -Hltn 'sport = :1501')" ]; }
 node_connected() { ss -Htn state established '( sport = :1501 )' | grep -F "$1"; }

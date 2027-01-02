@@ -8,7 +8,7 @@ use super::access::{OpenTo, id_of, ranges, service, sources, what_of};
 use super::firewall::{ADDRESSES_MAX, IS_OFF, NOTE_MAX};
 use super::host::{Done, Loses, change, look};
 use super::refusal::{self, CHANGED, PENDING};
-use super::rows::{Row, Table, in_force, is_apart, name, revision};
+use super::rows::{NODES, Row, Table, in_force, is_apart, name, revision};
 use super::words::Words;
 use super::{MANAGE, READ, TITLE};
 use crate::ops::Seen;
@@ -20,6 +20,7 @@ const CLOSE: &str = "guard.port.close";
 const ALREADY_OPEN: &str = "guard.error.opened";
 const ALREADY_CLOSED: &str = "guard.error.closed";
 const NOBODY: &str = "guard.error.nobody";
+pub(super) const NODES_OPEN: &str = "guard.error.nodes_open";
 const SERVICE_OR_PORTS: &str = "guard.error.service_or_ports";
 const AT: &str = "addresses";
 pub(super) const ROWS_MAX: u32 = 1000;
@@ -197,6 +198,9 @@ fn edit() -> FunctionDef {
             let seen = look(&call).await?;
             let mut rules = changeable(&seen)?;
             let known = known(&rules, &asked.id, &asked.revision)?;
+            if from.is_none() && is_of_nodes(&rules, known, &asked.id) {
+                return Err(KeelError::conflict(NODES_OPEN));
+            }
             let former = known.map(|place| rules.remove(place));
             if let Some(from) = from {
                 let what = match former {
@@ -229,6 +233,9 @@ fn close() -> FunctionDef {
             let seen = look(&call).await?;
             let mut rules = changeable(&seen)?;
             let place = known(&rules, &asked.id, &asked.revision)?;
+            if is_of_nodes(&rules, place, &asked.id) {
+                return Err(KeelError::conflict(NODES_OPEN));
+            }
             rules.remove(place.ok_or_else(|| KeelError::conflict(ALREADY_CLOSED))?);
             change(&call, seen.current.as_ref(), &rules, &asked.accept).await
         })
@@ -252,6 +259,10 @@ fn known(rules: &[Rule], id: &str, seen: &str) -> Result<Option<usize>> {
     } else {
         Err(KeelError::conflict(CHANGED))
     }
+}
+
+fn is_of_nodes(rules: &[Rule], place: Option<usize>, id: &str) -> bool {
+    place.map_or_else(|| id == id_of(&NODES), |place| rules[place].what == NODES)
 }
 
 impl Opening {

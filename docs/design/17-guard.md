@@ -51,6 +51,9 @@ addresses and 200 ranges of ports, and a note at most 200 characters.
 | `dns` | TCP and UDP 53 |
 | `ftp` | TCP 21, the passive range of the FTP server where it has one, and the connection tracking helper where the server says it needs it |
 
+The service `nodes` is the one that is open to everyone without a rule; a rule with addresses narrows
+it, and nothing closes it. Section 5 says why.
+
 `always_from` in the policy of the agent names networks to which SSH and the panel are open whatever
 the rules say. Only root changes it, in `agent.yaml`.
 
@@ -155,12 +158,25 @@ Someone who comes in through a tunnel of this server, or by a route that cannot 
 when an open UDP port is closed: the tunnel lives on as an established connection and cannot be set up
 again.
 
-A port that moves later is added to the rules by the agent, never removed, so moving the port of
-`sshd` does not lock anyone out. So are a new network of `always_from` and a port the proxy of a
-container engine starts to listen on; a port it leaves is removed. So is a bridge that starts to lead
-outside: it is then filtered by the
-rules the card behind it was filtered by. The panel of the joined servers is the listener of
-`cluster.listen`.
+A port of the panel or of SSH that moves later is added to the rules by the agent, never removed, so
+moving the port of `sshd` does not lock anyone out. So are a new network of `always_from` and a port the
+proxy of a container engine starts to listen on; a port it leaves is removed. So is a bridge that starts
+to lead outside: it is then filtered by the rules the card behind it was filtered by.
+
+The port of the joined servers is the one of `cluster.listen`, and only while the service of the panel
+itself listens on it: a port that another program holds is not it. The panel listens there while it has
+other servers or waits for an invited one. Nobody knows beforehand where an invited server comes from,
+and mutual TLS stands behind the port, so it is open to everyone without a rule. A rule with addresses
+narrows it, and an answer that would close it is refused.
+
+The duty makes this port in the rules equal to the one the panel listens on, so it is removed as well as
+added. While the panel does not listen at all, as when it is stopped, the port stays. The duty looks
+every 15 seconds: the port opens that much after the first invitation and closes that much after the
+last server is gone. In a trial it changes nothing, and the port waits for the end of the trial.
+
+A narrowed port may keep an invited server out without a word, so while there is such a rule and an
+invited server that has not joined, the module raises a problem with the names of the servers and the
+addresses of the rule. When the list of the servers cannot be read, the problems stay as they were.
 
 ## 6. A firewall that is already there
 
@@ -191,8 +207,8 @@ panel: a locked server with no console is worse than an open one.
 `uninstall.sh` removes the unit and the table. `keel guard off` as root opens the server without the
 agent, the panel and the database.
 
-The module `guard` requires `host`, and `notify` for its problems. The agent takes a change or a
-confirmation from the panel only when the section of `agent.yaml` says exactly `firewall: manage`. With
+The module `guard` requires `host`, `cluster` for the servers that are invited, and `notify` for its
+problems. The agent takes a change or a confirmation from the panel only when the section of `agent.yaml` says exactly `firewall: manage`. With
 `watch` it looks, goes back and turns off; with a section it cannot read it only looks and says why,
 and `keel guard off` as root still works. The duty runs in all three cases and keeps the ports of the
 confirmed rules up to date; an unreadable section adds nothing by `always_from`. Turning off has an
@@ -212,7 +228,7 @@ and resellers see nothing of the firewall. Every change is written to the audit 
 | `guard.firewall.keep`, `.revert` | manage | confirms a change, or goes back and dismisses the notice of a change that went back |
 | `guard.firewall.off` | manage | turns off |
 | `guard.port.list` | read | every rule and every port that listens without one: the programs, who may reach it, a mark |
-| `guard.port.open`, `.edit`, `.close` | manage | one rule each |
+| `guard.port.open`, `.edit`, `.close` | manage | one rule each; the one of `nodes` is narrowed and widened, not closed |
 
 **Who asks.** The kernel fills `arrival` of [05-modules.md](05-modules.md) from the connection of the
 request, and the functions hand it to the agent as it is. No function takes it as a parameter: a

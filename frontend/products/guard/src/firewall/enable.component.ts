@@ -9,7 +9,15 @@ import {
 } from '@globalart/phoenix-ui';
 import { GuardChangeDialog, type ChangeData } from './dialog';
 import { DIALOG_STYLES } from './dialog.styles';
-import { FIREWALL_ON, KEYS, addressesOf, canConfirm, type Choice, type Port } from './firewall';
+import {
+  FIREWALL_ON,
+  KEYS,
+  addressesOf,
+  canConfirm,
+  choicesOf,
+  type Choice,
+  type Port,
+} from './firewall';
 
 export interface EnableData extends ChangeData {
   ports: Port[];
@@ -18,11 +26,11 @@ export interface EnableData extends ChangeData {
 export interface EnableRow {
   port: Port;
   about: string;
+  options: PhxSelectOption<Choice>[];
   choice: Choice;
   addresses: FormControl<string>;
 }
 
-const CHOICES: readonly Choice[] = ['everyone', 'addresses', 'server'];
 const DATABASE = 'database';
 
 @Component({
@@ -48,7 +56,7 @@ const DATABASE = 'database';
               <phx-select
                 width="full"
                 [name]="row.port.name"
-                [options]="options"
+                [options]="row.options"
                 [value]="row.choice"
                 (change)="pick(row, $event)"
               />
@@ -79,6 +87,9 @@ const DATABASE = 'database';
         }
       </ul>
       <p class="text text_muted">{{ t(keys.enableTrial) }}</p>
+      @if (isClosedToNodes) {
+        <p class="text text_muted" data-nodes>{{ t(keys.enableNodes) }}</p>
+      }
       @if (!confirms) {
         <phx-banner status="warning">{{ t(keys.trialOtherWay) }}</phx-banner>
       }
@@ -156,21 +167,22 @@ export class GuardEnableComponent extends GuardChangeDialog<EnableData> {
   protected readonly database = DATABASE;
   protected readonly confirms = canConfirm(this.data.entry);
   protected readonly mine = this.data.entry.network ?? this.data.entry.address;
-  protected readonly options: PhxSelectOption<Choice>[] = CHOICES.map((choice) => ({
-    value: choice,
-    label: this.t(KEYS[choice]),
-  }));
+  protected readonly isClosedToNodes = !this.data.ports.some((port) => port.isAlwaysOpen);
   readonly rows = signal<EnableRow[]>(
     this.data.ports.map((port) => ({
       port,
       about: [port.ports, port.program].filter((part) => part !== '').join(' · '),
+      options: choicesOf(port).map((choice) => ({
+        value: choice,
+        label: this.t(KEYS[choice]),
+      })),
       choice: 'everyone',
       addresses: new FormControl('', { nonNullable: true }),
     })),
   );
 
   pick(row: EnableRow, value: unknown): void {
-    const choice = CHOICES.find((one) => one === value);
+    const choice = row.options.find((option) => option.value === value)?.value;
     if (choice !== undefined) {
       this.rows.update((rows) =>
         rows.map((one) => (one.port.id === row.port.id ? { ...one, choice } : one)),

@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use keel_guard_rules::rules::Protocol;
+use keel_guard_rules::rules::{Protocol, Published};
 use keel_guard_rules::table::VersionId;
 
-use super::{Room, id, interface, listener, narrow, port, release, wide};
+use super::{Room, everyone, id, interface, listener, narrow, port, release, wide};
 use crate::faults::planned::steps_of;
 use crate::{Added, Listener, Refused, Tended, Why};
 
@@ -65,7 +65,7 @@ fn a_reboot_in_a_trial_is_told_from_the_end_of_its_time() {
 }
 
 #[test]
-fn new_ports_and_bridges_are_added_and_never_removed() {
+fn new_ports_and_bridges_are_added_and_stay_when_the_programs_stop() {
     let room = Room::on();
     new_ports_and_a_bridge(&room);
     let added = room.guard.tend().added;
@@ -88,6 +88,55 @@ fn new_ports_and_bridges_are_added_and_never_removed() {
     let (tended, steps) = steps_of(|| room.guard.tend());
     assert!(tended.problems.is_empty() && steps.is_empty(), "{steps:?}");
     assert_eq!(current(&room), grown);
+}
+
+#[test]
+fn the_port_for_other_servers_is_open_while_the_panel_listens_on_it() {
+    let listens = |room: &Room| {
+        room.facts(|facts| {
+            facts.nodes.insert(port(1501));
+        });
+    };
+    let is_open = |room: &Room| {
+        let ready = fs::read_to_string(room.root.join("current/rules.nft")).unwrap();
+        ready.contains("tcp dport { 1501 } accept")
+    };
+    let room = Room::new();
+    room.facts(|facts| facts.nodes.clear());
+    room.change("a", everyone(&["panel", "ssh", "web"], &[]))
+        .unwrap();
+    room.enter();
+    room.keep("a").unwrap();
+    assert!(!is_open(&room));
+
+    room.change("b", everyone(&["panel", "ssh"], &[])).unwrap();
+    listens(&room);
+    let (tended, steps) = steps_of(|| room.guard.tend());
+    assert!(tended.is_trial && steps.is_empty(), "{steps:?}");
+    room.pass(120);
+    let tended = room.guard.tend();
+    assert_eq!(tended.rolled_back, Some(Why::Expired));
+    assert_eq!(Vec::from_iter(tended.added.nodes), [port(1501)]);
+    assert!(is_open(&room));
+
+    room.facts(|facts| facts.nodes.clear());
+    let tended = room.guard.tend();
+    let of_nodes = Published {
+        protocol: Protocol::Tcp,
+        port: port(1501),
+    };
+    assert_eq!(Vec::from_iter(tended.removed), [of_nodes]);
+    assert!(!is_open(&room));
+
+    listens(&room);
+    room.guard.tend();
+    room.facts(|facts| {
+        facts.nodes.clear();
+        facts.panel.clear();
+    });
+    let (tended, steps) = steps_of(|| room.guard.tend());
+    assert!(tended.problems.is_empty() && steps.is_empty(), "{steps:?}");
+    assert!(is_open(&room));
 }
 
 #[test]

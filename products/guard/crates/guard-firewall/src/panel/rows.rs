@@ -26,6 +26,7 @@ const KNOWN: [(u16, &str); 5] = [
     (11211, "memcached"),
     (27017, "mongodb"),
 ];
+pub(super) static NODES: What = What::Service(Service::Nodes);
 const DHCP: &str = "dhcp";
 const DHCP_CLIENTS: [&str; 4] = ["systemd-networkd", "dhclient", "dhcpcd", "NetworkManager"];
 const LLMNR: &str = "llmnr";
@@ -56,6 +57,7 @@ pub(super) enum Mark {
     OwnRequest,
     Dhcp,
     Database,
+    Nodes,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -83,6 +85,7 @@ pub(super) struct Row {
     is_rule: bool,
     is_loopback_only: bool,
     is_offered: bool,
+    is_always_open: bool,
     can_edit: bool,
     can_close: bool,
 }
@@ -142,6 +145,7 @@ enum Source<'a> {
     Rule(&'a Rule),
     Always(&'a BTreeSet<IpNet>),
     Container,
+    Nodes,
 }
 
 struct Opening<'a> {
@@ -191,7 +195,8 @@ pub(super) fn is_apart<'a>(
     others: impl IntoIterator<Item = &'a What>,
 ) -> Result<()> {
     let own = ports_of(seen, what);
-    let mut others = others.into_iter();
+    let nodes = Some(&NODES).filter(|nodes| *nodes != what);
+    let mut others = others.into_iter().chain(nodes);
     match others.find(|other| meets(&own, &ports_of(seen, other))) {
         None => Ok(()),
         Some(other) => Err(KeelError::conflict(OVERLAPS)
@@ -280,6 +285,7 @@ impl<'a> Table<'a> {
         let mark_text =
             mark.map(|mark| self.words.say(&format!("{MARKS}.{}", mark.id()), json!({})));
         let is_settled = self.seen.is_on && self.seen.trial.is_none() && is_changeable(self.seen);
+        let is_always_open = line.what == NODES;
         let (is_overlapped, overlaps) = self.overlaps(line);
         Row {
             id: line.id.clone(),
@@ -298,8 +304,9 @@ impl<'a> Table<'a> {
             is_rule: line.rule.is_some(),
             is_loopback_only: line.is_loopback_only(),
             is_offered: self.is_offered(line),
+            is_always_open,
             can_edit: is_settled && !line.is_container && !line.is_dhcp() && !is_overlapped,
-            can_close: is_settled && line.rule.is_some(),
+            can_close: is_settled && line.rule.is_some() && !is_always_open,
         }
     }
 
@@ -315,10 +322,14 @@ impl<'a> Table<'a> {
                     is_overlapped = true;
                     names.insert(name(self.seen, self.words, &rule.what));
                 }
+                Source::Nodes if line.what != NODES => {
+                    is_overlapped = true;
+                    names.insert(name(self.seen, self.words, &NODES));
+                }
                 Source::Container => {
                     names.insert(named(self.words, &opening.ports));
                 }
-                Source::Rule(_) | Source::Always(_) => {}
+                Source::Rule(_) | Source::Always(_) | Source::Nodes => {}
             }
         }
         (is_overlapped, Vec::from_iter(names))
@@ -363,6 +374,8 @@ impl<'a> Table<'a> {
             !one.address.is_loopback() && alone(one).is_some_and(|what| is_database(&what))
         };
         let mut listeners = line.listeners.iter();
+        let is_kept_for_nodes =
+            line.what == NODES && line.listeners.iter().any(|one| self.is_open(one));
         if line.is_container {
             Some(Mark::Container)
         } else if line.listeners.is_empty() {
@@ -373,6 +386,8 @@ impl<'a> Table<'a> {
             Some(Mark::Dhcp)
         } else if line.is_own_request() {
             Some(Mark::OwnRequest)
+        } else if is_kept_for_nodes {
+            Some(Mark::Nodes)
         } else if listeners.any(|one| is_open_base(one) && self.is_open(one)) {
             Some(Mark::Database)
         } else {
@@ -395,7 +410,7 @@ impl<'a> Reached<'a> {
         let mut is_everyone = false;
         for opening in openings.iter().filter(|one| meets(&one.ports, ports)) {
             match opening.source {
-                Source::Container => is_everyone = true,
+                Source::Container | Source::Nodes => is_everyone = true,
                 Source::Always(networks) => reached.always_from.extend(networks),
                 Source::Rule(rule) => match &rule.from {
                     Sources::Everyone => is_everyone = true,
@@ -507,6 +522,7 @@ impl Mark {
             Self::OwnRequest => "own_request",
             Self::Dhcp => "dhcp",
             Self::Database => "database",
+            Self::Nodes => "nodes",
         }
     }
 }
@@ -601,7 +617,16 @@ fn openings<'a>(seen: &'a Seen, rules: &'a [Rule]) -> Vec<Opening<'a>> {
         ports: vec![port],
         source: Source::Container,
     });
-    named.chain(ways_in).chain(containers).collect()
+    let is_unruled = rules.iter().all(|rule| rule.what != NODES);
+    let nodes = is_unruled.then(|| Opening {
+        ports: ports_of(seen, &NODES),
+        source: Source::Nodes,
+    });
+    named
+        .chain(ways_in)
+        .chain(containers)
+        .chain(nodes)
+        .collect()
 }
 
 fn lines<'a>(seen: &'a Seen, rules: &'a [Rule]) -> Vec<Line<'a>> {

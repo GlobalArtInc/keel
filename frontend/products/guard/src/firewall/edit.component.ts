@@ -10,6 +10,7 @@ import {
   addressesOf,
   canConfirm,
   choiceOf,
+  choicesOf,
   narrows,
   type Choice,
   type Port,
@@ -19,8 +20,6 @@ import { GuardReachComponent } from './reach.component';
 export interface EditData extends ChangeData {
   port: Port;
 }
-
-const CHOICES: readonly Choice[] = ['everyone', 'addresses', 'server'];
 
 @Component({
   selector: 'keel-guard-edit',
@@ -73,7 +72,7 @@ const CHOICES: readonly Choice[] = ['everyone', 'addresses', 'server'];
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class GuardEditComponent extends GuardChangeDialog<EditData> {
-  protected readonly choices = CHOICES;
+  protected readonly choices = choicesOf(this.data.port);
   protected readonly confirms = canConfirm(this.data.entry);
   readonly choice = signal<Choice>(choiceOf(this.data.port));
   readonly addresses = new FormControl((this.data.port.own?.addresses ?? []).join('\n'), {

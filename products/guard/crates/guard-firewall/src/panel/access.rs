@@ -63,7 +63,7 @@ fn alone(address: IpAddr, v6: u8) -> Option<IpNet> {
         .map(|network| network.trunc())
 }
 
-pub(super) fn shown(network: &IpNet) -> String {
+pub(crate) fn shown(network: &IpNet) -> String {
     if network.prefix_len() == network.max_prefix_len() {
         network.addr().to_string()
     } else {

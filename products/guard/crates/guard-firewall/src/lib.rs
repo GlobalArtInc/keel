@@ -10,10 +10,12 @@ mod world;
 use keel::prelude::*;
 use keel_guard_agent::{Guard, Machine};
 use keel_host::api::HostExecutor;
+use keel_system::cluster::api::ClusterNodes;
 
 use duty::Watch;
 use problems::Eye;
 
+pub use keel_system::cluster::MODULE as CLUSTER;
 pub use ops::State;
 pub use policy::{Firewall, Policy, PolicyError};
 
@@ -23,7 +25,7 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: ID,
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "notify"],
+    requires: &["cluster", "host", "notify"],
     migrations: None,
     init,
 };
@@ -40,6 +42,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let eye = Arc::new(Eye::default());
     let started = Arc::clone(&eye);
     r.require::<dyn HostExecutor>()
+        .require::<dyn ClusterNodes>()
         .contribute(duty::tend(guards, watch))
         .contribute(problems::source(eye))
         .start(move |ctx| async move { started.attach(&ctx) });

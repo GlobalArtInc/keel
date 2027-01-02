@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::{
     ADMIN, PERSON, Room, arrival, connection, everyone, id, interface, listener, narrow, only,
-    port, release, route, socket, through_proxy, usual, wide,
+    open, port, release, route, socket, through_proxy, usual, wide,
 };
 use crate::faults::planned::fill_the_disk;
 use crate::{Arrival, Changed, Facts, Listener, Party, Refused, Release, WayIn};
@@ -220,6 +220,7 @@ fn whoever_is_inside_now_is_not_locked_out_without_a_word() {
     let nobody = from_list(vec![
         only("panel", "203.0.113.0/24"),
         only("ssh", "203.0.113.0/24"),
+        only("nodes", "203.0.113.0/24"),
     ]);
     let address = |last: u8| Some(format!("198.51.100.{last}"));
     assert_eq!(
@@ -278,7 +279,12 @@ fn who_comes_by_a_tunnel_of_the_server_may_lose_it_with_any_port_of_udp() {
 
         let room = Room::on();
         room.facts(prepare);
-        let closes_tcp_alone = everyone(&["panel", "ssh", "web"], &[]);
+        let closes_tcp_alone = from_list(vec![
+            open("panel"),
+            open("ssh"),
+            open("web"),
+            only("nodes", "203.0.113.0/24"),
+        ]);
         assert!(room.change("b", closes_tcp_alone).is_ok());
 
         let room = Room::new();

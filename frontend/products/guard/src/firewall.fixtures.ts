@@ -41,8 +41,30 @@ export const SSH_PORT: Port = {
   revision: 'r'.repeat(64),
   isRule: true,
   isOffered: false,
+  isAlwaysOpen: false,
   canEdit: true,
   canClose: true,
+};
+
+export const NODES_PORT: Port = {
+  ...SSH_PORT,
+  id: 'nodes',
+  service: 'nodes',
+  name: 'Connected servers',
+  ports: '1501',
+  program: 'keel',
+  openTo: 'everyone',
+  openText: 'Everyone',
+  addresses: [],
+  alwaysFrom: [],
+  own: null,
+  mark: 'nodes',
+  markText: 'Keel keeps it open',
+  note: '',
+  isRule: false,
+  isOffered: true,
+  isAlwaysOpen: true,
+  canClose: false,
 };
 
 export const WAITING: Trial = {

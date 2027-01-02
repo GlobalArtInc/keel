@@ -243,10 +243,12 @@ struct Room {
     _temporary: TempDir,
 }
 
+fn open(service: &str) -> Value {
+    json!({ "id": service, "what": { "service": service }, "from": "everyone" })
+}
+
 fn everyone(services: &[&str], ports: &[u16]) -> Rules {
-    let named = services
-        .iter()
-        .map(|name| json!({ "id": name, "what": { "service": name }, "from": "everyone" }));
+    let named = services.iter().map(|name| open(name));
     let numbered = ports.iter().map(|port| {
         let range = json!([{ "from": port, "to": port }]);
         json!({

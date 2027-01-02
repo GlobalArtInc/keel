@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ipnet::IpNet;
 use keel_guard_rules::foreign::Conflict;
-use keel_guard_rules::rules::{Published, Version};
+use keel_guard_rules::rules::{Protocol, Published, Version};
 use keel_guard_rules::table::VersionId;
 use serde::Serialize;
 
@@ -85,12 +85,12 @@ impl<S: System> Guard<S> {
         };
         let published = facts.published();
         let added = missing(&version, &facts, &published, &self.always_from);
-        let removed = &version.server().published - &published;
+        let removed = gone(&version, &facts, &published);
         if added == Added::default() && removed.is_empty() {
             return;
         }
         let grown = self.proven_system().and_then(|()| {
-            let grown = grown(&version, &added, published)?;
+            let grown = grown(&version, &facts, &added, published)?;
             let id = fresh_id(store)?;
             store.ask(&id)?;
             self.apply(store, Some(&current), &id, &grown)
@@ -120,15 +120,36 @@ fn missing(
     }
 }
 
+fn gone(version: &Version, facts: &Facts, published: &BTreeSet<Published>) -> BTreeSet<Published> {
+    let server = version.server();
+    let mut gone = &server.published - published;
+    if !facts.panel.is_empty() {
+        gone.extend(server.nodes.difference(&facts.nodes).copied().map(of_nodes));
+    }
+    gone
+}
+
+fn of_nodes(port: NonZeroU16) -> Published {
+    Published {
+        protocol: Protocol::Tcp,
+        port,
+    }
+}
+
 fn grown(
     version: &Version,
+    facts: &Facts,
     added: &Added,
     published: BTreeSet<Published>,
 ) -> Result<Version, Refused> {
     let mut server = version.server().clone();
     server.ssh.extend(&added.ssh);
     server.panel.extend(&added.panel);
-    server.nodes.extend(&added.nodes);
+    if facts.panel.is_empty() {
+        server.nodes.extend(&added.nodes);
+    } else {
+        server.nodes = facts.nodes.clone();
+    }
     server.published = published;
     Ok(Version::new(
         version.rules().clone(),

@@ -79,6 +79,7 @@ export const KEYS = {
   enableText: 'guard.firewall.enable.text',
   enableDatabase: 'guard.firewall.enable.database',
   enableTrial: 'guard.firewall.enable.trial',
+  enableNodes: 'guard.firewall.enable.nodes',
   enableSubmit: 'guard.firewall.enable.submit',
   loseTitle: 'guard.firewall.lose.title',
   loseYours: 'guard.firewall.lose.yours',
@@ -128,6 +129,8 @@ export type Party = 'panel' | 'ssh' | 'nodes';
 export type Cause = 'expired' | 'rebooted' | 'reverted';
 export type Way = 'direct' | 'proxied' | 'tunnel' | 'unknown';
 export type Outcome = 'applied' | 'trial';
+
+const CHOICES: readonly Choice[] = ['everyone', 'addresses', 'server'];
 
 export interface Said {
   key: string;
@@ -214,6 +217,7 @@ export interface Port extends Access {
   revision: string;
   isRule: boolean;
   isOffered: boolean;
+  isAlwaysOpen: boolean;
   canEdit: boolean;
   canClose: boolean;
 }
@@ -336,8 +340,12 @@ export function addressesOf(text: string): string[] {
   return text.split(/[\s,]+/).filter((part) => part !== '');
 }
 
+export function choicesOf(port: Port): readonly Choice[] {
+  return port.isAlwaysOpen ? CHOICES.filter((choice) => choice !== 'server') : CHOICES;
+}
+
 export function choiceOf(port: Port): Choice {
-  return port.own?.openTo ?? 'server';
+  return port.own?.openTo ?? (port.isAlwaysOpen ? 'everyone' : 'server');
 }
 
 export function narrows(port: Port, to: Choice, addresses: readonly string[]): boolean {

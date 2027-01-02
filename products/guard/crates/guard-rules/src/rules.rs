@@ -386,6 +386,10 @@ impl Version {
             };
             open(ports, rule.from.who());
         }
+        let nodes = What::Service(Service::Nodes);
+        if self.rules.0.iter().all(|rule| rule.what != nodes) {
+            open(self.server.ports(Service::Nodes), Who::Everyone);
+        }
         openings
     }
 

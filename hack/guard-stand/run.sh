@@ -961,6 +961,11 @@ invite_node() {
   on_server invite >"$WORK/invite" || return 1
   jq -e '.ok and (.data.command | test("sha256:[0-9a-f]{64}"))' "$WORK/invite" >/dev/null
 }
+uninvite_node() {
+  local id
+  id=$(jq -er .data.id "$WORK/invite") || return 1
+  on_server uninvite "$id"
+}
 join_node() {
   local fingerprint id key ca
   id=$(jq -er .data.id "$WORK/invite") || return 1
@@ -993,13 +998,20 @@ a_node() {
   stage "a node of the panel"
   step cluster_on "$SERVER"
   check G2 "the firewall with the section cluster" "on" "not on" eventually 60 firewall_is on
+  check G2 "the port of the nodes before an invitation" "silent" "it answers" \
+    shut "$NEAR" "$SERVER" "$NODES_PORT"
   check G2 "inviting a node" "a key and a command" "refused" invite_node
   check G2 "the port of the nodes after the invitation" "listening" "nothing listens" \
     eventually 90 nodes_are_heard
-  check G2 "that port with no rule for the nodes" "silent" "it answers" shut "$NEAR" "$SERVER" "$NODES_PORT"
-  check G2 "a rule for the service nodes" "applied without a trial" "not applied" applies \
-    call guard.port.open '{"service":"nodes","openTo":"everyone","addresses":[],"accept":[]}'
-  check G2 "the port of the nodes with that rule" "open" "not open" \
+  check G2 "that port with no rule for the nodes" "open" "not open" \
+    eventually 30 opens "$NEAR" "$SERVER" "$NODES_PORT"
+  check G2 "removing the invited node" "removed" "refused" uninvite_node
+  check G2 "the port of the nodes with nobody to wait for" "silent" "it answers" \
+    eventually 90 shut "$NEAR" "$SERVER" "$NODES_PORT"
+  check G2 "inviting the node again" "a key and a command" "refused" invite_node
+  check G2 "the port of the nodes after that" "listening" "nothing listens" \
+    eventually 90 nodes_are_heard
+  check G2 "the port of the nodes open again" "open" "not open" \
     eventually 30 opens "$NEAR" "$SERVER" "$NODES_PORT"
   check G2 "a node joins with the firewall on" "installed and approved" "it did not join" join_node
   outside 'cat /root/node/join.log' </dev/null >"$OUT/logs/node-join.log" 2>&1 || log "no log of the joining"

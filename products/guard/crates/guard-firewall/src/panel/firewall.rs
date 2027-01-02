@@ -8,9 +8,9 @@ use keel_guard_rules::rules::{Rule, Rules, What};
 
 use super::access::{OpenTo, home, id_of, shown, sources, what_of};
 use super::host::{Done, Loses, arrival, ask, change, look};
-use super::ports::ROWS_MAX;
+use super::ports::{NODES_OPEN, ROWS_MAX};
 use super::refusal::{self, Foreign};
-use super::rows::{Move, Table, in_force, is_apart, name, unreadable};
+use super::rows::{Move, NODES, Table, in_force, is_apart, name, unreadable};
 use super::words::Words;
 use super::{MANAGE, READ};
 use crate::ops::{KEEP, OFF, REVERT, Seen, State};
@@ -353,13 +353,15 @@ fn answered<P>(call: &Call<P>, seen: &Seen, answers: &[Answer]) -> Result<Vec<Ru
         is_apart(seen, &words, &what, &told)?;
         told.push(what.clone());
         let at = format!("ports[{place}].addresses");
-        if let Some(from) = sources(answer.open_to, &answer.addresses, &at)? {
-            rules.push(Rule {
+        match sources(answer.open_to, &answer.addresses, &at)? {
+            Some(from) => rules.push(Rule {
                 id: id_of(&what),
                 what,
                 from,
                 note: answer.note.trim().to_owned(),
-            });
+            }),
+            None if what == NODES => return Err(KeelError::conflict(NODES_OPEN)),
+            None => {}
         }
     }
     Ok(rules)

@@ -22,6 +22,12 @@ fn only(networks: &[&str]) -> Value {
     json!({ "only": networks })
 }
 
+fn alone() -> Server {
+    let mut server = server();
+    server.nodes.clear();
+    server
+}
+
 fn open_ports(version: &Version, protocol: Protocol, address: &str) -> Vec<u16> {
     let address: IpAddr = address.parse().unwrap();
     (0..=u16::MAX)
@@ -41,7 +47,8 @@ fn a_service_opens_the_ports_of_the_table() {
         ("ftp", &[21], &[]),
     ];
     for (name, tcp, udp) in expected {
-        let version = version(vec![service(name, everyone())], &[]);
+        let server = if name == "nodes" { server() } else { alone() };
+        let version = version_on(server, vec![service(name, everyone())], &[], &[]);
         assert_eq!(open_ports(&version, Tcp, STRANGER), tcp, "{name}");
         assert_eq!(open_ports(&version, Udp, STRANGER), udp, "{name}");
     }
@@ -49,7 +56,7 @@ fn a_service_opens_the_ports_of_the_table() {
 
 #[test]
 fn the_passive_range_of_ftp_is_open_when_it_is_known() {
-    let mut server = server();
+    let mut server = alone();
     server.ftp = serde_json::from_value(json!({
         "passive": { "from": 40000, "to": 40002 },
         "helper": false,
@@ -87,8 +94,25 @@ fn a_port_is_open_to_the_addresses_of_the_rule() {
 }
 
 #[test]
+fn the_port_for_other_servers_is_open_until_a_rule_names_addresses() {
+    let open = version(vec![], &[]);
+    let asked = version(vec![service("nodes", everyone())], &[]);
+    let narrowed = version(vec![service("nodes", only(&["192.0.2.0/24"]))], &[]);
+    for version in [&open, &asked] {
+        assert_eq!(open_ports(version, Tcp, STRANGER), [1501]);
+        assert!(open_ports(version, Udp, STRANGER).is_empty());
+        assert!(narrows(Some(version), &narrowed));
+        assert!(!narrows(Some(&narrowed), version));
+    }
+    assert!(open_ports(&narrowed, Tcp, STRANGER).is_empty());
+    assert_eq!(open_ports(&narrowed, Tcp, "192.0.2.9"), [1501]);
+    let unheard = version_on(alone(), vec![], &[], &[]);
+    assert!(open_ports(&unheard, Tcp, STRANGER).is_empty());
+}
+
+#[test]
 fn the_networks_of_root_always_reach_ssh_and_the_panel() {
-    let version = version(vec![], &["192.0.2.0/24"]);
+    let version = version_on(alone(), vec![], &["192.0.2.0/24"], &[]);
     assert_eq!(open_ports(&version, Tcp, "192.0.2.9"), [22, 1500]);
     assert!(open_ports(&version, Udp, "192.0.2.9").is_empty());
     assert!(open_ports(&version, Tcp, STRANGER).is_empty());
@@ -248,12 +272,15 @@ fn one_published() -> BTreeSet<Published> {
 
 #[test]
 fn a_port_published_by_an_engine_is_open_to_everyone() {
-    let mut server = server();
+    let mut server = alone();
     server.published = one_published();
     let publishing = version_on(server, vec![], &[], &[]);
     assert_eq!(open_ports(&publishing, Udp, STRANGER), [8443]);
     assert!(open_ports(&publishing, Tcp, STRANGER).is_empty());
-    assert!(narrows(Some(&publishing), &version(vec![], &[])));
+    assert!(narrows(
+        Some(&publishing),
+        &version_on(alone(), vec![], &[], &[])
+    ));
 }
 
 #[test]

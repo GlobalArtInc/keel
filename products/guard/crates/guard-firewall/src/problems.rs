@@ -1,18 +1,24 @@
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+use ipnet::IpNet;
 use keel::prelude::*;
 use keel::sdk::serde_json;
+use keel_guard_rules::rules::{From as Sources, Rules, Service, What};
 use keel_host::api::{HostExecutor, Origin};
+use keel_system::cluster::api::{ClusterNode, ClusterNodes, NodeKind, NodeState};
 use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 use crate::ID;
 use crate::ops::{LOOK, State};
+use crate::panel::shown;
 use crate::told::{POLICY, Told};
 
 const SOURCE: &str = "guard.problem";
 const CONFLICT: &str = "guard.problem.conflict";
 const NOT_LOADED: &str = "guard.problem.not_loaded";
 const BROKEN: &str = "guard.problem.broken";
+const NODES_NARROW: &str = "guard.problem.nodes_narrow";
 const UNREAD_POLICY: &str = "guard.problem.policy";
 const SUBJECT: &str = "firewall";
 const DETACHED: &str = "guard.error.detached";
@@ -20,10 +26,12 @@ const DETAIL: &str = "detail";
 const FORBIDDEN: &str = "host.error.policy";
 const BROKEN_FILES: [&str; 2] = ["guard.refused.broken", "guard.refused.disk"];
 const WATCH_IS_LATE: u64 = 120;
+const NAMED: usize = 20;
 
 #[derive(Default)]
 pub(crate) struct Eye {
     host: OnceLock<Arc<dyn HostExecutor>>,
+    nodes: OnceLock<Arc<dyn ClusterNodes>>,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +40,7 @@ struct Seen {
     state: State,
     is_on: bool,
     policy: Option<Told>,
+    rules: Option<Rules>,
     conflict: Vec<Found>,
     problems: Vec<Told>,
     watch: Option<Watched>,
@@ -68,27 +77,44 @@ impl Found {
 impl Eye {
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
         let _ = self.host.set(ctx.require::<dyn HostExecutor>()?);
+        let _ = self.nodes.set(ctx.require::<dyn ClusterNodes>()?);
         Ok(())
     }
 
-    async fn look(&self) -> Result<Vec<Raise>> {
-        let host = self
-            .host
-            .get()
-            .ok_or_else(|| KeelError::unavailable(DETACHED))?;
+    async fn look(&self, db: &Db) -> Result<Vec<Raise>> {
+        let detached = || KeelError::unavailable(DETACHED);
+        let host = self.host.get().ok_or_else(detached)?;
+        let nodes = self.nodes.get().ok_or_else(detached)?;
         let request = Id::generate().to_string();
         let origin = Origin::installation(ID, &request);
-        match host.execute(&origin, LOOK, json!({})).await {
-            Ok(answer) => found(&serde_json::from_value(answer)?),
-            Err(error) => unseen(error),
+        let seen: Seen = match host.execute(&origin, LOOK, json!({})).await {
+            Ok(answer) => serde_json::from_value(answer)?,
+            Err(error) => return unseen(error),
+        };
+        let mut raises = found(&seen)?;
+        if let Some(addresses) = seen.addresses_of_nodes() {
+            raises.extend(kept_out(&nodes.list(db).await?, addresses)?);
+        }
+        Ok(raises)
+    }
+}
+
+impl Seen {
+    fn addresses_of_nodes(&self) -> Option<&BTreeSet<IpNet>> {
+        let rules = self.rules.as_ref().filter(|_| self.is_on)?;
+        let mut rules = rules.as_slice().iter();
+        let rule = rules.find(|rule| rule.what == What::Service(Service::Nodes))?;
+        match &rule.from {
+            Sources::Everyone => None,
+            Sources::Only(addresses) => Some(addresses),
         }
     }
 }
 
 pub(crate) fn source(eye: Arc<Eye>) -> ProblemSource {
-    ProblemSource::new(SOURCE, move |_| {
+    ProblemSource::new(SOURCE, move |db| {
         let eye = Arc::clone(&eye);
-        async move { eye.look().await }
+        async move { eye.look(&db).await }
     })
 }
 
@@ -142,6 +168,29 @@ fn found(seen: &Seen) -> Result<Vec<Raise>> {
         raises.push(raise(CONFLICT, Severity::Warning, params)?);
     }
     Ok(raises)
+}
+
+fn kept_out(nodes: &[ClusterNode], addresses: &BTreeSet<IpNet>) -> Result<Option<Raise>> {
+    let invited = nodes.iter().filter(|node| {
+        node.kind == NodeKind::Remote && node.state == NodeState::Invited && !node.removed
+    });
+    let names: Vec<String> = invited.map(|node| node.name.clone()).collect();
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let addresses = addresses.iter().map(shown).collect();
+    let params = json!({ "names": listed(names), "addresses": listed(addresses) });
+    raise(NODES_NARROW, Severity::Warning, params).map(Some)
+}
+
+fn listed(mut names: Vec<String>) -> String {
+    let more = names.len().saturating_sub(NAMED);
+    names.truncate(NAMED);
+    let mut text = names.join(", ");
+    if more > 0 {
+        text.push_str(&format!(" (+{more})"));
+    }
+    text
 }
 
 fn is_being_put_back(seen: &Seen) -> bool {

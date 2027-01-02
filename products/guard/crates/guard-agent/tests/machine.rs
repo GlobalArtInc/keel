@@ -239,6 +239,27 @@ fn listeners_connections_and_their_owners_are_read_from_proc() {
 }
 
 #[test]
+fn the_port_for_other_servers_held_by_another_program_is_not_the_one_of_the_panel() {
+    let _turn = turn();
+    let tree = Tree::new();
+    tree.put("etc/keel/config.yaml", "listen: 0.0.0.0:1500\n");
+    tree.sockets(
+        "tcp",
+        &[
+            "00000000:05DC 00000000:0000 0A 101",
+            "00000000:05DD 00000000:0000 0A 102",
+        ],
+    );
+    let keel = "/opt/keel/bin/keel";
+    tree.process(20, 1, 990, "/system.slice/keel.service", keel, &[101]);
+    tree.process(30, 1, 1000, "/user.slice", keel, &[102]);
+
+    let facts = tree.machine().facts().unwrap();
+    assert_eq!(numbers(&facts.panel), [1500]);
+    assert!(facts.nodes.is_empty());
+}
+
+#[test]
 fn a_program_is_named_by_what_it_is_and_not_by_the_file_alone() {
     let _turn = turn();
     let tree = Tree::new();

@@ -21,10 +21,19 @@ import {
   providePhoenixIcons,
 } from '@globalart/phoenix-ui';
 import { Subject, of, throwError, type Observable } from 'rxjs';
-import { OFF, ON, ON_TRIAL, PORTS_DESCRIPTOR, SSH_PORT, WAITING } from './firewall.fixtures';
+import {
+  NODES_PORT,
+  OFF,
+  ON,
+  ON_TRIAL,
+  PORTS_DESCRIPTOR,
+  SSH_PORT,
+  WAITING,
+} from './firewall.fixtures';
 import { change } from './firewall/change';
 import { GuardConsentComponent } from './firewall/consent.component';
 import { GuardEditComponent } from './firewall/edit.component';
+import { GuardEnableComponent } from './firewall/enable.component';
 import {
   AGAIN_MS,
   FIREWALL_GET,
@@ -463,6 +472,47 @@ describe('the firewall screen', () => {
     ]);
     expect(settled).toHaveBeenCalledTimes(1);
     expect(ref.close).toHaveBeenCalledWith(true);
+  });
+
+  it('offers to narrow the port for other servers but not to close it', async () => {
+    const client = mock({});
+    await prepare(client, [
+      { provide: PHX_MODAL_DATA, useValue: { client, entry: OFF.entry, port: NODES_PORT } },
+      { provide: PhxModalRef, useValue: modal() },
+    ]);
+    const fixture = TestBed.createComponent(GuardEditComponent);
+    await pass();
+    const element: HTMLElement = fixture.nativeElement;
+    const offered = [...element.querySelectorAll('[data-choice]')];
+
+    expect(offered.map((one) => one.getAttribute('data-choice'))).toEqual([
+      'everyone',
+      'addresses',
+    ]);
+    expect(fixture.componentInstance.choice()).toBe('everyone');
+  });
+
+  it.each([
+    ['says that the port for other servers is closed', [SSH_PORT], true],
+    ['asks who may reach the port for other servers', [SSH_PORT, NODES_PORT], false],
+  ])('%s before it is turned on', async (_, ports, isTold) => {
+    const client = mock({});
+    await prepare(client, [
+      { provide: PHX_MODAL_DATA, useValue: { client, entry: OFF.entry, ports } },
+      { provide: PhxModalRef, useValue: modal() },
+    ]);
+    const fixture = TestBed.createComponent(GuardEnableComponent);
+    await pass();
+    const element: HTMLElement = fixture.nativeElement;
+    const rows = fixture.componentInstance.rows();
+    const choices = rows.map((row) => row.options.map((option) => option.value));
+
+    expect(element.querySelector('[data-nodes]') !== null).toBe(isTold);
+    expect(choices).toEqual(
+      ports.map((port) =>
+        port.isAlwaysOpen ? ['everyone', 'addresses'] : ['everyone', 'addresses', 'server'],
+      ),
+    );
   });
 
   it('cannot be cancelled while a change is on its way and stays open on a refusal', async () => {

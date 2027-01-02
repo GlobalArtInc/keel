@@ -11,6 +11,8 @@ mod words;
 
 use keel::prelude::*;
 
+pub(crate) use access::shown;
+
 const READ: &str = "guard.firewall.read";
 const MANAGE: &str = "guard.firewall.manage";
 const VIEW: &str = "guard.firewall";

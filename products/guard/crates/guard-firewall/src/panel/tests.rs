@@ -2,9 +2,13 @@ use std::sync::{Mutex, mpsc};
 use std::thread;
 
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::system::{Arrival, Client};
 use keel::types::Scope;
 use keel_host::api::{HostExecutor, Origin};
+use keel_system::cluster::api::{ClusterNode, ClusterNodes, NodeKind, NodeMode, NodeState};
+use keel_system::notify::api::{ProblemSource, Raise};
+use keel_testkit::tokio::sync::watch;
 use keel_testkit::{
     Answer, CallOptions, ErrorCode, Harness, PRINCIPAL_HEADER, TestHttp, Who, tokio,
 };
@@ -92,22 +96,95 @@ static HOST: ModuleDef = ModuleDef {
     },
 };
 
+#[derive(Default)]
+struct Nodes(Mutex<Option<Vec<ClusterNode>>>);
+
+#[async_trait]
+impl ClusterNodes for Nodes {
+    async fn list(&self, _: &Db) -> Result<Vec<ClusterNode>> {
+        let told = self.0.lock().unwrap().clone();
+        told.ok_or_else(|| KeelError::internal("cluster.error.stored"))
+    }
+
+    async fn node(&self, _: &Db, _: &Id) -> Result<Option<ClusterNode>> {
+        Ok(None)
+    }
+
+    async fn usable(&self, _: &Db, _: &Id) -> Result<ClusterNode> {
+        Err(KeelError::not_found("cluster.node.error.unknown"))
+    }
+
+    async fn local(&self, _: &Db, _: &str) -> Result<Id> {
+        Err(KeelError::not_found("cluster.node.error.unknown"))
+    }
+
+    async fn restored_at(&self, _: &Db) -> Result<Option<DateTime<Utc>>> {
+        Ok(None)
+    }
+
+    fn changes(&self) -> watch::Receiver<u64> {
+        watch::channel(0).1
+    }
+}
+
+static CLUSTER: ModuleDef = ModuleDef {
+    id: "cluster",
+    version: "0.0.1",
+    sdk: VERSION,
+    requires: &[],
+    migrations: None,
+    init: |r| {
+        let nodes = Arc::new(Nodes::default());
+        r.provide::<dyn ClusterNodes>(Arc::clone(&nodes) as Arc<dyn ClusterNodes>)
+            .provide::<Nodes>(nodes);
+        Ok(())
+    },
+};
+
+fn node(name: &str, kind: NodeKind, state: NodeState) -> ClusterNode {
+    ClusterNode {
+        id: Id::generate(),
+        name: name.to_owned(),
+        kind,
+        state,
+        mode: NodeMode::Active,
+        doubt: None,
+        removed: false,
+        link: None,
+    }
+}
+
 struct Bench {
     harness: Harness,
     server: Arc<Server>,
+    nodes: Arc<Nodes>,
 }
 
 impl Bench {
     async fn boot() -> Self {
         let harness = Harness::new()
             .module(&HOST)
+            .module(&CLUSTER)
             .module(&keel_system::cron::MODULE)
             .module(&keel_system::notify::MODULE)
             .module(&crate::MODULE)
             .boot()
             .await;
         let server = harness.registry().services().get::<Server>().unwrap();
-        Self { harness, server }
+        let nodes = harness.registry().services().get::<Nodes>().unwrap();
+        Self {
+            harness,
+            server,
+            nodes,
+        }
+    }
+
+    async fn problems(&self) -> Result<Vec<Raise>> {
+        let contributions = self.harness.registry().contributions();
+        let mut sources = contributions.of::<ProblemSource>();
+        let source = sources.find(|source| source.id() == "guard.problem");
+        let db = Db::from_connection(self.harness.db().clone());
+        source.unwrap().poll(db).await
     }
 
     async fn from(
@@ -159,11 +236,11 @@ impl Bench {
     }
 }
 
-fn add(world: &World, id: &str, rule: Value) {
+fn rewrite(world: &World, id: &str, edit: impl FnOnce(&mut Vec<Value>)) {
     let manage = json!({ "firewall": "manage" });
     let seen = world.ask(&manage, LOOK, json!({})).unwrap();
     let mut rules = seen["rules"].clone();
-    rules.as_array_mut().unwrap().push(rule);
+    edit(rules.as_array_mut().unwrap());
     let change = json!({ "id": id, "over": seen["current"], "rules": rules });
     world.ask(&manage, CHANGE, change).unwrap();
 }
@@ -359,18 +436,17 @@ async fn the_screen_sees_what_listens_the_trial_and_the_way_back() {
     let expected = [
         json!(["ssh", "everyone", null, true]),
         json!(["panel", "everyone", null, true]),
-        json!(["nodes", "everyone", null, true]),
+        json!(["nodes", "everyone", "nodes", true]),
         json!(["tcp-3306", "server", "loopback", false]),
         json!(["tcp-5432", "everyone", "database", true]),
         json!(["container-tcp-8081", "container", "container", false]),
     ];
     assert_eq!(brief(bench.rows().await), expected);
 
-    let mut ports = answers(&[
-        ("ssh", "everyone"),
-        ("panel", "everyone"),
-        ("nodes", "server"),
-    ]);
+    let mut ports = answers(&[("ssh", "everyone"), ("panel", "everyone")]);
+    let office = json!(["203.0.113.7"]);
+    let narrowed = json!({ "id": "nodes", "openTo": "addresses", "addresses": office });
+    ports.as_array_mut().unwrap().push(narrowed);
     let unanswered = bench.call(ON, json!({ "ports": ports })).await;
     let names = json!({ "names": "PostgreSQL" });
     let expected = ("guard.error.unanswered".to_owned(), names);
@@ -383,7 +459,7 @@ async fn the_screen_sees_what_listens_the_trial_and_the_way_back() {
     let shown = bench.call(GET, json!({})).await.unwrap();
     assert_eq!(
         (&shown["state"], &shown["rules"]),
-        (&json!("trial"), &json!(3))
+        (&json!("trial"), &json!(4))
     );
     let changes = shown["trial"]["changes"].as_array().unwrap().iter();
     let changes: Vec<Value> = changes
@@ -397,7 +473,7 @@ async fn the_screen_sees_what_listens_the_trial_and_the_way_back() {
         .collect();
     let kept = json!(["198.51.100.7", "2001:db8:40::/64"]);
     let expected = [
-        json!(["nodes", "everyone", []]),
+        json!(["nodes", "everyone", office]),
         json!(["tcp-5432", "everyone", kept]),
     ];
     assert_eq!(changes, expected);
@@ -477,7 +553,7 @@ async fn no_rule_is_put_over_another_and_a_row_tells_what_every_rule_opens() {
         "from": { "only": ["198.51.100.7/32"] },
     });
     bench.server.with(|world| {
-        add(world, "office", office);
+        rewrite(world, "office", |rules| rules.push(office));
         world.hear("0.0.0.0:5432", "postgres", false);
         world.hear("0.0.0.0:8080", "docker-proxy", true);
     });
@@ -592,6 +668,98 @@ async fn a_port_is_given_to_an_address_taken_away_and_closed() {
         (&json!("server"), &json!(false))
     );
     assert_eq!(bench.refused(CLOSE, closing).await, "guard.refused.changed");
+    bench.harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_port_for_other_servers_is_open_without_a_rule_and_cannot_be_closed() {
+    let bench = Bench::boot().await;
+    let ports = answers(&[
+        ("ssh", "everyone"),
+        ("panel", "everyone"),
+        ("nodes", "server"),
+    ]);
+    let refused = bench.refused(ON, json!({ "ports": ports })).await;
+    assert_eq!(refused, "guard.error.nodes_open");
+
+    bench.server.with(|world| {
+        world.turn_on();
+        rewrite(world, "b", |rules| {
+            rules.retain(|rule| rule["id"] != "nodes")
+        });
+    });
+    let row = bench.row("nodes").await;
+    let found = ["openTo", "mark", "isRule", "canEdit", "canClose"].map(|field| &row[field]);
+    let expected = [
+        json!("everyone"),
+        json!("nodes"),
+        json!(false),
+        json!(true),
+        json!(false),
+    ];
+    assert_eq!(found, expected.each_ref());
+    for other in bench.rows().await {
+        assert_eq!(other["isAlwaysOpen"], other["id"] == "nodes", "{other}");
+    }
+    let closing = json!({ "id": "nodes", "revision": row["revision"] });
+    let refused = bench.refused(CLOSE, closing.clone()).await;
+    assert_eq!(refused, "guard.error.nodes_open");
+    let mut edit = closing;
+    edit["openTo"] = json!("server");
+    assert_eq!(bench.refused(EDIT, edit).await, "guard.error.nodes_open");
+    let around = json!({ "protocol": "tcp", "ports": "1501-1510", "openTo": "everyone" });
+    assert_eq!(bench.refused(OPEN, around).await, "guard.error.overlaps");
+    bench.harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_invited_server_is_a_problem_while_its_port_is_open_to_addresses_alone() {
+    let bench = Bench::boot().await;
+    bench.server.with(World::turn_on);
+    let removed = ClusterNode {
+        removed: true,
+        ..node("gone", NodeKind::Remote, NodeState::Invited)
+    };
+    let settled = vec![
+        node("here", NodeKind::Local, NodeState::Active),
+        node("joined", NodeKind::Remote, NodeState::Active),
+        removed,
+    ];
+    let invited = node("outside", NodeKind::Remote, NodeState::Invited);
+    let tell = |nodes: Option<Vec<ClusterNode>>| *bench.nodes.0.lock().unwrap() = nodes;
+    tell(Some([settled.clone(), vec![invited]].concat()));
+    assert!(bench.problems().await.unwrap().is_empty());
+
+    let edit = json!({
+        "id": "nodes",
+        "revision": bench.row("nodes").await["revision"],
+        "openTo": "addresses",
+        "addresses": ["203.0.113.7", "203.0.113.128/25"],
+    });
+    let tried = bench.call(EDIT, edit).await.unwrap();
+    bench.server.with(|world| world.enter(1500));
+    let one = json!({ "id": tried["id"] });
+    bench.from(NEW_ADMIN, KEEP, one).await.unwrap();
+    let problems = bench.problems().await.unwrap();
+    let params = json!({ "names": "outside", "addresses": "203.0.113.7, 203.0.113.128/25" });
+    assert_eq!(problems.len(), 1);
+    assert_eq!(
+        (problems[0].key.as_str(), &problems[0].params),
+        ("guard.problem.nodes_narrow", &params)
+    );
+    let row = bench.row("nodes").await;
+    assert_eq!(
+        (&row["isRule"], &row["canClose"]),
+        (&json!(true), &json!(false))
+    );
+    let closing = json!({ "id": "nodes", "revision": row["revision"] });
+    let refused = bench.refused(CLOSE, closing).await;
+    assert_eq!(refused, "guard.error.nodes_open");
+
+    tell(Some(settled));
+    assert!(bench.problems().await.unwrap().is_empty());
+    tell(None);
+    assert!(bench.problems().await.is_err());
     bench.harness.finish().await;
 }
 
