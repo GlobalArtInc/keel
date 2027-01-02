@@ -3085,6 +3085,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "keel-hosting-access"
+version = "0.8.0-rc.101"
+dependencies = [
+ "keel",
+ "keel-host",
+ "keel-system",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "keel-hosting-backup"
 version = "0.8.0-rc.102"
 dependencies = [
@@ -3429,6 +3440,7 @@ dependencies = [
  "keel-dns-local",
  "keel-dns-peer",
  "keel-host",
+ "keel-hosting-access",
  "keel-hosting-backup",
  "keel-hosting-db",
  "keel-hosting-ftp",

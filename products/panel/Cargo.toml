@@ -11,7 +11,7 @@ repository.workspace = true
 
 [features]
 default = ["access", "webmail"]
-access = ["dep:keel-hosting-schedule", "keel/access"]
+access = ["dep:keel-hosting-access", "dep:keel-hosting-schedule", "keel/access"]
 webmail = ["dep:keel-webmail", "dep:tokio", "keel/webmail"]
 
 [dependencies]
@@ -21,6 +21,7 @@ keel-dbclient = { workspace = true }
 keel-dns-local = { workspace = true }
 keel-dns-peer = { workspace = true }
 keel-host = { workspace = true }
+keel-hosting-access = { workspace = true, optional = true }
 keel-hosting-backup = { workspace = true }
 keel-hosting-db = { workspace = true }
 keel-hosting-ftp = { workspace = true }
