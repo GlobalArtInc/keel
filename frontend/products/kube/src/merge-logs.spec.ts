@@ -228,6 +228,10 @@ describe('a quiet stream of a pod', () => {
   });
 });
 
+function told(second: number, text: string): LogLine {
+  return { at: `2026-12-25T17:00:0${second}Z`, level: 'info', text };
+}
+
 function follow(allowed = true) {
   const opened: Subject<LogLine>[] = [];
   const phases: LogPhase[] = [];
@@ -246,8 +250,7 @@ function follow(allowed = true) {
       note: () => undefined,
     },
   ).subscribe((line) => lines.push(line.text));
-  const say = (second: number, text: string) =>
-    opened[opened.length - 1].next({ ...at(second, text), level: 'info' });
+  const say = (second: number, text: string) => opened[opened.length - 1].next(told(second, text));
   const drop = async () => {
     opened[opened.length - 1].error(new Error('closed'));
     await jest.advanceTimersByTimeAsync(0);
@@ -337,7 +340,7 @@ describe('a broken stream of a pod', () => {
     const batches: string[][] = [];
     const interrupted = jest.fn();
     const say = (pod: string, second: number, text: string) =>
-      feeds.get(pod)?.next({ ...at(second, text), level: 'info' });
+      feeds.get(pod)?.next(told(second, text));
     const subscription = mergeLogs(
       new BehaviorSubject<readonly string[]>(['shop-api-a1', 'shop-api-b2']),
       (pod) => (report) =>
