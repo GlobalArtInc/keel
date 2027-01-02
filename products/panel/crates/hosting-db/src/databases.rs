@@ -389,8 +389,18 @@ pub(crate) fn repair() -> FunctionDef {
             if row.state != database::STATE_ERROR {
                 return Err(KeelError::conflict(NOT_FAILED).param("name", row.name.as_str()));
             }
-            let effects = Effects::of(&call)?;
             let id = row.id.clone();
+            if row.leaving {
+                let now = call.require::<dyn Clock>()?.now();
+                let dropped =
+                    drop_rows(tx, database::Column::Id.eq(id.as_str()), Some(now)).await?;
+                drop_after_commit(&call, dropped)?;
+                return database::Entity::find_by_id(id)
+                    .one(tx)
+                    .await?
+                    .ok_or_else(|| KeelError::not_found("keel.error.not_found"));
+            }
+            let effects = Effects::of(&call)?;
             call.after_commit(
                 move |ctx| async move { effects.create_database(&ctx, &id, true).await },
             );
@@ -580,6 +590,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
                 Expr::value(Option::<String>::None),
             )
             .col_expr(database::Column::OnHost, Expr::cust(database::STILL_MADE))
+            .col_expr(database::Column::Leaving, Expr::value(true))
             .col_expr(database::Column::UpdatedAt, Expr::value(now))
             .filter(database::Column::Id.is_in(dropped.marked.iter().cloned()))
             .exec(db)

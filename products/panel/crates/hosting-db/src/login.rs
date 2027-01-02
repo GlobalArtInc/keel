@@ -52,6 +52,9 @@ pub struct Model {
     #[serde(skip)]
     #[schemars(skip)]
     pub kept_secret_enc: Option<String>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub leaving: bool,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }

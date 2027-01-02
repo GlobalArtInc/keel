@@ -2939,13 +2939,17 @@ login goes only once it owns nothing on its server (`hosting.database.error.owns
 left). A login the server no longer has counts as dropped, once the server has listed its logins
 without it: the same key `dbclient.error.not_found` also stands for a missing maintenance
 database, and that one keeps the row. On this host `host.error.not_found` says the same of a
-database or a database user neither the journal nor the server holds, while `host.error.policy`, for
-a name that is there and is not ours, keeps the row. On every server the row stays until the server
+database or a database user neither the journal nor the server holds. `host.error.policy` says that
+the agent made nothing of this name: a row the panel never saw made (`on_host = NULL`) goes with it,
+a line of the log tells so and what is on the server stays, while a row with `true` stays too, as the
+journal may be the one that is lost. On every server the row stays until the server
 answers: the deletion turns it `pending` with `hosting.database.error.dropping` under its lock, so
 it is neither granted, edited nor retried, keeps its name taken, and a second deletion adds nothing;
 the hook drops and then removes the row, and a failure leaves it `error` with the key, so it can be
-deleted again. `on_host` turns `true`, save for a row in `error` with `NULL` on the local server,
-which keeps it: a drop that failed says nothing about whether the object is ours. A restart in
+deleted again. The column `leaving` holds from then on that the row is on its way out, whatever its
+error says: "Retry" of such a row goes on with the deletion, as its rights may be gone already, and
+never makes anything. `on_host` turns `true`, save for a row in `error` with `NULL` on the local server,
+which keeps it: a drop that got no answer says nothing about whether the object is ours. A restart in
 between leaves `error` through `hosting.database.error.interrupted`, and
 it can be deleted again as well.
 The removal of an account does not wait for a server on the network or on this host: its rows go at

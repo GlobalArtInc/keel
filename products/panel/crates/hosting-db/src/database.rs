@@ -46,6 +46,9 @@ pub struct Model {
     #[serde(skip)]
     #[schemars(skip)]
     pub undumped: bool,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub leaving: bool,
     pub created_at: DateTimeUtc,
     pub updated_at: DateTimeUtc,
 }
@@ -127,6 +130,7 @@ mod tests {
             detail: None,
             on_host,
             undumped: false,
+            leaving: false,
             created_at: now,
             updated_at: now,
         }

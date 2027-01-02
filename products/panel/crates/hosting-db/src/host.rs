@@ -225,7 +225,7 @@ impl Effects {
         } else {
             database::STATE_PENDING
         };
-        if row.state != from {
+        if row.state != from || row.leaving {
             return Ok(());
         }
         let road = match self.road(ctx, &row.server_id).await {
@@ -241,7 +241,7 @@ impl Effects {
         limit::hold_name(&tx, limit::DATABASE_NAME, &row.server_id, &row.name).await?;
         let row = if again {
             match database::Entity::find_by_id(id).one(&tx).await? {
-                Some(still) if still.state == from => still,
+                Some(still) if still.state == from && !still.leaving => still,
                 _ => return commit(tx).await,
             }
         } else {
@@ -377,7 +377,7 @@ impl Effects {
         } else {
             login::STATE_PENDING
         };
-        if row.state != from {
+        if row.state != from || row.leaving {
             return Ok(());
         }
         let road = match self.road(ctx, &row.server_id).await {
@@ -395,7 +395,7 @@ impl Effects {
         limit::hold_name(&tx, limit::LOGIN_NAME, &row.server_id, &row.name).await?;
         let row = if again {
             match login::Entity::find_by_id(id).one(&tx).await? {
-                Some(still) if still.state == from => still,
+                Some(still) if still.state == from && !still.leaving => still,
                 _ => return commit(tx).await,
             }
         } else {

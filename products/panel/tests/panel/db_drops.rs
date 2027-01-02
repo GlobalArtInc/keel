@@ -17,6 +17,7 @@ const USER_CREATE: &str = "hosting.database.user.create";
 const USER_EDIT: &str = "hosting.database.user.edit";
 const USER_APPLY: &str = "hosting.database.user.apply";
 const USER_DELETE: &str = "hosting.database.user.delete";
+const USER_REPAIR: &str = "hosting.database.user.repair";
 pub(crate) const LOGINS: &str = "hosting_database_user";
 
 async fn gone(harness: &Harness, id: &str) {
@@ -240,6 +241,67 @@ async fn what_is_deleted_on_this_server_stays_in_sight_until_mariadb_answers_and
         state_of(&harness, table, &after, "active").await;
     }
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_retry_of_a_deletion_that_did_not_end_goes_on_deleting_and_makes_nothing_again() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let (base, login) = pair(&harness).await;
+    let made_before = creations(&site);
+    site.stop("mariadb");
+    for (table, delete, id) in [
+        ("hosting_database", DELETE, &base),
+        (LOGINS, USER_DELETE, &login),
+    ] {
+        let deleted = harness.call(Who::A1, delete, json!({ "ids": [id] })).await;
+        assert_eq!(data(&deleted)["deleted"], json!(1), "{table}");
+        answered(&harness, table, id, "error host.error.exec_failed true").await;
+    }
+    execute(
+        &harness,
+        "UPDATE hosting_database SET error = 'hosting.database.error.interrupted'",
+    )
+    .await;
+    site.start("mariadb");
+    for (table, repair, id) in [
+        ("hosting_database", REPAIR, &base),
+        (LOGINS, USER_REPAIR, &login),
+    ] {
+        let retried = harness.call(Who::A1, repair, json!({ "id": id })).await;
+        assert_eq!(data(&retried)["state"], "pending", "{table}");
+        assert_eq!(
+            data(&retried)["error"],
+            "hosting.database.error.dropping",
+            "{table}"
+        );
+        gone_from(&harness, table, id).await;
+    }
+    assert_eq!(creations(&site), made_before);
+    harness.finish().await;
+}
+
+async fn pair(harness: &Harness) -> (String, String) {
+    let alice = create(harness, Who::A1, "alice").await;
+    state_becomes(harness, &alice, "active").await;
+    let base = made(harness, Who::A1, CREATE, json!({ "name": "hp_alice_shop" })).await;
+    state_of(harness, "hosting_database", &base, "active").await;
+    let login = made(
+        harness,
+        Who::A1,
+        USER_CREATE,
+        json!({ "name": "hp_alice_app", "password": PASSWORD, "databases": [base] }),
+    )
+    .await;
+    state_of(harness, LOGINS, &login, "active").await;
+    (base, login)
+}
+
+fn creations(site: &Site) -> Vec<String> {
+    site.calls()
+        .into_iter()
+        .filter(|call| call.starts_with("CREATE DATABASE ") || call.starts_with("CREATE USER "))
+        .collect()
 }
 
 #[tokio::test]

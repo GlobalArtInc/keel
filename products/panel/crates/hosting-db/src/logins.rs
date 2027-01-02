@@ -835,6 +835,13 @@ pub(crate) fn repair() -> FunctionDef {
             if current.state != login::STATE_ERROR {
                 return Err(KeelError::conflict(NOT_FAILED).param("name", current.name.as_str()));
             }
+            if current.leaving {
+                let now = call.require::<dyn Clock>()?.now();
+                let dropped =
+                    drop_rows(tx, login::Column::Id.eq(current.id.as_str()), Some(now)).await?;
+                drop_after_commit(&call, dropped)?;
+                return lock(tx, &current.id).await;
+            }
             let effects = Effects::of(&call)?;
             let id = current.id.clone();
             if current.on_host != Some(true) {
@@ -1091,6 +1098,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             .col_expr(login::Column::Error, Expr::value(database::DROPPING))
             .col_expr(login::Column::Detail, Expr::value(Option::<String>::None))
             .col_expr(login::Column::OnHost, Expr::cust(database::STILL_MADE))
+            .col_expr(login::Column::Leaving, Expr::value(true))
             .col_expr(login::Column::UpdatedAt, Expr::value(now))
             .filter(login::Column::Id.is_in(dropped.marked.iter().cloned()))
             .exec(db)
