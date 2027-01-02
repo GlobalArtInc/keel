@@ -32,6 +32,7 @@ const ERROR_PENDING: &str = "dns.primary.error.pending";
 const ERROR_NOT_ADDED: &str = "dns.primary.error.not_added";
 const ERROR_ANSWER: &str = "dns.primary.error.answer";
 const ERROR_UNREACHABLE: &str = "dns.primary.error.unreachable";
+const ERROR_UNEXPECTED: &str = "dns.primary.error.unexpected";
 pub(crate) const ERROR_REFUSED: &str = "dns.primary.error.refused";
 const ERROR_CLIENT: &str = "dns.primary.error.client";
 const NOT_FOUND: &str = "keel.error.not_found";
@@ -555,7 +556,7 @@ pub(crate) fn mapped(base: &str, error: Error) -> KeelError {
             .param("status", refusal.status)
             .param("key", plain_key(refusal.key())),
         Error::Transport { reason, .. } => unreachable(base, &reason),
-        Error::Answer { status, reason, .. } => KeelError::peer(ERROR_ANSWER)
+        Error::Answer { status, reason, .. } => KeelError::peer(ERROR_UNEXPECTED)
             .param("url", base)
             .param("status", status)
             .param("reason", cap(&reason, VALUE_CAP)),
@@ -839,6 +840,37 @@ mod tests {
         ] {
             assert_eq!(panel_of(Some(dropped)), None, "{dropped}");
         }
+    }
+
+    fn told(error: &KeelError) {
+        let text = include_str!("../i18n/en.json");
+        let missing = keel::types::unfilled(text, error.key(), error.params());
+        assert!(
+            missing.is_none_or(|missing| missing.is_empty()),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn an_answer_outside_the_contract_names_the_address_the_status_and_the_reason() {
+        let error = mapped(
+            "https://ns.example.net",
+            Error::Answer {
+                url: "https://ns.example.net/api/v1/x".to_owned(),
+                status: 502,
+                reason: "the body is not an envelope".to_owned(),
+            },
+        );
+        assert_eq!(error.key(), "dns.primary.error.unexpected");
+        assert_eq!(
+            Value::Object(error.params().clone()),
+            json!({
+                "url": "https://ns.example.net",
+                "status": 502,
+                "reason": "the body is not an envelope",
+            })
+        );
+        told(&error);
     }
 
     #[test]
