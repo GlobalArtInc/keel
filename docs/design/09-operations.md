@@ -1044,6 +1044,11 @@ but that it may not run sudo, stops the setup.
 
 `hack/access-stand/run.sh ssh` proves this against the sshd of Debian 12 and 13.
 
+The component "SSH access" of the panel runs this setup through the host agent and never with an answer about
+the shells: on `shells_undecided` root runs the command with `--keep-shell` once. While the component is on, the
+panel asks the check of the setup whether the rules are still whole and raises a problem when they are not
+([06-host.md](06-host.md#the-rules-of-sshd)).
+
 ## TLS
 
 Keel listens on TLS from its very first start. The session cookie carries the `__Host-Http-` prefix

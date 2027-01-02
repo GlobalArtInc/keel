@@ -122,7 +122,7 @@ pub(crate) struct State {
     sizeless: bool,
     old: bool,
     pub(crate) missing: Option<ProgramPolicy>,
-    refusal: Option<ProgramRefusal>,
+    pub(crate) refusal: Option<ProgramRefusal>,
     pub(crate) fails: Option<&'static str>,
     stop: Option<TaskStop>,
     held: bool,

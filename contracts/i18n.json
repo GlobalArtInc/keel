@@ -115,6 +115,7 @@
         "products/panel/crates/hosting-db/i18n": ["hosting.database"],
         "products/panel/crates/hosting-mail/i18n": ["hosting.mail"],
         "products/panel/crates/hosting-ftp/i18n": ["hosting.ftp"],
+        "products/panel/crates/hosting-access/i18n": ["hosting.access"],
         "products/panel/crates/hosting-backup/i18n": ["hosting.backup"],
         "products/panel/crates/hosting-services/i18n": ["hosting.service"],
         "products/panel/crates/hosting-ssl/i18n": ["hosting.certificate"],

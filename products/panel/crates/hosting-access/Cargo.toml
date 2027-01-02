@@ -1,0 +1,19 @@
+[package]
+name = "keel-hosting-access"
+description = "The hosting-access module of KeelPanel: the part that lets the accounts of the sites in over SSH, turned on through the setup of the host agent, and a problem when the rules of sshd are not as the setup left them"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+keel = { workspace = true }
+keel-host = { workspace = true }
+keel-system = { workspace = true, features = ["cron", "notify"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

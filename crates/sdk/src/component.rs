@@ -27,6 +27,7 @@ pub struct ComponentDef {
     programs: Option<Arc<dyn ComponentPrograms>>,
     program_switches: Vec<ProgramSwitch>,
     installs: &'static [&'static str],
+    warns: Option<String>,
     restarts_if: Option<fn() -> bool>,
 }
 
@@ -216,6 +217,7 @@ impl ComponentDef {
             programs: None,
             program_switches: Vec::new(),
             installs: &[],
+            warns: None,
             restarts_if: None,
         }
     }
@@ -288,6 +290,11 @@ impl ComponentDef {
         self
     }
 
+    pub fn warns(mut self, key: &str) -> Self {
+        self.warns = Some(key.to_owned());
+        self
+    }
+
     pub fn restarts_if(mut self, check: fn() -> bool) -> Self {
         self.restarts_if = Some(check);
         self
@@ -342,6 +349,10 @@ impl ComponentDef {
         self.installs
     }
 
+    pub fn warns_key(&self) -> Option<&str> {
+        self.warns.as_deref()
+    }
+
     pub fn needs_restart(&self) -> bool {
         self.restarts_if.is_some_and(|check| check())
     }
@@ -376,6 +387,7 @@ impl fmt::Debug for ComponentDef {
             )
             .field("programs", &self.programs.is_some())
             .field("installs", &self.installs)
+            .field("warns", &self.warns)
             .field("restarts_if", &self.restarts_if.is_some())
             .field(
                 "program_switches",
@@ -472,6 +484,9 @@ mod tests {
         let paused = bare.clone().pause("dns.component.keeps");
         assert!(paused.stops() && paused.services().is_none());
         assert_eq!(paused.keeps_key(), Some("dns.component.keeps"));
+        assert_eq!(paused.warns_key(), None);
+        let warning = paused.warns("dns.component.warns");
+        assert_eq!(warning.warns_key(), Some("dns.component.warns"));
 
         let site = ComponentDef::new("hosting.site", "hosting.site.component.title")
             .icon("globe")

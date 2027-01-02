@@ -50,6 +50,8 @@ pub static MANIFEST: ProductManifest = ProductManifest {
         &keel_hosting_services::MODULE,
         #[cfg(feature = "access")]
         &keel_hosting_schedule::MODULE,
+        #[cfg(feature = "access")]
+        &keel_hosting_access::MODULE,
         &keel_import::MODULE,
     ],
     companion: false,
@@ -133,6 +135,8 @@ mod tests {
                 "hosting_service",
                 #[cfg(feature = "access")]
                 "hosting_schedule",
+                #[cfg(feature = "access")]
+                "hosting_access",
                 "import"
             ]
         );

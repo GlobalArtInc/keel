@@ -601,6 +601,32 @@ panel do not write `agent.yaml` together. A `keel containers setup` that root ru
 moment and that of the job take turns by a lock in `/run`
 ([15-containers.md](15-containers.md#15-the-section-of-agentyaml)).
 
+### The rules of sshd
+
+The list of the agent says `installed` of `ssh` without reading the rules, and root can change any line of
+sshd afterwards. So `hosting-access` asks the setup itself: the job `hosting.access.check` takes the list
+every minute, and `host.software.preview` of `ssh`, which changes nothing, when the state in the list is
+another one or the last answer is old: 15 minutes for whole rules, 5 minutes otherwise. Nothing is asked
+while the component is off or the agent installs `ssh`.
+
+| The setup answers | The rules are |
+|-------------------|---------------|
+| the program is `absent` | not there; nobody turned the component on |
+| no refusal and no changes | whole |
+| changes it would make; or `own_drop_in`, `no_include`, `ssh_closed`, `ssh_changes_others`, `sshd_check`, `shells_undecided`, `foreign_member`, `administrator_in_range` | changed by somebody else or not in force |
+| anything else: another refusal, one of a later version, no answer, no right to ask | not known |
+
+Not known is never whole. The second such answer in a row that says the rules are changed raises
+`hosting.access.problem.unmanaged`, with the reason of the setup; it may mean that an account of the sites
+comes in by a key the panel does not know, or cannot come in at all. Only an answer that the rules are whole or
+are not there takes the problem away: while nothing is known it stands, also after a restart of the panel,
+and after 15 minutes without an answer `hosting.access.problem.unknown` comes beside it.
+
+The panel repairs nothing here. A setup of sshd may be refused for the sake of an administrator, so root
+removes the reason and runs `keel panel setup ssh`, which ends with whole rules or says what is in the way.
+A server where both the file of the rules and the class `access` are gone counts as never prepared, and the
+list of components offers Turn on again.
+
 ### Resource identifiers instead of paths
 
 An operation accepts an identifier of a resource, and the agent validates that identifier by its

@@ -49,11 +49,31 @@ fn names(words: &Words<'_>, switches: &Switches, ids: &[String]) -> String {
     words.listing(names).unwrap_or_default()
 }
 
-fn refusal(words: &Words<'_>, name: &str, offers: &[ProgramOffer]) -> Option<KeelError> {
+fn own_refusal(words: &Words<'_>, defs: &[&ComponentDef], offer: &ProgramOffer) -> Option<String> {
+    let refusal = offer.refusal.as_ref()?;
+    let detail = refusal.detail.as_deref().filter(|said| !said.is_empty())?;
+    let params = json!({ "detail": detail });
+    defs.iter()
+        .filter(|def| def.to_install().contains(&offer.program.as_str()))
+        .find_map(|def| {
+            let key = format!("{}.component.refusal.{}", def.id(), refusal.key);
+            words.find(&key, &params)
+        })
+}
+
+fn refusal(
+    words: &Words<'_>,
+    defs: &[&ComponentDef],
+    name: &str,
+    offers: &[ProgramOffer],
+) -> Option<KeelError> {
     let reason = offers
         .iter()
         .filter(|offer| offer.state != ProgramPresence::Installed)
-        .find_map(|offer| objection(|key, params| words.find(key, params), offer))?;
+        .find_map(|offer| {
+            own_refusal(words, defs, offer)
+                .or_else(|| objection(|key, params| words.find(key, params), offer))
+        })?;
     let refusal = KeelError::conflict(ERROR_REFUSED);
     Some(refusal.param("name", name).param("reason", reason))
 }
@@ -108,7 +128,7 @@ pub(crate) fn on_preview() -> FunctionDef {
             );
             let name = names(&words, &switches, ids);
             let title = Some(words.say(TITLE, json!({ "name": name })));
-            if let Some(refusal) = refusal(&words, &name, &offers) {
+            if let Some(refusal) = refusal(&words, &defs, &name, &offers) {
                 let refusal = refusal.to_call_error();
                 return Ok(ConfirmPreview {
                     title,
@@ -131,12 +151,23 @@ pub(crate) fn on_preview() -> FunctionDef {
             let what = what.or_else(|| is_left.then(|| name.clone()));
             let first =
                 what.map(|what| installs(|key, params| words.say(key, params), &what, &offers));
-            let starts = words.say("keel.component.setup.starts", Value::Null);
+            let has_services = defs.iter().any(|def| def.services().is_some());
+            let starts =
+                has_services.then(|| words.say("keel.component.setup.starts", Value::Null));
+            let warnings = defs
+                .iter()
+                .filter_map(|def| def.warns_key())
+                .map(|key| words.say(key, Value::Null));
             let is_restarted = defs.iter().any(|def| def.needs_restart());
             let restarts = is_restarted.then(|| words.say(RESTARTS, Value::Null));
             Ok(ConfirmPreview {
                 title,
-                items: first.into_iter().chain([starts]).chain(restarts).collect(),
+                items: first
+                    .into_iter()
+                    .chain(starts)
+                    .chain(warnings)
+                    .chain(restarts)
+                    .collect(),
                 ..ConfirmPreview::default()
             })
         })
@@ -280,6 +311,10 @@ async fn run(
     }
     let name = names(&words, &switches, ids);
     let programs = wanted_by(&switches, ids);
+    let defs: Vec<&ComponentDef> = ids
+        .iter()
+        .filter_map(|id| switches.definition(id))
+        .collect();
     let recipe = Recipe {
         asking: call_with(call, ()),
         programs: call.require::<dyn ProgramSetup>()?,
@@ -290,7 +325,7 @@ async fn run(
         steps,
     };
     recipe
-        .install(|offers: &[ProgramOffer]| refusal(&words, &name, offers))
+        .install(|offers: &[ProgramOffer]| refusal(&words, &defs, &name, offers))
         .await?;
     let last = last_step(task, steps, PROGRESS_ON).await?;
     let switched = record(news, ids, task.id()).await?;

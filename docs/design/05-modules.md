@@ -555,6 +555,10 @@ r.contribute(
   Dovecot, for the mail server, and `web`, which is nginx with PHP, for the web server. While one of
   them is missing, Turn on installs it first (see below).
   A component that names none is turned on as before.
+  A refusal of such a program is told in the words of the component when it has a text for it,
+  `<component>.component.refusal.<key of the refusal>` with `{detail}`, and in the common ones otherwise.
+- `warns(key)` is a sentence of the window of Turn on, for what stops working once the component is on.
+  Only a component with `installs` has that window.
 - `restarts_if(check)` is for a component whose installation gives the panel a right that
   `keel.service` has only after a restart. When its programs were installed and it is on, `check`
   runs in the process of the panel, and `true` queues `keel.restart` in the same transaction, as the
@@ -742,8 +746,9 @@ r.contribute(
   the last two. `taskId` leads to the task, and the reason stands above the list. Turn on of such a
   row opens a window from `keel.component.on_preview`, which names what is installed with its size,
   or says why the server refuses. A component whose programs have every package and only wait to be
-  prepared is not named there. Without the window, from the API or from the Services screen, the
-  same call installs too.
+  prepared is not named there. That the services start at the end is said only when one of the chosen
+  components has services, and each `warns` follows it. Without the window, from the API or from the
+  Services screen, the same call installs too.
 - A service that does not follow fails the task with `keel.component.error.not_stopped` or
   `not_started`, the reason of each service being in its log. The record keeps the choice, the list
   says "Off, vsftpd is still running" or "On, vsftpd is stopped" from what the services answer at
@@ -832,6 +837,11 @@ that:
   maps and the passwd-file, and the services start with what was written. The dialog says that mail sites
   send through `sendmail` waits in the queue while port 25 refuses them, and that the mail of the panel
   stops too when an enabled `email` channel leads to an address of this server.
+- `hosting.access` is a `pause`: `ssh.service` is how administrators come in, and no press of the panel
+  stops it. Turning the component off changes nothing in the rules of sshd, so the keys in `~/.ssh` of the
+  accounts do not open the server again; the check of the rules rests meanwhile. The state of its program
+  is that of the check ([06-host.md](06-host.md#the-rules-of-sshd)) and not of the list of the agent, which
+  does not read the rules: changed ones are `Partial`, and ones nobody could check are `Unknown`.
 - `dns` stops `named`. While it is paused the server asks no other server for zones: `dns.primary.sync`
   ends at once, the standing question is not asked and a restored backup adopts no links. The answer to
   other servers, `dns.secondary.pull`, goes on. Zone files are written and checked without a reload.
@@ -841,9 +851,9 @@ that:
   because then the server resolves names through this BIND.
 
 The freeze refuses an id declared twice, prefixes of two components that overlap, a component that
-covers no registered function or view, a prefix of a module outside the product bundles, so the
+covers no registered function or view and installs nothing either, a prefix of a module outside the product bundles, so the
 platform cannot be turned off, a need no module declares, a cycle of needs, an icon outside the set
-and a title key, a `keeps` key or the label key of a program link without `en`. It also refuses a
+and a title key, a `keeps` key, a `warns` key or the label key of a program link without `en`. It also refuses a
 program switch in a component without services or with `may_carry_panel`, one for a program that is not
 in `ids` of the `programs` of the component or that has a switch already, and one that names no
 service, a service the component does not declare or a service of another switch. A prefix of a module
@@ -2440,12 +2450,14 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | `hosting-ftp` | `hosting_ftp` | FTP accounts per site, chrooted under the site's document root through vsftpd and PAM, the login as typed under bare names and `hp_<name>` on a strict host; the limit `hosting.ftp.max` |
 | `hosting-backup` | `hosting_backup` | per-site archives of the document root, the databases of the site's user on the local MariaDB and on the PostgreSQL cluster the panel installed, and the mailboxes of the site's mail domain; one rule for all sites in `hosting_backup_rule` with exceptions per site in `hosting_backup_schedule`, copies in a storage through `Copies` of `backup`, and separate numbers for the server and for the storage ([06-host.md](06-host.md)); the problem `hosting.backup.problem.unsent`; copies of single databases on other PostgreSQL servers in `hosting_backup_database`, with a rule per server in `hosting_backup_rule`, shown to administrators with the rules and the copies of sites, their returns into new databases beside in `hosting_backup_return`, the sites that wait for their restore in `hosting_backup_rebuild`, and the problems `hosting.backup.database.problem.unsent` and `.unreached`. It requires `backup`, `cron`, `dbclient`, `notify` and `task` |
 | `hosting-schedule` | `hosting_schedule` | the tasks an account runs by the clock, in `hosting_schedule_task` and `hosting_schedule_run`, the functions `hosting.schedule.*` over them, the lists handed to the host agent, the limit `hosting.schedule.max`, the setting `hosting.schedule.keep` and the backup source `hosting_schedule.confirmed` ([06-host.md](06-host.md#the-tasks-by-the-clock)); the host agent runs the tasks, and the panel does not read the results yet. Behind the cargo feature `access`, which the default build has and a release does not have yet |
+| `hosting-access` | `hosting_access` | the component "SSH access" over the program `ssh` of the host agent, the job `hosting.access.check` and the problems `hosting.access.problem.unmanaged` and `.unknown` of its source `hosting.access.problem` ([06-host.md](06-host.md#the-rules-of-sshd)); it has no table. Behind the cargo feature `access`, as `hosting-schedule` is |
 | `hosting-services` | `hosting_service` | the services of the agent's policy with their state, memory and start; start, stop, restart and reload; the problem `hosting.service.down`; the home cards "Server software" (`hosting.service.software`: kernel and package versions through `host.pkg.get`, kept for an hour, the last answer kept while the agent is silent) and "Server resources" (the chart over `host.cpu.busy`, `host.memory.used`, `host.disk.used`), both admin only |
 | `dns-local`, `dns-peer` | `dns_local`, `dns_peer` | the two sides of the bridge to `dns` ([07-ecosystem.md](07-ecosystem.md)); `dns-peer` reaches `keel-client` through `keel::client`, depends on the `api` of `hosting-users` and on the `notify` api, requires `hosting_site`, `hosting`, `task` and `notify`, and contributes the task `dns_peer.zone.create`, the pre-check hook on `hosting.site.create` and the problem source `dns_peer.zone.failed` |
 
 The access of the accounts of the sites over SSH is behind the cargo feature `access` of `keel-panel` and
 of `keel-bin`, on by default and not yet in the release builds. So far it is the command
-`keel panel setup ssh` ([09-operations.md](09-operations.md)); no module has the keys yet.
+`keel panel setup ssh` ([09-operations.md](09-operations.md)) and the component of `hosting-access` that
+runs it; no module has the keys yet.
 
 `hosting.site.create` makes the document root before it writes the server block, so a new site opens
 with a page. `HostingHomes::prepare(origin, user, path, page)` of `hosting-users` makes each missing

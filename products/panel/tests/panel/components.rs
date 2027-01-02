@@ -169,6 +169,8 @@ async fn the_panel_declares_its_components_and_each_says_what_it_runs_on_and_hol
             ("hosting.backup", web),
             #[cfg(feature = "access")]
             ("hosting.schedule", vec![]),
+            #[cfg(feature = "access")]
+            ("hosting.access", vec![]),
         ]
     );
     let found = |version: &str| Some(version.to_owned());
@@ -326,6 +328,8 @@ async fn the_components_screen_says_what_the_web_server_runs_on_and_holds() {
             "hosting.database:postgresql absent Install",
             "hosting.mail:postfix running 3.10.5",
             "hosting.mail:dovecot running 2.4.1",
+            #[cfg(feature = "access")]
+            "hosting.access:ssh absent -",
         ]
     );
     harness.finish().await;
@@ -613,6 +617,12 @@ async fn settled(harness: &Harness, times: usize) {
     .await;
 }
 
+fn unprepared() -> Vec<(String, Value)> {
+    let state = json!(["unfinished", "On, but its programs are not ready"]);
+    let ssh = cfg!(feature = "access").then(|| ("hosting.access".to_owned(), state));
+    ssh.into_iter().collect()
+}
+
 async fn states_of(harness: &Harness) -> Vec<(String, Value)> {
     let page = harness
         .call(Who::Admin, "keel.component.list", json!({}))
@@ -708,14 +718,13 @@ async fn the_web_server_stops_with_ftp_and_php_and_its_dialog_counts_what_that_c
         stopped.map(|unit| format!("systemctl disable --now {unit}"))
     );
     let with = json!(["off", "Off with Web server"]);
-    assert_eq!(
-        states_of(&harness).await,
-        [
-            ("hosting.site".to_owned(), json!(["off", null])),
-            ("hosting.ftp".to_owned(), with.clone()),
-            ("hosting.backup".to_owned(), with),
-        ]
-    );
+    let mut expected = vec![
+        ("hosting.site".to_owned(), json!(["off", null])),
+        ("hosting.ftp".to_owned(), with.clone()),
+        ("hosting.backup".to_owned(), with),
+    ];
+    expected.extend(unprepared());
+    assert_eq!(states_of(&harness).await, expected);
     let record =
         "SELECT (value->'hosting.site'->'stopped')::text FROM keel_kv WHERE key = 'components'";
     assert_eq!(
@@ -732,7 +741,7 @@ async fn the_web_server_stops_with_ftp_and_php_and_its_dialog_counts_what_that_c
         commands()[4..],
         started.map(|unit| format!("systemctl enable --now {unit}"))
     );
-    assert!(states_of(&harness).await.is_empty());
+    assert_eq!(states_of(&harness).await, unprepared());
     harness.finish().await;
 }
 
@@ -851,7 +860,7 @@ async fn accounts_and_users_are_managed_while_the_web_server_is_off_and_it_start
     let on = json!({ "ids": ["hosting.site"] });
     data(&harness.call(Who::Admin, ON, on).await);
     settled(&harness, 2).await;
-    assert!(states_of(&harness).await.is_empty());
+    assert_eq!(states_of(&harness).await, unprepared());
     let started = site.calls()[before..].to_vec();
     assert!(
         started.contains(&"systemctl enable --now nginx".to_owned()),

@@ -2705,6 +2705,13 @@ impl Freezer {
                     Vec::new(),
                 ));
             }
+            if let Some(warns) = def.warns_key() {
+                required.push((
+                    format!("component {} before it is turned on", def.id()),
+                    warns.to_owned(),
+                    Vec::new(),
+                ));
+            }
             for switch in def.program_switches() {
                 required.push((
                     format!("component {} when {} stops", def.id(), switch.program()),
