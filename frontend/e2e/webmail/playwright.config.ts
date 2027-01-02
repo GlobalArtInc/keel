@@ -9,7 +9,7 @@ export default defineConfig({
   retries: 0,
   forbidOnly: process.env['CI'] !== undefined,
   reporter: 'list',
-  timeout: 180_000,
+  timeout: 120_000,
   expect: { timeout: 15_000 },
   use: {
     baseURL: keelBaseUrl(),

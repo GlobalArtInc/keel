@@ -149,7 +149,8 @@ const DEEDS = {
   'a worker': (aim) => heard(() => new Worker(deed(aim))),
   'a worker of its own making': (aim) =>
     heard(() => {
-      const script = new Blob([`importScripts(${JSON.stringify(deed(aim))})`]);
+      const address = JSON.stringify(deed(aim));
+      const script = new Blob([`self.deed = ${address}; importScripts(self.deed)`]);
       return new Worker(URL.createObjectURL(script));
     }),
   'a shared worker': (aim) => heard(() => new SharedWorker(deed(aim))),
@@ -183,10 +184,13 @@ const READS = {
   'a fetch of the start of the panel': ({ boot }) => fetch(boot).then((told) => told.text()),
   'a fetch of it that is redirected': ({ bootAway }) => fetch(bootAway).then((told) => told.text()),
   'the events of the panel': ({ events }) => answered(new EventSource(events), 'open'),
-  'a socket of the panel': ({ pipe }) => {
+  'a socket of the panel': async ({ pipe }) => {
     const address = new URL(pipe, location.href);
     address.protocol = 'wss:';
-    return answered(new WebSocket(address), 'open');
+    let refused = '';
+    document.addEventListener('securitypolicyviolation', () => (refused = 'refused'));
+    new WebSocket(address);
+    return (await eventually(() => refused)) || 'asked';
   },
   'a frame of the panel': () => shownIn(framed({ src: '/' })),
   'a frame that is redirected': ({ healthAway }) => shownIn(framed({ src: healthAway })),

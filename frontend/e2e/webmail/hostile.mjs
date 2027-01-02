@@ -18,7 +18,8 @@ function answer(request, response) {
     response.end(readFileSync(join(folder, name)));
     return;
   }
-  const told = JSON.parse(Buffer.from(searchParams.get('told') ?? '', 'base64url').toString());
+  const { told: asked } = Object.fromEntries(searchParams);
+  const told = asked ? JSON.parse(Buffer.from(asked, 'base64url').toString()) : { status: 404 };
   response.writeHead(told.status ?? 200, told.headers ?? {});
   response.end(told.body ?? '');
 }

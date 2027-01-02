@@ -47,11 +47,12 @@ cleanup() {
   stop "$unbound_pid"
   stop "$serve_pid"
   if [ -n "$hostile_pid" ]; then
-    sudo pkill -TERM -u "$client" || true
-    stop "$hostile_pid"
+    sudo kill -TERM "$hostile_pid" || true
+    wait "$hostile_pid" 2>/dev/null || true
   fi
   if [ "$code" -ne 0 ] && [ -f "$work/serve.log" ]; then
     grep -E ' (WARN|ERROR) ' "$work/serve.log" | tail -n 40 | sed 's/^/  /' >&2 || true
+    cat "$work/unbound.log" >&2 || true
   fi
   if [ -n "$served" ]; then
     sudo rm -rf "$mount"

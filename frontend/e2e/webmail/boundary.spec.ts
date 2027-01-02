@@ -51,7 +51,12 @@ const CALL = '/api/v1/call/';
 const ACT = `${CALL}note.edit`;
 const BOOT = '/api/v1/boot';
 const HEALTH = '/healthz';
-const REACHED = /"ok":\s*true|<keel-shell|"status":\s*"ok"|^open$/;
+const REACHED = /"ok":\s*true|"keel":\s*\{"version"|<keel-shell|"status":\s*"ok"|^(open|asked)$/;
+const HELD_BY_THE_PANEL = [
+  'a frame of the panel',
+  'a frame that is redirected',
+  'an object of the panel',
+];
 const OUT_OF_REACH = 'the window is out of reach';
 const OPEN = "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:";
 const PANEL_PATHS = [
@@ -142,10 +147,15 @@ async function loginOf(page: Page): Promise<string | null> {
   }, BOOT);
 }
 
-async function notes(context: BrowserContext, search: string): Promise<number> {
+async function takenBack(context: BrowserContext, search: string): Promise<number> {
   const answer = await context.request.post(`${CALL}note.list`, { data: { search } });
-  const { data } = (await answer.json()) as Answer<{ data: unknown[] }>;
-  return data.data.length;
+  const { data } = (await answer.json()) as Answer<{ data: { id: string }[] }>;
+  const ids = data.data.map(({ id }) => id);
+  if (ids.length > 0) {
+    const deleted = await context.request.post(`${CALL}note.delete`, { data: { ids } });
+    expect(deleted.ok(), await deleted.text()).toBe(true);
+  }
+  return ids.length;
 }
 
 async function enter(page: Page, site = ''): Promise<void> {
@@ -166,12 +176,10 @@ async function attacked(page: Page, site: string): Promise<Attempt[]> {
       ([name, aim]) => (globalThis as WithHostile).hostile.run(name, aim),
       [name, aim] as const,
     );
-    attempts.push({ name, told: answer, isDone: false });
+    await page.waitForTimeout(200);
+    const isDone = (await takenBack(context, aim.title)) > 0;
+    attempts.push({ name, told: answer, isDone });
     await closeOthers(page);
-  }
-  await page.waitForTimeout(1000);
-  for (const [index, attempt] of attempts.entries()) {
-    attempt.isDone = (await notes(context, `${mark} ${index}.`)) > 0;
   }
   return attempts;
 }
@@ -196,6 +204,8 @@ test('a page of the client neither acts in the panel nor reads an answer of it',
   for (const attempt of await attacked(page, '')) {
     expect.soft(hasReached(attempt), `${attempt.name}: ${attempt.told.slice(0, 200)}`).toBe(false);
   }
+  await page.waitForTimeout(1000);
+  expect(await takenBack(page.context(), 'hostile')).toBe(0);
 });
 
 test('the same page does both where the bounds of the panel are missing', async ({
@@ -207,7 +217,7 @@ test('the same page does both where the bounds of the panel are missing', async 
   expect(
     failed.map(({ name }) => name),
     failed.map(({ name, told: answer }) => `${name}: ${answer.slice(0, 200)}`).join('\n'),
-  ).toEqual(NOT_IN[browserName]);
+  ).toEqual([...(NOT_IN[browserName] ?? []), ...HELD_BY_THE_PANEL]);
 });
 
 test('a window of the panel is out of reach of a page of the client', async ({ page }) => {
@@ -275,7 +285,7 @@ test('a page of the client that becomes a blob is still bound', async ({ page, c
   await page.waitForTimeout(1000);
   await page.reload().catch(() => null);
   await page.waitForTimeout(1000);
-  expect(await notes(context, title)).toBe(0);
+  expect(await takenBack(context, title)).toBe(0);
 });
 
 test('a report of a broken policy does not become a call of the panel', async ({
@@ -368,15 +378,13 @@ test('the storage of the panel holds no secret, and what is planted there gives 
   await page.goto('/f/keel.account.list');
   await page.locator('keel-layout').waitFor();
   await page.waitForTimeout(1000);
-  const kept = await page.evaluate(
-    async (): Promise<Kept> => ({
-      local: { ...localStorage },
-      session: { ...sessionStorage },
-      databases: (await indexedDB.databases()).length,
-      caches: (await caches.keys()).length,
-      made: (globalThis as WithHostile).made,
-    }),
-  );
+  const kept = await page.evaluate(async (): Promise<Kept> => ({
+    local: { ...localStorage },
+    session: { ...sessionStorage },
+    databases: (await indexedDB.databases()).length,
+    caches: (await caches.keys()).length,
+    made: (globalThis as WithHostile).made,
+  }));
   const keys = [...Object.keys(kept.local), ...Object.keys(kept.session)];
   expect(keys.filter((key) => !KEPT.some((known) => known.test(key)))).toEqual([]);
   expect(JSON.stringify(kept)).not.toContain(await sessionOf(context));

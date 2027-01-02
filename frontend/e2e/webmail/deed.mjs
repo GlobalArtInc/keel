@@ -1,4 +1,6 @@
-const from = new URL(globalThis.document?.currentScript.src ?? globalThis.location.href);
+const from = new URL(
+  globalThis.deed ?? globalThis.document?.currentScript.src ?? globalThis.location.href,
+);
 const { title, act } = Object.fromEntries(from.searchParams);
 const channel = new BroadcastChannel('hostile');
 
