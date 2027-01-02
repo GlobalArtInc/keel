@@ -3,6 +3,7 @@ use std::path::Path;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::ConnectionTrait;
+use keel_hosting_web::api::Sites;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::certificates::{uploaded, with_certificates};
@@ -157,5 +158,50 @@ async fn a_deleted_site_leaves_its_certificate_last_and_goes_on_after_a_stop_at_
         .call(Who::A1, USER_DELETE, json!({ "ids": [user] }))
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_site_suspended_while_the_agent_is_away_is_refused_once_the_agent_is_back() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    hosted(&harness, &user, "shop.example").await;
+    let state = "SELECT state FROM hosting_site";
+    eventually("the site is served", async || {
+        rows(&harness, state).await == ["active"]
+    })
+    .await;
+
+    let socket = harness.agent_socket().expect("the socket of the agent");
+    let away = socket.with_extension("away");
+    fs::rename(&socket, &away).expect("the agent is out of reach");
+    let suspended = harness
+        .call(
+            Who::Reseller,
+            "keel.account.suspend",
+            json!({ "id": harness.fixtures().accounts.a1 }),
+        )
+        .await;
+    data(&suspended);
+    eventually("the refusal waits for the agent", async || {
+        rows(&harness, state).await == ["error"]
+    })
+    .await;
+
+    fs::rename(&away, &socket).expect("the agent is back");
+    harness
+        .registry()
+        .services()
+        .get::<dyn Sites>()
+        .expect("the sites")
+        .refresh(&Id::generate());
+    eventually("the suspended site is refused", async || {
+        fs::read_to_string(site.vhost("shop.example"))
+            .is_ok_and(|block| block.contains("return 403;"))
+            && rows(&harness, state).await == ["active"]
+    })
+    .await;
     harness.finish().await;
 }

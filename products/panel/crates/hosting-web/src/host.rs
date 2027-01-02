@@ -193,6 +193,9 @@ impl Effects {
             match self.settle(db, origin, id, files).await {
                 Ok(Settled::Served | Settled::HttpsKept) => {}
                 Ok(Settled::Refused(error)) => {
+                    if files == Files::Keep && error.code() == ErrorCode::Unavailable {
+                        self.turn.leave(id);
+                    }
                     first.get_or_insert(error);
                 }
                 Ok(Settled::Emptied) => emptied.push(id.clone()),

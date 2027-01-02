@@ -2523,6 +2523,11 @@ address, with `503` for every request, and when the agent has accepted it `targe
 block needs nothing of the hosting user: when the user is in `error` and has no home to name, the
 block leaves out `disable_symlinks`, which guards files the block does not serve.
 
+A change of a site that is there, a suspension and a resumption among them, that did not reach the
+agent leaves the site in `error` and is tried again by itself at the same pauses, without a restart
+of the panel. Only a write that has to prepare the root as well, as for a new site, waits for a
+person to repeat it.
+
 A render records its outcome only for the address it was made with, compared in the same `UPDATE`; a
 row that has another one by then, or is being removed, is rendered again. A site is therefore never
 `active` with an address its block does not have.
