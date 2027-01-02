@@ -316,7 +316,10 @@ components, with the schema deciding what the descriptor leaves open:
 - Secret. Fields marked `secret` use the password control, with generation when `x-ui.generate`
   is set, unless they ask for a textarea or the code editor; the same flag masks the value in audit, logs and the support bundle.
 - Once. A result field marked `once` is shown by the form the one time the call answers it, with
-  a copy control, since no replay and no later read answers it again.
+  a copy control, since no replay and no later read answers it again. While such a value is on
+  screen, after a form or an action, the screen counts as unsaved input: the shell keeps it across
+  the workspace tabs and asks before it is lost. A token of an assistant issued after its form was
+  closed is not shown; a toast says so and that it can be revoked in the list.
 - Notice. A result field of a `form` or an `action` marked `x-ui.notice` holds lines that say what
   the call did not do. After a successful call, or the task it started, a non-empty field shows one
   warning toast that stays until it is closed: the lines one under another, five at most, then

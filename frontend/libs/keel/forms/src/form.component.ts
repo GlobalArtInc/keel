@@ -210,6 +210,10 @@ export class KeelFormComponent {
     });
   }
 
+  showsOnce(): boolean {
+    return this.once().length > 0;
+  }
+
   async submit(): Promise<void> {
     const form = this.form();
     if (form.client === null || form.pending() || form.uploading()) {

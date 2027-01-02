@@ -440,6 +440,7 @@ describe('keel-screen', () => {
       leave: jest.SpyInstance;
       toast: jest.SpyInstance;
       fixture: ComponentFixture<unknown>;
+      screen: KeelScreenComponent;
     }> {
       const client = new KeelMockClient({
         boot: BOOT,
@@ -469,10 +470,19 @@ describe('keel-screen', () => {
         .mockImplementation(() => {});
       const toast = jest.spyOn(TestBed.inject(PhxToastService), 'success');
       const harness = await RouterTestingHarness.create();
-      await harness.navigateByUrl(`/f/${descriptor.name}?id=${ID}`, KeelScreenComponent);
+      const screen = await harness.navigateByUrl(
+        `/f/${descriptor.name}?id=${ID}`,
+        KeelScreenComponent,
+      );
       await settle(harness.fixture);
       await settle(harness.fixture);
-      return { element: harness.fixture.nativeElement, leave, toast, fixture: harness.fixture };
+      return {
+        element: harness.fixture.nativeElement,
+        leave,
+        toast,
+        fixture: harness.fixture,
+        screen,
+      };
     }
 
     it('saved shows the toast and leaves the screen', async () => {
@@ -504,6 +514,14 @@ describe('keel-screen', () => {
       await settle(fixture);
       expect(toast).toHaveBeenCalledWith('Done: Zone');
       expect(leave).not.toHaveBeenCalled();
+    });
+
+    it('a one-time value on the screen counts as unsaved', async () => {
+      const { element, fixture, screen } = await open(SECRET, ok({ id: ID, code: 'abc' }));
+      expect(screen.unsaved()).toBe(false);
+      element.querySelector<HTMLButtonElement>('button.save')?.click();
+      await settle(fixture);
+      expect(screen.unsaved()).toBe(true);
     });
 
     it('closed leaves the screen without a toast', async () => {

@@ -41,6 +41,7 @@ import {
   PhxFormSheetComponent,
   PhxLoaderComponent,
   PhxPanelComponent,
+  PhxToastService,
   PhxToggleComponent,
 } from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
@@ -340,6 +341,7 @@ export class KeelAssistantFormComponent {
   private readonly dates = inject(KeelDates);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly navigation = inject(KeelNavigation);
+  private readonly toasts = inject(PhxToastService);
   private readonly widgets = injectKeelWidgets();
   private readonly held = signal<AssistantFormState>({ phase: 'loading' });
   private readonly token = signal<IssuedToken | null>(null);
@@ -408,7 +410,7 @@ export class KeelAssistantFormComponent {
   }
 
   unsaved(): boolean {
-    return this.sheet()?.form.group.dirty ?? false;
+    return this.token() !== null || (this.sheet()?.form.group.dirty ?? false);
   }
 
   load(): void {
@@ -449,7 +451,15 @@ export class KeelAssistantFormComponent {
       return;
     }
     const envelope = await sheet.form.submit();
-    if (envelope === null || !envelope.ok || this.destroyed) {
+    if (envelope === null || !envelope.ok) {
+      return;
+    }
+    if (this.destroyed) {
+      this.toasts.warning(this.word('once.unseen'), {
+        title: this.i18n.t(sheet.form.title),
+        timeout: 0,
+        closable: true,
+      });
       return;
     }
     const data = envelope.data as Record<string, unknown>;

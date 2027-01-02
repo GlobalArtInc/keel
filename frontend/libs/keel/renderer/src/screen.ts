@@ -421,6 +421,7 @@ export class KeelScreenComponent {
     : computed(() => NO_PARAMS);
   private readonly formScreen = viewChild(KeelFormScreenComponent);
   private readonly wizard = viewChild(KeelWizardComponent);
+  private readonly action = viewChild(KeelActionComponent);
   private readonly outlet = viewChild(NgComponentOutlet);
   private readonly shownDetail = viewChild<KeelScreenComponent>(KeelScreenComponent);
   private readonly aside = viewChild(KeelAsideComponent);
@@ -607,7 +608,9 @@ export class KeelScreenComponent {
     const view: unknown = this.outlet()?.componentInstance;
     return (
       (isKeelUnsaved(view) && view.unsaved()) ||
-      [this.formScreen(), this.wizard(), this.detail()].some((part) => part?.unsaved() === true)
+      [this.formScreen(), this.wizard(), this.action(), this.detail()].some(
+        (part) => part?.unsaved() === true,
+      )
     );
   }
 

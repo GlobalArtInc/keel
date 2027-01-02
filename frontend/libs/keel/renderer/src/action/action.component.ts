@@ -12,7 +12,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { KeelI18n, isTaskRef } from '@globalart/keel/client';
-import { noticeOf, type Saved } from '@globalart/keel/forms';
+import { noticeOf, onceOf, type Saved } from '@globalart/keel/forms';
 import type { Action, CallError, Descriptor, Id } from '@globalart/keel/meta';
 import {
   PhxBannerComponent,
@@ -179,6 +179,11 @@ export class KeelActionComponent {
     if (state.phase === 'started') {
       this.tasks.open(state.task);
     }
+  }
+
+  unsaved(): boolean {
+    const state = this.held();
+    return state.phase === 'done' && onceOf(this.descriptor(), state.data).length > 0;
   }
 
   run(): void {

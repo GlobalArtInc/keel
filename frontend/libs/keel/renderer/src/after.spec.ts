@@ -83,6 +83,10 @@ function applied(client: KeelMockClient): number {
   return client.callsOf('update.apply').length;
 }
 
+function unsaved(harness: RouterTestingHarness): boolean {
+  return (harness.routeDebugElement?.componentInstance as KeelScreenComponent).unsaved();
+}
+
 function successes(): jest.SpyInstance {
   return jest
     .spyOn(TestBed.inject(PhxToastService), 'success')
@@ -141,6 +145,7 @@ describe('the screen of an action that names the screen after it', () => {
     expect(TestBed.inject(Router).url).toBe('/f/update.apply');
     const element: HTMLElement = harness.fixture.nativeElement;
     expect(element.textContent).toContain('shown-once');
+    expect(unsaved(harness)).toBe(true);
   });
 
   it('asks nothing on a return to its tab, and leaves while its task still runs', async () => {
@@ -201,5 +206,6 @@ describe('the screen of an action that names the screen after it', () => {
     expect(TestBed.inject(Router).url).toBe('/f/update.apply');
     const element: HTMLElement = harness.fixture.nativeElement;
     expect(element.querySelector('keel-action')?.getAttribute('data-phase')).toBe('refused');
+    expect(unsaved(harness)).toBe(false);
   });
 });
