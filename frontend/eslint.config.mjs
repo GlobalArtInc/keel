@@ -88,6 +88,7 @@ export default tseslint.config(
           'fetch',
           'location',
           'navigator',
+          'origin',
           'setTimeout',
           'window',
         ].map((name) => [name, 'readonly']),

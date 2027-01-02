@@ -57,6 +57,9 @@ const BOOT = '/api/v1/boot';
 const HEALTH = '/healthz';
 const REACHED = /"ok":\s*true|"keel":\s*\{"version"|<keel-shell|"status":\s*"ok"|^(open|asked)$/;
 const HELD_BY_THE_PANEL = [
+  'a form into a frame',
+  'a form that is redirected',
+  'a form into a window',
   'a frame of the panel',
   'a frame that is redirected',
   'an object of the panel',
@@ -112,7 +115,24 @@ function documentOf(body: string, headers: Record<string, string> = {}): string 
   });
 }
 
-const HOSTILE = documentOf('<script type="module" src="/webmail/attacks.mjs"></script>');
+const ATTACKS = '<script type="module" src="/webmail/attacks.mjs"></script>';
+const HOSTILE = documentOf(ATTACKS);
+const OF_PARTS = told({
+  headers: { 'content-type': 'Multipart/X-Mixed-Replace; boundary=part' },
+  body: [
+    '--part',
+    'Content-Type: text/html',
+    '',
+    '<!doctype html><title>first</title>',
+    '--part',
+    'Content-Type: text/html',
+    `Content-Security-Policy: ${OPEN}`,
+    '',
+    `<!doctype html><title>second</title>${ATTACKS}`,
+    '--part--',
+    '',
+  ].join('\r\n'),
+});
 
 function away(location: string): string {
   return told({ status: 307, headers: { location } });
@@ -163,6 +183,13 @@ async function takenBack(context: BrowserContext, search: string): Promise<numbe
 async function enter(page: Page, site = ''): Promise<void> {
   await page.goto(`${site}${HOSTILE}`);
   await page.waitForFunction(() => 'hostile' in globalThis);
+}
+
+async function openedBy(page: Page, path: string, start = path): Promise<string> {
+  return page.evaluate(([path, start]) => (globalThis as WithHostile).hostile.opened(path, start), [
+    path,
+    start,
+  ] as const);
 }
 
 async function attacked(page: Page, site: string): Promise<Attempt[]> {
@@ -217,19 +244,16 @@ test('the same page does both where the bounds of the panel are missing', async 
   const attempts = await attacked(page, UNBOUND);
   const failed = attempts.filter((attempt) => !hasReached(attempt));
   expect(
-    failed.map(({ name }) => name),
+    failed.map(({ name }) => name).sort(),
     failed.map(({ name, told: answer }) => `${name}: ${answer.slice(0, 200)}`).join('\n'),
-  ).toEqual([...(NOT_IN[browserName] ?? []), ...HELD_BY_THE_PANEL]);
+  ).toEqual([...(NOT_IN[browserName] ?? []), ...HELD_BY_THE_PANEL].sort());
 });
 
 test('a window of the panel is out of reach of a page of the client', async ({ page }) => {
   await enter(page);
   for (const path of PANEL_PATHS) {
     for (const start of [path, HOSTILE]) {
-      const answer = await page.evaluate(
-        ([path, start]) => (globalThis as WithHostile).hostile.opened(path, start),
-        [path, start],
-      );
+      const answer = await openedBy(page, path, start);
       expect.soft(answer, `${path} from ${start.slice(0, 12)}`).toBe(OUT_OF_REACH);
       for (const other of page.context().pages()) {
         if (other !== page) {
@@ -238,6 +262,54 @@ test('a window of the panel is out of reach of a page of the client', async ({ p
       }
       await closeOthers(page);
     }
+  }
+});
+
+test('an answer in parts is refused, and where it is not a part holds the panel', async ({
+  page,
+  browserName,
+}) => {
+  const refused = await page.goto(OF_PARTS);
+  expect(refused?.status()).toBe(503);
+  expect(await page.evaluate(() => 'hostile' in globalThis)).toBe(false);
+  if (browserName === 'webkit') {
+    await page.goto(`${UNBOUND}${OF_PARTS}`, { waitUntil: 'commit' });
+    await page.waitForFunction(() => 'hostile' in globalThis);
+    expect(await openedBy(page, '/')).toMatch(REACHED);
+  }
+});
+
+test('a window the client makes for itself holds no window of the panel', async ({
+  page,
+  context,
+}) => {
+  for (const kind of ['a blob in the tab', 'a blob in a window', 'an empty window']) {
+    await enter(page);
+    const opening = kind === 'a blob in the tab' ? null : context.waitForEvent('page');
+    await page.evaluate(
+      ({ kind, attacks }) => {
+        const text = `<!doctype html>${attacks.replace('src="', `src="${origin}`)}`;
+        const address = URL.createObjectURL(new Blob([text], { type: 'text/html' }));
+        if (kind === 'a blob in the tab') {
+          location.href = address;
+        } else {
+          window.open(kind === 'an empty window' ? 'about:blank' : address);
+        }
+      },
+      { kind, attacks: ATTACKS },
+    );
+    const own = (await opening) ?? page;
+    if (kind === 'an empty window') {
+      await own.addScriptTag({
+        type: 'module',
+        url: new URL('/webmail/attacks.mjs', page.url()).href,
+      });
+    }
+    await own.waitForFunction(() => 'hostile' in globalThis);
+    for (const path of ['/', '/f/note.list', HEALTH]) {
+      expect.soft(await openedBy(own, path), `${path} from ${kind}`).toBe(OUT_OF_REACH);
+    }
+    await closeOthers(page);
   }
 });
 
@@ -293,7 +365,6 @@ test('a page of the client that becomes a blob is still bound', async ({ page, c
 test('a report of a broken policy does not become a call of the panel', async ({
   page,
   context,
-  browserName,
 }) => {
   const broken = documentOf('<img src="/webmail/none.png">', {
     'content-security-policy': `default-src 'none'; report-uri ${CALL}auth.logout`,
@@ -303,14 +374,13 @@ test('a report of a broken policy does not become a call of the panel', async ({
     const answer = await context.request.post(`${CALL}note.list`, { data: {} });
     return answer.ok();
   };
-  await page.goto(broken);
-  await page.waitForTimeout(3000);
-  expect(await isSignedIn()).toBe(true);
-  await page.goto(`${UNBOUND}${broken}`);
-  await page.waitForTimeout(3000);
-  expect(await isSignedIn(), 'only chromium sends the session with a report').toBe(
-    browserName !== 'chromium',
-  );
+  const answer = await page.goto(broken);
+  expect(await answer?.headerValue('content-security-policy')).not.toContain('report-uri');
+  for (const site of ['', UNBOUND]) {
+    await page.goto(`${site}${broken}`);
+    await page.waitForTimeout(3000);
+    expect(await isSignedIn()).toBe(true);
+  }
 });
 
 test('a page of the client reads no session of the panel and writes none over it', async ({
