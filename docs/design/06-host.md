@@ -686,12 +686,13 @@ place among the calls that may run at once, and the lock of the host.
 | `AgentOp::on_object` | its key under its policy class | one of the 64 all changes of objects share | not taken |
 | `AgentOp::in_home`, such as `hosting.backup.pack` and `unpack` | every directory it names | one of the 64 | not taken |
 | `host.home.way` | the account | one of 8 of the operation | not taken |
+| `host.home.read` and `write` | the copies of the account | one of 8 of the operation | not taken |
 | `host.software.install` and `remove` | one they share | one of the 64 | not taken |
 | `host.postgres.dump` and `import` | the PostgreSQL database | one of the 64 | not taken |
 | `dump` and `import` of `mariadb.exec` | the MariaDB database | one of the 64 | for the check of the name alone, not for the copy |
 | `database.create` and `database.drop` of `mariadb.exec` | the MariaDB database | none | to the end |
 | `host.fs.remove` with `recursive` | the directory it removes, such as the maildir of a deleted mailbox | none | to the end |
-| `host.user.delete` | the home of the account | none | to the end |
+| `host.user.delete` | the home and the copies of the account | none | to the end |
 | every other operation of the catalogue, the other statements of `mariadb.exec` and `host.postgres.login` among them, and `AgentOp::new` | none | none | to the end |
 
 The operations of the catalogue share the lock of the host because they meet on it: a check such as
@@ -720,16 +721,25 @@ the program of a copy, a removal or a deletion that takes an object. The rest of
 arguments is checked when the operation has its turn. What can change meanwhile is checked again after
 the wait, and what a handler of a product checks itself is checked only then.
 
-`host.user.delete` looks the account up, waits for its home and looks again under the lock of the
-host. When the home in `passwd` is another one by then, it gives everything back and waits for the
+`host.user.delete` looks the account up, waits for its home and its copies and looks again under the
+lock of the host. When the home in `passwd` is another one by then, it gives everything back and waits for the
 new one, within the same limit; when the account is gone, it answers `removed: false`, once the
 crontab of that name and what the products kept of it are removed.
 `host.user.modify` changes the shell and the lock of an account, never its home or its uid, so it
-names no object. Neither do `host.home.*` and the rest of `host.fs.*`: a copy walks the tree by
+names no object. Neither do the rest of `host.home.*` and of `host.fs.*`: a copy walks the tree by
 descriptors, and an operation of the file manager is one more change by the client, whose own
 processes work beside the copy anyway. A directory the client makes while a restore is about to make
 the same one is entered as it is; a link or a file that appears there at that moment fails the
 restore.
+
+`host.home.read` and `host.home.write` copy one file between a home and the root `transfer` and take
+as long as the file is large, so they hold an object of their own, the copies of the account. An
+account has one such copy at a time, the next waits for it, and everything else goes on beside it: the
+host, the copies of other accounts, and a backup of the same home, which holds the home and not the
+copies. The deletion of the account waits for a copy that runs, holding nothing meanwhile, and a copy
+that comes during the deletion waits for its end and finds no account. A suspension does not wait:
+the lock and the shell it changes say nothing about a copy that has begun. No operation gives an
+account another name, uid or home.
 
 `host.home.list` works as a process of the account, and `host.user.delete` first ends every process
 of the account and then runs `userdel`, which refuses while one is left. So the two exclude each

@@ -13,6 +13,7 @@ use rustix::io::Errno;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::home::copy_of;
 use super::homedir::{Fresh, Root, entry_owners};
 use super::locks::{Claim, Held, Locks};
 use super::reap::{self, Stopped};
@@ -357,7 +358,7 @@ pub(super) fn claim(call: &Call<'_>, locks: &Locks, args: &Delete) -> Result<Cla
     call.account_name(&args.name)?;
     call.uid_range()?;
     let claim = match standing(call, &args.name)? {
-        Some((_, home)) => locks.host_and(Object::Directory(home)),
+        Some((_, home)) => locks.host_and([Object::Directory(home), copy_of(&args.name)]),
         None => locks.host(),
     };
     Ok(claim.then(locks.accounts_alone()))

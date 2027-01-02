@@ -265,7 +265,7 @@ pub(super) fn claim(
     Ok(match (statement, statement.object(&scope)?) {
         (_, None) => locks.host(),
         (Statement::Dump { .. } | Statement::Import { .. }, Some(object)) => locks.copy(object),
-        (_, Some(object)) => locks.host_and(object),
+        (_, Some(object)) => locks.host_and([object]),
     })
 }
 

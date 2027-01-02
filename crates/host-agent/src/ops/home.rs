@@ -14,7 +14,7 @@ use super::exec::capture_with;
 use super::locks::{Claim, Locks};
 use super::turns::Object;
 use super::user::inside;
-use super::{CATALOGUE_CLASS, Call, Dest, OP_HOME_WAY};
+use super::{CATALOGUE_CLASS, Call, Dest, OP_HOME_READ, OP_HOME_WAY, parse};
 use crate::home::{
     CHMOD, EXIT_EXISTS, EXIT_IO, EXIT_KIND, EXIT_NOT_FOUND, EXIT_OUTSIDE, EXIT_TOO_LARGE,
     EXIT_USAGE, HOME_FLAG, LIST, MKDIR, READ, REMOVE, RENAME, SUBCOMMAND, WAY, WRITE, parse_mode,
@@ -188,12 +188,28 @@ pub(super) fn write(call: &Call<'_>, args: Write) -> Result<Value, Failure> {
     Ok(json!({ "bytes": bytes }))
 }
 
-pub(super) fn claim_way(locks: &Locks, args: &Root) -> Claim {
-    let object = Object::Named {
-        class: CATALOGUE_CLASS.to_owned(),
-        key: format!("way {}", args.user),
+pub(super) fn claim_copy(locks: &Locks, op: &str, args: &Value) -> Result<Claim, Failure> {
+    let user = if op == OP_HOME_READ {
+        parse::<Read>(args)?.user
+    } else {
+        parse::<Write>(args)?.user
     };
-    locks.read_of(OP_HOME_WAY, object)
+    Ok(locks.read_of(op, copy_of(&user)))
+}
+
+pub(super) fn copy_of(user: &str) -> Object {
+    of_account("copy", user)
+}
+
+pub(super) fn claim_way(locks: &Locks, args: &Root) -> Claim {
+    locks.read_of(OP_HOME_WAY, of_account("way", &args.user))
+}
+
+fn of_account(work: &str, user: &str) -> Object {
+    Object::Named {
+        class: CATALOGUE_CLASS.to_owned(),
+        key: format!("{work} {user}"),
+    }
 }
 
 pub(super) fn way(call: &Call<'_>, args: Root) -> Result<Value, Failure> {
