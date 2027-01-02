@@ -106,6 +106,39 @@ impl Runtime {
         requested_by: &str,
     ) -> Result<Restored, BackupCliError> {
         refuse_while_running(config).await?;
+        let base = base_of(config).await?;
+        Unfinished::begin(&config.data_dir, archive, base)?;
+        self.restore_begun(config, archive, passphrase, requested_by)
+            .await
+    }
+
+    async fn restore_begun(
+        &self,
+        config: &Config,
+        archive: &Path,
+        passphrase: Option<&Passphrase>,
+        requested_by: &str,
+    ) -> Result<Restored, BackupCliError> {
+        let restored = self
+            .restore_archive(config, archive, passphrase, requested_by)
+            .await;
+        let kept = match &restored {
+            Ok(_) => Unfinished::forget(&config.data_dir),
+            Err(error) => Unfinished::fail(&config.data_dir, fault_of(error)),
+        };
+        if let Err(unkept) = kept {
+            tracing::error!(error = %unkept, "how the restore ended could not be kept");
+        }
+        restored
+    }
+
+    async fn restore_archive(
+        &self,
+        config: &Config,
+        archive: &Path,
+        passphrase: Option<&Passphrase>,
+        requested_by: &str,
+    ) -> Result<Restored, BackupCliError> {
         let restore = Restore::open(archive, &config.data_dir)?;
         let outcome = self
             .restore_opened(config, &restore, passphrase, requested_by)
@@ -158,6 +191,9 @@ impl Runtime {
             let loaded = restore
                 .database(storage.db(), file_key.as_ref(), site.contributions())
                 .await?;
+            if let Err(unkept) = Unfinished::replaced(&config.data_dir) {
+                tracing::error!(error = %unkept, "that the database is replaced could not be kept");
+            }
             let files = restore.files(&config.data_dir, &config.file)?;
             let sources = restore
                 .sources(
@@ -222,23 +258,20 @@ impl Runtime {
             .ok()
             .flatten()
             .map_or_else(|| PathBuf::from(REQUEST_FILE), |request| request.archive);
-        let storage = Storage::connect(config).await?;
-        let base = Unfinished::base_of(storage.db()).await;
-        storage.close().await?;
-        let base = base.map_err(BootError::from)?;
+        refuse_while_running(config).await?;
+        let base = base_of(config).await?;
         let begun = Unfinished::begin(&config.data_dir, &archive, base);
         let request = Request::consume(&config.data_dir);
         begun.map_err(BootError::from)?;
-        let restored = match request.map_err(BootError::from) {
-            Ok(Some(request)) => self.restore_requested(config, &request).await,
-            Ok(None) => Ok(Unfinished::forget(&config.data_dir).map_err(BootError::from)?),
-            Err(error) => Err(error.into()),
-        };
-        if let Err(error) = restored {
-            if let Err(unkept) = Unfinished::fail(&config.data_dir, fault_of(&error)) {
-                tracing::error!(error = %unkept, "the reason of the failed restore could not be kept");
+        match request {
+            Ok(Some(request)) => self.restore_requested(config, &request).await?,
+            Ok(None) => Unfinished::forget(&config.data_dir).map_err(BootError::from)?,
+            Err(error) => {
+                if let Err(unkept) = Unfinished::fail(&config.data_dir, error.fault()) {
+                    tracing::error!(error = %unkept, "the reason of the failed restore could not be kept");
+                }
+                return Err(BootError::from(error).into());
             }
-            return Err(error);
         }
         tell_of_restored(config)
     }
@@ -250,7 +283,7 @@ impl Runtime {
             "a restore request is pending; restoring before the start"
         );
         let restored = self
-            .restore(config, &request.archive, None, &request.requested_by)
+            .restore_begun(config, &request.archive, None, &request.requested_by)
             .await
             .map_err(|error| match error {
                 BackupCliError::Runtime(error) => *error,
@@ -290,9 +323,16 @@ fn tell_of_restored(config: &Config) -> Result<(), Error> {
     Ok(())
 }
 
-fn fault_of(error: &Error) -> RestoreFault {
+async fn base_of(config: &Config) -> Result<Option<i64>, Error> {
+    let storage = Storage::connect(config).await?;
+    let base = Unfinished::base_of(storage.db()).await;
+    storage.close().await?;
+    Ok(base.map_err(BootError::from)?)
+}
+
+fn fault_of(error: &BackupCliError) -> RestoreFault {
     match error {
-        Error::Boot(BootError::Restore(error)) => error.fault(),
+        BackupCliError::Backup(error) => error.fault(),
         _ => RestoreFault::Other,
     }
 }

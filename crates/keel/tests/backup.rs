@@ -442,7 +442,8 @@ async fn titles_of(site: &Site) -> Vec<String> {
         .await
 }
 
-async fn told_of_restore(running: &Running, site: &Site) -> String {
+async fn assert_told(running: &Running, site: &Site, expected: &str) {
+    let mut told = Vec::new();
     for _ in 0..POLLS {
         let mut client = Client::connect(running.socket())
             .await
@@ -456,13 +457,13 @@ async fn told_of_restore(running: &Running, site: &Site) -> String {
             )
             .await
             .expect("the socket answers");
-        let told = site.database.rows(OPEN_PROBLEMS).await;
-        if let [told] = told.as_slice() {
-            return told.clone();
+        told = site.database.rows(OPEN_PROBLEMS).await;
+        if told == [expected] {
+            return;
         }
         tokio::time::sleep(POLL_PAUSE).await;
     }
-    panic!("the restore is not among the open problems");
+    panic!("{expected} is not the open problem: {told:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1014,7 +1015,7 @@ async fn a_backup_source_contribution_lands_in_the_archive_and_comes_back() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_requested_restore_that_fails_is_told_after_the_start_and_is_not_tried_again() {
+async fn a_restore_that_fails_is_told_after_the_start_and_is_not_tried_again() {
     let source = site().await;
     let runtime = source
         .runtime()
@@ -1065,26 +1066,32 @@ async fn a_requested_restore_that_fails_is_told_after_the_start_and_is_not_tried
         .start(&target.config)
         .await
         .expect("the previous database serves");
-    assert_eq!(
-        told_of_restore(&running, &target).await,
-        "backup.restore.problem.unchanged|warning|gone.tar.zst|backup.restore.fault.file"
-    );
+    assert_told(
+        &running,
+        &target,
+        "backup.restore.problem.unchanged|warning|gone.tar.zst|backup.restore.fault.file",
+    )
+    .await;
     assert!(titles_of(&target).await.is_empty());
     running.stop().await.expect("the target stops");
 
     let blocked = target.config.data_dir.join(RESTORED_FILE);
     std::fs::create_dir(&blocked).expect("a directory where the source writes its file");
-    ask(&archive);
-    assert!(runtime.start(&target.config).await.is_err());
-    assert!(!request.exists());
+    let restore = ["restore", archive.to_str().expect("utf-8")];
+    assert_eq!(
+        target.cli(runtime.clone(), &restore).await,
+        ExitCode::FAILURE
+    );
     let running = runtime
         .start(&target.config)
         .await
         .expect("the restored database serves");
-    assert_eq!(
-        told_of_restore(&running, &target).await,
-        "backup.restore.problem.half|critical|site.tar.zst|backup.restore.fault.source|probe.notes"
-    );
+    assert_told(
+        &running,
+        &target,
+        "backup.restore.problem.half|critical|site.tar.zst|backup.restore.fault.source|probe.notes",
+    )
+    .await;
     assert_eq!(titles_of(&target).await, ["alpha", "beta"]);
     running.stop().await.expect("the target stops");
 
@@ -1094,19 +1101,20 @@ async fn a_requested_restore_that_fails_is_told_after_the_start_and_is_not_tried
         .start(&target.config)
         .await
         .expect("the restored database still serves");
-    assert_eq!(
-        told_of_restore(&running, &target).await,
+    assert_told(
+        &running,
+        &target,
         "backup.restore.problem.half|critical|gone.tar.zst|backup.restore.fault.file",
-        "a later failure does not hide that the database is a restored one"
-    );
+    )
+    .await;
     running.stop().await.expect("the target stops");
 
     std::fs::remove_dir(&blocked).expect("the source may write again");
-    let restore = ["restore", archive.to_str().expect("utf-8")];
     assert_eq!(
         target.cli(runtime.clone(), &restore).await,
         ExitCode::SUCCESS
     );
+    assert!(!unfinished.exists(), "a restore that ended leaves no mark");
     for is_asked in [false, true] {
         if is_asked {
             ask(&archive);

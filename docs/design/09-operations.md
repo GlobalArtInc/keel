@@ -188,7 +188,7 @@ One installation per host; nothing is namespaced by product:
 | `/etc/keel/templates/`      | operator overrides of `ConfigTemplate` contributions              |
 | `/var/lib/keel/secret.key`  | AES-GCM key for `Secret` values, mode 0600, generated at first start |
 | `/var/lib/keel/instance.id` | instance identity                                                 |
-| `/var/lib/keel/restore.unfinished` | the restore asked for on the screen that did not end, mode 0600 |
+| `/var/lib/keel/restore.unfinished` | the restore that did not end, mode 0600 |
 | `/var/lib/keel/tls/`        | self-signed or operator-supplied certificate and key              |
 | `/var/lib/keel/backups/`    | backup archives and the pre-update and pre-restart dumps          |
 | `/var/lib/keel/backups/databases/` | copies of databases on other PostgreSQL servers, mode 0700 |
@@ -1902,17 +1902,20 @@ so the restore runs at the next restart.
 
 A request is tried once. When the database answers, the start writes `<data_dir>/restore.unfinished`
 (mode 0600), takes the request away and restores; while the database does not answer, the request
-waits. A restore that ends removes the file, at once or at the start after `keel restore`. One that
-fails or is cut off ends the process and leaves the file, and the next start serves without a second
+waits. `keel restore` writes the same file before it begins. A restore that ends removes the file. One
+that fails or is cut off ends the process and leaves the file, and the next start serves without a second
 try. The file holds the path of the archive, the time, what stopped the restore (the step and the
 SQLSTATE of the database, a path and the kind of its error, or the name of the source; never the
 words of the error, which may quote what the archive holds and are in the journal alone) and the
 number of the file of `keel_kv`. A replaced table has another number, so the panel knows after any
-end of the process whether the database is the previous one or that of the archive.
+end of the process whether the database is the previous one or that of the archive. A database without
+that table has no number: it counts as replaced only once the restore wrote so, after the replacement.
+Every restore takes the number anew, and that the database is already that of an archive stays until
+a restore ends.
 The source `backup.restore.state` turns the file into a problem on the dashboard with a notification
 to the administrators: `backup.restore.problem.unchanged`, a warning for a week that then goes without
-a notification, when the previous database serves, and `backup.restore.problem.half`, critical until a restore ends, when the database
-of the archive serves while files or sources did not all come back.
+a notification, when the previous database serves, and `backup.restore.problem.half`, critical until a
+restore ends, when the database of the archive serves while files or sources did not all come back.
 
 ## Observability
 

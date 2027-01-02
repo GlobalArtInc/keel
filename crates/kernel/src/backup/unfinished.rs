@@ -41,8 +41,7 @@ impl Unfinished {
             tracing::error!(error = %error, "the mark of the earlier restore could not be read");
             None
         });
-        let was_new =
-            earlier.is_some_and(|mark| mark.is_base_new.unwrap_or_else(|| mark.base != base));
+        let was_new = earlier.is_some_and(|mark| mark.is_replaced(base));
         Self {
             archive: archive.to_owned(),
             at: Utc::now(),
@@ -51,6 +50,17 @@ impl Unfinished {
             fault: None,
         }
         .write(data_dir)
+    }
+
+    pub fn replaced(data_dir: &Path) -> Result<(), BackupError> {
+        match Self::read(data_dir)? {
+            Some(mark) => Self {
+                is_base_new: Some(true),
+                ..mark
+            }
+            .write(data_dir),
+            None => Ok(()),
+        }
     }
 
     pub fn fail(data_dir: &Path, fault: RestoreFault) -> Result<(), BackupError> {
@@ -84,7 +94,7 @@ impl Unfinished {
         let is_database_new = match mark.is_base_new {
             Some(known) => known,
             None => {
-                let found = mark.base != Self::base_of(db).await?;
+                let found = mark.is_replaced(Self::base_of(db).await?);
                 mark.is_base_new = Some(found);
                 if let Err(error) = mark.write(data_dir) {
                     tracing::warn!(error = %error, "the state of the restore could not be kept; it is found again next time");
@@ -98,6 +108,14 @@ impl Unfinished {
             is_database_new,
             fault: mark.fault,
         }))
+    }
+
+    fn is_replaced(&self, found: Option<i64>) -> bool {
+        self.is_base_new.unwrap_or_else(|| {
+            self.base
+                .zip(found)
+                .is_some_and(|(before, now)| before != now)
+        })
     }
 
     fn read(data_dir: &Path) -> Result<Option<Self>, BackupError> {
@@ -233,8 +251,14 @@ mod tests {
         let base = async || Unfinished::base_of(db).await.unwrap();
 
         assert_eq!(base().await, None);
+        Unfinished::begin(data_dir, archive, None).unwrap();
         storage.migrate().await.unwrap();
         assert!(base().await.is_some());
+        assert_eq!(state(data_dir, db).await, (false, None));
+        Unfinished::begin(data_dir, archive, None).unwrap();
+        Unfinished::replaced(data_dir).unwrap();
+        assert_eq!(state(data_dir, db).await, (true, None));
+        Unfinished::forget(data_dir).unwrap();
         assert_eq!(Unfinished::told(data_dir, db).await.unwrap(), None);
         Unfinished::fail(data_dir, RestoreFault::Other).unwrap();
         assert_eq!(Unfinished::told(data_dir, db).await.unwrap(), None);
@@ -247,6 +271,9 @@ mod tests {
         assert_eq!(state(data_dir, db).await, (false, None));
         run("TRUNCATE keel_kv").await;
         assert_eq!(state(data_dir, db).await, (false, None));
+        Unfinished::begin(data_dir, archive, base().await).unwrap();
+        run("TRUNCATE keel_kv").await;
+        assert_eq!(state(data_dir, db).await, (true, None));
 
         for replaced in [
             "TRUNCATE keel_kv",
