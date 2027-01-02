@@ -581,7 +581,10 @@ empty maps with their `.db` files, the empty map of the senders and the empty pa
 it is missing, and writes these three files and those of the signer below. The three directories belong to keel, so one that is
 there with another owner or mode gets the right ones; what is in it is not touched. The files:
 
-- `/etc/dovecot/conf.d/90-keel-panel.conf`, which belongs to keel: other contents are replaced;
+- `/etc/dovecot/conf.d/90-keel-panel.conf`, which belongs to keel: other contents are replaced. Its
+  `auth_verbose = yes` makes dovecot write a refused login, with its mailbox and address, to the journal at
+  once and not only when the connection ends; the password is not written, since `auth_verbose_passwords`
+  stays at its default `no`;
 - `/etc/postfix/main.cf`, where the settings `virtual_mailbox_domains`, `virtual_mailbox_maps`,
   `virtual_alias_maps` and `virtual_transport` are added when they are not set, are empty or hold the
   default of postfix. A value that names the map of keel, alone or among others, is left as it is.
@@ -592,8 +595,10 @@ there with another owner or mode gets the right ones; what is in it is not touch
 
 Then `doveconf -n` and `postfix check` have to pass, `postconf` has to show the four settings, the three
 services for mail programs and the two services of the signer, and `rspamadm configtest` has to accept the configuration of the signer,
-else every file is put back as it was. A change of the first file restarts `dovecot.service`, one of
-the second or of `master.cf` reloads `postfix.service`. The check of the setup asks `postconf -n`
+else every file is put back as it was. A change of the first file restarts `dovecot.service`. When `auth_verbose` is all it
+lacks, as on a server an earlier release set up, and dovecot has nothing else to take, a reload is enough:
+the ports stay open, while dovecot ends the open sessions of IMAP by its own rules for a reload, as after
+every change of a mailbox. A change of the second file or of `master.cf` reloads `postfix.service`. The check of the setup asks `postconf -n`
 instead of `postfix check`, since that one also writes to the spool of postfix.
 
 | Refusal | When |
@@ -908,13 +913,18 @@ button for it, since the mail is finished there.
 It writes the PAM service `/etc/pam.d/keel-panel-ftp` and a `/etc/vsftpd.conf` for virtual users; the file
 of the package is kept as `/etc/vsftpd.conf.orig` unless that name is taken. The texts are those of the
 installer, so a server the installer prepared has nothing to change. `vsftpd -v` parses the
-configuration from `/run` before the first file is written. The service is `vsftpd.service`; a change
+configuration from `/run` before the first file is written. The service is `vsftpd.service`; a new file
 restarts it, which ends open FTP sessions.
 
+`xferlog_enable=YES` and `syslog_enable=YES` make vsftpd write logins, refused ones included, and transfers
+to the journal. A file of keel without them, as earlier releases wrote it, gets the missing ones behind its
+last line and is otherwise left as it is; one that root has set to another value keeps it. vsftpd is then
+reloaded: it reads the file again for the connections to come, and the open ones, with their transfers, go on.
+
 The file of the package is told by its digest among the `Conffiles` of `dpkg-query`. A file of keel to
-which root has added other keys, such as a range of passive ports, still counts as the one of keel and is
-not written: it is read as vsftpd reads it, every setting of keel has to be there, none of them may have
-another value anywhere in the file, and `chroot_list_enable` and `passwd_chroot_enable`, which turn the
+which root has added other keys, such as a range of passive ports, still counts as the one of keel and
+keeps them: it is read as vsftpd reads it, every setting of keel has to be there, none of them may have
+another value anywhere in the file, the two of the journal excepted, and `chroot_list_enable` and `passwd_chroot_enable`, which turn the
 chroot around, have to be absent or `NO`. Any other content is refused.
 
 | Refusal | When |

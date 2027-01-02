@@ -227,6 +227,10 @@ impl Webmail {
         self.way_out == WayOut::Open
     }
 
+    pub(super) fn keeps_dovecot(&self) -> bool {
+        self.drop_in.found.content() == Some(self.drop_in.after.as_slice())
+    }
+
     fn is_changed(&self) -> bool {
         let config = config_text(self.sends());
         let is_kept_out = self.way_out == WayOut::KeptOut;

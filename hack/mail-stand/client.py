@@ -133,6 +133,36 @@ def enter(login):
     return "let in"
 
 
+def refused(login, seen, until):
+    imap = imaplib.IMAP4("127.0.0.1")
+    try:
+        imap.login(login, os.environ["STAND_PASSWORD"])
+    except imaplib.IMAP4.error as error:
+        said = str(error)
+    else:
+        return "let in"
+    Path(seen).touch()
+    give_up = time.monotonic() + 60
+    while not Path(until).exists() and time.monotonic() < give_up:
+        time.sleep(0.2)
+    imap.noop()
+    return said
+
+
+def stays(login, seen):
+    imap = imaplib.IMAP4("127.0.0.1")
+    imap.login(login, os.environ["STAND_PASSWORD"])
+    Path(seen).touch()
+    since = time.monotonic()
+    while time.monotonic() - since < 30:
+        try:
+            imap.noop()
+        except (imaplib.IMAP4.error, OSError) as error:
+            return f"it ended after {time.monotonic() - since:.0f} s: {error}"
+        time.sleep(0.5)
+    return "it is open after 30 s"
+
+
 def greets():
     try:
         with socket.create_connection(("127.0.0.1", 143), timeout=2) as line:
@@ -162,6 +192,8 @@ def main():
         "twice": twice,
         "folders": folders,
         "enter": enter,
+        "refused": refused,
+        "stays": stays,
         "silence": silence,
     }
     print(verbs[verb](*args))

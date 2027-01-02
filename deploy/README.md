@@ -628,7 +628,8 @@ keys `virtual_mailbox_domains`, `virtual_mailbox_maps`, `virtual_alias_maps` and
 `/etc/dovecot/conf.d/90-keel-panel.conf` that reads the passwd-file and listens for LMTP in the
 spool of postfix, and keeps the domain in the LMTP lookup, because the distribution's
 `20-lmtp.conf` strips it. It lets dovecot skip PAM, which the distribution's
-`auth-system.conf.ext` asks first, so that only mailboxes sign in. It also points the INBOX at the maildir root, because the
+`auth-system.conf.ext` asks first, so that only mailboxes sign in, and it writes a refused
+login to the journal at once, without the password. It also points the INBOX at the maildir root, because the
 distribution's `10-mail.conf` points it at `/var/mail`.
 
 FTP accounts belong to a site and are virtual users of vsftpd, named as typed (`hp_<name>` on a
@@ -645,7 +646,7 @@ each login, so nothing is reloaded. The logins of a suspended account leave the 
 deleting a site or its account removes its FTP accounts. The installer keeps the distribution's
 file as `/etc/vsftpd.conf.orig` and writes a `/etc/vsftpd.conf` for virtual users mapped by the
 files of `/etc/vsftpd/keel-users` and authenticated by the PAM service `keel-panel-ftp` on
-`pam_pwdfile` against the user file, and `hack/panel-vm.sh ftp` proves the chroot, an upload as
+`pam_pwdfile` against the user file, with logins and transfers written to the journal, and `hack/panel-vm.sh ftp` proves the chroot, an upload as
 the hosting user, the suspension and the removal on a machine.
 
 Site backups archive a site with its files, the databases of its hosting user and the mailboxes
