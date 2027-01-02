@@ -1073,8 +1073,9 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
 - The service gets one `Host` and one `X-Real-IP`. Both follow the rules above, so behind a trusted proxy they
   are the name and the address of the visitor. A request without a single valid name or without an address is a
   `400`. The name goes into a policy, so it is letters, digits, dots and dashes with a port or without one,
-  an IPv4 address included; an IPv6 address in brackets, which no policy can hold, is a `421`. What the browser sent as `X-Real-IP`, `Forwarded`, `X-Forwarded-*`, `Authorization`, `Upgrade` or a
-  header of the connection is dropped.
+  an IPv4 address included; an IPv6 address in brackets, which no policy can hold, is a `421`. What the browser
+  sent as `X-Real-IP`, `Forwarded`, `X-Forwarded-*`, `Authorization`, `Upgrade` or a header of the connection is
+  dropped.
 - Before a byte is sent the kernel looks who listens. The service owns the directory of its socket and can put
   anything in its place, also a link to a socket of keel that takes commands from the user `keel`. So the
   process behind the socket, as `SO_PEERCRED` names it, has to run as the owner of that directory, and this owner
@@ -1083,10 +1084,14 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
   of the unit. Anything else is a `503` and a warning with both numbers.
 - Of the cookies only those the mount names pass, in both directions. The session of the panel never does, even
   when a mount names it.
-- An answer is passed on as it comes, neither collected nor compressed, with its own `Cache-Control` and
-  `Content-Security-Policy`. `Clear-Site-Data`, `Strict-Transport-Security`, `Alt-Svc`,
-  `Service-Worker-Allowed`, `NEL`, `Report-To`, `Reporting-Endpoints` and
-  `Cross-Origin-Opener-Policy-Report-Only` are dropped, since they would speak for the whole site.
+- An answer is passed on as it comes, neither collected nor compressed. Of its headers only these pass, and they
+  speak of that one answer: `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Length`,
+  `Content-Type`, `Cross-Origin-Resource-Policy`, `Referrer-Policy`, `Retry-After`, `Vary`,
+  `X-Accel-Buffering`, `X-Content-Type-Options`, `X-DNS-Prefetch-Control` and `X-Frame-Options`, with
+  `Set-Cookie`, `Location` and `Content-Security-Policy` under the rules of this section. Any other is dropped,
+  one nobody has heard of too: `Clear-Site-Data` or `Strict-Transport-Security` would speak for the whole site,
+  and `X-Accel-Redirect` would make an nginx in front open another path. A client that needs one more header
+  needs a change here.
 - Every request has a connection of its own, which ends when the browser leaves. The body of a request is read
   whole first, within 10 seconds. The service has 2 seconds to take the connection, 35 to begin its answer and
   60 between two parts of it.
@@ -1108,7 +1113,8 @@ path. The kernel therefore sets the bounds, and the service cannot take them awa
   `default-src <own>; script-src <own>; style-src <own> 'unsafe-inline'; img-src <own> data: blob:;
   connect-src <own>; frame-src <own>; worker-src 'none'; object-src 'none'; form-action <own>;
   base-uri 'none'; frame-ancestors 'self'`. That of the service stays, and both hold. One that names
-  `report-uri` is dropped: a browser posts its report with the session to any path, and no policy forbids it.
+  `report-uri` or `report-to` is dropped: a browser posts its report with the session to any path, and no
+  policy forbids it.
 - `Cross-Origin-Opener-Policy: same-origin` and `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()` take the place of what the service sent. The first cuts the tie between a
   window of the service and one of the panel, whoever opens the other.

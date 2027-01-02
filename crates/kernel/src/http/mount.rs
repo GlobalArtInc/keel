@@ -10,8 +10,8 @@ use axum::Router;
 use axum::body::{Body, BodyDataStream, Bytes, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{
-    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY,
-    COOKIE, HOST, LOCATION, RETRY_AFTER, SET_COOKIE,
+    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY, COOKIE, HOST, LOCATION, RETRY_AFTER,
+    SET_COOKIE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, request, response};
 use axum::response::Response;
@@ -46,7 +46,7 @@ const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-poli
 const ITS_OWN_WINDOWS: &str = "same-origin";
 const NO_KEYS: &str = "publickey-credentials-get=(), publickey-credentials-create=()";
 const SERVICE_WORKER: HeaderName = HeaderName::from_static("service-worker");
-const REPORT_URI: &[u8] = b"report-uri";
+const REPORTING: [&[u8]; 2] = [b"report-uri", b"report-to"];
 const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED: &str = "x-forwarded-";
 const ROOT: u32 = 0;
@@ -72,15 +72,20 @@ const NOT_ASKED: [&str; 7] = [
     "host",
     "x-real-ip",
 ];
-const OF_THE_WHOLE_SITE: [&str; 8] = [
-    "alt-svc",
-    "clear-site-data",
-    "cross-origin-opener-policy-report-only",
-    "nel",
-    "report-to",
-    "reporting-endpoints",
-    "service-worker-allowed",
-    "strict-transport-security",
+const OF_ONE_ANSWER: [&str; 13] = [
+    "cache-control",
+    "content-disposition",
+    "content-encoding",
+    "content-length",
+    "content-type",
+    "cross-origin-resource-policy",
+    "referrer-policy",
+    "retry-after",
+    "vary",
+    "x-accel-buffering",
+    "x-content-type-options",
+    "x-dns-prefetch-control",
+    "x-frame-options",
 ];
 
 #[derive(Debug)]
@@ -341,9 +346,11 @@ impl Mount {
             return true;
         }
         let mut targets = head.headers.get_all(LOCATION).iter();
-        let first = targets.next().map(HeaderValue::as_bytes);
-        let own = first.and_then(|target| target.strip_prefix(self.path.as_bytes()));
-        own == Some(&b"/"[..]) && targets.next().is_none()
+        targets.next().is_some_and(|target| self.is_page(target)) && targets.next().is_none()
+    }
+
+    fn is_page(&self, target: &HeaderValue) -> bool {
+        target.as_bytes().strip_prefix(self.path.as_bytes()) == Some(b"/")
     }
 
     fn dressed(&self, head: &response::Parts, policy: HeaderValue, body: Body) -> Response {
@@ -351,8 +358,9 @@ impl Mount {
         *response.status_mut() = head.status;
         let mut headers = end_to_end(&head.headers, |name, value| match *name {
             SET_COOKIE => self.lets(name_of(value.as_bytes())),
-            CONTENT_SECURITY_POLICY | CONTENT_SECURITY_POLICY_REPORT_ONLY => !reports(value),
-            _ => !OF_THE_WHOLE_SITE.contains(&name.as_str()),
+            LOCATION => self.is_page(value),
+            CONTENT_SECURITY_POLICY => !reports(value),
+            _ => OF_ONE_ANSWER.contains(&name.as_str()),
         });
         headers.append(CONTENT_SECURITY_POLICY, policy);
         headers.insert(OPENER_POLICY, HeaderValue::from_static(ITS_OWN_WINDOWS));
@@ -532,10 +540,12 @@ fn is_plain(host: &str) -> bool {
 }
 
 fn reports(policy: &HeaderValue) -> bool {
-    policy
-        .as_bytes()
-        .windows(REPORT_URI.len())
-        .any(|part| part.eq_ignore_ascii_case(REPORT_URI))
+    REPORTING.iter().any(|directive| {
+        policy
+            .as_bytes()
+            .windows(directive.len())
+            .any(|part| part.eq_ignore_ascii_case(directive))
+    })
 }
 
 fn name_of(cookie: &[u8]) -> &[u8] {
@@ -827,7 +837,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_answer_keeps_its_own_policy_beside_ours_and_cannot_reach_the_rest_of_the_site() {
+    async fn an_answer_keeps_its_own_policy_beside_ours_and_only_the_headers_it_needs() {
         let stub = Stub::new(QUICK);
         let (answer, ..) = stub
             .told(
@@ -836,25 +846,42 @@ mod tests {
                  Alt-Svc: h3=\":443\"\r\n\
                  Cache-Control: max-age=1\r\n\
                  Clear-Site-Data: \"cookies\"\r\n\
-                 Connection: X-Once\r\n\
+                 Connection: Retry-After\r\n\
+                 Content-Disposition: attachment\r\n\
+                 Content-Encoding: br\r\n\
                  Content-Length: 2\r\n\
                  Content-Security-Policy: default-src *\r\n\
+                 Content-Security-Policy: default-src 'none'; report-to a\r\n\
                  Content-Security-Policy: default-src 'none'; Report-URI /api/v1/call/a\r\n\
                  Content-Security-Policy-Report-Only: default-src 'none'; report-uri /api\r\n\
                  Cross-Origin-Opener-Policy: unsafe-none\r\n\
                  Cross-Origin-Opener-Policy: noopener-allow-popups\r\n\
                  Cross-Origin-Opener-Policy-Report-Only: same-origin; report-to=\"a\"\r\n\
+                 Cross-Origin-Resource-Policy: same-origin\r\n\
+                 Content-Type: text/plain\r\n\
+                 Link: </api/v1/boot>; rel=preload; as=fetch\r\n\
+                 Location: /\r\n\
                  NEL: {\"report_to\":\"a\",\"max_age\":1}\r\n\
                  Permissions-Policy: publickey-credentials-get=*\r\n\
+                 Referrer-Policy: no-referrer\r\n\
+                 Refresh: 0; url=/\r\n\
                  Report-To: {\"group\":\"a\",\"max_age\":1}\r\n\
                  Reporting-Endpoints: a=\"https://evil.example\"\r\n\
+                 Retry-After: 1\r\n\
                  Service-Worker-Allowed: /\r\n\
                  Set-Cookie: __Host-beside=one; Path=/; Secure\r\n\
                  Set-Cookie: __Host-keel_session=two; Path=/; Secure\r\n\
                  Set-Cookie: =__Host-keel_session=three\r\n\
                  Set-Cookie: other=four; __Host-beside=five\r\n\
+                 SourceMap: /api\r\n\
                  Strict-Transport-Security: max-age=1\r\n\
-                 X-Once: 1\r\n\r\nno",
+                 Vary: Accept-Encoding\r\n\
+                 X-Accel-Buffering: no\r\n\
+                 X-Accel-Redirect: /api\r\n\
+                 X-Content-Type-Options: nosniff\r\n\
+                 X-DNS-Prefetch-Control: off\r\n\
+                 X-Frame-Options: DENY\r\n\
+                 X-Unknown: 1\r\n\r\nno",
             )
             .await;
         assert_eq!(answer.status(), StatusCode::NOT_FOUND);
@@ -872,9 +899,19 @@ mod tests {
             headers,
             [
                 "cache-control: max-age=1",
+                "content-disposition: attachment",
+                "content-encoding: br",
                 "content-length: 2",
                 "content-security-policy: default-src *",
+                "content-type: text/plain",
+                "cross-origin-resource-policy: same-origin",
+                "referrer-policy: no-referrer",
                 "set-cookie: __Host-beside=one; Path=/; Secure",
+                "vary: Accept-Encoding",
+                "x-accel-buffering: no",
+                "x-content-type-options: nosniff",
+                "x-dns-prefetch-control: off",
+                "x-frame-options: DENY",
             ]
         );
         assert_eq!(whole(answer).await, "no");
