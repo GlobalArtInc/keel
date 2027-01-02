@@ -422,7 +422,8 @@ limit can leave work half-applied: a killed `apt-get` may need `dpkg --configure
 
 `agent.yaml` is the operator's file: the installer writes it from the release's `deploy/agent.yaml` with
 the allotted `uid_range`, keeps an existing one, and an update never touches it. Its shared keys are
-`uid_range`, `file_roots`, `services`, `checks`, `exec_allow`, `timeouts`, `packages` and `software`;
+`uid_range`, `file_roots`, `services`, `checks`, `exec_allow`, `timeouts`, `downloads`, `packages` and
+`software`;
 under `products`, one section per product id carries `user_prefix`, `drop_in_prefix` and `classes`.
 `packages: { allow: [...] }` lists the packages `host.pkg.*` may install, remove or read, and the
 release lists exactly those `install.sh` installs: `curl`, `ca-certificates`, `openssl`, `zstd`,
@@ -714,7 +715,9 @@ MariaDB.
 The file manager, under "Files" of the panel group, works in the home of a hosting user as that
 user: every operation runs through `keel agent-home` under the user's uid, and uploads and
 downloads pass through `/var/lib/keel-panel-transfer`, the root `transfer`, which only `keel`
-may enter. The configuration editor, "Config files" under Server and for administrators only, adds
+may enter. A download is a copy on that volume for as long as it is sent: a file above 10 GiB is
+refused, and so is one that would leave the volume less than a tenth of its size free, at least
+1 GiB and at most 20 GiB. `downloads: { file_mb: … }` in `agent.yaml` moves the first bound. The configuration editor, "Config files" under Server and for administrators only, adds
 lines to a site's server block and pool: listed nginx directives without files, sockets or names,
 `location` and `if` blocks two deep, and process-manager and `php_value` lines; a save is
 checked with `nginx -t` or `php-fpm -t` before it is stored, and a refused check shows its

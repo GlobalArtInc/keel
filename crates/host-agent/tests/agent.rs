@@ -408,7 +408,7 @@ fn write_stubs(root: &Path) {
     stub(
         root,
         "keel",
-        "echo \"keel $*\" >> LOG\n[ \"$1\" = agent-exec ] && [ \"$2\" = --uid ] || exit 126\nshift 3\n[ \"$1\" = --policy ] && shift 2\nshift\n[ \"$1\" = agent-home ] && [ \"$2\" = --home ] || exit 2\nshift 3\nop=$1; shift\ncase $op in\n  list) printf '{\"entries\":[],\"truncated\":false}';;\n  write) cat > \"$1\";;\n  read) cat \"$1\";;\n  way) echo '/root/secret' >&2; cat ROOT/told-way;;\n  rename) if [ -e \"$2\" ]; then echo \"$2 already exists\" >&2; exit 4; fi; mv \"$1\" \"$2\";;\n  *) exit 2;;\nesac\n",
+        "echo \"keel $*\" >> LOG\n[ \"$1\" = agent-exec ] && [ \"$2\" = --uid ] || exit 126\nshift 3\n[ \"$1\" = --policy ] && shift 2\nshift\n[ \"$1\" = agent-home ] && [ \"$2\" = --home ] || exit 2\nshift 3\nop=$1; shift\ncase $op in\n  list) printf '{\"entries\":[],\"truncated\":false}';;\n  write) cat > \"$1\";;\n  read) if [ -f ROOT/too-large ]; then cat ROOT/too-large >&2; exit 7; fi; cat \"$1\";;\n  way) echo '/root/secret' >&2; cat ROOT/told-way;;\n  rename) if [ -e \"$2\" ]; then echo \"$2 already exists\" >&2; exit 4; fi; mv \"$1\" \"$2\";;\n  *) exit 2;;\nesac\n",
     );
     stub(
         root,
@@ -2065,6 +2065,24 @@ fn a_home_operation_runs_the_worker_as_the_account_and_never_leaves_its_home() {
     assert_eq!(fs::read_to_string(&staged).expect("the download"), "hello");
     let meta = fs::metadata(&staged).expect("the download");
     assert_eq!((meta.uid(), meta.mode() & 0o777), (own_uid(), 0o600));
+    let calls = site.calls();
+    let copied = calls.last().expect("a call");
+    assert!(
+        copied.ends_with(&format!(
+            " read {}/site/index.html 10737418240",
+            home.display()
+        )),
+        "{copied}"
+    );
+    let told = "the file takes 9 bytes, and 5 can be copied now";
+    fs::write(root.join("too-large"), told).expect("the answer of the worker");
+    let large = site.call(
+        "host.home.read",
+        "panel",
+        json!({ "user": "hp_files", "path": "site/index.html", "dest": { "root": "transfer", "name": "keel-panel-large" } }),
+    );
+    assert_eq!(refused(&large, "host.error.no_space"), told);
+    assert!(!root.join("transfer/keel-panel-large").exists());
     let taken = site.call(
         "host.home.rename",
         "panel",

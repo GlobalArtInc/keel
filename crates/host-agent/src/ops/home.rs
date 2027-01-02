@@ -16,13 +16,14 @@ use super::turns::Object;
 use super::user::inside;
 use super::{CATALOGUE_CLASS, Call, Dest, OP_HOME_WAY};
 use crate::home::{
-    CHMOD, EXIT_EXISTS, EXIT_IO, EXIT_KIND, EXIT_NOT_FOUND, EXIT_OUTSIDE, EXIT_USAGE, HOME_FLAG,
-    LIST, MKDIR, READ, REMOVE, RENAME, SUBCOMMAND, WAY, WRITE, parse_mode,
+    CHMOD, EXIT_EXISTS, EXIT_IO, EXIT_KIND, EXIT_NOT_FOUND, EXIT_OUTSIDE, EXIT_TOO_LARGE,
+    EXIT_USAGE, HOME_FLAG, LIST, MKDIR, READ, REMOVE, RENAME, SUBCOMMAND, WAY, WRITE, parse_mode,
 };
 use crate::policy::tool;
 use crate::process;
 use crate::protocol::{
-    ERROR_ARGS, ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_IO, ERROR_NOT_FOUND, ERROR_POLICY, Failure,
+    ERROR_ARGS, ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_IO, ERROR_NO_SPACE, ERROR_NOT_FOUND,
+    ERROR_POLICY, Failure,
 };
 
 const PATH_LIMIT: usize = 4096;
@@ -151,7 +152,8 @@ pub(super) fn chmod(call: &Call<'_>, args: Chmod) -> Result<Value, Failure> {
 pub(super) fn read(call: &Call<'_>, args: Read) -> Result<Value, Failure> {
     let account = account(call, &args.user)?;
     let path = locate(&account, &args.path, Follow::Target)?;
-    let argv = worker(call, &account, READ, &[&path])?;
+    let most = call.policy.download_bytes().to_string();
+    let argv = worker(call, &account, READ, &[&path, &most])?;
     let keel = &call.policy.tools().keel;
     let bytes = capture_with(call, &args.dest, false, |file| {
         settle(process::redirected(
@@ -433,6 +435,7 @@ fn settle(output: Output) -> Result<Output, Failure> {
         Some(EXIT_EXISTS) => ERROR_EXISTS,
         Some(EXIT_OUTSIDE) => ERROR_POLICY,
         Some(EXIT_KIND | EXIT_USAGE) => ERROR_ARGS,
+        Some(EXIT_TOO_LARGE) => ERROR_NO_SPACE,
         Some(EXIT_IO) => ERROR_IO,
         _ => ERROR_EXEC_FAILED,
     };

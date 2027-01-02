@@ -1,6 +1,7 @@
 pub mod account;
 pub mod boot;
 pub mod check;
+pub mod copy;
 pub mod decode;
 pub mod descriptor;
 pub mod envelope;

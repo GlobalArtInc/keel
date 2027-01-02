@@ -9,6 +9,7 @@ use keel::sdk::futures::stream;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::tokio::fs::{self, File, OpenOptions};
 use keel::sdk::tokio::io::{AsyncReadExt, AsyncWriteExt};
+use keel::types::copy::TooLarge;
 use keel_host::api::{Dest, HostExecutor, Origin};
 
 use crate::PRODUCT;
@@ -31,7 +32,9 @@ const OUTSIDE: &str = "hosting.file.error.outside";
 const MISSING: &str = "hosting.file.error.missing";
 const EXISTS: &str = "hosting.file.error.exists";
 const FAILED: &str = "hosting.file.error.failed";
+const TOO_LARGE: &str = "hosting.file.error.too_large";
 const TRANSFER: &str = "hosting.file.error.transfer";
+const MIB: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -377,20 +380,27 @@ impl<'a> Blame<'a> {
             "host.error.policy" => KeelError::forbidden(OUTSIDE).param("path", self.path),
             "host.error.not_found" => KeelError::not_found(MISSING).param("path", self.path),
             "host.error.exists" => KeelError::conflict(EXISTS).param("path", self.taken),
-            "host.error.args" | "host.error.io" => {
-                let detail = error
-                    .params()
-                    .get("detail")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                KeelError::validation(FAILED)
+            "host.error.args" | "host.error.io" => KeelError::validation(FAILED)
+                .param("path", self.path)
+                .param("detail", detail(&error)),
+            "host.error.no_space" => match detail(&error).parse() {
+                Ok(TooLarge { size, limit }) => KeelError::validation(TOO_LARGE)
                     .param("path", self.path)
-                    .param("detail", detail)
-            }
+                    .param("size", size.div_ceil(MIB))
+                    .param("limit", limit / MIB),
+                Err(_) => error,
+            },
             _ => error,
         }
     }
+}
+
+fn detail(error: &KeelError) -> &str {
+    error
+        .params()
+        .get("detail")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -414,6 +424,21 @@ mod tests {
             .remap(KeelError::internal("host.error.io").param("detail", "Permission denied"));
         assert_eq!((denied.key(), denied.status()), (FAILED, 422));
         assert_eq!(denied.params()["detail"], "Permission denied");
+        let no_space =
+            |detail: &str| KeelError::unavailable("host.error.no_space").param("detail", detail);
+        let told = TooLarge {
+            size: 2 * MIB + 1,
+            limit: 2 * MIB - 1,
+        };
+        let large = Blame::path("x").remap(no_space(&told.to_string()));
+        assert_eq!((large.key(), large.status()), (TOO_LARGE, 422));
+        assert_eq!(large.params()["path"], "x");
+        assert_eq!(
+            (&large.params()["size"], &large.params()["limit"]),
+            (&json!(3), &json!(1))
+        );
+        let full = Blame::path("x").remap(no_space("the volume is full"));
+        assert_eq!(full.key(), "host.error.no_space");
         let other = Blame::path("x").remap(KeelError::unavailable("host.error.unreachable"));
         assert_eq!(other.key(), "host.error.unreachable");
     }
