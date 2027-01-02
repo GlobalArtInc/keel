@@ -1443,6 +1443,7 @@ auth_mechanisms {
   plain = yes
   login = yes
 }
+auth_verbose = yes
 service auth {
   unix_listener /var/spool/postfix/private/keel-auth {
     mode = 0660
@@ -1517,6 +1518,8 @@ chroot_local_user=YES
 allow_writeable_chroot=YES
 secure_chroot_dir=/var/run/vsftpd/empty
 hide_ids=YES
+xferlog_enable=YES
+syslog_enable=YES
 CONF
   chmod 0644 "$PANEL_PAM_DIR/$PANEL_FTP_PAM" "$PANEL_FTP_CONF"
   vsftpd "$PANEL_FTP_CONF" -v </dev/null >/dev/null || fail "vsftpd refuses $PANEL_FTP_CONF"

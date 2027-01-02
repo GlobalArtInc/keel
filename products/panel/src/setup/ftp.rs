@@ -8,6 +8,10 @@ const DAEMON: Service = Service {
     unit: UNIT,
     refresh: Refresh::Restart,
 };
+const RELOADED: Service = Service {
+    refresh: Refresh::Reload,
+    ..DAEMON
+};
 const VSFTPD: &str = "vsftpd";
 const PACKAGES: [Package; 2] = [
     Package {
@@ -66,7 +70,10 @@ chroot_local_user=YES
 allow_writeable_chroot=YES
 secure_chroot_dir=/var/run/vsftpd/empty
 hide_ids=YES
+xferlog_enable=YES
+syslog_enable=YES
 ";
+const LOG_KEYS: [&str; 2] = ["xferlog_enable", "syslog_enable"];
 const LISTS_TO_BE_OFF: [&str; 2] = ["chroot_list_enable", "passwd_chroot_enable"];
 
 pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -94,8 +101,12 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
             ),
         ));
     }
+    let after = match conf.content() {
+        Some(content) if is_ours => with_the_log(content),
+        _ => VIRTUAL_USERS.as_bytes().to_vec(),
+    };
     if !is_to_come {
-        accepted(setup, &conf, is_ours)?;
+        accepted(setup, &conf, &after)?;
     }
     setup.folder(FOLDER, OPEN_FOLDER)?;
     setup.folder(PASSWORDS, CLOSED_FOLDER)?;
@@ -105,11 +116,15 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         setup.write(&accounts, b"", CLOSED_FILE, None)?;
     }
     setup.write(&pam, PAM_SERVICE.as_bytes(), OPEN_FILE, None)?;
+    let daemon = match is_ours && !setup.is_stale(&DAEMON)? {
+        true => &RELOADED,
+        false => &DAEMON,
+    };
     if !is_ours {
         keep(setup, &conf, is_to_come)?;
-        setup.write(&conf, VIRTUAL_USERS.as_bytes(), OPEN_FILE, Some(&DAEMON))?;
     }
-    setup.service(&DAEMON)
+    setup.write(&conf, &after, OPEN_FILE, Some(daemon))?;
+    setup.service(daemon)
 }
 
 fn serves_virtual_users(content: &[u8]) -> bool {
@@ -120,10 +135,29 @@ fn serves_virtual_users(content: &[u8]) -> bool {
             .all(|setting| setting.0 != key || setting.1 == value)
     };
     settings(VIRTUAL_USERS.as_bytes())
+        .filter(|setting| !is_of_the_log(setting.0))
         .all(|setting| found.contains(&setting) && is_only(setting.0, setting.1))
         && LISTS_TO_BE_OFF
             .iter()
             .all(|key| is_only(key.as_bytes(), b"NO"))
+}
+
+fn is_of_the_log(key: &[u8]) -> bool {
+    LOG_KEYS.iter().any(|ours| ours.as_bytes() == key)
+}
+
+fn with_the_log(content: &[u8]) -> Vec<u8> {
+    let mut after = content.to_vec();
+    for (key, value) in settings(VIRTUAL_USERS.as_bytes()) {
+        if !is_of_the_log(key) || settings(content).any(|setting| setting.0 == key) {
+            continue;
+        }
+        if !matches!(after.last(), None | Some(b'\n')) {
+            after.push(b'\n');
+        }
+        after.extend_from_slice(&[key, b"=", value, b"\n"].concat());
+    }
+    after
 }
 
 fn settings(content: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
@@ -160,7 +194,7 @@ fn is_of_the_package(setup: &Setup<'_>, conf: &Found) -> Result<bool, Fault> {
     }))
 }
 
-fn accepted(setup: &Setup<'_>, conf: &Found, is_ours: bool) -> Result<(), Fault> {
+fn accepted(setup: &Setup<'_>, conf: &Found, after: &[u8]) -> Result<(), Fault> {
     if conf.content().is_some() && !parsed(setup, CONF)?.status.success() {
         return Err(Fault::refused(
             "vsftpd_check",
@@ -169,7 +203,7 @@ fn accepted(setup: &Setup<'_>, conf: &Found, is_ours: bool) -> Result<(), Fault>
             ),
         ));
     }
-    if is_ours {
+    if conf.content() == Some(after) {
         return Ok(());
     }
     let trial = setup.trial(VIRTUAL_USERS)?;
@@ -466,6 +500,53 @@ esac
         assert!(room.path(ACCOUNTS).exists());
         assert!(!room.path(KEPT).exists());
         assert!(!room.path("log").exists());
+    }
+
+    #[test]
+    fn a_file_of_an_earlier_release_gets_the_lines_of_the_log_and_keeps_what_was_added() {
+        let (older, log) = VIRTUAL_USERS.split_at(VIRTUAL_USERS.find("xferlog").unwrap());
+        for (added, appended) in [
+            ("", log),
+            ("pasv_min_port=50000", &*format!("\n{log}")),
+            ("xferlog_enable=NO\n", "syslog_enable=YES\n"),
+            ("syslog_enable=NO\n", "xferlog_enable=YES\n"),
+        ] {
+            let room = Room::with_vsftpd();
+            room.run(APPLY).unwrap();
+            room.remove("log");
+            let before = older.to_owned() + added;
+            room.put(CONF, &before);
+            let changes = ["write /etc/vsftpd.conf", "reload vsftpd.service"];
+            assert_eq!(room.json()["changes"], json!(changes), "{added}");
+            room.run(APPLY).unwrap();
+            assert_eq!(room.read(CONF), before + appended);
+            assert_eq!(room.read("log"), "reload vsftpd.service\n");
+            assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+        }
+    }
+
+    #[test]
+    fn a_log_that_root_has_switched_off_stays_off() {
+        let room = Room::with_vsftpd();
+        room.run(APPLY).unwrap();
+        let off = VIRTUAL_USERS
+            .replace("xferlog_enable=YES", "xferlog_enable=NO")
+            .replace("syslog_enable=YES", "syslog_enable=NO");
+        room.put(CONF, &off);
+        assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+        assert_eq!(room.read(CONF), off);
+    }
+
+    #[test]
+    fn a_restart_an_earlier_run_did_not_get_to_is_not_replaced_by_a_reload() {
+        let room = Room::with_vsftpd();
+        room.run(APPLY).unwrap();
+        room.remove("log");
+        let (older, _) = VIRTUAL_USERS.split_once("xferlog").unwrap();
+        room.put(CONF, older);
+        room.put("run/keel-setup/vsftpd.service.stale", "");
+        room.run(APPLY).unwrap();
+        assert_eq!(room.read("log"), "restart vsftpd.service\n");
     }
 
     #[test]

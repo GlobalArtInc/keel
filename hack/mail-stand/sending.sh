@@ -16,7 +16,9 @@ It says that a mailbox sends over 465 and 587 from its address and its alias, an
 an address of somebody else, without an address, with a wrong password, over 587 without TLS, by a login
 on port 25 or without one, that a user of the system is let in nowhere, that nobody sends to another
 server without a login, that an alias taken from a mailbox sends no more, that a suspended account sends
-nothing and sends again once it is resumed, that the services of another program and the certificate
+nothing and sends again once it is resumed, that the journal names a login refused over IMAP while its
+connection is open and never holds the password, that a server an earlier release set up gets this by a
+reload of dovecot, that the services of another program and the certificate
 root gives dovecot are left alone and the client of the browser only reads beside such a service, that a configuration dovecot refuses is put back, that a second
 setup changes nothing, and that nothing of keel listens on 465 and 587 after uninstall.sh.
 EOT
@@ -257,6 +259,74 @@ interrupted() {
     "it arrives in $PROMPT s" "it does not" arrives_after_the_restart
 }
 
+journal_of_dovecot() {
+  journalctl --sync
+  journalctl -q -b --no-pager -o cat -u dovecot.service
+}
+names_a_refusal_of() {
+  journal_of_dovecot | grep -F 'Password mismatch' | grep -F "$1" | grep -F 127.0.0.1
+}
+names_a_refusal_at_once() {
+  local login=$1 password client status=0
+  password=$(openssl rand -hex 16)
+  rm -f work/refused work/named
+  STAND_PASSWORD=$password python3 -I client.py refused "$login" work/refused work/named \
+    >work/wrong 2>&1 &
+  client=$!
+  eventually 30 test -e work/refused && eventually 10 names_a_refusal_of "$login" || status=1
+  touch work/named
+  wait "$client" || status=1
+  cat work/wrong
+  grep -F AUTHENTICATIONFAILED work/wrong || status=1
+  if journalctl -q -b --no-pager -o cat | grep -F "$password"; then
+    status=1
+  fi
+  return "$status"
+}
+is_of_an_earlier_release() {
+  sed -i '/^auth_verbose = yes$/d' "$DROP_IN" && restarts_dovecot && ! doveconf -n | grep -F auth_verbose
+}
+says_the_reload() {
+  "$KEEL" panel setup mail --check >work/check.log || return 1
+  cat work/check.log
+  grep -xF "to do: write $DROP_IN" work/check.log && grep -xF 'to do: reload dovecot.service' work/check.log
+}
+process_of_dovecot() { systemctl show --value --property MainPID dovecot.service; }
+takes_the_line_by_a_reload() {
+  local process session status=0
+  process=$(process_of_dovecot)
+  rm -f work/session-open
+  STAND_PASSWORD=${PASSWORDS[desk@alpha.test]} python3 -I client.py stays desk@alpha.test \
+    work/session-open >work/session 2>&1 &
+  session=$!
+  eventually 30 test -e work/session-open || status=1
+  watches_imap
+  set_up || status=1
+  sleep 5
+  rm -f work/watching
+  wait "$WATCH" || status=1
+  wait "$session" || status=1
+  echo "IMAP was silent for $(cat work/silence) ms at most"
+  [ "$(cat work/silence)" -le 1000 ] || status=1
+  [ "$(process_of_dovecot)" = "$process" ] || status=1
+  grep -xF '==> reload dovecot.service' work/setup.log && [ "$(grep -cx 'auth_verbose = yes' "$DROP_IN")" = 1 ] \
+    && return "$status"
+}
+refusals_in_the_journal() {
+  verdict V1 "a wrong password over IMAP" "the journal names the mailbox and the address at once, without the password" \
+    "it does not" names_a_refusal_at_once desk@beta.test
+  must V2 "the configuration of dovecot an earlier release wrote" "without the line of the log" "it is not" \
+    is_of_an_earlier_release || return 0
+  verdict V2 "the check of the setup" "it names the file and the reload" "it does not" says_the_reload
+  verdict V2 "a setup" "dovecot reads the line by a reload, IMAP greets all along" "it is not so" \
+    takes_the_line_by_a_reload
+  note V2 "an IMAP session that was working then" "$(cat work/session)"
+  verdict V3 "a wrong password over IMAP after that" "the journal names it at once, without the password" \
+    "it does not" names_a_refusal_at_once box@beta.test
+  verdict V3 "another setup" "it changes nothing" "it changes something" changes_nothing
+  works_from_mail_programs V3
+}
+
 asks_json() {
   "$KEEL" panel setup mail --check --json >work/check.json 2>>"$STAND_LOG"
   cat work/check.json
@@ -366,6 +436,7 @@ scenario() {
   suspended
   certificate_of_root
   interrupted
+  refusals_in_the_journal
   beside_another_submission
   beside_another_program
   refused

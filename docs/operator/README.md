@@ -204,7 +204,10 @@ panel; the `/etc/vsftpd.conf` of the package is kept as `/etc/vsftpd.conf.orig`.
 the file of the package switches to virtual accounts only: open sessions drop, logins of system users
 stop working, and it listens on IPv4 only. An `/etc/vsftpd.conf` somebody has changed is refused before
 anything changes, unless it is the one of keel with other keys added, such as a range of passive ports;
-that one stays as it is.
+that one keeps them. When it lacks `xferlog_enable` or `syslog_enable`, which write logins and transfers to
+the journal, the command adds `YES` at its end and leaves open sessions alone; a `NO` of yours stays. After
+an update from an older version run `keel panel setup mail` and `keel panel setup ftp` once, so that refused
+logins are in the journal at once: `journalctl -u dovecot -u vsftpd`.
 
 Then enable the product:
 

@@ -24,6 +24,10 @@ const DOVECOT_UNIT: Service = Service {
     unit: "dovecot.service",
     refresh: Refresh::Restart,
 };
+const DOVECOT_RELOADED: Service = Service {
+    refresh: Refresh::Reload,
+    ..DOVECOT_UNIT
+};
 const PACKAGES: [Package; 5] = [
     Package {
         name: POSTFIX,
@@ -226,6 +230,7 @@ auth_mechanisms {
   plain = yes
   login = yes
 }
+auth_verbose = yes
 service auth {
   unix_listener /var/spool/postfix/private/keel-auth {
     mode = 0660
@@ -267,6 +272,7 @@ protocol lmtp {
   auth_username_format = %{user | lower}
 }
 ";
+const LOG_LINE: &str = "auth_verbose = yes\n";
 const DOVECOT_PAIR: &str = "ssl_server_cert_file = /etc/ssl/keel/keel-panel-mail.pem
 ssl_server_key_file = /etc/ssl/keel/keel-panel-mail.pem
 ";
@@ -339,6 +345,15 @@ fn prepared(setup: &mut Setup<'_>, has_client: bool) -> Result<(), Fault> {
     if passwords.content().is_none() {
         setup.write(&passwords, b"", SECRET, None)?;
     }
+    let keeps_client = match client.wanted() {
+        Some(webmail) => webmail.keeps_dovecot(),
+        None => setup.file(WEBMAIL_DROP_IN)?.content().is_none(),
+    };
+    let is_log_alone = lacks_the_log_alone(&drop_in, &drop_in_text);
+    let dovecot = match keeps_client && is_log_alone && !setup.is_stale(&DOVECOT_UNIT)? {
+        true => &DOVECOT_RELOADED,
+        false => &DOVECOT_UNIT,
+    };
     let pair = setup.file(PEM)?;
     let is_changed = pair.content().is_none()
         || drop_in.content() != Some(drop_in_text.as_bytes())
@@ -361,7 +376,7 @@ fn prepared(setup: &mut Setup<'_>, has_client: bool) -> Result<(), Fault> {
         file: DROP_IN,
         found: drop_in,
         after: drop_in_text.into_bytes(),
-        service: &DOVECOT_UNIT,
+        service: dovecot,
     });
     changes.push(Change {
         file: MAIN_CF,
@@ -403,8 +418,8 @@ fn prepared(setup: &mut Setup<'_>, has_client: bool) -> Result<(), Fault> {
         }
         refused = Some(fault);
     }
-    let is_interrupted = setup.is_stale(&DOVECOT_UNIT)?;
-    if let Err(fault) = setup.service(&DOVECOT_UNIT) {
+    let is_interrupted = dovecot.refresh == Refresh::Restart && setup.is_stale(dovecot)?;
+    if let Err(fault) = setup.service(dovecot) {
         let is_taken_back = match client.wanted() {
             Some(webmail) if refused.is_none() && !setup.is_check() => webmail.take_back(setup)?,
             _ => false,
@@ -715,6 +730,11 @@ fn release_of(version: &str) -> Option<(u32, u32)> {
     let (_, upstream) = version.split_once(':').unwrap_or(("", version));
     let mut numbers = upstream.split(|c: char| !c.is_ascii_digit());
     Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
+}
+
+fn lacks_the_log_alone(drop_in: &Found, ours: &str) -> bool {
+    let before = ours.replacen(LOG_LINE, "", 1);
+    drop_in.content() == Some(before.as_bytes())
 }
 
 fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str], has_client: bool) -> Result<(), Fault> {
@@ -2334,6 +2354,44 @@ start keel-webmail.service
             "restart dovecot.service\nreload postfix.service\npostqueue -f\n"
         );
         assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+    }
+
+    #[test]
+    fn a_server_that_lacks_the_line_of_the_log_gets_it_by_a_reload_of_dovecot() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        let ours = room.read(DROP_IN);
+        assert_eq!(ours.matches(LOG_LINE).count(), 1);
+        let older = ours.replace(LOG_LINE, "");
+        for is_cut_short in [false, true] {
+            let verb = match is_cut_short {
+                true => "restart",
+                false => "reload",
+            };
+            room.put(DROP_IN, &older);
+            room.put("log", "");
+            if is_cut_short {
+                room.put("run/keel-setup/dovecot.service.stale", "");
+            }
+            assert_eq!(
+                room.json()["changes"],
+                json!([
+                    "remove /etc/postfix/keel/submission-ready",
+                    "write /etc/dovecot/conf.d/90-keel-panel.conf",
+                    format!("{verb} dovecot.service"),
+                    "write /etc/postfix/keel/submission-ready",
+                ])
+            );
+            room.run(APPLY).unwrap();
+            assert_eq!(room.read(DROP_IN), ours);
+            let log = room.read("log");
+            assert_eq!(
+                log.lines().next(),
+                Some(&*format!("{verb} dovecot.service"))
+            );
+            assert_eq!(log.contains("postqueue -f"), is_cut_short);
+            assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+        }
     }
 
     #[test]

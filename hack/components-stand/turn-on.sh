@@ -14,7 +14,9 @@ server, and the product dns is enabled without installing anything. The product 
 turned on through keel ctl as the account keel: its task installs the web server, turns the
 product on and restarts the panel. FTP and DNS are turned on as components: the task ends
 well, the service answers on its port, the component list shows it on and a second call
-installs nothing. Turn on of mail beside a foreign /etc/postfix/main.cf is refused and
+installs nothing. A vsftpd.conf as an earlier release wrote it, with lines of root, gets the lines of
+the log by a reload that leaves a running download alone, and the journal names a refused login while its
+connection is open. Turn on of mail beside a foreign /etc/postfix/main.cf is refused and
 changes nothing.
 
 admin: creates the first administrator with \$STAND_PASSWORD for the screenshots and turns
@@ -42,6 +44,13 @@ KEEL=/opt/keel/bin/current
 MAIN_CF=/etc/postfix/main.cf
 FOREIGN='main[.]cf'
 INSTALLS=keel.component.setup
+FTP_CONF=/etc/vsftpd.conf
+FTP_PASSWORDS=/etc/vsftpd/keel/keel-panel-passwd
+FTP_LOGINS=/etc/vsftpd/keel-users
+FTP_PERSON=stand-ftp
+FTP_FILE=/home/$FTP_PERSON/file
+FTP_COPY=/var/tmp/stand-ftp-copy
+FTP_PASSWORD=
 PROGRAMS=(nginx php-fpm vsftpd postfix dovecot-core bind9)
 TASK=
 ANSWER=
@@ -218,6 +227,83 @@ web_server() {
   stays_on W1 hosting.site
 }
 
+ftp_account() {
+  FTP_PASSWORD=$(openssl rand -hex 16)
+  useradd --create-home --shell /usr/sbin/nologin "$FTP_PERSON" || return 1
+  head -c 30000000 /dev/urandom >"$FTP_FILE" && chown "$FTP_PERSON:" "$FTP_FILE" || return 1
+  printf 'guest_username=%s\nlocal_root=/home/%s\n' "$FTP_PERSON" "$FTP_PERSON" >"$FTP_LOGINS/stand"
+  printf 'stand:%s\n' "$(openssl passwd -6 "$FTP_PASSWORD")" >>"$FTP_PASSWORDS"
+}
+older_ftp() {
+  sed -i -e '/^xferlog_enable=/d' -e '/^syslog_enable=/d' "$FTP_CONF" \
+    && printf 'pasv_min_port=50000\npasv_max_port=50100\n' >>"$FTP_CONF" \
+    && cp "$FTP_CONF" out/vsftpd.conf && systemctl restart vsftpd.service && eventually 30 greets 21 220
+}
+older_ftp_with_an_account() { ftp_account && older_ftp; }
+says_the_reload_of_ftp() {
+  "$KEEL" panel setup ftp --check >out/ftp-check || return 1
+  cat out/ftp-check
+  grep -xF "to do: write $FTP_CONF" out/ftp-check \
+    && grep -xF 'to do: reload vsftpd.service' out/ftp-check && cmp out/vsftpd.conf "$FTP_CONF"
+}
+reloads_beside_a_download() {
+  local download status=0
+  curl -sS --limit-rate 2M -u "stand:$FTP_PASSWORD" -o "$FTP_COPY" ftp://127.0.0.1/file &
+  download=$!
+  eventually 20 test -s "$FTP_COPY" || status=1
+  "$KEEL" panel setup ftp >out/ftp-setup 2>&1 </dev/null || status=1
+  kill -0 "$download" || status=1
+  wait "$download" || status=1
+  cat out/ftp-setup
+  grep -xF '==> reload vsftpd.service' out/ftp-setup && cmp "$FTP_COPY" "$FTP_FILE" && return "$status"
+}
+ends_with_the_lines_of_the_log() {
+  { cat out/vsftpd.conf && printf 'xferlog_enable=YES\nsyslog_enable=YES\n'; } | diff - "$FTP_CONF"
+}
+ftp_setup_again() {
+  cp "$FTP_CONF" out/vsftpd.conf
+  "$KEEL" panel setup ftp >out/ftp-setup 2>&1 </dev/null || return 1
+  cat out/ftp-setup
+  grep -xF 'nothing to change' out/ftp-setup && cmp out/vsftpd.conf "$FTP_CONF"
+}
+names_an_ftp_refusal() {
+  journalctl --sync
+  journalctl -q -b --no-pager -o cat -u vsftpd.service | grep -F '[stand] FAIL LOGIN: Client "127.0.0.1"'
+}
+names_an_ftp_refusal_at_once() (
+  status=0
+  password=$(openssl rand -hex 16)
+  exec 7<>/dev/tcp/127.0.0.1/21 || exit 1
+  printf 'USER stand\r\nPASS %s\r\n' "$password" >&7
+  eventually 15 names_an_ftp_refusal || status=1
+  printf 'QUIT\r\n' >&7
+  timeout 10 cat <&7 >out/ftp-said || status=1
+  cat out/ftp-said
+  grep '^530 ' out/ftp-said && grep '^221 ' out/ftp-said || status=1
+  if journalctl -q -b --no-pager -o cat | grep -F "$password"; then
+    status=1
+  fi
+  exit "$status"
+)
+forgets_the_ftp_account() {
+  sed -i '/^stand:/d' "$FTP_PASSWORDS"
+  rm -f "$FTP_LOGINS/stand" "$FTP_COPY"
+  userdel --remove "$FTP_PERSON"
+}
+ftp_log() {
+  must F2 "an FTP account and a vsftpd.conf of an earlier release with lines of root" "made" "they are not" \
+    older_ftp_with_an_account || return 0
+  verdict F2 "the check of the setup" "it names the file and the reload" "it does not" says_the_reload_of_ftp
+  verdict F2 "a setup while a file is downloaded" "vsftpd is reloaded and the file arrives whole" \
+    "it is not so" reloads_beside_a_download
+  verdict F2 "the vsftpd.conf after it" "the same with the two lines of the log behind it" "it is not" \
+    ends_with_the_lines_of_the_log
+  verdict F2 "another setup" "it changes nothing" "it changes something" ftp_setup_again
+  verdict F3 "a wrong password over FTP" "the journal names the login and the address at once, without the password" \
+    "it does not" names_an_ftp_refusal_at_once
+  run_fact forgets_the_ftp_account
+}
+
 ftp_server() {
   offered_and_turned_on F1 hosting.ftp
   verdict F1 "port 21" "FTP greets" "it does not" eventually 60 greets 21 220
@@ -275,6 +361,7 @@ phase_before() {
   verdict P0 "the server with the panel" "no program of hosting is installed" "one is" has_no_programs
   web_server
   ftp_server
+  ftp_log
   name_server
   mail_refused
 }
