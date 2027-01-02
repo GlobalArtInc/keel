@@ -13,7 +13,7 @@
     "@angular/common": "^21.2.0",
     "@angular/core": "^21.2.0",
     "@globalart/keel": "workspace:^",
-    "@globalart/phoenix-ui": "0.9.2",
+    "@globalart/phoenix-ui": "0.10.0",
     "rxjs": "^7.8.0"
   },
   "dependencies": {
