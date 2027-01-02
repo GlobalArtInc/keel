@@ -185,8 +185,8 @@ async fn a_zone_over_the_account_limit_is_refused_before_the_transaction() {
     );
     let requests = site.read("named-checkconf.calls").lines().count();
     assert_eq!(
-        requests, 6,
-        "three checked applies for each of the two zones"
+        requests, 7,
+        "the first empty index and three checked applies for each of the two zones"
     );
     harness.finish().await;
 }

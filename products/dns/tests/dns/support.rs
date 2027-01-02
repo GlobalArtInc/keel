@@ -264,6 +264,7 @@ for include in $(sed -n 's/^include "\(.*\)";$/\1/p' INDEX 2>/dev/null); do
   if grep -qE '^[^ ]*_[^ ]* [0-9]+ IN (A|AAAA|MX) ' "$file" && ! grep -qxF '    check-names warn;' "$include"; then
     reason='bad owner name (check-names)'
   fi
+  grep -qF 'refused by the test' "$file" && reason='refused by the test'
   if [ -n "$reason" ]; then
     echo "zone $name/IN: not loaded due to errors."
     echo "_default/$name/IN: $reason" >&2

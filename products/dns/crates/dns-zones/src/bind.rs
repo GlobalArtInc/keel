@@ -24,7 +24,7 @@ use crate::provider::DnsProvider;
 use crate::questions::Questions;
 use crate::secondary::{self, Server};
 use crate::settings::NsSettings;
-use crate::soa;
+use crate::soa::{self, Question, Reply};
 use crate::sync::cap;
 use crate::transfer::Transfers;
 use crate::tsig::{ALGORITHM, TsigSecret};
@@ -56,6 +56,8 @@ const BACKUP_FAILED: &str = "dns.zone.error.backup";
 const HOLD: &str = "UPDATE dns_zone SET updated_at = $3 \
      WHERE id = $1 AND serial = $2 AND state = 'pending'";
 const LOADED: &str = "/IN: loaded serial ";
+const VIEW: &str = "_default/";
+const CLASS: &str = "/IN: ";
 const SERVED: &str = "UPDATE dns_replica SET state = 'active', error = NULL, updated_at = $2 \
      WHERE id = ANY($1) AND state IN ('pending', 'error')";
 const REFUSED: &str = "UPDATE dns_replica r SET state = 'error', error = f.error, updated_at = $3 \
@@ -67,6 +69,9 @@ const DISOWNED: &str = "UPDATE dns_replica r SET state = 'error', error = f.erro
 const BLAMED: &str = "UPDATE dns_primary SET error = $2, error_params = NULL WHERE id = $1";
 const CLEARED: &str = "UPDATE dns_primary SET error = NULL, error_params = NULL \
      WHERE error IS NOT NULL AND failed_at IS NULL AND NOT (id = ANY($1))";
+const TAKEN_OUT: &str = "UPDATE dns_zone SET served = false, error = $2, \
+     state = CASE WHEN state = 'active' THEN 'pending' ELSE state END \
+     WHERE id = $1 AND served";
 const KEPT: usize = 4096;
 
 struct Attached {
@@ -167,10 +172,7 @@ impl BindProvider {
     }
 
     pub(crate) fn query_address(&self) -> Result<SocketAddr> {
-        let address = &self.attached()?.config.query_address;
-        address
-            .parse()
-            .map_err(|_| soa::failed(&format!("dns.query_address {address} is not an address")))
+        query_address(&self.attached()?.config)
     }
 
     pub(crate) async fn settle_replicas(
@@ -311,22 +313,13 @@ impl BindProvider {
             return Ok(Reapplied::Done);
         }
         let host = attached.host.on(origin);
-        let mut healing = Healing::default();
-        let rendered = loop {
-            let error = match render(attached, &host, db, &current).await {
-                Ok(digest) => break Ok(digest),
-                Err(error) if named(&error, &current).is_some() => break Err(error),
-                Err(error) => error,
-            };
-            let at = attached.clock.now();
-            match exclude(attached, &host, db, at, error, &mut healing).await? {
-                Healed::Retry => {}
-                Healed::Failed(error) => break Err(error),
-            }
+        let rendered = match healed(attached, &host, db).await {
+            Ok(()) => rendered(attached, &host, db, &current).await,
+            Err(error) => Err(error),
         };
         match rendered {
             Ok(digest) => {
-                mark(db, &current, zone::STATE_ACTIVE, None, true, Some(digest)).await?;
+                mark(db, &current, zone::STATE_ACTIVE, None, Some(digest)).await?;
                 let recorded = match cause {
                     Cause::Change => true,
                     Cause::Reapply { bumped, .. } => bumped != Some(current.serial),
@@ -346,15 +339,7 @@ impl BindProvider {
                     return Ok(Reapplied::Held(error));
                 };
                 history::failed(db, &current, &detail).await?;
-                mark(
-                    db,
-                    &current,
-                    zone::STATE_ERROR,
-                    Some(detail),
-                    current.served,
-                    None,
-                )
-                .await?;
+                mark(db, &current, zone::STATE_ERROR, Some(detail), None).await?;
                 Ok(Reapplied::Failed(error))
             }
         }
@@ -425,6 +410,34 @@ fn origin(ctx: &AfterContext) -> Origin {
     Origin::new(PRODUCT, ctx.principal(), ctx.request_id())
 }
 
+fn query_address(config: &DnsConfig) -> Result<SocketAddr> {
+    let address = &config.query_address;
+    address
+        .parse()
+        .map_err(|_| soa::failed(&format!("dns.query_address {address} is not an address")))
+}
+
+async fn rendered(
+    attached: &Attached,
+    host: &Host<'_>,
+    db: &Db,
+    zone: &zone::Model,
+) -> Result<String> {
+    let mut healing = Healing::default();
+    loop {
+        let error = match render(attached, host, db, zone).await {
+            Ok(digest) => return Ok(digest),
+            Err(error) if named(&error, zone).is_some() => return Err(error),
+            Err(error) => error,
+        };
+        let at = attached.clock.now();
+        match exclude(attached, host, db, at, error, &mut healing).await? {
+            Healed::Retry => {}
+            Healed::Failed(error) => return Err(error),
+        }
+    }
+}
+
 async fn render(
     attached: &Attached,
     host: &Host<'_>,
@@ -432,24 +445,10 @@ async fn render(
     zone: &zone::Model,
 ) -> Result<String> {
     let servers = secondary::servers(db).await?;
-    let settings = NsSettings::resolve(attached.settings.as_ref(), db).await?;
-    let transfers = Transfers::of(&attached.config, &servers, &settings);
     let active: Vec<&Server> = servers.iter().filter(|server| server.active).collect();
-    if !active.is_empty() {
-        settle(attached, host, db, &servers).await?;
-    }
-    let records = lines(attached, db, zone).await?;
-    publish(
-        host,
-        &attached.config,
-        db,
-        zone,
-        &records,
-        &transfers,
-        &active,
-    )
-    .await?;
-    Ok(transfers.digest())
+    let digest = files(attached, host, db, zone, &servers).await?;
+    index(host, &attached.config, db, Some(&zone.id), &active, &[]).await?;
+    Ok(digest)
 }
 
 async fn settled(attached: &Attached, host: &Host<'_>, db: &Db) -> Result<()> {
@@ -519,11 +518,11 @@ async fn exclude(
             found = true;
         }
         if !found {
-            return Ok(if rewrote {
-                Healed::Retry
+            return if rewrote {
+                Ok(Healed::Retry)
             } else {
-                Healed::Failed(error_of)
-            });
+                exclude_zones(attached, host, db, error_of, healing).await
+            };
         }
         let servers = secondary::servers(db).await?;
         let active: Vec<&Server> = servers.iter().filter(|server| server.active).collect();
@@ -532,6 +531,68 @@ async fn exclude(
             Err(next) => error = next,
         }
     }
+}
+
+async fn exclude_zones(
+    attached: &Attached,
+    host: &Host<'_>,
+    db: &Db,
+    error: KeelError,
+    healing: &mut Healing,
+) -> Result<Healed> {
+    let suspects = zone::Entity::find()
+        .filter(zone::Column::Name.is_in(unloaded(&error)))
+        .filter(zone::Column::Served.eq(true))
+        .filter(zone::Column::Suspended.eq(false))
+        .order_by_asc(zone::Column::Name)
+        .all(db)
+        .await?;
+    let mut changed = false;
+    for zone in &suspects {
+        let detail = if healing.rewritten.contains(&zone.id) {
+            named(&error, zone)
+        } else {
+            let servers = secondary::servers(db).await?;
+            match files(attached, host, db, zone, &servers).await {
+                Ok(_) => {
+                    healing.rewritten.insert(zone.id.clone());
+                    changed = true;
+                    continue;
+                }
+                Err(failed) if unloaded(&failed).is_empty() => return Ok(Healed::Failed(failed)),
+                Err(failed) if unloaded(&failed).contains(&zone.name.as_str()) => {
+                    named(&failed, zone)
+                }
+                Err(_) => continue,
+            }
+        };
+        let Some(detail) = detail else {
+            continue;
+        };
+        if answered(&attached.config, zone).await? {
+            continue;
+        }
+        db.execute(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            TAKEN_OUT,
+            [zone.id.as_str().into(), detail.as_str().into()],
+        ))
+        .await?;
+        history::failed(db, zone, &detail).await?;
+        changed = true;
+    }
+    Ok(if changed {
+        Healed::Retry
+    } else {
+        Healed::Failed(error)
+    })
+}
+
+async fn answered(config: &DnsConfig, zone: &zone::Model) -> Result<bool> {
+    let question = Question::of(&zone.name)
+        .ok_or_else(|| soa::failed(&format!("{} is not a name to ask for", zone.name)))?;
+    let replies = soa::loaded(query_address(config)?, &[question], soa::PACE).await?;
+    Ok(replies != [Reply::Answered(None)])
 }
 
 async fn settle(attached: &Attached, host: &Host<'_>, db: &Db, servers: &[Server]) -> Result<()> {
@@ -581,34 +642,36 @@ async fn lines(attached: &Attached, db: &Db, zone: &zone::Model) -> Result<Vec<R
     records.lines(db, &id).await
 }
 
-async fn publish(
+async fn files(
+    attached: &Attached,
     host: &Host<'_>,
-    config: &DnsConfig,
     db: &Db,
     zone: &zone::Model,
-    records: &[RecordLine],
-    transfers: &Transfers,
-    active: &[&Server],
-) -> Result<()> {
-    let first = include(host, config, zone, active).await;
-    zone_file(host, zone, records, transfers).await?;
+    servers: &[Server],
+) -> Result<String> {
+    let settings = NsSettings::resolve(attached.settings.as_ref(), db).await?;
+    let transfers = Transfers::of(&attached.config, servers, &settings);
+    let open = servers.iter().any(|server| server.active);
+    let records = lines(attached, db, zone).await?;
+    let first = include(host, &attached.config, zone, open).await;
+    zone_file(host, zone, &records, &transfers).await?;
     if first.is_err() {
-        include(host, config, zone, active).await?;
+        include(host, &attached.config, zone, open).await?;
     }
-    index(host, config, db, Some(&zone.id), active, &[]).await
+    Ok(transfers.digest())
 }
 
 async fn include(
     host: &Host<'_>,
     config: &DnsConfig,
     zone: &zone::Model,
-    active: &[&Server],
+    open: bool,
 ) -> Result<()> {
     host.template(INCLUDE_TEMPLATE)
         .vars(&json!({
             "name": zone.name,
             "file": config.zone_path(&zone.file()),
-            "list": (!active.is_empty()).then_some(SECONDARIES),
+            "list": open.then_some(SECONDARIES),
         }))
         .dest(NAMED_ROOT, &zone.include())
         .mode(MODE)
@@ -731,15 +794,14 @@ async fn mark(
     zone: &zone::Model,
     state: &str,
     error: Option<String>,
-    served: bool,
     digest: Option<String>,
 ) -> Result<()> {
     let mut update = zone::Entity::update_many()
         .col_expr(zone::Column::State, Expr::value(state))
-        .col_expr(zone::Column::Error, Expr::value(error))
-        .col_expr(zone::Column::Served, Expr::value(served));
+        .col_expr(zone::Column::Error, Expr::value(error));
     if let Some(digest) = digest {
         update = update
+            .col_expr(zone::Column::Served, Expr::value(true))
             .col_expr(zone::Column::TransferDigest, Expr::value(digest))
             .col_expr(zone::Column::TransferSerial, Expr::value(zone.serial));
     }
@@ -761,7 +823,23 @@ async fn hold(db: &Db, zone: &zone::Model, at: DateTime<Utc>) -> Result<()> {
     Ok(())
 }
 
+fn unloaded(error: &KeelError) -> Vec<&str> {
+    error
+        .params()
+        .get("detail")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.strip_prefix(VIEW)?.split_once(CLASS))
+        .map(|(name, _)| name.trim_end_matches('.'))
+        .collect()
+}
+
 fn named(error: &KeelError, zone: &zone::Model) -> Option<String> {
+    let unloaded = unloaded(error);
+    if !unloaded.is_empty() && !unloaded.contains(&zone.name.as_str()) {
+        return None;
+    }
     lines_about(
         error,
         &[zone.name.clone(), zone.file(), zone.include()],
@@ -1011,6 +1089,24 @@ mod tests {
                 .join("\n")
             )
         );
+    }
+
+    #[test]
+    fn a_warning_about_a_zone_that_loads_is_not_the_failure_of_another() {
+        let output = [
+            "_default/b.org/IN: CNAME and other data",
+            "/etc/bind/zones/keel-dns-a.org.zone:5: my_host.a.org: bad owner name (check-names)",
+            "zone a.org/IN: loaded serial 1",
+            "dns_master_load: /etc/bind/zones/keel-dns-b.org.zone:6: w.b.org: CNAME and other data",
+            "zone b.org/IN: not loaded due to errors.",
+        ]
+        .join("\n");
+        let error = KeelError::internal("keel.host.error.check").param("detail", output);
+        assert_eq!(unloaded(&error), ["b.org"]);
+        assert_eq!(named(&error, &zone("a.org")), None);
+        let blamed = named(&error, &zone("b.org")).expect("the lines about b.org");
+        assert!(blamed.contains("w.b.org: CNAME and other data"), "{blamed}");
+        assert!(!blamed.contains("a.org"), "{blamed}");
     }
 
     #[test]

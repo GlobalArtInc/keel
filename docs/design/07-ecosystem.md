@@ -867,7 +867,8 @@ a change of package. The `on_suspend` and `on_resume` of both modules apply the 
 resuming the account keeps the objects of a suspended service off and resuming the service keeps
 those of a suspended account off, and a zone or site created meanwhile starts off. A suspended zone
 leaves the index of `named` while its zone file and include stay, in the backup too, `apply` skips
-it, and switching it on marks it `pending` and applies it again; `dns.zone.list` shows it in the
+it, and switching it on marks it `pending`, puts every zone of the account back into the index as it
+was last published and applies them one by one, each keeping its own error; `dns.zone.list` shows it in the
 column `suspended`. A kind's switch runs after the `svc` call commits, in a transaction of its own
 as the lifecycle handlers do, under the lock per account that the limit hook of `dns.zone.create`
 or `hosting.site.create` takes, reading the account's state and the holds under it, since inside
@@ -1345,15 +1346,27 @@ zone's include cannot share that name, since a zone name has a dot and an id has
 file of every active server, then the index with the active servers alone, then for every server in
 `removing` removes its key file and deletes its row. It waits for no zone, since no zone names a key.
 It runs after the commit of `create`, `edit`, `rotate` and `delete`, at the start of every run of the
-job below, and before an apply of a zone while a server is active, so the index on disk defines the
-list before any include names it; an apply without an active server skips it and writes the index
-once, with the zone. A settle that fails, a refused check or the host unreachable, leaves the previous
+job below, and before every apply of a zone, so the index on disk defines the list before any include
+names it and holds every served zone before the files of one of them change; an index that is as it
+was costs neither a check nor a reload. A settle that fails, a refused check or the host unreachable, leaves the previous
 files in place and the next run repeats it. A server taken out of the index stops transferring at the
 reload that follows, so a deletion and a server whose link is gone, which the job treats as deleted,
 need no fresh secret: both only set `removing` in their transaction, and the pull refuses the server
 at once. A rotation renders the new secret after commit and the secondary takes it with the answer to
 its waiting question, a second or two later, or at its next sync, within a minute; transfers in
 between fail and are retried while both servers keep answering.
+
+**A zone the check refuses.** `named-checkconf -z` reads every zone of the server, so one refused zone
+refuses the whole list, and no zone may carry the error of another. The check prints
+`_default/<zone>/IN: <reason>` for each zone it could not load and for no other; only such a line, and
+never a warning, blames a zone. When a settle or an apply fails on a served zone that is not the one
+being applied, the files of that zone are written again from the database, which mends a damaged
+file. If the check refuses them too, the zone leaves the index with its own error and history line and
+the rest is published; an `active` zone becomes `pending`, so the job tries it again, and the apply
+after its records are mended puts it back. A zone `named` still answers for is never taken out, and
+neither is any zone while `named` gives no answer: the apply then waits as any failure that is not its
+own does. A refusal that names no zone, such as a second definition of a zone in the configuration of
+the administrator, takes nothing out either.
 
 **Existing zones and the reapply.** `dns_zone.transfer_digest` holds the SHA-256 over the text of
 the two built-in templates `bind/zone.j2` and `bind/zone.conf.j2`, the `RNAME` in effect,
