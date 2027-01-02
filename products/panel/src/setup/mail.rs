@@ -397,7 +397,7 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let is_interrupted = setup.is_stale(&DOVECOT_UNIT)?;
     if let Err(fault) = setup.service(&DOVECOT_UNIT) {
         let is_taken_back = match &webmail {
-            Some(webmail) if refused.is_none() => webmail.take_back(setup)?,
+            Some(webmail) if refused.is_none() && !setup.is_check() => webmail.take_back(setup)?,
             _ => false,
         };
         if !is_taken_back {
