@@ -70,15 +70,17 @@ const PANEL: &str = "panel";
 const ACCESS: &str = "access";
 const ACCESS_RULES: &str = "etc/ssh/sshd_config.d/keel-panel-access.conf";
 const ACCESS_UNREAD: &str = "run/keel-setup/ssh.service.stale";
-const MAIL_MARKS: [[&str; 2]; 2] = [
-    [
+const MAIL_MARKS: &[&[&str]] = &[
+    &[
         "etc/keel-mail-filter/ready",
         "etc/keel-mail-filter/own-filter",
     ],
-    [
+    &[
         "etc/postfix/keel/submission-ready",
         "etc/postfix/keel/own-submission",
     ],
+    #[cfg(feature = "webmail")]
+    &["etc/keel-webmail/ready", "etc/keel-webmail/turned-off"],
 ];
 
 #[derive(Default)]

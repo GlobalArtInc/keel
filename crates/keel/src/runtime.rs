@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use keel_kernel::doctor::{self, Doctor, Layout};
-use keel_kernel::http::{Frontend, TLS_SHUTDOWN_GRACE};
+use keel_kernel::http::{Frontend, Mount, TLS_SHUTDOWN_GRACE};
 use keel_kernel::keel::SetupHandle;
 use keel_kernel::loader::{BootError, Migrated, Sections};
 use keel_kernel::restart::{self, Requested};
@@ -35,6 +35,7 @@ pub struct Runtime {
     pub(crate) products: Vec<&'static ProductManifest>,
     pub(crate) commands: Vec<&'static Command>,
     pub(crate) frontend: Option<Frontend>,
+    pub(crate) mounts: Vec<&'static Mount>,
 }
 
 pub struct Running {
@@ -81,6 +82,11 @@ impl Runtime {
         self
     }
 
+    pub fn mount(mut self, mount: &'static Mount) -> Self {
+        self.mounts.push(mount);
+        self
+    }
+
     pub async fn start(&self, config: &Config) -> Result<Running, Error> {
         if tls::install_provider() {
             tracing::debug!("the TLS provider is installed");
@@ -116,6 +122,7 @@ impl Runtime {
             HttpOptions {
                 frontend: self.frontend.clone(),
                 trusted_proxies: config.trusted_proxies.clone(),
+                mounts: self.mounts.clone(),
                 ..HttpOptions::default()
             },
         );

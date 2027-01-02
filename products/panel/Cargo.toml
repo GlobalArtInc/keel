@@ -10,8 +10,9 @@ repository.workspace = true
 [lib]
 
 [features]
-default = ["access"]
+default = ["access", "webmail"]
 access = ["dep:keel-hosting-schedule", "keel/access"]
+webmail = ["dep:keel-webmail", "dep:tokio", "keel/webmail"]
 
 [dependencies]
 clap = { workspace = true }
@@ -30,9 +31,11 @@ keel-hosting-ssl = { workspace = true }
 keel-hosting-users = { workspace = true }
 keel-hosting-web = { workspace = true }
 keel-import = { workspace = true }
+keel-webmail = { workspace = true, optional = true }
 md-5 = { workspace = true }
 rand = { workspace = true }
 rcgen = { workspace = true }
+tokio = { workspace = true, optional = true }
 
 [dev-dependencies]
 keel-dns = { workspace = true }

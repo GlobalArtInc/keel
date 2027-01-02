@@ -23,7 +23,8 @@ const KEEL_MARK: &[u8] = include_bytes!("../../assets/mark.svg");
 const SVG: &str = "image/svg+xml";
 const OCTET_STREAM: &str = "application/octet-stream";
 const CACHE_NO_STORE: &str = "no-store";
-const IMAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'";
+const IMAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; \
+    base-uri 'none'; frame-ancestors 'none'";
 
 type Pick = fn(&ProductManifest) -> Option<&'static Asset>;
 

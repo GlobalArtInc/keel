@@ -5,6 +5,7 @@ const ci = process.env['CI'] !== undefined;
 
 export default defineConfig({
   testDir: '.',
+  testIgnore: 'webmail/**',
   outputDir: 'test-results',
   fullyParallel: false,
   workers: 1,

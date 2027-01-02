@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
+use std::os::unix::fs::{
+    DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown,
+};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
@@ -23,6 +25,7 @@ const LOCK: &str = "/run/keel-setup/lock";
 const USERS: &str = "/etc/passwd";
 const GROUPS: &str = "/etc/group";
 const START: &str = "start";
+const ENABLED: &str = "enabled";
 const RESTART: &str = "restart";
 const STALE: &str = "stale";
 const NEW: &str = ".keel-new";
@@ -197,6 +200,7 @@ pub struct Setup<'a> {
     changes: Vec<String>,
     notes: Vec<Value>,
     brought: BTreeSet<&'static str>,
+    enabled: BTreeSet<&'static str>,
     stale: BTreeSet<&'static str>,
     marked: BTreeSet<&'static str>,
     written: RefCell<Vec<(&'static str, &'static str)>>,
@@ -265,6 +269,7 @@ impl<'a> Setup<'a> {
             changes: Vec::new(),
             notes: Vec::new(),
             brought: BTreeSet::new(),
+            enabled: BTreeSet::new(),
             stale: BTreeSet::new(),
             marked: BTreeSet::new(),
             written: RefCell::default(),
@@ -554,6 +559,19 @@ impl<'a> Setup<'a> {
         self.take_away(found.file)
     }
 
+    pub fn remove_socket(&mut self, socket: &str) -> Result<(), Fault> {
+        let path = self.path(socket);
+        let is_there = match fs::symlink_metadata(&path) {
+            Ok(found) => found.file_type().is_socket(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(source) => return Err(at(&path)(source)),
+        };
+        if !is_there || !self.plan(&format!("remove {socket}")) {
+            return Ok(());
+        }
+        gone(fs::remove_file(&path)).map_err(at(&path))
+    }
+
     pub fn withdraw(&mut self, found: &Found, service: &Service) -> Result<(), Fault> {
         if found.content().is_none() {
             return Ok(());
@@ -659,7 +677,7 @@ impl<'a> Setup<'a> {
     pub fn service(&mut self, service: &Service) -> Result<(), Fault> {
         let unit = service.unit;
         let set = self.state("is-enabled", unit)?;
-        let is_enabled = set == "enabled";
+        let is_enabled = set == ENABLED || self.enabled.contains(unit);
         let is_left_to_start = is_enabled && self.is_marked(unit, START)?;
         let is_started = self.asked.turn_on || self.brought.contains(unit) || is_left_to_start;
         if is_started && set.starts_with("masked") {
@@ -698,14 +716,32 @@ impl<'a> Setup<'a> {
         Ok(())
     }
 
+    pub fn enable(&mut self, service: &Service) -> Result<(), Fault> {
+        let unit = service.unit;
+        if !self.is_enabled(service)? {
+            self.turn("enable", unit)?;
+        }
+        self.enabled.insert(unit);
+        Ok(())
+    }
+
+    pub fn is_masked(&self, service: &Service) -> Result<bool, Fault> {
+        Ok(self
+            .state("is-enabled", service.unit)?
+            .starts_with("masked"))
+    }
+
+    pub fn is_enabled(&self, service: &Service) -> Result<bool, Fault> {
+        Ok(self.state("is-enabled", service.unit)? == ENABLED)
+    }
+
     pub fn is_off(&self, service: &Service) -> Result<bool, Fault> {
-        let is_enabled = self.state("is-enabled", service.unit)? == "enabled";
-        Ok(!is_enabled && is_down(&self.state("is-active", service.unit)?))
+        Ok(!self.is_enabled(service)? && is_down(&self.state("is-active", service.unit)?))
     }
 
     pub fn switch_off(&mut self, service: &Service) -> Result<(), Fault> {
         let unit = service.unit;
-        if self.state("is-enabled", unit)? == "enabled" {
+        if self.is_enabled(service)? {
             self.turn("disable", unit)?;
         }
         if !is_down(&self.state("is-active", unit)?) {

@@ -51,7 +51,12 @@ every first-party product, with the one shell build embedded:
   frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, `X-Content-Type-Options: nosniff`
   and `Referrer-Policy: same-origin`, and the shell carries no inline script: the phoenix theme
   boot script is written to `dist/shell/theme-boot.js` from the library's constant and loaded from
-  the head. `nosniff` is set on every asset answer.
+  the head. `nosniff` is set on every asset answer. Every other answer of the kernel that has no
+  policy of its own, such as one of `/api`, `/healthz`, `/readyz` or `/mcp` and a script, carries
+  `default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`, so none of them
+  becomes a document with the rights of the panel. No answer carries `Cross-Origin-Opener-Policy`: the
+  page of another service under a path ("A path of another service") has `same-origin`, and the same
+  value here would give it a hold of the window of the panel.
 - No C libraries. CI checks the binary with `ldd`: systemd is driven by executing `systemctl`
   rather than through D-Bus, SFTP is done with russh, and there is no libssh2, openssl or
   librdkafka. Any C dependency breaks the static musl build, so "no C libraries" is a rule backed
@@ -452,7 +457,9 @@ postfix and then removes `keel-mail-filter.service`, `/etc/keel-mail-filter` and
 `/var/lib/keel-mail-filter`; when `main.cf` or another service than `pickup` names `keel-cleanup`, it takes
 nothing out of postfix. While `master.cf` names `keel-cleanup`, or when postfix is not reloaded, all
 of them stay, the script says what is left, and a second run reloads postfix and removes them. The keys in `/var/lib/keel-panel-dkim` go with `--purge` alone, and
-`rspamd.service` stays masked.
+`rspamd.service` stays masked. It also removes the mail client of the browser: `91-keel-panel-webmail.conf` with a
+restart of dovecot, `keel-webmail.service`, its configuration and its directories; its state and its user go
+with `--purge`.
 
 `uninstall.sh --purge` removes the installation together with its data. On a node the script starts with
 `keel agent check --stage empty` and stops unless that says the node is empty; only `--with-machines` goes
@@ -594,7 +601,8 @@ instead of `postfix check`, since that one also writes to the spool of postfix.
 | `own_dovecot_conf` | the configuration of dovecot is not the one of its packages, or `dovecot.conf` does not include `conf.d/*.conf` |
 | `system_mail` | dovecot was installed before keel and serves mail of the users of the server; the refusal names it |
 | `postfix_check`, `dovecot_check` | postfix or dovecot refuses its configuration |
-| `vmail_taken`, `mail_filter_taken` | there is a user `vmail` or `keel-mail-filter` with the number 0 or without a group of that name |
+| `vmail_taken`, `mail_filter_taken`, `webmail_taken` | there is a user `vmail`, `keel-mail-filter` or `keel-webmail` with the number 0 or without a group of that name |
+| `webmail` | the mail is set up and works, its client in the browser does not: dovecot refuses or does not start with `91-keel-panel-webmail.conf`, which is taken back then, or the unit of the client does not start. The only refusal that comes after the work and not before it |
 | `own_milter` | `receive_override_options`, of `pickup` or of `main.cf`, holds `no_header_body_checks`, and there is no filter of the server (below): postfix would skip the rules that tell the signer who has sent a letter |
 | `own_master_cf` | `/etc/postfix/master.cf` is missing or does not have exactly one service `pickup`; or the signer has to make way and something besides `pickup`, another service or `main.cf`, still names `keel-cleanup`, so its mail would be stuck without that service; the refusal names it |
 | `mail_filter_check` | rspamd refuses the configuration of the signer |
@@ -668,6 +676,61 @@ panel shows the mail as unfinished and its button runs the setup. A letter that 
 the setup restarts dovecot is put off by postfix, for about five minutes by itself, so the setup has postfix
 try its queue again at once. `uninstall.sh` takes the services out together with the signer, since nobody
 would check their letters after that; letters still arrive, and IMAP goes on.
+
+#### The mailboxes in the browser
+
+The owner of a mailbox reads it in the browser under `/webmail` of the address of the panel, with the address
+of the mailbox and its password. The account of the panel plays no part in it. The page comes from
+`keel-webmail`, a crate of its own repository that the feature `webmail` of `bin/keel` compiles in. Keel
+embeds nothing of its pages: the crate serves them together with their Content-Security-Policy. It reads
+mail and does not send any.
+
+- `keel-webmail.service` runs `keel panel webmail` as the user `keel-webmail`, without a network. It reads
+  `/etc/keel-webmail/config.yaml`, keeps its state in `/var/lib/keel-webmail`, listens on
+  `/run/keel-webmail/http.sock` and signs in to dovecot over `/run/keel-mail/imap.sock`. `/etc/tmpfiles.d`
+  makes both directories at every boot: only the group `keel` enters the first and only the client the
+  second.
+- The body of a letter is foreign HTML. The client has it cleaned by a process of its own for each letter,
+  `keel panel webmail clean-letter`, with a limit of its own on memory and time, so a letter that breaks the
+  cleaner costs that letter and not the service. `OOMPolicy=continue` keeps the unit when the kernel kills such
+  a process.
+- `/etc/dovecot/conf.d/91-keel-panel-webmail.conf` adds the socket to `imap-login`. Every visitor comes to dovecot
+  from the same place, so the file also closes the penalty of dovecot, with which an address waits longer after
+  every wrong password, up to 15 seconds: one visitor would bring it on all. It raises
+  `mail_max_userip_connections` of IMAP to 50 unless the server allows at least as much.
+- While the client is on, no port of the mail has that penalty: 143 and 993 of IMAP, and 465 and 587, whose
+  passwords dovecot checks for postfix. What is left there is `auth_failure_delay`, by default 2 seconds before
+  each refusal; it does not grow, and nothing counts the tries of an address. At `/webmail` the client counts
+  them itself, by the address of the visitor and by the mailbox. To have the penalty back, turn the client off
+  as below.
+- dovecot leaves the socket of that penalty, `/run/dovecot/anvil-auth-penalty`, behind when it stops. Nobody
+  listens on it then, and a login process that finds it tries it for five seconds, in which nobody signs in.
+  So the setup removes it before the restart it makes for that file, and only then.
+- dovecot does not start while `/run/keel-mail` is missing. So the setup makes the directories before it
+  restarts dovecot, and the uninstaller takes the file away before the directories.
+- The setup restarts dovecot for this file, together with what else has changed, and only once. When dovecot
+  refuses it or does not start with it, the setup takes the file back, starts dovecot without it, finishes the
+  rest of the mail and ends with the refusal `webmail`.
+- `/etc/keel-webmail/ready` is the mark the setup writes last. Without it the row Mail of the components is
+  unfinished, as after an update from a release without the client, and its button runs the setup. Until then
+  nothing of the mail has changed: dovecot runs as before, with its penalty, and `/webmail` answers `503`.
+- While the client is stopped, `/webmail` answers `503`, and the panel, IMAP and the sending go on. To turn it
+  off for good, run `systemctl disable --now keel-webmail.service` and then `keel panel setup mail`. The setup
+  takes the file of dovecot away, restarts dovecot, which brings its penalty back, and leaves
+  `/etc/keel-webmail/turned-off` in place of `ready`. It does not enable the unit again, neither with `--turn-on`
+  and the button of the panel nor after a run that was cut short: `/etc/keel-webmail/was-on` tells it that the unit
+  was enabled once, so a disabled one is the choice of root. A masked unit counts as turned off too, but an
+  update writes the units of keel anew and a mask is gone with that. `systemctl enable keel-webmail.service` and
+  the setup after it bring the client back.
+- An update restarts a client that runs ("Updates" below). After a return to a release without the client the
+  unit ends with the status 2 and is not started again (`RestartPreventExitStatus=2`), while the mail goes on;
+  once a release with the client is back, a reboot or `systemctl start keel-webmail.service` starts it.
+- The return alone leaves the file of dovecot in place, so its penalty stays away and nobody counts the tries.
+  Run `keel panel setup mail` after it: without the client the setup takes the file and `ready` away and
+  restarts dovecot. In a later release with the client the row Mail is then unfinished, and its button brings
+  the client back.
+
+How the requests reach it is in "A path of another service" below.
 
 #### The signer
 
@@ -1005,6 +1068,87 @@ else from the authority, else 443. A proxy may speak HTTP/1.1 or HTTP/2 to the i
 WebSocket passes over either, over HTTP/2 as an extended `CONNECT` ("Byte streams" in
 [10-contracts.md](10-contracts.md)).
 
+**A path of another service.** `Runtime::mount(&'static Mount)` gives a path of the installation to a service
+that listens on a unix socket of the same host. `Mount` names the `path`, the `socket`, the `cookies` that
+belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` is the only one, for
+`/webmail`. The shell never answers under such a path, whether the service runs or not.
+
+- The path and the query go on as they came. `GET`, `HEAD` and `POST` pass, anything else is a `405`.
+- The service gets one `Host` and one `X-Real-IP`. Both follow the rules above, so behind a trusted proxy they
+  are the name and the address of the visitor. A request without a single valid name or without an address is a
+  `400`. The name goes into a policy, so it is letters, digits, dots and dashes with a port or without one,
+  an IPv4 address included; an IPv6 address in brackets, which no policy can hold, is a `421`. What the browser
+  sent as `X-Real-IP`, `Forwarded`, `X-Forwarded-*`, `Authorization`, `Upgrade` or a header of the connection is
+  dropped.
+- Before a byte is sent the kernel looks who listens. The service owns the directory of its socket and can put
+  anything in its place, also a link to a socket of keel that takes commands from the user `keel`. So the
+  process behind the socket, as `SO_PEERCRED` names it, has to run as the owner of that directory, and this owner
+  has to be neither root nor the user of the kernel. The directory is made by root in a directory of root, so
+  the service can change neither it nor its owner, and the mount names no user that could differ from the one
+  of the unit. Anything else is a `503` and a warning with both numbers.
+- Of the cookies only those the mount names pass, in both directions. The session of the panel never does, even
+  when a mount names it.
+- An answer is passed on as it comes, neither collected nor compressed. Of its headers only these pass, and they
+  speak of that one answer: `Cache-Control`, `Content-Disposition`, `Content-Encoding`, `Content-Length`,
+  `Content-Type`, `Cross-Origin-Resource-Policy`, `Referrer-Policy`, `Retry-After`, `Vary`,
+  `X-Accel-Buffering`, `X-Content-Type-Options`, `X-DNS-Prefetch-Control` and `X-Frame-Options`, with
+  `Set-Cookie`, `Location` and `Content-Security-Policy` under the rules of this section. Any other is dropped,
+  one nobody has heard of too: `Clear-Site-Data` or `Strict-Transport-Security` would speak for the whole site,
+  and `X-Accel-Redirect` would make an nginx in front open another path. A client that needs one more header
+  needs a change here.
+- Every request has a connection of its own, which ends when the browser leaves. The body of a request is read
+  whole first, within 10 seconds. The service has 2 seconds to take the connection, 35 to begin its answer and
+  60 between two parts of it.
+- At most 480 requests are on their way at once. An address gets no more than an eighth of the places that are
+  still free, so one address alone comes to 53 and, the fuller the server, to fewer; an IPv6 address counts as
+  its network of 64 bits. The bound of 128 for one address is thus reached by the loopback addresses alone,
+  which take none of the 480 places.
+- A socket that is missing, refuses, breaks or is late, and a request without a place, give `503` with
+  `Retry-After: 5`. A stop of `keel serve` ends the answers that are still on their way at once.
+- The log names the mount and what went wrong, never a cookie, a query or a body. A service that does not run
+  is a line at debug level, since its own journal tells more and every request would repeat it.
+
+The service shares the origin of the panel, so a page of it could call the panel with the session of the
+administrator who has it open. A service that was broken into may send any page, script and header under its
+path. The kernel therefore sets the bounds, and the service cannot take them away. With `<own>` for
+`https://<host><path>/`, where `<host>` is the one the service was told:
+
+- Every answer of the service, whatever its status and type, gets a second `Content-Security-Policy`:
+  `default-src <own>; script-src <own>; style-src <own> 'unsafe-inline'; img-src <own> data: blob:;
+  connect-src <own>; frame-src <own>; worker-src 'none'; object-src 'none'; form-action <own>;
+  base-uri 'none'; frame-ancestors 'self'`. That of the service stays, and both hold. One that names
+  `report-uri` or `report-to` is dropped: a browser posts its report with the session to any path, and no
+  policy forbids it. The kernel takes no such post for a call either ([10-contracts.md](10-contracts.md)).
+- `Cross-Origin-Opener-Policy: same-origin` and `Permissions-Policy: publickey-credentials-get=(),
+  publickey-credentials-create=()` take the place of what the service sent. The first cuts the tie between a
+  window of the service and one of the panel, whoever opens the other.
+- A redirect passes only with a single `Location` that is the path of the mount with a `/` at its end, letter
+  for letter, since a browser does not compare the path with a policy any more once it was redirected. `304` is
+  not one. Any other is a `503`.
+- An answer whose `Content-Type` names `multipart` is a `503`: a browser takes each part for a document with
+  headers of its own, and these bounds would not hold for it.
+- A request with the header `Service-Worker` is a `403` and does not reach the service: a worker would answer
+  for pages without these headers.
+- A refusal of the kernel itself carries `default-src 'none'; form-action 'none'; base-uri 'none';
+  frame-ancestors 'none'; sandbox`.
+
+`hack/webmail-e2e.sh` puts a hostile service on the socket and proves this in Chromium, Firefox and WebKit.
+Headers do not bound everything. What is left, and no header closes:
+
+- A page of the service can look like the sign-in of the panel and show any address of it, and a password
+  manager may fill it in. Of passkeys only Chromium knows the policy, and not in an empty window the page opens;
+  the person still has to confirm.
+- `localStorage`, `sessionStorage` of the same tab and the state of its history are shared. The panel keeps its
+  looks, its open tabs, the tasks it follows and a sign-in through an outside service that is under way there.
+  It reads them as foreign input: none of it gives a right, and the service at the other end ties such a sign-in to
+  the person and the session.
+- No browser lets a page write over the session cookie, but in Chromium and Firefox hundreds of other cookies
+  push it out, and the page then puts one of its own in its place. It can only put one it knows, so the person
+  ends up signed out or in the account of somebody else, as after a link to `/logout` or to `/login?key=…`; it
+  reads and uses none of the panel's own.
+- A reverse proxy that decodes `%2f` before it passes a path on makes `/webmail/..%2fapi` a path of the panel
+  ("Running KeelPanel" in `deploy/README.md`).
+
 Sign-in through an outside service and passkeys need the setting `auth.shell_url`: an `https`
 address, the only source of the return address a provider is given and of the relying party of a
 passkey, never `Host` or `Origin`; for a passkey its host is a name, not an IP address
@@ -1306,6 +1450,11 @@ An update runs in two halves separated by the privilege boundary:
    an installation that was cut after the switch: the root side verifies the signature of the
    installed manifest, refreshes the unit files and restarts the services without reading the
    channel.
+
+   After every restart of the kernel, and after a return or a rollback to the former version,
+   the root side runs `systemctl try-restart keel-webmail.service`, which restarts a mail client
+   that runs and leaves alone one that does not. When that fails, it is a line in the journal and
+   the update goes on.
 
    Once the services have restarted, the root side leaves three versions in `versions/`: the one
    `bin/current` points at, the one `bin/previous` points at, whatever its age, and the newest of

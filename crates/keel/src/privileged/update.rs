@@ -29,6 +29,7 @@ const MANIFEST: &str = "manifest.json";
 const UNITS: &str = "deploy/systemd";
 const KERNEL_UNIT: &str = "keel.service";
 const PRIVILEGED_UNIT: &str = "keel-privileged.service";
+const WEBMAIL_UNIT: &str = "keel-webmail.service";
 
 pub(crate) struct Releases {
     opt: PathBuf,
@@ -633,7 +634,14 @@ impl Runner {
             self.systemctl(&["restart", KERNEL_UNIT]).await?;
             println!("update: {PRIVILEGED_UNIT} and {KERNEL_UNIT} restarted");
         }
+        self.restart_webmail().await;
         Ok(())
+    }
+
+    async fn restart_webmail(&self) {
+        if let Err(error) = self.systemctl(&["try-restart", WEBMAIL_UNIT]).await {
+            eprintln!("update: {WEBMAIL_UNIT} did not restart with this version: {error}");
+        }
     }
 
     async fn systemctl(&self, args: &[&str]) -> Result<(), UpdateError> {

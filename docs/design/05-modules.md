@@ -3865,6 +3865,8 @@ fn main() -> keel::ExitCode {
         .module(&keel_system::backup::MODULE).module(&keel_system::plugins::MODULE).module(&keel_system::peers::MODULE)
         .module(&keel_system::svc::MODULE).module(&keel_system::stats::MODULE)
         .product(&keel_dns::MANIFEST).product(&keel_panel::MANIFEST);
+    #[cfg(feature = "webmail")]
+    let runtime = runtime.mount(&keel_panel::WEBMAIL);
     #[cfg(feature = "cluster")]
     let runtime = runtime.module(&keel_system::cluster::MODULE);
     #[cfg(feature = "demo")]

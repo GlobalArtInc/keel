@@ -20,6 +20,7 @@ futures = { workspace = true }
 hmac = { workspace = true }
 hostname = { workspace = true }
 httparse = { workspace = true }
+hyper = { workspace = true }
 hyper-util = { workspace = true }
 ipnet = { workspace = true }
 jsonschema = { workspace = true }

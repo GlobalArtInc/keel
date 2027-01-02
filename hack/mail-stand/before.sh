@@ -21,7 +21,6 @@ installs_the_release_before() {
     --channel-url "http://127.0.0.1:$BEFORE_PORT" --insecure-rehearsal-channel \
     && forgets_the_offer && runs "$BEFORE"
 }
-panel_answers() { ctl keel.component.list | jq -e 'has("data")'; }
 forgets_the_offer() {
   systemctl stop stand-before.service || return 1
   sed -i '/^update:$/,/^  insecure_rehearsal_channel: true$/d' "$CONFIG" || return 1
@@ -51,10 +50,12 @@ ExecStart=
 ExecStart=$KEEL privileged update --from-request --channel-url file://$OFFER/channel --release-key $OFFER/release.pub
 EOF
   systemctl daemon-reload
+  asks_for_the_update && eventually 300 is_updated
+}
+asks_for_the_update() {
   jq -cn --arg version "$AFTER" '{version: $version, channel: "beta", requested_by: "mail-stand"}' \
     | runuser -u keel -- tee "$REQUEST.tmp" || return 1
-  runuser -u keel -- mv "$REQUEST.tmp" "$REQUEST" || return 1
-  eventually 300 is_updated
+  runuser -u keel -- mv "$REQUEST.tmp" "$REQUEST"
 }
 
 turn_on() {
