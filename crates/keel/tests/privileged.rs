@@ -339,7 +339,7 @@ impl Site {
     }
 }
 
-fn restart_sequence() -> Vec<String> {
+fn failed_restart_sequence() -> Vec<String> {
     [
         "daemon-reload",
         "restart keel-privileged.service",
@@ -348,6 +348,12 @@ fn restart_sequence() -> Vec<String> {
     .into_iter()
     .map(str::to_owned)
     .collect()
+}
+
+fn restart_sequence() -> Vec<String> {
+    let mut calls = failed_restart_sequence();
+    calls.push("try-restart keel-webmail.service".to_owned());
+    calls
 }
 
 #[test]
@@ -539,7 +545,8 @@ fn rollback_switches_to_the_previous_version_within_the_contract_and_refuses_acr
         [
             "daemon-reload",
             "restart keel-privileged.service",
-            "stop keel.service"
+            "stop keel.service",
+            "try-restart keel-webmail.service"
         ]
     );
     assert_eq!(
@@ -798,7 +805,7 @@ fn old_versions_are_removed_after_the_restart_and_neither_without_it_nor_by_a_ro
     assert_eq!(site.update(), ExitCode::FAILURE);
     assert_eq!(
         site.systemctl_calls(),
-        [restart_sequence(), restart_sequence()].concat()
+        [failed_restart_sequence(), failed_restart_sequence()].concat()
     );
     assert_eq!(site.versions(), all);
 
@@ -869,7 +876,7 @@ fn a_version_that_does_not_start_gives_way_to_the_one_before_it() {
     );
     assert_eq!(
         site.systemctl_calls(),
-        [restart_sequence(), restart_sequence()].concat()
+        [failed_restart_sequence(), restart_sequence()].concat()
     );
     let error = site.told_failure("0.3.0");
     assert!(error.starts_with("0.3.0 did not start: "), "{error}");
@@ -881,6 +888,20 @@ fn a_version_that_does_not_start_gives_way_to_the_one_before_it() {
 }
 
 #[test]
+fn a_mail_client_that_does_not_restart_leaves_the_update_in_place() {
+    let site = Site::new();
+    site.install_current("0.1.0", 1);
+    site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+    let mut stub = fs::read_to_string(site.path("systemctl")).unwrap();
+    stub.push_str("[ \"$1\" != try-restart ]\n");
+    fs::write(site.path("systemctl"), stub).unwrap();
+    assert_eq!(site.ask("0.2.0"), ExitCode::SUCCESS);
+    assert_eq!(site.current(), site.binary_of("0.2.0"));
+    assert_eq!(site.systemctl_calls(), restart_sequence());
+    assert_eq!(site.result()["ok"], serde_json::json!(true));
+}
+
+#[test]
 fn a_version_of_another_contract_that_does_not_start_stays_current() {
     let site = Site::new();
     site.install_current("0.1.0", 1);
@@ -889,7 +910,7 @@ fn a_version_of_another_contract_that_does_not_start_stays_current() {
     assert_eq!(site.ask("0.2.0"), ExitCode::FAILURE);
     assert_eq!(site.current(), site.binary_of("0.2.0"));
     assert_eq!(site.previous(), Some(site.binary_of("0.1.0")));
-    assert_eq!(site.systemctl_calls(), restart_sequence());
+    assert_eq!(site.systemctl_calls(), failed_restart_sequence());
     let error = site.told_failure("0.2.0");
     assert!(error.contains("it stays the current version"), "{error}");
     assert!(error.contains("crosses a contract boundary"), "{error}");
