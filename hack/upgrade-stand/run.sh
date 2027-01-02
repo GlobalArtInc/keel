@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 SSH_PORT=${STAND_SSH_PORT:-2222}
 MEM=${STAND_MEM:-4096}
-CHANNEL=${STAND_CHANNEL:-https://dl.globalart.hu/keel}
+CHANNELS=${STAND_CHANNELS:-https://dl.globalart.hu/keel https://astrum.globalart.hu/repository/keel-releases/keel}
 KEEL_FILES=(release.pub channel/version channel/stable/manifest.json)
 
 usage() {
@@ -16,7 +16,7 @@ usage: hack/upgrade-stand/run.sh [--release <directory> | --help]
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the update of the
 stable release named in the file stable, with its sha256, to keel of this tree and the way back: see
 upgrade.sh. The signed manifest and the archive of that release come from \$STAND_STABLE if it has them,
-else from $CHANNEL, and are refused when the sha256 of the archive is not the one of the file. The release
+else from the first of $CHANNELS that answers, and are refused when the sha256 of the archive is not the one of the file. The release
 is installed by the install.sh of that archive.
 
 It needs \$STAND_KEEL, a directory with channel/ (a release channel whose stable head is keel of this tree,
@@ -32,16 +32,23 @@ ARCHIVE=keel-$STABLE-x86_64-linux-musl.tar.zst
 
 sum_holds() { (cd "$1" && printf '%s  %s\n' "$SHA256" "$ARCHIVE" | sha256sum -c --strict --quiet); }
 
+download() {
+  local file=$1 to=$2 channel
+  for channel in $CHANNELS; do
+    say "downloading $channel/versions/$STABLE/$file"
+    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 600 \
+      --retry 2 --retry-delay 10 --retry-all-errors -o "$to.part" "$channel/versions/$STABLE/$file" \
+      && mv "$to.part" "$to" && return
+  done
+  return 1
+}
+
 take_release() {
   local to=$1/versions/$STABLE file
   mkdir -p "$to"
   for file in manifest.json "$ARCHIVE"; do
     [ -f "$to/$file" ] && continue
-    say "downloading $CHANNEL/versions/$STABLE/$file"
-    curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 600 \
-      --retry 5 --retry-delay 10 --retry-all-errors -o "$to/$file.part" "$CHANNEL/versions/$STABLE/$file" \
-      || die "could not download $file of keel $STABLE"
-    mv "$to/$file.part" "$to/$file"
+    download "$file" "$to/$file" || die "could not download $file of keel $STABLE"
   done
   sum_holds "$to" || die "the archive of keel $STABLE does not have the sha256 of the file stable"
   [ "$(jq -er '.payload | @base64d | fromjson | .sha256' "$to/manifest.json")" = "$SHA256" ] \
