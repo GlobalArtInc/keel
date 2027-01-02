@@ -13,6 +13,7 @@ CERTIFICATE = "work/server.crt"
 SUBMIT = "/run/keel-mail/submit.sock"
 ADDRESSES = {"25": "127.0.0.1", "25-outside": "192.0.2.1"}
 NOBODY = "-"
+RING = "/private/vendor/keel/ring"
 
 
 def trusted():
@@ -133,6 +134,20 @@ def enter(login):
     return "let in"
 
 
+def entry(login, *values):
+    imaplib.Commands.update(GETMETADATA=("AUTH",), SETMETADATA=("AUTH",))
+    with imaplib.IMAP4("127.0.0.1") as imap:
+        imap.login(login, os.environ["STAND_PASSWORD"])
+        asked = [("SETMETADATA", f'({RING} "{value}")') for value in values]
+        for name, what in [*asked, ("GETMETADATA", f"({RING})")]:
+            status, told = imap._simple_command(name, "INBOX", what)
+            if status != "OK":
+                sys.exit(f"{name}: {status} {told}")
+        _, lines = imap.response("METADATA")
+    parts = [line if isinstance(line, tuple) else (line,) for line in lines if line]
+    return b"".join(part for line in parts for part in line).decode()
+
+
 def greets():
     try:
         with socket.create_connection(("127.0.0.1", 143), timeout=2) as line:
@@ -162,6 +177,7 @@ def main():
         "twice": twice,
         "folders": folders,
         "enter": enter,
+        "entry": entry,
         "silence": silence,
     }
     print(verbs[verb](*args))

@@ -19,6 +19,9 @@ wrong passwords are counted by the address the panel sees, that whoever else lis
 root or the kernel behind a link, is told nothing, that a stream lives longer than a minute and
 tells of a letter at once, and that the process has no network and reads nothing of keel.
 
+It says that a mailbox keeps entries of METADATA, in a file of its own that is copied with it and that nobody
+else reads, and that they are there after the client was off and after a reboot.
+
 It also says that a letter written at the page arrives, once for its number, with a copy in Sent, and a file
 of 35 000 000 bytes with it unchanged, that the client alone reaches the socket it sends over and not the
 directory of postfix behind it, that nobody sends from there as somebody else, without a password or from a
@@ -334,6 +337,32 @@ confined() {
   verdict C3 "/var/spool/postfix/private" "closed to the client" "it is not" has_no_way_into_postfix
 }
 
+entry_of() {
+  local login=$1
+  shift
+  STAND_PASSWORD=${PASSWORDS[$login]} python3 -I client.py entry "$login" "$@" >work/entry 2>&1 \
+    || { cat work/entry; return 1; }
+}
+has_its_entry() { entry_of "$READER" && grep -F "$(cat work/ring)" work/entry; }
+keeps_an_entry() {
+  openssl rand -hex 16 >work/ring
+  entry_of "$READER" "$(cat work/ring)" && has_its_entry \
+    && entry_of desk@beta.test && ! grep -F "$(cat work/ring)" work/entry
+}
+lies_in_the_mailbox() {
+  local home file
+  home=$(doveadm user -f home "$READER") || return 1
+  file=$home/Maildir/dovecot-attributes
+  stat -c '%n %U %a' "$file" && [ "$(stat -c %U "$file")" = vmail ] && grep -F "$(cat work/ring)" "$file" \
+    && is_shut_file site-a "$file" && is_shut_file keel-webmail "$file"
+}
+remembered() {
+  verdict K1 "an entry of METADATA of a mailbox" "kept, and the mailbox beside it has none" \
+    "it is not so" keeps_an_entry
+  verdict K1 "the file it lies in" "inside of the Maildir that is copied, and closed to others" \
+    "it is not so" lies_in_the_mailbox
+}
+
 is_sent_once() { is_sent && came_once; }
 carries_the_file() {
   head -c 35000000 /dev/urandom >work/sheet.bin
@@ -481,6 +510,7 @@ after_the_reboot() {
   verdict R2 "a letter of the page" "sent, and it arrives" "it does not" \
     is_sent_from_the_page box@alpha.test
   verdict R2 "the mailbox over IMAP" "it is let in" "it is not" is_let_in "$READER"
+  verdict R2 "its entry of METADATA" "there" "it is not" has_its_entry
   verdict U1 "uninstall.sh --purge" "it ends well" "it does not" \
     bash bin/deploy/uninstall.sh --purge --yes
   verdict U1 "what the client had on the server" "gone" "it is not" nothing_is_left
@@ -494,6 +524,7 @@ scenario() {
   read_in_the_browser || return 0
   kept_apart || return 0
   confined
+  remembered
   sent
   followed || return 0
   stopped

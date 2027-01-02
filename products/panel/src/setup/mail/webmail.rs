@@ -406,8 +406,14 @@ service imap-login {{
     user = {USER}
   }}
 }}
+mail_attribute {{
+  dict file {{
+    path = %{{home}}/Maildir/dovecot-attributes
+  }}
+}}
 protocol imap {{
   imap_fetch_failure = no-after
+  imap_metadata = yes
 {wider}}}
 "
     )
@@ -438,6 +444,7 @@ fn is_wide(limit: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::DROP_IN_TEXT;
     use super::super::master_cf::entries_of;
     use super::super::submission::SERVICES;
     use super::*;
@@ -454,6 +461,16 @@ mod tests {
         ] {
             assert_eq!(is_wide(limit), is_left, "{limit}");
             assert_eq!(drop_in(is_wide(limit)).contains(LIMIT), !is_left);
+        }
+    }
+
+    #[test]
+    fn what_the_client_keeps_in_a_mailbox_lies_where_its_copy_takes_it() {
+        assert!(DROP_IN_TEXT.contains("\nmail_path = ~/Maildir\n"));
+        for is_wide in [false, true] {
+            let text = drop_in(is_wide);
+            assert!(text.contains("\n    path = %{home}/Maildir/dovecot-attributes\n"));
+            assert!(text.contains("\n  imap_metadata = yes\n"));
         }
     }
 
