@@ -422,11 +422,13 @@ export class KeelHomeComponent {
     })),
   );
   protected readonly cardChoices = computed<ToggleChoice[]>(() =>
-    this.widgets().map((widget) => ({
-      id: widget.func,
-      label: this.titleOf(widget),
-      shown: widget.hidden !== true,
-    })),
+    this.widgets()
+      .filter((widget) => !this.emptyOffer(widget))
+      .map((widget) => ({
+        id: widget.func,
+        label: this.titleOf(widget),
+        shown: widget.hidden !== true,
+      })),
   );
 
   protected readonly title = computed(() => this.i18n.t(HOME_TITLE_KEY));
@@ -467,6 +469,13 @@ export class KeelHomeComponent {
     }
     const rows = objectRows(state.descriptor, state.body.data);
     return rows.length > 0 && rows.every((row) => row.value.kind === 'empty');
+  }
+
+  private emptyOffer(widget: BootWidget): boolean {
+    const state = this.stateOf(widget);
+    return (
+      state.phase === 'ready' && state.body.kind === 'offer' && state.body.offer.items.length === 0
+    );
   }
 
   protected orderOf(column: CardColumn): string[] {

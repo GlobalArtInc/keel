@@ -1398,6 +1398,18 @@ describe('the offer on the home page', () => {
     expect(element.querySelector('keel-home-offer')).toBeNull();
     expect(cardFuncs(element)).toEqual([ABOUT]);
   });
+
+  it('is not listed in the settings when it has nothing to offer', async () => {
+    const boot = withWidgets(KEEL_BOOT.one, [OFFER_WIDGET, { kind: 'props', func: ABOUT }]);
+    const mock = client(boot, [offerDescriptor(), aboutDescriptor()], {
+      states: { [OFFER]: offerOf([]), [ABOUT]: VERSION },
+    });
+    const harness = await render(boot, mock);
+    html(harness).querySelector<HTMLButtonElement>('button[data-action="home-settings"]')?.click();
+    await settle(harness);
+    expect(overlay(`phx-dropdown-item[data-card="${ABOUT}"]`)).toHaveLength(1);
+    expect(overlay(`phx-dropdown-item[data-card="${OFFER}"]`)).toHaveLength(0);
+  });
 });
 
 describe('the chart axis labels', () => {
