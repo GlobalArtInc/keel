@@ -441,6 +441,20 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   has one is taken by `POST` alone ([12-import.md](12-import.md)). Every value of a repeated or
   listed `Sec-Fetch-Site` counts; a value other than `cross-site` and `same-site` refuses nothing
   and leaves the answer to `Origin`.
+- The address of the panel in `Origin` does not prove that the panel sent the request: a browser
+  sends some on its own, without a script of the page, and adds the cookie to them. So a request
+  that is neither `GET` nor `HEAD` and carries no Bearer token is refused with the same `403
+  keel.error.cross_site` when its `Content-Type` is `application/csp-report`,
+  `application/reports+json`, `application/x-www-form-urlencoded`, `text/ping` or `text/plain`; when
+  it is `multipart/form-data` anywhere but on the raw route of an `upload`; when `Sec-Fetch-Dest`
+  says `report`; or when `Sec-Fetch-Mode` says `navigate` or `no-cors`. An `upload` on a session is
+  refused the same way when its `params` part is not typed `application/json`, which a form cannot
+  do for a text field. Every value of a repeated or listed header counts, and nothing of a refused
+  request runs. The panel sends JSON, or multipart to an upload, through `fetch` in the mode `cors`.
+  A `POST` with neither a `Content-Type` nor `Sec-Fetch-*` is admitted, and so is JSON without
+  `Sec-Fetch-*`, for a browser that does not send them. A `POST` to an `Endpoint` with neither a
+  token nor the session cookie is not held to this rule: it acts for nobody, and the service that
+  delivers it chooses the type.
 - A WebSocket handshake with `__Host-Http-keel_session` must name its `Origin`: `GET /api/v1/pipe`
   answers one without it, or with one that is not text, `403 keel.error.cross_site`, although any
   other request is admitted without it. The cookie is `SameSite=Lax`, so a browser keeps it back
