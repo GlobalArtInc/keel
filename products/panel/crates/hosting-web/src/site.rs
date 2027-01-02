@@ -51,6 +51,8 @@ pub struct Model {
     #[serde(skip)]
     pub pool_config: String,
     pub state: String,
+    #[serde(skip)]
+    pub taken_down: bool,
     pub error: Option<String>,
     pub zone_error: Option<String>,
     pub created_at: DateTimeUtc,

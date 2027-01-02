@@ -10,7 +10,7 @@ use keel::types::AccountState;
 use keel_host::api::Origin;
 
 use crate::api::Sites;
-use crate::functions::{drop_rows, remove_after_commit};
+use crate::functions::drop_rows;
 use crate::host::{Effects, Files, Renderer, Turn};
 use crate::limit::serialise;
 use crate::{PRODUCT, service, site};
@@ -19,7 +19,7 @@ const MISSING: &str = "keel.error.service_missing";
 
 pub(crate) fn contribution(turn: Turn, renderer: Arc<Renderer>) -> AccountLifecycle {
     let suspending = Arc::clone(&turn);
-    let resuming = Arc::clone(&turn);
+    let resuming = turn;
     AccountLifecycle::new()
         .on_suspend(move |call: Call<Id>| {
             let turn = Arc::clone(&suspending);
@@ -30,9 +30,8 @@ pub(crate) fn contribution(turn: Turn, renderer: Arc<Renderer>) -> AccountLifecy
             async move { switch(&call, &turn, *call.params()).await }
         })
         .on_delete(move |call: Call<Id>| {
-            let turn = Arc::clone(&turn);
             let renderer = Arc::clone(&renderer);
-            async move { remove(&call, &turn, &renderer).await }
+            async move { remove(&call, &renderer).await }
         })
 }
 
@@ -124,11 +123,11 @@ pub(crate) fn later<P>(call: &Call<P>, turn: &Turn, account: Id) -> Result<()> {
     Ok(())
 }
 
-async fn remove(call: &Call<Id>, turn: &Turn, renderer: &Renderer) -> Result<()> {
+async fn remove(call: &Call<Id>, renderer: &Renderer) -> Result<()> {
     let account = call.params().to_string();
     let tx = call.tx()?;
     renderer
-        .stop_forwarding(
+        .take_down(
             Origin::new(PRODUCT, call.principal(), call.request_id()),
             &account,
         )
@@ -139,11 +138,8 @@ async fn remove(call: &Call<Id>, turn: &Turn, renderer: &Renderer) -> Result<()>
         .exec(tx)
         .await?;
     if let Some(task) = call.task() {
-        task.log(&format!(
-            "removed {} site(s) of account {account}",
-            gone.len()
-        ))
-        .await?;
+        task.log(&format!("removed {gone} site(s) of account {account}"))
+            .await?;
     }
-    remove_after_commit(call, turn, gone)
+    Ok(())
 }

@@ -2495,22 +2495,33 @@ an ordinary site never becomes a forwarding one. The edit form shows the address
 without the root and PHP, and the function refuses another address and a PHP version. A person may
 delete the site.
 
-A site that forwards is deleted in two steps, whether by `hosting.site.unpublish`, by
-`hosting.site.delete` or with its account, since a server block left behind would go on sending the
-domain of one customer to a port that another one has by then. The first step commits the state
-`removing` and renders the block without an address, with `503` for every request. Only when the
-agent has accepted that block is `target` cleared, and the second step, a `hosting.site.delete` of
-the installation itself, removes the row, the certificate and the block; a block that stays after
-that forwards nowhere. The block of the first step needs nothing of the hosting user: when that user
-is in `error` and has no home to name, the block leaves out `disable_symlinks`, which guards files the
-block does not serve. While the agent does not answer or refuses the block, the row stays in
-`removing` with the error, and its certificate stays too; the module tries again by itself, after 30
-seconds and then more rarely, up to once an hour, and at every start. The problem
-`hosting.site.stuck`, critical and for the admins alone, names the site and the error until the row
-is gone. Its FTP accounts and backups go with the first step. A site in `removing` keeps its domain
-and its place in the limit, and refuses an edit, own lines, another address and a repeat of
-`publish` with `hosting.site.error.removing`. The deletion of an account does the first step before
-the certificates go and fails, to be repeated, when a block was refused.
+**Deleting a site.** Every site is deleted in steps, whether by `hosting.site.delete`, by
+`hosting.site.unpublish` or with its account, and its row goes last: a server block left behind would
+go on answering for the domain, and a pool left behind would name an account that is gone. The call
+commits the state `removing`. Then the module takes the site off the server: it removes the server
+block and reloads nginx, and removes the pools of its PHP versions and reloads each php-fpm. Only when
+the agent has done all of it is `taken_down` set, and only such a row is dropped, by a
+`hosting.site.delete` of the installation itself, in one transaction with the certificate. The files
+of the certificate are removed after that commit, so no server block ever names a file that is not
+there. `Sites::taken_down` tells `hosting-ssl` which sites are off the server and holds their rows
+until the transaction ends; the order of the hooks does not matter.
+
+While the agent does not answer or refuses a step, the row stays in `removing` with the error, and its
+certificate stays too; every step may be repeated. The module tries again by itself, after 30 seconds
+and then more rarely, up to once an hour, and at every start. The problem `hosting.site.stuck`,
+critical and for the admins alone, names the site and the error until the row is gone. The FTP
+accounts and backups of the site go with the first step. A site in `removing` keeps its domain and its
+place in the limit, its hosting user is not deleted before it (`hosting.site.error.user_busy`), and it
+refuses an edit, own lines, another address and a repeat of `publish` with
+`hosting.site.error.removing`. The deletion of an account takes its sites off the server before the
+certificates go and fails, to be repeated, when a step was refused. A program that is not installed
+any more has nothing to take off, so a site of a removed PHP version can be deleted.
+
+A site that forwards has one more step before these, since its server block would go on sending the
+domain of one customer to a port that another one has by then: the block is rendered without an
+address, with `503` for every request, and when the agent has accepted it `target` is cleared. That
+block needs nothing of the hosting user: when the user is in `error` and has no home to name, the
+block leaves out `disable_symlinks`, which guards files the block does not serve.
 
 A render records its outcome only for the address it was made with, compared in the same `UPDATE`; a
 row that has another one by then, or is being removed, is rendered again. A site is therefore never

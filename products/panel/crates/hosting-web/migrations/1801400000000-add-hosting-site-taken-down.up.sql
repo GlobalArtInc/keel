@@ -1,0 +1,1 @@
+ALTER TABLE hosting_site ADD COLUMN taken_down BOOLEAN NOT NULL DEFAULT false;

@@ -21,7 +21,7 @@ const LOST: &str = "error hosting.certificate.error.lost - true";
 const QUEUE: &str = "SELECT reissue_tries || ' ' || extract(epoch FROM reissue_at)::bigint FROM hosting_certificate WHERE kind = 'acme'";
 const SETTLE: Duration = Duration::from_millis(500);
 
-fn with_certificates(site: &Site) -> Builder {
+pub(crate) fn with_certificates(site: &Site) -> Builder {
     composed(site).section(
         "hosting_certificate",
         json!({
@@ -49,7 +49,7 @@ async fn hosted(harness: &Harness, site: &Site, user: &str, domain: &str) -> (St
     (id, stem)
 }
 
-async fn uploaded(harness: &Harness, site: &Site, id: &str, domain: &str) -> String {
+pub(crate) async fn uploaded(harness: &Harness, site: &Site, id: &str, domain: &str) -> String {
     let key = rcgen::KeyPair::generate().expect("a key");
     let certificate = rcgen::CertificateParams::new(vec![domain.to_owned()])
         .expect("certificate parameters")

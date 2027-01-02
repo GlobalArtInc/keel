@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::mem;
+use std::slice;
 use std::sync::{OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -42,8 +43,9 @@ const BODY_SIZE: &str = "client_max_body_size";
 const USER_GONE: &str = "hosting.site.error.user_gone";
 pub(crate) const DETACHED: &str = "hosting.site.error.detached";
 const OP_WAY: &str = "host.home.way";
+const POLICY: &str = "host.error.policy";
 const REFUSALS: [&str; 5] = [
-    "host.error.policy",
+    POLICY,
     "host.error.args",
     "host.error.not_found",
     "host.error.unknown_op",
@@ -120,22 +122,6 @@ impl Blame {
 pub(crate) struct Installed {
     pub(crate) server: Option<String>,
     pub(crate) pool: Option<String>,
-}
-
-pub(crate) struct Gone {
-    domain: String,
-    php: Option<String>,
-    php_applied: Option<String>,
-}
-
-impl From<site::Model> for Gone {
-    fn from(row: site::Model) -> Self {
-        Self {
-            domain: row.domain,
-            php: row.php,
-            php_applied: row.php_applied,
-        }
-    }
 }
 
 pub(crate) struct Effects {
@@ -216,7 +202,54 @@ impl Effects {
                 }
             }
         }
+        if let Err(error) = self.take_down(db, origin, &emptied).await {
+            for id in mem::take(&mut emptied) {
+                self.turn.leave(&id);
+            }
+            first.get_or_insert(error);
+        }
         (emptied, first)
+    }
+
+    async fn take_down(&self, db: &Db, origin: &Origin, ids: &[String]) -> Result<()> {
+        let taken_down = self.clear(db, origin, ids).await;
+        if let Err(error) = &taken_down {
+            self.show_why(db, ids, error).await;
+        }
+        taken_down
+    }
+
+    async fn clear(&self, db: &Db, origin: &Origin, ids: &[String]) -> Result<()> {
+        let rows = site::Entity::find()
+            .filter(site::Column::Id.is_in(ids))
+            .filter(site::Column::State.eq(site::STATE_REMOVING))
+            .filter(site::Column::TakenDown.eq(false))
+            .order_by_asc(site::Column::Domain)
+            .all(db)
+            .await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        clear(&self.host.on(origin.clone()), &rows).await?;
+        site::Entity::update_many()
+            .col_expr(site::Column::TakenDown, Expr::value(true))
+            .col_expr(site::Column::Error, Expr::value(None::<String>))
+            .col_expr(site::Column::UpdatedAt, Expr::value(self.clock.now()))
+            .filter(site::Column::Id.is_in(rows.into_iter().map(|row| row.id)))
+            .filter(site::Column::State.eq(site::STATE_REMOVING))
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
+    async fn show_why(&self, db: &Db, ids: &[String], error: &KeelError) {
+        if let Err(unsaved) = self.note(db, ids, error).await {
+            tracing::error!(
+                error = unsaved.key(),
+                detail = detail(&unsaved),
+                "the sites being deleted do not show why they wait"
+            );
+        }
     }
 
     async fn finish(&self, db: &Db, id: &str) -> Result<()> {
@@ -260,13 +293,7 @@ impl Effects {
                 error = error.key(),
                 "the host agent did not answer, so the server blocks of the sites wait to be brought up to date"
             );
-            if let Err(unsaved) = self.note(db, &ids, &error).await {
-                tracing::error!(
-                    error = unsaved.key(),
-                    detail = detail(&unsaved),
-                    "the sites being deleted do not show why they wait"
-                );
-            }
+            self.show_why(db, &ids, &error).await;
             return ids;
         }
         let mut waiting = Vec::new();
@@ -300,14 +327,19 @@ impl Effects {
                     self.left_behind(&host, db, &row, &kept).await;
                 }
                 Ok(Settled::Emptied) => {
+                    let taken_down = self.take_down(db, &origin, slice::from_ref(&id)).await;
                     drop(turn);
-                    if let Err(error) = self.finish(db, &id).await {
+                    let gone = match taken_down {
+                        Ok(()) => self.finish(db, &id).await,
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = gone {
                         tracing::error!(
                             site = id,
                             domain = row.domain,
                             error = error.key(),
                             detail = detail(&error),
-                            "a site that forwards no longer could not be deleted"
+                            "a site could not be deleted yet; the panel tries again"
                         );
                         waiting.push(id);
                     }
@@ -567,6 +599,9 @@ impl Effects {
             let Some(row) = site::Entity::find_by_id(id).one(db).await? else {
                 return Ok(Settled::Served);
             };
+            if row.is_removing() && row.target.is_none() {
+                return Ok(Settled::Emptied);
+            }
             if let Err(error) = self.owner(db, &row).await
                 && awaits_user(&error)
             {
@@ -816,63 +851,6 @@ impl Effects {
         }
         Ok(Some(tls))
     }
-
-    async fn served_again(&self, db: &Db, sites: &[Gone]) -> Result<BTreeSet<String>> {
-        Ok(site::Entity::find()
-            .select_only()
-            .column(site::Column::Domain)
-            .filter(site::Column::Domain.is_in(sites.iter().map(|site| site.domain.as_str())))
-            .into_tuple::<String>()
-            .all(db)
-            .await?
-            .into_iter()
-            .collect())
-    }
-
-    pub(crate) async fn remove(&self, ctx: &AfterContext, sites: &[Gone]) -> Result<()> {
-        let _turn = self.turn.lock().await;
-        let host = self.host.on(origin(ctx));
-        let mut pools: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-        for site in sites {
-            for version in [&site.php, &site.php_applied].into_iter().flatten() {
-                pools
-                    .entry(version.as_str())
-                    .or_default()
-                    .insert(file_of(&site.domain));
-            }
-        }
-        let served_again = self.served_again(ctx.db()?, sites).await?;
-        let mut removed = false;
-        for site in sites {
-            if served_again.contains(&site.domain) {
-                continue;
-            }
-            let file = file_of(&site.domain);
-            removed |= host.fs().remove(&Dest::new(VHOSTS, &file), false).await?;
-        }
-        let mut emptied = Vec::new();
-        for (version, files) in pools {
-            let mut gone = false;
-            for file in files {
-                gone |= host
-                    .fs()
-                    .remove(&Dest::new(&pool_root(version), &file), false)
-                    .await?;
-            }
-            if gone {
-                emptied.push(version);
-            }
-        }
-        if removed {
-            load(&host).await?;
-        }
-        for version in emptied {
-            host.services()
-                .refresh(&pool_service(version), Some(&pool_check(version)))
-                .await?;
-        }
-        Ok(())
-    }
 }
 
 pub(crate) struct Renderer {
@@ -1092,17 +1070,28 @@ impl Sites for Renderer {
             .collect())
     }
 
-    async fn stop_forwarding(&self, origin: Origin, account: &str) -> Result<()> {
+    async fn taken_down(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>> {
+        Ok(site::Entity::find()
+            .filter(site::Column::Id.is_in(sites))
+            .order_by_asc(site::Column::Id)
+            .lock_exclusive()
+            .all(db)
+            .await?
+            .into_iter()
+            .filter(|row| row.taken_down)
+            .map(|row| row.id)
+            .collect())
+    }
+
+    async fn take_down(&self, origin: Origin, account: &str) -> Result<()> {
         let effects = self.attached()?;
         let db = self
             .pool
             .get()
             .ok_or_else(|| KeelError::internal(DETACHED))?;
-        let forwarding =
+        let leaving =
             functions::leave(db, effects.clock.now(), site::Column::AccountId.eq(account)).await?;
-        let (_, refused) = effects
-            .settle_all(db, &origin, &forwarding, Files::Keep)
-            .await;
+        let (_, refused) = effects.settle_all(db, &origin, &leaving, Files::Keep).await;
         refused.map_or(Ok(()), Err)
     }
 
@@ -1123,6 +1112,7 @@ impl Sites for Renderer {
     async fn zone_failures(&self, db: &Db) -> Result<Vec<ZoneFailure>> {
         let rows = site::Entity::find()
             .filter(site::Column::ZoneError.is_not_null())
+            .filter(site::Column::State.ne(site::STATE_REMOVING))
             .order_by_asc(site::Column::Domain)
             .all(db)
             .await?;
@@ -1239,6 +1229,62 @@ fn unguarded(block: &str, home: &str) -> bool {
 
 fn forwards(row: &site::Model) -> bool {
     row.target.is_some() || row.is_removing()
+}
+
+async fn clear(host: &Host<'_>, rows: &[site::Model]) -> Result<()> {
+    let mut pools: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for row in rows {
+        let file = file_of(&row.domain);
+        remove_of(host, VHOSTS, &file, NGINX).await?;
+        for version in [&row.php, &row.php_applied].into_iter().flatten() {
+            pools.entry(version).or_default().insert(file.clone());
+        }
+    }
+    forget(host, NGINX, NGINX_CHECK).await?;
+    for (version, files) in pools {
+        let service = pool_service(version);
+        let mut reachable = false;
+        for file in files {
+            reachable |= remove_of(host, &pool_root(version), &file, &service).await?;
+        }
+        if reachable {
+            forget(host, &service, &pool_check(version)).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn remove_of(host: &Host<'_>, root: &str, file: &str, service: &str) -> Result<bool> {
+    match host.fs().remove(&Dest::new(root, file), false).await {
+        Ok(_) => Ok(true),
+        Err(error) if error.key() == POLICY && !is_installed(host, service).await? => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+async fn forget(host: &Host<'_>, service: &str, check: &str) -> Result<()> {
+    match host.services().refresh(service, Some(check)).await {
+        Ok(_) => Ok(()),
+        Err(error) if error.key() != POLICY && !is_installed(host, service).await? => {
+            tracing::warn!(
+                service,
+                error = error.key(),
+                detail = detail(&error),
+                "the service of a deleted site is not installed, so nothing is reloaded"
+            );
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn is_installed(host: &Host<'_>, service: &str) -> Result<bool> {
+    Ok(host
+        .services()
+        .status()
+        .await?
+        .iter()
+        .any(|unit| unit.name == service && unit.installed))
 }
 
 async fn load(host: &Host<'_>) -> Result<()> {
