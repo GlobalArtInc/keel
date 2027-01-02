@@ -129,23 +129,26 @@ has_another_server() {
   install -d -o nobody -g nogroup -m 0700 "$FAR_LETTERS"
   systemd-run --quiet --unit=stand-far /usr/sbin/ip netns exec far \
     /usr/sbin/smtp-sink -u nobody -d "$FAR_LETTERS/letter." "$FAR:25" 16
-  eventually 30 bash -c "exec 3<>/dev/tcp/$FAR/25"
+  eventually 30 bash -c "exec 3<>/dev/tcp/$FAR/25" \
+    && postconf -e "transport_maps = inline:{far.test=smtp:[$FAR]}" && systemctl reload postfix.service
 }
 reached_the_other_server() { grep -rlwF "Subject: $SUBJECT" "$FAR_LETTERS" | grep .; }
 sends_out() {
-  sends "$1" box@alpha.test box@alpha.test "someone@[$FAR]" && eventually 60 reached_the_other_server \
+  sends "$1" box@alpha.test box@alpha.test someone@far.test && eventually 60 reached_the_other_server \
     && grep -E '^X-Mail-Args:.*<box@alpha\.test>' "$(reached_the_other_server)"
 }
 beyond_the_server() {
   must R1 "another mail server on $FAR" "it listens" "it does not" has_another_server || return 0
   expect_refused R2 "a letter for it over 25 from outside" \
-    454 25-outside - box@alpha.test "someone@[$FAR]"
+    454 25-outside - box@alpha.test someone@far.test
   expect_refused R2 "a letter for it over 465 without a login" \
-    554 465 - box@alpha.test "someone@[$FAR]"
+    554 465 - box@alpha.test someone@far.test
   expect_refused R2 "a letter for it over 587 without a login" \
-    554 587 - box@alpha.test "someone@[$FAR]"
+    554 587 - box@alpha.test someone@far.test
   verdict R3 "a letter of a mailbox for it over 465" "it reaches that server" "it does not" sends_out 465
   verdict R3 "a letter of a mailbox for it over 587" "it reaches that server" "it does not" sends_out 587
+  postconf -X transport_maps
+  systemctl reload postfix.service
 }
 
 aliases_become() {

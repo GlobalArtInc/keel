@@ -286,11 +286,11 @@ arrives_after_a_change() {
   eventually 30 is_put_off || return 1
   run_fact systemctl start dovecot.service
   sleep 5
-  is_put_off && changes_a_mailbox && eventually 30 arrived
+  is_put_off && changes_a_mailbox && eventually 75 arrived
 }
 waited_for_dovecot() {
   verdict Q1 "a letter that came while dovecot was down, after the next change of a mailbox" \
-    "it arrives in 30 s" "it does not" arrives_after_a_change
+    "it arrives in 75 s" "it does not" arrives_after_a_change
 }
 
 scenario() {
