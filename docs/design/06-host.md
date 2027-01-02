@@ -37,13 +37,14 @@ attacker the operation catalogue, constrained by policy, not a shell.
 
 ## Processes and who talks to whom
 
-On a host there are four kinds of process, plus local clients.
+On a host there are five kinds of process, plus local clients.
 
 | Process | Identity | Listens on | Connects to |
 |---------|----------|------------|-------------|
 | `keel serve` | uid `keel`; the unit grants no capability except `CAP_NET_BIND_SERVICE` | the TLS port (HTTP and SSE) and `/run/keel/core.sock` with peer-credential checks | Postgres over its unix socket; the privileged process over `/run/keel/agent.sock` (only while `host` is loaded); plugin processes over their stdio |
 | `keel privileged` | root | `/run/keel/agent.sock`; a connection is accepted from uid `keel` and, for reads and the commands of the console, from root, checked with `SO_PEERCRED` ([13-cluster.md](13-cluster.md), "Who calls the agent") | nothing — it initiates no connection |
-| `keel panel webmail` | uid `keel-webmail`; no capability, no network (`PrivateNetwork`), and the configuration, the sockets and the data of the kernel are closed to it | `/run/keel-webmail/http.sock`, in a directory only the group `keel` enters | dovecot over `/run/keel-mail/imap.sock` |
+| `keel panel webmail` | uid `keel-webmail`; no capability, no network (`PrivateNetwork`), and the configuration, the sockets and the data of the kernel are closed to it | `/run/keel-webmail/http.sock`, in a directory only the group `keel` enters | dovecot over `/run/keel-mail/imap.sock`; postfix over `/run/keel-mail/submit.sock`, by way of the next one |
+| `systemd-socket-proxyd` of `keel-webmail-submit.service`, while the client sends | uid `postfix`; no capability, no network, and the files closed to the client are closed to it | `/run/keel-mail/submit.sock`, which systemd opens for it and only `keel-webmail` may use | postfix over `/var/spool/postfix/private/keel-webmail` |
 | a plugin | a separate uid `kp_<id>` per plugin, started by `privileged` | its stdio, JSON Lines | the `serve` process, over the socket `privileged` hands to it; its stderr is a pipe `privileged` reads into bounded `plugin output` records (see "Audit") |
 
 The `serve` process is the kernel: the HTTP and SSE transports, the dispatcher, the Postgres
@@ -91,6 +92,7 @@ request beyond the version to install ([09-operations.md](09-operations.md)).
 | privileged unit | `keel-privileged.service` — root |
 | update trigger | `keel-update.path` |
 | mail client of the browser | `keel-webmail.service` — `User=keel-webmail`, `PrivateNetwork`, `ProtectSystem=strict` ([09-operations.md](09-operations.md), "The mailboxes in the browser") |
+| way of its letters to postfix | `keel-webmail-submit.socket`, `keel-webmail-submit.service` — written by `keel panel setup mail` and not by the installer ([09-operations.md](09-operations.md), "Letters from the browser") |
 | agent socket | `/run/keel/agent.sock` |
 | policy | `/etc/keel/agent.yaml` |
 | template overrides | `/etc/keel/templates/` |
@@ -578,7 +580,8 @@ mail that the programs of the server send is set up, or `own-filter`, that mail 
 the server and keel does not sign it; `submission-ready`, the mailboxes send from mail programs, or
 `own-submission`, another submission or a filter of the server is there and keel adds none
 ([09-operations.md](09-operations.md)). Where the binary carries the mail client of the browser,
-it also needs one of two in `/etc/keel-webmail`: `ready`, or `turned-off`, root has turned the client off.
+it also needs `turned-off` in `/etc/keel-webmail`, root has turned the client off, or two marks there: `ready`, and
+one of `sends` and `reads-only`, which tell whether the mailboxes send from the browser.
 The setup writes each mark after the work it stands for. So a server whose mail an earlier release set
 up is offered for finishing, also when root has installed rspamd there, and so is one whose setup was cut
 short. The agent only looks whether the file is there and reads nothing of the configuration; when it

@@ -458,8 +458,8 @@ postfix and then removes `keel-mail-filter.service`, `/etc/keel-mail-filter` and
 nothing out of postfix. While `master.cf` names `keel-cleanup`, or when postfix is not reloaded, all
 of them stay, the script says what is left, and a second run reloads postfix and removes them. The keys in `/var/lib/keel-panel-dkim` go with `--purge` alone, and
 `rspamd.service` stays masked. It also removes the mail client of the browser: `91-keel-panel-webmail.conf` with a
-restart of dovecot, `keel-webmail.service`, its configuration and its directories; its state and its user go
-with `--purge`.
+restart of dovecot, `keel-webmail.service`, `keel-webmail-submit.socket` and `.service`, its configuration and
+its directories; its state and its user go with `--purge`.
 
 `uninstall.sh --purge` removes the installation together with its data. On a node the script starts with
 `keel agent check --stage empty` and stops unless that says the node is empty; only `--with-machines` goes
@@ -629,8 +629,9 @@ would hold, the setup looks whether dovecot has somebody to serve:
 
 The owner of a mailbox sends with the address of the mailbox and its password over 465 (TLS from the
 start) or 587 (STARTTLS, without which nothing is taken). Port 25 stays as it was and takes no login. In
-`master.cf` stand two services of keel, `submissions` and `submission`. Everything about logins is set on
-them and not in `main.cf`, and neither lets a client speak for another with `XCLIENT` or `XFORWARD`.
+`master.cf` stand two services of keel for that, `submissions` and `submission`, and a third one for the client
+of the browser, `keel-webmail` ("Letters from the browser" below). Everything about logins is set on
+them and not in `main.cf`, and none lets a client speak for another with `XCLIENT` or `XFORWARD`.
 
 - Dovecot checks the password over `/var/spool/postfix/private/keel-auth`, which only postfix reaches. The
   services run without chroot and take `permit_sasl_authenticated,reject` for the client, the relay, the
@@ -683,7 +684,7 @@ The owner of a mailbox reads it in the browser under `/webmail` of the address o
 of the mailbox and its password. The account of the panel plays no part in it. The page comes from
 `keel-webmail`, a crate of its own repository that the feature `webmail` of `bin/keel` compiles in. Keel
 embeds nothing of its pages: the crate serves them together with their Content-Security-Policy. It reads
-mail and does not send any.
+mail and sends it.
 
 - `keel-webmail.service` runs `keel panel webmail` as the user `keel-webmail`, without a network. It reads
   `/etc/keel-webmail/config.yaml`, keeps its state in `/var/lib/keel-webmail`, listens on
@@ -711,13 +712,16 @@ mail and does not send any.
 - The setup restarts dovecot for this file, together with what else has changed, and only once. When dovecot
   refuses it or does not start with it, the setup takes the file back, starts dovecot without it, finishes the
   rest of the mail and ends with the refusal `webmail`.
-- `/etc/keel-webmail/ready` is the mark the setup writes last. Without it the row Mail of the components is
-  unfinished, as after an update from a release without the client, and its button runs the setup. Until then
-  nothing of the mail has changed: dovecot runs as before, with its penalty, and `/webmail` answers `503`.
+- `/etc/keel-webmail/ready` is the mark the setup writes once the client runs, and after it one of `sends` and
+  `reads-only`, which tell whether the client sends. Without `ready`, or without either of the two, the row Mail
+  of the components is unfinished, as after an update from a release without the client or from one whose client
+  only read, and its button runs the setup. Until then nothing of the mail has changed: dovecot runs as before,
+  and without the client with its penalty, while `/webmail` answers `503`.
 - While the client is stopped, `/webmail` answers `503`, and the panel, IMAP and the sending go on. To turn it
   off for good, run `systemctl disable --now keel-webmail.service` and then `keel panel setup mail`. The setup
   takes the file of dovecot away, restarts dovecot, which brings its penalty back, and leaves
-  `/etc/keel-webmail/turned-off` in place of `ready`. It does not enable the unit again, neither with `--turn-on`
+  `/etc/keel-webmail/turned-off` in place of the other marks. It stops the socket the client sent over and
+  removes its units. It does not enable the unit again, neither with `--turn-on`
   and the button of the panel nor after a run that was cut short: `/etc/keel-webmail/was-on` tells it that the unit
   was enabled once, so a disabled one is the choice of root. A masked unit counts as turned off too, but an
   update writes the units of keel anew and a mask is gone with that. `systemctl enable keel-webmail.service` and
@@ -727,6 +731,30 @@ mail and does not send any.
   once a release with the client is back, a reboot or `systemctl start keel-webmail.service` starts it.
 
 How the requests reach it is in "A path of another service" below.
+
+##### Letters from the browser
+
+The client hands a letter to postfix as a mail program does, with the address of the mailbox and its password,
+and gets the same answers. What differs is the way, since it has no network:
+
+- The service `keel-webmail` of `master.cf` listens on `/var/spool/postfix/private/keel-webmail` and has the
+  options of `submission`, the signer and the count of recipients included ("The letters of mail programs"
+  below). It has no TLS, as nothing of it leaves the server. Postfix takes whoever comes over a unix socket for
+  `127.0.0.1`, so the service does not hold them to a number of connections of one address, and no setting of
+  `main.cf` for `127.0.0.1` hides the login from them.
+- Postfix gives every socket of its own the rights `0666` and guards them by their directory, `0700` of
+  `postfix`. Who enters it reaches `cleanup` and the check of passwords as well, so the client does not.
+  `keel-webmail-submit.socket` of systemd listens on `/run/keel-mail/submit.sock`, `0600` of `keel-webmail`, and
+  starts `keel-webmail-submit.service`: `systemd-socket-proxyd` as the user `postfix`, without a network, which
+  passes bytes on and ends after a minute without a connection. It opens the socket of postfix anew for each
+  connection, so the client sends on after a restart of postfix.
+- The setup writes both units itself, and no release lays them out. `smtp_socket` in
+  `/etc/keel-webmail/config.yaml` tells the client where to send, and it shows no button for that without the line.
+- Beside another submission or a filter of the server keel has none of the three services. Then the setup leaves
+  the line out, takes the socket and its units away, and the client only reads.
+- The client keeps an attached file in `/var/lib/keel-webmail` while the letter is written. It comes in pieces of
+  512 KiB, up to 35 000 000 bytes for a letter, which fit into the 50 MB postfix takes. The numbers of sent
+  letters stay there for 24 hours, so a request that is repeated sends nothing twice.
 
 #### The signer
 
@@ -782,8 +810,8 @@ stopped, and its configuration is not touched.
 
 ##### The letters of mail programs
 
-The services `submissions` and `submission` ask the same signer over the same socket and call themselves
-`keel-submit`. `sign.lua` goes by the name of the service and by the user who has signed in; it does not
+The services `submissions`, `submission` and `keel-webmail` ask the same signer over the same socket and call
+themselves `keel-submit`. `sign.lua` goes by the name of the service and by the user who has signed in; it does not
 read `X-Keel-Origin` there, and a letter of a program of the server is judged as before.
 
 - A letter needs exactly one header `From` with one address, and `keel-panel-senders` has to name the mailbox
@@ -1093,7 +1121,13 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
   and `X-Accel-Redirect` would make an nginx in front open another path. A client that needs one more header
   needs a change here.
 - Every request has a connection of its own, which ends when the browser leaves. The body of a request is read
-  whole first, within 10 seconds. The service has 2 seconds to take the connection, 35 to begin its answer and
+  whole first. Up to 64 KiB it has 10 seconds for that. A larger one has 30, and it needs a single
+  `Content-Length` of no more than the `body_limit` of the mount, 512 KiB for `/webmail`: beyond that it is a
+  `413` before a byte of it is read. A body without that header may have 64 KiB and is a `413` after them.
+- A body over 64 KiB also needs one of 32 places for such bodies, of which one address gets 8; without one it is a
+  `503`, and smaller requests go on. The place is taken until the answer begins and for as long as the kernel
+  holds the bytes, which a service that answers without reading them could draw out. So large bodies take 16 MiB.
+- The service has 2 seconds to take the connection, 35 to begin its answer and
   60 between two parts of it.
 - At most 480 requests are on their way at once. An address gets no more than an eighth of the places that are
   still free, so one address alone comes to 53 and, the fuller the server, to fewer; an IPv6 address counts as
