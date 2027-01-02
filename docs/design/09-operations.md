@@ -719,8 +719,9 @@ mail and sends it.
   only read, and its button runs the setup. Until then nothing of the mail has changed: dovecot runs as before,
   and without the client with its penalty, while `/webmail` answers `503`.
 - A person who opens `/webmail` then, or while the client is stopped, reads in English or Russian that mail in
-  the browser is not turned on or does not answer, and that an administrator turns it on under Components, Mail
-  server, Turn on. The two pages are `products/panel/src/webmail/off.*.html` and quote the captions of that row
+  the browser is not turned on or does not answer, that an administrator turns it on under Installation,
+  Components, Mail server, Turn on, and that for mail already turned on, which has no such button, the
+  administrator looks at the `keel-webmail` service. The two pages are `products/panel/src/webmail/off.*.html` and quote the captions of that row
   by hand, so a change of a caption changes them too.
 - While the client is stopped, `/webmail` answers `503`, and the panel, IMAP and the sending go on. To turn it
   off for good, run `systemctl disable --now keel-webmail.service` and then `keel panel setup mail`. The setup
