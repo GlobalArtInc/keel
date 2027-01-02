@@ -39,9 +39,7 @@ Of the container that was being taken under management and of the new one just o
 runs. Another such container is taken under management then, and the engine is restarted while the
 new one is checked: Docker starts the previous one again and it gets its place back with its restart
 policy, Podman leaves it stopped and the new one stays. Each of the two writers holds a lock on a
-file in the volume and leaves a mark when the other one has it. After a reboot with Podman the mark
-is only noted: podman-restart.service may start the previous one after the new one has started,
-and the next look of the service, within about 5 seconds, ends that.
+file in the volume and leaves a mark when the other one has it.
 stranger: keel containers address gives the panel another address, so run.sh becomes a stranger.
 leave: the containers and the rules outlive the service, and uninstall.sh stops the
 containers, keeps them and the port of the name server of Podman, and removes the
@@ -271,18 +269,17 @@ policy_of() {
 }
 
 taken_over_during_the_reboot() {
+  if [ "$engine" = podman ]; then
+    run_fact journalctl --no-pager -b -o short-precise -u podman-restart.service
+    verdict C15 "podman-restart.service after the reboot" "it has run" "it has not" \
+      systemctl is-active podman-restart.service
+  fi
   verdict C15 "a container taken under management during the reboot" \
     "one of the two is left and runs" "both are there, or none runs" \
     eventually 240 one_is_left heirloom 041
-  if [ "$engine" = docker ]; then
-    verdict C15 "the same container" "the new one stays" "the previous one is back" \
-      new_one_is_left heirloom 041
-    verdict C15 "its volume" "one container wrote there at a time" "two did" never_met heirloom
-  elif never_met heirloom; then
-    ok C15 "its volume" "one container wrote there at a time"
-  else
-    note C15 "its volume" "podman-restart.service started the previous one beside the new one"
-  fi
+  verdict C15 "the same container" "the new one stays" "the previous one is back" \
+    new_one_is_left heirloom 041
+  verdict C15 "its volume" "one container wrote there at a time" "two did" never_met heirloom
 }
 
 taken_over_during_a_restart_of_the_engine() {

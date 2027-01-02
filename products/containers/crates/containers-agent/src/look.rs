@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use keel_containers_engine::{
-    Container, Engine as Client, Error as EngineError, Info, Inspect, Kind, Volume,
+    Container, ContainerState, Engine as Client, Error as EngineError, Info, Inspect, Kind, Volume,
 };
 use keel_containers_rules::inspect::Engine;
 use keel_containers_rules::kind::{self, Bounds, Facts, IdRange, Record};
@@ -26,6 +26,7 @@ use crate::store::{Broken, Entry};
 
 const RUNTIME_CONFIG_LIMIT: u64 = 4 << 20;
 const PODMAN_BORROWER: &str = "containers";
+const STOPPING: &str = "stopping";
 
 pub(crate) struct Look {
     pub(crate) client: Client,
@@ -55,7 +56,7 @@ impl Watched {
     }
 
     pub(crate) fn is_alive(&self) -> bool {
-        self.is_running() || self.is_paused()
+        is_alive(&self.inspect.typed.state)
     }
 }
 
@@ -347,6 +348,10 @@ impl Server {
         }
         real
     }
+}
+
+pub(crate) fn is_alive(state: &ContainerState) -> bool {
+    state.running || state.paused || state.status == STOPPING
 }
 
 fn recorded<'a>(records: &'a [Numbered], id: &str) -> Option<(&'a Numbered, &'a Made)> {

@@ -48,6 +48,19 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
         );
         put(base, &format!("{place}/usr/bin/systemctl"), &script);
     }
+    let raising = [
+        ("raising", "ActiveState=activating\nJob=77", Some(true)),
+        ("queued", "ActiveState=inactive\nJob=77", Some(true)),
+        ("raised", "ActiveState=active", Some(false)),
+        ("unused", "ActiveState=inactive", Some(false)),
+        ("silent", "", None),
+    ];
+    for (place, out, _) in raising {
+        let script = format!(
+            "#!/bin/sh\n[ \"$*\" = 'show --property=ActiveState,Job podman-restart.service' ] && echo '{out}'\n"
+        );
+        put(base, &format!("{place}/usr/bin/systemctl"), &script);
+    }
     let later = "#!/bin/sh\n[ \"$*\" = '--no-block try-restart keel-podman.service' ]\n";
     put(base, "later/usr/bin/systemctl", later);
     let policy = json!({
@@ -85,6 +98,9 @@ fn the_machine_feeds_the_table_to_nft_and_reads_the_listeners_of_the_kernel() {
     machine("later").refresh_engine(Kind::Podman).unwrap();
     for (place, .., expected) in restarts {
         assert_eq!(machine(place).restarts_at_boot().ok(), expected, "{place}");
+    }
+    for (place, _, expected) in raising {
+        assert_eq!(machine(place).is_podman_raising().ok(), expected, "{place}");
     }
 
     let interfaces = machine("").interfaces().unwrap();

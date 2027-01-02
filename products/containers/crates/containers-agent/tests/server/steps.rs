@@ -1006,11 +1006,13 @@ fn a_container_is_taken_over_only_when_the_previous_one_is_gone() {
     );
     for comes_back in [false, true] {
         set_state(&room, PARKED, comes_back);
-        assert_eq!(key(server.advance(&op(1), late)), "failed.engine_refused");
+        assert_eq!(key(server.advance(&op(1), late)), "failed.previous_left");
         let state = server.update_state(&op(1)).unwrap();
         assert_eq!(state.step.as_deref(), Some("commit"));
         let why = state.stuck.unwrap();
-        assert_eq!(why.key(), "containers.failed.engine_refused");
+        assert_eq!(why.key(), "containers.failed.previous_left");
+        assert_eq!(why.params()["container"], PARKED);
+        assert_eq!(why.params()["why"], "containers.failed.engine_refused");
         assert_eq!(room.fake.world().running(), [TAKEN]);
         assert_eq!(server.unfinished_changes().unwrap(), [op(1)]);
     }

@@ -41,6 +41,7 @@ struct Ports {
     is_off: Arc<AtomicBool>,
     is_deaf: Arc<AtomicBool>,
     is_restarting: Arc<AtomicBool>,
+    is_raising: Arc<AtomicBool>,
     restarted: Arc<Mutex<Vec<Kind>>>,
     refreshed: Arc<Mutex<Vec<Kind>>>,
     revision: Arc<Mutex<Option<u64>>>,
@@ -105,6 +106,10 @@ impl System for Ports {
 
     fn restarts_at_boot(&self) -> Result<bool, String> {
         Ok(self.is_restarting.load(Ordering::SeqCst))
+    }
+
+    fn is_podman_raising(&self) -> Result<bool, String> {
+        Ok(self.is_raising.load(Ordering::SeqCst))
     }
 
     fn is_going_down(&self, _: Kind) -> Result<bool, String> {

@@ -158,6 +158,24 @@ impl System for Machine {
         }
     }
 
+    fn is_podman_raising(&self) -> Result<bool, String> {
+        let args = ["show", "--property=ActiveState,Job", RESTARTS_OF_PODMAN];
+        let answer = self.programs.run(Program::Systemctl, &args, None)?;
+        let of = |name: &str| {
+            let mut lines = answer.out.lines();
+            lines.find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+        };
+        match of("ActiveState") {
+            Some("activating") => Ok(true),
+            Some("inactive") => Ok(!matches!(of("Job"), None | Some("" | "0"))),
+            Some(_) => Ok(false),
+            None => Err(format!(
+                "systemctl says nothing about {RESTARTS_OF_PODMAN}: {}",
+                answer.err.trim()
+            )),
+        }
+    }
+
     fn is_going_down(&self, engine: Kind) -> Result<bool, String> {
         let state = |args: &[&str]| self.programs.run(Program::Systemctl, args, None);
         if state(&["is-system-running"])?.out.trim() == "stopping" {

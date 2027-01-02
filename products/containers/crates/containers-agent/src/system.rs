@@ -48,6 +48,10 @@ pub trait System: Send + Sync {
         Err("nobody asks systemd about the restarts of Podman".to_owned())
     }
 
+    fn is_podman_raising(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn is_going_down(&self, _engine: Kind) -> Result<bool, String> {
         Ok(false)
     }

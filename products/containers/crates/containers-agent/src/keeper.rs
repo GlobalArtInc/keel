@@ -21,6 +21,7 @@ use crate::operations::Failure;
 use crate::refused::Refused;
 use crate::server::{ENGINE_STOPPED, Held, Server};
 use crate::signals::Signals;
+use crate::steps::RAISED_WITHIN;
 use crate::store::Entry;
 use crate::stored;
 
@@ -275,7 +276,7 @@ impl Keeper {
         }
         let engine = look.client.kind();
         let is_closed = self.server.engine_is_closed(&look);
-        let (due, ended, mut next) = self.due(&look);
+        let (due, ended, mut next) = self.due(&look)?;
         let mut kept = Some(look);
         for number in ended {
             self.lay_down(&mut kept, number);
@@ -323,7 +324,7 @@ impl Keeper {
         Ok(false)
     }
 
-    fn due(&mut self, look: &Look) -> (Vec<Number>, Vec<Number>, Duration) {
+    fn due(&mut self, look: &Look) -> Result<(Vec<Number>, Vec<Number>, Duration), Refused> {
         let now = self.passed();
         let mut next = PASS;
         let (mut due, mut ended) = (Vec::new(), Vec::new());
@@ -332,7 +333,8 @@ impl Keeper {
             if container.want != Want::Running {
                 continue;
             }
-            if container.pending.is_some() {
+            let former = self.server.former_of(container)?;
+            if container.pending.is_some() && former.is_none() {
                 kept.insert(*number);
                 self.lives.entry(*number).or_default().is_up = false;
                 continue;
@@ -347,6 +349,12 @@ impl Keeper {
             if state.running {
                 life.is_up = true;
                 self.watch.waiting.remove(number);
+                continue;
+            }
+            if let Some(former) = former
+                && self.server.is_in_the_way(look, former, now < RAISED_WITHIN)
+            {
+                next = next.min(AGAIN);
                 continue;
             }
             let restart = container.current.spec.restart;
@@ -371,7 +379,7 @@ impl Keeper {
         }
         self.lives.retain(|number, _| kept.contains(number));
         self.watch.waiting.retain(|number| kept.contains(number));
-        (due, ended, next)
+        Ok((due, ended, next))
     }
 
     fn raise(&mut self, kept: &mut Option<Look>, number: Number) -> (Duration, bool) {
@@ -470,6 +478,10 @@ impl Server {
         if let Some(bound) = entry.and_then(|entry| entry.container.current.bound.as_ref()) {
             self.look_again(&mut look, bound.id.as_str())?;
         }
+        let pending = entry.and_then(|entry| entry.container.pending.as_ref());
+        if let Some(former) = pending.and_then(|pending| pending.former.as_ref()) {
+            self.look_again(&mut look, former.id.as_str())?;
+        }
         Ok(Held { guard, look })
     }
 
@@ -500,9 +512,18 @@ impl Server {
             .records
             .iter()
             .find(|entry| entry.number == number);
-        let raised = entry
+        let container = entry
             .map(|entry| &entry.container)
-            .filter(|container| container.want == Want::Running && container.pending.is_none())
+            .filter(|container| container.want == Want::Running);
+        let may_run = match container {
+            Some(container) => match self.former_of(container)? {
+                Some(former) => !self.is_in_the_way(&held.look, former, false),
+                None => container.pending.is_none(),
+            },
+            None => false,
+        };
+        let raised = container
+            .filter(|_| may_run)
             .and_then(|container| current_of(&held.look, container))
             .map(|container| self.start_checked(&held, container));
         *kept = Some(held.look);

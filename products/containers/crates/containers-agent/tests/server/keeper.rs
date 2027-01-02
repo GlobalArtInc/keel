@@ -404,6 +404,82 @@ fn a_reboot_during_an_adoption_never_leaves_the_two_containers_running_together(
 }
 
 #[test]
+fn a_new_container_waits_until_podman_has_raised_the_others_and_no_longer_than_its_limit() {
+    for (engine, ends) in [("podman", true), ("podman", false), ("docker", false)] {
+        let room = match engine {
+            "podman" => shop_on_podman(),
+            _ => shop(),
+        };
+        let first = one_more(&room, 1, "magazine", "always");
+        let id = room.fake.world().id_of(&first);
+        let request: UpdateStart = asked(json!({ "op": op(2), "id": id, "digest": DIGESTS[1] }));
+        room.server().update_start(&request).unwrap();
+        fall(&room, SECOND, 0);
+        let (parked, policy) = (&id, json!({ "Name": "always", "MaximumRetryCount": 0 }));
+        room.fake.world().containers.get_mut(parked).unwrap()["HostConfig"]["RestartPolicy"] =
+            policy;
+        room.ports.is_raising.store(true, Ordering::SeqCst);
+        boot(&room, "two");
+        let time = Time::default();
+        let mut driver = begin(&room, &time).unwrap().driver();
+        driver.round();
+        if engine == "docker" {
+            assert_eq!(room.fake.world().running(), [SECOND]);
+            continue;
+        }
+        assert!(room.fake.world().running().is_empty());
+        assert_eq!(step(&room, 2).unwrap(), (Some("start".to_owned()), None));
+        if ends {
+            room.ports.is_raising.store(false, Ordering::SeqCst);
+            set_running(
+                room.fake.world().containers.get_mut(parked).unwrap(),
+                true,
+                0,
+            );
+            time.pass(Duration::from_secs(5));
+        } else {
+            time.pass(Duration::from_secs(85));
+            driver.round();
+            assert!(room.fake.world().running().is_empty());
+            time.pass(Duration::from_secs(5));
+        }
+        driver.round();
+        assert_eq!(room.fake.world().running(), [SECOND], "{engine} {ends}");
+        assert_eq!(step(&room, 2).unwrap(), (Some("check".to_owned()), None));
+    }
+}
+
+#[test]
+fn a_new_container_is_raised_while_the_previous_one_cannot_be_removed() {
+    let room = shop();
+    take_over(&room);
+    room.fake.world().refusing = Some(("remove", PARKED.to_owned()));
+    boot(&room, "one");
+    let time = Time::default();
+    let mut keeper = begin(&room, &time).unwrap();
+    let mut driver = keeper.driver();
+    time.pass(Duration::from_secs(70));
+    driver.round();
+    assert_eq!(step(&room, 1).unwrap(), (Some("commit".to_owned()), None));
+    fall(&room, TAKEN, 1);
+    keeper.pass();
+    assert_eq!(room.fake.world().running(), [TAKEN]);
+
+    fall(&room, TAKEN, 1);
+    set_state(&room, PARKED, true);
+    time.pass(HALF_A_MINUTE);
+    keeper.pass();
+    assert_eq!(room.fake.world().running(), [PARKED]);
+    driver.round();
+    assert!(room.fake.world().running().is_empty());
+    keeper.pass();
+    time.pass(Duration::from_secs(5));
+    keeper.pass();
+    assert_eq!(room.fake.world().running(), [TAKEN]);
+    assert_eq!(step(&room, 1).unwrap(), (Some("commit".to_owned()), None));
+}
+
+#[test]
 fn a_way_back_that_is_stuck_is_tried_again_and_becomes_a_problem() {
     let room = shop();
     let id = own(&room);
