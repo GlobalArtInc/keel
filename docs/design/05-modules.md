@@ -3699,8 +3699,10 @@ The look itself sends nothing to the node, but it does not leave a machine on th
 whose account or an account above it is not active. Such a machine is found running after the panel fell in the middle
 of a suspension, after the node refused to power it off, or when somebody started it on the node. The look opens an
 ordinary operation `stop` without a principal, whatever the state to the panel was, and `want` is `stopped`. After a
-`stop` the node refused it waits 15 minutes before the next one, so a node that keeps refusing does not fill the
-history. Nothing is opened while the node goes down, since that ends its machines anyway.
+`stop` the node refused it waits 15 minutes before the next one, so a node that keeps refusing gets an attempt every 15
+minutes, and each of them stays in the history. Nothing is opened while the node goes down, since that ends its machines
+anyway. A machine whose deletion was not finished is left out of the look, so it is not powered off either when it
+may not run.
 
 A node with many machines may need longer than two minutes to end them before it starts again. While its answer says
 that it is going down, `stopping`, the look changes no `want` and clears `off_seen_at`, also the one of a machine that
