@@ -73,6 +73,10 @@ case $1 in
     [ "$1" != reset-failed ] || : >"$system/worn"
     [ "$(cat "$system/worn")" != "$unit" ] || exit 1
     [ "$(cat "$system/broken")" != "$unit" ] || exit 1
+    if [ "$1" = enable ]; then
+      : >"$system/on/$unit"
+      : >"$system/up/$unit"
+    fi
     [ "$1" = disable ] || exit 0
     rm -f "$system/on/$unit"
     [ "$2" != --now ] || rm -f "$system/up/$unit"
@@ -99,6 +103,8 @@ const ADDRESS: &str =
 const MACHINE: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const HOLD: &str = "apt-mark hold libvirt-clients libvirt-daemon libvirt-daemon-driver-qemu qemu-system-x86 qemu-utils";
 const RESTART: &str = "systemctl restart keel-privileged.service";
+const RELOAD: &str = "systemctl daemon-reload";
+const ENABLE: &str = "systemctl enable --now keel-vm-guests.service";
 
 type Tree = BTreeMap<PathBuf, (u32, Vec<u8>)>;
 
@@ -125,7 +131,12 @@ impl Room {
             _temporary: temporary,
             _alone: alone,
         };
-        for folder in ["run", "etc/apt/preferences.d", "etc/apt/sources.list.d"] {
+        for folder in [
+            "run",
+            "etc/apt/preferences.d",
+            "etc/apt/sources.list.d",
+            "etc/systemd/system",
+        ] {
             fs::create_dir_all(room.path(folder)).unwrap();
         }
         for (name, script) in PROGRAMS {
@@ -173,7 +184,8 @@ impl Room {
             })
             .collect();
         self.put("system/packages", &packages);
-        for unit in [GUESTS, FROM_THE_NETWORK[0]] {
+        self.put(UNIT, UNIT_TEXT);
+        for unit in [GUESTS, FROM_THE_NETWORK[0], ASKS_THE_GUESTS] {
             self.put(&format!("system/on/{unit}"), "");
             self.put(&format!("system/up/{unit}"), "");
         }
@@ -349,9 +361,12 @@ fn a_check_tells_the_whole_way_and_changes_nothing_and_neither_does_a_repeat() {
         "systemctl restart libvirtd.service",
         "systemctl disable --now libvirt-guests.service",
         HOLD,
+        RELOAD,
+        ENABLE,
         RESTART,
     ];
     assert_eq!(room.log(), log);
+    assert_eq!(room.read(UNIT), UNIT_TEXT);
 
     let ready = room.tree("");
     assert_eq!(room.run(), ["nothing to change"]);
@@ -520,6 +535,26 @@ fn libvirt_leaves_the_own_machines_to_the_panel_and_a_running_one_is_not_stopped
         assert_eq!(room.log(), log);
         let left = room.hypervisor.domain(machine.id).unwrap();
         assert_eq!((left.state, left.autostart), (state_of_it, false));
+        assert_eq!(room.run().last().unwrap(), "nothing to change");
+    }
+}
+
+#[test]
+fn the_unit_that_asks_the_guests_is_put_right_beside_machines_of_others_too() {
+    for (path, log) in [
+        (UNIT.to_owned(), vec![RELOAD]),
+        (format!("system/on/{ASKS_THE_GUESTS}"), vec![RELOAD, ENABLE]),
+        (format!("system/up/{ASKS_THE_GUESTS}"), vec![RELOAD, ENABLE]),
+    ] {
+        let room = Room::ready();
+        room.installed();
+        room.machine(DomainState::Running);
+        room.run();
+        fs::remove_file(room.path("log")).unwrap();
+        fs::remove_file(room.path(&path)).unwrap();
+        room.run();
+        assert_eq!(room.log(), log, "{path}");
+        assert_eq!(room.read(UNIT), UNIT_TEXT);
         assert_eq!(room.run().last().unwrap(), "nothing to change");
     }
 }

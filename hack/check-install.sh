@@ -245,6 +245,9 @@ check "install.sh installs the link of a node from the release" grep -qF 'instal
 check "install.sh names the unit of the link" grep -qxF 'LINK_UNIT=keel-link.service' deploy/install.sh
 check "install.sh neither enables nor starts the link of a node" test -z "$(grep -E 'systemctl .*(LINK_UNIT|keel-link)|^ENABLED_UNITS=.*keel-link' deploy/install.sh)"
 check "uninstall.sh removes the link of a node" grep -qE '^UNITS=\(.*\bkeel-link\.service\b' deploy/uninstall.sh
+check "uninstall.sh removes the unit of the guests" grep -qE '^UNITS=\(.*\bkeel-vm-guests\.service\b' deploy/uninstall.sh
+check "keel-vm-guests.service asks the guests when it stops and has more time than they do" test "$(unit_value keel-vm-guests.service ExecStop) $(unit_value keel-vm-guests.service TimeoutStopSec)" = "/opt/keel/bin/current vm shutdown 210"
+check "keel-vm-guests.service stops before the panel, the agent and the link of a node" grep -qxF 'After=keel.service keel-link.service keel-privileged.service' deploy/systemd/keel-vm-guests.service
 check "install.sh enables the listed units" grep -qF 'systemctl enable "${ENABLED_UNITS[@]}"' deploy/install.sh
 check "install.sh installs every listed unit into the unit directory" grep -qF 'install -m 0644 -o root -g root "$OPT/versions/$version/deploy/systemd/$unit" "$UNIT_DIR/$unit"' deploy/install.sh
 check "install.sh starts the privileged unit and the update trigger" grep -qF 'systemctl start keel-privileged.service keel-update.path' deploy/install.sh
@@ -374,7 +377,7 @@ done
 
 for unit in deploy/systemd/*.service; do
   case ${unit##*/} in
-    keel-podman.service | keel-guard.service | keel-mail-filter.service) continue ;;
+    keel-podman.service | keel-guard.service | keel-mail-filter.service | keel-vm-guests.service) continue ;;
   esac
   line=$(sed -nE 's|^ExecStart=/opt/keel/bin/current (.*)$|\1|p' "$unit")
   check "$unit starts a subcommand of the binary" test -n "$line"

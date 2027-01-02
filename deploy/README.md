@@ -290,6 +290,7 @@ prepares them again. The same goes for what `keel vm setup` did with `--product 
 | `keel-update.service` | root | `keel privileged update --from-request`, the root half of an update |
 | `keel-link.service` | `keel` | `keel link`, on a node of a cluster alone: the link to its panel; off until `keel agent enroll` |
 | `keel-mail-filter.service` | `keel-mail-filter` | rspamd with the configuration of keel: the signer of the mail the programs of the server send; off until `keel panel setup mail` |
+| `keel-vm-guests.service` | root | nothing while the server is up; when it goes down, `keel vm shutdown`, which asks the guests of KeelVM to shut down; off until `keel vm setup` |
 
 After the installer exits, `keel privileged` is the only process of keel running as root, which
 `ps -eo user,comm | grep keel` shows.
@@ -1076,6 +1077,9 @@ the versions of the rules stay in `/var/lib/keel-guard`, but nothing loads them:
 starts with the firewall off, and it is turned on in the panel, with its trial. `--purge` removes them.
 The script warns when `nft` fails or does not answer. The package `nftables` stays.
 
+The machines of KeelVM run on after both, and `keel-vm-guests.service` is removed: nobody asks their guests to shut
+down any more when the server does, so turn them off first or run `systemctl enable --now libvirt-guests` afterwards.
+
 ## The firewall
 
 A build of keel with the feature `guard` carries KeelGuard; no release does yet. Turning the product on in
@@ -1150,7 +1154,7 @@ setup that stopped leaves behind:
 
 - nothing but the panel, when it refused before its first change, as it does beside an older libvirt;
 - otherwise what it did until then: `keel-vm.sources` and the pin `keel-vm` in `/etc/apt`, the packages of
-  libvirt and QEMU and their hold, `libvirt-guests` switched off, prepared storages, the section `vm` in
+  libvirt and QEMU and their hold, `libvirt-guests` switched off, `keel-vm-guests.service`, prepared storages, the section `vm` in
   `agent.yaml` and the file as it was before. The same command goes on from there.
 
 ```
@@ -1168,6 +1172,8 @@ keel vm setup --bridge br0:untagged:120,200-299          # names a bridge and th
 - Without a volume or a bridge the command still ends well and says what to add. When anything else is missing
   after its work, such as the isolation of the machines, it ends with an error.
 - Proxmox VE is refused, although it is a Debian 13: it keeps machines and packages of its own.
+- When the server goes down or restarts, `keel-vm-guests.service` asks the guests of KeelVM to shut down and waits for
+  them, 3 minutes at most. `journalctl -b -1 -u keel-vm-guests` names those that did not.
 - Machines libvirt keeps for somebody else are not touched. The command then also leaves `libvirt-guests`,
   the autostart and `apt-mark hold` alone and says so.
 - A libvirt older than 12.8.0 is not upgraded; the command stops before it changes anything and prints the

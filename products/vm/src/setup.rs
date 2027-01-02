@@ -45,6 +45,9 @@ const FORGET_THE_STARTS: [&str; 5] = [
     "libvirtd-admin.socket",
 ];
 const GUESTS: &str = "libvirt-guests.service";
+const ASKS_THE_GUESTS: &str = "keel-vm-guests.service";
+const UNIT: &str = "/etc/systemd/system/keel-vm-guests.service";
+const UNIT_TEXT: &str = include_str!("../../../deploy/systemd/keel-vm-guests.service");
 const FROM_THE_NETWORK: [&str; 2] = ["libvirtd-tcp.socket", "libvirtd-tls.socket"];
 const KEPT: &str = "/etc/keel/agent.yaml.before-vm";
 const OS_RELEASE: &str = "/etc/os-release";
@@ -268,6 +271,7 @@ impl Work<'_> {
             setup.plan(&format!("turn {GUESTS} off"));
             setup.plan("hold the packages of libvirt and QEMU");
         }
+        asks_the_guests(setup)?;
         self.prepared(setup, &after)?;
         if text != before {
             let kept = setup.file(KEPT)?;
@@ -717,6 +721,22 @@ fn restarted(setup: &Setup<'_>) -> Result<(), Fault> {
     }
     setup.done(SYSTEMCTL, &FORGET_THE_STARTS, FOR_A_PROGRAM)?;
     restart()
+}
+
+fn asks_the_guests(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    let unit = setup.file(UNIT)?;
+    let is_written = setup.write(&unit, UNIT_TEXT.as_bytes(), PUBLIC, None)?;
+    let is_ready =
+        is_on(setup, "is-enabled", ASKS_THE_GUESTS)? && is_on(setup, "is-active", ASKS_THE_GUESTS)?;
+    let is_turned_on = !is_ready && setup.plan(&format!("turn {ASKS_THE_GUESTS} on"));
+    if is_turned_on || is_written && !setup.is_check() {
+        setup.done(SYSTEMCTL, &["daemon-reload"], FOR_A_PROGRAM)?;
+    }
+    if is_turned_on {
+        let args = ["enable", "--now", ASKS_THE_GUESTS];
+        setup.done(SYSTEMCTL, &args, FOR_A_PROGRAM)?;
+    }
+    Ok(())
 }
 
 fn is_on(setup: &Setup<'_>, question: &str, unit: &str) -> Result<bool, Fault> {

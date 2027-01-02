@@ -3457,6 +3457,29 @@ the `start` until its number has a final answer and sends the `stop` after that.
 `reset` and `reboot` leave no state behind that tells whether they happened: after a lost answer the repeat
 does them again. `resume` of a machine that runs is a success.
 
+#### When the node goes down
+
+Left to itself systemd kills the QEMU of a machine together with its scope, and the guest loses its power. So
+`keel-vm-guests.service`, which [`keel vm setup`](13-cluster.md#how-a-server-is-prepared-for-machines) writes and turns
+on, goes first and asks the guests. It does nothing while the node is up. Its `ExecStop` is `keel vm shutdown`:
+
+1. it asks systemd whether the node goes down, as `stopping` of the inventory does. When it does not, as at a
+   `systemctl stop` by hand or in `uninstall.sh`, the machines run on and the command ends;
+2. it presses the power button of every machine that runs and has a record of the agent, of all at once. A machine
+   somebody else keeps in libvirt is not touched, and neither is a paused one, whose guest could not answer;
+3. it looks once a second which of them still run, asks those that came up in the meantime and repeats a question that
+   failed. A guest is asked once;
+4. it ends when none runs, or after 180 seconds for all of them together. What is left is named in the journal and
+   loses its power with the node. When libvirt does not answer from the beginning, it gives up after 10 seconds.
+
+The unit is ordered after `keel.service`, `keel-link.service`, `keel-privileged.service`, `libvirtd` and the network, and
+systemd stops units the other way round: all of these work until the guests are off, and the panel hears `stopping` in
+the meantime. libvirt puts the scope of every machine before `virt-guest-shutdown.target`. The unit wants that target and
+comes after it, which keeps systemd from ending a scope until the unit is done.
+
+`libvirt-guests` is not used for it. It asks every machine of libvirt, those of others among them, one after another with
+300 seconds for each. A server where it is on for the machines of somebody else keeps it, and then both ask.
+
 #### The seed
 
 A guest made from an image learns who it is from a small disk, the seed. `vm.seed.write` builds it
