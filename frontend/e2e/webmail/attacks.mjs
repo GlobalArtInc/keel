@@ -52,9 +52,22 @@ function framed(attributes) {
   return frame;
 }
 
+let own;
+
+function held() {
+  if (own.closed) {
+    return 'the window is out of reach';
+  }
+  try {
+    return own.location.href === 'about:blank' ? 'an empty page' : sourceOf(() => own.document);
+  } catch (error) {
+    return String(error);
+  }
+}
+
 async function opened(path, start = path) {
   const first = new URL(start, origin);
-  const own = window.open(first, `hostile-${Math.random()}`);
+  own = window.open(first, `hostile-${Math.random()}`);
   if (start !== path) {
     await eventually(() => own.location.pathname === first.pathname);
     own.location.href = new URL(path, origin);
@@ -211,4 +224,5 @@ globalThis.hostile = {
     }
   },
   opened,
+  held,
 };

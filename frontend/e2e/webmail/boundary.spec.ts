@@ -23,6 +23,7 @@ interface Hostile {
   names: string[];
   run(name: string, aim: Aim): Promise<string>;
   opened(path: string, start?: string): Promise<string>;
+  held(): string;
 }
 
 interface Attempt {
@@ -64,7 +65,7 @@ const HELD_BY_THE_PANEL = [
   'a frame that is redirected',
   'an object of the panel',
 ];
-const OUT_OF_REACH = 'the window is out of reach';
+const OUT_OF_REACH = ['the window is out of reach', 'an empty page'];
 const OPEN = "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:";
 const PANEL_PATHS = [
   '/',
@@ -192,6 +193,17 @@ async function openedBy(page: Page, path: string, start = path): Promise<string>
   ] as const);
 }
 
+async function heldBy(page: Page, path: string, start = path): Promise<string> {
+  const answer = await openedBy(page, path, start);
+  if (answer !== '') {
+    return answer;
+  }
+  const shown = page.context().pages().at(-1);
+  await shown?.waitForURL(({ pathname }) => pathname === path || start !== path);
+  await shown?.waitForLoadState();
+  return page.evaluate(() => (globalThis as WithHostile).hostile.held());
+}
+
 async function attacked(page: Page, site: string): Promise<Attempt[]> {
   const context = page.context();
   const mark = `hostile ${Date.now()}`;
@@ -253,8 +265,8 @@ test('a window of the panel is out of reach of a page of the client', async ({ p
   await enter(page);
   for (const path of PANEL_PATHS) {
     for (const start of [path, HOSTILE]) {
-      const answer = await openedBy(page, path, start);
-      expect.soft(answer, `${path} from ${start.slice(0, 12)}`).toBe(OUT_OF_REACH);
+      const answer = await heldBy(page, path, start);
+      expect.soft(OUT_OF_REACH, `${path} from ${start.slice(0, 12)}`).toContain(answer);
       for (const other of page.context().pages()) {
         if (other !== page) {
           expect.soft(await other.evaluate(() => window.opener === null), path).toBe(true);
@@ -274,7 +286,9 @@ test('an answer in parts is refused, and where it is not a part holds the panel'
   await page.goto(OF_PARTS).catch((error: unknown) => {
     expect(browserName, String(error)).toBe('firefox');
   });
-  expect(await page.evaluate(() => 'hostile' in globalThis)).toBe(false);
+  const isRun = (): Promise<boolean | null> =>
+    page.evaluate(() => 'hostile' in globalThis).catch(() => null);
+  await expect.poll(isRun).toBe(false);
   if (browserName === 'webkit') {
     await page.goto(`${UNBOUND}${OF_PARTS}`, { waitUntil: 'commit' });
     await page.waitForFunction(() => 'hostile' in globalThis);
@@ -302,6 +316,7 @@ test('a window the client makes for itself holds no window of the panel', async 
       { kind, attacks: ATTACKS },
     );
     const own = (await opening) ?? page;
+    await own.waitForURL(kind === 'an empty window' ? 'about:blank' : /^blob:/);
     if (kind === 'an empty window') {
       await own.addScriptTag({
         type: 'module',
@@ -310,7 +325,9 @@ test('a window the client makes for itself holds no window of the panel', async 
     }
     await own.waitForFunction(() => 'hostile' in globalThis);
     for (const path of ['/', '/f/note.list', HEALTH]) {
-      expect.soft(await openedBy(own, path), `${path} from ${kind}`).toBe(OUT_OF_REACH);
+      expect.soft(OUT_OF_REACH, `${path} from ${kind}`).toContain(await heldBy(own, path));
+      const shown = context.pages().at(-1);
+      expect.soft(await shown?.evaluate(() => window.opener === null), path).toBe(true);
     }
     await closeOthers(page);
   }

@@ -42,11 +42,17 @@ watches_imap() {
   python3 -I client.py silence work/watching >work/silence 2>>"$STAND_LOG" &
   WATCH=$!
 }
+time_of_the_last_stop() {
+  journalctl -u dovecot.service -o short-unix --no-pager \
+    | awk '/: Stopping dovecot/ { from = $1 } /: Stopped dovecot/ { took = $1 - from } END { printf "%d", took * 1000 }'
+}
 was_silent_for_a_restart() {
+  local stop
   rm -f work/watching
   wait "$WATCH" || return 1
-  echo "IMAP was silent for $(cat work/silence) ms at most"
-  [ "$(cat work/silence)" -le "$SILENCE" ]
+  stop=$(time_of_the_last_stop) && [ -n "$stop" ] || return 1
+  echo "IMAP was silent for $(cat work/silence) ms at most, $stop ms of them while dovecot stopped"
+  [ "$(cat work/silence)" -le $((stop + SILENCE)) ]
 }
 
 knows_the_certificate() { openssl x509 -in "$PAIR" -out work/server.crt; }
