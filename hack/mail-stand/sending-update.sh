@@ -8,7 +8,7 @@ usage() {
 usage: sending-update.sh
 
 Runs inside the throwaway Debian 13 machine as root. run.sh puts beside it what it puts beside
-update.sh, and sending-lib.sh and client.py.
+update.sh, and sending-lib.sh, webmail-lib.sh and client.py.
 
 The release \$STAND_BEFORE, whose mailboxes only receive, is installed with the product panel. Two
 accounts get two mailboxes each. Then it is updated to the keel of this tree and the unfinished row
@@ -17,7 +17,9 @@ Mail of the components is turned on.
 It says that letters arrive before the update, after it, while Mail is being finished and after that,
 that the panel writes the map of the senders by itself, that the row Mail is unfinished until then, and
 that the mailboxes made before the update send from mail programs after it and their letters are signed,
-and that a user of the system, whom that release lets in, is let in nowhere once Mail is finished.
+that a user of the system, whom that release lets in, is let in nowhere once Mail is finished, that IMAP is
+silent no longer than dovecot restarts meanwhile, that these mailboxes are read in the browser after it, and
+that an update restarts the mail client of the browser and keeps its sessions.
 EOT
 }
 
@@ -37,6 +39,11 @@ fi
 . ./before.sh
 # shellcheck source=hack/mail-stand/sending-lib.sh
 . ./sending-lib.sh
+# shellcheck source=hack/mail-stand/webmail-lib.sh
+. ./webmail-lib.sh
+
+SILENCE=8000
+WATCH=
 
 expect_delivered() {
   mail_of_a
@@ -63,6 +70,28 @@ publishes_what_the_panel_made() {
 has_both_keys() { compgen -G "$KEYS/alpha.test_*.key" && compgen -G "$KEYS/beta.test_*.key"; }
 only_receives() { has_no_sending && [ -z "$(listeners)" ]; }
 has_all_senders() { [ "$(wc -l <"$SENDERS")" = 8 ]; }
+watches_imap() {
+  touch work/watching
+  python3 -I client.py silence work/watching >work/silence 2>>"$STAND_LOG" &
+  WATCH=$!
+}
+was_silent_for_a_restart() {
+  rm -f work/watching
+  wait "$WATCH" || return 1
+  echo "IMAP was silent for $(cat work/silence) ms at most"
+  [ "$(cat work/silence)" -le "$SILENCE" ]
+}
+has_another_process() {
+  local now
+  now=$(client_process)
+  [ "$now" != 0 ] && [ "$now" != "$1" ]
+}
+updates_the_client() {
+  local before
+  before=$(client_process)
+  asks_for_the_update && eventually 180 has_another_process "$before" && eventually 60 is_updated \
+    && [ "$(readlink "/proc/$(client_process)/exe")" = "/opt/keel/versions/$AFTER/keel" ]
+}
 
 scenario() {
   AFTER=$(cat channel/version)
@@ -86,7 +115,10 @@ scenario() {
   verdict P5 "the row Mail after the update" "unfinished, with a button that finishes it" \
     "it is not" eventually 90 is_unfinished
 
-  finished F1 "" || return 0
+  watches_imap
+  finished F1 "" || { rm -f work/watching; return 0; }
+  verdict F1 "IMAP during that task" "silent for $((SILENCE / 1000)) s at most, a restart of dovecot" \
+    "silent for longer" was_silent_for_a_restart
   verdict F2 "the row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
   verdict F2 "the services of the mail programs" "465 and 587 listen" \
     "they are not" has_sending
@@ -110,6 +142,13 @@ scenario() {
   verdict F4 "IMAP on 993" "the same certificate, and the five folders with their use, subscribed" \
     "it is not" has_the_folders box@beta.test
   expect_delivered M3 "a letter of a program after that"
+  must W1 "a mailbox made before the update, at the page of the panel" "signed in" "it is not" \
+    signs_in_the_browser box@beta.test || return 0
+  verdict W1 "/webmail/" "the page, with the policy of the client alone" "it is not" shows_the_page
+  verdict W2 "an update while the client runs" "it restarts the client too" "it does not" \
+    updates_the_client
+  verdict W2 "the session of the browser after it" "it goes on" "it does not" eventually 30 is_signed_in
+  expect_delivered M4 "a letter after that update"
   verdict F5 "a second Turn on" "no task, and nothing changes" "it changes something" repeats_quietly
   verdict F5 "a second setup" "it changes no file, no package and restarts nothing" \
     "it changes something" changes_nothing

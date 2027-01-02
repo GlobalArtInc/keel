@@ -14,11 +14,11 @@ SENDS_NOTHING=0.8.0-rc.90
 BEFORE=
 SCENARIO=
 KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/agent.yaml
-  bin/deploy/systemd/keel-mail-filter.service release.pub channel/version channel/beta/manifest.json)
+  bin/deploy/systemd/keel-mail-filter.service bin/deploy/systemd/keel-webmail.service release.pub channel/version channel/beta/manifest.json)
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | --fetch>
+usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | webmail | --fetch>
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
 the mail that the programs of a server send, as the product panel sets it up.
@@ -47,8 +47,12 @@ signer or dovecot is away: see submit.sh.
 sending-update installs keel $SENDS_NOTHING, a release whose mailboxes only receive, or the one
 \$STAND_BEFORE names, updates it as update does and finishes the row Mail: see sending-update.sh.
 
+webmail installs keel of this tree and reads a mailbox through /webmail of the panel: what reaches the mail
+client and what comes back, what its process may touch, what goes on while it is stopped, and what is there
+after a reboot of the machine: see webmail.sh.
+
 It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the products dns and
-panel, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
+panel and with webmail, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
 version that names it) and release.pub, the key the channel is signed with. Output goes to
 \$STAND_OUT: results.md and logs/. --fetch only downloads and verifies the image.
 EOF
@@ -57,7 +61,7 @@ EOF
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
-  fresh|panel|update|sending|submit|sending-update) SCENARIO=$1 ;;
+  fresh|panel|update|sending|submit|sending-update|webmail) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
 esac
 case $SCENARIO in
@@ -148,8 +152,22 @@ answers_ssh "$SSH_PORT" 5 "$!" || {
 }
 copy_stand
 
+run_inside() {
+  inside "STAND_BEFORE=$BEFORE timeout 2400 bash /root/stand/$SCENARIO.sh $*" </dev/null 2>&1 \
+    | tee -a "$OUT/transcript.log"
+}
+
 finished=1
-inside "STAND_BEFORE=$BEFORE timeout 2400 bash /root/stand/$SCENARIO.sh" </dev/null 2>&1 | tee "$OUT/transcript.log" || finished=
+: >"$OUT/transcript.log"
+run_inside || finished=
+if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
+  if ! reboot_machine "$SSH_PORT" 5; then
+    serial_tail "$SERIAL"
+    die "the machine is not back within ${BOOT_WAIT}s after the reboot"
+  fi
+  say "the machine is back after the reboot"
+  run_inside --after-reboot || finished=
+fi
 inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
 if [ -z "$finished" ]; then
   tail -n 80 "$OUT/logs/mail.log" || true

@@ -11,12 +11,14 @@ on:
       - 'deploy/uninstall.sh'
       - 'deploy/agent.yaml'
       - 'deploy/systemd/keel-mail-filter.service'
+      - 'deploy/systemd/keel-webmail.service'
       - 'crates/keel/src/setup.rs'
       - 'crates/keel/src/policy_text.rs'
       - 'crates/keel/src/privileged/**'
       - 'crates/host-agent/src/policy.rs'
       - 'crates/host-agent/src/software/**'
       - 'crates/kernel/src/backup/**'
+      - 'crates/kernel/src/http/mount.rs'
       - 'crates/kernel/src/keel/components/**'
       - 'products/panel/src/setup/**'
       - 'products/panel/crates/hosting-mail/migrations/**'
@@ -110,7 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, panel, update, sending, submit, sending-update]
+        scenario: [fresh, panel, update, sending, submit, sending-update, webmail]
 
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache

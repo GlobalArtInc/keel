@@ -212,7 +212,6 @@ closed_user() {
 keys_and_table() { (cd "$KEYS" && sha256sum -- *.key && sort signers); }
 is_all_back() { diff <(printf '%s\n' "$BEFORE_LOSS") <(keys_and_table); }
 as_keel() { (cd /var/lib/keel && runuser -u keel -- "$KEEL" "$@") >>"$STAND_LOG" 2>&1; }
-panel_answers() { ctl keel.component.list | jq -e 'has("data")'; }
 moves_to_another_server() {
   BEFORE_LOSS=$(keys_and_table)
   as_keel backup --out "$ARCHIVE" || return 1

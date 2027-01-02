@@ -2,6 +2,7 @@ import base64
 import imaplib
 import os
 import smtplib
+import socket
 import ssl
 import sys
 import time
@@ -121,6 +122,26 @@ def enter(login):
     return "let in"
 
 
+def greets():
+    try:
+        with socket.create_connection(("127.0.0.1", 143), timeout=2) as line:
+            return line.recv(64).startswith(b"* OK")
+    except OSError:
+        return False
+
+
+def silence(while_there):
+    heard, longest = time.monotonic(), 0.0
+    while Path(while_there).exists():
+        is_there = greets()
+        now = time.monotonic()
+        longest = max(longest, now - heard)
+        if is_there:
+            heard = now
+        time.sleep(0.1)
+    return round(longest * 1000)
+
+
 def main():
     verb, *args = sys.argv[1:]
     verbs = {
@@ -130,6 +151,7 @@ def main():
         "twice": twice,
         "folders": folders,
         "enter": enter,
+        "silence": silence,
     }
     print(verbs[verb](*args))
 
