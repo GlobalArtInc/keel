@@ -3,11 +3,12 @@ use std::path::Path;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::ConnectionTrait;
-use keel::types::Via;
+use keel::types::{TaskState, Via};
 use keel_hosting_web::api::Sites;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::certificates::{upload, uploaded, with_certificates};
+use crate::publish::account_deleted;
 use crate::remote::execute;
 use crate::support::{
     OLDER_PHP, PHP, Site, create, data, eventually, rows, run_job, state_becomes,
@@ -357,5 +358,46 @@ async fn a_site_being_deleted_gets_no_certificate_and_no_ftp_account() {
         rows(&harness, "SELECT error FROM hosting_certificate").await,
         [REMOVING]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_whose_site_the_agent_does_not_take_down_is_deleted_by_a_repeat() {
+    let site = Site::new();
+    site.check_pairs();
+    let harness = with_certificates(&site).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let domain = "shop.example";
+    let id = hosted(&harness, &user, domain).await;
+    uploaded(&harness, &site, &id, domain).await;
+    assert!(site.pool(domain).is_file());
+
+    site.break_check("nginx", true);
+    assert_eq!(account_deleted(&harness).await, TaskState::Failed);
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT state || ' ' || taken_down || ' ' || (error IS NOT NULL) FROM hosting_site",
+        )
+        .await,
+        ["removing false true"]
+    );
+    assert_eq!(names(&site.path("certs")).len(), 2);
+    let kept = "SELECT domain FROM hosting_certificate";
+    assert_eq!(rows(&harness, kept).await, [domain]);
+
+    site.break_check("nginx", false);
+    assert_eq!(account_deleted(&harness).await, TaskState::Done);
+    for table in ["hosting_site", "hosting_certificate", "hosting_user"] {
+        let left = rows(&harness, &format!("SELECT id FROM {table}")).await;
+        assert!(left.is_empty(), "{table}: {left:?}");
+    }
+    assert!(!site.vhost(domain).exists());
+    assert!(!site.pool(domain).exists());
+    eventually("the files of the certificate go", async || {
+        names(&site.path("certs")).is_empty()
+    })
+    .await;
     harness.finish().await;
 }
