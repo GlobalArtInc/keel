@@ -303,7 +303,9 @@ async fn finished_where(harness: &Harness, which: &str) {
     .await;
     run(
         harness.db(),
-        &format!("UPDATE hosting_site SET target = NULL WHERE {which}"),
+        &format!(
+            "UPDATE hosting_site SET state = 'removing', target = NULL, taken_down = true WHERE {which}"
+        ),
     )
     .await;
     data(harness, "hosting.site.delete", json!({ "ids": site })).await;

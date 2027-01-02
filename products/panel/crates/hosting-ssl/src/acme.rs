@@ -57,9 +57,14 @@ pub(crate) async fn order<P>(
         Err(error) => Err(error),
     };
     for token in &placed {
-        host.fs()
-            .remove(&Dest::new(CHALLENGES, &challenge_file(token)), false)
-            .await?;
+        let file = challenge_file(token);
+        if let Err(error) = host.fs().remove(&Dest::new(CHALLENGES, &file), false).await {
+            tracing::warn!(
+                file,
+                error = %error,
+                "the answer to a challenge of the directory stays on the server"
+            );
+        }
     }
     let (chain, key) = finished?;
     Material::issued(chain, key)

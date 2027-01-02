@@ -25,11 +25,10 @@ struct Expiring {
 
 pub(crate) async fn forget_sites(call: Call<Value>, store: Arc<Store>) -> Result<()> {
     let ids: Vec<Id> = serde_json::from_value(call.params()["ids"].clone())?;
-    let mut ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
     let tx = call.tx()?;
-    let forwarding = call.require::<dyn Sites>()?.forwarding(tx, &ids).await?;
-    ids.retain(|id| !forwarding.contains(id));
-    let gone = drop_rows(tx, certificate::Column::SiteId.is_in(ids)).await?;
+    let taken_down = call.require::<dyn Sites>()?.taken_down(tx, &ids).await?;
+    let gone = drop_rows(tx, certificate::Column::SiteId.is_in(taken_down)).await?;
     drop_after_commit(&call, &store, gone)
 }
 
@@ -39,7 +38,7 @@ pub(crate) fn lifecycle(store: Arc<Store>) -> AccountLifecycle {
         async move {
             let account = call.params().to_string();
             call.require::<dyn Sites>()?
-                .stop_forwarding(origin(call.principal(), call.request_id()), &account)
+                .take_down(origin(call.principal(), call.request_id()), &account)
                 .await?;
             let gone = drop_rows(
                 call.tx()?,

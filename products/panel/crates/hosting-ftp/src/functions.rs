@@ -6,7 +6,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::serde_json;
 use keel::types::ErrorCode;
 use keel_hosting_users::api::HostNaming;
-use keel_hosting_web::api::site_choices;
+use keel_hosting_web::api::{Sites, site_choices};
 
 use crate::host::{Changed, Ftp};
 use crate::names::{self, DIRECTORY, DIRECTORY_MAX, NAME, NAME_MAX, PASSWORD_MAX, PASSWORD_MIN};
@@ -185,6 +185,7 @@ pub(crate) fn create(ftp: Arc<Ftp>) -> FunctionDef {
                     .map_err(|_| KeelError::internal(SITE_ROW).param("site", site.id.as_str()))?;
                 let owner = call.resolve_account(Some(owner)).await?.to_string();
                 let tx = call.tx()?;
+                call.require::<dyn Sites>()?.claim(tx, &params.site).await?;
                 serialise(tx, SERIALISE_ACCOUNT, &owner).await?;
                 let kept = kept(tx, &owner).await?;
                 call.check_limit(LIMIT, kept).await?;

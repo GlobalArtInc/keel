@@ -150,6 +150,7 @@ async fn unfollowed(db: &Db, effects: &Effects) -> Result<Vec<Raise>> {
     let rows = site::Entity::find()
         .filter(site::Column::Id.is_in(ids))
         .filter(site::Column::Suspended.eq(false))
+        .filter(site::Column::State.ne(site::STATE_REMOVING))
         .order_by_asc(site::Column::Domain)
         .all(db)
         .await?;
@@ -194,6 +195,7 @@ async fn raises(db: &Db, mut reasons: BTreeMap<String, String>) -> Result<Vec<Ra
     }
     let rows = site::Entity::find()
         .filter(site::Column::Id.is_in(reasons.keys().cloned()))
+        .filter(site::Column::State.ne(site::STATE_REMOVING))
         .order_by_asc(site::Column::Domain)
         .all(db)
         .await?;

@@ -86,7 +86,10 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(hooks::problems(Arc::clone(&store)))
         .i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"))
-        .start(move |ctx| async move { started.attach(&ctx) })
+        .start(move |ctx| async move {
+            started.attach(&ctx)?;
+            reissue::interrupted(&ctx, &started).await
+        })
         .ready(move |ctx| async move { confirm::start(&ctx, &comparing) });
     Ok(())
 }

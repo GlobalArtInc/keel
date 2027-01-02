@@ -465,6 +465,12 @@ async fn an_old_prefixed_user_keeps_working_under_bare_names_and_its_site_runs_i
             .await;
         assert_eq!(data(&reply)["deleted"], json!(1), "{function}");
     }
+    eventually("the site of the user is gone", async || {
+        rows(&harness, "SELECT id FROM hosting_site")
+            .await
+            .is_empty()
+    })
+    .await;
     let deleted = harness
         .call(Who::A1, "hosting.user.delete", json!({ "ids": [old] }))
         .await;

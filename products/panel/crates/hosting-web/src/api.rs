@@ -176,7 +176,9 @@ pub trait Sites: Send + Sync {
         origin: Origin,
         sites: &[String],
     ) -> Result<BTreeMap<String, String>>;
-    async fn stop_forwarding(&self, origin: Origin, account: &str) -> Result<()>;
+    async fn claim(&self, db: &Db, site: &Id) -> Result<()>;
+    async fn taken_down(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>>;
+    async fn take_down(&self, origin: Origin, account: &str) -> Result<()>;
     async fn zone_failed(&self, db: &Db, site: &Id, error: Option<&str>) -> Result<()>;
     async fn zone_failures(&self, db: &Db) -> Result<Vec<ZoneFailure>>;
 }

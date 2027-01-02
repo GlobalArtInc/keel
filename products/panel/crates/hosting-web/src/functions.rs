@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use keel::prelude::*;
 use keel::sdk::ServerAddresses;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::sea_orm::sea_query::{Condition, Expr, IntoCondition};
+use keel::sdk::sea_orm::sea_query::{Expr, IntoCondition};
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, NotSet, QueryFilter,
     QuerySelect, Set, Statement,
@@ -15,7 +15,7 @@ use keel::types::Scope;
 use keel_hosting_users::api::{HostingUser, HostingUsers, account_labels};
 
 use crate::api::{Deferred, DnsProvider, SiteCertificates, SiteZone};
-use crate::host::{Effects, Files, Gone, Turn};
+use crate::host::{Effects, Files, Turn};
 use crate::names::{self, ALIASES_MAX, PHP_PATTERN, ROOT_MAX, ROOT_PATTERN};
 use crate::record::{self, Record};
 use crate::target::{self, TARGET_MAX};
@@ -364,6 +364,7 @@ pub(crate) async fn place<P: Send + Sync>(
         server_config: Set(String::new()),
         pool_config: Set(String::new()),
         state: Set(site::STATE_PENDING.to_owned()),
+        taken_down: Set(false),
         error: Set(None),
         zone_error: Set(None),
         created_at: Set(now),
@@ -598,8 +599,7 @@ pub(crate) fn delete(turn: Turn) -> FunctionDef {
                 let now = call.require::<dyn Clock>()?.now();
                 let leaving = leave(tx, now, site::Column::Id.is_in(ids.clone())).await?;
                 let gone = drop_rows(tx, site::Column::Id.is_in(ids)).await?;
-                let deleted = u64::try_from(gone.len() + leaving.len()).unwrap_or(u64::MAX);
-                remove_after_commit(&call, &turn, gone)?;
+                let deleted = gone.saturating_add(u64::try_from(leaving.len()).unwrap_or(u64::MAX));
                 if !leaving.is_empty() {
                     apply_after_commit(&call, &turn, leaving, Files::Keep)?;
                 }
@@ -637,7 +637,7 @@ pub(crate) async fn leave<C: ConnectionTrait>(
         .col_expr(site::Column::Error, Expr::value(None::<String>))
         .col_expr(site::Column::UpdatedAt, Expr::value(now))
         .filter(filter.into_condition())
-        .filter(site::Column::Target.is_not_null())
+        .filter(site::Column::TakenDown.eq(false))
         .exec_with_returning(db)
         .await?;
     Ok(rows.into_iter().map(|row| row.id).collect())
@@ -646,28 +646,13 @@ pub(crate) async fn leave<C: ConnectionTrait>(
 pub(crate) async fn drop_rows<C: ConnectionTrait>(
     db: &C,
     filter: impl IntoCondition,
-) -> Result<Vec<Gone>> {
-    let condition = Condition::all()
-        .add(filter.into_condition())
-        .add(site::Column::Target.is_null());
-    let rows = site::Entity::find()
-        .filter(condition.clone())
-        .all(db)
-        .await?;
-    site::Entity::delete_many()
-        .filter(condition)
+) -> Result<u64> {
+    Ok(site::Entity::delete_many()
+        .filter(filter.into_condition())
+        .filter(site::Column::TakenDown.eq(true))
         .exec(db)
-        .await?;
-    Ok(rows.into_iter().map(Gone::from).collect())
-}
-
-pub(crate) fn remove_after_commit<P>(call: &Call<P>, turn: &Turn, gone: Vec<Gone>) -> Result<()> {
-    if gone.is_empty() {
-        return Ok(());
-    }
-    let effects = Effects::of(call, turn)?;
-    call.after_commit(move |ctx| async move { effects.remove(&ctx, &gone).await });
-    Ok(())
+        .await?
+        .rows_affected)
 }
 
 pub(crate) fn apply_after_commit<P>(

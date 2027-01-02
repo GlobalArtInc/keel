@@ -149,6 +149,32 @@ impl Installer {
         self.sites.render(db, origin, &parse_id(site)?).await
     }
 
+    pub(crate) async fn withdraw(
+        &self,
+        db: &Db,
+        origin: Origin,
+        gone: Vec<certificate::Model>,
+    ) -> Result<()> {
+        let mut kept = Vec::new();
+        let mut first = None;
+        for row in gone {
+            let withdrawn = match self.render(db, origin.clone(), &row.site_id).await {
+                Ok(()) => {
+                    let stems: Vec<String> = row.installed.into_iter().collect();
+                    self.drop_files(origin.clone(), &stems).await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = withdrawn {
+                kept.push(row.domain);
+                first.get_or_insert(error);
+            }
+        }
+        first.map_or(Ok(()), |error| {
+            Err(error.param("certificates", kept.join(", ")))
+        })
+    }
+
     pub(crate) async fn install(
         &self,
         db: &Db,
@@ -239,10 +265,51 @@ impl Installer {
                     .exec(db)
                     .await?;
                 self.fail(db, id, &error).await?;
-                self.drop_files(origin, &[stem]).await?;
+                self.take_back(db, origin, &row.site_id, &row.domain, stem)
+                    .await;
                 Err(error)
             }
         }
+    }
+
+    async fn take_back(&self, db: &Db, origin: Origin, site: &str, domain: &str, stem: String) {
+        if let Err(error) = self.render(db, origin.clone(), site).await {
+            tracing::warn!(
+                domain,
+                error = %error,
+                "the server block of a site was not written again with the certificate it had"
+            );
+        }
+        let dropped = match self.names(db, origin.clone(), site, &stem).await {
+            Ok(false) => self.drop_files(origin, &[stem]).await,
+            Ok(true) => {
+                tracing::error!(
+                    domain,
+                    stem,
+                    "the server block of a site still names the files of a certificate that was not installed, so they stay"
+                );
+                Ok(())
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = dropped {
+            tracing::error!(
+                domain,
+                error = %error,
+                "the files of a certificate that was not installed stay on the server"
+            );
+        }
+    }
+
+    async fn names(&self, db: &Db, origin: Origin, site: &str, stem: &str) -> Result<bool> {
+        let chain = self
+            .store
+            .config()?
+            .cert_path(&format!("{stem}{CHAIN_SUFFIX}"));
+        let served = self.sites.served(db, origin, &parse_id(site)?).await?;
+        Ok(served
+            .and_then(|block| block.pair)
+            .is_some_and(|pair| pair.certificate == chain))
     }
 
     pub(crate) async fn fail(&self, db: &Db, id: &str, error: &KeelError) -> Result<()> {

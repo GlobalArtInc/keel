@@ -327,11 +327,12 @@ async fn deleting_a_site_removes_its_files_and_reloads() {
             format!("systemctl reload php{PHP}-fpm"),
         ]
     );
-    assert!(
+    eventually("the row of the site goes last", async || {
         rows(&harness, "SELECT id FROM hosting_site")
             .await
             .is_empty()
-    );
+    })
+    .await;
     let removed = harness
         .call(Who::A1, "hosting.user.delete", json!({ "ids": [alice] }))
         .await;
