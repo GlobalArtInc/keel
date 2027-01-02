@@ -1,11 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { PhxButtonComponent, PhxSkeletonComponent } from '@globalart/phoenix-ui';
+import {
+  PhxButtonComponent,
+  PhxSkeletonComponent,
+  PhxSparklineComponent,
+} from '@globalart/phoenix-ui';
 import type { StatReading } from './dashboard';
-import { KeelSparklineComponent } from './sparkline.component';
 
 @Component({
   selector: 'keel-home-stat',
-  imports: [KeelSparklineComponent, PhxSkeletonComponent, PhxButtonComponent],
+  imports: [PhxSparklineComponent, PhxSkeletonComponent, PhxButtonComponent],
   template: `
     @let reading = stat();
     @if (error() !== null) {
@@ -29,7 +32,7 @@ import { KeelSparklineComponent } from './sparkline.component';
         }
       </div>
       @if (reading.points.length > 1) {
-        <keel-sparkline class="spark" [points]="reading.points" [label]="sparklineLabel()" />
+        <phx-sparkline class="spark" [values]="reading.points" [label]="sparklineLabel()" />
       }
     } @else {
       <phx-skeleton class="skeleton" [height]="52" />

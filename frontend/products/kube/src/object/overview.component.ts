@@ -1,9 +1,8 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
-import { PhxPanelComponent } from '@globalart/phoenix-ui';
+import { PhxPanelComponent, PhxCommandLineComponent } from '@globalart/phoenix-ui';
 import { KEYS as CONNECT_KEYS } from '../cluster-connect/connect';
-import { KubeCommandComponent } from '../cluster-connect/command.component';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
 import { KubeAboutComponent } from '../shared/about.component';
 import { KubeCardComponent } from '../shared/card.component';
@@ -29,7 +28,7 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
   imports: [
     KubeAboutComponent,
     KubeCardComponent,
-    KubeCommandComponent,
+    PhxCommandLineComponent,
     KubeObjectTableComponent,
     KubePodEventsComponent,
     KubeUnavailableComponent,
@@ -103,7 +102,8 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
           @if (section.id === forwardPlace().section && forward(); as command) {
             <div class="forward">
               <p class="forward-title">{{ t(keys.forward) }}</p>
-              <keel-kube-command
+              <phx-command-line
+                wrap
                 [text]="command"
                 [label]="t(keys.forward)"
                 [copyLabel]="t(connect.copyCommand)"

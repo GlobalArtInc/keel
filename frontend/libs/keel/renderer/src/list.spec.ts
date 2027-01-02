@@ -2065,7 +2065,7 @@ describe('a list whose page carries a notice', () => {
     );
     expect(panel.textContent).toContain('No answer');
     expect(panel.textContent).toContain('The host is silent.');
-    expect(panel.querySelector('.note__code')?.textContent).toBe('systemctl status dock');
+    expect(panel.querySelector('.note__command code')?.textContent).toBe('systemctl status dock');
     expect(panel.querySelector('phx-clipboard')).not.toBeNull();
     must(panel.querySelector<HTMLButtonElement>('button[data-notice-open]'), 'open').click();
     expect(opened).toHaveBeenCalledWith({ screen: 'dns.zone.edit', params: { id: 'z1' } });

@@ -119,7 +119,7 @@ describe('keel-page note', () => {
     const children = [...element.children].map((child) => child.tagName.toLowerCase());
     expect(children).toEqual(['keel-note', 'keel-field']);
     expect(element.querySelector('.note__text')?.textContent).toBe('Run this command');
-    expect(element.querySelector('.note__code')?.textContent).toBe(COMMAND);
+    expect(element.querySelector('.note__command code')?.textContent).toBe(COMMAND);
     const copy = jest.spyOn(TestBed.inject(Clipboard), 'copy').mockReturnValue(true);
     (element.querySelector('phx-clipboard button') as HTMLButtonElement).click();
     expect(copy).toHaveBeenCalledWith(COMMAND);

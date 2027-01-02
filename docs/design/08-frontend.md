@@ -811,8 +811,7 @@ its series function; Apply refetches the report and the charts follow the new an
 applied parameters are not written to the route. The home screen is a page titled Home with a settings menu, a row of tiles
 (`/boot.shortcuts`), a row of `stat` tiles and a grid of cards in two columns, one on a narrow
 screen. A `stat` tile shows its number with the unit (`keel.shell.home.unit.<unit>`), its note
-and a sparkline the shell draws as a small SVG of its own from the points of `stats.series`, since `phx-chart`
-has axes and grid lines and no sparkline form; a missing series leaves the number alone and the
+and a `phx-sparkline` of the points of `stats.series`; a missing series leaves the number alone and the
 sparkline goes on a narrow screen. On a tile that is short of width the sparkline shrinks first, so the
 words beside the number are not broken inside. A card is a `phx-widget-card` with a `phx-skeleton` of its final
 height while it loads and its own error with a retry when its call fails, so one card never takes

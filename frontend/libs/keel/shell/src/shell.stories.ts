@@ -923,7 +923,7 @@ export const Home: Story = {
       'keel-home-stat[data-widget-func="keel.widget.accounts"]',
     );
     await waitFor(() =>
-      expect(accounts?.querySelector('keel-sparkline')).toHaveAttribute('data-points', '3'),
+      expect(accounts?.querySelector('phx-sparkline')).toHaveAttribute('data-points', '3'),
     );
     await expect(accounts?.querySelector('[data-stat-value]')).toHaveTextContent('42');
   },
