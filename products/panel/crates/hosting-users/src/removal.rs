@@ -57,14 +57,17 @@ pub(crate) async fn owe(db: &Db, row: Model) -> Result<()> {
 }
 
 pub(crate) async fn keep(db: &Db, row: &Model) -> Result<()> {
-    Entity::update_many()
-        .col_expr(Column::Uid, Expr::value(row.uid))
-        .col_expr(Column::Home, Expr::value(row.home.clone()))
+    let mut update = Entity::update_many()
         .col_expr(Column::Locked, Expr::value(row.locked))
         .col_expr(Column::Error, Expr::value(row.error.as_str()))
-        .filter(Column::Id.eq(row.id.as_str()))
-        .exec(db)
-        .await?;
+        .filter(Column::Id.eq(row.id.as_str()));
+    if let Some(uid) = row.uid {
+        update = update.col_expr(Column::Uid, Expr::value(uid));
+    }
+    if let Some(home) = &row.home {
+        update = update.col_expr(Column::Home, Expr::value(home.as_str()));
+    }
+    update.exec(db).await?;
     Ok(())
 }
 

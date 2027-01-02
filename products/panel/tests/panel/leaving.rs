@@ -83,6 +83,38 @@ async fn a_deleted_user_keeps_its_name_until_its_account_is_gone() {
 }
 
 #[tokio::test]
+async fn a_user_deleted_while_it_is_made_is_removed_by_the_uid_its_create_hook_wrote_down() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    site.hold("getent");
+    site.break_check("userdel", true);
+    let id = create(&harness, Who::A1, "alice").await;
+    eventually("the agent is asked for the account", async || {
+        site.held("getent")
+    })
+    .await;
+    let deleted = harness
+        .call(Who::A1, "hosting.user.delete", json!({ "ids": [id] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    site.release("getent");
+    eventually("the create hook gives its removal up", async || {
+        let owed = rows(&harness, OWED).await;
+        owed.len() == 1 && owed[0].starts_with("hp_alice true ") && owed[0] != "hp_alice true "
+    })
+    .await;
+    assert!(site.passwd_line("hp_alice").is_some());
+    site.break_check("userdel", false);
+    eventually("the removal is over", async || {
+        rows(&harness, OWED).await.is_empty()
+    })
+    .await;
+    assert!(site.passwd_line("hp_alice").is_none());
+    assert!(!site.home("alice").exists());
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_start_finishes_the_removals_cut_off_before_it_and_spares_an_account_it_is_not_sure_of() {
     let site = Site::new();
     let harness = panel(&site).await;

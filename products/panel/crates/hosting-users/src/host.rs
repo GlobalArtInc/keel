@@ -96,11 +96,11 @@ impl Dropped {
         self.owed.clone()
     }
 
-    fn claim(&self) -> Claim<'_> {
+    fn claim<'a>(&self, owed: &'a removal::Model) -> Claim<'a> {
         if self.pending {
-            Claim::Owed(&self.owed)
+            Claim::Owed(owed)
         } else {
-            Claim::of(self.confirmed, self.owed.home.as_deref())
+            Claim::of(self.confirmed, owed.home.as_deref())
         }
     }
 }
@@ -629,14 +629,7 @@ impl Effects {
         for row in rows {
             let id = row.owed.id.as_str();
             let _turn = self.making.turn(id).lock_owned().await;
-            let parted = match self.making.made(id) {
-                Some(made) => {
-                    let owed = identified(row.owed(), &made);
-                    self.part_with(db, &origin, &owed, Claim::Made(&made)).await
-                }
-                None => self.part_with(db, &origin, &row.owed, row.claim()).await,
-            };
-            match parted {
+            match self.try_removal(db, &origin, row).await {
                 Ok(()) => self.making.forget(id),
                 Err(error) => {
                     not_removed(&row.owed, &error);
@@ -645,6 +638,20 @@ impl Effects {
             }
         }
         first.map_or(Ok(()), Err)
+    }
+
+    async fn try_removal(&self, db: &Db, origin: &Origin, row: &Dropped) -> Result<()> {
+        let id = row.owed.id.as_str();
+        let Some(owed) = removal::find(db, id).await? else {
+            return Ok(());
+        };
+        match self.making.made(id) {
+            Some(made) => {
+                let owed = identified(owed, &made);
+                self.part_with(db, origin, &owed, Claim::Made(&made)).await
+            }
+            None => self.part_with(db, origin, &owed, row.claim(&owed)).await,
+        }
     }
 
     async fn part_with(

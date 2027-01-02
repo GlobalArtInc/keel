@@ -1387,6 +1387,8 @@ name, after the agent has removed the account or has said that there is none. Wh
   up once before the host is asked and once more after the insert, which waits for a deletion under way;
 - nothing is sent for the account unless the row is there, looked up under the lock of the name, so a
   removal that comes late finds nothing to do and never meets the next user of the name;
+- whoever takes the removal up reads the row again once it is its turn, and a uid and a home that are
+  written down are never replaced by unknown ones;
 - a removal that failed is repeated: first by the hook, then by a loop after 5 seconds and ever more
   rarely, every five minutes at most, and by the next start of the panel. The account is locked
   meanwhile, when the host takes the lock. The loop leaves a deletion the hook has not tried yet to
