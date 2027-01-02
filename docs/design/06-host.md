@@ -1409,7 +1409,8 @@ the row. One user the host refuses does not keep the next from its lock. A loop 
 after 5 seconds and then ever more rarely, every five minutes at most. Until then the list of users and
 `hosting.user.get` say `not_locked` beside `suspended`, or `not_unlocked` beside `active`. An account
 the host does not have counts as done, and a user not compared with the host yet waits for the
-comparison. An update from a version without the mark sends the lock of every suspended user once.
+comparison, which marks every user it finds on the host `behind`. An update from a version without the
+mark sends the lock of every suspended user once.
 
 ### MariaDB names and the journal
 

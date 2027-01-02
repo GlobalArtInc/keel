@@ -141,7 +141,9 @@ async fn settle(db: &Db, clock: &dyn Clock, row: &user::Model, standing: Standin
     let error = match standing {
         Standing::Unclear => return Ok(false),
         Standing::Ours(uid) => {
-            let kept = update.col_expr(user::Column::Uid, Expr::value(i64::from(uid)));
+            let kept = update
+                .col_expr(user::Column::Uid, Expr::value(i64::from(uid)))
+                .col_expr(user::Column::Behind, Expr::value(true));
             return Ok(kept.exec(db).await?.rows_affected > 0);
         }
         Standing::Missing => MISSING,

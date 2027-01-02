@@ -140,7 +140,12 @@ async fn users_a_restored_panel_does_not_find_wait_for_a_retry_and_the_others_st
         &format!("UPDATE hosting_user SET uid = {LAST_UID} WHERE id = '{alive}'"),
     )
     .await;
-    let before = changes(&site);
+    let strangers = || {
+        let mut calls = changes(&site);
+        calls.retain(|call| !call.ends_with(" hp_alive"));
+        calls
+    };
+    let before = strangers();
 
     let harness = started_again(harness, &site).await;
     compared(&harness).await;
@@ -170,7 +175,7 @@ async fn users_a_restored_panel_does_not_find_wait_for_a_retry_and_the_others_st
         .await;
     assert_eq!(data(&deleted)["deleted"], 2);
     tokio::time::sleep(SETTLE).await;
-    assert_eq!(changes(&site), before);
+    assert_eq!(strangers(), before);
     assert_eq!(rows(&harness, sites).await, ["gone.example.org active"]);
     assert!(site.vhost("gone.example.org").exists());
 
@@ -181,6 +186,40 @@ async fn users_a_restored_panel_does_not_find_wait_for_a_retry_and_the_others_st
     assert_eq!(
         rows(&harness, USERS).await,
         ["hp_alive active - true true", "hp_gone active - true true"]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restored_user_is_locked_or_unlocked_as_the_copy_says_whatever_the_host_holds() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    made(&harness, "closed").await;
+    made(&harness, "open").await;
+    execute(
+        &harness,
+        "UPDATE hosting_user SET state = 'suspended' WHERE name = 'hp_closed'",
+    )
+    .await;
+    fs::write(site.path("locked-hp_open"), "").expect("the lock the copy does not know");
+    forget_as_the_restore_does(&harness).await;
+
+    let harness = started_again(harness, &site).await;
+    eventually("the host holds the states of the copy", async || {
+        site.locked("hp_closed") && !site.locked("hp_open")
+    })
+    .await;
+    let behind = "SELECT name FROM hosting_user WHERE behind";
+    eventually("nothing is left to send", async || {
+        rows(&harness, behind).await.is_empty()
+    })
+    .await;
+    assert_eq!(
+        rows(&harness, USERS).await,
+        [
+            "hp_closed suspended - true true",
+            "hp_open active - true true",
+        ]
     );
     harness.finish().await;
 }

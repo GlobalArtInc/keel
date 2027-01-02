@@ -1803,7 +1803,7 @@ server yet (`hosting.user.hint.notFound`).
 
 | On the host | The row |
 |-------------|---------|
-| an account in the uid range with the home of the row | keeps its state and takes the `uid` of the host |
+| an account in the uid range with the home of the row | keeps its state and takes the `uid` of the host; its lock or unlock is sent again, since the account may have been locked or unlocked after the copy |
 | no account | `error` with `hosting.user.error.missing`; "Retry" creates the account with an empty home |
 | an account outside the uid range or with another home, or a group of that name outside the range | `error` with `hosting.user.error.taken`; nothing is applied to that account, and it stays when the row is deleted |
 | no answer, or an error in place of the list | stays as it is and is compared again after 2 seconds and then more rarely, up to every 5 minutes |
@@ -1819,7 +1819,7 @@ seconds ([06-host.md](06-host.md)).
 
 The log names the number of unclear rows and the first of them, once for as long as the same rows are
 unclear. An account whose home was put back is taken again by "Retry", by the first row of
-the table. The comparison creates and removes nothing on the host, and a row that changed meanwhile is read
+the table. The comparison itself changes nothing on the host, and a row that changed meanwhile is read
 again. A row deleted before it is compared, alone or with its account, takes the account on the host
 with it only when the agent names one in the uid range with the home of the row; a suspension, a
 resumption and a new shell reach the host before the comparison under the same condition. A user the
