@@ -95,6 +95,8 @@ whole directory is copied; a release archive carries all of them under `deploy/`
 
 ## Installing a node
 
+This part is not in the released builds yet.
+
 The panel shows the command when it invites a node:
 
 ```
@@ -437,8 +439,9 @@ of them while its `packages` are a list a release shipped, and otherwise only th
 names. `deny` is stronger than both, in every file: with `software: { deny: [containers] }`, or `deny:
 [containers]` beside `allow`, nobody installs Podman from the panel. An agent of an earlier release does
 not read a file with `deny` or with `containers`, `guard` or `ssh` in `allow`, so take them out before going back to one;
-an agent before 0.8.0 does not read the key `software` at all. The file has no secret and travels
-verbatim in the support bundle.
+an agent before 0.8.0 does not read the key `software` at all. Nor does it read a file whose section
+`panel` has `names`, `home_roots` or `home_group`, so take these three out too before going back to
+one. The file has no secret and travels verbatim in the support bundle.
 
 ## Running KeelDNS
 

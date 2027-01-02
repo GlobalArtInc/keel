@@ -1303,6 +1303,13 @@ that is signed and has not expired. After an update three versions stay on the h
 one, the previous one and the newest of the others. Older versions do
 not stay, and an update never returns to a version older than the previous one.
 
+The first update from 0.6.2 is carried out by the updater of 0.6.2, which does not return to the
+previous version by itself. If the panel does not open after it, return from the server, as root:
+
+```
+/opt/keel/bin/current privileged update rollback
+```
+
 After an update the panel writes the files `keel-panel-*.conf` of the sites anew, for nginx and php-fpm.
 Lines added to them by hand are not kept: before the update move them into the configuration of the site
 or into a template of your own. A `panel/nginx-site.conf.j2` of your own under `/etc/keel/templates` stays
