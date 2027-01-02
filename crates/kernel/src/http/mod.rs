@@ -302,6 +302,7 @@ impl Http {
             .fold(router, |router, mount| {
                 router.merge(Mounted::new(mount, &self.state).routes())
             })
+            .layer(middleware::map_response(reply::apart))
             .layer(middleware::from_fn(reply::request_id))
             .with_state(self.state.clone())
     }

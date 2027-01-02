@@ -51,7 +51,12 @@ every first-party product, with the one shell build embedded:
   frame-ancestors 'none'; base-uri 'self'; form-action 'self'`, `X-Content-Type-Options: nosniff`
   and `Referrer-Policy: same-origin`, and the shell carries no inline script: the phoenix theme
   boot script is written to `dist/shell/theme-boot.js` from the library's constant and loaded from
-  the head. `nosniff` is set on every asset answer.
+  the head. `nosniff` is set on every asset answer. Every other answer of the kernel that has no
+  policy of its own, such as one of `/api`, `/healthz`, `/readyz` or `/mcp` and a script, carries
+  `default-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`, so none of them
+  becomes a document with the rights of the panel. No answer carries `Cross-Origin-Opener-Policy`: the
+  page of another service under a path ("A path of another service") has `same-origin`, and the same
+  value here would give it a hold of the window of the panel.
 - No C libraries. CI checks the binary with `ldd`: systemd is driven by executing `systemctl`
   rather than through D-Bus, SFTP is done with russh, and there is no libssh2, openssl or
   librdkafka. Any C dependency breaks the static musl build, so "no C libraries" is a rule backed
@@ -1067,7 +1072,8 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
 - The path and the query go on as they came. `GET`, `HEAD` and `POST` pass, anything else is a `405`.
 - The service gets one `Host` and one `X-Real-IP`. Both follow the rules above, so behind a trusted proxy they
   are the name and the address of the visitor. A request without a single valid name or without an address is a
-  `400`. What the browser sent as `X-Real-IP`, `Forwarded`, `X-Forwarded-*`, `Authorization`, `Upgrade` or a
+  `400`. The name goes into a policy, so it is letters, digits, dots and dashes with a port or without one,
+  an IPv4 address included; an IPv6 address in brackets, which no policy can hold, is a `421`. What the browser sent as `X-Real-IP`, `Forwarded`, `X-Forwarded-*`, `Authorization`, `Upgrade` or a
   header of the connection is dropped.
 - Before a byte is sent the kernel looks who listens. The service owns the directory of its socket and can put
   anything in its place, also a link to a socket of keel that takes commands from the user `keel`. So the
@@ -1078,9 +1084,9 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
 - Of the cookies only those the mount names pass, in both directions. The session of the panel never does, even
   when a mount names it.
 - An answer is passed on as it comes, neither collected nor compressed, with its own `Cache-Control` and
-  `Content-Security-Policy`; the panel adds none. `Clear-Site-Data`, `Strict-Transport-Security`, `Alt-Svc`,
-  `Service-Worker-Allowed`, `NEL`, `Report-To` and `Reporting-Endpoints` are dropped, since they would speak for
-  the whole site.
+  `Content-Security-Policy`. `Clear-Site-Data`, `Strict-Transport-Security`, `Alt-Svc`,
+  `Service-Worker-Allowed`, `NEL`, `Report-To`, `Reporting-Endpoints` and
+  `Cross-Origin-Opener-Policy-Report-Only` are dropped, since they would speak for the whole site.
 - Every request has a connection of its own, which ends when the browser leaves. The body of a request is read
   whole first, within 10 seconds. The service has 2 seconds to take the connection, 35 to begin its answer and
   60 between two parts of it.
@@ -1092,6 +1098,43 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
   `Retry-After: 5`. A stop of `keel serve` ends the answers that are still on their way at once.
 - The log names the mount and what went wrong, never a cookie, a query or a body. A service that does not run
   is a line at debug level, since its own journal tells more and every request would repeat it.
+
+The service shares the origin of the panel, so a page of it could call the panel with the session of the
+administrator who has it open. A service that was broken into may send any page, script and header under its
+path. The kernel therefore sets the bounds, and the service cannot take them away. With `<own>` for
+`https://<host><path>/`, where `<host>` is the one the service was told:
+
+- Every answer of the service, whatever its status and type, gets a second `Content-Security-Policy`:
+  `default-src <own>; script-src <own>; style-src <own> 'unsafe-inline'; img-src <own> data: blob:;
+  connect-src <own>; frame-src <own>; worker-src 'none'; object-src 'none'; form-action <own>;
+  base-uri 'none'; frame-ancestors 'self'`. That of the service stays, and both hold. One that names
+  `report-uri` is dropped: a browser posts its report with the session to any path, and no policy forbids it.
+- `Cross-Origin-Opener-Policy: same-origin` and `Permissions-Policy: publickey-credentials-get=(),
+  publickey-credentials-create=()` take the place of what the service sent. The first cuts the tie between a
+  window of the service and one of the panel, whoever opens the other.
+- A redirect passes only with a single `Location` that is the path of the mount with a `/` at its end, letter
+  for letter, since a browser does not compare the path with a policy any more once it was redirected. `304` is
+  not one. Any other is a `503`.
+- A request with the header `Service-Worker` is a `403` and does not reach the service: a worker would answer
+  for pages without these headers.
+- A refusal of the kernel itself carries `default-src 'none'; form-action 'none'; base-uri 'none';
+  frame-ancestors 'none'; sandbox`.
+
+`hack/webmail-e2e.sh` puts a hostile service on the socket and proves this in Chromium, Firefox and WebKit.
+Headers do not bound everything. What is left, and only another name or port would close:
+
+- A page of the service can look like the sign-in of the panel and show any address of it, and a password
+  manager may fill it in. Of passkeys only Chromium knows the policy, and not in an empty window the page opens;
+  the person still has to confirm.
+- `localStorage`, `sessionStorage` of the same tab and the state of its history are shared. The panel keeps its
+  looks, its open tabs, the tasks it follows and a sign-in through an outside service that is under way there.
+  It reads them as foreign input: none of it gives a right, and the service at the other end ties such a sign-in to
+  the person and the session.
+- A page can push the session cookie out with hundreds of its own and put another in its place. It can only put
+  one it knows, so the person ends up signed out or in the account of somebody else, as after a link to
+  `/logout` or to `/login?key=…`; it reads and uses none of the panel's own.
+- A reverse proxy that decodes `%2f` before it passes a path on makes `/webmail/..%2fapi` a path of the panel
+  ("Running KeelPanel" in `deploy/README.md`).
 
 Sign-in through an outside service and passkeys need the setting `auth.shell_url`: an `https`
 address, the only source of the return address a provider is given and of the relying party of a

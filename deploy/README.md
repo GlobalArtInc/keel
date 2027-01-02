@@ -929,8 +929,23 @@ addresses, so a host reached by another address gets a name warning as well. A `
 `trusted_proxies` in `config.yaml` lists the proxy addresses, and the proxy speaks TLS to the
 listener with the certificate or its own trust. The entry is required: a proxy left out of the list
 counts as one client, so everybody behind it shares the places of one address, at most 57 connections
-and 16 bodies of calls without a sign-in at the same time, and the panel turns the rest away. The
-setup link the installer printed creates the first administrator and signs them in; the same login
+and 16 bodies of calls without a sign-in at the same time, and the panel turns the rest away. Where
+mailboxes are read in the browser, such a proxy has to leave the path as it came and to name the host with
+the port the visitor sees. In nginx that is a `proxy_pass` without a path, and `Host` or
+`X-Forwarded-Host` from `$http_host`:
+
+```nginx
+location / {
+    proxy_pass https://127.0.0.1:1500;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+With a path in `proxy_pass` nginx decodes `%2f`, and a broken-into mail client could then reach the calls of
+the panel from its page; a wrong name only leaves that page empty.
+
+The setup link the installer printed creates the first administrator and signs them in; the same login
 over the API afterwards:
 
 ```

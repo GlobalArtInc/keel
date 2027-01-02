@@ -10,8 +10,8 @@ use axum::Router;
 use axum::body::{Body, BodyDataStream, Bytes, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{
-    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY, COOKIE, HOST, RETRY_AFTER,
-    SET_COOKIE,
+    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY,
+    COOKIE, HOST, LOCATION, RETRY_AFTER, SET_COOKIE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, request, response};
 use axum::response::Response;
@@ -39,7 +39,14 @@ const METHODS: [Method; 3] = [Method::GET, Method::HEAD, Method::POST];
 const ALLOWED: &str = "GET, HEAD, POST";
 const AGAIN_AFTER: &str = "5";
 const NO_STORE: &str = "no-store";
-const NOTHING: &str = "default-src 'none'";
+const NOTHING: &str = "default-src 'none'; form-action 'none'; base-uri 'none'; \
+    frame-ancestors 'none'; sandbox";
+const OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
+const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
+const ITS_OWN_WINDOWS: &str = "same-origin";
+const NO_KEYS: &str = "publickey-credentials-get=(), publickey-credentials-create=()";
+const SERVICE_WORKER: HeaderName = HeaderName::from_static("service-worker");
+const REPORT_URI: &[u8] = b"report-uri";
 const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED: &str = "x-forwarded-";
 const ROOT: u32 = 0;
@@ -65,9 +72,10 @@ const NOT_ASKED: [&str; 7] = [
     "host",
     "x-real-ip",
 ];
-const OF_THE_WHOLE_SITE: [&str; 7] = [
+const OF_THE_WHOLE_SITE: [&str; 8] = [
     "alt-svc",
     "clear-site-data",
+    "cross-origin-opener-policy-report-only",
     "nel",
     "report-to",
     "reporting-endpoints",
@@ -120,6 +128,10 @@ enum Refusal {
     Method,
     #[error("the address or the name the request came to is not known")]
     Unknown,
+    #[error("the name the request came to is an address no policy can hold")]
+    Unnameable,
+    #[error("the request is for the script of a service worker")]
+    Worker,
     #[error("the body of the request is over the limit or broke off")]
     TooLarge,
     #[error("the body of the request did not come in time")]
@@ -142,11 +154,13 @@ enum Refusal {
     Broken(#[source] hyper::Error),
     #[error("the answer wants another protocol")]
     Switching,
+    #[error("the answer leads out of the mount")]
+    Elsewhere,
 }
 
 struct Visitor {
     address: IpAddr,
-    host: HeaderValue,
+    host: String,
 }
 
 struct Line {
@@ -191,7 +205,11 @@ impl Mounted {
         if !METHODS.contains(&head.method) {
             return Err(Refusal::Method);
         }
+        if head.headers.contains_key(SERVICE_WORKER) {
+            return Err(Refusal::Worker);
+        }
         let visitor = self.visitor(&head)?;
+        let policy = self.mount.policy(&visitor.host)?;
         let seat = self.seats.seat(visitor.address).ok_or(Refusal::Full)?;
         let mut drained = self.readiness.drained();
         let (answer, line) = tokio::select! {
@@ -203,6 +221,9 @@ impl Mounted {
         if head.status.is_informational() {
             return Err(Refusal::Switching);
         }
+        if !self.mount.keeps(&head) {
+            return Err(Refusal::Elsewhere);
+        }
         let relay = Relay {
             chunks: Body::new(body).into_data_stream(),
             drained,
@@ -210,7 +231,7 @@ impl Mounted {
             _line: line,
             _seat: seat,
         };
-        Ok(self.mount.dressed(&head, relay.into_body()))
+        Ok(self.mount.dressed(&head, policy, relay.into_body()))
     }
 
     fn visitor(&self, head: &request::Parts) -> Result<Visitor, Refusal> {
@@ -218,12 +239,15 @@ impl Mounted {
         let is_named_once = head.headers.get_all(HOST).iter().count() < 2;
         let host = proxy::authority(&head.headers, &head.uri, is_trusted)
             .filter(|host| is_named_once && proxy::is_authority(host))
-            .and_then(|host| HeaderValue::from_str(host).ok());
+            .ok_or(Refusal::Unknown)?;
+        if host.starts_with('[') {
+            return Err(Refusal::Unnameable);
+        }
         let address = proxy::address_behind(&head.headers, &head.extensions, &self.trusted);
-        match (address, host) {
-            (Some(address), Some(host)) => Ok(Visitor {
+        match address {
+            Some(address) if is_plain(host) => Ok(Visitor {
                 address: address.to_canonical(),
-                host,
+                host: host.to_owned(),
             }),
             _ => Err(Refusal::Unknown),
         }
@@ -291,7 +315,8 @@ impl Mount {
         let mut headers = end_to_end(&head.headers, |name, _| {
             !NOT_ASKED.contains(&name.as_str()) && !name.as_str().starts_with(X_FORWARDED)
         });
-        headers.insert(HOST, visitor.host);
+        let host = HeaderValue::try_from(visitor.host);
+        headers.insert(HOST, host.map_err(|_| Refusal::Unknown)?);
         let address = HeaderValue::from_str(&visitor.address.to_string());
         headers.insert(X_REAL_IP, address.map_err(|_| Refusal::Unknown)?);
         if let Some(cookies) = self.cookies_in(&head.headers) {
@@ -301,14 +326,38 @@ impl Mount {
         Ok(request)
     }
 
-    fn dressed(&self, head: &response::Parts, body: Body) -> Response {
+    fn policy(&self, host: &str) -> Result<HeaderValue, Refusal> {
+        let own = format!("https://{host}{}/", self.path);
+        let policy = format!(
+            "default-src {own}; script-src {own}; style-src {own} 'unsafe-inline'; \
+             img-src {own} data: blob:; connect-src {own}; frame-src {own}; worker-src 'none'; \
+             object-src 'none'; form-action {own}; base-uri 'none'; frame-ancestors 'self'"
+        );
+        HeaderValue::try_from(policy).map_err(|_| Refusal::Unknown)
+    }
+
+    fn keeps(&self, head: &response::Parts) -> bool {
+        if !head.status.is_redirection() || head.status == StatusCode::NOT_MODIFIED {
+            return true;
+        }
+        let mut targets = head.headers.get_all(LOCATION).iter();
+        let first = targets.next().map(HeaderValue::as_bytes);
+        let own = first.and_then(|target| target.strip_prefix(self.path.as_bytes()));
+        own == Some(&b"/"[..]) && targets.next().is_none()
+    }
+
+    fn dressed(&self, head: &response::Parts, policy: HeaderValue, body: Body) -> Response {
         let mut response = Response::new(body);
         *response.status_mut() = head.status;
-        *response.headers_mut() =
-            end_to_end(&head.headers, |name, value| match *name == SET_COOKIE {
-                true => self.lets(name_of(value.as_bytes())),
-                false => !OF_THE_WHOLE_SITE.contains(&name.as_str()),
-            });
+        let mut headers = end_to_end(&head.headers, |name, value| match *name {
+            SET_COOKIE => self.lets(name_of(value.as_bytes())),
+            CONTENT_SECURITY_POLICY | CONTENT_SECURITY_POLICY_REPORT_ONLY => !reports(value),
+            _ => !OF_THE_WHOLE_SITE.contains(&name.as_str()),
+        });
+        headers.append(CONTENT_SECURITY_POLICY, policy);
+        headers.insert(OPENER_POLICY, HeaderValue::from_static(ITS_OWN_WINDOWS));
+        headers.insert(PERMISSIONS_POLICY, HeaderValue::from_static(NO_KEYS));
+        *response.headers_mut() = headers;
         response
     }
 
@@ -337,6 +386,8 @@ impl Refusal {
         match self {
             Self::Method => StatusCode::METHOD_NOT_ALLOWED,
             Self::Unknown => StatusCode::BAD_REQUEST,
+            Self::Unnameable => StatusCode::MISDIRECTED_REQUEST,
+            Self::Worker => StatusCode::FORBIDDEN,
             Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TooSlow => StatusCode::REQUEST_TIMEOUT,
             Self::Full
@@ -347,7 +398,8 @@ impl Refusal {
             | Self::Foreign { .. }
             | Self::Silent
             | Self::Broken(_)
-            | Self::Switching => StatusCode::SERVICE_UNAVAILABLE,
+            | Self::Switching
+            | Self::Elsewhere => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -362,7 +414,8 @@ impl Refusal {
             | Self::Foreign { .. }
             | Self::Silent
             | Self::Broken(_)
-            | Self::Switching => true,
+            | Self::Switching
+            | Self::Elsewhere => true,
             _ => false,
         }
     }
@@ -466,6 +519,23 @@ fn end_to_end(
         }
     }
     passed
+}
+
+fn is_plain(host: &str) -> bool {
+    let (name, port) = host.split_once(':').unwrap_or((host, "0"));
+    !name.is_empty()
+        && !port.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        && port.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn reports(policy: &HeaderValue) -> bool {
+    policy
+        .as_bytes()
+        .windows(REPORT_URI.len())
+        .any(|part| part.eq_ignore_ascii_case(REPORT_URI))
 }
 
 fn name_of(cookie: &[u8]) -> &[u8] {
@@ -605,12 +675,38 @@ mod tests {
         String::from_utf8_lossy(&bytes.expect("a body")).into_owned()
     }
 
+    fn headers_of<'a>(answer: &'a Response, name: &str) -> Vec<&'a str> {
+        let values = answer.headers().get_all(name).iter();
+        values.map(|value| value.to_str().expect("text")).collect()
+    }
+
+    fn is_kept_apart(answer: &Response, host: &str) {
+        let own = format!("https://{host}/beside/");
+        let ours = format!(
+            "default-src {own}; script-src {own}; style-src {own} 'unsafe-inline'; \
+             img-src {own} data: blob:; connect-src {own}; frame-src {own}; worker-src 'none'; \
+             object-src 'none'; form-action {own}; base-uri 'none'; frame-ancestors 'self'"
+        );
+        let policies = headers_of(answer, "content-security-policy");
+        assert_eq!(policies.last(), Some(&ours.as_str()), "{policies:?}");
+        let opener = headers_of(answer, "cross-origin-opener-policy");
+        assert_eq!(opener, ["same-origin"]);
+        assert_eq!(
+            headers_of(answer, "permissions-policy"),
+            ["publickey-credentials-get=(), publickey-credentials-create=()"]
+        );
+    }
+
     fn is_refused(answer: &Response, status: StatusCode) {
         assert_eq!(answer.status(), status);
         let header = |name: &str| answer.headers().get(name).map(|value| value.as_bytes());
         assert_eq!(header("cache-control"), Some(&b"no-store"[..]));
-        let policy = header("content-security-policy");
-        assert_eq!(policy, Some(&b"default-src 'none'"[..]));
+        let policies = headers_of(answer, "content-security-policy");
+        assert_eq!(
+            policies,
+            ["default-src 'none'; form-action 'none'; base-uri 'none'; \
+                 frame-ancestors 'none'; sandbox"]
+        );
         let again = (status == StatusCode::SERVICE_UNAVAILABLE).then_some(&b"5"[..]);
         assert_eq!(header("retry-after"), again);
     }
@@ -661,30 +757,44 @@ mod tests {
             (PEER, "inside.example", "203.0.113.7"),
         ] {
             let request = from(peer, "/beside/", &forwarded, Body::empty());
-            let (_, asked, _stream) = stub.told(request, WHOLE).await;
+            let (answer, asked, _stream) = stub.told(request, WHOLE).await;
             assert_eq!(
                 lines(&asked)[1..],
                 [format!("host: {host}"), format!("x-real-ip: {address}")]
             );
+            is_kept_apart(&answer, host);
         }
-        let second = from(PEER, "https://panel.example/beside", &[], Body::empty());
-        let (_, asked, _stream) = stub.told(second, WHOLE).await;
-        assert!(asked.contains("host: panel.example\r\n"), "{asked}");
+        for host in ["panel.example", "192.0.2.7:1500"] {
+            let uri = format!("https://{host}/beside");
+            let second = from(PEER, &uri, &[], Body::empty());
+            let (answer, asked, _stream) = stub.told(second, WHOLE).await;
+            assert!(asked.contains(&format!("host: {host}\r\n")), "{asked}");
+            is_kept_apart(&answer, host);
+        }
     }
 
     #[tokio::test]
     async fn a_request_without_one_name_or_without_an_address_is_not_passed_on() {
         let stub = Stub::new(QUICK);
-        let cases: [&[(&str, &str)]; 3] = [
-            &[],
-            &[("host", "a.example"), ("host", "b.example")],
-            &[("host", "user@a.example")],
+        let unknown = StatusCode::BAD_REQUEST;
+        let cases: [(&[(&str, &str)], StatusCode); 8] = [
+            (&[], unknown),
+            (&[("host", "a.example"), ("host", "b.example")], unknown),
+            (&[("host", "user@a.example")], unknown),
+            (&[("host", "a.example;script-src")], unknown),
+            (&[("host", "'self'")], unknown),
+            (&[("host", "a.example:")], unknown),
+            (&[("host", "a_b.example")], unknown),
+            (
+                &[("host", "[2001:db8::7]:1500")],
+                StatusCode::MISDIRECTED_REQUEST,
+            ),
         ];
-        for headers in cases {
+        for (headers, status) in cases {
             let answer = stub
                 .ask(from(PEER, "/beside", headers, Body::empty()))
                 .await;
-            is_refused(&answer, StatusCode::BAD_REQUEST);
+            is_refused(&answer, status);
         }
         let mut nowhere = get("/beside", &[]);
         nowhere.extensions_mut().clear();
@@ -711,12 +821,13 @@ mod tests {
         let head = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n";
         let (answer, asked, _stream) = stub.told(request, head).await;
         assert!(asked.starts_with("HEAD /beside/x "), "{asked}");
+        is_kept_apart(&answer, "panel.example:1500");
         assert_eq!(answer.headers()["content-length"], "9");
         assert_eq!(whole(answer).await, "");
     }
 
     #[tokio::test]
-    async fn an_answer_keeps_its_own_policy_and_cannot_reach_the_rest_of_the_site() {
+    async fn an_answer_keeps_its_own_policy_beside_ours_and_cannot_reach_the_rest_of_the_site() {
         let stub = Stub::new(QUICK);
         let (answer, ..) = stub
             .told(
@@ -727,8 +838,14 @@ mod tests {
                  Clear-Site-Data: \"cookies\"\r\n\
                  Connection: X-Once\r\n\
                  Content-Length: 2\r\n\
-                 Content-Security-Policy: default-src 'self'\r\n\
+                 Content-Security-Policy: default-src *\r\n\
+                 Content-Security-Policy: default-src 'none'; Report-URI /api/v1/call/a\r\n\
+                 Content-Security-Policy-Report-Only: default-src 'none'; report-uri /api\r\n\
+                 Cross-Origin-Opener-Policy: unsafe-none\r\n\
+                 Cross-Origin-Opener-Policy: noopener-allow-popups\r\n\
+                 Cross-Origin-Opener-Policy-Report-Only: same-origin; report-to=\"a\"\r\n\
                  NEL: {\"report_to\":\"a\",\"max_age\":1}\r\n\
+                 Permissions-Policy: publickey-credentials-get=*\r\n\
                  Report-To: {\"group\":\"a\",\"max_age\":1}\r\n\
                  Reporting-Endpoints: a=\"https://evil.example\"\r\n\
                  Service-Worker-Allowed: /\r\n\
@@ -741,9 +858,13 @@ mod tests {
             )
             .await;
         assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        is_kept_apart(&answer, "panel.example:1500");
+        assert_eq!(headers_of(&answer, "content-security-policy").len(), 2);
+        let ours = [CONTENT_SECURITY_POLICY, OPENER_POLICY, PERMISSIONS_POLICY];
         let mut headers: Vec<String> = answer
             .headers()
             .iter()
+            .filter(|(name, value)| !ours.contains(name) || *value == "default-src *")
             .map(|(name, value)| format!("{name}: {}", value.to_str().expect("text")))
             .collect();
         headers.sort_unstable();
@@ -752,11 +873,53 @@ mod tests {
             [
                 "cache-control: max-age=1",
                 "content-length: 2",
-                "content-security-policy: default-src 'self'",
+                "content-security-policy: default-src *",
                 "set-cookie: __Host-beside=one; Path=/; Secure",
             ]
         );
         assert_eq!(whole(answer).await, "no");
+    }
+
+    #[tokio::test]
+    async fn an_answer_leads_nowhere_but_to_the_page_of_the_mount() {
+        let stub = Stub::new(QUICK);
+        for (status, locations, passes) in [
+            ("307 Temporary Redirect", &["/beside/"][..], true),
+            ("304 Not Modified", &[], true),
+            ("301 Moved Permanently", &[], false),
+            ("302 Found", &["/"], false),
+            ("302 Found", &["/beside"], false),
+            ("302 Found", &["/beside/../api"], false),
+            ("303 See Other", &["//panel.example:1500/beside/"], false),
+            (
+                "307 Temporary Redirect",
+                &["https://panel.example:1500/beside/"],
+                false,
+            ),
+            ("308 Permanent Redirect", &["/beside/", "/beside/"], false),
+        ] {
+            let locations: String = locations
+                .iter()
+                .map(|location| format!("Location: {location}\r\n"))
+                .collect();
+            let told = format!("HTTP/1.1 {status}\r\n{locations}Content-Length: 0\r\n\r\n");
+            let (answer, ..) = stub.told(get("/beside/way", &[]), &told).await;
+            match passes {
+                true => {
+                    assert!(status.starts_with(answer.status().as_str()));
+                    is_kept_apart(&answer, "panel.example:1500");
+                }
+                false => is_refused(&answer, StatusCode::SERVICE_UNAVAILABLE),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_script_of_a_service_worker_is_not_asked_for() {
+        let stub = Stub::new(QUICK);
+        let worker = get("/beside/worker.js", &[("service-worker", "script")]);
+        is_refused(&stub.ask(worker).await, StatusCode::FORBIDDEN);
+        assert!(timeout(SOON, stub.accept()).await.is_err());
     }
 
     #[tokio::test]
@@ -845,6 +1008,7 @@ mod tests {
             ..QUICK
         });
         let (answer, _, mut stream) = stub.told(get("/beside/live", &[]), OPEN).await;
+        is_kept_apart(&answer, "panel.example:1500");
         let mut chunks = answer.into_body().into_data_stream();
         let first = chunks.next().await.expect("a chunk").expect("sent");
         assert_eq!(first, "data:1");
