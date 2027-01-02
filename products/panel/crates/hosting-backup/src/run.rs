@@ -395,6 +395,9 @@ fn site_id_of(row: &backup::Model) -> Result<Id> {
 }
 
 pub(crate) async fn not_coming_back<P>(call: &Call<P>, row: &backup::Model) -> Result<Vec<String>> {
+    if row.databases.0.is_empty() && row.postgres.0.is_empty() {
+        return Ok(Vec::new());
+    }
     let site = site_id_of(row)?;
     let found = match site_of(call, &site).await {
         Ok(view) => target(call, &view).await,
