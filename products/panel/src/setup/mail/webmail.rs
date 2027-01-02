@@ -67,6 +67,7 @@ const TMPFILES: &str = "systemd-tmpfiles";
 const LIMIT: &str = "mail_max_userip_connections";
 const FOR_IMAP: &str = "protocol=imap";
 const WIDER: u32 = 50;
+const HALVES: [&str; 4] = ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"];
 
 pub(super) enum Client {
     Absent,
@@ -389,11 +390,19 @@ fn config_text(sends: bool) -> String {
     }
 }
 
+fn closed_to_the_network() -> String {
+    let closed = |half: &str| {
+        format!("remote {half} {{\n  protocol imap {{\n    imap_metadata = no\n  }}\n}}\n")
+    };
+    HALVES.map(closed).concat()
+}
+
 fn drop_in(is_wide: bool) -> String {
     let wider = match is_wide {
         true => String::new(),
         false => format!("  {LIMIT} = {WIDER}\n"),
     };
+    let closed = closed_to_the_network();
     format!(
         "service anvil {{
   unix_listener anvil-auth-penalty {{
@@ -415,7 +424,7 @@ protocol imap {{
   imap_fetch_failure = no-after
   imap_metadata = yes
 {wider}}}
-"
+{closed}"
     )
 }
 
@@ -471,6 +480,12 @@ mod tests {
             let text = drop_in(is_wide);
             assert!(text.contains("\n    path = %{home}/Maildir/dovecot-attributes\n"));
             assert!(text.contains("\n  imap_metadata = yes\n"));
+            for half in HALVES {
+                let closed = format!(
+                    "\n}}\nremote {half} {{\n  protocol imap {{\n    imap_metadata = no\n  }}\n}}\n"
+                );
+                assert!(text.contains(&closed), "{half}");
+            }
         }
     }
 

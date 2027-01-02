@@ -356,11 +356,22 @@ lies_in_the_mailbox() {
   stat -c '%n %U %a' "$file" && [ "$(stat -c %U "$file")" = vmail ] && grep -F "$(cat work/ring)" "$file" \
     && is_shut_file site-a "$file" && is_shut_file keel-webmail "$file"
 }
+is_closed_outside() {
+  local outside=192.0.2.1/32 status=0
+  ip address add "$outside" dev lo || return 1
+  STAND_PASSWORD=${PASSWORDS[$READER]} python3 -I client.py entries-outside "$READER" >work/outside 2>&1 \
+    || status=1
+  ip address del "$outside" dev lo
+  cat work/outside
+  [ "$status" = 0 ] && [ "$(cat work/outside)" = "NO NO NO NO NO NO" ] && has_its_entry
+}
 remembered() {
   verdict K1 "an entry of METADATA of a mailbox" "kept, and the mailbox beside it has none" \
     "it is not so" keeps_an_entry
   verdict K1 "the file it lies in" "inside of the Maildir that is copied, and closed to others" \
     "it is not so" lies_in_the_mailbox
+  verdict K1 "METADATA at 143 and 993" "refused to read and to write, over IPv4 and IPv6" \
+    "it is not so" is_closed_outside
 }
 
 is_sent_once() { is_sent && came_once; }

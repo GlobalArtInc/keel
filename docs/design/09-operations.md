@@ -705,12 +705,16 @@ mail and sends it.
   from the same place, so the file also closes the penalty of dovecot, with which an address waits longer after
   every wrong password, up to 15 seconds: one visitor would bring it on all. It raises
   `mail_max_userip_connections` of IMAP to 50 unless the server allows at least as much.
-- The same file turns on `METADATA` of IMAP for every mailbox and keeps its entries in
-  `Maildir/dovecot-attributes` of the mailbox, of `vmail`. It is the place for what belongs to the owner and
-  not to a browser: the settings of the mailbox, and the further mailboxes its owner reads, with their
-  passwords sealed under the password of this one. A backup takes the file with the letters, and with it
-  `dovecot-uidlist` beside it, by whose number of INBOX dovecot finds the entries. They do not count towards
-  the quota of the mailbox. With the client turned off nobody reads them, and they are there when it is back.
+- The same file turns on `METADATA` of IMAP for the client alone and keeps its entries in
+  `Maildir/dovecot-attributes` of the mailbox, of `vmail`. Dovecot limits neither their size nor their number, and
+  they do not count towards the quota, so nobody else may write them: `imap_metadata` is off for every address, in
+  four `remote` blocks, and the socket of the client has none. Each block is half of the addresses of IPv4 or IPv6,
+  since dovecot takes `0.0.0.0/0` for no condition at all. At 143 and 993 `GETMETADATA` and `SETMETADATA` are
+  answered `NO`. The client writes two entries into a mailbox, of 32 KB at most each. It is the place for what
+  belongs to the owner and not to a browser: the settings of the mailbox, and the further mailboxes its owner
+  reads, with their passwords sealed under the password of this one. A backup takes the file with the letters,
+  and with it `dovecot-uidlist` beside it, by whose number of INBOX dovecot finds the entries. With the client
+  turned off nobody reads them, and they are there when it is back.
 - While the client is on, no port of the mail has that penalty: 143 and 993 of IMAP, and 465 and 587, whose
   passwords dovecot checks for postfix. What is left there is `auth_failure_delay`, by default 2 seconds before
   each refusal; it does not grow, and nothing counts the tries of an address. At `/webmail` the client counts
