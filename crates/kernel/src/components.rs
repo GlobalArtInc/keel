@@ -973,10 +973,10 @@ pub(crate) fn faults(
                 }
             }
         }
-        if !def
+        let has_names = def
             .prefixes()
-            .any(|prefix| names.iter().any(|name| covers(prefix, name)))
-        {
+            .any(|prefix| names.iter().any(|name| covers(prefix, name)));
+        if !has_names && def.to_install().is_empty() {
             fault("covers no registered function or view".to_owned());
         }
         for need in def.needed() {

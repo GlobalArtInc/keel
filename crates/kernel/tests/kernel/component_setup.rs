@@ -2,8 +2,8 @@ use keel_kernel::Composition;
 use keel_sdk::prelude::*;
 use keel_sdk::system::TaskSpec;
 use keel_sdk::{
-    ComponentPrograms, ComponentServices, ProgramNow, ProgramPolicy, ProgramState, Registrar,
-    ServiceNow, ServiceOutcome, ServiceTarget, SetupWords,
+    ComponentPrograms, ComponentServices, ProgramNow, ProgramPolicy, ProgramRefusal, ProgramState,
+    Registrar, ServiceNow, ServiceOutcome, ServiceTarget, SetupWords,
 };
 use keel_types::ui::Action;
 use keel_types::{Context, Scope};
@@ -11,8 +11,11 @@ use keel_types::{Context, Scope};
 use crate::product_setup::{Bench, CRANE, TASKS, bench_of};
 
 const EN: &str = r#"{ "yard": { "brand": "Yard", "component": {
-    "lift": "Lift", "gate": "Gate", "port": "Port", "keeps": "Loads are kept."
-} } }"#;
+    "lift": "Lift", "gate": "Gate", "port": "Port", "keeps": "Loads are kept.",
+    "hook": "Hook", "warns": "Old ropes stop holding"
+}, "hook": { "component": { "refusal": {
+    "two_doors": "the yard has two doors, close one and turn the part on again: {detail}"
+} } } } }"#;
 const LIST: &str = "keel.component.list";
 const ON: &str = "keel.component.on";
 const ON_PREVIEW: &str = "keel.component.on_preview";
@@ -97,6 +100,13 @@ static YARD: ModuleDef = ModuleDef {
                     .programs(Engine)
                     .installs(&["podman"])
                     .restarts_if(|| true),
+            )
+            .contribute(
+                ComponentDef::new("yard.hook", "yard.component.hook")
+                    .order(40)
+                    .pause("yard.component.keeps")
+                    .warns("yard.component.warns")
+                    .installs(&["podman"]),
             )
             .i18n("en", EN);
         Ok(())
@@ -240,6 +250,47 @@ async fn a_program_that_only_waits_to_be_prepared_is_not_named_among_what_is_ins
 }
 
 #[tokio::test]
+async fn a_part_without_services_promises_no_start_of_them_and_says_what_it_warns_of() {
+    let bench = yard().await;
+    bench.crane.inner().unprepared = true;
+    let hook = pick(&["yard.hook"]);
+    bench.data(OFF, hook.clone()).await;
+    let window = bench.data(ON_PREVIEW, hook).await;
+    assert_eq!(window["items"], json!(["Old ropes stop holding"]));
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn a_part_tells_a_refusal_of_its_program_in_its_own_words_and_the_others_in_the_common_ones()
+{
+    let bench = yard().await;
+    bench.data(OFF, pick(&["yard.hook"])).await;
+    let common = "the server is not ready for it: choose one";
+    let own = "the yard has two doors, close one and turn the part on again: choose one";
+    for (id, name, key, reason) in [
+        ("yard.hook", "Hook", "two_doors", own),
+        ("yard.hook", "Hook", "no_door", common),
+        ("yard.lift", "Lift", "two_doors", common),
+    ] {
+        bench.crane.inner().refusal = Some(ProgramRefusal {
+            key: key.to_owned(),
+            detail: Some("choose one".to_owned()),
+        });
+        let window = bench.data(ON_PREVIEW, pick(&[id])).await;
+        let told = json!(format!("{name} cannot be turned on: {reason}"));
+        assert_eq!(
+            (&window["refused"], &window["banner"]),
+            (&json!(true), &told)
+        );
+        bench.data(ON, pick(&[id])).await;
+        let task = bench.crane.queued(SETUP).pop().expect("the task is queued");
+        let refused = bench.run(&task, None).await.0.expect_err(key);
+        assert_eq!(refused.params()["reason"], json!(reason), "{id} {key}");
+    }
+    bench.finish().await;
+}
+
+#[tokio::test]
 async fn a_component_whose_programs_need_it_restarts_the_panel_once_it_is_on_and_says_so_before() {
     let bench = yard().await;
     let port = pick(&["yard.port"]);
@@ -291,7 +342,7 @@ async fn turning_a_product_on_leaves_the_program_of_components_that_are_off_alon
     let id = json!({ "id": "yard" });
     let cases: [(&[&str], &[&str]); 2] = [
         (&["yard.lift"], &["preview"]),
-        (&["yard.lift", "yard.gate"], &[]),
+        (&["yard.lift", "yard.gate", "yard.hook"], &[]),
     ];
     for (off, asked) in cases {
         let entry = json!({ "at": "2026-12-25T10:00:00Z", "by": "olga", "mode": "stopped" });
