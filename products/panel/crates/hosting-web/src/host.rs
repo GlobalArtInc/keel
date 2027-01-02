@@ -1058,6 +1058,19 @@ impl Sites for Renderer {
             .collect())
     }
 
+    async fn roots(&self, db: &Db, sites: &[String]) -> Result<BTreeMap<String, String>> {
+        Ok(site::Entity::find()
+            .select_only()
+            .column(site::Column::Id)
+            .column(site::Column::Root)
+            .filter(site::Column::Id.is_in(sites))
+            .into_tuple::<(String, String)>()
+            .all(db)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
     async fn php_lacking(
         &self,
         db: &Db,

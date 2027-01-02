@@ -693,6 +693,10 @@ async fn the_screens_of_a_restore_are_for_administrators_and_follow_what_is_back
     execute(&harness, LOST).await;
     lose(&site, "shop");
     run_job(&harness, SCHEDULED_JOB).await;
+    let rooted = async |root: &str| {
+        let sql = format!("UPDATE hosting_site SET root = '{root}' WHERE id = '{shop}'");
+        execute(&harness, &sql).await;
+    };
 
     for function in [LIST, WINDOW] {
         let (code, _) = refused(&harness, Who::A1, function, json!({})).await;
@@ -717,6 +721,18 @@ async fn the_screens_of_a_restore_are_for_administrators_and_follow_what_is_back
     assert_eq!(window["items"].as_array().map(Vec::len), Some(3));
     assert_eq!(window["items"][0], "Backups of Sep 26, 2026");
     assert!(window["option"].is_null());
+    rooted("shop.example.org/web").await;
+    for picked in [json!({}), json!({ "site": shop })] {
+        let window = harness.call(Who::Admin, WINDOW, picked).await;
+        let items = &data(&window)["items"];
+        let names_the_root = |item: &Value| {
+            let item = item.as_str().unwrap_or_default();
+            item.contains("shop.example.org/web")
+        };
+        let items_of_all = items.as_array().expect("the items");
+        assert!(items_of_all.iter().any(names_the_root), "{items}");
+    }
+    rooted("public").await;
 
     let first = pressed(&harness).await;
     finished(&harness, &first).await;

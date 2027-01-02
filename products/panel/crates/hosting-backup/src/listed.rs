@@ -9,7 +9,7 @@ use keel_system::backup::api::Copies;
 use crate::away::SOURCE;
 use crate::plan::storages_of;
 use crate::seat::{Attempt, Kept, Passage, Remedy, Seat, Voice, WHEN};
-use crate::{SITE_ICON, STATE_ACTIVE, STATE_ERROR, backup};
+use crate::{SITE_ICON, STATE_ACTIVE, STATE_ERROR, backup, names};
 
 pub(crate) const SCOPE_SITE: &str = "site";
 const HEADING: &str = "hosting.backup.list.heading";
@@ -17,6 +17,7 @@ const ONLY_HERE: &str = "hosting.backup.list.only_here";
 const ONLY_HERE_MANY: &str = "hosting.backup.list.only_here_many";
 const SEND_BY_HAND: &str = "hosting.backup.list.send_by_hand";
 const VOLUMES_TITLE: &str = "hosting.backup.list.volumes";
+const BESIDE: &str = "hosting.backup.list.beside";
 pub(crate) const IN_VOLUMES: &str = "hosting.backup.reason.volumes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
@@ -93,6 +94,12 @@ pub(crate) struct Listed {
     icon: &'static str,
 }
 
+struct Shown {
+    domain: Option<String>,
+    is_forwarding: bool,
+    partial_root: Option<String>,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Listing {
     ByDate,
@@ -100,11 +107,7 @@ pub(crate) enum Listing {
 }
 
 impl Listing {
-    async fn domain_and_forwarding(
-        call: &Call<ListQuery>,
-        site: &str,
-        shown: &[backup::Model],
-    ) -> Result<(Option<String>, bool)> {
+    async fn shown(call: &Call<ListQuery>, site: &str, rows: &[backup::Model]) -> Result<Shown> {
         let sites = call.require::<dyn Sites>()?;
         let standing = sites
             .standing_in(call.db(), call.account_scope())
@@ -118,10 +121,34 @@ impl Listing {
                 .is_empty(),
             None => false,
         };
+        let partial_root = match &standing {
+            Some(seen) => sites
+                .roots(call.db(), slice::from_ref(&seen.id))
+                .await?
+                .remove(&seen.id)
+                .filter(|root| names::has_folders_beside(root, &seen.domain)),
+            None => None,
+        };
         let domain = standing
             .map(|standing| standing.domain)
-            .or_else(|| shown.first().map(|row| row.domain.clone()));
-        Ok((domain, is_forwarding))
+            .or_else(|| rows.first().map(|row| row.domain.clone()));
+        Ok(Shown {
+            domain,
+            is_forwarding,
+            partial_root,
+        })
+    }
+
+    fn beside(voice: &Voice, root: &str, notice: Option<Notice>) -> Notice {
+        let told = voice.say(BESIDE, json!({ "root": root }));
+        let Some(notice) = notice else {
+            return Notice::new(told).tone(NoticeTone::Warning);
+        };
+        let text = match &notice.text {
+            Some(text) => format!("{}. {told}", text.trim_end_matches('.')),
+            None => told,
+        };
+        notice.text(text)
     }
 
     fn without_volumes(voice: &Voice) -> Notice {
@@ -223,12 +250,19 @@ impl ListSource for Listing {
         let sent = storages_of(call.db(), &sites).await?;
         let (heading, notice) = match site {
             Some(site) => {
-                let (domain, is_forwarding) =
-                    Self::domain_and_forwarding(call, site, &page.data).await?;
+                let Shown {
+                    domain,
+                    is_forwarding,
+                    partial_root,
+                } = Self::shown(call, site, &page.data).await?;
                 let is_sent = sent.contains_key(site);
                 let notice = Self::only_here(call, &voice, site, is_sent, is_forwarding)
                     .await?
                     .or_else(|| is_forwarding.then(|| Self::without_volumes(&voice)));
+                let notice = match partial_root {
+                    Some(root) => Some(Self::beside(&voice, &root, notice)),
+                    None => notice,
+                };
                 (
                     domain.map(|domain| voice.say(HEADING, json!({ "domain": domain }))),
                     notice.map(Box::new),

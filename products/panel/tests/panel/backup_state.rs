@@ -235,6 +235,32 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
 }
 
 #[tokio::test]
+async fn the_copies_of_a_site_say_that_the_folders_beside_its_root_are_not_in_them() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    hosted(&harness, &site).await;
+    let blog = neighbour(&harness, "blog.example.org").await;
+    for (root, is_told) in [
+        ("blog.example.org/public", true),
+        ("www/blog.example.org", false),
+    ] {
+        let moved = format!("UPDATE hosting_site SET root = '{root}' WHERE id = '{blog}'");
+        execute(&harness, &moved).await;
+        for (target, field) in [("NULL", "title"), ("'http://127.0.0.1:3000'", "text")] {
+            let target = format!(
+                "UPDATE hosting_site SET php = NULL, target = {target}, origin = CASE WHEN {target} IS NULL THEN NULL ELSE 'containers:blog' END WHERE id = '{blog}'"
+            );
+            execute(&harness, &target).await;
+            let scope = json!({ "scope": { "site": blog } });
+            let page = seen(&harness, Who::A1, SITE_COPIES, scope).await;
+            let told = page["notice"][field].as_str().unwrap_or_default();
+            assert_eq!(told.contains(root), is_told, "{root}: {}", page["notice"]);
+        }
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_backup_without_the_files_of_another_user_is_incomplete_for_everyone() {
     let site = Site::new();
     let harness = started(&site).await;

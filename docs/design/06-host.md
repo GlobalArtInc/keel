@@ -2031,7 +2031,7 @@ confirmation with the `site` of the row, and `accept`, `hosting.backup.rebuild.a
 
 `hosting.backup.rebuild.preview`, for administrators, says what a press creates and brings back, the dates of
 the copies, which sites come back in part and which do not and why, naming two sites and counting the rest,
-in at most six lines. While a site is back in part it offers the parameter `partial` as a mark, with what a
+in at most seven lines. While a site is back in part it offers the parameter `partial` as a mark, with what a
 press with it does. It is refused with `hosting.backup.rebuild.error.none` when there is nothing to take.
 
 Both functions take an optional `site`. With it a press takes the row of this site alone, also one that is back
@@ -2121,6 +2121,10 @@ whatever its backups hold ([15-containers.md](15-containers.md)). Its `reason` s
 that has no other reason, except `lost` and `absent`, and `hosting.backup.site.list` warns of it above
 the backups of the site. The sites that forward are asked of `Sites::forwarding` in one query. A
 database row and the list by date say nothing of it.
+
+A backup holds the document root alone. When the root has a folder above it and is not named after the
+site, as `<domain>/public`, `hosting.backup.site.list` warns above the backups that the folders beside the
+root are not in them, and `hosting.backup.rebuild.preview` names such roots among what comes back.
 
 `lastAt`, `places` and `size` are those of the newest ready backup, one that is whole on the server or
 in the storage, and `copies` counts the ready ones, so a backup that lies nowhere is not counted. The

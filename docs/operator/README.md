@@ -705,6 +705,10 @@ are taken from this server: from MariaDB and, when PostgreSQL was installed from
 cluster `17/clients`. Databases on other servers are not in the archive, and the log of the task
 names them; see [Databases on another PostgreSQL server](#databases-on-another-postgresql-server).
 
+The files are those of the document root. When a site opens from a folder inside its own, such as
+`example.com/public`, the folders beside it, with the code and the settings of the application, are not in
+the backup, and the list of its backups says so. Keep a copy of them elsewhere.
+
 One database that cannot be dumped, of MariaDB or of PostgreSQL, fails the whole backup: it is listed
 as failed and leaves no archive, not even of the files, and the older archives stay. Its error names
 the reason; put the database right or delete it, then back the site up again. Archives made before
