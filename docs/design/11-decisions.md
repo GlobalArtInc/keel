@@ -265,7 +265,8 @@ sites and of the panel in a storage and the terminal of a container, and to 90,0
 programs installed from the panel, the rebuilding of a server from its copies and a second server,
 and to 100,000,000 for the signing of mail, the firewall, the catalogue of applications and assistants;
 the crates of the products compiled for size (`opt-level = "s"`) since the import from another panel,
-and `keel-system` since the sign-in through outside services;
+and `keel-system` since the sign-in through outside services; the release profile went back to fat
+LTO when KeelVM joined the release, which thin LTO took to 105.5 MB and fat LTO takes to 91.9 MB;
 `cargo` incremental builds in CI. The binary still embeds every chunk of the shell, since leaving
 a product's chunk out of a composition without it would change `embed_frontend!` and the facade.
 See [08-frontend.md](08-frontend.md) and [09-operations.md](09-operations.md).
