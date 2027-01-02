@@ -550,15 +550,12 @@ delete_postgresql_rows() {
     && eventually 120 gone_from hosting.database.user.list "$login"
 }
 
-users_are_back() {
-  local id
-  for id in "$SHOP_ID" "$BLOG_ID"; do
-    eventually 120 state_is hosting.user.list "$id" error \
-      && call hosting.user.repair "id=$id" \
-      && eventually 120 state_is hosting.user.list "$id" active \
-      || return 1
-  done
-  systemctl restart keel.service && eventually 180 answers keel.product.list
+user_is_retried() {
+  eventually 120 state_is hosting.user.list "$1" error \
+    && call hosting.user.repair "id=$1" \
+    && eventually 120 state_is hosting.user.list "$1" active \
+    && systemctl restart keel.service \
+    && eventually 180 answers keel.product.list
 }
 
 phase_restore() {
@@ -580,7 +577,8 @@ phase_restore() {
 
   must P1 "the rule of site backups turned off until the sites are back" call hosting.backup.rule.edit \
     enabled=false every=day "at=$FAR" keepLocal=1 keepRemote=5 "storage=$STORAGE_ID"
-  must P2 "Retry at each hosting user and a restart of the panel" users_are_back || return
+  must P2 "Retry at the owner of the PostgreSQL database, the other user is left to the button" \
+    user_is_retried "$SHOP_ID" || return
   TASK=$(made hosting.database.postgresql.install "port=$PG_PORT" php=true) || true
   wait_task
   note P3 "the first install of PostgreSQL" \
@@ -640,6 +638,8 @@ phase_whole() {
   before=$(listed)
   preview=$(ctl --as root hosting.backup.rebuild.preview | jq -c .data) || true
   note W0 "the window before the press" "$(tr '|' ' ' <<<"$preview" | cut -c1-900)"
+  verdict W0 "the hosting user of blog.test before the press" "not on the server" "it is there already" \
+    eval '! getent passwd "$BLOG_USER"'
   must W1 "the press of the restore of all sites" press || return
   verdict W1 "the task of the restore" "done" "not done" task_ends_done
   jq -r '.data.logTail[]?' <<<"$ANSWER" >out/task.txt || true
@@ -647,6 +647,8 @@ phase_whole() {
   log "before: $before"
   verdict L3 "the list after the task" "shop.test and blog.test done, bare.test barred" \
     "$(tr '\n' ' ' <<<"$after")" test "$after" = $'bare.test barred\nblog.test done\nshop.test done'
+  verdict W2 "the hosting user of blog.test" "made by the restore" "it is not active" \
+    state_is hosting.user.list "$BLOG_ID" active
   content_of C1 shop.test
   content_of C2 blog.test
   local name
@@ -697,19 +699,28 @@ phase_whole() {
     refused_by_limit --as c1 hosting.site.create "user=$SHOP_ID" domain=second.test
 }
 
-unpacking() {
-  case $(sql "SELECT state || ' ' || coalesce(step, '') FROM hosting_backup_rebuild WHERE name = 'shop.test'") in
-    "running unpacking") return 0 ;;
-    done*|failed*|partial*) return 2 ;;
-  esac
-  return 1
+written() {
+  local home
+  home=$(home_of "$SHOP_USER")
+  du -sb "$home" 2>/dev/null | cut -f1
 }
 
-wait_for_unpacking() {
+half_written() {
+  local bytes
+  case $(sql "SELECT state || ' ' || coalesce(step, '') FROM hosting_backup_rebuild WHERE name = 'shop.test'") in
+    "running unpacking") ;;
+    done*|failed*|partial*) return 2 ;;
+    *) return 1 ;;
+  esac
+  bytes=$(written)
+  [ "${bytes:-0}" -gt 100000000 ]
+}
+
+wait_for_half_written() {
   local deadline=$((SECONDS + 900)) status
   while [ "$SECONDS" -lt "$deadline" ]; do
     status=0
-    unpacking || status=$?
+    half_written || status=$?
     [ "$status" -eq 1 ] || return "$status"
     sleep 0.1
   done
@@ -725,22 +736,27 @@ panel_is_back() {
 }
 
 phase_killed() {
-  local pid step size state domain rows first unfinished=
+  local pid step bytes killed full domain rows first unfinished=
   must K0 "the press of the restore of all sites" press || return
-  if ! wait_for_unpacking; then
-    not_proven K1 "the kill in the middle of unpacking" "shop.test was never seen unpacking"
+  if ! wait_for_half_written; then
+    not_proven K1 "the kill in the middle of unpacking" "shop.test was never seen half written"
     return
   fi
-  sleep 1
   pid=$(panel_pid)
-  step=$(sql "SELECT state || ' ' || coalesce(step, '') FROM hosting_backup_rebuild WHERE name = 'shop.test'")
-  size=$(stat -c %s "$(home_of "$SHOP_USER")/shop.test/big.bin" 2>/dev/null || echo 0)
+  killed=$(date +%s)
   kill -9 "$pid"
-  verdict K1 "the panel killed while shop.test unpacks" "killed at '$step', big.bin had $size bytes" \
-    "the site was at '$step' at the kill" test "$step" = "running unpacking"
+  bytes=$(written)
+  step=$(sql "SELECT state || ' ' || coalesce(step, '') FROM hosting_backup_rebuild WHERE name = 'shop.test'")
+  full=$(stat -c %s "$(home_of "$SHOP_USER")/shop.test/big.bin" 2>/dev/null || echo 0)
+  verdict K1 "the panel killed while shop.test unpacks" \
+    "at '$step' with $bytes bytes of the home written, big.bin at $full of 1073741824" \
+    "the site was at '$step' with $bytes bytes at the kill" \
+    test "$step" = "running unpacking" -a "$bytes" -lt 1073741824
   must K2 "the panel starts again by itself" eventually 180 panel_is_back "$pid" || return
   wait_task
   first=$TASK_STATE
+  note K2 "the agent, which the kill does not reach" \
+    "$(journalctl -u keel-privileged.service --since "@$killed" --no-pager -o cat | grep -m 1 -oE 'op=hosting\.backup\.unpack .*(outcome=[^ ]+ elapsed_ms=[0-9]+)' | grep -oE 'outcome=.*' || echo 'no unpack ended after the kill')"
   rows=$(site_rows)
   note K3 "the task after the restart" \
     "$first; rows: $(tr '\n' ' ' <<<"$rows"); error: $(jq -c '.data.error' <<<"$ANSWER" | tr '|' ' ' | cut -c1-200)"
