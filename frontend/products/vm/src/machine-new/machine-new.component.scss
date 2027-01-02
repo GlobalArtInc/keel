@@ -113,20 +113,10 @@ phx-form-section ::ng-deep .chevron {
   border-radius: 8px;
 }
 
-.image__text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 .image__title {
+  min-width: 0;
   font: var(--phx-heading-14);
-}
-
-.image__version {
-  font: var(--phx-text-14);
-  color: var(--phx-ink-muted);
+  overflow-wrap: anywhere;
 }
 
 .cell {

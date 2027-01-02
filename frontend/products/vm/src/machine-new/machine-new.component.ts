@@ -256,7 +256,7 @@ export class MachineNewComponent {
   });
   private readonly imageName = computed(() => {
     const card = this.cards()?.find((card) => card.value === this.draft().image);
-    return card === undefined ? null : `${card.title} ${card.subtitle}`.trim();
+    return card?.title ?? null;
   });
 
   private readonly checks = computed<Partial<Record<MachineField, FieldError>>>(() => {
@@ -662,7 +662,7 @@ export class MachineNewComponent {
       )
       .subscribe(({ choices, rows, error }) => {
         this.imageFailure.set(error);
-        const cards = imageCards(this.i18n, choices, rows);
+        const cards = imageCards(choices, rows);
         this.cards.set(cards);
         const image = this.group.controls.image;
         if (!cards.some((card) => card.value === image.value)) {

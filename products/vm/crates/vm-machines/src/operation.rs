@@ -133,7 +133,11 @@ impl OperationKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
-#[schemars(crate = "keel::sdk::schemars", rename_all = "lowercase")]
+#[schemars(
+    crate = "keel::sdk::schemars",
+    rename = "VmOperationStage",
+    rename_all = "lowercase"
+)]
 pub(crate) enum Stage {
     Image,
     Put,

@@ -97,7 +97,6 @@ export interface Address {
 export interface ImageRow {
   id: string;
   family: string;
-  version?: string | null;
 }
 
 export interface ImageRows {
@@ -108,7 +107,6 @@ export interface ImageRows {
 export interface ImageCard {
   value: string;
   title: string;
-  subtitle: string;
   letter: string;
   color: string;
 }
@@ -332,32 +330,14 @@ export function addressOptions(
   return [...offered, { value: NO_ADDRESS, label: words.t('vm.machine.new.noAddress') }];
 }
 
-export function imageCards(
-  words: Translator,
-  choices: readonly Choice[],
-  rows: readonly ImageRow[],
-): ImageCard[] {
-  const known = new Map(rows.map((row) => [row.id, row]));
-  const seen = new Map<string, number>();
-  for (const choice of choices) {
-    const row = known.get(choice.value);
-    const pair = `${row?.family} ${row?.version}`;
-    seen.set(pair, (seen.get(pair) ?? 0) + 1);
-  }
-  return choices.map((choice) => {
-    const row = known.get(choice.value);
-    const family = row === undefined || row.family === 'other' ? null : row.family;
-    const title = family === null ? choice.label : words.t(`vm.image.family.${family}`);
-    const alone = seen.get(`${row?.family} ${row?.version}`) === 1;
-    const subtitle = family === null ? '' : alone && row?.version ? row.version : choice.label;
-    return {
-      value: choice.value,
-      title,
-      subtitle,
-      letter: [...title][0]?.toUpperCase() ?? '',
-      color: FAMILY_COLORS[family ?? ''] ?? OTHER_COLOR,
-    };
-  });
+export function imageCards(choices: readonly Choice[], rows: readonly ImageRow[]): ImageCard[] {
+  const families = new Map(rows.map((row) => [row.id, row.family]));
+  return choices.map(({ value, label }) => ({
+    value,
+    title: label,
+    letter: [...label][0]?.toUpperCase() ?? '',
+    color: FAMILY_COLORS[families.get(value) ?? ''] ?? OTHER_COLOR,
+  }));
 }
 
 function filled(entry: FieldError, error: CallError): FieldError {
