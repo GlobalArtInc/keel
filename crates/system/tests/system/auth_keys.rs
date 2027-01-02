@@ -1,9 +1,11 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use keel_sdk::chrono::Duration;
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::ConnectionTrait;
+use keel_sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel_sdk::serde_json;
 use keel_sdk::system::{AuditEvent, AuditSink};
 use keel_system::auth::{
@@ -11,8 +13,15 @@ use keel_system::auth::{
 };
 use keel_testkit::{Answer, Harness, TestHttp, Who, tokio};
 
+use super::auth_standing::lock_waits;
+
 const JSON: (&str, &str) = ("content-type", "application/json");
 const REDIRECT: &str = "/f/note.list";
+const PAUSE: &str = "CREATE FUNCTION pause() RETURNS trigger LANGUAGE plpgsql AS $$ \
+     BEGIN PERFORM pg_advisory_xact_lock_shared(1); RETURN NEW; END $$; \
+     CREATE TRIGGER pause BEFORE INSERT ON auth_token FOR EACH ROW EXECUTE FUNCTION pause(); \
+     CREATE TRIGGER pause BEFORE INSERT ON auth_login_key FOR EACH ROW EXECUTE FUNCTION pause(); \
+     CREATE TRIGGER pause BEFORE INSERT ON auth_session FOR EACH ROW EXECUTE FUNCTION pause()";
 
 fn snapshots_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots")
@@ -363,6 +372,252 @@ async fn a_token_of_another_person_holds_no_session_to_ask_about() {
     let opened = redeem(&http, &key, &[("authorization", &bearer)]).await;
     assert_eq!(opened.status, 200, "{}", opened.body);
     assert_eq!(opened.json()["data"]["principal"]["login"], json!("a1"));
+    harness.finish().await;
+}
+
+async fn issued_by_a_token(http: &TestHttp, token: &str, target: Id) -> String {
+    let authorization = format!("Bearer {token}");
+    let params = json!({ "principal": target, "ttl": 300, "redirect": REDIRECT });
+    let answer = http
+        .request(
+            "POST",
+            "/api/v1/call/auth.key.issue",
+            &[("authorization", &authorization), JSON],
+            Some(&params.to_string()),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let key = answer.json()["data"]["key"].clone();
+    key.as_str().expect("the key").to_owned()
+}
+
+#[tokio::test]
+async fn a_key_issued_by_a_token_and_the_session_it_opens_end_no_later_than_the_token() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let until = harness.clock().now() + Duration::seconds(90);
+    let params = json!({ "name": "billing", "expiresAt": until });
+    let minted = harness
+        .call(Who::Reseller, "auth.token.create", params)
+        .await;
+    let minted = minted.data().expect("a token").clone();
+    let token = minted["token"].as_str().expect("the plaintext");
+
+    let key = issued_by_a_token(&http, token, a1).await;
+    let opened = redeem(&http, &key, &[]).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    let cookie = opened.session_cookie().expect("a session cookie");
+    let bounded = harness
+        .database()
+        .rows(
+            "SELECT (k.expires_at = t.expires_at AND s.absolute_until = t.expires_at \
+             AND s.parent_token_id = t.id)::text \
+             FROM auth_token t JOIN auth_login_key k ON k.parent_token_id = t.id, auth_session s",
+        )
+        .await;
+    assert_eq!(bounded, ["true"]);
+
+    let unspent = issued_by_a_token(&http, token, a1).await;
+    let orphan = issued_by_a_token(&http, token, a1).await;
+    harness
+        .db()
+        .execute_unprepared(&format!(
+            "UPDATE auth_login_key SET parent_token_id = 'nobody' WHERE key_hash = '{}'",
+            sha256(&orphan)
+        ))
+        .await
+        .expect("the token of the key is unknown");
+    let revoked = harness
+        .call(
+            Who::Reseller,
+            "auth.token.revoke",
+            json!({ "id": minted["id"] }),
+        )
+        .await;
+    assert_eq!(revoked.data(), Some(&json!({ "revoked": true })));
+    for key in [&unspent, &orphan] {
+        let refused = redeem(&http, key, &[]).await;
+        error_of(&refused, 401, "unauthenticated", "auth.error.key");
+    }
+    let listed = http
+        .request(
+            "POST",
+            "/api/v1/call/keel.account.list",
+            &[("cookie", &cookie), JSON],
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(listed.status, 401, "{}", listed.body);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+async fn ask(http: &TestHttp, func: &str, credential: (&str, &str), params: &Value) -> Answer {
+    http.request(
+        "POST",
+        &format!("/api/v1/call/{func}"),
+        &[credential, JSON],
+        Some(&params.to_string()),
+    )
+    .await
+}
+
+async fn session_of(http: &TestHttp, key: &str) -> String {
+    let opened = redeem(http, key, &[]).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    opened.session_cookie().expect("a session cookie")
+}
+
+#[tokio::test]
+async fn a_key_issued_in_a_session_a_token_opened_ends_with_the_token_and_a_token_made_there_does_not()
+ {
+    let (harness, http) = boot().await;
+    let (a1, reseller) = (
+        harness.principal(Who::A1).id,
+        harness.principal(Who::Reseller).id,
+    );
+    let until = harness.clock().now() + Duration::seconds(90);
+    let params = json!({ "name": "billing", "expiresAt": until });
+    let minted = harness.call(Who::Admin, "auth.token.create", params).await;
+    let minted = minted.data().expect("a token").clone();
+    let token = minted["token"].as_str().expect("the plaintext");
+    let entered = session_of(&http, &issued_by_a_token(&http, token, reseller).await).await;
+    let entered = ("cookie", entered.as_str());
+
+    let own = ask(
+        &http,
+        "auth.token.create",
+        entered,
+        &json!({ "name": "own" }),
+    )
+    .await;
+    assert_eq!(own.status, 200, "{}", own.body);
+    let own = own.json()["data"]["token"].clone();
+    let own = format!("Bearer {}", own.as_str().expect("the plaintext"));
+    let mut keys = Vec::new();
+    for _ in 0..2 {
+        let params = json!({ "principal": a1, "ttl": 300, "redirect": REDIRECT });
+        let issued = ask(&http, "auth.key.issue", entered, &params).await;
+        assert_eq!(issued.status, 200, "{}", issued.body);
+        let key = issued.json()["data"]["key"].clone();
+        keys.push(key.as_str().expect("the key").to_owned());
+    }
+    let below = session_of(&http, &keys[0]).await;
+    let bounded = harness
+        .database()
+        .rows(
+            "SELECT concat_ws(' ', k.expires_at = t.expires_at, s.absolute_until = t.expires_at) \
+             FROM auth_token t JOIN auth_login_key k ON k.parent_token_id = t.id \
+             JOIN auth_session s ON s.parent_token_id = t.id AND s.principal_id = k.principal_id",
+        )
+        .await;
+    assert_eq!(bounded, ["t t"; 3]);
+
+    let params = json!({ "id": minted["id"] });
+    let revoked = harness.call(Who::Admin, "auth.token.revoke", params).await;
+    assert_eq!(revoked.data(), Some(&json!({ "revoked": true })));
+    let refused = redeem(&http, &keys[1], &[]).await;
+    error_of(&refused, 401, "unauthenticated", "auth.error.key");
+    for (credential, status) in [
+        (entered, 401),
+        (("cookie", below.as_str()), 401),
+        (("authorization", own.as_str()), 200),
+    ] {
+        let listed = ask(&http, "keel.account.list", credential, &json!({})).await;
+        assert_eq!(listed.status, status, "{}", listed.body);
+    }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+async fn until_waiting(harness: &Harness, calls: usize) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    while lock_waits(harness).await < calls {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{calls} call(s) did not wait on a lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+async fn revoked_amid(
+    harness: &Harness,
+    token: &Value,
+    issuing: impl Future<Output = Answer>,
+) -> Answer {
+    let held = harness.db().begin().await.expect("a transaction");
+    held.execute_unprepared("SELECT pg_advisory_xact_lock(1)")
+        .await
+        .expect("an insert is held up");
+    let revoking = async {
+        until_waiting(harness, 1).await;
+        let params = json!({ "id": token["id"] });
+        let mut revoke = pin!(harness.call(Who::Admin, "auth.token.revoke", params));
+        let early = tokio::select! {
+            reply = &mut revoke => Some(reply),
+            () = until_waiting(harness, 2) => None,
+        };
+        held.commit().await.expect("the insert goes on");
+        match early {
+            Some(reply) => reply,
+            None => revoke.await,
+        }
+    };
+    let (issued, revoked) = tokio::join!(issuing, revoking);
+    assert_eq!(revoked.data(), Some(&json!({ "revoked": true })));
+    issued
+}
+
+#[tokio::test]
+async fn what_is_being_issued_by_a_token_while_it_is_revoked_ends_with_it() {
+    let (harness, http) = boot().await;
+    let (a1, reseller) = (
+        harness.principal(Who::A1).id,
+        harness.principal(Who::Reseller).id,
+    );
+    harness
+        .db()
+        .execute_unprepared(PAUSE)
+        .await
+        .expect("an insert can be held up");
+    let key = json!({ "principal": a1, "ttl": 300, "redirect": REDIRECT });
+    let mut left = Vec::new();
+    for case in ["token", "key", "key of a session", "session"] {
+        let params = json!({ "name": case });
+        let minted = harness.call(Who::Admin, "auth.token.create", params).await;
+        let minted = minted.data().expect("a token").clone();
+        let token = minted["token"].as_str().expect("the plaintext");
+        let bearer = ("authorization", format!("Bearer {token}"));
+        let (func, (header, credential), params) = match case {
+            "token" => ("auth.token.create", bearer, json!({ "name": "issued" })),
+            "key" => ("auth.key.issue", bearer, key.clone()),
+            "key of a session" => {
+                let opened = issued_by_a_token(&http, token, reseller).await;
+                let cookie = session_of(&http, &opened).await;
+                ("auth.key.issue", ("cookie", cookie), key.clone())
+            }
+            _ => {
+                let key = issued_by_a_token(&http, token, a1).await;
+                ("auth.key.redeem", bearer, json!({ "key": key }))
+            }
+        };
+        let issuing = ask(&http, func, (header, credential.as_str()), &params);
+        let issued = revoked_amid(&harness, &minted, issuing).await;
+        assert_eq!(issued.status, 200, "{case}: {}", issued.body);
+        let id = minted["id"].as_str().expect("an id");
+        let live = format!(
+            "SELECT 'token' FROM auth_token WHERE parent_token_id = '{id}' AND revoked_at IS NULL \
+             UNION ALL SELECT 'key' FROM auth_login_key WHERE parent_token_id = '{id}' \
+             AND used_at IS NULL UNION ALL SELECT 'session' FROM auth_session \
+             WHERE parent_token_id = '{id}' AND revoked_at IS NULL"
+        );
+        for row in harness.database().rows(&live).await {
+            left.push(format!("{case}: {row}"));
+        }
+    }
+    assert!(left.is_empty(), "{left:?}");
+    http.stop().await.expect("the server stops");
     harness.finish().await;
 }
 

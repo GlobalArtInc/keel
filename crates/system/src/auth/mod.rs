@@ -66,6 +66,7 @@ pub use reset::{
     PER_CLIENT as RESET_PER_CLIENT, PER_LOGIN as RESET_PER_LOGIN, REASON_RESET,
     SETTING_MINUTES as SETTING_RESET_MINUTES,
 };
+pub use session::prune::{DAYS as SESSION_DAYS, JOB_ID as SESSION_PRUNE_JOB};
 pub use session::{
     ABSOLUTE_HOURS, IDLE_MINUTES, KIND_SESSION, KIND_SU, REASON_LOGOUT, REASON_PASSWORD,
     REASON_REPLACED, REASON_REVOKED, REASON_SU_EXIT, REASON_SU_REFUSED, REASON_SUSPENDED,
@@ -183,6 +184,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .on_delete(lifecycle::forget),
         )
         .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
+        .contribute(session::prune::job())
         .guard(ip_rules.clone())
         .guard(rate_limit)
         .function(functions::password_set(passwords.clone(), lockout.clone()))

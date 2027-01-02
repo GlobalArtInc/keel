@@ -13,6 +13,7 @@ use super::limits::Lockout;
 use super::mail::{self, Purpose};
 use super::password::{self, Passwords, check_policy, credentials};
 use super::reach::{self, PASSWORD_MANAGE, PASSWORD_SET};
+use super::retire::Lineage;
 use super::{State, own, policy, session, sever, standing, totp};
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -308,7 +309,7 @@ pub(super) async fn open_session<P>(
     principal: Principal,
     client: &Client,
     now: DateTime<Utc>,
-    link: Option<Id>,
+    lineage: Lineage,
     method: Option<&str>,
     remember: bool,
 ) -> Result<MetaPrincipal> {
@@ -318,7 +319,7 @@ pub(super) async fn open_session<P>(
     if let Some(previous) = &client.session {
         session::revoke(tx, previous, now, session::REASON_REPLACED).await?;
     }
-    let token = session::open(tx, &principal, client, now, lifetime, link, method).await?;
+    let token = session::open(tx, &principal, client, now, lifetime, lineage, method).await?;
     call.session(if lifetime.remembered {
         SessionChange::Keep {
             token,

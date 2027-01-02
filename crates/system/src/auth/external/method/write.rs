@@ -484,7 +484,9 @@ async fn cut<P>(call: &Call<P>, id: &str) -> Result<()> {
 
 fn contended(error: KeelError) -> KeelError {
     let deadlock = match Error::source(&error).and_then(|source| source.downcast_ref()) {
-        Some(DbErr::Exec(RuntimeErr::SqlxError(error))) => error
+        Some(
+            DbErr::Exec(RuntimeErr::SqlxError(error)) | DbErr::Query(RuntimeErr::SqlxError(error)),
+        ) => error
             .as_database_error()
             .and_then(|error| error.code())
             .is_some_and(|code| code == DEADLOCK),

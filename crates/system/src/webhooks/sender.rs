@@ -1,28 +1,34 @@
+use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::sync::Arc;
 use std::time::Duration;
 
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
-use keel_sdk::sea_orm::sea_query::{Expr, Query, SelectStatement};
-use keel_sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use keel_sdk::sea_orm::sea_query::Expr;
+use keel_sdk::sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter, Statement,
+};
 use keel_sdk::serde_json;
 use keel_sdk::types::Event;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
+use tokio::task::{self, JoinError, JoinSet};
 
 use super::super::notify::api::{Problems, Raise, Severity};
-use super::consumer::{STATE_DEAD, STATE_DELIVERED, STATE_FAILED, STATE_PENDING};
+use super::consumer::{STATE_DEAD, STATE_DELIVERED, STATE_FAILED};
 use super::entity::{delivery, subscription};
 use super::peer::HEADER as PEER_HEADER;
 use super::signature::{self, EVENT_ID_HEADER, HEADER};
-use super::started::Started;
+use super::started::{Lane, Started};
 use super::targets;
 use crate::nul;
 use crate::withheld::Withheld;
 
 pub const POLL: Duration = Duration::from_secs(1);
-pub const BATCH: u64 = 50;
+pub const PLACES: usize = 16;
+pub const LINK_PLACES: usize = 4;
+pub const ACCOUNT_PLACES: usize = 4;
 pub const LADDER: [Duration; 5] = [
     Duration::from_secs(60),
     Duration::from_secs(5 * 60),
@@ -45,6 +51,15 @@ pub const ERROR_CLIENT: &str = "webhook.error.client";
 pub const ERROR_SEND: &str = "webhook.error.send";
 pub const ERROR_STATUS: &str = "webhook.error.status";
 pub const ERROR_INSTANCE: &str = "webhook.error.instance";
+
+const HEAD: &str = "SELECT d.*, s.account_id AS holder FROM webhook_subscription s \
+     CROSS JOIN LATERAL (SELECT count(*) AS places FROM unnest($5::text[]) AS flight(account) \
+     WHERE flight.account = s.account_id) held CROSS JOIN LATERAL (\
+     SELECT q.* FROM webhook_delivery q WHERE q.subscription_id = s.id \
+     AND q.state IN ('pending', 'failed') AND q.next_at <= $1 AND q.id <> ALL($2) \
+     ORDER BY q.next_at, q.id LIMIT 1) d \
+     WHERE s.enabled AND (s.peer_id IS NOT NULL) = $3 AND s.id <> ALL($4) \
+     AND held.places < $6 ORDER BY held.places, d.next_at, d.id LIMIT 1";
 
 pub fn next_attempt_at(attempt: i32, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     if attempt >= MAX_ATTEMPTS {
@@ -104,51 +119,117 @@ impl From<KeelError> for Failed {
     }
 }
 
-pub async fn run(started: Arc<Started>) {
-    let mut withheld = Withheld::default();
+pub async fn run(started: Arc<Started>, lane: Lane) {
+    let mut flights = Flights::new(lane);
     loop {
-        if let Err(error) = due(&started, &mut withheld).await {
+        if let Err(error) = flights.fill(&started).await {
             tracing::error!(error = %error, "the webhook sender could not read its deliveries");
         }
         tokio::select! {
-            () = started.woken() => {}
+            Some(landed) = flights.running.join_next_with_id() => {
+                flights.land(landed, started.seams.clock.now());
+            }
+            () = started.woken(lane) => {}
             () = tokio::time::sleep(POLL) => {}
         }
     }
 }
 
-fn enabled_subscriptions() -> SelectStatement {
-    Query::select()
-        .column(subscription::Column::Id)
-        .from(subscription::Entity)
-        .and_where(subscription::Column::Enabled.eq(true))
-        .to_owned()
+struct Flight {
+    delivery: String,
+    subscription: String,
+    account: String,
 }
 
-async fn due(started: &Started, withheld: &mut Withheld) -> Result<usize> {
-    let now = started.seams.clock.now();
-    let rows = delivery::Entity::find()
-        .filter(delivery::Column::State.is_in([STATE_PENDING, STATE_FAILED]))
-        .filter(delivery::Column::NextAt.lte(now))
-        .filter(withheld.excluded(delivery::Column::Id, now))
-        .filter(delivery::Column::SubscriptionId.in_subquery(enabled_subscriptions()))
-        .order_by_asc(delivery::Column::NextAt)
-        .order_by_asc(delivery::Column::Id)
-        .limit(BATCH)
-        .all(started.db())
-        .await?;
-    let count = rows.len();
-    for row in rows {
-        let id = row.id.clone();
-        match attempt(started, row).await {
-            Ok(()) => withheld.release(&id),
+struct Flights {
+    lane: Lane,
+    running: JoinSet<Result<()>>,
+    rows: HashMap<task::Id, Flight>,
+    withheld: Withheld,
+}
+
+impl Flights {
+    fn new(lane: Lane) -> Self {
+        Self {
+            lane,
+            running: JoinSet::new(),
+            rows: HashMap::new(),
+            withheld: Withheld::default(),
+        }
+    }
+
+    fn places(&self) -> usize {
+        match self.lane {
+            Lane::Links => LINK_PLACES,
+            Lane::Clients => PLACES - LINK_PLACES,
+        }
+    }
+
+    async fn fill(&mut self, started: &Arc<Started>) -> Result<()> {
+        while self.rows.len() < self.places() {
+            let Some((row, account)) = self.next(started).await? else {
+                return Ok(());
+            };
+            let flight = Flight {
+                delivery: row.id.clone(),
+                subscription: row.subscription_id.clone(),
+                account,
+            };
+            let started = started.clone();
+            let running = self
+                .running
+                .spawn(async move { attempt(&started, row).await });
+            self.rows.insert(running.id(), flight);
+        }
+        Ok(())
+    }
+
+    async fn next(&self, started: &Started) -> Result<Option<(delivery::Model, String)>> {
+        let now = started.seams.clock.now();
+        let (busy, accounts): (Vec<String>, Vec<String>) = self
+            .rows
+            .values()
+            .map(|flight| (flight.subscription.clone(), flight.account.clone()))
+            .unzip();
+        let head = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            HEAD,
+            [
+                now.into(),
+                self.withheld.ids(now).into(),
+                (self.lane == Lane::Links).into(),
+                busy.into(),
+                accounts.into(),
+                (ACCOUNT_PLACES as i64).into(),
+            ],
+        );
+        let Some(found) = started.db().query_one(head).await? else {
+            return Ok(None);
+        };
+        let row = delivery::Model::from_query_result(&found, "")?;
+        Ok(Some((row, found.try_get("", "holder")?)))
+    }
+
+    fn land(&mut self, landed: Result<(task::Id, Result<()>), JoinError>, now: DateTime<Utc>) {
+        let (id, outcome) = match landed {
+            Ok(landed) => landed,
+            Err(error) => (
+                error.id(),
+                Err(KeelError::internal(ERROR_SEND).source(error)),
+            ),
+        };
+        let Some(Flight { delivery, .. }) = self.rows.remove(&id) else {
+            tracing::error!(task = %id, "a delivery the sender does not know has ended");
+            return;
+        };
+        match outcome {
+            Ok(()) => self.withheld.release(&delivery),
             Err(error) => {
-                tracing::error!(delivery = id, error = %error, "the outcome of a delivery could not be written; it is left out and the others go on");
-                withheld.hold(id, started.seams.clock.now(), next_attempt_at);
+                tracing::error!(delivery, error = %error, "the outcome of a delivery could not be written; it is left out and the others go on");
+                self.withheld.hold(delivery, now, next_attempt_at);
             }
         }
     }
-    Ok(count)
 }
 
 async fn attempt(started: &Started, row: delivery::Model) -> Result<()> {
@@ -315,7 +396,7 @@ async fn post(
         })?),
         None => None,
     };
-    let allow_private = started.private_targets().await?;
+    let allow_private = started.admits_private(subscription).await?;
     let target = targets::check(
         &subscription.url,
         allow_private,

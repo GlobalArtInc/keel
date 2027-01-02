@@ -5,7 +5,7 @@ use keel_sdk::types::{Scope, is_mask};
 
 use super::super::entity::token::{self, TokenScope};
 use super::super::retire::{Origin, lineage, origin};
-use super::{Issue, issue, revoke};
+use super::{Issue, expiry_within, issue, nets_within, revoke};
 
 pub const PERMISSION_READ: &str = "auth.token.read";
 pub const PERMISSION_MANAGE: &str = "auth.token.manage";
@@ -145,7 +145,13 @@ pub fn create() -> FunctionDef {
                 );
             }
             let link = lineage(&call).await?;
-            let Origin { method, signed_in } = origin(&call).await?;
+            let Origin {
+                method,
+                signed_in,
+                parent,
+            } = origin(&call).await?;
+            let ip_allow = nets_within(params.ip_allow.as_deref(), parent.as_ref())?;
+            let expires_at = expiry_within(params.expires_at, parent.as_ref())?;
             let (id, token) = issue(
                 call.tx()?,
                 Issue {
@@ -153,12 +159,13 @@ pub fn create() -> FunctionDef {
                     name: &params.name,
                     level,
                     scope,
-                    ip_allow: params.ip_allow.clone().unwrap_or_default(),
-                    expires_at: params.expires_at,
+                    ip_allow,
+                    expires_at,
                     link,
                     method,
                     signed_in,
                     assistant: None,
+                    parent: parent.map(|row| row.id),
                 },
                 now,
             )

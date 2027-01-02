@@ -22,7 +22,7 @@ impl Withheld {
         id.into_expr().ne(PgFunc::all(self.ids(now)))
     }
 
-    fn ids(&self, now: DateTime<Utc>) -> Vec<String> {
+    pub(crate) fn ids(&self, now: DateTime<Utc>) -> Vec<String> {
         self.rows
             .iter()
             .filter(|(_, pause)| pause.until.is_some_and(|until| until > now))

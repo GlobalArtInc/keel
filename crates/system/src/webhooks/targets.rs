@@ -1,4 +1,4 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
 use keel_sdk::async_trait::async_trait;
@@ -79,18 +79,39 @@ impl From<Refusal> for KeelError {
     }
 }
 
+fn translated(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    match ip.segments() {
+        [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
+            Some(Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)))
+        }
+        _ => None,
+    }
+}
+
 pub fn is_private(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            v4.is_loopback() || v4.is_link_local() || v4.is_private() || v4.is_unspecified()
+            let [first, second, third, _] = v4.octets();
+            v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_private()
+                || first == 0
+                || first >= 240
+                || (first == 100 && (64..128).contains(&second))
+                || (first == 198 && (18..20).contains(&second))
+                || (first, second, third) == (192, 0, 0)
         }
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped().or_else(|| translated(v6)) {
             Some(v4) => is_private(IpAddr::V4(v4)),
             None => {
                 v6.is_loopback()
                     || v6.is_unspecified()
                     || v6.is_unique_local()
                     || v6.is_unicast_link_local()
+                    || matches!(
+                        v6.segments(),
+                        [0x2002, ..] | [0x64, 0xff9b, 1, ..] | [0xfec0..=0xfeff, ..]
+                    )
             }
         },
     }
@@ -199,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn private_addresses_are_the_loopback_link_local_rfc1918_unique_local_and_unspecified_ranges() {
+    fn private_addresses_are_those_that_lead_to_this_host_its_network_or_its_carrier() {
         for private in [
             "127.0.0.1",
             "127.8.8.8",
@@ -209,13 +230,33 @@ mod tests {
             "192.168.1.1",
             "169.254.169.254",
             "0.0.0.0",
+            "0.255.255.255",
+            "100.64.0.0",
+            "100.127.255.255",
+            "192.0.0.0",
+            "192.0.0.255",
+            "198.18.0.0",
+            "198.19.255.255",
+            "240.0.0.0",
+            "255.255.255.255",
             "::1",
             "::",
             "fc00::1",
             "fd12::1",
             "fe80::1",
+            "fec0::",
+            "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2002::",
+            "2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "64:ff9b:1::",
+            "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
             "::ffff:127.0.0.1",
             "::ffff:10.1.2.3",
+            "::ffff:100.64.0.1",
+            "64:ff9b::10.1.2.3",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b::0.0.0.0",
+            "64:ff9b::198.18.0.1",
         ] {
             assert!(is_private(private.parse().unwrap()), "{private}");
         }
@@ -224,8 +265,22 @@ mod tests {
             "8.8.8.8",
             "172.32.0.1",
             "11.0.0.1",
+            "1.0.0.0",
+            "100.63.255.255",
+            "100.128.0.0",
+            "191.255.255.255",
+            "192.0.1.0",
+            "198.17.255.255",
+            "198.20.0.0",
+            "239.255.255.255",
             "2606:4700::1111",
+            "2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2003::",
             "::ffff:8.8.8.8",
+            "64:ff9b::8.8.8.8",
+            "64:ff9b::1:0:0",
+            "64:ff9b:0:ffff:ffff:ffff:ffff:ffff",
+            "64:ff9b:2::",
         ] {
             assert!(!is_private(public.parse().unwrap()), "{public}");
         }

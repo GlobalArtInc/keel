@@ -93,6 +93,7 @@ settings = ["dep:jsonschema", "dep:roxmltree"]
 svc = []
 stats = ["cron", "dep:tracing"]
 auth = [
+  "cron",
   "dep:argon2",
   "dep:base32",
   "dep:base64",

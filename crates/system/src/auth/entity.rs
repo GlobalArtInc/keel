@@ -128,6 +128,7 @@ pub mod session {
         pub method: Option<String>,
         pub remembered: bool,
         pub active_at: Option<DateTimeUtc>,
+        pub parent_token_id: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -261,6 +262,8 @@ pub mod token {
         #[sea_orm(column_type = "JsonBinary")]
         #[serde(skip)]
         pub assistant: Option<StoredAssistant>,
+        #[serde(skip)]
+        pub parent_token_id: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -356,6 +359,7 @@ pub mod login_key {
         pub used_at: Option<DateTimeUtc>,
         pub created_at: DateTimeUtc,
         pub link_principal_id: Option<String>,
+        pub parent_token_id: Option<String>,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

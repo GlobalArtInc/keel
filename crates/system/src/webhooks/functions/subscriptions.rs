@@ -1,6 +1,9 @@
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
-use keel_sdk::sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, NotSet, QueryFilter, Set};
+use keel_sdk::sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, NotSet, PaginatorTrait,
+    QueryFilter, Set, Statement,
+};
 use keel_sdk::system::SecretCipher;
 use rand::TryRng;
 use rand::rngs::SysRng;
@@ -8,7 +11,7 @@ use rand::rngs::SysRng;
 use super::super::entity::subscription;
 use super::super::masks;
 use super::super::peer::owned_by_link;
-use super::super::started::private_targets;
+use super::super::started::private_targets_for;
 use super::super::targets::{self, Resolver, resolver_or_system};
 use super::deliveries::DELIVERY_LIST;
 use super::{PERMISSION_MANAGE, Pick, Subscription, load_subscription, subscription_of};
@@ -24,6 +27,11 @@ pub const ERROR_SECRET_SHORT: &str = "webhook.error.secret_short";
 pub const ERROR_MASK: &str = "webhook.error.mask";
 pub const ERROR_ENTROPY: &str = "webhook.error.entropy";
 pub const ERROR_PEER: &str = "webhook.error.peer";
+pub const ERROR_SUBSCRIPTION_LIMIT: &str = "webhook.error.subscription_limit";
+pub const ACCOUNT_SUBSCRIPTIONS: u64 = 50;
+
+const HOLD_ACCOUNT: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('webhook_subscription:' || $1, 0))";
 
 const BASE64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -216,6 +224,29 @@ fn chosen_secret(secret: Option<&Secret>) -> Result<Option<&str>> {
     Ok(Some(text))
 }
 
+async fn room_in(tx: &Db, account: &str, caller: Level) -> Result<()> {
+    if caller >= Level::Admin && account == Id::ROOT_ACCOUNT.to_string() {
+        return Ok(());
+    }
+    tx.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        HOLD_ACCOUNT,
+        [account.into()],
+    ))
+    .await?;
+    let held = subscription::Entity::find()
+        .filter(subscription::Column::AccountId.eq(account))
+        .filter(subscription::Column::PeerId.is_null())
+        .count(tx)
+        .await?;
+    if held >= ACCOUNT_SUBSCRIPTIONS {
+        return Err(
+            KeelError::limit_exceeded(ERROR_SUBSCRIPTION_LIMIT).param("max", ACCOUNT_SUBSCRIPTIONS)
+        );
+    }
+    Ok(())
+}
+
 pub fn subscription_set() -> FunctionDef {
     function::<SubscriptionSet, SubscriptionSaved>(SUBSCRIPTION_SET)
         .kind(Kind::Form)
@@ -234,7 +265,8 @@ pub fn subscription_set() -> FunctionDef {
             check_masks(&params.events)?;
             let chosen = chosen_secret(params.secret.as_ref())?;
             let settings = call.require::<dyn SettingsSource>()?;
-            let allow_private = private_targets(settings.as_ref(), call.db()).await?;
+            let level = call.principal().level;
+            let allow_private = private_targets_for(level, settings.as_ref(), call.db()).await?;
             let resolver = resolver_or_system(call.require::<dyn Resolver>().ok());
             targets::check(&params.url, allow_private, resolver.as_ref()).await?;
             let cipher = call.require::<dyn SecretCipher>()?;
@@ -248,6 +280,12 @@ pub fn subscription_set() -> FunctionDef {
                 (None, Some(_)) => None,
                 (requested, _) => Some(call.resolve_account(requested).await?.to_string()),
             };
+            let held = previous.as_ref().map(|row| row.account_id.as_str());
+            if let Some(account) = account.as_deref()
+                && held != Some(account)
+            {
+                room_in(tx, account, level).await?;
+            }
             let answered = match (chosen, &previous) {
                 (Some(chosen), _) => Some(chosen.to_owned()),
                 (None, Some(_)) => None,

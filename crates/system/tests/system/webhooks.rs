@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,15 +20,17 @@ use keel_sdk::serde_json;
 use keel_sdk::system::SecretCipher;
 use keel_sdk::types::Event;
 use keel_system::webhooks::{
-    CURSOR, DEAD_LETTER, DELIVERY_LIST, DELIVERY_RETRY, ERROR_MASK, ERROR_NOT_RETRYABLE,
-    ERROR_SECRET_SHORT, ERROR_URL_PRIVATE, EVENT_ID_HEADER, FUNCTIONS, LADDER, MAX_ATTEMPTS,
-    MENU_PATH, MODULE, PRIVATE_TARGETS_KEY, Resolver, SECRET_GENERATED_BYTES, SECRET_MIN_BYTES,
+    ACCOUNT_PLACES, ACCOUNT_SUBSCRIPTIONS, CURSOR, DEAD_LETTER, DELIVERY_LIST, DELIVERY_RETRY,
+    ERROR_MASK, ERROR_NOT_RETRYABLE, ERROR_SECRET_SHORT, ERROR_SUBSCRIPTION_LIMIT,
+    ERROR_URL_PRIVATE, EVENT_ID_HEADER, FUNCTIONS, LADDER, LINK_PLACES, MAX_ATTEMPTS, MENU_PATH,
+    MODULE, PLACES, PRIVATE_TARGETS_KEY, Resolver, SECRET_GENERATED_BYTES, SECRET_MIN_BYTES,
     SIGNATURE_HEADER, STATE_DEAD, STATE_DELIVERED, STATE_FAILED, STATE_PENDING,
     SUBSCRIPTION_DELETE, SUBSCRIPTION_GET, SUBSCRIPTION_LIST, SUBSCRIPTION_SET,
     SUBSCRIPTION_TOGGLE, base64url, drop_account, verify,
 };
-use keel_testkit::{Fixture, Harness, Reply, Who, tokio};
+use keel_testkit::{ErrorCode, Fixture, Harness, Reply, Who, tokio};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const QUIET: Duration = Duration::from_millis(700);
@@ -232,12 +235,16 @@ impl Received {
 enum Answer {
     Status(u16),
     Redirect(String),
+    Slow(Duration),
+    Held(Arc<Notify>),
 }
 
 #[derive(Clone)]
 struct Hooks {
     received: Arc<Mutex<Vec<Received>>>,
     answers: Arc<Mutex<HashMap<String, Answer>>>,
+    open: Arc<AtomicUsize>,
+    most: Arc<AtomicUsize>,
 }
 
 async fn hook(
@@ -267,6 +274,17 @@ async fn hook(
             { StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR) }
                 .into_response()
         }
+        Some(Answer::Slow(pause)) => {
+            let open = hooks.open.fetch_add(1, Ordering::SeqCst) + 1;
+            hooks.most.fetch_max(open, Ordering::SeqCst);
+            tokio::time::sleep(pause).await;
+            hooks.open.fetch_sub(1, Ordering::SeqCst);
+            StatusCode::OK.into_response()
+        }
+        Some(Answer::Held(release)) => {
+            release.notified().await;
+            StatusCode::OK.into_response()
+        }
         None => StatusCode::OK.into_response(),
     }
 }
@@ -281,6 +299,8 @@ impl Listener {
         let hooks = Hooks {
             received: Arc::new(Mutex::new(Vec::new())),
             answers: Arc::new(Mutex::new(HashMap::new())),
+            open: Arc::new(AtomicUsize::new(0)),
+            most: Arc::new(AtomicUsize::new(0)),
         };
         let router = Router::new()
             .route("/hook/{name}", post(hook))
@@ -305,6 +325,16 @@ impl Listener {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), answer);
+    }
+
+    fn order(&self) -> Vec<String> {
+        self.hooks
+            .received
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|received| received.hook.clone())
+            .collect()
     }
 
     fn received(&self, name: &str) -> Vec<Received> {
@@ -405,6 +435,40 @@ async fn subscribe(harness: &Harness, who: Who, name: &str, url: &str, masks: &[
         )
         .await;
     data(&reply).clone()
+}
+
+async fn place(harness: &Harness, account: Id, name: &str, url: &str) -> Value {
+    let reply = harness
+        .call(
+            Who::Admin,
+            SUBSCRIPTION_SET,
+            json!({ "name": name, "url": url, "events": [MASK_NOTES], "account": account }),
+        )
+        .await;
+    data(&reply).clone()
+}
+
+fn client_url(harness: &Harness, name: &str) -> String {
+    let host = format!("{name}.test");
+    answer(harness, &host, &[PUBLIC]);
+    answer(harness, &host, &["10.0.0.5"]);
+    format!("https://{host}/in")
+}
+
+async fn events_of(harness: &Harness, subscription: &Value) -> Vec<String> {
+    let id = subscription["id"].as_str().expect("an id");
+    harness
+        .database()
+        .rows(&format!(
+            "SELECT concat_ws(' ', o.type, o.subject_json->>'accountId', o.data_json->>'id') \
+             FROM webhook_delivery d JOIN keel_outbox o ON o.id = d.event_id \
+             WHERE d.subscription_id = '{id}' ORDER BY d.seq"
+        ))
+        .await
+}
+
+fn saved_in(account: Id, note: Id) -> String {
+    format!("{EVENT_SAVED} {account} {note}")
 }
 
 async fn save(harness: &Harness, who: Who) -> Id {
@@ -516,21 +580,15 @@ async fn a_subscription_receives_a_signed_delivery_for_a_matching_event_and_the_
 {
     let harness = boot().await;
     let listener = Listener::start().await;
-    let created = subscribe(
-        &harness,
-        Who::A1,
-        "a1 hooks",
-        &listener.url("a1"),
-        &[MASK_NOTES],
-    )
-    .await;
+    let account = harness.fixtures().accounts.a1;
+    let created = place(&harness, account, "a1 hooks", &listener.url("a1")).await;
     let subscription = created["id"].as_str().expect("an id").to_owned();
     let secret = created["secret"].as_str().expect("a generated secret");
     assert_eq!(secret.len(), 43);
     assert_eq!(created["enabled"], json!(true));
     assert_eq!(created["events"], json!([MASK_NOTES]));
-    assert_eq!(created["createdBy"], json!("a1"));
-    assert!(created.get("accountId").is_none(), "{created}");
+    assert_eq!(created["createdBy"], json!("admin"));
+    assert_eq!(created["accountId"], json!(account));
     let note = save(&harness, Who::A1).await;
     wait_until("the delivery reaches the listener", || async {
         !listener.received("a1").is_empty()
@@ -618,10 +676,11 @@ async fn a_subscription_receives_a_signed_delivery_for_a_matching_event_and_the_
 async fn a_subscriber_of_an_account_out_of_service_receives_nothing_and_nothing_is_sent_after_resume()
  {
     let harness = boot().await;
-    let listener = Listener::start().await;
     let account = harness.fixtures().accounts.a1;
-    subscribe(&harness, Who::A1, "a1", &listener.url("a1"), &[MASK_NOTES]).await;
-    subscribe(&harness, Who::A2, "a2", &listener.url("a2"), &[MASK_NOTES]).await;
+    let url = client_url(&harness, "a1");
+    let a1 = subscribe(&harness, Who::A1, "a1", &url, &[MASK_NOTES]).await;
+    let url = client_url(&harness, "a2");
+    let a2 = subscribe(&harness, Who::A2, "a2", &url, &[MASK_NOTES]).await;
     let switch = |func: &'static str| {
         let harness = &harness;
         async move {
@@ -634,32 +693,31 @@ async fn a_subscriber_of_an_account_out_of_service_receives_nothing_and_nothing_
     switch("keel.account.suspend").await;
     save(&harness, Who::A1).await;
     save(&harness, Who::A2).await;
-    wait_until("the event of a2 arrives", || async {
-        !listener.received("a2").is_empty()
+    wait_until("the event of a2 is taken", || async {
+        !events_of(&harness, &a2).await.is_empty()
     })
     .await;
     tokio::time::sleep(QUIET).await;
-    assert!(listener.received("a1").is_empty());
+    assert!(events_of(&harness, &a1).await.is_empty());
     switch("keel.account.resume").await;
     let later = save(&harness, Who::A1).await;
-    wait_until("the later event of a1 arrives", || async {
-        !listener.received("a1").is_empty()
+    wait_until("the later event of a1 is taken", || async {
+        !events_of(&harness, &a1).await.is_empty()
     })
     .await;
     tokio::time::sleep(QUIET).await;
-    let hits = listener.received("a1");
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].event().data["id"], json!(later));
+    assert_eq!(events_of(&harness, &a1).await, [saved_in(account, later)]);
     harness.finish().await;
 }
 
 #[tokio::test]
 async fn a_subscriber_of_an_active_account_under_a_missing_ancestor_receives_nothing() {
     let harness = boot().await;
-    let listener = Listener::start().await;
     let account = harness.fixtures().accounts.a1;
-    subscribe(&harness, Who::A1, "a1", &listener.url("a1"), &[MASK_NOTES]).await;
-    subscribe(&harness, Who::A2, "a2", &listener.url("a2"), &[MASK_NOTES]).await;
+    let url = client_url(&harness, "a1");
+    let a1 = subscribe(&harness, Who::A1, "a1", &url, &[MASK_NOTES]).await;
+    let url = client_url(&harness, "a2");
+    let a2 = subscribe(&harness, Who::A2, "a2", &url, &[MASK_NOTES]).await;
     let moved = harness
         .database()
         .rows(&format!(
@@ -670,12 +728,12 @@ async fn a_subscriber_of_an_active_account_under_a_missing_ancestor_receives_not
     assert_eq!(moved, [account.to_string()]);
     save(&harness, Who::A1).await;
     save(&harness, Who::A2).await;
-    wait_until("the event of a2 arrives", || async {
-        !listener.received("a2").is_empty()
+    wait_until("the event of a2 is taken", || async {
+        !events_of(&harness, &a2).await.is_empty()
     })
     .await;
     tokio::time::sleep(QUIET).await;
-    assert!(listener.received("a1").is_empty());
+    assert!(events_of(&harness, &a1).await.is_empty());
     harness.finish().await;
 }
 
@@ -687,7 +745,7 @@ async fn an_event_outside_the_masks_or_outside_the_subscribers_scope_creates_no_
         &harness,
         Who::A1,
         "a1 notes",
-        &listener.url("a1"),
+        &client_url(&harness, "a1"),
         &[MASK_NOTES],
     )
     .await;
@@ -703,7 +761,7 @@ async fn an_event_outside_the_masks_or_outside_the_subscribers_scope_creates_no_
         &harness,
         Who::A2,
         "a2 other",
-        &listener.url("a2"),
+        &client_url(&harness, "a2"),
         &["probe.other.*"],
     )
     .await;
@@ -711,7 +769,7 @@ async fn an_event_outside_the_masks_or_outside_the_subscribers_scope_creates_no_
         &harness,
         Who::Reseller,
         "reseller notes",
-        &listener.url("reseller"),
+        &client_url(&harness, "reseller"),
         &["probe.*"],
     )
     .await;
@@ -726,31 +784,28 @@ async fn an_event_outside_the_masks_or_outside_the_subscribers_scope_creates_no_
         listener.received("admin").len() >= 4
     })
     .await;
-    wait_until("the reseller receives the subtree's events", || async {
-        listener.received("reseller").len() >= 2
+    wait_until("the reseller's events are taken", || async {
+        events_of(&harness, &reseller).await.len() >= 2
     })
     .await;
     tokio::time::sleep(QUIET).await;
-    let kinds = |name: &str| -> Vec<(String, Option<Id>)> {
-        listener
-            .received(name)
-            .iter()
-            .map(|hit| {
-                let event = hit.event();
-                (
-                    event.kind,
-                    event.subject.and_then(|subject| subject.account_id),
-                )
-            })
-            .collect()
-    };
     let accounts = &harness.fixtures().accounts;
     assert_eq!(
-        kinds("a1"),
-        [(EVENT_SAVED.to_owned(), Some(accounts.a1))],
+        events_of(&harness, &a1).await,
+        [saved_in(accounts.a1, from_a1)],
         "a1's subscription receives a1's event alone"
     );
-    let mut admin_seen = kinds("admin");
+    let mut admin_seen: Vec<(String, Option<Id>)> = listener
+        .received("admin")
+        .iter()
+        .map(|hit| {
+            let event = hit.event();
+            (
+                event.kind,
+                event.subject.and_then(|subject| subject.account_id),
+            )
+        })
+        .collect();
     admin_seen.sort();
     let mut admin_expected = vec![
         (EVENT_SAVED.to_owned(), Some(accounts.a1)),
@@ -761,17 +816,14 @@ async fn an_event_outside_the_masks_or_outside_the_subscribers_scope_creates_no_
     admin_expected.sort();
     assert_eq!(admin_seen.len(), 4, "{admin_seen:?}");
     assert_eq!(admin_seen, admin_expected);
-    let mut reseller_seen = kinds("reseller");
-    reseller_seen.sort();
     assert_eq!(
-        reseller_seen,
+        events_of(&harness, &reseller).await,
         [
-            (EVENT_SAVED.to_owned(), Some(accounts.a1)),
-            (EVENT_SAVED.to_owned(), Some(accounts.a2)),
+            saved_in(accounts.a1, from_a1),
+            saved_in(accounts.a2, from_a2),
         ],
         "the reseller's subscription receives its subtree and not the unrelated account or an event without a subject"
     );
-    assert!(listener.received("a2").is_empty(), "the masks do not match");
     let a1_id = a1["id"].as_str().expect("id");
     let admin_id = admin["id"].as_str().expect("id");
     let a2_id = a2["id"].as_str().expect("id");
@@ -811,25 +863,25 @@ async fn a_subscription_placed_in_another_account_receives_that_accounts_events_
     let listener = Listener::start().await;
     let accounts = &harness.fixtures().accounts;
     let admin = harness.principal(Who::Admin).id;
-    let placed = harness
-        .call(
-            Who::Admin,
-            SUBSCRIPTION_SET,
-            json!({ "name": "placed in a1", "url": listener.url("placed"), "events": [MASK_NOTES], "account": accounts.a1 }),
-        )
-        .await;
-    let placed = data(&placed).clone();
+    let placed = place(
+        &harness,
+        accounts.a1,
+        "placed in a1",
+        &listener.url("placed"),
+    )
+    .await;
     let id = placed["id"].as_str().expect("an id").to_owned();
     assert_eq!(placed["accountId"], json!(accounts.a1));
     assert_eq!(placed["principalId"], json!(admin));
+    let url = client_url(&harness, "repointed");
     let repointed = harness
         .call(
             Who::A1,
             SUBSCRIPTION_SET,
-            json!({ "id": id, "name": "repointed by a1", "url": listener.url("repointed"), "events": [MASK_NOTES] }),
+            json!({ "id": id, "name": "repointed by a1", "url": url, "events": [MASK_NOTES] }),
         )
         .await;
-    assert_eq!(data(&repointed)["url"], json!(listener.url("repointed")));
+    assert_eq!(data(&repointed)["url"], json!(url));
     let kept = harness
         .call(Who::Admin, SUBSCRIPTION_GET, json!({ "id": id }))
         .await;
@@ -846,19 +898,15 @@ async fn a_subscription_placed_in_another_account_receives_that_accounts_events_
         .await;
     data(&touched);
     let own = save(&harness, Who::A1).await;
-    wait_until("a1's event reaches the repointed url", || async {
-        !listener.received("repointed").is_empty()
+    wait_until("a1's event is taken", || async {
+        !events_of(&harness, &placed).await.is_empty()
     })
     .await;
     tokio::time::sleep(QUIET).await;
-    let hits = listener.received("repointed");
-    assert_eq!(hits.len(), 1, "a1's event alone");
-    let event = hits[0].event();
-    assert_eq!(event.kind, EVENT_SAVED);
-    assert_eq!(event.data["id"], json!(own));
     assert_eq!(
-        event.subject.and_then(|subject| subject.account_id),
-        Some(accounts.a1)
+        events_of(&harness, &placed).await,
+        [saved_in(accounts.a1, own)],
+        "a1's event alone"
     );
     assert!(listener.received("placed").is_empty());
     let rows = deliveries(&harness).await;
@@ -874,14 +922,13 @@ async fn a_subscription_placed_in_another_account_receives_that_accounts_events_
 async fn a_user_of_the_resellers_account_who_repoints_its_subscription_receives_that_accounts_events_alone()
  {
     let harness = boot().await;
-    let listener = Listener::start().await;
     let accounts = &harness.fixtures().accounts;
     let staff = principal_in(&harness, "reseller-staff", Level::User, accounts.reseller).await;
     let placed = subscribe(
         &harness,
         Who::Reseller,
         "reseller notes",
-        &listener.url("reseller"),
+        &client_url(&harness, "reseller"),
         &[MASK_NOTES],
     )
     .await;
@@ -890,14 +937,15 @@ async fn a_user_of_the_resellers_account_who_repoints_its_subscription_receives_
         placed["principalId"],
         json!(harness.principal(Who::Reseller).id)
     );
+    let url = client_url(&harness, "staff");
     let repointed = harness
         .call_as_principal(
             &staff,
             SUBSCRIPTION_SET,
-            json!({ "id": id, "name": "repointed by staff", "url": listener.url("staff"), "events": [MASK_NOTES] }),
+            json!({ "id": id, "name": "repointed by staff", "url": url, "events": [MASK_NOTES] }),
         )
         .await;
-    assert_eq!(data(&repointed)["url"], json!(listener.url("staff")));
+    assert_eq!(data(&repointed)["url"], json!(url));
     let kept = harness
         .call(Who::Reseller, SUBSCRIPTION_GET, json!({ "id": id }))
         .await;
@@ -911,25 +959,264 @@ async fn a_user_of_the_resellers_account_who_repoints_its_subscription_receives_
         .await;
     data(&touched);
     let own = save(&harness, Who::Reseller).await;
-    wait_until(
-        "the reseller account's event reaches the staff url",
-        || async { !listener.received("staff").is_empty() },
-    )
+    wait_until("the reseller account's event is taken", || async {
+        !events_of(&harness, &placed).await.is_empty()
+    })
     .await;
     tokio::time::sleep(QUIET).await;
-    let hits = listener.received("staff");
-    assert_eq!(hits.len(), 1, "the reseller account's own event alone");
-    let event = hits[0].event();
-    assert_eq!(event.kind, EVENT_SAVED);
-    assert_eq!(event.data["id"], json!(own));
     assert_eq!(
-        event.subject.and_then(|subject| subject.account_id),
-        Some(accounts.reseller)
+        events_of(&harness, &placed).await,
+        [saved_in(accounts.reseller, own)],
+        "the reseller account's own event alone"
     );
-    assert!(listener.received("reseller").is_empty());
     let rows = deliveries(&harness).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].starts_with(&id), "{rows:?}");
+    harness.finish().await;
+}
+
+async fn place_hanging(harness: &Harness, listener: &Listener, account: Id) {
+    for number in 0..=ACCOUNT_PLACES {
+        let name = format!("hanging {number}");
+        place(harness, account, &name, &listener.url("hanging")).await;
+    }
+}
+
+#[tokio::test]
+async fn receivers_that_hang_hold_up_neither_another_account_nor_a_link() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    listener.answer("hanging", Answer::Slow(Duration::from_secs(600)));
+    let accounts = &harness.fixtures().accounts;
+    let link = place(&harness, accounts.root, "link", &listener.url("link")).await;
+    let id = link["id"].as_str().expect("an id");
+    harness
+        .database()
+        .rows(&format!(
+            "UPDATE webhook_subscription SET peer_id = '{}', level = 'admin' WHERE id = '{id}'",
+            Id::generate()
+        ))
+        .await;
+    place(&harness, accounts.a2, "open", &listener.url("open")).await;
+
+    place_hanging(&harness, &listener, accounts.a1).await;
+    save(&harness, Who::A1).await;
+    wait_until("the places of one account are taken", || async {
+        listener.received("hanging").len() == ACCOUNT_PLACES
+    })
+    .await;
+    save(&harness, Who::A2).await;
+    wait_until("another account is served", || async {
+        listener.received("open").len() == 1
+    })
+    .await;
+
+    place_hanging(&harness, &listener, accounts.a2).await;
+    place_hanging(&harness, &listener, accounts.reseller).await;
+    save(&harness, Who::A2).await;
+    save(&harness, Who::Reseller).await;
+    wait_until("the places of the clients are taken", || async {
+        listener.received("hanging").len() == PLACES - LINK_PLACES
+    })
+    .await;
+    let note = save(&harness, Who::Admin).await;
+    wait_until("the link is served", || async {
+        let hits = listener.received("link");
+        hits.iter().any(|hit| hit.event().data["id"] == json!(note))
+    })
+    .await;
+    assert_eq!(listener.received("hanging").len(), PLACES - LINK_PLACES);
+    assert_eq!(PLACES, 16);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_place_that_frees_goes_to_the_account_with_the_fewest_deliveries_under_way() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    let release = Arc::new(Notify::new());
+    listener.answer("hanging", Answer::Held(release.clone()));
+    listener.answer("new", Answer::Held(Arc::new(Notify::new())));
+    let accounts = &harness.fixtures().accounts;
+    for (who, account) in [
+        (Who::A1, accounts.a1),
+        (Who::A2, accounts.a2),
+        (Who::Reseller, accounts.reseller),
+    ] {
+        place_hanging(&harness, &listener, account).await;
+        save(&harness, who).await;
+    }
+    let places = PLACES - LINK_PLACES;
+    wait_until("the places of the clients are taken", || async {
+        listener.order().len() == places
+    })
+    .await;
+    harness
+        .clock()
+        .advance(keel_sdk::chrono::Duration::seconds(1));
+    for name in ["first", "second"] {
+        place(&harness, accounts.unrelated, name, &listener.url("new")).await;
+    }
+    save(&harness, Who::Unrelated).await;
+    wait_until("the new account waits behind older deliveries", || async {
+        deliveries(&harness).await.len() == 3 * (ACCOUNT_PLACES + 1) + 2
+    })
+    .await;
+    for taken in 1..=2 {
+        release.notify_one();
+        wait_until("the place that freed is taken", || async {
+            listener.order().len() == places + taken
+        })
+        .await;
+    }
+    assert_eq!(listener.order()[places..], ["new", "new"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_subscription_moved_to_another_account_takes_the_places_of_that_account() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    listener.answer("moved", Answer::Status(500));
+    let accounts = &harness.fixtures().accounts;
+    let url = listener.url("moved");
+    let mut placed = Vec::new();
+    for number in 0..=ACCOUNT_PLACES {
+        let name = format!("moved {number}");
+        placed.push(place(&harness, accounts.a1, &name, &url).await);
+    }
+    save(&harness, Who::A1).await;
+    wait_until("every delivery failed once", || async {
+        let rows = deliveries(&harness).await;
+        let failed = format!(" {STATE_FAILED} 1");
+        rows.len() == placed.len() && rows.iter().all(|row| row.ends_with(&failed))
+    })
+    .await;
+    for subscription in &placed {
+        let moved = json!({
+            "id": subscription["id"],
+            "name": subscription["name"],
+            "url": url,
+            "events": [MASK_NOTES],
+            "account": accounts.a2,
+        });
+        let reply = harness.call(Who::Admin, SUBSCRIPTION_SET, moved).await;
+        assert_eq!(data(&reply)["accountId"], json!(accounts.a2));
+    }
+    listener.answer("moved", Answer::Held(Arc::new(Notify::new())));
+    harness
+        .clock()
+        .advance(keel_sdk::chrono::Duration::from_std(LADDER[0]).expect("a delta"));
+    let sent = placed.len() + ACCOUNT_PLACES;
+    wait_until("the places of the account are taken", || async {
+        listener.order().len() >= sent
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(listener.order().len(), sent);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_subscription_has_one_delivery_under_way_and_keeps_the_order_of_its_queue() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    listener.answer("slow", Answer::Slow(Duration::from_millis(400)));
+    let root = harness.fixtures().accounts.root;
+    place(&harness, root, "slow", &listener.url("slow")).await;
+    let mut saved = Vec::new();
+    for queued in 1..=6 {
+        saved.push(json!(save(&harness, Who::Admin).await));
+        wait_until("the event is queued", || async {
+            deliveries(&harness).await.len() == queued
+        })
+        .await;
+        harness
+            .clock()
+            .advance(keel_sdk::chrono::Duration::seconds(1));
+    }
+    wait_until("every delivery is made", || async {
+        let rows = deliveries(&harness).await;
+        rows.iter().all(|row| row.contains(STATE_DELIVERED))
+    })
+    .await;
+    assert_eq!(listener.hooks.most.load(Ordering::SeqCst), 1);
+    let sent: Vec<Value> = listener
+        .received("slow")
+        .iter()
+        .map(|hit| hit.event().data["id"].clone())
+        .collect();
+    assert_eq!(sent, saved);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_of_a_client_takes_fifty_subscriptions_and_keeps_those_it_has_beyond() {
+    let harness = boot().await;
+    answer(&harness, "hooks.example", &[PUBLIC]);
+    let accounts = &harness.fixtures().accounts;
+    let (a1, principal) = (accounts.a1, harness.principal(Who::A1).id);
+    let staff = principal_in(&harness, "staff", Level::User, accounts.root).await;
+    for (prefix, account) in [("held", a1), ("root", accounts.root)] {
+        harness
+            .database()
+            .rows(&format!(
+                "INSERT INTO webhook_subscription (id, account_id, principal_id, name, url, secret, \
+                 events, enabled, created_at, created_by, updated_at) SELECT '{prefix}-' || n, \
+                 '{account}', '{principal}', 'held', 'https://hooks.example/in', 's', \
+                 '{{x.never.*}}', false, now(), 'a1', now() FROM generate_series(0, {ACCOUNT_SUBSCRIPTIONS}) n"
+            ))
+            .await;
+    }
+    let fresh =
+        json!({ "name": "fresh", "url": "https://hooks.example/in", "events": [MASK_NOTES] });
+    let mut in_a1 = fresh.clone();
+    in_a1["account"] = json!(a1);
+    let elsewhere = data(
+        &harness
+            .call(Who::Admin, SUBSCRIPTION_SET, fresh.clone())
+            .await,
+    )
+    .clone();
+    let mut moved = in_a1.clone();
+    moved["id"] = elsewhere["id"].clone();
+    for (who, params) in [
+        (Who::A1, &fresh),
+        (Who::Admin, &in_a1),
+        (Who::Admin, &moved),
+    ] {
+        let reply = harness.call(who, SUBSCRIPTION_SET, params.clone()).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(
+            (error.code, error.key.as_str(), &error.params["max"]),
+            (
+                ErrorCode::LimitExceeded,
+                ERROR_SUBSCRIPTION_LIMIT,
+                &json!(ACCOUNT_SUBSCRIPTIONS)
+            ),
+            "{who} {params}"
+        );
+    }
+    let reply = harness
+        .call_as_principal(&staff, SUBSCRIPTION_SET, fresh.clone())
+        .await;
+    assert_eq!(
+        reply.error().expect("a refusal").key,
+        ERROR_SUBSCRIPTION_LIMIT
+    );
+    let count =
+        format!("SELECT count(*)::text FROM webhook_subscription WHERE account_id = '{a1}'");
+    assert_eq!(harness.database().rows(&count).await, ["51"]);
+
+    harness
+        .database()
+        .rows("DELETE FROM webhook_subscription WHERE id IN ('held-0', 'held-1')")
+        .await;
+    let last = harness.call(Who::A1, SUBSCRIPTION_SET, fresh.clone()).await;
+    let mut edited = fresh;
+    edited["id"] = data(&last)["id"].clone();
+    data(&harness.call(Who::A1, SUBSCRIPTION_SET, edited).await);
+    assert_eq!(harness.database().rows(&count).await, ["50"]);
     harness.finish().await;
 }
 
@@ -1367,29 +1654,85 @@ async fn a_private_or_plain_url_is_refused_on_url_unless_webhook_private_targets
 
     allow_private(&harness, true);
     answer(&harness, "hooks.example", &[PUBLIC]);
-    for url in [
-        "http://hooks.example/in",
-        "https://127.0.0.1/in",
-        "http://[::1]:9/in",
-        "https://private.test/in",
+    for (url, reason) in [
+        ("http://hooks.example/in", "scheme"),
+        ("https://127.0.0.1/in", "ip_literal"),
+        ("http://[::1]:9/in", "scheme"),
+        ("https://private.test/in", "private_address"),
     ] {
-        let reply = harness
-            .call(
-                Who::A1,
-                SUBSCRIPTION_SET,
-                json!({ "name": format!("allowed {url}"), "url": url, "events": [MASK_NOTES] }),
-            )
-            .await;
+        let params =
+            json!({ "name": format!("private {url}"), "url": url, "events": [MASK_NOTES] });
+        for who in [Who::A1, Who::Reseller] {
+            let reply = harness.call(who, SUBSCRIPTION_SET, params.clone()).await;
+            let refused = refused_on(&reply, "url", ERROR_URL_PRIVATE);
+            assert_eq!(refused["reason"], json!(reason), "{who} {url}");
+        }
+        let reply = harness.call(Who::Admin, SUBSCRIPTION_SET, params).await;
         assert_eq!(data(&reply)["url"], json!(url));
     }
     let reply = harness
         .call(
-            Who::A1,
+            Who::Admin,
             SUBSCRIPTION_SET,
             json!({ "name": "still not a web address", "url": "ftp://hooks.example/in", "events": [MASK_NOTES] }),
         )
         .await;
     refused_on(&reply, "url", "webhook.error.url");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_private_address_is_posted_to_for_a_link_or_an_admin_alone() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    let accounts = &harness.fixtures().accounts;
+    let admin = place(&harness, accounts.root, "admin", &listener.url("admin")).await;
+    let link = place(&harness, accounts.root, "link", &listener.url("link")).await;
+    let client = place(&harness, accounts.a1, "client", &listener.url("client")).await;
+    let handed = |subscription: &Value, set: String| {
+        let id = subscription["id"].as_str().expect("an id").to_owned();
+        let sql = format!("UPDATE webhook_subscription SET {set} WHERE id = '{id}' RETURNING id");
+        let harness = &harness;
+        async move {
+            assert_eq!(harness.database().rows(&sql).await, [id.as_str()]);
+            id
+        }
+    };
+    let service = harness.principal(Who::Service).id;
+    let peer = Id::generate();
+    handed(
+        &link,
+        format!("principal_id = '{service}', peer_id = '{peer}', level = 'admin'"),
+    )
+    .await;
+    let a1 = harness.principal(Who::A1).id;
+    let client_id = handed(&client, format!("principal_id = '{a1}'")).await;
+
+    save(&harness, Who::A1).await;
+    for (name, subscription) in [("admin", &admin), ("link", &link)] {
+        let id = subscription["id"].as_str().expect("an id");
+        let row = wait_attempt(&harness, id, 1).await;
+        assert_eq!(row["state"], json!(STATE_DELIVERED), "{name}: {row}");
+        assert_eq!(listener.received(name).len(), 1, "{name}");
+    }
+    let refused = json!("webhook.error.url_private: scheme");
+    let row = wait_attempt(&harness, &client_id, 1).await;
+    assert_eq!(
+        (&row["state"], &row["lastError"]),
+        (&json!(STATE_FAILED), &refused)
+    );
+    let seen = delivery_rows(&harness, Who::A1, json!({})).await;
+    assert_eq!(seen[0]["lastError"], refused, "the client sees the reason");
+
+    handed(&client, format!("principal_id = '{}'", Id::generate())).await;
+    let retry = json!({ "id": row["id"] });
+    data(&harness.call(Who::Admin, DELIVERY_RETRY, retry).await);
+    let row = wait_attempt(&harness, &client_id, 2).await;
+    assert_eq!(
+        (&row["state"], &row["lastError"]),
+        (&json!(STATE_FAILED), &refused)
+    );
+    assert!(listener.received("client").is_empty());
     harness.finish().await;
 }
 
@@ -1462,11 +1805,12 @@ async fn the_sender_connects_to_the_address_it_checked_and_not_to_one_the_name_a
 #[tokio::test]
 async fn a_short_secret_is_refused_on_secret_and_a_generated_one_is_32_bytes() {
     let harness = boot().await;
+    answer(&harness, "hooks.example", &[PUBLIC]);
     let short = harness
         .call(
             Who::A1,
             SUBSCRIPTION_SET,
-            json!({ "name": "short", "url": "http://127.0.0.1:9/hook/x", "secret": "fifteen-chars-x", "events": [MASK_NOTES] }),
+            json!({ "name": "short", "url": "https://hooks.example/x", "secret": "fifteen-chars-x", "events": [MASK_NOTES] }),
         )
         .await;
     let params = refused_on(&short, "secret", ERROR_SECRET_SHORT);
@@ -1476,7 +1820,7 @@ async fn a_short_secret_is_refused_on_secret_and_a_generated_one_is_32_bytes() {
         &harness,
         Who::A1,
         "generated",
-        "http://127.0.0.1:9/hook/x",
+        "https://hooks.example/x",
         &[MASK_NOTES],
     )
     .await;
@@ -1515,7 +1859,7 @@ async fn a_short_secret_is_refused_on_secret_and_a_generated_one_is_32_bytes() {
         .call(
             Who::A1,
             SUBSCRIPTION_SET,
-            json!({ "id": id, "name": "chosen", "url": "http://127.0.0.1:9/hook/x", "secret": "sixteen-chars-xx", "events": [MASK_NOTES] }),
+            json!({ "id": id, "name": "chosen", "url": "https://hooks.example/x", "secret": "sixteen-chars-xx", "events": [MASK_NOTES] }),
         )
         .await;
     assert_eq!(data(&chosen)["secret"], json!("sixteen-chars-xx"));
@@ -1523,13 +1867,13 @@ async fn a_short_secret_is_refused_on_secret_and_a_generated_one_is_32_bytes() {
         .call(
             Who::A1,
             SUBSCRIPTION_SET,
-            json!({ "id": id, "name": "kept", "url": "http://127.0.0.1:9/hook/x", "events": ["probe.other.*"] }),
+            json!({ "id": id, "name": "kept", "url": "https://hooks.example/x", "events": ["probe.other.*"] }),
         )
         .await;
     assert_eq!(data(&kept)["secret"], Value::Null);
     assert_eq!(data(&kept)["events"], json!(["probe.other.*"]));
     assert_eq!(data(&kept)["enabled"], json!(true));
-    let named = json!({ "id": id, "name": "kept", "url": "http://127.0.0.1:9/hook/x", "events": ["probe.other.*"] });
+    let named = json!({ "id": id, "name": "kept", "url": "https://hooks.example/x", "events": ["probe.other.*"] });
     let mut off = named.clone();
     off["enabled"] = json!(false);
     for params in [off, named] {
@@ -1555,7 +1899,7 @@ async fn a_short_secret_is_refused_on_secret_and_a_generated_one_is_32_bytes() {
         .call(
             Who::A1,
             SUBSCRIPTION_SET,
-            json!({ "name": "masks", "url": "http://127.0.0.1:9/hook/x", "events": ["probe.*", "Nope"] }),
+            json!({ "name": "masks", "url": "https://hooks.example/x", "events": ["probe.*", "Nope"] }),
         )
         .await;
     let params = refused_on(&bad_mask, "events[1]", ERROR_MASK);
@@ -1564,7 +1908,7 @@ async fn a_short_secret_is_refused_on_secret_and_a_generated_one_is_32_bytes() {
         .call(
             Who::A1,
             SUBSCRIPTION_SET,
-            json!({ "name": "masks", "url": "http://127.0.0.1:9/hook/x", "events": [] }),
+            json!({ "name": "masks", "url": "https://hooks.example/x", "events": [] }),
         )
         .await;
     assert_eq!(no_mask.status(), 422, "{:?}", no_mask.envelope);

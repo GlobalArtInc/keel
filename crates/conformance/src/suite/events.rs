@@ -21,7 +21,6 @@ const FRAME_WAIT: Duration = Duration::from_secs(10);
 const CLOSE_WAIT: Duration = Duration::from_secs(KEEP_ALIVE_SECONDS + 10);
 const ADMIN_PROBE: &str = "events-admin";
 const USER_PROBE: &str = "events-user";
-const USER_PROBE_EDITED: &str = "events-user-edited";
 const SESSION_PROBE: &str = "events-session";
 
 pub async fn run(suite: &mut Suite) -> Result<(), Aborted> {
@@ -61,15 +60,16 @@ pub async fn run(suite: &mut Suite) -> Result<(), Aborted> {
         "keel.principal.list finds the user for the event checks",
         outcome,
     )?;
+    let name = suite.name(USER_PROBE);
+    let outcome = probes::create_in(suite, user.account, &name).await;
+    let user_probe = suite.report.check(
+        "webhook.subscription.set saves a probe in the user's account",
+        outcome,
+    )?;
     let outcome = suite.su(&user).await;
     suite
         .report
         .check("auth.su into the user for the event checks", outcome)?;
-    let outcome = create(suite, USER_PROBE).await;
-    let user_probe = suite.report.check(
-        "webhook.subscription.set as the user saves the user's probe",
-        outcome,
-    )?;
     let outcome = Stream::open(suite, Some(admin_seq.saturating_sub(1))).await;
     let mut own = suite.report.check(
         "the user opens the stream with Last-Event-ID just before the admin's probe",
@@ -96,11 +96,10 @@ pub async fn run(suite: &mut Suite) -> Result<(), Aborted> {
         "the admin's stream receives the data.invalidate of the user's probe too",
         outcome.map(|_| ()),
     );
-    let name = suite.name(USER_PROBE_EDITED);
-    let outcome = probes::rename(suite, user_probe, &name).await;
+    let outcome = probes::toggle(suite, user_probe, false).await;
     let _ = suite.report.check(
-        "webhook.subscription.set as the user edits its probe while the stream is live",
-        outcome.map(|_| ()),
+        "webhook.subscription.toggle as the user edits its probe while the stream is live",
+        outcome,
     );
     let outcome = own.invalidation(user_probe).await;
     let _ = suite.report.check(

@@ -38,6 +38,8 @@ pub mod settings;
 pub mod stats;
 #[cfg(feature = "svc")]
 pub mod svc;
+#[cfg(any(feature = "auth", feature = "notify"))]
+mod sweep;
 #[cfg(feature = "tasks")]
 pub mod tasks;
 #[cfg(feature = "update")]

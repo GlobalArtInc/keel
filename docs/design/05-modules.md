@@ -1231,8 +1231,24 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   and the ceiling, with the row's scope, and may not create a token wider than itself; the
   dispatcher's scope guard answers `403` `keel.error.token_scope` outside the masks and
   `keel.error.token_read_only` for a write under `ReadOnly` ([02-functions.md](02-functions.md)).
+  Not wider covers the addresses and the time as well: `ipAllow` and `expiresAt` left out are those
+  of the token that issues, a network outside its networks, an empty list included, answers
+  `auth.error.token_ip_wider` and a later end `auth.error.token_expires_wider`.
+- What a token issued ends with it. `auth_token`, `auth_login_key` and `auth_session` keep in
+  `parent_token_id` the token a credential was issued by, and whatever revokes or deletes that token
+  revokes the tokens, spends the login keys and ends the sessions of those keys, through any number
+  of steps. The token that issues is held `FOR SHARE` until the credential is written; one revoked
+  or expired meanwhile, or one `auth` does not know outside a peer link, answers `401`. A row
+  without `parent_token_id` was issued by no token, or before the column existed, and ends on its
+  own alone. So does a token created in the session a login key opened: it is the work of the person
+  who entered, not of the token that issued the key. A login key issued in that session, which opens
+  the session of another login, does name the token: `auth.key.issue` copies `parent_token_id` of the
+  session, holds that token `FOR SHARE` as well and ends the key no later than the session.
 - Sessions can be listed and revoked, `auth.session.list` and `auth.session.revoke`, each
-  principal its own below `reseller`; revoking a session takes its `su` child. The password
+  principal its own below `reseller`; revoking a session takes its `su` child. The daily job
+  `auth.session.prune`, at 02:30, deletes a session 90 days after it ended, revoked or timed out, and
+  a session with a `su` child only once the child is gone; the last sign-in `auth.method.list` shows
+  for a method is that of the sessions still kept. The password
   policy refuses a password shorter than `auth.password.min_length` or equal to the login. The
   lockout counts failures per `(login, client address)` pair: `auth.lockout.threshold` failures
   within `auth.lockout.minutes` lock that pair alone, so an attacker locks only its own address
@@ -1301,8 +1317,9 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   either commits first, and the session it opened is deleted, or finds no password row, identity
   or passkey and is refused. New code takes the rows of `auth` in one order: `auth_password` →
   `auth_method` → the transaction lock of an outside person, taken only to create their login →
-  `auth_identity`, `auth_passkey` → `auth_login_challenge` → `auth_session` → `auth_token` → the
-  chain of accounts. One older path differs within it: the retirement of a link's credentials takes
+  `auth_identity`, `auth_passkey` → `auth_login_challenge` → `auth_session` → `auth_token` → what
+  that token issued, one generation after another and in each `auth_login_key`, `auth_session`,
+  `auth_token` → the chain of accounts. One older path differs within it: the retirement of a link's credentials takes
   `auth_token`, then `auth_session`, then `auth_login_challenge`, and a change of a sign-in method
   that loses a deadlock with it answers `conflict`. A token keeps the method its session was opened with and, in
   `signed_in_id`, the login that signed in, which under `su` is not the one the token acts for; one
@@ -1415,9 +1432,14 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - One-time login keys: `auth.key.issue { principal | externalId, ttl <= 300, redirect }` returns
   a `kok_` key and the relative `url` `/login?key=…`, redeemed by a same-origin `POST
   auth.key.redeem` that answers `{ redirect, principal, issuedBy }`; the key dies on first use and
-  is refused once the login that issued it is gone, the socket owner excepted. Over the live session
-  of another person the redeem answers `409 auth.error.key_other` and spends nothing until `replace`
-  names that person ([07-ecosystem.md](07-ecosystem.md)).
+  is refused once the login that issued it is gone, the socket owner excepted. A key issued by an
+  API token expires no later than the token and is refused once the token is revoked or expired, and
+  the session it opens ends no later than the token and with its revocation; a key issued in that
+  session is bound to the token in the same way. `ipAllow` of the token does not pass to the key,
+  which the browser of another person redeems, and a token that person makes in the session is their
+  own and names no `parent_token_id`, as it names no link. Over the live session of another person
+  the redeem answers `409 auth.error.key_other` and spends nothing until `replace` names that person
+  ([07-ecosystem.md](07-ecosystem.md)).
   `externalId` is accepted only from a caller that arrived through a peer link, and through a link
   the target must be a principal of the peer's origin. `auth.key.handover { ttl, redirect }`, at
   the `user` level, issues the key for the caller itself and answers a call on behalf of a customer
@@ -1728,6 +1750,10 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   sender, and the last pause, 12h, repeats from then on; a written outcome forgets the pause. So a
   failure of the database loses no mail however long it lasts, and a row that can never be written is
   sent twice a day and not at every poll. `webhooks` does the same.
+- The daily job `notify.delivery.prune`, at 02:20, deletes the rows of `notify_delivery` created more
+  than 30 days ago, whatever their state; messages and problems stay. A consumer that cannot read its
+  cursor waits and reads it again, here and in `webhooks`, since a start from the first event would
+  send what the pruning forgot.
 - A delivery to one recipient, since M5: the internal `notify.send_to { principal, template,
   params, unverified? }` resolves the principal's address through `AddressSource`, read at call
   time and not declared, so `notify` boots without `auth`, refuses an unconfirmed address unless
@@ -1764,12 +1790,40 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - Signatures are HMAC-SHA256 ([07-ecosystem.md](07-ecosystem.md)); retries at 1m, 5m, 30m, 2h
   and 12h; the sixth failure marks the delivery `dead` and raises `webhook.dead_letter` for the
   subscription as a problem, cleared by a retry that delivers.
-- The installation's own network is guarded by the setting `webhook.private_targets` (admin
-  level, `false` by default): while it is off, `webhook.subscription.set` refuses on `url` a
-  scheme other than `https`, an IP literal and a host that resolves to a loopback, link-local,
-  private, unique-local or unspecified address, and the sender resolves the name again at send
-  time, fails the attempt when any answer is private and pins the checked addresses on the
-  request, so a rebinding name reaches nothing.
+- At most 16 deliveries are under way at once, in two lanes that do not wait for each other: 4
+  places for the subscriptions of links and 12 for all others. A subscription has one delivery under
+  way, the first of its due ones by `next_at` and `id`, and an account at most 4, counted by the
+  account the subscription lies in when the delivery starts and not by the one it was queued in. A
+  free place goes to the account with the fewest deliveries under way, one with none before all
+  others, and among equal ones to the earliest delivery. So a receiver that does not answer within
+  the 30 seconds of an attempt holds up its own subscription and never a link, and an account with
+  nothing under way is served as soon as a place frees, ahead of every older delivery of the
+  accounts that hold places.
+- An account holds at most 50 subscriptions, those of links aside; creating one more or moving one
+  there answers `limit_exceeded` `webhook.error.subscription_limit` to any caller. Only an
+  administrator adds more, and only to the root account. An account that already has more keeps them
+  all and can change and delete them.
+- The installation's own network is guarded: `webhook.subscription.set` refuses on `url` with
+  `webhook.error.url_private` a scheme other than `https`, an IP literal and a host that resolves to
+  a private address: loopback, link-local, private (RFC 1918), unique-local, `0.0.0.0/8`, the shared
+  addresses of carriers `100.64.0.0/10`, `192.0.0.0/24`, the benchmark networks `198.18.0.0/15`, the
+  reserved `240.0.0.0/4` with `255.255.255.255`, `::`, the former site-local `fec0::/10`, an IPv6
+  address that carries one of these IPv4 ones, mapped (`::ffff:0:0/96`) or translated (`64:ff9b::/96`),
+  and all of `64:ff9b:1::/48` and of 6to4 `2002::/16`, whatever they carry. The sender resolves the
+  name again at send time, fails the attempt with the same error when any answer is private and pins
+  the checked addresses on the request, so a rebinding name reaches nothing. The setting
+  `webhook.private_targets` (admin level, `false` by default) opens that network to the
+  subscriptions of links and to subscribers of level `admin` and above alone. Below `admin` the
+  guard holds whatever the setting says. The subscriber is whoever last set the target, `principal_id`,
+  and is judged twice, by the level of the call that saves it and by the level it holds at each
+  attempt, so a subscription whose subscriber is below `admin` or unknown posts to no private address
+  and its deliveries name the reason in `lastError`. An administrator who wants a client's events at
+  a private address places the subscription in the client's account as its own.
+- The daily job `webhook.delivery.prune`, at 02:10, deletes the rows of `webhook_delivery` created
+  more than 30 days ago, whatever their state, and clears `webhook.dead_letter` of a subscription with
+  no delivery given up left to retry. Like the other two jobs of this kind, `auth.session.prune` and
+  `notify.delivery.prune`, it deletes a thousand rows at a time, each batch on its own, so a run cut
+  short loses nothing and the next one goes on. No job deletes from `audit_call`.
 - Delivery reads the outbox at-least-once with its own cursor, `webhook_cursor`, through
   `OutboxSubscriber`, one delivery per enabled subscription whose masks match the event type and
   whose scope admits the event's subject ([02-functions.md](02-functions.md)). An event another

@@ -166,6 +166,8 @@ mod plugins_process;
     feature = "plugins"
 ))]
 mod principal_delete;
+#[cfg(all(feature = "auth", feature = "webhooks"))]
+mod pruning;
 #[cfg(all(feature = "auth", feature = "settings"))]
 mod settings;
 #[cfg(feature = "settings")]

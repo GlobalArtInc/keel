@@ -15,7 +15,7 @@ use super::functions::{Nothing, below_caller};
 use super::reach;
 use super::retire::{Origin, lineage, origin};
 use super::token::functions::{PERMISSION_READ, TokenCreated, visible};
-use super::token::{Issue, issue};
+use super::token::{Issue, expiry_within, issue, nets_within};
 
 pub const LIST: &str = "auth.assistant.list";
 pub const CREATE: &str = "auth.assistant.create";
@@ -224,11 +224,18 @@ pub fn create() -> FunctionDef {
                 change: params.change,
                 remove: params.remove,
             };
-            let expires_at = expiry(params.expires_at, rights, now)?;
+            let asked = expiry(params.expires_at, rights, now)?;
             let person = person(&call).await?;
             may_hold(person.level)?;
             let link = lineage(&call).await?;
-            let Origin { method, signed_in } = origin(&call).await?;
+            let Origin {
+                method,
+                signed_in,
+                parent,
+            } = origin(&call).await?;
+            let ip_allow = nets_within(params.ip_allow.as_deref(), parent.as_ref())?;
+            let within = expiry_within(params.expires_at, parent.as_ref())?;
+            let expires_at = within.map_or(asked, |until| until.min(asked));
             let (id, token) = issue(
                 tx,
                 Issue {
@@ -236,12 +243,13 @@ pub fn create() -> FunctionDef {
                     name: &params.name,
                     level: person.level,
                     scope: TokenScope::ReadOnly,
-                    ip_allow: params.ip_allow.clone().unwrap_or_default(),
+                    ip_allow,
                     expires_at: Some(expires_at),
                     link,
                     method,
                     signed_in,
                     assistant: Some(rights),
+                    parent: parent.map(|row| row.id),
                 },
                 now,
             )
