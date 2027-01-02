@@ -16,6 +16,7 @@ mod observe;
 mod poll;
 mod power;
 mod refresh;
+mod resize;
 mod run;
 mod seal;
 mod shutdown;

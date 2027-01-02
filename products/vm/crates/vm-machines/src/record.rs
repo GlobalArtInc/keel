@@ -13,7 +13,7 @@ use crate::history::EventKind;
 use crate::operation::{self, DONE, OperationKind, Stage, row};
 use crate::power::ban;
 use crate::state::State;
-use crate::{machine, secret, trash};
+use crate::{machine, resize, secret, trash};
 
 pub(crate) const CHANGE: &str = "vm.machine.operation.change";
 pub(crate) const IO: &str = "host.error.io";
@@ -126,6 +126,9 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
     }
     if open.is_undone() {
         return changed_back(call, open, change).await;
+    }
+    if open.is_resize() && !open.is_powering_off() {
+        return resize::changed(call, open, change).await;
     }
     if open.gives_way() && !matches!(change, Change::Done { .. }) {
         return kept(tx, at(open, Stage::Off)?).await;
@@ -308,7 +311,7 @@ async fn changed_back(
     Ok(Verdict::Ended)
 }
 
-fn direction(open: &row::Model) -> Verdict {
+pub(crate) fn direction(open: &row::Model) -> Verdict {
     if open.is_undone() {
         Verdict::Undo
     } else if open.is_powering_off() {
@@ -318,13 +321,13 @@ fn direction(open: &row::Model) -> Verdict {
     }
 }
 
-async fn kept(tx: &Db, next: row::Model) -> Result<Verdict> {
+pub(crate) async fn kept(tx: &Db, next: row::Model) -> Result<Verdict> {
     let verdict = direction(&next);
     operation::keep(tx, next).await?;
     Ok(verdict)
 }
 
-fn at(open: row::Model, step: Stage) -> Result<row::Model> {
+pub(crate) fn at(open: row::Model, step: Stage) -> Result<row::Model> {
     let named = Some(step.as_str().to_owned());
     if open.step == named {
         return Ok(open);

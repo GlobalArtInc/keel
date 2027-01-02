@@ -223,7 +223,7 @@ impl Quota {
     }
 }
 
-async fn hold(tx: &Db, account: &Id) -> Result<()> {
+pub(crate) async fn hold(tx: &Db, account: &Id) -> Result<()> {
     within_transaction(tx)?;
     tx.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,

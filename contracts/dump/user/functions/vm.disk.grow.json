@@ -1,0 +1,57 @@
+{
+  "keel": 1,
+  "name": "vm.disk.grow",
+  "module": "vm",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "DiskGrow",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "sizeMib": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 1,
+        "x-ui": {
+          "help": "vm.disk.hint.sizeMib"
+        }
+      }
+    },
+    "required": [
+      "id",
+      "sizeMib"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "null",
+    "type": "null"
+  },
+  "ui": {
+    "title": "vm.disk.grow.title",
+    "read": "vm.machine.size",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "sizeMib"
+        ]
+      }
+    ]
+  }
+}

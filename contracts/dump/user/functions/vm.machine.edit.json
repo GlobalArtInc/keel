@@ -1,0 +1,65 @@
+{
+  "keel": 1,
+  "name": "vm.machine.edit",
+  "module": "vm",
+  "kind": "form",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "MachineEdit",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "vcpu": {
+        "type": "integer",
+        "format": "uint16",
+        "minimum": 1,
+        "maximum": 65535
+      },
+      "memoryMib": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 512
+      }
+    },
+    "required": [
+      "id",
+      "vcpu",
+      "memoryMib"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "null",
+    "type": "null"
+  },
+  "ui": {
+    "title": "vm.machine.edit.title",
+    "read": "vm.machine.size",
+    "pages": [
+      {
+        "id": "main",
+        "fields": [
+          "vcpu",
+          "memoryMib"
+        ],
+        "note": {
+          "text": "vm.machine.edit.note"
+        }
+      }
+    ]
+  }
+}

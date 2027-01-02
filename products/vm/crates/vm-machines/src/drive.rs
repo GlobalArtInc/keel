@@ -1,3 +1,5 @@
+mod sizing;
+
 use std::net::IpAddr;
 use std::pin::pin;
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -5,7 +7,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::TimeDelta;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
+use keel::sdk::sea_orm::EntityTrait;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
 use keel::sdk::system::{Caller, CallerOptions, ContextExt, SecretCipher, TaskRunner};
@@ -237,6 +239,7 @@ impl Links {
                 first.ok_or_else(|| open.unreadable("numbers"))?
             }
             OperationKind::Stop => Stage::Off,
+            OperationKind::Edit | OperationKind::Grow => Stage::Size,
             OperationKind::Delete => Stage::Stop,
             _ => return Err(open.unreadable("kind")),
         };
@@ -266,7 +269,14 @@ impl Links {
             },
         };
         let mut told = Err(Halt::Undone);
-        if drive.watch.is_ahead {
+        if open.is_resize() && stage != Stage::Off {
+            let sizing = self.sizing(&open, &machine).await?;
+            told = drive.resized(stage, &sizing).await;
+            if matches!(told, Err(Halt::Off)) {
+                let numbers = open.power_numbers()?;
+                told = drive.judged(drive.off(&numbers).await, false).await;
+            }
+        } else if drive.watch.is_ahead {
             let script = if open.is_committed() {
                 None
             } else {
@@ -342,12 +352,8 @@ impl Links {
         } = open.numbers()?;
         let own = |member: &str, id: &str| id.parse::<Id>().map_err(|_| machine.unreadable(member));
         let id = own("id", &machine.id)?;
-        let row = disk::Entity::find()
-            .filter(disk::Column::MachineId.eq(machine.id.as_str()))
-            .order_by_asc(disk::Column::Position)
-            .one(&self.db)
-            .await?
-            .ok_or_else(|| machine.unreadable("disk"))?;
+        let row = disk::first_of(&self.db, &machine.id).await?;
+        let row = row.ok_or_else(|| machine.unreadable("disk"))?;
         let disk = DiskSpec {
             id: own("disk", &row.id)?,
             storage,

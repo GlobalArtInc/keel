@@ -1,4 +1,6 @@
+use keel::prelude::Db;
 use keel::sdk::sea_orm;
+use keel::sdk::sea_orm::QueryOrder;
 use keel::sdk::sea_orm::entity::prelude::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
@@ -19,3 +21,11 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
+
+pub(crate) async fn first_of(db: &Db, machine: &str) -> keel::sdk::Result<Option<Model>> {
+    Ok(Entity::find()
+        .filter(Column::MachineId.eq(machine))
+        .order_by_asc(Column::Position)
+        .one(db)
+        .await?)
+}

@@ -75948,6 +75948,82 @@
         }
       }
     },
+    "/api/v1/call/vm.disk.grow": {
+      "post": {
+        "operationId": "vm.disk.grow",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "DiskGrow",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "sizeMib": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 1,
+                    "x-ui": {
+                      "help": "vm.disk.hint.sizeMib"
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "sizeMib"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "null",
+                      "type": "null"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/vm.image.add": {
       "post": {
         "operationId": "vm.image.add",
@@ -77777,6 +77853,86 @@
         }
       }
     },
+    "/api/v1/call/vm.machine.edit": {
+      "post": {
+        "operationId": "vm.machine.edit",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "form",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "MachineEdit",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "vcpu": {
+                    "type": "integer",
+                    "format": "uint16",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "memoryMib": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 512
+                  }
+                },
+                "required": [
+                  "id",
+                  "vcpu",
+                  "memoryMib"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "null",
+                      "type": "null"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/vm.machine.events": {
       "post": {
         "operationId": "vm.machine.events",
@@ -79242,6 +79398,96 @@
                     "data": {
                       "title": "null",
                       "type": "null"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/vm.machine.size": {
+      "post": {
+        "operationId": "vm.machine.size",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Pick",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "VmMachineSize",
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "$ref": "#/components/schemas/Id"
+                        },
+                        "vcpu": {
+                          "type": "integer",
+                          "format": "int32"
+                        },
+                        "memoryMib": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "sizeMib": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "vcpu",
+                        "memoryMib",
+                        "sizeMib"
+                      ]
                     },
                     "meta": {
                       "$ref": "#/components/schemas/Meta"
@@ -94833,6 +95079,9 @@
           "shutdown",
           "reboot",
           "reset",
+          "size",
+          "grow",
+          "restore",
           "off",
           "stop",
           "trash",

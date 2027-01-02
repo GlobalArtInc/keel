@@ -21,7 +21,7 @@ use crate::limits::{Amounts, Quota};
 use crate::listing::NODE_OPTIONS;
 use crate::numbers::Numbers;
 use crate::operation::{self, Begin, OperationKind};
-use crate::placement::{self, Choice, Demand, Place, Reason, Unfit};
+use crate::placement::{self, Choice, Demand, Guest, Place, Reason, Unfit};
 use crate::run::{self, Job};
 use crate::seed::{Access, Prepared, random};
 use crate::state::State;
@@ -40,7 +40,7 @@ const SMALL_DISK: &str = "vm.machine.error.small_disk";
 const FAMILY: &str = "vm.machine.error.family";
 const NO_ADDRESS: &str = "vm.machine.error.no_address";
 const NO_ROOM: &str = "vm.machine.error.no_room";
-const UNFIT: &str = "vm.machine.error";
+pub(crate) const UNFIT: &str = "vm.machine.error";
 const NO_MAC: &str = "vm.machine.error.mac";
 const FORGED: &str = "vm.machine.error.forged";
 const UNPREPARED: &str = "vm.machine.error.password";
@@ -50,7 +50,7 @@ const NAME_LIMIT: usize = 63;
 const VCPU: u16 = 2;
 const MEMORY_MIB: u32 = 4096;
 const DISK_MIB: u32 = 40_960;
-const MEMORY_LEAST_MIB: u32 = 512;
+pub(crate) const MEMORY_LEAST_MIB: u32 = 512;
 const MAC_ATTEMPTS: usize = 8;
 const LOCAL_CARD: u8 = 0x02;
 const NAMED: &str = "SELECT 1 FROM vm_machine \
@@ -521,9 +521,11 @@ async fn place(
         vcpus: params.vcpu.into(),
         memory_mib: params.memory_mib.into(),
         disk_mib: params.disk_mib.into(),
-        bridge: &network.bridge,
-        vlan: network.vlan,
-        image,
+        guest: Guest::New {
+            bridge: &network.bridge,
+            vlan: network.vlan,
+            image,
+        },
         node: params.node,
         storage: params.storage,
     };

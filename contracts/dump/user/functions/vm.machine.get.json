@@ -218,6 +218,9 @@
           "shutdown",
           "reboot",
           "reset",
+          "size",
+          "grow",
+          "restore",
           "off",
           "stop",
           "trash",
@@ -393,6 +396,62 @@
           "not": {
             "truthy": "operation.canCancel"
           }
+        }
+      },
+      {
+        "id": "edit",
+        "role": "button",
+        "screen": "vm.machine.edit",
+        "icon": "sliders-horizontal",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "empty": "disks"
+            },
+            {
+              "truthy": "operation"
+            },
+            {
+              "in": [
+                "state",
+                [
+                  "error",
+                  "suspended"
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "grow",
+        "role": "button",
+        "screen": "vm.disk.grow",
+        "icon": "hard-drive",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "empty": "disks"
+            },
+            {
+              "truthy": "operation"
+            },
+            {
+              "in": [
+                "state",
+                [
+                  "error",
+                  "suspended"
+                ]
+              ]
+            }
+          ]
         }
       },
       {

@@ -13,7 +13,7 @@ use keel_vm_nodes::api::NodeDirectory;
 use crate::api::Source;
 use crate::choices::{is_ready, network_choices, pool_choice};
 use crate::limits::{IPV4_WORD, Left, Quota};
-use crate::placement::{self, Demand, Place};
+use crate::placement::{self, Demand, Guest, Place};
 use crate::view::{Words, is_admin, not_found};
 
 pub(crate) const FORM: &str = "vm.machine.form";
@@ -214,9 +214,11 @@ impl Told {
                 vcpus: vcpus.into(),
                 memory_mib: memory_mib.into(),
                 disk_mib: disk_mib.into(),
-                bridge: &network.bridge,
-                vlan: network.vlan,
-                image,
+                guest: Guest::New {
+                    bridge: &network.bridge,
+                    vlan: network.vlan,
+                    image,
+                },
                 node,
                 storage,
             }),

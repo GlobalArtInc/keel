@@ -18,13 +18,17 @@ const STARTING: &str = "vm.machine.task.start";
 const SHUTTING_DOWN: &str = "vm.machine.task.shutdown";
 const RESTARTING: &str = "vm.machine.task.restart";
 const STOPPING: &str = "vm.machine.task.stop";
+const EDITING: &str = "vm.machine.task.edit";
+const GROWING: &str = "vm.machine.task.grow";
 const DELETING: &str = "vm.machine.task.delete";
-const CARRIED: [OperationKind; 6] = [
+const CARRIED: [OperationKind; 8] = [
     OperationKind::Create,
     OperationKind::Start,
     OperationKind::Shutdown,
     OperationKind::Restart,
     OperationKind::Stop,
+    OperationKind::Edit,
+    OperationKind::Grow,
     OperationKind::Delete,
 ];
 const UNTOLD: &str = "keel.error.internal";
@@ -102,6 +106,8 @@ pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'
             OperationKind::Shutdown => SHUTTING_DOWN,
             OperationKind::Restart => RESTARTING,
             OperationKind::Stop => STOPPING,
+            OperationKind::Edit => EDITING,
+            OperationKind::Grow => GROWING,
             OperationKind::Delete => DELETING,
             _ => CREATING,
         },

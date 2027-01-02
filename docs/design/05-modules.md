@@ -3578,6 +3578,27 @@ stays as it is, and when it says by then that the machine is to be off, `off` fo
 is asked only there, and it does not fail: the machine is whole by then, so `want` becomes `stopped` unless it is
 `deleted`, and `off` follows.
 
+`vm.machine.edit` changes the vCPUs and the memory of a machine and `vm.disk.grow` the size of its disk, which only
+grows: the same and a smaller size are refused with `vm.disk.error.not_bigger`. Both are forms on the card, filled by
+`vm.machine.size`, and belong to the same people. They are refused while an operation is open, after a deletion that
+failed, and with `vm.machine.error.size_held` while the machine or its account is suspended. The limits of the account
+are asked only for what the machine gets more of, so a decrease passes above a lowered limit. The node is asked by the
+rules of a creation, without the network and the image: the largest size it gives to one machine always counts, its free
+memory only for the growth, and the storage has to be open only for a bigger disk. The locks are those of a creation,
+the account and then the cluster, and after them the row of the machine.
+
+An operation `edit` has the step `size`, `vm.machine.put` with a new `spec_rev`; an operation `grow` has `size` and then
+`grow`, `vm.disk.grow`, so the node never has a disk larger than its record says. While the operation is open the rows
+hold the larger of the old and the new sizes, and `numbers` keep both, so the limits never count too little. An `edit` of
+a machine that is not `stopped` sets `restartNeeded`; a grown disk needs no restart. Neither touches `want`.
+
+A refusal of the node turns to the step `restore`. For a disk the node is first asked to grow it to its old size, which
+does nothing when the disk has not grown and is refused when it has. Then the old description is put under the next
+`spec_rev`. When both are answered, the old sizes are back in the panel. When either is refused, the larger sizes stay
+and count, and the same size may be asked for again. Either way the operation is `failed` with the first reason in the
+history. A stop, a suspension or a deletion waits for the answer of the node, but not for a node that gives none: after
+a call that broke off the operation is cut short, `vm.machine.error.cut_short`, the larger sizes stay and `off` follows.
+
 A suspended account takes the power from its machines and from those of every account below it. The `on_suspend` of the
 module goes over them by id in one transaction, each under the locks a stop takes: it writes `hold` and `want`,
 `stopped`, and does what `vm.machine.stop` does, a new operation or `power_off` in the open one, so a machine that is
@@ -3666,7 +3687,7 @@ A task takes one operation and belongs to the class `vm:<node>`, so a node that 
 and the tasks of one machine go one after another. A stop of the panel leaves the row as it is, and the next panel goes
 on. A task cancelled before `start` is a cancel of the creation, and another task takes the way back; after it a cancel
 ends the task alone. After every answer of a node to its poll the module looks for open operations `create`, `start`,
-`stop` and `delete` of that node, in either direction, whose task is unknown or has ended and that do not wait after a
+`stop`, `shutdown`, `restart`, `edit`, `grow` and `delete` of that node, in either direction, whose task is unknown or has ended and that do not wait after a
 failure. The look only reads; for each one it finds the internal function `vm.machine.tend` locks the row, reads it
 again and gives it another task, or takes the creation back when somebody cancelled the task before the start. A poll
 that finds nothing leaves no line in the audit.

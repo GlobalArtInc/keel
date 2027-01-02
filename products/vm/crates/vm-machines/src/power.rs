@@ -27,7 +27,7 @@ pub(crate) const OFF: &str = "vm.machine.error.off";
 const HELD: &str = "vm.machine.error.held";
 const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
 const IN_SERVICE: &str = "in_service";
-const UNMADE: &str = "vm.machine.error.unmade";
+pub(crate) const UNMADE: &str = "vm.machine.error.unmade";
 pub(crate) const HALF_DELETED: &str = "vm.machine.error.half_deleted";
 const SAVEPOINT: &str = "SAVEPOINT vm_machine_stop";
 const RELEASE: &str = "RELEASE SAVEPOINT vm_machine_stop";
@@ -353,6 +353,17 @@ pub(crate) async fn begun<P: Send + Sync + 'static>(
     numbers: Value,
     want: &str,
 ) -> Result<()> {
+    wants(call.tx()?, &machine.id, want).await?;
+    launched(call, machine, kind, principal, numbers).await
+}
+
+pub(crate) async fn launched<P: Send + Sync + 'static>(
+    call: &Call<P>,
+    machine: &machine::Model,
+    kind: OperationKind,
+    principal: Option<&Id>,
+    numbers: Value,
+) -> Result<()> {
     let tx = call.tx()?;
     let begin = Begin {
         machine: &machine.number()?,
@@ -362,7 +373,6 @@ pub(crate) async fn begun<P: Send + Sync + 'static>(
         at: call.require::<dyn Clock>()?.now(),
     };
     let operation = operation::write(tx, begin, machine).await?;
-    wants(tx, &machine.id, want).await?;
     let job = Job {
         operation: &operation.to_string(),
         kind,

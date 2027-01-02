@@ -25,6 +25,7 @@ mod placement;
 mod power;
 mod protect;
 mod record;
+mod resize;
 mod run;
 mod seal;
 pub mod secret;
@@ -104,6 +105,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(power::restart())
         .function(power::preview())
         .function(power::stop())
+        .function(resize::size())
+        .function(resize::edit())
+        .function(resize::grow())
         .function(protect::protect())
         .function(delete::delete())
         .function(delete::preview())

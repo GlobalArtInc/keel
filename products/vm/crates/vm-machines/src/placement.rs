@@ -24,11 +24,22 @@ pub(crate) struct Demand<'a> {
     pub(crate) vcpus: u32,
     pub(crate) memory_mib: i64,
     pub(crate) disk_mib: i64,
-    pub(crate) bridge: &'a str,
-    pub(crate) vlan: Option<u16>,
-    pub(crate) image: &'a ImageRef,
+    pub(crate) guest: Guest<'a>,
     pub(crate) node: Option<Id>,
     pub(crate) storage: Option<Id>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Guest<'a> {
+    New {
+        bridge: &'a str,
+        vlan: Option<u16>,
+        image: &'a ImageRef,
+    },
+    Here {
+        memory_mib: i64,
+        disk_mib: i64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +104,22 @@ impl Reason {
     }
 }
 
+impl Demand<'_> {
+    fn more_memory_mib(&self) -> i64 {
+        match self.guest {
+            Guest::New { .. } => self.memory_mib.saturating_add(OVERHEAD_MIB),
+            Guest::Here { memory_mib, .. } => self.memory_mib.saturating_sub(memory_mib),
+        }
+    }
+
+    fn takes_more_disk(&self) -> bool {
+        match self.guest {
+            Guest::New { .. } => true,
+            Guest::Here { disk_mib, .. } => self.disk_mib > disk_mib,
+        }
+    }
+}
+
 impl Candidate {
     pub(crate) fn spare_mib(&self) -> Option<i64> {
         self.card
@@ -119,17 +146,24 @@ impl Candidate {
             return Err(Reason::Refuses(*refusal));
         }
         let limits = self.card.limits;
-        let bridged = self
-            .bridges
-            .iter()
-            .any(|bridge| bridge.name == demand.bridge && bridge.faults(demand.vlan).is_empty());
-        let remembers = demand.memory_mib <= limits.memory_mib
-            && demand.memory_mib.saturating_add(OVERHEAD_MIB) <= self.free_mib();
-        let rules = [
-            (
-                self.card.arch.as_deref() == Some(demand.image.arch.as_str()),
-                Reason::Arch,
+        let (runs_it, bridged) = match demand.guest {
+            Guest::New {
+                bridge,
+                vlan,
+                image,
+            } => (
+                self.card.arch.as_deref() == Some(image.arch.as_str()),
+                self.bridges
+                    .iter()
+                    .any(|one| one.name == bridge && one.faults(vlan).is_empty()),
             ),
+            Guest::Here { .. } => (true, true),
+        };
+        let more_mib = demand.more_memory_mib();
+        let remembers = demand.memory_mib <= limits.memory_mib
+            && (more_mib <= 0 || more_mib <= self.free_mib());
+        let rules = [
+            (runs_it, Reason::Arch),
             (bridged, Reason::Bridge),
             (
                 demand.vcpus <= self.card.threads.min(limits.vcpus),
@@ -144,14 +178,19 @@ impl Candidate {
         self.rooms
             .iter()
             .filter(|room| demand.storage.is_none_or(|named| named == room.storage))
-            .filter(|room| room.prepared && room.clones && !room.closed(0))
+            .filter(|room| {
+                !demand.takes_more_disk() || (room.prepared && room.clones && !room.closed(0))
+            })
             .min_by(|one, other| self.rank(one, demand).cmp(&self.rank(other, demand)))
             .ok_or(Reason::Storage)
     }
 
     fn rank<'r>(&self, room: &'r Room, demand: &Demand<'_>) -> (bool, Reverse<i64>, &'r str) {
-        let ready = demand.image.ready_on(&self.card.id, &room.storage);
-        (ready.is_none(), Reverse(room.free_mib), room.name.as_str())
+        let is_ready = match demand.guest {
+            Guest::New { image, .. } => image.ready_on(&self.card.id, &room.storage).is_some(),
+            Guest::Here { .. } => true,
+        };
+        (!is_ready, Reverse(room.free_mib), room.name.as_str())
     }
 }
 
@@ -358,9 +397,11 @@ mod tests {
             vcpus: 8,
             memory_mib: 4000,
             disk_mib: 50_000,
-            bridge: "br0",
-            vlan: Some(120),
-            image,
+            guest: Guest::New {
+                bridge: "br0",
+                vlan: Some(120),
+                image,
+            },
             node: None,
             storage: None,
         }
@@ -397,8 +438,12 @@ mod tests {
                 one.card.arch = Some("aarch64".to_owned());
             }),
             (Some(Reason::Arch), |one, _| one.card.arch = None),
-            (Some(Reason::Bridge), |_, asked| asked.vlan = Some(121)),
-            (Some(Reason::Bridge), |_, asked| asked.bridge = "br1"),
+            (Some(Reason::Bridge), |one, _| {
+                one.bridges[0].vlans = vec!["121".parse().unwrap()];
+            }),
+            (Some(Reason::Bridge), |one, _| {
+                one.bridges[0].name = "br1".to_owned();
+            }),
             (Some(Reason::Refuses(Refusal::Maintenance)), |one, _| {
                 one.card.refusals = vec![Refusal::Maintenance];
             }),
@@ -422,6 +467,53 @@ mod tests {
         for (row, (reason, change)) in table.into_iter().enumerate() {
             let mut one = candidate(1);
             let mut asked = demand(&image);
+            change(&mut one, &mut asked);
+            assert_eq!(one.room_for(&asked).err(), reason, "row {row}");
+        }
+    }
+
+    #[test]
+    fn a_machine_that_is_there_asks_only_for_what_it_gets_more_of() {
+        type Change = fn(&mut Candidate, &mut Demand<'_>);
+        let shut: Change = |one, asked| {
+            one.rooms[0].prepared = false;
+            asked.vcpus = 2;
+        };
+        let full: Change = |one, _| one.held.all_mib = 9000;
+        let table: [(Option<Reason>, Change); 11] = [
+            (None, |one, _| one.held.all_mib = 7000),
+            (Some(Reason::Memory), |one, _| one.held.all_mib = 7001),
+            (Some(Reason::Memory), full),
+            (None, |one, asked| {
+                one.held.all_mib = 9000;
+                asked.memory_mib = 3000;
+            }),
+            (Some(Reason::Memory), |one, _| {
+                one.card.limits.memory_mib = 3999
+            }),
+            (Some(Reason::Vcpu), |one, _| one.card.limits.vcpus = 7),
+            (None, shut),
+            (Some(Reason::Storage), |one, asked| {
+                one.rooms[0].prepared = false;
+                asked.disk_mib = 40_001;
+            }),
+            (Some(Reason::Disk), |_, asked| asked.disk_mib = 50_001),
+            (Some(Reason::Storage), |one, _| one.rooms.clear()),
+            (Some(Reason::Refuses(Refusal::Maintenance)), |one, _| {
+                one.card.refusals = vec![Refusal::Maintenance];
+            }),
+        ];
+        let image = image(&[]);
+        for (row, (reason, change)) in table.into_iter().enumerate() {
+            let mut one = candidate(1);
+            let mut asked = Demand {
+                disk_mib: 40_000,
+                guest: Guest::Here {
+                    memory_mib: 3000,
+                    disk_mib: 40_000,
+                },
+                ..demand(&image)
+            };
             change(&mut one, &mut asked);
             assert_eq!(one.room_for(&asked).err(), reason, "row {row}");
         }

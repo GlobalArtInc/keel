@@ -1,0 +1,67 @@
+{
+  "keel": 1,
+  "name": "vm.machine.size",
+  "module": "vm",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "Pick",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "VmMachineSize",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "vcpu": {
+        "type": "integer",
+        "format": "int32"
+      },
+      "memoryMib": {
+        "type": "integer",
+        "format": "int64"
+      },
+      "sizeMib": {
+        "type": "integer",
+        "format": "int64"
+      }
+    },
+    "required": [
+      "id",
+      "vcpu",
+      "memoryMib",
+      "sizeMib"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  }
+}

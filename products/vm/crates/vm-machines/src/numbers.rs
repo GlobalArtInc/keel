@@ -104,3 +104,56 @@ impl BackNumbers {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+pub(crate) struct Size {
+    pub(crate) vcpu: i32,
+    pub(crate) memory_mib: i64,
+    pub(crate) disk_mib: i64,
+}
+
+impl Size {
+    pub(crate) fn larger(self, other: Self) -> Self {
+        Self {
+            vcpu: self.vcpu.max(other.vcpu),
+            memory_mib: self.memory_mib.max(other.memory_mib),
+            disk_mib: self.disk_mib.max(other.disk_mib),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
+pub(crate) struct SizeNumbers {
+    #[serde(flatten)]
+    pub(crate) power: PowerNumbers,
+    pub(crate) put: Id,
+    pub(crate) grow: Id,
+    pub(crate) probe: Id,
+    pub(crate) back: Id,
+    pub(crate) spec_rev: i64,
+    pub(crate) storage: String,
+    pub(crate) before: Size,
+    pub(crate) target: Size,
+}
+
+impl SizeNumbers {
+    pub(crate) fn fresh(spec_rev: i64, storage: String, before: Size, target: Size) -> Self {
+        Self {
+            power: PowerNumbers::fresh(),
+            put: Id::generate(),
+            grow: Id::generate(),
+            probe: Id::generate(),
+            back: Id::generate(),
+            spec_rev,
+            storage,
+            before,
+            target,
+        }
+    }
+
+    pub(crate) fn rev_back(&self) -> i64 {
+        self.spec_rev + 1
+    }
+}

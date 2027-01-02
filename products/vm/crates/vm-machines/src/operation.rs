@@ -11,7 +11,7 @@ use keel::sdk::serde_json;
 
 use crate::falls::Falls;
 use crate::machine;
-use crate::numbers::{BackNumbers, Numbers, PowerNumbers};
+use crate::numbers::{BackNumbers, Numbers, PowerNumbers, SizeNumbers};
 use crate::view::{not_found, within_transaction};
 
 const BUSY: &str = "vm.machine.error.busy";
@@ -27,6 +27,7 @@ const SEEDED: &str = "seeded";
 pub(crate) const STOPPER: &str = "stopper";
 const BOOT: &str = "boot";
 const ASKED_AT: &str = "askedAt";
+const KEPT: &str = "kept";
 
 pub(crate) mod row {
     use keel::sdk::sea_orm;
@@ -150,6 +151,9 @@ pub(crate) enum Stage {
     Shutdown,
     Reboot,
     Reset,
+    Size,
+    Grow,
+    Restore,
     Off,
     Stop,
     Trash,
@@ -158,7 +162,7 @@ pub(crate) enum Stage {
 }
 
 impl Stage {
-    const ALL: [Stage; 14] = [
+    const ALL: [Stage; 17] = [
         Stage::Image,
         Stage::Put,
         Stage::Disk,
@@ -168,6 +172,9 @@ impl Stage {
         Stage::Shutdown,
         Stage::Reboot,
         Stage::Reset,
+        Stage::Size,
+        Stage::Grow,
+        Stage::Restore,
         Stage::Off,
         Stage::Stop,
         Stage::Trash,
@@ -186,6 +193,9 @@ impl Stage {
             Stage::Shutdown => "shutdown",
             Stage::Reboot => "reboot",
             Stage::Reset => "reset",
+            Stage::Size => "size",
+            Stage::Grow => "grow",
+            Stage::Restore => "restore",
             Stage::Off => "off",
             Stage::Stop => "stop",
             Stage::Trash => "trash",
@@ -252,6 +262,14 @@ impl row::Model {
 
     pub(crate) fn is_restart(&self) -> bool {
         self.kind == OperationKind::Restart.as_str()
+    }
+
+    pub(crate) fn is_growth(&self) -> bool {
+        self.kind == OperationKind::Grow.as_str()
+    }
+
+    pub(crate) fn is_resize(&self) -> bool {
+        self.is_growth() || self.kind == OperationKind::Edit.as_str()
     }
 
     pub(crate) fn is_restart_its_guest_missed(&self) -> bool {
@@ -332,6 +350,19 @@ impl row::Model {
     pub(crate) fn back_numbers(&self) -> Result<BackNumbers> {
         serde_json::from_value(self.numbers.clone())
             .map_err(|error| self.unreadable("numbers").source(error))
+    }
+
+    pub(crate) fn size_numbers(&self) -> Result<SizeNumbers> {
+        serde_json::from_value(self.numbers.clone())
+            .map_err(|error| self.unreadable("numbers").source(error))
+    }
+
+    pub(crate) fn with_its_size_kept(self) -> Result<Self> {
+        self.with(KEPT, Value::Bool(true))
+    }
+
+    pub(crate) fn has_kept_its_size(&self) -> bool {
+        self.numbers.get(KEPT).and_then(Value::as_bool) == Some(true)
     }
 
     pub(crate) fn is_autostart(&self) -> Result<bool> {
@@ -633,8 +664,17 @@ pub(crate) async fn open_of(db: &Db, machines: &[&str]) -> Result<HashMap<String
 }
 
 pub(crate) async fn last_ended(db: &Db, machine: &str) -> Result<Option<row::Model>> {
+    last_of(db, machine, &OperationKind::ALL).await
+}
+
+pub(crate) async fn last_of(
+    db: &Db,
+    machine: &str,
+    kinds: &[OperationKind],
+) -> Result<Option<row::Model>> {
     Ok(row::Entity::find()
         .filter(row::Column::MachineId.eq(machine))
+        .filter(row::Column::Kind.is_in(kinds.iter().map(|kind| kind.as_str())))
         .filter(row::Column::EndedAt.is_not_null())
         .order_by_desc(row::Column::EndedAt)
         .order_by_desc(row::Column::Id)
