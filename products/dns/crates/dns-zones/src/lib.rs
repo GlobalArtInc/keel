@@ -253,6 +253,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 clock: ctx.require::<dyn Clock>()?,
                 settings: ctx.require::<dyn SettingsSource>()?,
                 components: ctx.require::<dyn Components>()?,
+                texts: ctx.require::<dyn Texts>()?,
             });
             Ok(())
         })

@@ -11,7 +11,7 @@ use keel::sdk::sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Statement,
 };
-use keel::sdk::system::{PeerLinks, SecretCipher};
+use keel::sdk::system::{PeerLinks, SecretCipher, Texts};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::Mutex;
 use keel_host::api::{Dest, Host, HostExecutor, Origin};
@@ -78,6 +78,7 @@ struct Attached {
     clock: Arc<dyn Clock>,
     settings: Arc<dyn SettingsSource>,
     components: Arc<dyn Components>,
+    texts: Arc<dyn Texts>,
 }
 
 pub(crate) struct Seams {
@@ -89,6 +90,7 @@ pub(crate) struct Seams {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) settings: Arc<dyn SettingsSource>,
     pub(crate) components: Arc<dyn Components>,
+    pub(crate) texts: Arc<dyn Texts>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +143,7 @@ impl BindProvider {
             clock: seams.clock,
             settings: seams.settings,
             components: seams.components,
+            texts: seams.texts,
         });
     }
 
@@ -160,6 +163,10 @@ impl BindProvider {
 
     pub(crate) fn links(&self) -> Result<Option<&dyn PeerLinks>> {
         Ok(self.attached()?.links.as_deref())
+    }
+
+    pub(crate) fn texts(&self) -> Result<&dyn Texts> {
+        Ok(self.attached()?.texts.as_ref())
     }
 
     pub(crate) fn now(&self) -> Result<DateTime<Utc>> {

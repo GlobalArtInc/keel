@@ -204,6 +204,22 @@ async fn a_primary_failing_for_ten_minutes_raises_a_problem() {
         json!("The token is not scoped to dns.secondary.pull"),
         "{reply:?}"
     );
+    for key in ["dns.primary.error.peer", "dns.primary.error.unheard"] {
+        rows(
+            secondary,
+            &format!(
+                "UPDATE dns_primary SET error_params = \
+                 jsonb_set(error_params, '{{key}}', to_jsonb('{key}'::text)) \
+                 WHERE id = '{}' RETURNING id",
+                copy.source
+            ),
+        )
+        .await;
+        run_poll(secondary).await;
+        let unworded = open(secondary, PRIMARY_FAILED).await;
+        assert_eq!(unworded[0][2]["error"], json!("dns.primary.error.refused"));
+        assert_eq!(unworded[0][2]["key"], json!(key));
+    }
     rows(
         &copy.primary.harness,
         &format!(
