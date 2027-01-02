@@ -1,5 +1,6 @@
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::bytes::Bytes;
@@ -9,6 +10,7 @@ use keel::sdk::futures::stream;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::tokio::fs::{self, File, OpenOptions};
 use keel::sdk::tokio::io::{AsyncReadExt, AsyncWriteExt};
+use keel::sdk::tokio::time::timeout;
 use keel::types::copy::TooLarge;
 use keel_host::api::{Dest, HostExecutor, Origin};
 
@@ -30,6 +32,7 @@ pub(super) const DOWNLOADED: &str = "download";
 pub(super) const UPLOADED: &str = "upload";
 pub(super) const PAGE: &str = "page";
 const STAGED_MODE: u32 = 0o600;
+const PAGE_WAIT: Duration = Duration::from_secs(10);
 const OCTET_STREAM: &str = "application/octet-stream";
 const OUTSIDE: &str = "hosting.file.error.outside";
 const MISSING: &str = "hosting.file.error.missing";
@@ -229,8 +232,22 @@ impl Home {
         }
         let staged = staged_name(PAGE);
         stage(config, &staged, &page.content).await?;
-        self.write(config, &format!("{dir}/{}", page.name), &staged)
-            .await
+        let path = format!("{dir}/{}", page.name);
+        let args = self.to_write(&path, &staged);
+        let writing = self.op::<Value>(OP_WRITE, args, Blame::path(&path));
+        let written = timeout(PAGE_WAIT, writing).await;
+        discard(&config.transfer_path(&staged)).await;
+        written
+            .unwrap_or_else(|_| {
+                let detail = format!("the page was not written within {PAGE_WAIT:?}");
+                Err(KeelError::unavailable("host.error.timeout").param("detail", detail))
+            })
+            .map(drop)
+    }
+
+    fn to_write(&self, path: &str, staged: &str) -> Value {
+        let source = Dest::new(TRANSFER_ROOT, staged);
+        json!({ "user": self.user, "path": path, "source": source })
     }
 
     pub(crate) async fn rename(&self, from: &str, to: &str) -> Result<()> {
@@ -272,9 +289,7 @@ impl Home {
         path: &str,
         staged: &str,
     ) -> Result<()> {
-        let source = Dest::new(TRANSFER_ROOT, staged);
-        let args = json!({ "user": self.user, "path": path, "source": source });
-        let written = self.copy(OP_WRITE, args, path).await;
+        let written = self.copy(OP_WRITE, self.to_write(path, staged), path).await;
         discard(&config.transfer_path(staged)).await;
         written
     }
@@ -519,6 +534,41 @@ mod tests {
         let staged = staged_name(UPLOADED);
         stage(&config, &staged, b"hello").await.unwrap();
         home.write(&config, "big", &staged).await.unwrap_err();
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+    }
+
+    struct Busy;
+
+    #[async_trait]
+    impl HostExecutor for Busy {
+        async fn execute(&self, _origin: &Origin, op: &str, _args: Value) -> Result<Value> {
+            match op {
+                OP_MKDIR => Ok(json!({})),
+                OP_LIST => Ok(json!({ "entries": [], "truncated": false })),
+                _ => std::future::pending().await,
+            }
+        }
+
+        async fn execute_long(&self, _origin: &Origin, op: &str, _args: Value) -> Result<Value> {
+            panic!("{op} of a page is waited for as long as a copy");
+        }
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio", start_paused = true)]
+    async fn a_page_that_has_to_wait_is_given_up_soon_and_leaves_nothing_staged() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = HostingConfig {
+            transfer_dir: dir.path().display().to_string(),
+        };
+        let home = Home::new(Arc::new(Busy), Origin::installation(PRODUCT, "r"), "hp_a");
+        let page = StarterPage {
+            name: "index.html",
+            content: b"hello".to_vec(),
+        };
+        let started = tokio::time::Instant::now();
+        let prepared = home.prepare(&config, "site", &page).await.unwrap();
+        assert!(matches!(prepared, Prepared::Made));
+        assert!(started.elapsed() < 2 * PAGE_WAIT, "{:?}", started.elapsed());
         assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 }

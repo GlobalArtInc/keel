@@ -160,7 +160,7 @@ Everything that follows in this document is the host policy.
   `dump` and `import` of `mariadb.exec`, are waited for 25 hours instead, longer than any limit
   `agent.yaml` accepts: the agent ends them at its own limit and answers, and a client that gave up
   earlier would report a failure of a copy that still runs. So are `host.home.read` and
-  `host.home.write` of the file manager. A product operation that takes as long
+  `host.home.write` of the file manager, while the first page of a site is given 10 seconds. A product operation that takes as long
   as its data is large, the packing and unpacking of a site among them, is asked for with
   `Host::long_op`, which waits the same, and bounds itself on the agent by
   `AgentScope::timeout(<tool>)`, the limit of that tool in `agent.yaml`. An agent that stops closes the connection,
