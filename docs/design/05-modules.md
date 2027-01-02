@@ -3627,9 +3627,10 @@ to the history and ends the operation as `done`.
 The disks lie in the trash of the node for a day, and the panel counts them for as long. The transaction that takes the
 deletion from `trash` to `forget`, so once the node has confirmed the move, writes every disk to `vm_trash` under the
 number of the disk, with the account and an `until` a day ahead. A disk that is there already is left as it is, so
-neither a repeated step nor another deletion counts it twice or longer. It counts with its full size, `size_mib`, since
-the node does not tell what a disk takes. Nothing of this refuses a deletion: a trash above `vm.disk` refuses only the
-next creation, `vm.disk.error.trash` with the time the nearest disk goes.
+neither a repeated step nor another deletion counts it twice or longer. The same transaction erases the rows whose time
+is up, but not the one of a disk that is still in `vm_disk`, since its deletion may begin anew. A disk counts with its
+full size, `size_mib`, since the node does not tell what it takes. Nothing of this refuses a deletion: a trash above
+`vm.disk` refuses only the next creation, `vm.disk.error.trash` with the time the nearest disk goes.
 
 `vm.machine.protect` with `to`, `on` or `off`, writes `protected` and belongs to the same people. It keeps a machine from
 being deleted by mistake, by whoever asks for it: `vm.machine.delete` refuses a protected one with
@@ -3785,7 +3786,9 @@ is written, under the advisory lock of the account, which is taken before every 
 product and held until the transaction ends. A limit that would not grow is not checked, so an account
 above a lowered limit may still do what takes no more of it. The root account has no limits, since its
 limits cannot be set. A deleted machine is not counted; `Quota::trash_allows` keeps what its disks still
-take, `vm_trash`, within `vm.disk` of the account.
+take, `vm_trash`, within another `vm.disk` of the account, a budget of its own that is not added to the disks of the
+machines that are there. `Quota::left`, which the form of a new machine shows, goes by the same check: while the trash is
+above `vm.disk` nothing of the disk space is free, and `until` says when the nearest disk goes.
 
 `operation::begin` locks the row of the machine and refuses a second operation with the kind of the one
 that runs; the index `vm_operation_open` keeps the same rule in the database. A MAC address is unique

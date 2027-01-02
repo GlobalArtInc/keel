@@ -19,7 +19,7 @@ const UNASKED: &str = "CREATE FUNCTION vm_test_unasked() RETURNS trigger LANGUAG
         WHEN (OLD.name = 'node-2') EXECUTE FUNCTION vm_test_unasked()";
 
 impl Site {
-    async fn fill(&self, who: Who, changed: &str, changes: Value) -> Reply {
+    pub async fn fill(&self, who: Who, changed: &str, changes: Value) -> Reply {
         let params = json!({ "values": self.asked(changes), "changed": changed });
         self.stand.panel.call(who, FORM, params).await
     }

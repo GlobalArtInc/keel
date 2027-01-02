@@ -34,6 +34,7 @@ const TRASHED: &str = "SELECT concat_ws(' ', trash.account_id, trash.node_id = m
     storage.name, trash.written_mib) FROM vm_trash trash \
     JOIN vm_machine machine ON machine.id = trash.machine_id \
     JOIN vm_node_storage storage ON storage.id = trash.storage_id";
+const UNTIL: &str = "SELECT until::text FROM vm_trash";
 const ADDRESS: &str = "SELECT address.state FROM vm_address_lease lease \
     JOIN vm_address address ON address.id = lease.address_id WHERE lease.holder = ";
 
@@ -338,6 +339,10 @@ async fn deleted_disks_count_against_the_disk_limit_for_a_day_and_never_hold_a_d
     let early = TimeDelta::days(1) - TimeDelta::seconds(1);
     for wait in [TimeDelta::zero(), early] {
         panel.clock().advance(wait);
+        let told = site.fill(Who::A1, "vcpu", json!({})).await;
+        let disk = &data(&told)["limits"]["disk"];
+        assert_eq!((&disk["max"], &disk["free"]), (&json!(DISK_MIB), &json!(0)));
+        assert!(disk["until"].is_string());
         let reply = site.create(Who::A1, json!({})).await;
         let refused = error(&reply);
         assert_eq!(refused.code, ErrorCode::Conflict);
@@ -347,7 +352,32 @@ async fn deleted_disks_count_against_the_disk_limit_for_a_day_and_never_hold_a_d
     }
     panel.clock().advance(TimeDelta::seconds(1));
     site.stand.poll().await;
-    site.made_and_started().await;
+    let told = site.fill(Who::A1, "vcpu", json!({})).await;
+    let free = json!({ "max": DISK_MIB, "free": DISK_MIB });
+    assert_eq!(data(&told)["limits"]["disk"], free);
+    let machine = site.made_and_started().await;
+    site.is_deleted(machine).await;
+    assert_eq!(rows(panel, TRASHED).await, [row]);
+}
+
+#[tokio::test]
+async fn a_disk_whose_deletion_is_finished_a_day_late_is_not_counted_for_another_day() {
+    let site = Site::roomy().await;
+    let panel = &site.stand.panel;
+    let machine = site.made_and_started().await;
+    let refused = AgentOpError::new(EPOCH, "the test refuses the rules");
+    site.stand.node.firewall().fail_next(refused);
+    site.obeys(DELETE, machine).await;
+    let failed = format!("{MADE}, delete failed drop {EPOCH}");
+    let kept = format!("error deleted | {failed} | created,started,failed");
+    site.comes_to(machine, &kept).await;
+    let until = rows(panel, UNTIL).await;
+    panel.clock().advance(TimeDelta::days(1));
+    site.stand.poll().await;
+    site.obeys(DELETE, machine).await;
+    let end = format!("stopped deleted | {failed}, {GONE} | created,started,failed,deleted");
+    site.comes_to(machine, &end).await;
+    assert_eq!(rows(panel, UNTIL).await, until);
 }
 
 #[tokio::test]

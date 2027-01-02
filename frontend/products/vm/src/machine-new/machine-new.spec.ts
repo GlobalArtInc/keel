@@ -332,6 +332,21 @@ describe('the screen of a new machine', () => {
     expect(page.client.callsOf(CREATE)).toEqual([]);
   });
 
+  it('says when the place of the deleted disks is freed', async () => {
+    const until = '2027-01-03T10:00:00Z';
+    const limits = { disk: { max: 20480, free: 0, until } };
+    const page = await render(ok({ id: MACHINE, login: 'debian' }), undefined, [
+      ok({ ...FILLED, limits }),
+    ]);
+    const format: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' };
+    const told = new Intl.DateTimeFormat('en', format).format(new Date(until));
+    const said = page.i18n.t('vm.disk.error.trash', { max: 20480, until: told });
+    expect(page.find('[data-field="diskGib"]')?.textContent).toContain(said);
+    await page.type('name', 'web-02');
+    await page.create();
+    expect(page.client.callsOf(CREATE)).toEqual([]);
+  });
+
   it('puts a refusal of the server on the field it names', async () => {
     const page = await render(refusal('vm.machine.error.name_taken', 'name', { name: 'web-02' }));
     await page.type('name', 'web-02');

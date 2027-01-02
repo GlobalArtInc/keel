@@ -6,7 +6,7 @@ use keel::sdk::system::{LimitSource, SecretCipher};
 use keel::types::{CallError, ErrorCode};
 use keel_testkit::{Fixture, Harness, Reply, Who, tokio};
 use keel_vm_machines::history::{Entry, EventKind, record};
-use keel_vm_machines::limits::{Amounts, DISK, IPV4, MACHINES, MEMORY, Quota, VCPU};
+use keel_vm_machines::limits::{Amounts, DISK, IPV4, Left, MACHINES, MEMORY, Quota, VCPU};
 use keel_vm_machines::operation::{Begin, OperationKind, begin};
 use keel_vm_machines::secret;
 
@@ -608,6 +608,24 @@ async fn deleted_disks_stay_within_the_disk_limit_until_their_time_is_up() {
         .trash_allows(&tx, &accounts.a1, 10)
         .await
         .expect("exactly up to the limit");
+    let left = async || {
+        let left = quota.left(&tx, &accounts.a1).await.expect("what is left");
+        left["disk"]
+    };
+    let free = Left {
+        max: 100,
+        free: 100,
+        until: None,
+    };
+    assert_eq!(left().await, free);
+    limit(&harness, accounts.a1, DISK, 89 * MIB).await;
+    let none = Left {
+        max: 89,
+        free: 0,
+        until: Some(near),
+    };
+    assert_eq!(left().await, none);
+    limit(&harness, accounts.a1, DISK, 100 * MIB).await;
     let refused = quota.trash_allows(&tx, &accounts.a1, 11).await.unwrap_err();
     assert_eq!(refused.code(), ErrorCode::Conflict);
     assert_eq!(refused.key(), "vm.disk.error.trash");

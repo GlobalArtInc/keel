@@ -124,6 +124,7 @@ type Texts = Partial<Record<MachineField, string>>;
 const NOTHING_PLACED: Placed = { fields: {}, unplaced: [] };
 
 const GIB_PER_TIB = 1024;
+const DISKS_IN_THE_TRASH = 'vm.disk.error.trash';
 const NOTHING_ANSWERED: FormAnswer = { options: {}, limits: {}, pools: [] };
 
 const TRIGGERS: readonly (readonly [MachineField, string])[] = [
@@ -279,8 +280,10 @@ export class MachineNewComponent {
     const over = (name: MachineField, id: string, asked: number | null, unit: number): void => {
       const limit = limits[id];
       if (limit !== undefined && asked !== null && asked * unit > limit.free) {
-        const key = `vm.machine.error.limit.${id}`;
-        found[name] = { path: name, key, params: { max: limit.max, free: limit.free } };
+        const { max, free, until } = limit;
+        found[name] = until
+          ? { path: name, key: DISKS_IN_THE_TRASH, params: { max, until } }
+          : { path: name, key: `vm.machine.error.limit.${id}`, params: { max, free } };
       }
     };
     over('vcpu', 'vcpu', draft.vcpu, 1);
@@ -754,6 +757,12 @@ export class MachineNewComponent {
     return this.i18n.t('vm.machine.unit.gib', { number: this.number(gib) });
   }
 
+  private moment(at: string): string {
+    const lang = this.i18n.lang() ?? undefined;
+    const format: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' };
+    return new Intl.DateTimeFormat(lang, format).format(new Date(at));
+  }
+
   private freeHint(id: string, sized: boolean): string | null {
     const limit = this.answer().limits[id];
     if (limit === undefined) {
@@ -773,6 +782,10 @@ export class MachineNewComponent {
       if (image !== null) {
         return this.i18n.t('vm.machine.new.error.minDisk', { image, size });
       }
+    }
+    const until = params['until'];
+    if (finding.key === DISKS_IN_THE_TRASH && typeof until === 'string') {
+      return this.i18n.t(DISKS_IN_THE_TRASH, { ...params, until: this.moment(until) });
     }
     const { max, free } = params;
     const sized: Record<string, string> = {
