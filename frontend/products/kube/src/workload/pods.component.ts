@@ -147,7 +147,7 @@ const NOTHING = '—';
       content: '·';
     }
     .usage {
-      display: inline-flex;
+      display: flex;
       gap: 12px;
       align-items: center;
       font-variant-numeric: tabular-nums;
@@ -160,6 +160,11 @@ const NOTHING = '—';
     }
     .restarts.sick {
       color: var(--phx-danger);
+    }
+    @container (min-width: 760px) {
+      .memory {
+        padding-left: 12px;
+      }
     }
     @container (max-width: 759.98px) {
       .wide {

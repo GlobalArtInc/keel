@@ -91,7 +91,6 @@ let fields = 0;
                   <label class="caption" [for]="field">{{ t(keys.replicas) }}</label>
                   <phx-number-field
                     class="replicas"
-                    size="compact"
                     [id]="field"
                     [min]="0"
                     [max]="max"

@@ -307,17 +307,18 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
             </button>
           }
           @if (removable() && aside !== null) {
-            <button
-              phxToolbar
-              phxIconButton="tonal"
-              type="button"
-              icon="trash-2"
-              class="delete"
-              [label]="t(deleteLabel)"
-              [title]="t(deleteLabel)"
-              [loading]="sending()"
-              (click)="remove()"
-            ></button>
+            <span phxToolbar class="remove">
+              <button
+                phxIconButton="tonal"
+                type="button"
+                icon="trash-2"
+                class="delete"
+                [label]="t(deleteLabel)"
+                [title]="t(deleteLabel)"
+                [loading]="sending()"
+                (click)="remove()"
+              ></button>
+            </span>
           }
         </phx-page-header>
       }
@@ -422,6 +423,9 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
   styles: `
     phx-tab-group {
       flex: 0 0 auto;
+    }
+    .remove {
+      display: flex;
     }
     :host(.beside) {
       gap: 16px;
