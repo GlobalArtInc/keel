@@ -2299,6 +2299,16 @@
                     "x-keel": {
                       "secret": true
                     }
+                  },
+                  "replace": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [

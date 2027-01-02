@@ -35,15 +35,49 @@ async fn issue(harness: &Harness, who: Who, params: Value) -> (String, String) {
 }
 
 async fn redeem(http: &TestHttp, key: &str, extra: &[(&str, &str)]) -> Answer {
+    redeem_with(http, json!({ "key": key }), extra).await
+}
+
+async fn redeem_with(http: &TestHttp, params: Value, extra: &[(&str, &str)]) -> Answer {
     let mut headers = vec![JSON];
     headers.extend_from_slice(extra);
     http.request(
         "POST",
         "/api/v1/call/auth.key.redeem",
         &headers,
-        Some(&json!({ "key": key }).to_string()),
+        Some(&params.to_string()),
     )
     .await
+}
+
+async fn key_for(harness: &Harness, who: Who) -> String {
+    let principal = harness.principal(who).id;
+    let params = json!({ "principal": principal, "ttl": 60, "redirect": REDIRECT });
+    issue(harness, Who::Admin, params).await.0
+}
+
+async fn signed_in(harness: &Harness, http: &TestHttp, who: Who) -> String {
+    let opened = redeem(http, &key_for(harness, who).await, &[]).await;
+    assert_eq!(opened.status, 200, "{who}: {}", opened.body);
+    opened
+        .session_cookie()
+        .unwrap_or_else(|| panic!("no session cookie for {who}: {:?}", opened.headers))
+}
+
+async fn sessions(harness: &Harness) -> Vec<String> {
+    harness
+        .database()
+        .rows("SELECT p.login || ' ' || s.kind || ' ' || coalesce(s.reason, 'live') FROM auth_session s JOIN keel_principal p ON p.id = s.principal_id ORDER BY 1")
+        .await
+}
+
+fn asks(answer: &Answer, login: &str, holder: &Principal) {
+    error_of(answer, 409, "conflict", "auth.error.key_other");
+    assert_eq!(
+        answer.json()["error"]["params"],
+        json!({ "login": login, "current": holder.login, "holder": holder.id })
+    );
+    assert_eq!(answer.set_cookie(), None);
 }
 
 fn error_of(answer: &Answer, status: u16, code: &str, key: &str) {
@@ -202,6 +236,133 @@ async fn a_key_opens_no_session_once_its_issuer_is_gone_and_one_of_the_socket_ow
     let (owned, _) = issue(&harness, Who::Owner, params).await;
     let opened = redeem(&http, &owned, &[]).await;
     assert_eq!(opened.status, 200, "{}", opened.body);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_key_met_by_the_session_of_another_person_asks_and_neither_is_spent() {
+    let (harness, http) = boot().await;
+    let a2 = harness.principal(Who::A2);
+    let cookie = signed_in(&harness, &http, Who::A2).await;
+    let key = key_for(&harness, Who::A1).await;
+
+    let asked = redeem(&http, &key, &[("cookie", &cookie)]).await;
+    asks(&asked, "a1", a2);
+    let unused = harness
+        .database()
+        .rows(&format!(
+            "SELECT (used_at IS NULL)::text FROM auth_login_key WHERE key_hash = '{}'",
+            sha256(&key)
+        ))
+        .await;
+    assert_eq!(unused, ["true"]);
+    assert_eq!(sessions(&harness).await, ["a2 session live"]);
+    let booted = http
+        .request("GET", "/api/v1/boot", &[("cookie", &cookie)], None)
+        .await;
+    assert_eq!(booted.status, 200, "{}", booted.body);
+    assert_eq!(booted.json()["principal"]["login"], json!("a2"));
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn only_the_consent_naming_the_holder_of_the_session_replaces_it() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let a2 = harness.principal(Who::A2);
+    let cookie = signed_in(&harness, &http, Who::A2).await;
+    let key = key_for(&harness, Who::A1).await;
+
+    for stranger in [a1, harness.principal(Who::Reseller).id] {
+        let params = json!({ "key": key, "replace": stranger });
+        let asked = redeem_with(&http, params, &[("cookie", &cookie)]).await;
+        asks(&asked, "a1", a2);
+    }
+    assert_eq!(sessions(&harness).await, ["a2 session live"]);
+
+    let params = json!({ "key": key, "replace": a2.id });
+    let agreed = redeem_with(&http, params, &[("cookie", &cookie)]).await;
+    assert_eq!(agreed.status, 200, "{}", agreed.body);
+    assert_eq!(agreed.json()["data"]["principal"]["login"], json!("a1"));
+    assert!(agreed.session_cookie().is_some(), "{:?}", agreed.headers);
+    assert_eq!(
+        sessions(&harness).await,
+        [
+            "a1 session live".to_owned(),
+            format!("a2 session {REASON_REPLACED}")
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn under_another_user_the_holder_of_the_session_is_the_person_who_entered() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let reseller = harness.principal(Who::Reseller);
+    let cookie = signed_in(&harness, &http, Who::Reseller).await;
+    let entered = http
+        .request(
+            "POST",
+            "/api/v1/call/auth.su",
+            &[JSON, ("cookie", &cookie)],
+            Some(&json!({ "principal": a1 }).to_string()),
+        )
+        .await;
+    assert_eq!(entered.status, 200, "{}", entered.body);
+
+    let key = key_for(&harness, Who::A1).await;
+    for params in [json!({ "key": key }), json!({ "key": key, "replace": a1 })] {
+        let asked = redeem_with(&http, params, &[("cookie", &cookie)]).await;
+        asks(&asked, "a1", reseller);
+    }
+
+    let own = key_for(&harness, Who::Reseller).await;
+    let opened = redeem(&http, &own, &[("cookie", &cookie)]).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    assert_eq!(
+        sessions(&harness).await,
+        [
+            format!("a1 su {REASON_REPLACED}"),
+            "reseller session live".to_owned(),
+            format!("reseller session {REASON_REPLACED}"),
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_spent_key_names_nobody_to_the_session_of_another_person() {
+    let (harness, http) = boot().await;
+    let cookie = signed_in(&harness, &http, Who::A2).await;
+    let key = key_for(&harness, Who::A1).await;
+    let opened = redeem(&http, &key, &[]).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+
+    let spent = redeem(&http, &key, &[("cookie", &cookie)]).await;
+    error_of(&spent, 401, "unauthenticated", "auth.error.key");
+    assert_eq!(spent.json()["error"].get("params"), None, "{}", spent.body);
+    assert_eq!(spent.set_cookie(), None);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_token_of_another_person_holds_no_session_to_ask_about() {
+    let (harness, http) = boot().await;
+    let minted = harness
+        .call(Who::A2, "auth.token.create", json!({ "name": "a program" }))
+        .await;
+    let token = minted
+        .data()
+        .unwrap_or_else(|| panic!("auth.token.create: {:?}", minted.error()))["token"]
+        .as_str()
+        .expect("the plaintext")
+        .to_owned();
+    let bearer = format!("Bearer {token}");
+    let key = key_for(&harness, Who::A1).await;
+    let opened = redeem(&http, &key, &[("authorization", &bearer)]).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    assert_eq!(opened.json()["data"]["principal"]["login"], json!("a1"));
     harness.finish().await;
 }
 

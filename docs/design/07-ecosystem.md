@@ -431,6 +431,24 @@ of the key's issue names the issuer and the target and the row keeps `issued_by`
 DNS installation from a hosting installation on another host is traceable to that installation.
 Between products of one installation there is nothing to redeem: they share the session.
 
+A link does not change who is signed in without a word. When the redeem arrives with the live
+session of a person other than the one the key is for, it answers `409 auth.error.key_other` with
+the params `login`, whose key it is, and `current` and `holder`, the login and the id of the person
+whose session it is. The refusal rolls back, so the key stays usable, the session stands and no
+cookie is set. The same call with `replace` set to `holder` is the consent: it ends that session
+with the reason `replaced`, a session under another user opened in it included, and opens the new
+one. Consent is to one person, so a `replace` that names anybody else, such as the person who was
+there before the browser changed hands, gets the same `409` with the names of now. Under `auth.su`
+the holder is the person who entered, never the user they work as, because it is their session that
+ends. The key is checked first: an expired, spent or unknown one answers `401 auth.error.key` and
+names nobody. Without a session cookie, with a Bearer token or with a session of the same person the
+redeem asks nothing and `replace` changes nothing. The question leaves a `failed` audit row and the
+consent a `committed` one with `replace` among its params. Both name whoever was signed in and lie
+in the account of that principal, under `auth.su` the account of the user they work as, where its
+people may read them. So neither names the person of the link nor keeps the result: whose session
+opened is told by the new session and by the key, with its `principal_id` and `issued_by`, and by
+the audit row of its issue.
+
 The `auth` module keeps issued keys as `auth_login_key(key_hash, principal_id, issued_by,
 redirect, expires_at, used_at, created_at, link_principal_id)`. A credential minted through a link
 dies with it: an API token, a login key and the session such a key opens keep the principal of the

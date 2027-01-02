@@ -31,6 +31,8 @@ export {
 } from './guard';
 export type { StartupState } from './guard';
 export {
+  AUTH_KEY_KEY,
+  AUTH_KEY_OTHER_KEY,
   BRAND_KEY,
   KEY_PARAM,
   KeelLoginComponent,
@@ -38,17 +40,23 @@ export {
   LOGIN_CODE_KEY,
   LOGIN_FAILED_KEY,
   LOGIN_FORGOT_KEY,
+  LOGIN_GO_ON_KEY,
   LOGIN_KEY_FAILED_KEY,
   LOGIN_KEY_KEY,
+  LOGIN_LINK_DEAD_KEY,
   LOGIN_LOGIN_KEY,
   LOGIN_PASSWORD_KEY,
   LOGIN_REMEMBER_HINT_KEY,
   LOGIN_REMEMBER_KEY,
+  LOGIN_SIGNED_IN_AS_KEY,
   LOGIN_SUBMIT_KEY,
+  LOGIN_SWITCH_STAY_KEY,
+  LOGIN_SWITCH_TEXT_KEY,
+  LOGIN_SWITCH_TITLE_KEY,
   LOGIN_TITLE_KEY,
   LOGIN_VERIFY_KEY,
 } from './login/login.component';
-export type { LoginNotice, LoginStep } from './login/login.component';
+export type { KeyRefused, KeySwitch, LoginNotice, LoginStep } from './login/login.component';
 export {
   KeelSignInWaysComponent,
   LEAVE_PATIENCE_MS,

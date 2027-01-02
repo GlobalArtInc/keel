@@ -1415,7 +1415,9 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - One-time login keys: `auth.key.issue { principal | externalId, ttl <= 300, redirect }` returns
   a `kok_` key and the relative `url` `/login?key=…`, redeemed by a same-origin `POST
   auth.key.redeem` that answers `{ redirect, principal, issuedBy }`; the key dies on first use and
-  is refused once the login that issued it is gone, the socket owner excepted.
+  is refused once the login that issued it is gone, the socket owner excepted. Over the live session
+  of another person the redeem answers `409 auth.error.key_other` and spends nothing until `replace`
+  names that person ([07-ecosystem.md](07-ecosystem.md)).
   `externalId` is accepted only from a caller that arrived through a peer link, and through a link
   the target must be a principal of the peer's origin. `auth.key.handover { ttl, redirect }`, at
   the `user` level, issues the key for the caller itself and answers a call on behalf of a customer

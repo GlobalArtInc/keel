@@ -431,7 +431,9 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   ([09-operations.md](09-operations.md)); a request that carries neither `Sec-Fetch-Site` nor
   `Origin` is admitted. This is why the one-time login key is redeemed by a same-origin page at
   `/login?key=…` that posts `auth.key.redeem`, instead of the key being accepted on a cross-site
-  navigation ([07-ecosystem.md](07-ecosystem.md)).
+  navigation ([07-ecosystem.md](07-ecosystem.md)). A link can still be planted, so the redeem does
+  not end the session of another person unless its optional `replace` carries the id of that person:
+  without it the answer is `409 conflict` with `auth.error.key_other`.
 - `same-site` is a page on another name of the same domain, where the sites of customers may live,
   or on another port of the same host. `SameSite=Lax` does not hold the cookie back from it, and an
   image, a script or a frame of it may come without `Origin`. A top-level navigation is `GET` or

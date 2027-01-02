@@ -344,6 +344,61 @@ async fn logins_and_password_changes_are_masked_and_no_session_token_key_or_fact
 }
 
 #[tokio::test]
+async fn a_login_key_over_the_session_of_another_person_names_only_who_was_there_in_the_trail() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1);
+    let a2 = harness.principal(Who::A2);
+    let issued = harness
+        .call(
+            Who::Admin,
+            "auth.key.issue",
+            json!({ "principal": a1.id, "ttl": 60, "redirect": "/f/note.list" }),
+        )
+        .await;
+    let key = issued
+        .data()
+        .unwrap_or_else(|| panic!("auth.key.issue: {:?}", issued.error()))["key"]
+        .clone();
+    let cookie = login(&http, Who::A2).await;
+    let asked = call(&http, &cookie, "auth.key.redeem", json!({ "key": key })).await;
+    error_of(&asked, 409, "auth.error.key_other");
+    let params = json!({ "key": key, "replace": a2.id });
+    let agreed = call(&http, &cookie, "auth.key.redeem", params).await;
+    assert_eq!(agreed.status, 200, "{}", agreed.body);
+    flush(&harness).await;
+
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT status || ' ' || coalesce(error_key, '-') || ' ' || principal_id || ' ' || principal_login || ' ' || coalesce(actor_login, '-') || ' ' || account_id || ' ' || params_redacted::text || ' ' || coalesce(subject, '-') || ' ' || coalesce(after::text, '-') FROM audit_call WHERE function = 'auth.key.redeem' ORDER BY status"
+        )
+        .await,
+        [
+            format!(
+                "committed - {} a2 - {} {{\"key\": \"***\", \"replace\": \"{}\"}} - -",
+                a2.id, a2.account_id, a2.id
+            ),
+            format!(
+                "failed auth.error.key_other {} a2 - {} {{\"key\": \"***\"}} - -",
+                a2.id, a2.account_id
+            ),
+        ]
+    );
+    for stranger in [a1.id, a1.account_id, harness.principal(Who::Admin).id] {
+        let named = rows(
+            &harness,
+            &format!(
+                "SELECT count(*)::text FROM audit_call c WHERE function = 'auth.key.redeem' AND c::text LIKE '%{stranger}%'"
+            ),
+        )
+        .await;
+        assert_eq!(named, ["0"], "{stranger} reached the trail");
+    }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_read_leaves_no_row_a_replay_leaves_no_second_row_and_request_id_ip_and_via_are_filled() {
     let (harness, http) = boot().await;
     let cookie = login(&http, Who::A1).await;

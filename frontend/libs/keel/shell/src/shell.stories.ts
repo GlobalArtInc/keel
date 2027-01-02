@@ -1,4 +1,4 @@
-import type { Routes } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, type Routes } from '@angular/router';
 import { KeelClient, type TaskRow } from '@globalart/keel/client';
 import type {
   BootMenuGroup,
@@ -14,6 +14,7 @@ import {
   KEEL_BOOT,
   KEEL_PRINCIPALS,
   KeelMockClient,
+  PRINCIPAL_ID,
   actingAs,
   catalogueOf,
   descriptorOf,
@@ -30,7 +31,7 @@ import { expect, screen, userEvent, waitFor, within } from 'storybook/test';
 import en from '../../../../../crates/kernel/i18n/en.json';
 import { KeelHomeComponent } from './home/home.component';
 import { KeelLayoutComponent, SIDEBAR_STORAGE_KEY } from './layout/layout.component';
-import { KeelLoginComponent } from './login/login.component';
+import { AUTH_KEY_KEY, AUTH_KEY_OTHER_KEY, KeelLoginComponent } from './login/login.component';
 import { KeelSetupComponent } from './login/setup.component';
 import { screenRoutes } from './routes';
 import { TOTP_ENROLL } from './security/totp';
@@ -442,6 +443,11 @@ function captionsOf(root: HTMLElement): number {
   return root.querySelectorAll('phx-sidebar .eyebrow').length;
 }
 
+const KEY_ROUTE = {
+  provide: ActivatedRoute,
+  useValue: { snapshot: { queryParamMap: convertToParamMap({ key: 'kok_story' }) } },
+};
+
 const meta: Meta<ShellArgs> = {
   title: 'Shell',
   decorators: [
@@ -721,6 +727,55 @@ export const SignInWays: Story = {
     await expect(canvasElement.querySelectorAll('button[type="submit"]')).toHaveLength(1);
     await userEvent.click(canvas.getByRole('button', { name: 'Continue with Google' }));
     await expect(await canvas.findByRole('alert')).toBeInTheDocument();
+  },
+};
+
+export const LoginKeyQuestion: Story = {
+  name: 'Login key of another person',
+  args: { screen: 'login' },
+  decorators: [
+    applicationConfig({ providers: [KEY_ROUTE] }),
+    withKeel({
+      boot: demoOnly(keelDump('admin').boot),
+      calls: {
+        'auth.key.redeem': errorEnvelope({
+          code: 'conflict',
+          key: AUTH_KEY_OTHER_KEY,
+          params: { login: 'client@example.com', current: 'root', holder: PRINCIPAL_ID },
+        }),
+      },
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByRole('heading', { name: 'Sign in as client@example.com?' }),
+    ).toBeInTheDocument();
+    await expect(canvas.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+    await expect(canvas.getByRole('button', { name: 'Stay' })).toBeEnabled();
+    await waitFor(() => expect(canvas.getByRole('group')).toHaveFocus());
+  },
+};
+
+export const LoginKeyRefused: Story = {
+  name: 'Login key that no longer works',
+  args: { screen: 'login' },
+  decorators: [
+    applicationConfig({ providers: [KEY_ROUTE] }),
+    withKeel({
+      boot: demoOnly(keelDump('admin').boot),
+      calls: {
+        'auth.key.redeem': errorEnvelope({ code: 'unauthenticated', key: AUTH_KEY_KEY }),
+      },
+    }),
+  ],
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      await canvas.findByRole('heading', { name: 'This link no longer works' }),
+    ).toBeInTheDocument();
+    await expect(canvas.getByRole('status')).toHaveTextContent('You are signed in as root.');
+    await expect(canvas.getByRole('button', { name: 'Continue' })).toBeEnabled();
   },
 };
 
