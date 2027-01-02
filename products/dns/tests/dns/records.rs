@@ -262,6 +262,35 @@ async fn an_invalid_value_is_refused_on_the_field_before_the_transaction() {
 }
 
 #[tokio::test]
+async fn an_address_may_stand_at_a_name_with_an_underscore_in_a_zone_of_an_earlier_release() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let zone = create(&harness, Who::A1, "example.org").await;
+    served(&harness, &site, &zone, "example.org").await;
+    let include = fs::read_to_string(site.include("example.org")).expect("the include");
+    fs::write(
+        site.include("example.org"),
+        include.replace("    check-names warn;\n", ""),
+    )
+    .expect("the include of an earlier release");
+
+    record(
+        &harness,
+        Who::A1,
+        json!({ "zone": zone, "type": "A", "name": "my_host", "value": "192.0.2.1" }),
+    )
+    .await;
+    let lines = ["my_host 3600 IN A 192.0.2.1".to_owned()];
+    zone_file_has(&site, "example.org", &lines).await;
+    served(&harness, &site, &zone, "example.org").await;
+    assert_eq!(
+        fs::read_to_string(site.include("example.org")).expect("the include"),
+        include
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_long_text_is_saved_again_unchanged_and_one_too_long_once_quoted_is_refused() {
     let site = Site::new();
     let harness = dns(&site).await;

@@ -67,7 +67,7 @@ impl Site {
         site.stub(
             "named-checkconf",
             &format!(
-                "echo \"$@\" >> {calls}\nif [ -f {leak} ]; then cat {named}/keel-dns-key-*.conf >&2; exit 1; fi\nif [ -f {lines} ]; then for f in {named}/keel-dns-primary-*.conf; do printf '%s: %s\\n' \"$f\" \"$(tr '\\n' ' ' < \"$f\")\" >&2; done; exit 1; fi\nif [ -f {keys} ]; then grep -h secret {named}/keel-dns-primary-*.conf >&2; exit 1; fi\nif [ -f {flag} ]; then echo \"zone kept.example/IN: loaded serial 1\"; echo \"zone broken.example/IN: the zone of the test is broken\" >&2; exit 1; fi\nif [ -f {refuse} ]; then refused=0; while IFS= read -r file; do if grep -qF \"$file\" {named}/keel-dns-zones.conf; then echo \"$file:1: the test refuses this file\" >&2; refused=1; fi; done < {refuse}; [ $refused -eq 0 ] || exit 1; fi\nif [ -f {stubborn} ]; then echo \"the test refuses the configuration\" >&2; exit 1; fi\nif [ -f {strict} ]; then sed -n 's/^include \"\\(.*\\)\";$/\\1/p' {named}/keel-dns-zones.conf 2>/dev/null | while IFS= read -r f; do [ -f \"$f\" ] || {{ echo \"{named}/keel-dns-zones.conf: open: $f: file not found\" >&2; exit 1; }}; done || exit 1; fi\nexit 0",
+                "echo \"$@\" >> {calls}\nif [ -f {leak} ]; then cat {named}/keel-dns-key-*.conf >&2; exit 1; fi\nif [ -f {lines} ]; then for f in {named}/keel-dns-primary-*.conf; do printf '%s: %s\\n' \"$f\" \"$(tr '\\n' ' ' < \"$f\")\" >&2; done; exit 1; fi\nif [ -f {keys} ]; then grep -h secret {named}/keel-dns-primary-*.conf >&2; exit 1; fi\nif [ -f {flag} ]; then echo \"zone kept.example/IN: loaded serial 1\"; echo \"zone broken.example/IN: the zone of the test is broken\" >&2; exit 1; fi\nif [ -f {refuse} ]; then refused=0; while IFS= read -r file; do if grep -qF \"$file\" {named}/keel-dns-zones.conf; then echo \"$file:1: the test refuses this file\" >&2; refused=1; fi; done < {refuse}; [ $refused -eq 0 ] || exit 1; fi\nif [ -f {stubborn} ]; then echo \"the test refuses the configuration\" >&2; exit 1; fi\nif [ -f {strict} ]; then sed -n 's/^include \"\\(.*\\)\";$/\\1/p' {named}/keel-dns-zones.conf 2>/dev/null | while IFS= read -r f; do [ -f \"$f\" ] || {{ echo \"{named}/keel-dns-zones.conf: open: $f: file not found\" >&2; exit 1; }}; done || exit 1; fi\n{zones}\nexit 0",
                 calls = site.path("named-checkconf.calls").display(),
                 leak = site.path("leak").display(),
                 lines = site.path("echo-lines").display(),
@@ -77,6 +77,7 @@ impl Site {
                 refuse = site.path("refuse").display(),
                 stubborn = site.path("stubborn").display(),
                 strict = site.path("strict").display(),
+                zones = zones_checked(&site.path("named").join("keel-dns-zones.conf")),
             ),
         );
         site.stub(
@@ -240,6 +241,29 @@ impl Site {
             fs::remove_file(flag).expect("the flag is removed");
         }
     }
+}
+
+fn zones_checked(index: &Path) -> String {
+    r#"refused=0
+for include in $(sed -n 's/^include "\(.*\)";$/\1/p' INDEX 2>/dev/null); do
+  file=$(sed -n 's/^ *file "\(.*\.zone\)";$/\1/p' "$include" 2>/dev/null)
+  [ -f "$file" ] || continue
+  name=$(basename "$file" .zone)
+  name=${name#keel-dns-}
+  reason=
+  if grep -qE '^[^ ]*_[^ ]* [0-9]+ IN (A|AAAA|MX) ' "$file" && ! grep -qxF '    check-names warn;' "$include"; then
+    reason='bad owner name (check-names)'
+  fi
+  if [ -n "$reason" ]; then
+    echo "zone $name/IN: not loaded due to errors."
+    echo "_default/$name/IN: $reason" >&2
+    refused=1
+  else
+    echo "zone $name/IN: loaded serial 1"
+  fi
+done
+[ $refused -eq 0 ] || exit 1"#
+        .replace("INDEX", &index.display().to_string())
 }
 
 pub(crate) async fn dns(site: &Site) -> Harness {

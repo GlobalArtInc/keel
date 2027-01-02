@@ -43,7 +43,7 @@ async fn execute(harness: &Harness, sql: &str) {
 
 fn closed_include(site: &Site, zone: &str) -> String {
     format!(
-        "zone \"{zone}\" {{\n    type primary;\n    file \"{}\";\n    allow-transfer {{ none; }};\n}};\n",
+        "zone \"{zone}\" {{\n    type primary;\n    file \"{}\";\n    check-names warn;\n    allow-transfer {{ none; }};\n}};\n",
         site.zone_file(zone).display()
     )
 }

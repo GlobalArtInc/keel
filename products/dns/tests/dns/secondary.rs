@@ -272,14 +272,14 @@ fn key_text(name: &str, secret: &str) -> String {
 
 fn open_include(site: &Site, zone: &str) -> String {
     format!(
-        "zone \"{zone}\" {{\n    type primary;\n    file \"{}\";\n    allow-transfer {{ \"{SECONDARIES}\"; }};\n    notify explicit;\n    also-notify {{ \"{SECONDARIES}\"; }};\n}};\n",
+        "zone \"{zone}\" {{\n    type primary;\n    file \"{}\";\n    check-names warn;\n    allow-transfer {{ \"{SECONDARIES}\"; }};\n    notify explicit;\n    also-notify {{ \"{SECONDARIES}\"; }};\n}};\n",
         site.zone_file(zone).display()
     )
 }
 
 fn closed_include(site: &Site, zone: &str) -> String {
     format!(
-        "zone \"{zone}\" {{\n    type primary;\n    file \"{}\";\n    allow-transfer {{ none; }};\n}};\n",
+        "zone \"{zone}\" {{\n    type primary;\n    file \"{}\";\n    check-names warn;\n    allow-transfer {{ none; }};\n}};\n",
         site.zone_file(zone).display()
     )
 }

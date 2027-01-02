@@ -1,6 +1,7 @@
 zone "{{ name }}" {
     type primary;
     file "{{ file }}";
+    check-names warn;
 {%- if list %}
     allow-transfer { "{{ list }}"; };
     notify explicit;

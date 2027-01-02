@@ -320,7 +320,7 @@ mod tests {
         ];
         assert_eq!(
             Transfers::of(&config, &servers, &NsSettings::default()).digest(),
-            "ec0745f8b341ba9115e1cf643ea9a5619ccc578878d3a246ea8b854001be4efe"
+            "72720426be65abca3897aa3eda1b7e4868072a234d72f81aa3bd714492d8624b"
         );
     }
 

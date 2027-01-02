@@ -1285,11 +1285,17 @@ version without secondary servers:
 zone "a.org" {
     type primary;
     file "/etc/bind/zones/keel-dns-a.org.zone";
+    check-names warn;
     allow-transfer { "keel-secondaries"; };
     notify explicit;
     also-notify { "keel-secondaries"; };
 };
 ```
+
+`check-names warn` lets an address or a mail exchanger stand at a name with an underscore, `my_host A`
+or `gc._msdcs A`, which bind refuses in a primary zone by default; a secondary only warns by default,
+so its replica needs no such line. An apply writes the include before the zone file, so the records are
+checked under the statement of this version.
 
 The index `keel-dns-zones.conf` alone knows the servers, and always defines the list, with no server
 too, before any zone:
@@ -1353,8 +1359,8 @@ between fail and are retried while both servers keep answering.
 the two built-in templates `bind/zone.j2` and `bind/zone.conf.j2`, the `RNAME` in effect,
 `dns.zones_dir`, the nameservers in effect in their order, and the line `soa <MNAME>` only when the
 `MNAME` differs from the first nameserver, as the zone was last applied; with none of the three
-settings set every line is what it was before them, so an update reapplies no zone, and a changed
-setting reapplies every active zone through the job below, and `dns_zone.transfer_serial` the serial that apply wrote; a
+settings set every line is what it was before them. A changed setting, and a version that changes the
+text of either template, reapplies every active zone through the job below, and `dns_zone.transfer_serial` the serial that apply wrote; a
 zone is stale when its digest differs from the current one or its `transfer_serial` from its `serial`.
 Keys and addresses are not part of it. Whether the include names the list is the line
 `transfers open` or `transfers closed`, written only when it differs from what the nameservers imply

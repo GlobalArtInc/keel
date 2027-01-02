@@ -588,19 +588,24 @@ async fn publish(
     transfers: &Transfers,
     active: &[&Server],
 ) -> Result<()> {
-    let file = zone.file();
-    host.template(ZONE_TEMPLATE)
-        .vars(&zone_vars(zone, records, transfers))
-        .dest(ZONES_ROOT, &file)
-        .mode(MODE)
-        .validate(CHECK)
-        .reload(SERVICE)
-        .apply()
-        .await?;
+    let first = include(host, config, zone, active).await;
+    zone_file(host, zone, records, transfers).await?;
+    if first.is_err() {
+        include(host, config, zone, active).await?;
+    }
+    index(host, config, db, Some(&zone.id), active, &[]).await
+}
+
+async fn include(
+    host: &Host<'_>,
+    config: &DnsConfig,
+    zone: &zone::Model,
+    active: &[&Server],
+) -> Result<()> {
     host.template(INCLUDE_TEMPLATE)
         .vars(&json!({
             "name": zone.name,
-            "file": config.zone_path(&file),
+            "file": config.zone_path(&zone.file()),
             "list": (!active.is_empty()).then_some(SECONDARIES),
         }))
         .dest(NAMED_ROOT, &zone.include())
@@ -608,8 +613,25 @@ async fn publish(
         .validate(CHECK)
         .reload(SERVICE)
         .apply()
-        .await?;
-    index(host, config, db, Some(&zone.id), active, &[]).await
+        .await
+        .map(drop)
+}
+
+async fn zone_file(
+    host: &Host<'_>,
+    zone: &zone::Model,
+    records: &[RecordLine],
+    transfers: &Transfers,
+) -> Result<()> {
+    host.template(ZONE_TEMPLATE)
+        .vars(&zone_vars(zone, records, transfers))
+        .dest(ZONES_ROOT, &zone.file())
+        .mode(MODE)
+        .validate(CHECK)
+        .reload(SERVICE)
+        .apply()
+        .await
+        .map(drop)
 }
 
 pub(crate) fn zone_vars(
