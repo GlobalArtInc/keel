@@ -155,7 +155,7 @@ fetch_image
 make_key
 make_seed stand "$SEED"
 boot_machine "$WORK/disk.qcow2" "$SEED" "$SERIAL" "$PIDFILE" "$MEM" \
-  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22,hostfwd=tcp:127.0.0.1:$PANEL_PORT-:1500" \
+  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
   -device virtio-net-pci,netdev=n0
 answers_ssh "$SSH_PORT" 5 "$!" || {
   serial_tail "$SERIAL"
@@ -173,13 +173,18 @@ password_of_the_reader() {
   inside 'bash -c '\''. /root/stand/work/passwords && printf %s "${PASSWORDS[$1]}"'\'' -- '"$READER" </dev/null
 }
 reads_in_browsers() {
-  local password
+  local password way status=0
   password=$(password_of_the_reader) && [ -n "$password" ] || return 1
+  inside -N -L "127.0.0.1:$PANEL_PORT:127.0.0.1:1500" </dev/null &
+  way=$!
+  eventually 15 curl -sko /dev/null "https://$PANEL/readyz" || status=1
   (
     cd "$ROOT/frontend"
     env "KEEL_E2E_URL=https://$PANEL" "KEEL_E2E_MAIL_LOGIN=$READER" "KEEL_E2E_MAIL_PASSWORD=$password" \
       pnpm exec playwright test -c e2e/webmail/playwright.config.ts client
-  )
+  ) || status=1
+  kill "$way"
+  return "$status"
 }
 
 finished=1
