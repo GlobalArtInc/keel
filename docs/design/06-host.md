@@ -1716,14 +1716,40 @@ dump whose bytes differ from its digest, `unpack` refuses an archive without its
 other bytes before anything of the home changes and extracts from a root-only copy made while
 hashing, so keel cannot rewrite the archive between the check and the extraction. The archive
 belongs to the admitted uid with mode `0600` inside a root that stays root's with `0711`, for
-which `AgentScope` carries `caller_uid`. Packing and unpacking end at the limit `mariadb-dump` like
-the dump of a database, and an archive given up at it leaves no file. `pack` refuses a home without
+which `AgentScope` carries `caller_uid`. Packing ends at the limit `mariadb-dump` like
+the dump of a database, and an archive given up at it leaves no file. Unpacking copies and hashes the
+archive before it lays out the files, so it gets four times that limit, at most 24 hours: what was packed
+in time also comes back. `pack` keeps 1 GiB of the disk of
+the archives free like `unpack` below: it looks before the first byte and after every 64 MiB, and ends with
+`host.error.no_space` and without a file, so a large site cannot fill the disk. `pack` refuses a home without
 the document root with `hosting.backup.error.no_root` and leaves no file either, since an archive of
 nothing would count as a backup and push out a good one; an empty root is packed. The archive
 belongs to `keel`, which can make it any size, so before the copy starts and after every 64 MiB of
 it the agent looks at the free space of the disk the copy is on, and answers `host.error.no_space`
 when less than 1 GiB is left to ordinary users: the copy is gone, and nothing of the home, the dumps
 or the mail has changed.
+
+Where the archive holds a file or a link and the site or the mailbox now has a directory, an empty one is
+removed and one with something in it is renamed beside its place to `<name>.before-restore-<YYYY-MM-DD>`,
+with `-2` and so on after it while that name is taken, and a long name cut at its end so that it fits. The
+rename goes by the descriptor of the directory above and never over something else, so a link there is not
+followed and nothing is overwritten. `unpack` answers `setAside`, the number of such directories and the first
+twenty of them, and the log of the task names them. A restore that stops names them in its error, as many as
+fit beside the reason into the 4 KiB a node may answer, and always their whole number. On a file system that
+cannot rename without replacing, or not out of that directory, `unpack` stops and says that the directory has
+to be moved by hand; it never falls back to a rename that could replace something. An
+error on the way begins with the path of the entry: from the home for a file of the site, from the top of the
+archive for the rest.
+
+A directory that is the document root of another site, or has one below it, is neither removed, not even an
+empty one, nor renamed: `unpack` stops at that entry with `host.error.io` and says to give the other site
+another root or to put the files back from the downloaded backup. What was written before that entry stays.
+The agent knows no sites, so the panel sends `inner_roots`, the roots of all sites of the server that lie
+below the root of this one, whoever owns them, as paths from that root; `Sites::roots_below` finds them by the
+homes the panel recorded. They are compared part by part, like the paths of the archive. The field is left out
+when there are none. An agent from before this field refuses a request with it before it touches anything,
+with `host.error.outdated` on a node of another version and `host.error.args` otherwise; without it an agent
+restores as before.
 
 The mail of an archive, everything under `mail/`, holds directories and regular files alone. All mailboxes
 of the server belong to one user of the system, so nothing in a mailbox may lead out of it. `pack` leaves
@@ -2018,7 +2044,7 @@ confirmation with the `site` of the row, and `accept`, `hosting.backup.rebuild.a
 
 `hosting.backup.rebuild.preview`, for administrators, says what a press creates and brings back, the dates of
 the copies, which sites come back in part and which do not and why, naming two sites and counting the rest,
-in at most six lines. While a site is back in part it offers the parameter `partial` as a mark, with what a
+in at most seven lines. While a site is back in part it offers the parameter `partial` as a mark, with what a
 press with it does. It is refused with `hosting.backup.rebuild.error.none` when there is nothing to take.
 
 Both functions take an optional `site`. With it a press takes the row of this site alone, also one that is back
@@ -2099,7 +2125,7 @@ number of queries does not depend on the number of sites. `state` is the first o
 | `running` | the last attempt is being made |
 | `sending` | the copy of the newest ready backup is being sent, or is queued without an error for a storage that works |
 | `incomplete` | files of another user of the system or links among the letters did not get into the newest ready backup, or the site forwards to an application and would otherwise be `ok` |
-| `off` | nothing backs the site up |
+| `off` | no rule and no exception backs the site up; when it has a ready backup, `reason` says that a new one is made only by hand |
 | `first` | the rule or an exception backs the site up, and it has no ready backup yet |
 | `ok` | the rule or an exception backs the site up, and it has a ready backup |
 
@@ -2108,6 +2134,10 @@ whatever its backups hold ([15-containers.md](15-containers.md)). Its `reason` s
 that has no other reason, except `lost` and `absent`, and `hosting.backup.site.list` warns of it above
 the backups of the site. The sites that forward are asked of `Sites::forwarding` in one query. A
 database row and the list by date say nothing of it.
+
+A backup holds the document root alone. When the root has a folder above it and is not named after the
+site, as `<domain>/public`, `hosting.backup.site.list` warns above the backups that the folders beside the
+root are not in them, and `hosting.backup.rebuild.preview` names such roots among what comes back.
 
 `lastAt`, `places` and `size` are those of the newest ready backup, one that is whole on the server or
 in the storage, and `copies` counts the ready ones, so a backup that lies nowhere is not counted. The
@@ -2121,7 +2151,7 @@ how many and opens the same list.
 The footer counts all sites the caller sees, whatever the filter: in order are `ok`, `running` and
 `sending`, and the sites in `first` are named apart when there are any. While the rule is off or
 missing and a site without an exception is `off`, an administrator gets a warning that opens
-`hosting.backup.rule.edit`.
+`hosting.backup.rule.edit`. Its title speaks of the schedule as soon as any site has a backup.
 
 An administrator also has a row for every database of another server that has a copy, or that the rule of
 its server lists by name. Its `kind` is `database`, its icon `database`, and it stands by the same states,

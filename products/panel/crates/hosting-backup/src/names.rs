@@ -13,6 +13,11 @@ pub(crate) fn archive_of(id: &str) -> String {
     format!("{PREFIX}{id}{ARCHIVE_SUFFIX}")
 }
 
+pub(crate) fn has_folders_beside(root: &str, domain: &str) -> bool {
+    root.rsplit_once('/')
+        .is_some_and(|(_, last)| last != domain)
+}
+
 pub(crate) fn dump_of(run: &str, index: usize) -> String {
     format!("{PREFIX}{run}-{index}.sql")
 }
@@ -84,6 +89,19 @@ mod tests {
 
     fn at(text: &str) -> DateTime<Utc> {
         text.parse().unwrap()
+    }
+
+    #[test]
+    fn folders_lie_beside_a_root_below_another_unless_it_is_named_after_its_site() {
+        for (root, has) in [
+            ("a.org", false),
+            ("public", false),
+            ("a.org/public", true),
+            ("www/shop/web", true),
+            ("www/a.org", false),
+        ] {
+            assert_eq!(has_folders_beside(root, "a.org"), has, "{root}");
+        }
     }
 
     #[test]

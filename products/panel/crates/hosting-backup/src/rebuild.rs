@@ -28,7 +28,7 @@ pub(crate) use plan::{Share, planned};
 pub(crate) use row::Column;
 use row::{ActiveModel, Entity, Late, Missing, Model, left};
 pub(crate) use task::{IMPORTING, UNPACKING, reached, run, start};
-pub(crate) use window::window;
+pub(crate) use window::{MORE, window};
 
 use crate::STATE_ACTIVE;
 use crate::away::{SOURCE as ARCHIVES, begin, commit};

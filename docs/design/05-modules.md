@@ -2979,9 +2979,11 @@ after the backup included, and gives its logins the rights they have in the pane
 those changed while the host worked among them, through `catch_up_postgres` of the `api`; rights
 granted or revoked with SQL inside the database are lost, and the confirmation, read from
 `hosting.backup.preview`, says so when the backup holds such a database. The same preview names
-in a warning banner, before anything starts, the databases of the backup, of either engine, that
-a restore would skip now; it names none when the site of the backup is gone, which the restore
-itself refuses. The backup source
+in a warning banner, before anything starts, the databases of the backup, of either engine, and the
+mailboxes that a restore would skip now because the panel does not have them any more, and the log of the
+task has a line for each. It lists the databases and the mailboxes of the backup below its date. Every one of
+these lists names ten and the number of the rest; the warning names none when the site of the backup is gone,
+which the restore itself refuses. The backup source
 `hosting_database.dumps` covers the local MariaDB only. The `detail` of a client error is kept in a
 column apart and shown to administrators only; no password reaches an answer, an error, a task, the
 audit or a log line.

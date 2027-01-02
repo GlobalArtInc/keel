@@ -27,6 +27,7 @@ pub trait HostingUsers: Send + Sync {
     async fn unconfirmed(&self, db: &Db) -> Result<Vec<HostingUser>>;
     async fn absent(&self, db: &Db) -> Result<Vec<HostingUser>>;
     async fn uids(&self, db: &Db) -> Result<BTreeMap<Id, BTreeSet<u32>>>;
+    async fn homes(&self, db: &Db) -> Result<BTreeMap<String, String>>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

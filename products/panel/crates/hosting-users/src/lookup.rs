@@ -72,6 +72,19 @@ impl HostingUsers for Lookup {
             .await?;
         by_account(standing)
     }
+
+    async fn homes(&self, db: &Db) -> Result<BTreeMap<String, String>> {
+        Ok(user::Entity::find()
+            .select_only()
+            .column(user::Column::Id)
+            .column(user::Column::Home)
+            .filter(user::Column::Home.is_not_null())
+            .into_tuple::<(String, String)>()
+            .all(db)
+            .await?
+            .into_iter()
+            .collect())
+    }
 }
 
 fn by_account(standing: Vec<(String, i64)>) -> Result<BTreeMap<Id, BTreeSet<u32>>> {

@@ -6,12 +6,14 @@ use keel::sdk::chrono_tz::Tz;
 use keel::sdk::sea_orm::EntityTrait;
 use keel::types::NoteTone;
 use keel_hosting_users::api::HostingUsers;
+use keel_hosting_web::api::Sites;
 
 use super::list::said;
 use super::plan::{NONE, Outlook, PHP, POSTGRES, Planned, TAKEN, plan};
 use super::row::{Entity, Model};
 use super::task::{NOTHING, is_taken, of_site};
 use super::{AT_REST, homeless};
+use crate::names;
 use crate::seat::Voice;
 
 pub(super) const PREVIEW: &str = "hosting.backup.rebuild.preview";
@@ -29,12 +31,13 @@ const BARRED_TAKEN: &str = "hosting.backup.rebuild.confirm.taken";
 const BARRED_NONE: &str = "hosting.backup.rebuild.confirm.none";
 const BARRED_OTHER: &str = "hosting.backup.rebuild.confirm.barred";
 const BARRED_REST: &str = "hosting.backup.rebuild.confirm.rest";
+const BESIDE: &str = "hosting.backup.rebuild.confirm.beside";
 const CERTIFICATES: &str = "hosting.backup.rebuild.confirm.certificates";
 const SITE_TITLE: &str = "hosting.backup.rebuild.confirm.site_title";
 const SITE_TEXT: &str = "hosting.backup.rebuild.confirm.site_text";
 const SITE_DATABASES: &str = "hosting.backup.rebuild.confirm.site_databases";
 const PAIR: &str = "hosting.backup.rebuild.confirm.pair";
-const MORE: &str = "hosting.backup.rebuild.confirm.more";
+pub(crate) const MORE: &str = "hosting.backup.rebuild.confirm.more";
 const CAPTION: &str = "hosting.backup.rebuild.caption.partial";
 const HELP: &str = "hosting.backup.rebuild.help.partial";
 const PARAM: &str = "partial";
@@ -174,6 +177,32 @@ fn kept_out(voice: &Voice, barred: &[&Planned]) -> Vec<String> {
     lines
 }
 
+type Roots = BTreeMap<String, String>;
+
+async fn partial_roots(call: &Call<Looked>, planned: &[Planned]) -> Result<Roots> {
+    let sites: Vec<String> = planned.iter().filter_map(|one| one.site.clone()).collect();
+    let mut roots = call
+        .require::<dyn Sites>()?
+        .roots(call.db(), &sites)
+        .await?;
+    roots.retain(|site, root| {
+        planned.iter().any(|one| {
+            one.site.as_ref() == Some(site) && names::has_folders_beside(root, &one.name)
+        })
+    });
+    Ok(roots)
+}
+
+fn beside(voice: &Voice, coming: &[&Planned], roots: &Roots) -> Option<String> {
+    let roots: BTreeSet<&str> = coming
+        .iter()
+        .filter_map(|one| roots.get(one.site.as_ref()?))
+        .map(String::as_str)
+        .collect();
+    let roots: Vec<&str> = roots.into_iter().collect();
+    (!roots.is_empty()).then(|| voice.say(BESIDE, json!({ "roots": named(voice, &roots) })))
+}
+
 struct Told {
     text: String,
     items: Vec<String>,
@@ -184,6 +213,7 @@ fn told(
     coming: &[&Planned],
     barred: &[&Planned],
     absent: &BTreeSet<String>,
+    roots: &Roots,
     tz: Tz,
 ) -> Told {
     if coming.is_empty() {
@@ -216,6 +246,7 @@ fn told(
     let items = dates(voice, coming, tz)
         .into_iter()
         .chain(partly(voice, coming))
+        .chain(beside(voice, coming, roots))
         .chain(kept_out(voice, barred))
         .chain([voice.say(CERTIFICATES, Value::Null)])
         .collect();
@@ -225,7 +256,7 @@ fn told(
     }
 }
 
-fn again(voice: &Voice, one: &Planned, tz: Tz) -> Result<ConfirmPreview> {
+fn again(voice: &Voice, one: &Planned, roots: &Roots, tz: Tz) -> Result<ConfirmPreview> {
     let copy = one
         .copy
         .as_ref()
@@ -247,7 +278,11 @@ fn again(voice: &Voice, one: &Planned, tz: Tz) -> Result<ConfirmPreview> {
             SITE_TEXT,
             json!({ "date": day(voice, copy.created_at, tz) }),
         )),
-        items: databases.into_iter().chain(partly(voice, &[one])).collect(),
+        items: databases
+            .into_iter()
+            .chain(partly(voice, &[one]))
+            .chain(beside(voice, &[one], roots))
+            .collect(),
         ..ConfirmPreview::default()
     })
 }
@@ -274,10 +309,11 @@ async fn of_one(
             ..ConfirmPreview::default()
         });
     }
+    let roots = partial_roots(call, &planned).await?;
     if row.is_in_part() {
-        return again(&voice, one, call.tz());
+        return again(&voice, one, &roots, call.tz());
     }
-    let shown = told(&voice, &[one], &[], absent, call.tz());
+    let shown = told(&voice, &[one], &[], absent, &roots, call.tz());
     Ok(ConfirmPreview {
         title: Some(voice.say(TITLE, Value::Null)),
         banner: Some(voice.say(BANNER, Value::Null)),
@@ -338,7 +374,8 @@ pub(crate) fn window() -> FunctionDef {
                 return Err(KeelError::conflict(NOTHING));
             }
             let voice = Voice::of(&call).await?;
-            let shown = told(&voice, &coming, &barred, &absent, call.tz());
+            let roots = partial_roots(&call, &plain).await?;
+            let shown = told(&voice, &coming, &barred, &absent, &roots, call.tz());
             let option = if has_partial {
                 let whole = plan(&call, Some(&all_taken)).await?;
                 let coming: Vec<&Planned> = whole
@@ -351,7 +388,8 @@ pub(crate) fn window() -> FunctionDef {
                     .iter()
                     .filter(|one| one.outlook == Outlook::Barred)
                     .collect();
-                let checked = told(&voice, &coming, &barred, &absent, call.tz());
+                let roots = partial_roots(&call, &whole).await?;
+                let checked = told(&voice, &coming, &barred, &absent, &roots, call.tz());
                 Some(ConfirmOption {
                     param: PARAM.to_owned(),
                     label: voice.say(CAPTION, Value::Null),

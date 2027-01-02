@@ -12,7 +12,7 @@ use keel_system::backup::api::Copies;
 
 use crate::back::{self, Found};
 use crate::rebuild::Share;
-use crate::run::{self, APPLY, Restored};
+use crate::run::{self, APPLY, Missing, Restored};
 use crate::{
     CLASS, COPY_SETTLED, MANAGE, OWN_CHANGES, READ, backup, listed, names, part, parting, rebuild,
     rule, schedule,
@@ -33,9 +33,14 @@ const SITE_LIST: &str = "hosting.site.list";
 const SEND: &str = "hosting.backup.send";
 const WITHOUT_ARCHIVE: &str = "!available";
 const RESTORES: &str = "hosting.backup.confirm.restore";
+const ADDED_STAY: &str = "hosting.backup.confirm.added_stay";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
 pub(crate) const INCOMPLETE: &str = "hosting.backup.confirm.incomplete";
 const WITHOUT_DATABASES: &str = "hosting.backup.confirm.missing";
+const WITHOUT_MAILBOXES: &str = "hosting.backup.confirm.missing_mailboxes";
+const HOLDS_DATABASES: &str = "hosting.backup.confirm.holds_databases";
+const HOLDS_MAILBOXES: &str = "hosting.backup.confirm.holds_mailboxes";
+const HELD_SHOWN: usize = 10;
 const FROM_HERE: &str = "hosting.backup.confirm.from_here";
 const FROM_STORAGE_MIB: &str = "hosting.backup.confirm.from_storage_mib";
 const FROM_STORAGE_GIB: &str = "hosting.backup.confirm.from_storage_gib";
@@ -228,6 +233,7 @@ pub(crate) fn create() -> FunctionDef {
         .class(CLASS)
         .ui(Form::new("hosting.backup.create.title")
             .page("main", ["site"])
+            .submit("hosting.backup.create.submit")
             .result(ScreenResult::Task))
         .handler(|call: Call<SitePick>| async move {
             let site = call.params().site;
@@ -287,10 +293,10 @@ fn previewed(
     row: backup::Model,
     tz: Tz,
     stored: Option<u64>,
-    missing: &[String],
+    missing: &Missing,
     say: impl Fn(&str, &Value) -> Option<String>,
 ) -> ConfirmPreview {
-    let mut said = vec![(RESTORES, Value::Null)];
+    let mut said = vec![(RESTORES, Value::Null), (ADDED_STAY, Value::Null)];
     if !row.postgres.0.is_empty() {
         said.push((RESTORES_POSTGRES, Value::Null));
     }
@@ -299,14 +305,53 @@ fn previewed(
     }
     said.push(stored.map_or((FROM_HERE, Value::Null), from_storage));
     let line = |(key, params): (&str, Value)| say(key, &params).unwrap_or_else(|| key.to_owned());
-    let banner = (!missing.is_empty())
-        .then(|| line((WITHOUT_DATABASES, json!({ "names": missing.join(", ") }))));
+    let listed = |names: Vec<&str>| {
+        let (shown, rest) = names.split_at(names.len().min(HELD_SHOWN));
+        let shown = shown.join(", ");
+        if rest.is_empty() {
+            shown
+        } else {
+            line((
+                rebuild::MORE,
+                json!({ "names": shown, "count": rest.len() }),
+            ))
+        }
+    };
+    let warned: Vec<String> = [
+        (WITHOUT_DATABASES, &missing.databases),
+        (WITHOUT_MAILBOXES, &missing.mailboxes),
+    ]
+    .into_iter()
+    .filter(|(_, names)| !names.is_empty())
+    .map(|(key, names)| {
+        let names = names.iter().map(String::as_str).collect();
+        line((key, json!({ "names": listed(names) })))
+    })
+    .collect();
+    let banner = (!warned.is_empty()).then(|| warned.join(" "));
     let text: Vec<String> = said.into_iter().map(line).collect();
+    let databases = row.databases.0.iter().chain(&row.postgres.0);
+    let mut items = vec![parting::dated(&row.domain, row.created_at, tz)];
+    for (key, names) in [
+        (HOLDS_DATABASES, databases.map(String::as_str).collect()),
+        (
+            HOLDS_MAILBOXES,
+            row.mailboxes
+                .0
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        ),
+    ] {
+        if !names.is_empty() {
+            items.push(line((key, json!({ "names": listed(names) }))));
+        }
+    }
     ConfirmPreview {
         banner_status: banner.is_some().then_some(NoteTone::Warning),
         banner,
         text: Some(text.join(" ")),
-        items: vec![parting::dated(&row.domain, row.created_at, tz)],
+        items,
         ..ConfirmPreview::default()
     }
 }
@@ -598,7 +643,7 @@ mod tests {
     #[test]
     fn a_restore_names_the_rights_it_leaves_out_and_where_the_backup_comes_from() {
         let now = DateTime::<Utc>::UNIX_EPOCH;
-        let shown = |postgres: &[&str], stored: Option<u64>| {
+        let asked = |postgres: &[&str], stored: Option<u64>, missing: &Missing| {
             let row = backup::Model {
                 id: "b1".to_owned(),
                 account_id: "a1".to_owned(),
@@ -623,25 +668,71 @@ mod tests {
                 created_at: now,
                 updated_at: now,
             };
-            previewed(row, Tz::UTC, stored, &[], |key, params| {
-                Some(format!("<{key}{}>", params["size"]))
+            previewed(row, Tz::UTC, stored, missing, |key, params| {
+                let shown = params.get("names").unwrap_or(&params["size"]);
+                Some(format!("<{key}{shown}>"))
             })
         };
+        let shown =
+            |postgres: &[&str], stored: Option<u64>| asked(postgres, stored, &Missing::default());
         let plain = shown(&[], None);
         assert_eq!(
             plain.text,
-            Some(format!("<{RESTORES}null> <{FROM_HERE}null>"))
+            Some(format!(
+                "<{RESTORES}null> <{ADDED_STAY}null> <{FROM_HERE}null>"
+            ))
         );
-        assert_eq!(plain.items, ["a.org, 1970-01-01 00:00"]);
+        let date = "a.org, 1970-01-01 00:00".to_owned();
+        let held = |names: &str| format!("<{HOLDS_DATABASES}\"{names}\">");
+        assert_eq!(plain.items, [date.clone(), held("wp")]);
+        assert_eq!(shown(&["shop"], None).items, [date, held("wp, shop")]);
+        let many = shown(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"], None);
+        let more = rebuild::MORE;
+        assert!(many.items[1].contains(more), "{:?}", many.items);
+        assert!(!many.items[1].contains(", j"), "{:?}", many.items);
+        assert_eq!((plain.banner, plain.banner_status), (None, None));
+        let named = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        let warned = asked(
+            &[],
+            None,
+            &Missing {
+                databases: named(&["wp"]),
+                mailboxes: named(&["info@a.org", "pay@a.org"]),
+            },
+        );
+        assert_eq!(warned.banner_status, Some(NoteTone::Warning));
+        assert_eq!(
+            warned.banner,
+            Some(format!(
+                "<{WITHOUT_DATABASES}\"wp\"> <{WITHOUT_MAILBOXES}\"info@a.org, pay@a.org\">"
+            ))
+        );
+        let lost = |kind: &str| (0..12).map(|index| format!("{kind}{index}")).collect();
+        let many = Missing {
+            databases: lost("db"),
+            mailboxes: lost("box"),
+        };
+        let banner = asked(&[], None, &many).banner.expect("a banner");
+        assert_eq!(banner.matches(more).count(), 2, "{banner}");
+        for (name, is_named) in [
+            ("db9", true),
+            ("db10", false),
+            ("box9", true),
+            ("box10", false),
+        ] {
+            assert_eq!(banner.contains(name), is_named, "{name}: {banner}");
+        }
         assert_eq!(
             shown(&["shop"], Some(1)).text,
             Some(format!(
-                "<{RESTORES}null> <{RESTORES_POSTGRES}null> <{FROM_STORAGE_MIB}1>"
+                "<{RESTORES}null> <{ADDED_STAY}null> <{RESTORES_POSTGRES}null> <{FROM_STORAGE_MIB}1>"
             ))
         );
         assert_eq!(
             shown(&[], Some(GIB + 1)).text,
-            Some(format!("<{RESTORES}null> <{FROM_STORAGE_GIB}\"1.1\">"))
+            Some(format!(
+                "<{RESTORES}null> <{ADDED_STAY}null> <{FROM_STORAGE_GIB}\"1.1\">"
+            ))
         );
     }
 }

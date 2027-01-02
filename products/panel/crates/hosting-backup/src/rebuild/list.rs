@@ -839,5 +839,6 @@ fn screen() -> List {
                 }),
         )
         .row_actions(["copies", AGAIN_ACTION, "accept"])
+        .empty("hosting.backup.rebuild.empty", None)
         .invalidate_on([OWN_CHANGES, SITE_CHANGES, COPY_SETTLED])
 }

@@ -28,12 +28,13 @@ const OF_A_REMOVED_SERVER: &str = "hosting.backup.overview.database_removed";
 const OF_A_FORGOTTEN_SERVER: &str = "hosting.backup.overview.database_gone";
 const TOTAL: &str = "hosting.backup.overview.total";
 const TOTAL_FIRST: &str = "hosting.backup.overview.total_first";
-const TOTAL_OFF: &str = "hosting.backup.overview.total_off";
+const TOTAL_OFF: &str = "hosting.backup.overview.total_unruled";
 const TOTAL_ABSENT: &str = "hosting.backup.overview.total_absent";
 const TOTAL_DATABASES: &str = "hosting.backup.overview.total_databases";
 const TOTAL_DATABASES_FIRST: &str = "hosting.backup.overview.total_databases_first";
-const TOTAL_DATABASES_OFF: &str = "hosting.backup.overview.total_databases_off";
+const TOTAL_DATABASES_OFF: &str = "hosting.backup.overview.total_databases_unruled";
 const NOTICE_TITLE: &str = "hosting.backup.overview.notice.title";
+const NOTICE_TITLE_UNRULED: &str = "hosting.backup.overview.notice.title_unruled";
 const NOTICE_TEXT: &str = "hosting.backup.overview.notice.text";
 const NOTICE_OPEN: &str = "hosting.backup.overview.notice.open";
 const NO_SITES_TITLE: &str = "hosting.backup.overview.no_sites.title";
@@ -45,6 +46,7 @@ const ABSENT_OPEN: &str = "hosting.backup.overview.absent.open";
 const PARTIAL_TITLE: &str = "hosting.backup.overview.partial.title";
 const PARTIAL_TEXT: &str = "hosting.backup.overview.partial.text";
 const PARTIAL_OPEN: &str = "hosting.backup.overview.partial.open";
+const BY_HAND: &str = "hosting.backup.overview.by_hand";
 const EVERY_STATE: &str = "hosting.backup.overview.every_state";
 const NEVER: &str = "hosting.backup.overview.never";
 const SITE_CREATE: &str = "hosting.site.create";
@@ -204,7 +206,11 @@ impl Row {
             domain,
             kind,
             state: judged.state,
-            reason: judged.troubled.and_then(|seat| voice.reason(seat)),
+            reason: if judged.is_by_hand() {
+                Some(voice.say(BY_HAND, Value::Null))
+            } else {
+                judged.troubled.and_then(|seat| voice.reason(seat))
+            },
             last_at: newest.map(|seat| seat.attempt.created_at),
             places: newest.map(|seat| voice.places(seat)).unwrap_or_default(),
             copies: judged.copies,
@@ -253,6 +259,12 @@ struct Judged<'a> {
     newest: Option<Seat<'a>>,
     troubled: Option<Seat<'a>>,
     copies: usize,
+}
+
+impl Judged<'_> {
+    fn is_by_hand(&self) -> bool {
+        self.state == Standing::Off && self.newest.is_some()
+    }
 }
 
 fn judged<'a>(newest_first: &'a [Attempt], kept: &'a Kept, cover: Cover) -> Judged<'a> {
@@ -390,8 +402,13 @@ fn told(voice: &Voice, rows: &[Row]) -> Option<String> {
     Some(voice.say(key, numbers))
 }
 
-fn warning(voice: &Voice) -> Notice {
-    Notice::new(voice.say(NOTICE_TITLE, Value::Null))
+fn warning(voice: &Voice, has_copies: bool) -> Notice {
+    let title = if has_copies {
+        NOTICE_TITLE_UNRULED
+    } else {
+        NOTICE_TITLE
+    };
+    Notice::new(voice.say(title, Value::Null))
         .tone(NoticeTone::Warning)
         .text(voice.say(NOTICE_TEXT, Value::Null))
         .open(voice.say(NOTICE_OPEN, Value::Null), EDIT, [])
@@ -573,6 +590,9 @@ impl ListSource for Overview {
                     && row.state == Standing::Off
                     && !exceptions.contains_key(&row.id)
             });
+        let has_copies = rows
+            .iter()
+            .any(|row| row.kind == Subject::Site && row.copies > 0);
         let looked_for = query.search.to_lowercase();
         rows.retain(|row| {
             wanted.contains(&row.state) && row.domain.to_lowercase().contains(&looked_for)
@@ -598,7 +618,7 @@ impl ListSource for Overview {
         } else if has_nothing {
             page.notice(invitation(&voice))
         } else if is_asleep {
-            page.notice(warning(&voice))
+            page.notice(warning(&voice, has_copies))
         } else {
             page
         })
@@ -850,6 +870,8 @@ mod tests {
             );
             let has_a_reason = judged.troubled.is_some();
             assert_eq!(has_a_reason, state.needs_attention(), "case {index}");
+            let is_by_hand = state == Standing::Off && count > 0;
+            assert_eq!(judged.is_by_hand(), is_by_hand, "case {index}");
         }
     }
 

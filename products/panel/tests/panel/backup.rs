@@ -332,6 +332,8 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
     fs::write(root.join("index.php"), "<?php echo 'defaced';").expect("a changed index");
     fs::remove_dir_all(root.join("css")).expect("the stylesheets are gone");
     fs::remove_file(root.join("home.php")).expect("the link is gone");
+    fs::create_dir(root.join("home.php")).expect("a directory in its place");
+    fs::write(root.join("home.php/own.txt"), "kept").expect("a file in it");
     fs::remove_file(maildir.join("Maildir/cur/1.eml")).expect("the message is gone");
     let before = site.calls().len();
     fs::write(
@@ -348,6 +350,15 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
     let log = data(&task)["logTail"].to_string();
     let named = "these use another database and will not run until somebody with rights on both creates them again: procedure p, event e";
     assert!(log.contains(named), "{log}");
+    let aside = fs::read_dir(&root)
+        .expect("the document root")
+        .map(|entry| entry.expect("an entry").file_name())
+        .filter_map(|name| name.into_string().ok())
+        .find(|name| name.starts_with("home.php.before-restore-"))
+        .expect("the directory moved aside");
+    assert!(log.contains(&format!("public/{aside}")), "{log}");
+    let own = fs::read_to_string(root.join(aside).join("own.txt"));
+    assert_eq!(own.expect("what was in it"), "kept");
     assert_eq!(restored["files"], 5, "{restored}");
     assert_eq!(restored["databases"], json!([DATABASE]));
     assert_eq!(restored["mailboxes"], json!([ADDRESS]));
@@ -758,6 +769,99 @@ async fn a_restore_names_the_databases_of_the_backup_the_user_has_no_working_one
         let line = format!("skipped the database {name}: ");
         assert_eq!(log.contains(&line), is_named, "{name}: {log}");
         assert_eq!(words.contains(&name), is_named, "{name}: {banner}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restore_names_the_mailboxes_of_the_backup_the_panel_has_no_more() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let domain = domain_of_a1(&harness, DOMAIN).await;
+    state_is(&harness, "hosting_mail_domain", &domain, "active").await;
+    for local in ["info", "orders"] {
+        let asked = json!({ "domain": domain, "local": local, "password": PASSWORD });
+        let mailbox = created(&harness, "hosting.mail.mailbox.create", asked).await;
+        state_is(&harness, "hosting_mailbox", &mailbox, "active").await;
+        let maildir = site.path("maildirs").join(format!("keel-panel-{mailbox}"));
+        fs::create_dir_all(maildir.join("Maildir/cur")).expect("a maildir");
+    }
+    let orders = format!("orders@{DOMAIN}");
+    let backup = backed_up(&harness, &site_id).await;
+    assert_eq!(backup["mailboxes"], json!([ADDRESS, orders]), "{backup}");
+    let pick = json!({ "id": backup["id"] });
+    let gone = format!("DELETE FROM hosting_mailbox WHERE address = '{orders}'");
+    execute(&harness, &gone).await;
+
+    let preview = harness
+        .call(Who::A1, "hosting.backup.preview", pick.clone())
+        .await;
+    let banner = data(&preview)["banner"].as_str().expect("a banner");
+    assert!(
+        banner.contains(&orders) && !banner.contains(ADDRESS),
+        "{banner}"
+    );
+
+    let reply = harness
+        .call(Who::A1, "hosting.backup.restore", pick.clone())
+        .await;
+    let restored = finished(&harness, &reply).await;
+    assert_eq!(restored["mailboxes"], json!([ADDRESS]), "{restored}");
+    let task = json!({ "id": data(&reply)["task"]["id"] });
+    let task = harness.call(Who::A1, "task.get", task).await;
+    let log = data(&task)["logTail"].to_string();
+    for (address, is_named) in [(ADDRESS, false), (orders.as_str(), true)] {
+        let line = format!("skipped the mailbox {address}: ");
+        assert_eq!(log.contains(&line), is_named, "{address}: {log}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_restore_leaves_the_document_root_of_a_site_of_another_account_in_place() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, root) = hosted(&harness, &site).await;
+    let blog = root.join("blog");
+    symlink("elsewhere", &blog).expect("a link");
+    let backup = backed_up(&harness, &site_id).await;
+    fs::remove_file(&blog).expect("the link goes");
+    let user = rows(&harness, "SELECT id FROM hosting_user")
+        .await
+        .remove(0);
+    let asked = json!({ "user": user, "domain": "blog.example.org", "root": "public/blog" });
+    let other = created(&harness, "hosting.site.create", asked).await;
+    state_is(&harness, "hosting_site", &other, "active").await;
+    let team = create(&harness, Who::A2, "team").await;
+    state_becomes(&harness, &team, "active").await;
+
+    let a2 = harness.fixtures().accounts.a2;
+    let of_another_account =
+        format!("UPDATE hosting_site SET account_id = '{a2}' WHERE id = '{other}'");
+    let in_a_home_below = format!(
+        "WITH moved AS (UPDATE hosting_user SET home = (SELECT home FROM hosting_user WHERE id = '{user}') || '/public' WHERE id = '{team}') UPDATE hosting_site SET user_id = '{team}', root = 'blog' WHERE id = '{other}'"
+    );
+    for change in [of_another_account, in_a_home_below] {
+        execute(&harness, &change).await;
+        let pick = json!({ "id": backup["id"] });
+        let reply = harness.call(Who::A1, "hosting.backup.restore", pick).await;
+        let task = data(&reply)["task"]["id"].as_str().expect("a task");
+        let ended = format!(
+            "SELECT state || ' ' || coalesce(error_json::text, '') FROM task_job WHERE id = '{task}'"
+        );
+        eventually("the restore stops and names the directory", async || {
+            let seen = rows(&harness, &ended).await.join("");
+            seen.starts_with("failed ") && seen.contains("public/blog: ")
+        })
+        .await;
+        assert!(blog.join("index.html").is_file(), "{change}");
+        let names = fs::read_dir(&root).expect("the root");
+        let aside = names
+            .map(|entry| entry.expect("an entry").file_name())
+            .filter(|name| name.to_string_lossy().contains(".before-restore-"))
+            .count();
+        assert_eq!(aside, 0, "{change}");
     }
     harness.finish().await;
 }

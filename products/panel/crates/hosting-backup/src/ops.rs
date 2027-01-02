@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use keel::prelude::*;
+use keel::sdk::chrono::Utc;
 use keel::sdk::serde_json;
 use nix::unistd::{Uid, User};
 use tar::{Archive, Builder, Entry, EntryType};
 
 use crate::room::{self, ROOM, Room, Sparing};
 use crate::seal::{self, Hashing, Seal, Timed};
-use crate::tree::{self, Links, Placement};
+use crate::tree::{self, Aside, Links, Placement};
 
 pub(crate) const PACK: &str = "hosting.backup.pack";
 pub(crate) const UNPACK: &str = "hosting.backup.unpack";
@@ -43,6 +44,11 @@ const LEVEL: i32 = 3;
 const DOCUMENT_MODE: u32 = 0o755;
 const MAILDIR_MODE: u32 = 0o700;
 const NAME_MAX: usize = 255;
+const SET_ASIDE_SHOWN: usize = 20;
+const DETAIL_MAX: usize = 4 * 1024;
+const DETAIL_HEAD_MAX: usize = 512;
+const REASON_MAX: usize = 2 * 1024;
+const CUT: &str = " ... ";
 const ERROR_POLICY: &str = "host.error.policy";
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_IO: &str = "host.error.io";
@@ -51,6 +57,8 @@ const ERROR_TIMEOUT: &str = "host.error.timeout";
 const ERROR_NO_SPACE: &str = "host.error.no_space";
 const LIMIT: &str = "mariadb-dump";
 const ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
+const UNPACK_TIMES: u32 = 4;
+const UNPACK_MAX: Duration = Duration::from_secs(24 * 60 * 60);
 const LIMITS: Limits = Limits {
     room: ROOM,
     names: NAMES_LIMIT,
@@ -107,6 +115,8 @@ pub(crate) struct SiteArchive {
     pub(crate) mailboxes: Vec<MailboxDir>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) outside: Option<Outside>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) inner_roots: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -150,6 +160,64 @@ pub(crate) struct Contents {
     pub(crate) left_out_first: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) foreign: bool,
+    #[serde(default, skip_serializing_if = "SetAside::is_empty")]
+    pub(crate) set_aside: SetAside,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct SetAside {
+    count: u64,
+    first: Vec<String>,
+}
+
+impl SetAside {
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn add(&mut self, path: &Path) {
+        self.count += 1;
+        if self.first.len() < SET_ASIDE_SHOWN {
+            let path = tree::whole(path);
+            tracing::warn!(
+                path,
+                "a directory was in the way of a file or a link of a backup and is moved aside"
+            );
+            self.first.push(path);
+        }
+    }
+
+    pub(crate) fn told(&self) -> Option<String> {
+        self.told_within(usize::MAX)
+    }
+
+    fn told_within(&self, most: usize) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        let told = (1..=self.first.len())
+            .rev()
+            .map(|shown| self.naming(shown))
+            .find(|told| told.len() <= most)
+            .unwrap_or_else(|| self.naming(0));
+        Some(told)
+    }
+
+    fn naming(&self, shown: usize) -> String {
+        let count = self.count;
+        let kept = format!(
+            "directories that were in the way of files or links of the backup: {count}, kept with what is in them"
+        );
+        let more = count.saturating_sub(shown as u64);
+        let first = self.first[..shown].join(", ");
+        match (shown, more) {
+            (0, _) => format!("{kept} beside their places"),
+            (_, 0) => format!("{kept} as {first}"),
+            _ => format!("{kept} as {first} and {more} more"),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -186,6 +254,13 @@ impl Unfit {
             Self::Strangers(_) => STRANGERS,
         }
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{text}")]
+struct Told {
+    text: String,
+    source: io::Error,
 }
 
 struct Claim {
@@ -232,10 +307,13 @@ impl<R: Read> Read for Rationed<'_, R> {
 
 struct Taking<'r> {
     root: OwnedFd,
+    site: &'r Path,
+    day: String,
     placement: Placement,
     dumps: BTreeMap<&'r str, &'r Path>,
     postgres: BTreeMap<&'r str, &'r Path>,
     maildirs: BTreeMap<&'r str, &'r Path>,
+    inner_roots: &'r [PathBuf],
     sizes: BTreeMap<String, u64>,
     opened: BTreeMap<String, (OwnedFd, Placement)>,
     room: Room,
@@ -249,6 +327,7 @@ struct Resolved {
     dumps: Vec<(String, PathBuf)>,
     postgres: Vec<(String, PathBuf)>,
     maildirs: Vec<(String, PathBuf)>,
+    inner_roots: Vec<PathBuf>,
     owner: u32,
     deadline: Instant,
 }
@@ -280,12 +359,13 @@ fn home_and_maildirs(args: &SiteArchive) -> AgentHome {
 }
 
 fn pack(scope: &dyn AgentScope, args: SiteArchive) -> Result<Contents, AgentOpError> {
-    pack_owned(scope, args, tree::owner)
+    pack_within(scope, args, ROOM, tree::owner)
 }
 
-fn pack_owned(
+fn pack_within(
     scope: &dyn AgentScope,
     args: SiteArchive,
+    room: Room,
     owner_of: impl Fn(&OwnedFd) -> io::Result<u32>,
 ) -> Result<Contents, AgentOpError> {
     if args.outside.is_some() {
@@ -294,7 +374,7 @@ fn pack_owned(
             "outside goes with an archive to unpack, and a pack makes a new one",
         ));
     }
-    let resolved = resolve(scope, &args)?;
+    let resolved = resolve(scope, &args, scope.timeout(LIMIT))?;
     let copies = copies(&args.postgres)?;
     let temporary = resolved
         .archive
@@ -302,11 +382,12 @@ fn pack_owned(
     discard(&temporary).map_err(|error| failed(&temporary, &error))?;
     let file = tree::create_file(&temporary, resolved.owner)
         .map_err(|error| failed(&temporary, &error))?;
-    let written = write(file, &args, copies, &resolved, owner_of).and_then(|(contents, digest)| {
-        seal::record(&resolved.archive, &digest)?;
-        std::fs::rename(&temporary, &resolved.archive)?;
-        Ok(contents)
-    });
+    let written =
+        write(&file, &args, copies, &resolved, room, owner_of).and_then(|(contents, digest)| {
+            seal::record(&resolved.archive, &digest)?;
+            std::fs::rename(&temporary, &resolved.archive)?;
+            Ok(contents)
+        });
     match written {
         Ok(mut contents) => {
             contents.bytes = std::fs::symlink_metadata(&resolved.archive)
@@ -341,14 +422,16 @@ fn copies(dumps: &[PostgresDump]) -> Result<Vec<PostgresCopy>, AgentOpError> {
 }
 
 fn write(
-    file: File,
+    file: &File,
     args: &SiteArchive,
     copies: Vec<PostgresCopy>,
     resolved: &Resolved,
+    room: Room,
     owner_of: impl Fn(&OwnedFd) -> io::Result<u32>,
 ) -> io::Result<(Contents, String)> {
+    let sparing = Sparing::new(file, room, || room::free(file));
     let mut builder = Builder::new(Timed::new(
-        zstd::Encoder::new(Hashing::new(file), LEVEL)?,
+        zstd::Encoder::new(Hashing::new(sparing), LEVEL)?,
         resolved.deadline,
     ));
     let manifest = Manifest {
@@ -399,7 +482,7 @@ fn write(
         left_out_first = left_out_first.or_else(|| mail.left_out_first());
         mailboxes.push(address.clone());
     }
-    let (file, digest) = builder.into_inner()?.into_inner().finish()?.finish();
+    let (_, digest) = builder.into_inner()?.into_inner().finish()?.finish();
     file.sync_all()?;
     Ok((
         Contents {
@@ -411,6 +494,7 @@ fn write(
             left_out: Some(left_out),
             left_out_first,
             foreign: false,
+            set_aside: SetAside::default(),
         },
         digest,
     ))
@@ -464,7 +548,7 @@ fn unpack_within(
 ) -> Result<Contents, AgentOpError> {
     let room = limits.room;
     let claim = args.outside.as_ref().map(claimed).transpose()?;
-    let resolved = resolve(scope, &args)?;
+    let resolved = resolve(scope, &args, time_to_unpack(scope.timeout(LIMIT)))?;
     let (archive, is_foreign) = match &claim {
         Some(claim) => (returned(scope, &args.archive)?, !is_own(scope, claim)?),
         None => (resolved.archive.clone(), false),
@@ -485,6 +569,10 @@ fn unpack_within(
     }
     .map_err(|error| failed(&archive, &error))?;
     read(copy, &resolved, limits, is_foreign).map_err(|error| failed(&archive, &error))
+}
+
+fn time_to_unpack(time_to_pack: Duration) -> Duration {
+    time_to_pack.saturating_mul(UNPACK_TIMES).min(UNPACK_MAX)
 }
 
 fn claimed(outside: &Outside) -> Result<Claim, AgentOpError> {
@@ -553,14 +641,18 @@ fn read(file: File, resolved: &Resolved, limits: Limits, is_foreign: bool) -> io
     let limits = if is_foreign { limits } else { limits.of_own() };
     let home = tree::open_dir(&resolved.home)?;
     let placement = Placement::of_account(&home, DOCUMENT_MODE, primary_group)?;
-    let root = tree::descend(&home, &resolved.root, Some(placement))?
+    let root = tree::descend(&home, &resolved.root, Some(placement))
+        .map_err(|error| told(&resolved.root, error))?
         .ok_or_else(|| io::Error::other("the document root could not be created"))?;
     let mut taking = Taking {
         root,
+        site: &resolved.root,
+        day: Utc::now().format("%Y-%m-%d").to_string(),
         placement,
         dumps: by_name(&resolved.dumps),
         postgres: by_name(&resolved.postgres),
         maildirs: by_name(&resolved.maildirs),
+        inner_roots: &resolved.inner_roots,
         sizes: BTreeMap::new(),
         opened: BTreeMap::new(),
         room: limits.room,
@@ -573,34 +665,67 @@ fn read(file: File, resolved: &Resolved, limits: Limits, is_foreign: bool) -> io
             left_out: None,
             left_out_first: None,
             foreign: is_foreign,
+            set_aside: SetAside::default(),
         },
     };
-    let left = Cell::new(u64::MAX);
-    let mut archive = Archive::new(Rationed {
-        inner: Timed::new(zstd::Decoder::new(file)?, resolved.deadline),
-        left: &left,
-    });
-    let mut entries = archive.entries()?;
-    let mut taken = 0;
-    loop {
-        left.set(limits.names);
-        let Some(entry) = entries.next() else {
-            return Ok(taking.contents);
-        };
-        let mut entry = entry?;
-        left.set(u64::MAX);
-        if taken == limits.entries {
-            return Err(io::Error::other(format!(
-                "the archive holds more than {taken} entries"
-            )));
-        }
-        taken += 1;
-        taking.take(&mut entry)?;
-        io::copy(&mut entry, &mut io::sink())?;
+    match taking.take_all(file, resolved.deadline, limits) {
+        Ok(()) => Ok(taking.contents),
+        Err(error) => Err(with_set_aside(error, &taking.contents.set_aside)),
     }
 }
 
+fn with_set_aside(error: io::Error, set_aside: &SetAside) -> io::Error {
+    let reason = without_middle(error.to_string(), REASON_MAX);
+    let left = DETAIL_MAX - DETAIL_HEAD_MAX - "; ".len() - reason.len();
+    match set_aside.told_within(left) {
+        Some(kept) => io::Error::new(
+            error.kind(),
+            Told {
+                text: format!("{reason}; {kept}"),
+                source: error,
+            },
+        ),
+        None => error,
+    }
+}
+
+fn without_middle(text: String, most: usize) -> String {
+    if text.len() <= most {
+        return text;
+    }
+    let half = (most - CUT.len()) / 2;
+    let head = &text[..text.floor_char_boundary(half)];
+    let tail = &text[text.ceil_char_boundary(text.len() - half)..];
+    format!("{head}{CUT}{tail}")
+}
+
 impl Taking<'_> {
+    fn take_all(&mut self, file: File, deadline: Instant, limits: Limits) -> io::Result<()> {
+        let left = Cell::new(u64::MAX);
+        let mut archive = Archive::new(Rationed {
+            inner: Timed::new(zstd::Decoder::new(file)?, deadline),
+            left: &left,
+        });
+        let mut entries = archive.entries()?;
+        let mut taken = 0;
+        loop {
+            left.set(limits.names);
+            let Some(entry) = entries.next() else {
+                return Ok(());
+            };
+            let mut entry = entry?;
+            left.set(u64::MAX);
+            if taken == limits.entries {
+                return Err(io::Error::other(format!(
+                    "the archive holds more than {taken} entries"
+                )));
+            }
+            taken += 1;
+            self.take(&mut entry)?;
+            io::copy(&mut entry, &mut io::sink())?;
+        }
+    }
+
     fn take<R: Read>(&mut self, entry: &mut Entry<'_, R>) -> io::Result<()> {
         let kind = entry.header().entry_type();
         if kind == EntryType::GNUSparse {
@@ -631,12 +756,20 @@ impl Taking<'_> {
             }
             [section, rest @ ..] if *section == FILES_DIR && !rest.is_empty() => {
                 let relative: PathBuf = rest.iter().collect();
-                if tree::unpack(entry, &self.root, &relative, self.placement, room)? {
+                let place = self.site.join(&relative);
+                let mut aside = Aside::among(&self.day, self.inner_roots);
+                let (root, placement) = (&self.root, self.placement);
+                let unpacked = tree::unpack(entry, root, &relative, placement, room, &mut aside);
+                if let Some(name) = aside.name {
+                    self.contents.set_aside.add(&place.with_file_name(name));
+                }
+                if unpacked.map_err(|error| told(&place, error))? {
                     self.contents.files += 1;
                 }
             }
             [section, file] if *section == DATABASES_DIR && kind == EntryType::Regular => {
-                let dumped = extract_dump(entry, file, DUMP_SUFFIX, &self.dumps, room)?;
+                let dumped = extract_dump(entry, file, DUMP_SUFFIX, &self.dumps, room)
+                    .map_err(|error| told(&path, error))?;
                 if let Some(database) = dumped
                     && !self.contents.databases.contains(&database)
                 {
@@ -644,7 +777,8 @@ impl Taking<'_> {
                 }
             }
             [section, file] if *section == POSTGRES_DIR && kind == EntryType::Regular => {
-                let dumped = extract_dump(entry, file, POSTGRES_SUFFIX, &self.postgres, room)?;
+                let dumped = extract_dump(entry, file, POSTGRES_SUFFIX, &self.postgres, room)
+                    .map_err(|error| told(&path, error))?;
                 if let Some(database) = dumped {
                     let size = self.sizes.get(&database).copied().ok_or_else(|| {
                         io::Error::other(format!(
@@ -657,10 +791,20 @@ impl Taking<'_> {
                 }
             }
             [section, address, rest @ ..] if *section == MAIL_DIR && !rest.is_empty() => {
-                if let Some((maildir, placement)) = self.maildir(address)? {
-                    let relative: PathBuf = rest.iter().collect();
-                    tree::unpack(entry, maildir, &relative, *placement, room)?;
+                let day = self.day.clone();
+                let mut aside = Aside::on(&day);
+                let unpacked = match self.maildir(address) {
+                    Ok(None) => return Ok(()),
+                    Ok(Some((maildir, placement))) => {
+                        let relative: PathBuf = rest.iter().collect();
+                        tree::unpack(entry, maildir, &relative, *placement, room, &mut aside)
+                    }
+                    Err(error) => Err(error),
+                };
+                if let Some(name) = aside.name {
+                    self.contents.set_aside.add(&path.with_file_name(name));
                 }
+                unpacked.map_err(|error| told(&path, error))?;
             }
             _ => {}
         }
@@ -764,14 +908,29 @@ fn root<'s>(scope: &'s dyn AgentScope, key: &str) -> Result<&'s str, AgentOpErro
         })
 }
 
-fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, AgentOpError> {
-    let relative = PathBuf::from(&args.root);
-    if args.root.is_empty() || args.root.len() > NAME_MAX || tree::names(&relative).is_err() {
-        return Err(AgentOpError::new(
+fn resolve(
+    scope: &dyn AgentScope,
+    args: &SiteArchive,
+    time: Duration,
+) -> Result<Resolved, AgentOpError> {
+    let relative = plain(&args.root).ok_or_else(|| {
+        AgentOpError::new(
             ERROR_ARGS,
             format!("{} is not a document root under the home", args.root),
-        ));
-    }
+        )
+    })?;
+    let inner_roots = args
+        .inner_roots
+        .iter()
+        .map(|root| {
+            plain(root).ok_or_else(|| {
+                AgentOpError::new(
+                    ERROR_ARGS,
+                    format!("{root} is not the document root of a site under that of this one"),
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let placed = |database: &str, dump: &str| {
         if !database_name(database) {
             return Err(AgentOpError::new(
@@ -814,9 +973,16 @@ fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, Agent
         dumps,
         postgres,
         maildirs,
+        inner_roots,
         owner: scope.caller_uid(),
-        deadline: Instant::now() + scope.timeout(LIMIT),
+        deadline: Instant::now() + time,
     })
+}
+
+fn plain(path: &str) -> Option<PathBuf> {
+    let relative = PathBuf::from(path);
+    let is_plain = !path.is_empty() && path.len() <= NAME_MAX && tree::names(&relative).is_ok();
+    is_plain.then_some(relative)
 }
 
 fn database_name(name: &str) -> bool {
@@ -860,6 +1026,26 @@ fn unopened(path: &Path, name: &str, error: &io::Error) -> AgentOpError {
     }
 }
 
+fn told(place: &Path, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        Told {
+            text: format!("{}: {error}", tree::whole(place)),
+            source: error,
+        },
+    )
+}
+
+fn cause(mut error: &io::Error) -> &io::Error {
+    while let Some(told) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Told>())
+    {
+        error = &told.source;
+    }
+    error
+}
+
 fn unfit(error: &io::Error) -> Option<&Unfit> {
     error.get_ref()?.downcast_ref()
 }
@@ -869,16 +1055,17 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
         return AgentOpError::new(
             ERROR_TIMEOUT,
             format!(
-                "{} was not finished within the limit {LIMIT} of the agent",
+                "{} was not finished within the time the limit {LIMIT} of the agent gives it: {error}",
                 path.display()
             ),
         );
     }
-    let key = if seal::refused(error) {
+    let cause = cause(error);
+    let key = if seal::refused(cause) {
         ERROR_POLICY
-    } else if room::lacking(error) {
+    } else if room::lacking(cause) {
         ERROR_NO_SPACE
-    } else if let Some(unfit) = unfit(error) {
+    } else if let Some(unfit) = unfit(cause) {
         unfit.key()
     } else {
         ERROR_IO
@@ -1039,6 +1226,7 @@ mod tests {
                 },
             ],
             outside: None,
+            inner_roots: Vec::new(),
         }
     }
 
@@ -1256,7 +1444,7 @@ mod tests {
             ..ROOM
         };
         let limits = Limits { room, ..LIMITS };
-        let resolved = resolve(&scope, &args).unwrap();
+        let resolved = resolve(&scope, &args, ANSWER_LIMIT).unwrap();
         let refused = unpack_within(&scope, args, limits).unwrap_err();
         assert_eq!(refused.key(), ERROR_NO_SPACE, "{}", refused.detail());
         unchanged(&scope, "a full disk");
@@ -1265,7 +1453,7 @@ mod tests {
         let opened = || tree::open_file(&archive).unwrap();
         for is_foreign in [true, false] {
             let refused = read(opened(), &resolved, limits, is_foreign).unwrap_err();
-            assert!(room::lacking(&refused), "{refused}");
+            assert!(room::lacking(cause(&refused)), "{refused}");
             unchanged(&scope, "a disk that filled up after the copy");
         }
         let dumps = by_name(&resolved.dumps);
@@ -1278,7 +1466,7 @@ mod tests {
             room,
         )
         .unwrap_err();
-        assert!(room::lacking(&refused), "{refused}");
+        assert!(room::lacking(cause(&refused)), "{refused}");
         assert_eq!(fs::read_dir(scope.path("dumps")).unwrap().count(), 0);
         read(opened(), &resolved, LIMITS, false).unwrap();
     }
@@ -1394,7 +1582,7 @@ mod tests {
         assert!(pack(&scope, args()).unwrap().bytes < SIZE / 16);
         fs::remove_file(&holes).unwrap();
 
-        let resolved = resolve(&scope, &unsized_args()).unwrap();
+        let resolved = resolve(&scope, &unsized_args(), ANSWER_LIMIT).unwrap();
         let packed = || tree::open_file(&resolved.archive).unwrap();
         let room = Room {
             spare: u64::MAX,
@@ -1494,6 +1682,176 @@ mod tests {
         assert_eq!(fs::read_dir(&next).unwrap().count(), 0);
         let letter = scope.path("maildirs/keel-panel-m1/Maildir/.Out/1.eml");
         assert_eq!(fs::read_to_string(letter).unwrap(), "hi");
+    }
+
+    fn blocked(path: &Path) {
+        fs::remove_file(path).unwrap();
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("own.txt"), "kept").unwrap();
+    }
+
+    #[test]
+    fn a_directory_in_the_way_of_a_file_or_a_link_is_kept_beside_it_and_named() {
+        let scope = Scope::new();
+        site(&scope);
+        let root = scope.path("www/keel-panel-alice/public_html");
+        symlink("releases/1", root.join("current")).unwrap();
+        pack(&scope, args()).unwrap();
+        for path in [
+            &root.join("current"),
+            &scope.path(INDEX),
+            &scope.path(MESSAGE),
+        ] {
+            blocked(path);
+        }
+
+        let unpacked = unpack(&scope, unsized_args()).unwrap();
+        assert_eq!(
+            fs::read_to_string(scope.path(INDEX)).unwrap(),
+            "<?php echo 1;"
+        );
+        assert_eq!(
+            fs::read_link(root.join("current")).unwrap(),
+            Path::new("releases/1")
+        );
+        assert!(fs::symlink_metadata(scope.path(MESSAGE)).unwrap().is_file());
+        let kept = &unpacked.set_aside;
+        assert_eq!((kept.count, kept.first.len()), (3, 3));
+        for (path, place, root) in [
+            (
+                &kept.first[0],
+                "public_html/current",
+                "www/keel-panel-alice",
+            ),
+            (
+                &kept.first[1],
+                "public_html/index.php",
+                "www/keel-panel-alice",
+            ),
+            (&kept.first[2], "mail/info@a.org/Maildir/cur/1.eml", ""),
+        ] {
+            let day = path.strip_prefix(place).unwrap();
+            assert!(day.starts_with(".before-restore-2"), "{path}");
+            if !root.is_empty() {
+                let own = scope.path(root).join(path).join("own.txt");
+                assert_eq!(fs::read_to_string(own).unwrap(), "kept");
+            }
+            assert!(kept.told().unwrap().contains(path.as_str()));
+        }
+
+        let again = serde_json::to_value(unpack(&scope, unsized_args()).unwrap()).unwrap();
+        assert!(again.get("setAside").is_none(), "{again}");
+        serde_json::from_value::<Contents>(again).unwrap();
+    }
+
+    #[test]
+    fn a_restore_that_stops_names_the_path_in_the_site_and_what_it_moved_aside() {
+        let scope = Scope::new();
+        site(&scope);
+        let root = scope.path("www/keel-panel-alice/public_html");
+        fs::create_dir(root.join("media")).unwrap();
+        fs::write(root.join("media/logo.svg"), "<svg/>").unwrap();
+        let coming = crafted(&scope, |builder| {
+            put(builder, "files/index.php", "new", 0);
+            put(builder, "files/media/logo.svg/x", "new", 0);
+        });
+        blocked(&scope.path(INDEX));
+        let stopped = unpack(&scope, coming).unwrap_err();
+        assert_eq!(stopped.key(), ERROR_IO);
+        for named in [
+            "public_html/media/logo.svg/x: ",
+            "public_html/index.php.before-restore-2",
+        ] {
+            assert!(stopped.detail().contains(named), "{}", stopped.detail());
+        }
+
+        let room = Room {
+            spare: u64::MAX,
+            ..ROOM
+        };
+        let full = room.left_on(tree::open_dir(&root).unwrap()).unwrap_err();
+        let full = told(Path::new("a"), told(Path::new("b"), full));
+        assert_eq!(failed(Path::new("c"), &full).key(), ERROR_NO_SPACE);
+    }
+
+    #[test]
+    fn the_document_root_of_another_site_stays_where_it_is() {
+        for (standing, inner_root, is_empty, is_spared) in [
+            ("blog", "blog", false, true),
+            ("blog", "blog", true, true),
+            ("blog", "blog/public/", false, true),
+            ("blog", "blog//./public", false, true),
+            ("blog", "blog2", false, false),
+            ("blog/cache", "blog", false, false),
+        ] {
+            let scope = Scope::new();
+            let coming = crafted(&scope, |builder| {
+                let path = format!("files/{standing}");
+                link(builder, &path, EntryType::Symlink, "old");
+            });
+            let asked = SiteArchive {
+                inner_roots: vec![inner_root.to_owned()],
+                ..coming
+            };
+            let dir = scope
+                .path("www/keel-panel-alice/public_html")
+                .join(standing);
+            fs::create_dir_all(&dir).unwrap();
+            if !is_empty {
+                fs::write(dir.join("own.txt"), "kept").unwrap();
+            }
+            let case = format!("{standing} {inner_root} {is_empty}");
+            let unpacked = unpack(&scope, asked);
+            if !is_spared {
+                assert_eq!(unpacked.unwrap().set_aside.count, 1, "{case}");
+                continue;
+            }
+            let stopped = unpacked.unwrap_err();
+            assert_eq!(stopped.key(), ERROR_IO, "{case}");
+            let named = format!("public_html/{standing}: ");
+            assert!(stopped.detail().contains(&named), "{}", stopped.detail());
+            let beside = fs::read_dir(dir.parent().unwrap()).unwrap().count();
+            assert_eq!((dir.is_dir(), beside), (true, 1), "{case}");
+            assert_eq!(dir.join("own.txt").exists(), !is_empty, "{case}");
+        }
+    }
+
+    #[test]
+    fn the_reason_of_a_stop_and_what_it_moved_aside_fit_into_one_answer() {
+        let scope = Scope::new();
+        let long = |index: usize| format!("{index:02}{}", "я".repeat(90));
+        let coming = crafted(&scope, |builder| {
+            for index in 0..25 {
+                put(builder, &format!("files/{}", long(index)), "new", 0);
+            }
+            put(builder, "files/logo.svg/x", "new", 0);
+        });
+        let root = scope.path("www/keel-panel-alice/public_html");
+        for index in 0..25 {
+            let dir = root.join(long(index));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("own.txt"), "kept").unwrap();
+        }
+        fs::write(root.join("logo.svg"), "<svg/>").unwrap();
+        let stopped = unpack(&scope, coming).unwrap_err();
+        let detail = stopped.detail();
+        assert!(detail.len() <= DETAIL_MAX, "{}", detail.len());
+        for named in [
+            "public_html/logo.svg/x: ",
+            "backup: 25, ",
+            ".before-restore-2",
+        ] {
+            assert!(detail.contains(named), "{detail}");
+        }
+        assert!(detail.ends_with(" more"), "{detail}");
+
+        let mut set_aside = SetAside::default();
+        set_aside.add(Path::new(&"a".repeat(4000)));
+        let reason = format!("{}: the reason", "я".repeat(4000));
+        let told = with_set_aside(io::Error::other(reason), &set_aside).to_string();
+        assert!(told.len() <= DETAIL_MAX - DETAIL_HEAD_MAX, "{}", told.len());
+        assert!(told.contains(": the reason; directories"), "{told}");
+        assert!(told.contains("backup: 1, "), "{told}");
     }
 
     #[test]
@@ -1610,6 +1968,20 @@ mod tests {
     }
 
     #[test]
+    fn a_site_gets_four_times_as_long_to_come_back_as_to_be_packed_and_at_most_a_day() {
+        let hours = |hours: u64| Duration::from_secs(hours * 60 * 60);
+        for (packed, unpacked) in [(0, 0), (1, 4), (5, 20), (24, 24)] {
+            assert_eq!(time_to_unpack(hours(packed)), hours(unpacked), "{packed}");
+        }
+        assert!(UNPACK_MAX < ANSWER_LIMIT);
+        let scope = Scope::new();
+        let asked = Instant::now();
+        let time = time_to_unpack(scope.timeout(LIMIT));
+        let resolved = resolve(&scope, &args(), time).unwrap();
+        assert!(resolved.deadline >= asked + hours(4));
+    }
+
+    #[test]
     fn an_archive_that_outlasts_the_limit_of_a_dump_is_given_up_and_leaves_nothing() {
         let mut scope = Scope::new();
         site(&scope);
@@ -1626,6 +1998,25 @@ mod tests {
             "{}",
             written.detail()
         );
+    }
+
+    #[test]
+    fn an_archive_that_leaves_too_little_room_is_given_up_and_the_one_before_it_stays() {
+        let scope = Scope::new();
+        site(&scope);
+        pack(&scope, args()).unwrap();
+        let next = SiteArchive {
+            archive: "keel-panel-b2.tar.zst".to_owned(),
+            ..args()
+        };
+        let room = Room {
+            spare: u64::MAX,
+            ..ROOM
+        };
+        let refused = pack_within(&scope, next, room, tree::owner).unwrap_err();
+        assert_eq!(refused.key(), ERROR_NO_SPACE, "{}", refused.detail());
+        assert_eq!(fs::read_dir(scope.path("backups")).unwrap().count(), 2);
+        assert!(scope.path("backups").join(ARCHIVE).exists());
     }
 
     #[test]
@@ -1751,14 +2142,14 @@ mod tests {
             ..args()
         };
 
-        let refused = pack_owned(&scope, next(), owned_by_another_in(&home)).unwrap_err();
+        let refused = pack_within(&scope, next(), ROOM, owned_by_another_in(&home)).unwrap_err();
         assert_eq!(refused.key(), STRANGERS, "{}", refused.detail());
         assert_eq!(fs::read(&archive).unwrap(), before);
         assert_eq!(fs::read_dir(scope.path("backups")).unwrap().count(), 2);
 
         fs::remove_file(scope.path(INDEX)).unwrap();
         symlink("nowhere", scope.path(INDEX)).unwrap();
-        let bare = pack_owned(&scope, next(), owned_by_another_in(&home)).unwrap();
+        let bare = pack_within(&scope, next(), ROOM, owned_by_another_in(&home)).unwrap();
         assert_eq!((bare.files, bare.left_out), (1, Some(0)));
     }
 
@@ -1767,7 +2158,7 @@ mod tests {
         let scope = Scope::new();
         site(&scope);
         let maildirs = scope.path("maildirs");
-        let packed = pack_owned(&scope, args(), owned_by_another_in(&maildirs)).unwrap();
+        let packed = pack_within(&scope, args(), ROOM, owned_by_another_in(&maildirs)).unwrap();
         assert_eq!(packed.files, 1);
         assert_eq!(packed.mailboxes, ["info@a.org"]);
         let mut answer = serde_json::to_value(&packed).unwrap();
@@ -1906,6 +2297,8 @@ mod tests {
         for (change, key) in [
             (json!({ "root": "../other" }), ERROR_ARGS),
             (json!({ "root": "/etc" }), ERROR_ARGS),
+            (json!({ "inner_roots": ["blog", "../other"] }), ERROR_ARGS),
+            (json!({ "inner_roots": [""] }), ERROR_ARGS),
             (json!({ "archive": "../keel-panel-x" }), ERROR_POLICY),
             (json!({ "home": "hp_alice" }), ERROR_POLICY),
             (

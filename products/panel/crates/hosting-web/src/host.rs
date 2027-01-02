@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::mem;
+use std::path::Path;
 use std::sync::{OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -1056,6 +1057,40 @@ impl Sites for Renderer {
             .await?
             .into_iter()
             .collect())
+    }
+
+    async fn roots(&self, db: &Db, sites: &[String]) -> Result<BTreeMap<String, String>> {
+        Ok(site::Entity::find()
+            .select_only()
+            .column(site::Column::Id)
+            .column(site::Column::Root)
+            .filter(site::Column::Id.is_in(sites))
+            .into_tuple::<(String, String)>()
+            .all(db)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    async fn roots_below(&self, db: &Db, path: &str) -> Result<Vec<String>> {
+        let homes = self.attached()?.users.homes(db).await?;
+        let sites: Vec<(String, String)> = site::Entity::find()
+            .select_only()
+            .column(site::Column::UserId)
+            .column(site::Column::Root)
+            .filter(site::Column::State.ne(site::STATE_REMOVING))
+            .into_tuple()
+            .all(db)
+            .await?;
+        let below: BTreeSet<String> = sites
+            .iter()
+            .filter_map(|(user, root)| {
+                let root = Path::new(homes.get(user)?).join(root);
+                let below = root.strip_prefix(path).ok()?.to_str()?;
+                (!below.is_empty()).then(|| below.to_owned())
+            })
+            .collect();
+        Ok(below.into_iter().collect())
     }
 
     async fn php_lacking(

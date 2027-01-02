@@ -705,6 +705,10 @@ are taken from this server: from MariaDB and, when PostgreSQL was installed from
 cluster `17/clients`. Databases on other servers are not in the archive, and the log of the task
 names them; see [Databases on another PostgreSQL server](#databases-on-another-postgresql-server).
 
+The files are those of the document root. When a site opens from a folder inside its own, such as
+`example.com/public`, the folders beside it, with the code and the settings of the application, are not in
+the backup, and the list of its backups says so. Keep a copy of them elsewhere.
+
 One database that cannot be dumped, of MariaDB or of PostgreSQL, fails the whole backup: it is listed
 as failed and leaves no archive, not even of the files, and the older archives stay. Its error names
 the reason; put the database right or delete it, then back the site up again. Archives made before
@@ -790,8 +794,8 @@ put back the files and the databases before it by then.
 
 A dump or a restore of a database takes as long as the limits `mariadb` and `mariadb-dump` of the
 section `timeouts` in `/etc/keel/agent.yaml` allow, an hour each as shipped; PostgreSQL uses
-`mariadb-dump` for both, and so do packing and unpacking the archive of a site. The panel waits for
-the answer. Raise `mariadb-dump` when a large site or database fails with a timeout.
+`mariadb-dump` for both, and so does packing the archive of a site. Unpacking one gets four times as long,
+at most 24 hours. The panel waits for the answer. Raise `mariadb-dump` when a large site or database fails with a timeout.
 
 Backups and restores of all sites run one after another. So that one of them does not hold the others
 back, a PostgreSQL database gets 15 minutes and a second for every 2 MiB of its size, at most the
@@ -876,6 +880,26 @@ itself, and the question before a restore names its size. For a restore the disk
 `/var/lib/keel-panel-transfer` needs room for two archives of this size and 1 GiB more, and the disk with
 `/var/lib/keel-panel-backups` for one archive and 1 GiB. With less the restore fails and the site stays as
 it was. Other backups and restores wait meanwhile.
+
+A restore puts letters only into mailboxes the panel has. The question before it names the mailboxes of the
+backup that were deleted since, and so does the log of its task: create them again with the same address
+first, then restore.
+
+A restore writes the files of the backup over those of the site and deletes nothing else: a file that was
+added after the backup stays. After a break-in look for such files yourself, or empty the directory of the
+site before the restore.
+
+A restore never deletes a directory that has something in it. When the backup holds a file or a link of the
+same name, the directory stays beside it as `<name>.before-restore-<date>`, and the log of the task names it.
+Delete it once nothing in it is needed.
+
+The directory of another site is not moved. When the backup of `example.com` holds a file or a link named
+`blog`, and another site now opens from `example.com/blog`, the restore stops there and names the directory.
+Give that site another directory and restore again, or download the backup and put the files back without that
+one. The files written before the restore stopped stay.
+
+A backup of a site leaves 1 GiB free on the disk with `/var/lib/keel-panel-backups`; with less it is listed
+as failed and the older ones stay.
 
 Every restore also leaves 1 GiB free on the disks it writes the files, the dumps and the letters to. When
 that much would not stay, it ends with an error halfway, and what was written by then stays. Free some room

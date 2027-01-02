@@ -65,7 +65,10 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
     let other = neighbour(&harness, "blog.example.org").await;
 
     let asleep = seen(&harness, Who::Admin, OVERVIEW, json!({})).await;
-    assert_eq!(asleep["footer"], "Sites: 2, none of them is backed up");
+    assert_eq!(
+        asleep["footer"],
+        "Sites: 2, none of them is backed up on a schedule"
+    );
     assert_eq!(asleep["notice"]["title"], "Sites are not backed up");
     let opened = &asleep["notice"]["open"]["screen"];
     assert_eq!(opened, "hosting.backup.rule.edit");
@@ -231,6 +234,32 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
         ]),
         json!([0, "Backups of blog.example.org", null])
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_copies_of_a_site_say_that_the_folders_beside_its_root_are_not_in_them() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    hosted(&harness, &site).await;
+    let blog = neighbour(&harness, "blog.example.org").await;
+    for (root, is_told) in [
+        ("blog.example.org/public", true),
+        ("www/blog.example.org", false),
+    ] {
+        let moved = format!("UPDATE hosting_site SET root = '{root}' WHERE id = '{blog}'");
+        execute(&harness, &moved).await;
+        for (target, field) in [("NULL", "title"), ("'http://127.0.0.1:3000'", "text")] {
+            let target = format!(
+                "UPDATE hosting_site SET php = NULL, target = {target}, origin = CASE WHEN {target} IS NULL THEN NULL ELSE 'containers:blog' END WHERE id = '{blog}'"
+            );
+            execute(&harness, &target).await;
+            let scope = json!({ "scope": { "site": blog } });
+            let page = seen(&harness, Who::A1, SITE_COPIES, scope).await;
+            let told = page["notice"][field].as_str().unwrap_or_default();
+            assert_eq!(told.contains(root), is_told, "{root}: {}", page["notice"]);
+        }
+    }
     harness.finish().await;
 }
 
@@ -470,6 +499,11 @@ async fn the_overview_is_searched_sorted_and_narrowed_to_what_needs_attention() 
         json!([row["stage"], row["available"], row["sendable"]]),
         json!(["pending", false, false])
     );
+    execute(&harness, "UPDATE hosting_backup_rule SET enabled = false").await;
+    let asleep = seen(&harness, Who::Admin, OVERVIEW, json!({})).await;
+    let opened = &asleep["notice"]["open"]["screen"];
+    assert_eq!(opened, "hosting.backup.rule.edit");
+    assert_ne!(asleep["notice"]["title"], "Sites are not backed up");
     harness.finish().await;
 }
 
