@@ -90,7 +90,7 @@ every first-party product, with the one shell build embedded:
   a second server. The check of the DNS records of a mail domain and the reading of the panel by an
   assistant brought 0.8.0-rc.77 to 89,337,808, so `hack/size-cap` holds 100,000,000 bytes for the
   signing of mail, the firewall, the catalogue of applications and the changes made by an assistant. The
-  mail client brought 0.8.0-rc.100 from 92,632,400 to 97,586,288 bytes.
+  mail client brought 0.8.0-rc.100 from 92,644,688 to 97,602,672 bytes.
   `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build workflow after
   `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
   cap given as an argument and a cap file without a number, and in the release workflow in place of
