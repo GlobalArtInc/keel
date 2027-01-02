@@ -881,6 +881,10 @@ A restore puts letters only into mailboxes the panel has. The question before it
 backup that were deleted since, and so does the log of its task: create them again with the same address
 first, then restore.
 
+A restore writes the files of the backup over those of the site and deletes nothing else: a file that was
+added after the backup stays. After a break-in look for such files yourself, or empty the directory of the
+site before the restore.
+
 A restore never deletes a directory that has something in it. When the backup holds a file or a link of the
 same name, the directory stays beside it as `<name>.before-restore-<date>`, and the log of the task names it.
 Delete it once nothing in it is needed.

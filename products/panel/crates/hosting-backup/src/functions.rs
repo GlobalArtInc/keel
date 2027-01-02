@@ -33,6 +33,7 @@ const SITE_LIST: &str = "hosting.site.list";
 const SEND: &str = "hosting.backup.send";
 const WITHOUT_ARCHIVE: &str = "!available";
 const RESTORES: &str = "hosting.backup.confirm.restore";
+const ADDED_STAY: &str = "hosting.backup.confirm.added_stay";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
 pub(crate) const INCOMPLETE: &str = "hosting.backup.confirm.incomplete";
 const WITHOUT_DATABASES: &str = "hosting.backup.confirm.missing";
@@ -291,7 +292,7 @@ fn previewed(
     missing: &Missing,
     say: impl Fn(&str, &Value) -> Option<String>,
 ) -> ConfirmPreview {
-    let mut said = vec![(RESTORES, Value::Null)];
+    let mut said = vec![(RESTORES, Value::Null), (ADDED_STAY, Value::Null)];
     if !row.postgres.0.is_empty() {
         said.push((RESTORES_POSTGRES, Value::Null));
     }
@@ -641,7 +642,9 @@ mod tests {
         let plain = shown(&[], None);
         assert_eq!(
             plain.text,
-            Some(format!("<{RESTORES}null> <{FROM_HERE}null>"))
+            Some(format!(
+                "<{RESTORES}null> <{ADDED_STAY}null> <{FROM_HERE}null>"
+            ))
         );
         assert_eq!(plain.items, ["a.org, 1970-01-01 00:00"]);
         assert_eq!((plain.banner, plain.banner_status), (None, None));
@@ -664,12 +667,14 @@ mod tests {
         assert_eq!(
             shown(&["shop"], Some(1)).text,
             Some(format!(
-                "<{RESTORES}null> <{RESTORES_POSTGRES}null> <{FROM_STORAGE_MIB}1>"
+                "<{RESTORES}null> <{ADDED_STAY}null> <{RESTORES_POSTGRES}null> <{FROM_STORAGE_MIB}1>"
             ))
         );
         assert_eq!(
             shown(&[], Some(GIB + 1)).text,
-            Some(format!("<{RESTORES}null> <{FROM_STORAGE_GIB}\"1.1\">"))
+            Some(format!(
+                "<{RESTORES}null> <{ADDED_STAY}null> <{FROM_STORAGE_GIB}\"1.1\">"
+            ))
         );
     }
 }
