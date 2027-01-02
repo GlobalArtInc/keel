@@ -597,6 +597,7 @@ impl Fresh {
             uncompared: Set(false),
             kept_method: Set(None),
             kept_secret_enc: Set(None),
+            leaving: Set(false),
             created_at: Set(now),
             updated_at: Set(now),
         }

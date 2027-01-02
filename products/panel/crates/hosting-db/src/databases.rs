@@ -309,6 +309,7 @@ pub(crate) fn create() -> FunctionDef {
                 detail: Set(None),
                 on_host: Set(None),
                 undumped: Set(false),
+                leaving: Set(false),
                 created_at: Set(now),
                 updated_at: Set(now),
             }

@@ -780,6 +780,7 @@ async fn adopted(call: &Call<Adopt>) -> Result<Adopted> {
             size_bytes: Set(held.size_bytes.and_then(|size| i64::try_from(size).ok())),
             size_at: Set(held.size_bytes.map(|_| now)),
             origin: Set(database::ORIGIN_ADOPTED.to_owned()),
+            leaving: Set(false),
             created_at: Set(now),
             updated_at: Set(now),
         })
@@ -992,6 +993,7 @@ async fn login_of(
         kept_secret_enc: Set(None),
         hosts: Set(Vec::new()),
         origin: Set(login::ORIGIN_ADOPTED.to_owned()),
+        leaving: Set(false),
         created_at: Set(now),
         updated_at: Set(now),
     })
