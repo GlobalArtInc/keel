@@ -245,6 +245,10 @@ check "install.sh installs the link of a node from the release" grep -qF 'instal
 check "install.sh names the unit of the link" grep -qxF 'LINK_UNIT=keel-link.service' deploy/install.sh
 check "install.sh neither enables nor starts the link of a node" test -z "$(grep -E 'systemctl .*(LINK_UNIT|keel-link)|^ENABLED_UNITS=.*keel-link' deploy/install.sh)"
 check "uninstall.sh removes the link of a node" grep -qE '^UNITS=\(.*\bkeel-link\.service\b' deploy/uninstall.sh
+check "uninstall.sh removes the unit of the guests" grep -qE '^UNITS=\(.*\bkeel-vm-guests\.service\b' deploy/uninstall.sh
+check "uninstall.sh names the drop-in of the guests the setup writes" grep -qxF "const DROP_IN: &str = \"/etc/systemd/system/keel-vm-guests.service.d/$(sed -nE 's|^GUESTS_DROP_IN=\$GUESTS_DROP_IN_DIR/||p' deploy/uninstall.sh)\";" products/vm/src/setup.rs
+check "keel-vm-guests.service asks the guests when it stops and has more time than they do" test "$(unit_value keel-vm-guests.service ExecStop) $(unit_value keel-vm-guests.service TimeoutStopSec)" = "/opt/keel/bin/current vm shutdown 210"
+check "keel-vm-guests.service stops before the panel, the agent and the link of a node" grep -qxF 'After=keel.service keel-link.service keel-privileged.service' deploy/systemd/keel-vm-guests.service
 check "install.sh enables the listed units" grep -qF 'systemctl enable "${ENABLED_UNITS[@]}"' deploy/install.sh
 check "install.sh installs every listed unit into the unit directory" grep -qF 'install -m 0644 -o root -g root "$OPT/versions/$version/deploy/systemd/$unit" "$UNIT_DIR/$unit"' deploy/install.sh
 check "install.sh starts the privileged unit and the update trigger" grep -qF 'systemctl start keel-privileged.service keel-update.path' deploy/install.sh
@@ -380,7 +384,7 @@ done
 
 for unit in deploy/systemd/*.service; do
   case ${unit##*/} in
-    keel-podman.service | keel-guard.service | keel-mail-filter.service) continue ;;
+    keel-podman.service | keel-guard.service | keel-mail-filter.service | keel-vm-guests.service) continue ;;
   esac
   line=$(sed -nE 's|^ExecStart=/opt/keel/bin/current (.*)$|\1|p' "$unit")
   check "$unit starts a subcommand of the binary" test -n "$line"
@@ -1463,6 +1467,8 @@ UNIT_DIR=$dir/units
 UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
 NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
 NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
+GUESTS_DROP_IN_DIR=$UNIT_DIR/keel-vm-guests.service.d
+GUESTS_DROP_IN=$GUESTS_DROP_IN_DIR/keel-vm-storages.conf
 NODE_STATE=$dir/state
 JOBS_DROP_IN_DIR=$dir/jobs.d
 TASK_LIMITS_DIR=$UNIT_DIR/keel-panel-.slice.d
@@ -1500,7 +1506,8 @@ guard_warns() {
 }
 
 node_dir=$(mktemp -d)
-mkdir -p "$node_dir/units/keel-privileged.service.d" "$node_dir/state"
+mkdir -p "$node_dir/units/keel-privileged.service.d" "$node_dir/units/keel-vm-guests.service.d" "$node_dir/state"
+touch "$node_dir/units/keel-vm-guests.service.d/keel-vm-storages.conf"
 mkdir -p "$node_dir/guard/versions/a" "$node_dir/guard/versions/b"
 ln -s versions/a "$node_dir/guard/current"
 ln -s versions/b "$node_dir/guard/next"
@@ -1511,6 +1518,7 @@ touch "$node_dir/units/keel-panel-.slice.d/limits.conf" "$node_dir/journald@keel
 touch "$node_dir/units/keel-privileged.service.d/keel-node.conf" "$node_dir/state/identity.json" "$node_dir/units/keel-guard.service"
 check "uninstall.sh runs on a node" uninstall_under "$node_dir" keep
 check "uninstall.sh removes the drop-in of a node and keeps its key" test ! -e "$node_dir/units/keel-privileged.service.d" -a -f "$node_dir/state/identity.json"
+check "uninstall.sh removes the drop-in of the unit of the guests" test ! -e "$node_dir/units/keel-vm-guests.service.d"
 check "uninstall.sh removes the limits of the tasks of the accounts and keeps their output" test ! -e "$node_dir/units/keel-panel-.slice.d" -a ! -e "$node_dir/journald@keel-tasks.conf" -a -d "$node_dir/logs/a.keel-tasks"
 check "uninstall.sh removes the unit of the firewall" test ! -e "$node_dir/units/keel-guard.service"
 check "uninstall.sh keeps the versions of the rules and nothing that puts one of them in force" test "$(cd "$node_dir/guard" && echo * versions/*)" = "versions versions/a versions/b"

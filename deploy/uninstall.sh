@@ -12,11 +12,13 @@ NODE_CONFIG=$ETC/node.yaml
 NODE_CHECK_LIMIT=60
 RUN=/run/keel
 UNIT_DIR=/etc/systemd/system
-UNITS=(keel.service keel-privileged.service keel-link.service keel-update.path keel-update.service)
+UNITS=(keel.service keel-privileged.service keel-link.service keel-update.path keel-update.service keel-vm-guests.service)
 UNIT_DROP_IN_DIR=$UNIT_DIR/keel.service.d
 UNIT_DROP_INS=(keel-panel.conf)
 NODE_DROP_IN_DIR=$UNIT_DIR/keel-privileged.service.d
 NODE_DROP_IN=$NODE_DROP_IN_DIR/keel-node.conf
+GUESTS_DROP_IN_DIR=$UNIT_DIR/keel-vm-guests.service.d
+GUESTS_DROP_IN=$GUESTS_DROP_IN_DIR/keel-vm-storages.conf
 CONTAINER_UNITS=(keel-containers.service keel-podman.service keel-containers.slice)
 MAIL_UNITS=(keel-mail-filter.service)
 MAIL_FILTER_FILES=(/etc/keel-mail-filter /var/lib/keel-mail-filter)
@@ -70,10 +72,11 @@ usage() {
 usage: uninstall.sh [--purge [--keep-backups]] [--with-machines] [--yes]
 
 Without --purge: stops and disables keel.service, keel-privileged.service,
-keel-link.service, keel-update.path and keel-update.service, ends the jobs of the host agent that
-run ($JOBS), removes the units, the drop-in
+keel-link.service, keel-update.path, keel-update.service and keel-vm-guests.service, ends the jobs
+of the host agent that run ($JOBS), removes the units, the drop-in
 $UNIT_DROP_IN_DIR/keel-panel.conf of the panel, the drop-in
-$NODE_DROP_IN of a node, the drop-in of
+$NODE_DROP_IN of a node, the drop-in
+$GUESTS_DROP_IN of the machines, the drop-in of
 the jobs, the limits of the tasks the accounts run by the clock ($TASK_LIMITS
 and $TASK_JOURNAL), the sockets $RUN/agent.sock and $RUN/core.sock they left
 behind, $LINK and $OPT.
@@ -339,6 +342,11 @@ remove_service() {
     rm -f "$NODE_DROP_IN"
     rmdir "$NODE_DROP_IN_DIR" 2>/dev/null || true
     say "removed $NODE_DROP_IN"
+  fi
+  if [ -f "$GUESTS_DROP_IN" ]; then
+    rm -f "$GUESTS_DROP_IN"
+    rmdir "$GUESTS_DROP_IN_DIR" 2>/dev/null || true
+    say "removed $GUESTS_DROP_IN"
   fi
   if [ -e "$JOBS_DROP_IN_DIR" ]; then
     rm -rf "$JOBS_DROP_IN_DIR"
