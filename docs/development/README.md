@@ -194,9 +194,10 @@ hack/conformance.sh target/debug/keel
 hack/descriptors.sh target/debug/keel
 cargo run -p keel-dev -- i18n missing --dump contracts/dump
 hack/check-docs.sh target/debug/keel
-pnpm exec playwright install chromium firefox webkit
+pnpm exec playwright install chromium
 hack/e2e.sh target/debug/keel
 hack/peers-e2e.sh target/debug/keel
+pnpm exec playwright install --with-deps chromium firefox webkit
 hack/webmail-e2e.sh target/debug/keel
 hack/check-test-databases.sh
 ```
