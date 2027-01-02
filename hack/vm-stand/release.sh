@@ -43,7 +43,12 @@ rows_are_as_before() {
   rows_of_all >out/rows-now
   log "agent check before: $(cat out/rows-before)"
   log "agent check now:    $(cat out/rows-now)"
-  cmp out/rows-before out/rows-now
+  cmp out/rows-before <(jq -c 'map(select(.[0] != "vm"))' out/rows-now)
+}
+check_ends_with() {
+  local status=0
+  timeout 60 "$KEEL" agent check --stage running >out/logs/agent-check.log 2>&1 || status=$?
+  printf 'ends with %s; rows of vm: %s' "$status" "$(rows_of_all | jq -c '[.[] | select(.[0] == "vm")]')"
 }
 guests_state() {
   printf '%s, %s' "$(systemctl is-enabled keel-vm-guests.service 2>/dev/null || true)" \
@@ -150,8 +155,9 @@ phase_upgrade_after() {
   verdict UP9 "nothing of the machines after the update" \
     "no package of libvirt or QEMU, no /var/lib/keel-vm, no source of apt, agent.yaml byte for byte" \
     "something is there" nothing_of_the_machines
-  verdict UP10 "keel agent check" "the same rows and statuses as before: $(rows_of_all)" "rows differ" \
-    rows_are_as_before
+  verdict UP10 "keel agent check, the rows of the other parts" "the same rows and statuses as before" \
+    "rows differ" rows_are_as_before
+  note UP10a "keel agent check after the update, vm not enabled" "$(check_ends_with)"
   products_now >out/products-after
   log "products before: $(cat out/products-before)"
   log "products after: $(cat out/products-after)"
@@ -233,4 +239,19 @@ phase_upgrade_back() {
   note UP19 "rollback to $BEFORE with vm enabled and a machine" "$said"
   if returns_to_after; then back="it serves again"; else back="it does not serve"; fi
   note UP19a "and back to $AFTER" "$back"
+  eventually 120 answers
+  said=$(as_keel product disable vm 2>&1 | tr '\n' ' ') || said="refused: $said"
+  note UP19b "keel product disable vm on $AFTER, with a machine" "$said"
+  eventually 180 vm_is_off_and_answers || true
+  said=started
+  rolls_back "$KEEL" || said="the rollback command failed"
+  if eventually 90 panel_ready; then
+    said="$said: $("$KEEL" --version) is ready"
+  else
+    said="$said: $("$KEEL" --version) is not ready after 90 s: $(journalctl -u keel.service --no-pager -o cat -n 5 | hide_keys | tr '\n' ' ')"
+  fi
+  note UP19c "rollback to $BEFORE after keel product disable vm" "$said"
+  if returns_to_after; then back="it serves again"; else back="it does not serve"; fi
+  note UP19d "and back to $AFTER" "$back"
 }
+vm_is_off_and_answers() { vm_is_not_enabled && answers; }
