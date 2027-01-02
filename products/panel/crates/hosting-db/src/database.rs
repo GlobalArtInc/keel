@@ -13,6 +13,7 @@ pub(crate) const STATE_ERROR: &str = "error";
 pub(crate) const ORIGIN_CREATED: &str = "created";
 pub(crate) const ORIGIN_ADOPTED: &str = "adopted";
 pub(crate) const DROPPING: &str = "hosting.database.error.dropping";
+pub(crate) const INTERRUPTED: &str = "hosting.database.error.interrupted";
 pub(crate) const STILL_MADE: &str = "coalesce(on_host, NULLIF(state <> 'error', false))";
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize, JsonSchema)]
@@ -102,6 +103,13 @@ pub(crate) fn dropping(row: &Model) -> bool {
     row.state == STATE_PENDING && row.error.as_deref() == Some(DROPPING)
 }
 
+pub(crate) fn forgettable(row: &Model) -> bool {
+    row.leaving
+        && row.server_id == LOCAL
+        && row.state == STATE_ERROR
+        && row.error.as_deref() != Some(INTERRUPTED)
+}
+
 pub(crate) fn owns_itself(row: &Model) -> bool {
     row.owner_role
         .as_deref()
@@ -149,6 +157,17 @@ mod tests {
         let mut dropped = row(LOCAL, "shop", STATE_PENDING, None);
         dropped.error = Some(DROPPING.to_owned());
         assert!(sends_drop(&dropped));
+        for (server, error, leaving, forgotten) in [
+            (LOCAL, "host.error.exec_failed", true, true),
+            (LOCAL, "host.error.exec_failed", false, false),
+            (LOCAL, INTERRUPTED, true, false),
+            ("db1", "dbclient.error.unreachable", true, false),
+        ] {
+            let mut kept = row(server, "shop", STATE_ERROR, Some(true));
+            kept.error = Some(error.to_owned());
+            kept.leaving = leaving;
+            assert_eq!(forgettable(&kept), forgotten, "{server} {error}");
+        }
         let mut adopted = row("db1", "shop", STATE_ACTIVE, Some(true));
         adopted.origin = ORIGIN_ADOPTED.to_owned();
         assert!(!sends_drop(&adopted));

@@ -7,7 +7,7 @@ use keel::sdk::serde::{Deserialize, Serialize};
 
 pub(crate) use crate::database::{ORIGIN_ADOPTED, ORIGIN_CREATED};
 
-use crate::database::DROPPING;
+use crate::database::{DROPPING, INTERRUPTED};
 use crate::server::LOCAL;
 
 pub(crate) const STATE_PENDING: &str = "pending";
@@ -89,6 +89,13 @@ pub(crate) fn making(row: &Model) -> bool {
 
 pub(crate) fn dropping(row: &Model) -> bool {
     row.state == STATE_PENDING && row.error.as_deref() == Some(DROPPING)
+}
+
+pub(crate) fn forgettable(row: &Model) -> bool {
+    row.leaving
+        && row.server_id == LOCAL
+        && row.state == STATE_ERROR
+        && row.error.as_deref() != Some(INTERRUPTED)
 }
 
 pub(crate) fn within_reach() -> Condition {

@@ -191,6 +191,7 @@ struct LoginRow {
     databases: Vec<String>,
     count: u64,
     addresses: Option<String>,
+    can_forget: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
 }
@@ -292,6 +293,7 @@ impl ListSource for Listing {
                         count: held.names.len() as u64,
                         databases: held.names,
                         addresses: (!row.hosts.is_empty()).then(|| row.hosts.join(", ")),
+                        can_forget: admin && login::forgettable(&row),
                         detail: row
                             .detail
                             .clone()

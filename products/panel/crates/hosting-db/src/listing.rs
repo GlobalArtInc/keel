@@ -28,6 +28,7 @@ pub(crate) struct Listed {
     owner: Option<String>,
     version: Option<String>,
     users: u64,
+    can_forget: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
 }
@@ -100,6 +101,7 @@ impl ListSource for Listing {
                 owner: owners.get(&row.user_id).cloned(),
                 version: versions.get(&row.server_id).cloned().flatten(),
                 users: users.get(&row.id).copied().unwrap_or(0),
+                can_forget: admin && database::forgettable(&row),
                 detail: row.detail.clone().filter(|_| admin),
                 row,
             })

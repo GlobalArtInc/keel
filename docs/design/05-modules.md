@@ -2952,6 +2952,17 @@ never makes anything. `on_host` turns `true`, save for a row in `error` with `NU
 which keeps it: a drop that got no answer says nothing about whether the object is ours. A restart in
 between leaves `error` through `hosting.database.error.interrupted`, and
 it can be deleted again as well.
+
+A deletion on this server that never gets its confirmation, because MariaDB was removed by hand or
+the journal is lost, is never taken for done: the data of MariaDB may come back. The way out is
+`hosting.database.forget { id }` and `hosting.database.user.forget { id }`, for administrators, the
+"Forget" a lost server has, for one row. It takes only a row of `local` in `error` whose deletion was
+refused or not answered, and refuses every other one with `hosting.database.error.delete_first`, a
+deletion a restart cut included. It holds the name before the row, as the drop does, sends nothing
+and takes the row and its rights out of the panel; the audit gets one event more under the same
+request, whose `params.forgotten` names them. What is still on the server shows among the unassigned
+databases. The rows of both lists carry `canForget` for an administrator.
+
 The removal of an account does not wait for a server on the network or on this host: its rows go at
 once and the drops follow the commit, so what a server keeps shows among its unassigned databases.
 
