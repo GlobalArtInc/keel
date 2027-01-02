@@ -31,7 +31,7 @@ PG_SOCKET_DIR=/run/postgresql
 PG_MIN_VERSION=150000
 READY_TIMEOUT=${KEEL_INSTALL_READY_TIMEOUT:-90}
 MANIFEST_MAX_BYTES=1048576
-PANEL_PACKAGES=(nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile)
+PANEL_PACKAGES=(nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd dovecot-flatcurve vsftpd libpam-pwdfile)
 PANEL_UNITS=(nginx.service mariadb.service postfix.service dovecot.service vsftpd.service)
 PANEL_PHP_UNITS='php*-fpm.service'
 PANEL_WWW=/var/www
@@ -1435,6 +1435,25 @@ userdb passwd-file {
 }
 mail_plugins {
   quota = yes
+  fts = yes
+  fts_flatcurve = yes
+}
+fts_autoindex = no
+fts_search_add_missing = body-search-only
+fts_search_read_fallback = no
+fts_search_timeout = 12s
+language_filters = lowercase normalizer-icu
+language_tokenizers = generic email-address
+language en {
+  default = yes
+  filters = lowercase normalizer-icu
+}
+fts flatcurve {
+  substring_search = no
+  optimize_limit = 0
+}
+imap_capability {
+  X-TEXT-INDEX = yes
 }
 quota "User quota" {
   driver = count

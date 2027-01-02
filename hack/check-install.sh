@@ -767,7 +767,7 @@ check "install.sh --product panel takes the postfix and dovecot it prepared befo
 rm -rf "$mail_dir"
 check "install.sh looks at the mail of the host while it checks the host" test -n "$(sed -n '/^check_host() {/,/^}/p' deploy/install.sh | grep -x '  check_panel_mail')"
 
-panel_packages=(nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd vsftpd libpam-pwdfile)
+panel_packages=(nginx php-fpm php-curl php-gd php-intl php-mbstring php-mysql php-xml php-zip mariadb-server mariadb-client postfix dovecot-core dovecot-imapd dovecot-lmtpd dovecot-flatcurve vsftpd libpam-pwdfile)
 panel_units=(nginx.service mariadb.service postfix.service dovecot.service vsftpd.service php8.4-fpm.service)
 
 packages_of() {

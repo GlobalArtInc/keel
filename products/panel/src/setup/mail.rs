@@ -16,6 +16,7 @@ use self::webmail::Client;
 
 const POSTFIX: &str = "postfix";
 const DOVECOT: &str = "dovecot-core";
+const TEXT_SEARCH: &str = "dovecot-flatcurve";
 const POSTFIX_UNIT: Service = Service {
     unit: "postfix.service",
     refresh: Refresh::Reload,
@@ -24,7 +25,7 @@ const DOVECOT_UNIT: Service = Service {
     unit: "dovecot.service",
     refresh: Refresh::Restart,
 };
-const PACKAGES: [Package; 5] = [
+const PACKAGES: [Package; 6] = [
     Package {
         name: POSTFIX,
         unit: Some(POSTFIX_UNIT.unit),
@@ -39,6 +40,10 @@ const PACKAGES: [Package; 5] = [
     },
     Package {
         name: "dovecot-lmtpd",
+        unit: None,
+    },
+    Package {
+        name: TEXT_SEARCH,
         unit: None,
     },
     Package {
@@ -218,6 +223,25 @@ userdb passwd-file {
 }
 mail_plugins {
   quota = yes
+  fts = yes
+  fts_flatcurve = yes
+}
+fts_autoindex = no
+fts_search_add_missing = body-search-only
+fts_search_read_fallback = no
+fts_search_timeout = 12s
+language_filters = lowercase normalizer-icu
+language_tokenizers = generic email-address
+language en {
+  default = yes
+  filters = lowercase normalizer-icu
+}
+fts flatcurve {
+  substring_search = no
+  optimize_limit = 0
+}
+imap_capability {
+  X-TEXT-INDEX = yes
 }
 quota \"User quota\" {
   driver = count
@@ -756,7 +780,8 @@ fn included(line: &str) -> Option<(&str, &str)> {
 
 fn rehearse(setup: &Setup<'_>, to_come: &[&str], drop_in: &Found, ours: &str) -> Result<(), Fault> {
     let is_ours_or_absent = drop_in.content().is_none_or(|text| text == ours.as_bytes());
-    if !to_come.contains(&DOVECOT) && is_ours_or_absent {
+    let lacks_a_plugin = drop_in.content().is_some() && to_come.contains(&TEXT_SEARCH);
+    if !to_come.contains(&DOVECOT) && is_ours_or_absent && !lacks_a_plugin {
         dovecot_accepts(setup)?;
     }
     match to_come.contains(&POSTFIX) {
@@ -964,11 +989,11 @@ mod tests {
 mkdir -p "$here/var/log/apt"
 printf '\nStart-Date: 2026-12-28  10:00:00\nCommandline: /usr/bin/apt-get %s\nInstall: postfix:amd64 (3.10.5-1), dovecot-core:amd64 (1:2.4.1)\n' "$*" >>"$here/var/log/apt/history.log"
 [ ! -e "$here/killed-early" ] || exit 1
-printf 'postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\nrspamd\n' >"$here/installed"
+printf 'postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\ndovecot-flatcurve\nrspamd\n' >"$here/installed"
 [ ! -e "$here/killed-late" ] || exit 1
 mkdir -p "$here/etc/postfix" "$here/etc/dovecot/conf.d"
 [ -e "$here/etc/postfix/main.cf" ] || echo 'myhostname = a' >"$here/etc/postfix/main.cf"
-cp "$here/stock-master" "$here/etc/postfix/master.cf"
+[ -e "$here/keeps-master" ] || cp "$here/stock-master" "$here/etc/postfix/master.cf"
 echo '!include conf.d/*.conf' >"$here/etc/dovecot/dovecot.conf"
 for unit in postfix dovecot; do : >"$here/$unit.service.enabled"; : >"$here/$unit.service.active"; done
 "#,
@@ -1089,7 +1114,7 @@ fi
     ];
     const POLICY: &str =
         "dovecot-core:\n  Installed: 1:2.4.1+dfsg1-6\n  Candidate: 1:2.4.1+dfsg1-6\n";
-    const FIRST: &str = "postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\n";
+    const FIRST: &str = "postfix\ndovecot-core\ndovecot-imapd\ndovecot-lmtpd\ndovecot-flatcurve\n";
     const STOCK_MASTER: &str = "pickup unix n - y 60 1 pickup\ncleanup unix n - y - 0 cleanup\n";
     const FILTER_CONF: &str = "/etc/keel-mail-filter/rspamd.conf";
     const READY: &str = "/etc/keel-mail-filter/ready";
@@ -1255,9 +1280,16 @@ fi
             room.json(),
             json!({
                 "found": [],
-                "packages": ["postfix", "dovecot-core", "dovecot-imapd", "dovecot-lmtpd", "rspamd"],
+                "packages": [
+                    "postfix",
+                    "dovecot-core",
+                    "dovecot-imapd",
+                    "dovecot-lmtpd",
+                    "dovecot-flatcurve",
+                    "rspamd",
+                ],
                 "changes": [
-                    "install postfix dovecot-core dovecot-imapd dovecot-lmtpd rspamd",
+                    "install postfix dovecot-core dovecot-imapd dovecot-lmtpd dovecot-flatcurve rspamd",
                     "add the user vmail",
                     "add the user keel-mail-filter",
                     "add the user keel-webmail",
@@ -1381,6 +1413,35 @@ start keel-webmail.service
             assert_eq!(room.run(asked).unwrap(), ["nothing to change"]);
         }
         assert_eq!(room.files(), before);
+    }
+
+    #[test]
+    fn a_server_set_up_before_the_text_search_gets_its_package_by_a_repeat() {
+        let room = Room::empty();
+        room.run(APPLY).unwrap();
+        let installed = room.read("installed");
+        room.put("installed", &installed.replace("dovecot-flatcurve\n", ""));
+        let drop_in = room.read(DROP_IN);
+        let (plugins, quota) = (
+            drop_in.find("  fts = yes\n").unwrap(),
+            drop_in.find("quota \"User quota\"").unwrap(),
+        );
+        let former = [&drop_in[..plugins], "}\n", &drop_in[quota..]].concat();
+        room.put(DROP_IN, &former);
+        room.put("keeps-master", "");
+        let answer = room.json();
+        assert_eq!(answer["packages"], json!(["dovecot-flatcurve"]));
+        assert_eq!(answer["refusal"], Value::Null);
+        let changes = answer["changes"].as_array().unwrap();
+        for change in [
+            "install dovecot-flatcurve",
+            "write /etc/dovecot/conf.d/90-keel-panel.conf",
+        ] {
+            assert!(changes.contains(&json!(change)), "{change}: {changes:?}");
+        }
+        room.run(APPLY).unwrap();
+        assert_eq!(room.read(DROP_IN), drop_in);
+        assert_eq!(room.run(CHECK).unwrap(), ["nothing to change"]);
     }
 
     #[test]

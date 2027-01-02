@@ -127,6 +127,18 @@ def folders(login):
     return "\n".join([*lines, f"letters {letters[0].decode()}"])
 
 
+def search(login, key, word):
+    with imaplib.IMAP4_SSL(NAME, ssl_context=trusted()) as imap:
+        imap.login(login, os.environ["STAND_PASSWORD"])
+        _, capabilities = imap.capability()
+        if b"X-TEXT-INDEX" not in capabilities[0].split():
+            return "no text index"
+        imap.select("INBOX", readonly=True)
+        imap.literal = word.encode()
+        _, found = imap.uid("SEARCH", "CHARSET", "UTF-8", key)
+    return f"found {len(found[0].split())}"
+
+
 def enter(login):
     with imaplib.IMAP4("127.0.0.1") as imap:
         imap.login(login, os.environ["STAND_PASSWORD"])
@@ -161,6 +173,7 @@ def main():
         "spoilt": spoilt,
         "twice": twice,
         "folders": folders,
+        "search": search,
         "enter": enter,
         "silence": silence,
     }
