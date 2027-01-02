@@ -43,10 +43,18 @@ jobs:
         with:
           shared-key: test
 
-      - name: Build keel with vm and demo, without their frontend
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+
+      - name: Build the shell the binary embeds
+        working-directory: frontend
         run: |
-          mkdir -p frontend/dist/shell "$STAND_KEEL/deploy"
-          echo '<!doctype html>' >frontend/dist/shell/index.html
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Build keel with vm and demo
+        run: |
+          mkdir -p "$STAND_KEEL/deploy"
           cargo build -p keel-bin --no-default-features --features vm,demo
           cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/"
           cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
@@ -77,6 +85,7 @@ jobs:
       STAND_CACHE: ${{ github.workspace }}/.image-cache
       STAND_OUT: ${{ github.workspace }}/stand-out
       STAND_KEEL: ${{ github.workspace }}/stand-keel
+      STAND_FRONTEND: ${{ github.workspace }}/frontend
 
     steps:
       - name: Checkout
@@ -110,6 +119,17 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           test -e /dev/kvm
+
+      - name: Set up the frontend toolchain
+        if: matrix.scenario == 'install'
+        uses: ./.github/actions/frontend-setup
+
+      - name: Install Playwright and chromium
+        if: matrix.scenario == 'install'
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
 
       - name: Prepare a server for machines
         run: hack/vm-stand/run.sh ${{ matrix.scenario }}

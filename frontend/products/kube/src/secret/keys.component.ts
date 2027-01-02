@@ -120,6 +120,9 @@ const CLOSED_ID = 'keel-kube-secret-closed';
   `,
   styleUrl: '../shared/table.css',
   styles: `
+    tbody td {
+      vertical-align: middle;
+    }
     .mono {
       font-family: var(--phx-font-mono);
     }

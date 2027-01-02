@@ -839,7 +839,7 @@ describe('the page of an object', () => {
 
     expect(element.querySelectorAll('phx-page-header')).toHaveLength(1);
     expect(header?.compareDocumentPosition(tabs as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(tabs?.classList).toContain('appearance_inline');
+    expect(tabs?.classList).toContain('appearance_flush');
     expect(header?.classList).not.toContain('tabbed');
     expect(text('[data-section="keys"] h2')).toBe('kube.object.view.keys');
     expect(find('phx-content-toggle')).toBeNull();
@@ -1017,8 +1017,8 @@ describe('the page of an object', () => {
   });
 
   it.each([
-    [CONFIG_MAP, 'kube.object.view.kindIn'],
-    [NODE, 'Node'],
+    [CONFIG_MAP, 'ConfigMap · shop · production'],
+    [NODE, 'Node · production'],
   ])('tells the head of the panel what stands in it: %#', async (page, kind) => {
     const aside = new FakeAside();
     const about = jest.spyOn(aside, 'about');

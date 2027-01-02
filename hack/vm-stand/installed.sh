@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2154
+# shellcheck disable=SC2034,SC2154
 
 INTO_VOLUME=(--storage "local=$VOLUME")
 
@@ -49,6 +49,50 @@ lets_go_of_the_first_group() {
   row_is access ok || status=1
   userdel stand-insider
   return "$status"
+}
+
+TOLD_BY_SSH=
+tries_the_password() {
+  TOLD_BY_SSH=$(GUEST_PASSWORD=$1 SSH_ASKPASS=$PWD/askpass SSH_ASKPASS_REQUIRE=force \
+    ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no \
+    -o NumberOfPasswordPrompts=1 -o ConnectTimeout=5 -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "$LOGIN@$ADDRESS" hostname 2>&1 </dev/null)
+}
+lets_in_with_the_password() {
+  local password=$1 name=$2 deadline=$((SECONDS + FOR_A_BOOT))
+  cat >askpass <<'END'
+#!/bin/sh
+printf '%s\n' "$GUEST_PASSWORD"
+END
+  chmod 0700 askpass
+  until tries_the_password "$password" && [ "$TOLD_BY_SSH" = "$name" ]; do
+    log "ssh with the password said: $TOLD_BY_SSH"
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 10
+  done
+}
+
+phase_screen_in() {
+  local name=$3 password
+  LOGIN=$1 ADDRESS=$2 MACHINE=$4
+  IFS= read -r password
+  verdict B6 "the machine of the screen" "running, in the panel and in libvirt" "it is not" is_on
+  if lets_in_with_the_password "$password" "$name"; then
+    ok B7 "SSH from the server into the guest with the password the window showed" "it lets us in"
+  else
+    fail B7 "SSH from the server into the guest with the password the window showed" \
+      "it does not within $FOR_A_BOOT seconds: $(tail -n 1 <<<"$TOLD_BY_SSH" | tr -d '\r')"
+  fi
+}
+phase_screen_gone() {
+  MACHINE=$1 ADDRESS=$2
+  verdict B10 "the machine after the button" "deleted, without an error" "it is not" is_deleted
+  verdict B11 "the server after it" \
+    "no description, no rules, no record of the agent and no file among the machines" \
+    "something is left" left_nothing_on_the_server
+  verdict B12 "its disk" "in the trash" "it is not there" its_disk_is_in_the_trash
+  verdict B13 "the panel after it" "no disk, no card and no secrets, the address rests" \
+    "something is left" left_nothing_in_the_panel
 }
 
 phase_install() {

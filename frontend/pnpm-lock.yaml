@@ -62,8 +62,8 @@ importers:
         specifier: ^5.2.0
         version: 5.3.0
       '@globalart/phoenix-ui':
-        specifier: 0.9.2
-        version: 0.9.2(46ca50312a2d1976d4e43a4cd2aa48fa)
+        specifier: 0.11.1
+        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -209,8 +209,8 @@ importers:
         specifier: ~21.2.28
         version: 21.2.28(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(@angular/platform-browser@21.2.28(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1)))(rxjs@7.8.2)
       '@globalart/phoenix-ui':
-        specifier: 0.9.2
-        version: 0.9.2(46ca50312a2d1976d4e43a4cd2aa48fa)
+        specifier: 0.11.1
+        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
       '@playwright/test':
         specifier: ^1.62.0
         version: 1.63.0
@@ -260,8 +260,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.9.2
-        version: 0.9.2(46ca50312a2d1976d4e43a4cd2aa48fa)
+        specifier: 0.11.1
+        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -296,8 +296,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.9.2
-        version: 0.9.2(46ca50312a2d1976d4e43a4cd2aa48fa)
+        specifier: 0.11.1
+        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -332,8 +332,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.9.2
-        version: 0.9.2(46ca50312a2d1976d4e43a4cd2aa48fa)
+        specifier: 0.11.1
+        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -356,8 +356,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.9.2
-        version: 0.9.2(46ca50312a2d1976d4e43a4cd2aa48fa)
+        specifier: 0.11.1
+        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -1778,15 +1778,28 @@ packages:
     resolution: {integrity: sha512-GmzA9ckNokPypTg10pgpeHNQe7ph+iIKKmhKu3Ob9ANkswreCx7R3cKmY781K8QK3AqVL3xVh9A42JvIAbkkSA==}
     engines: {node: ^20.17.0 || >=22.9.0}
 
-  '@globalart/phoenix-ui@0.9.2':
-    resolution: {integrity: sha512-Ojs2On5P0o1BtUeZ3xZBFtxui5Meyp1oLI5cxz1519Uel31Ewy2UrKnkvtucg9evjWJUYs+Fq101589zK2dV+g==}
+  '@globalart/phoenix-ui@0.11.1':
+    resolution: {integrity: sha512-CPhNS4i7YOeP6LwZr/R7GKE9w+s9BYQk7RiDTet311etYzp2s4axpepwBd2F5w0AGBAwcJn42kxnse4JCk121A==}
     peerDependencies:
       '@angular/cdk': ~21.2.14
       '@angular/common': ~21.2.28
       '@angular/core': ~21.2.28
       '@angular/forms': ~21.2.28
       '@angular/router': ~21.2.28
+      '@xterm/addon-fit': ^0.11.0
+      '@xterm/addon-search': ^0.16.0
+      '@xterm/addon-web-links': ^0.12.0
+      '@xterm/xterm': ^6.0.0
       rxjs: ^7.8.0
+    peerDependenciesMeta:
+      '@xterm/addon-fit':
+        optional: true
+      '@xterm/addon-search':
+        optional: true
+      '@xterm/addon-web-links':
+        optional: true
+      '@xterm/xterm':
+        optional: true
 
   '@hapi/address@5.1.1':
     resolution: {integrity: sha512-A+po2d/dVoY7cYajycYI43ZbYMXukuopIsqCjh5QzsBCipDtdofHntljDlpccMjIfTy6UOkg+5KPriwYch2bXA==}
@@ -9665,7 +9678,7 @@ snapshots:
 
   '@gar/promise-retry@1.0.3': {}
 
-  '@globalart/phoenix-ui@0.9.2(46ca50312a2d1976d4e43a4cd2aa48fa)':
+  '@globalart/phoenix-ui@0.11.1(f3b07536e6b8ea530444586d622fa4a6)':
     dependencies:
       '@angular/cdk': 21.2.14(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(@angular/platform-browser@21.2.28(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1)))(rxjs@7.8.2)
       '@angular/common': 21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2)
@@ -9681,6 +9694,11 @@ snapshots:
       lucide: 1.97.0
       rxjs: 7.8.2
       tslib: 2.8.1
+    optionalDependencies:
+      '@xterm/addon-fit': 0.11.0
+      '@xterm/addon-search': 0.16.0
+      '@xterm/addon-web-links': 0.12.0
+      '@xterm/xterm': 6.0.0
 
   '@hapi/address@5.1.1':
     dependencies:

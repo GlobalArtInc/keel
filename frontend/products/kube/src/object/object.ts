@@ -42,7 +42,6 @@ export const OBJECT_KEYS = {
   forwardNote: `${VIEW}.forward.note`,
   forwardPodNote: `${VIEW}.forward.podNote`,
   keys: `${VIEW}.keys`,
-  kindIn: `${VIEW}.kindIn`,
   rules: `${VIEW}.rules`,
   tls: `${VIEW}.tls`,
   conditions: `${VIEW}.conditions`,

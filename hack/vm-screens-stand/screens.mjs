@@ -23,11 +23,11 @@ const STORAGE = ID('S01');
 const ACCOUNT = ID('ACC');
 const MACHINE = ID('VM0');
 const IMAGES = [
-  [ID('DEB'), 'debian', '13'],
-  [ID('UBN'), 'ubuntu', '26.04'],
-  [ID('ALM'), 'almalinux', '10'],
-  [ID('RCK'), 'rocky', '10'],
-  [ID('ALP'), 'alpine', '3.23'],
+  [ID('DEB'), 'debian', 'Debian 13'],
+  [ID('UBN'), 'ubuntu', 'Ubuntu 26.04'],
+  [ID('ALM'), 'almalinux', 'AlmaLinux 10'],
+  [ID('RCK'), 'rocky', 'Rocky Linux 10'],
+  [ID('ALP'), 'alpine', 'Alpine 3.23'],
 ];
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExample alice@acme';
 const NODE_MEMORY_MIB = 48128;
@@ -160,14 +160,11 @@ async function answerData(page, admin, lang, created) {
     );
   await answer('vm.machine.form', (route) => formOf(admin, lang, route.request().postDataJSON()));
   await answer('vm.machine.image.options', () => ({
-    data: IMAGES.map(([value, family, version]) => ({
-      value,
-      label: `${family}-${version}`,
-    })),
+    data: IMAGES.map(([value, , name]) => ({ value, label: name, hint: 'x86_64' })),
     more: false,
   }));
   await answer('vm.image.list', () => ({
-    data: IMAGES.map(([id, family, version]) => ({ id, family, version })),
+    data: IMAGES.map(([id, family, name]) => ({ id, name, family, version: '2027-01-02' })),
     total: IMAGES.length,
   }));
   await answer('keel.account.options', () => ({

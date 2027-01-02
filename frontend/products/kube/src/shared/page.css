@@ -21,7 +21,7 @@ div.loading {
   align-self: center;
   overflow-wrap: anywhere;
 }
-.ready {
+span.ready {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -29,20 +29,20 @@ div.loading {
   font: var(--phx-text-14);
   white-space: nowrap;
 }
-.ready::before {
+span.ready::before {
   width: 8px;
   height: 8px;
   content: '';
   background-color: var(--phx-ink-muted);
   border-radius: var(--phx-radius-full);
 }
-.ready[data-tone='success']::before {
+span.ready[data-tone='success']::before {
   background-color: var(--phx-success);
 }
-.ready[data-tone='warning']::before {
+span.ready[data-tone='warning']::before {
   background-color: var(--phx-warning);
 }
-.ready[data-tone='danger']::before {
+span.ready[data-tone='danger']::before {
   background-color: var(--phx-danger);
 }
 .buttons {

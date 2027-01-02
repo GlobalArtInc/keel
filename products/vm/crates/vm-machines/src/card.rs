@@ -11,7 +11,7 @@ use keel_vm_nodes::api::NodeDirectory;
 use crate::close::CANCEL;
 use crate::delete::{CANNOT_DELETE, delete_action};
 use crate::listing::LIST;
-use crate::operation::{self, OperationKind};
+use crate::operation::{self, OperationKind, Stage};
 use crate::power::{CANNOT_START, CANNOT_STOP, LeftOff};
 use crate::state::State;
 use crate::view::{About, Card, Words, cards, clusters, is_admin, reached, system_of, systems};
@@ -37,7 +37,7 @@ struct Pick {
 )]
 struct Running {
     kind: OperationKind,
-    step: Option<String>,
+    step: Option<Stage>,
     since: DateTime<Utc>,
     can_cancel: bool,
     will_stop: bool,
@@ -198,7 +198,7 @@ async fn view(call: &Call<Pick>, machine: machine::Model) -> Result<MachineView>
             kind: open.kind()?,
             can_cancel: open.can_be_cancelled(),
             will_stop: open.will_stop(),
-            step: open.step,
+            step: open.stage()?,
             since: open.created_at,
         }),
         None => None,

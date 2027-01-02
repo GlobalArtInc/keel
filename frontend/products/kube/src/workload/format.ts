@@ -1,4 +1,5 @@
 import type { KeelDates } from '@globalart/keel/client';
+import type { PhxProgressColor } from '@globalart/phoenix-ui';
 import { DATE, TIME, moment, today } from '../shared/time';
 import {
   KEYS,
@@ -18,9 +19,7 @@ import {
 export { moment };
 
 export interface Wrong {
-  before: string;
-  pod: string;
-  after: string;
+  sentence: string;
   hint: string | null;
   detail: string | null;
   logs: LogChoice | null;
@@ -31,14 +30,29 @@ export interface PodState {
   tone: Tone;
 }
 
+export interface SpecLine {
+  text: string;
+  copy: string | null;
+}
+
 export interface SpecRow {
   id: string;
   label: string;
-  lines: string[];
+  lines: SpecLine[];
+  note: string | null;
 }
 
-const POD_MARK = '\u0000pod\u0000';
+export interface MemoryUse {
+  text: string;
+  used: number;
+  limit: number | null;
+  color: PhxProgressColor;
+}
+
 const KIB = 1024;
+const NEARLY_FULL = 0.95;
+const FILLING = 0.8;
+const QUANTITY = /^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$/;
 const BINARY: Readonly<Record<string, string>> = {
   Ki: 'KiB',
   Mi: 'MiB',
@@ -80,7 +94,7 @@ export function duration(seconds: number, t: Translate): string {
   return t(`kube.workload.view.duration.${unit}${count === 1 ? 'One' : ''}`, { count });
 }
 
-function rounded(value: number, digits: number, locale: string): string {
+export function rounded(value: number, digits: number, locale: string): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value);
 }
 
@@ -94,8 +108,53 @@ export function bytes(value: number, locale: string): string {
   return `${rounded(value / KIB / KIB / KIB, 1, locale)} GiB`;
 }
 
+function quantityBytes(quantity: string): number | null {
+  const found = QUANTITY.exec(quantity);
+  if (found === null) {
+    return null;
+  }
+  const [, amount, suffix] = found;
+  if (suffix === undefined) {
+    return Number(amount);
+  }
+  const binary = Object.keys(BINARY).indexOf(suffix);
+  const scale =
+    binary < 0 ? 1000 ** (Object.keys(DECIMAL).indexOf(suffix) + 1) : KIB ** (binary + 1);
+  return Number(amount) * scale;
+}
+
+export function memoryLimitOf(resources: readonly ResourcesView[]): number | null {
+  let total = 0;
+  for (const { memoryLimit } of resources) {
+    const limit = memoryLimit === null ? null : quantityBytes(memoryLimit);
+    if (limit === null) {
+      return null;
+    }
+    total += limit;
+  }
+  return total > 0 ? total : null;
+}
+
+export function memoryUse(
+  used: number,
+  limit: number | null,
+  locale: string,
+  t: Translate,
+): MemoryUse {
+  const shown = bytes(used, locale);
+  if (limit === null) {
+    return { text: shown, used, limit, color: 'accent' };
+  }
+  const most = bytes(limit, locale);
+  const [amount, unit] = shown.split(' ');
+  const text = t(KEYS.memoryOf, { used: most.endsWith(` ${unit}`) ? amount : shown, limit: most });
+  const share = used / limit;
+  const color = share >= NEARLY_FULL ? 'danger' : share >= FILLING ? 'warning' : 'accent';
+  return { text, used, limit, color };
+}
+
 export function memory(quantity: string, locale: string): string {
-  const found = /^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$/.exec(quantity);
+  const found = QUANTITY.exec(quantity);
   if (found === null) {
     return quantity;
   }
@@ -256,17 +315,12 @@ export function wrongOf(page: WorkloadPage, dates: KeelDates, t: Translate): Wro
     params: Record<string, unknown>,
     hint: string | null,
     detail: string | null = null,
-  ): Wrong => {
-    const [before, after = ''] = t(key, { ...params, pod: POD_MARK }).split(POD_MARK);
-    return {
-      before,
-      pod: trouble.pod,
-      after,
-      hint: hint === null ? null : t(hint),
-      detail,
-      logs,
-    };
-  };
+  ): Wrong => ({
+    sentence: t(key, { ...params, pod: trouble.pod }),
+    hint: hint === null ? null : t(hint),
+    detail,
+    logs,
+  });
   switch (trouble.key) {
     case 'out_of_memory': {
       const quantity = limitOf(page.resources, trouble.container ?? logs?.container);
@@ -333,33 +387,44 @@ function replaced(strategy: StrategyView, t: Translate): string {
   }
 }
 
+function plain(text: string): SpecLine {
+  return { text, copy: null };
+}
+
+function history(page: WorkloadPage, dates: KeelDates, t: Translate): string | null {
+  const before = previousVersion(page.versions);
+  const told = [
+    page.changedAt === null
+      ? null
+      : t(KEYS.sinceWhen, { when: momentAt(page.changedAt, dates, t) }),
+    before === null ? null : t(KEYS.beforeIt, { version: versionText(before.images) }),
+  ].filter((part): part is string => part !== null);
+  return told.length > 0 ? told.join(', ') : null;
+}
+
 export function specRows(page: WorkloadPage, dates: KeelDates, t: Translate): SpecRow[] {
   const rows: SpecRow[] = [];
-  const add = (id: string, label: string, lines: string[]): void => {
-    if (lines.length > 0) {
-      rows.push({ id, label: t(label), lines });
+  const add = (id: string, label: string, lines: SpecLine[], note: string | null = null): void => {
+    if (lines.length > 0 || note !== null) {
+      rows.push({ id, label: t(label), lines, note });
     }
   };
   const locale = dates.locale();
+  const version = page.images.flatMap((image) => (image.version === null ? [] : [image.version]));
+  add(
+    'version',
+    KEYS.version,
+    version.length > 0 ? [plain(version.join(', '))] : [],
+    history(page, dates, t),
+  );
   add(
     'image',
     KEYS.image,
-    page.images.map((image) => repository(image.image)),
+    page.images.map((image) => ({ text: repository(image.image), copy: image.image })),
   );
-  const version = page.images.flatMap((image) => (image.version === null ? [] : [image.version]));
-  if (version.length > 0) {
-    const text = version.join(', ');
-    add('version', KEYS.version, [
-      page.changedAt === null
-        ? text
-        : t(KEYS.since, { version: text, when: momentAt(page.changedAt, dates, t) }),
-    ]);
-  }
-  const before = previousVersion(page.versions);
-  add('before', KEYS.before, before === null ? [] : [versionText(before.images)]);
-  const each = (line: (entry: ResourcesView) => string): string[] =>
+  const each = (line: (entry: ResourcesView) => string): SpecLine[] =>
     page.resources.map((entry) =>
-      page.resources.length > 1 ? `${entry.container}: ${line(entry)}` : line(entry),
+      plain(page.resources.length > 1 ? `${entry.container}: ${line(entry)}` : line(entry)),
     );
   add(
     'memory',
@@ -373,7 +438,7 @@ export function specRows(page: WorkloadPage, dates: KeelDates, t: Translate): Sp
     KEYS.cpuForPod,
     each((entry) => amounts(entry.cpuRequest, entry.cpuLimit, (value) => cpu(value, locale, t), t)),
   );
-  add('replaced', KEYS.replaced, page.strategy === null ? [] : [replaced(page.strategy, t)]);
+  add('replaced', KEYS.replaced, page.strategy === null ? [] : [plain(replaced(page.strategy, t))]);
   return rows;
 }
 

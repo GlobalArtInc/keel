@@ -10,13 +10,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { KeelClient, KeelI18n } from '@globalart/keel/client';
-import {
-  KeelLogComponent,
-  type KeelLogLine,
-  type KeelLogPeriod,
-  type KeelLogState,
-} from '@globalart/keel/log';
+import { KeelClient, KeelDates, KeelI18n } from '@globalart/keel/client';
 import { describeError } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
@@ -25,7 +19,14 @@ import {
   PhxSelectComponent,
   type PhxSelectOption,
 } from '@globalart/phoenix-ui';
+import {
+  PhxLogViewComponent,
+  type PhxLogLine,
+  type PhxLogPeriod,
+  type PhxLogState,
+} from '@globalart/phoenix-ui/log';
 import { Subject, firstValueFrom, map, startWith, type Observable } from 'rxjs';
+import { injectAside } from '../shared/aside';
 import { followLog, type LogPhase } from './follow-log';
 import { mainContainer } from './format';
 import { mergeLogs, streamLimit, tailOf, type MergedFeed } from './merge-logs';
@@ -56,7 +57,7 @@ interface Bounds {
   until: string | null;
 }
 
-function boundsOf(period: KeelLogPeriod): Bounds {
+function boundsOf(period: PhxLogPeriod): Bounds {
   switch (period.kind) {
     case 'tail':
       return { until: null };
@@ -70,14 +71,14 @@ function boundsOf(period: KeelLogPeriod): Bounds {
 @Component({
   selector: 'keel-kube-logs',
   imports: [
-    KeelLogComponent,
+    PhxLogViewComponent,
     PhxBannerComponent,
     PhxCheckboxComponent,
     PhxPanelComponent,
     PhxSelectComponent,
   ],
   template: `
-    <phx-panel>
+    <phx-panel [plain]="beside">
       @if (choice(); as choice) {
         @if (
           choice.pod === null ||
@@ -128,13 +129,16 @@ function boundsOf(period: KeelLogPeriod): Bounds {
           <p class="some">{{ partly }}</p>
         }
         @if (lines(); as lines) {
-          <keel-log
+          <phx-log-view
             [lines]="lines"
             [state]="state()"
+            periods
             [initialPeriod]="period()"
             [label]="(choice.pod ?? t(keys.logAll)) + ' · ' + choice.container"
             [fileName]="(choice.pod ?? name()) + '-' + choice.container + '.log'"
             [height]="height"
+            [timeZone]="timeZone()"
+            [locale]="locale()"
             (period)="period.set($event)"
             (retry)="retried.next()"
           />
@@ -199,19 +203,23 @@ export class KubeLogsComponent {
   private readonly client = inject(KeelClient);
   private readonly i18n = inject(KeelI18n);
   private readonly zone = inject(NgZone);
+  private readonly dates = inject(KeelDates);
   private readonly limit = streamLimit();
   private readonly listed = new Subject<void>();
 
+  protected readonly beside = injectAside() !== null;
   protected readonly keys = KEYS;
   protected readonly height = HEIGHT;
+  protected readonly timeZone = computed(() => this.dates.zone());
+  protected readonly locale = computed(() => this.dates.locale());
   protected readonly allPods = ALL_PODS;
-  protected readonly period = signal<KeelLogPeriod>({ kind: 'tail' });
+  protected readonly period = signal<PhxLogPeriod>({ kind: 'tail' });
   protected readonly phase = signal<LogPhase>('live');
   protected readonly endedBecause = signal<string | null>(null);
   protected readonly refusedBecause = signal<string | null>(null);
   protected readonly retried = new Subject<void>();
 
-  protected readonly state = computed<KeelLogState>(() => {
+  protected readonly state = computed<PhxLogState>(() => {
     const phase = this.phase();
     return phase === 'refused' ? 'broken' : phase;
   });
@@ -264,20 +272,18 @@ export class KubeLogsComponent {
         ]);
   });
 
-  protected readonly lines = computed<Observable<KeelLogLine | readonly KeelLogLine[]> | null>(
-    () => {
-      if (this.asked() === null) {
+  protected readonly lines = computed<Observable<PhxLogLine | readonly PhxLogLine[]> | null>(() => {
+    if (this.asked() === null) {
+      return null;
+    }
+    return untracked(() => {
+      const choice = this.choice();
+      if (choice === null) {
         return null;
       }
-      return untracked(() => {
-        const choice = this.choice();
-        if (choice === null) {
-          return null;
-        }
-        return choice.pod === null ? this.merged(choice) : this.single(choice, choice.pod);
-      });
-    },
-  );
+      return choice.pod === null ? this.merged(choice) : this.single(choice, choice.pod);
+    });
+  });
 
   constructor() {
     effect(() => {
@@ -334,7 +340,7 @@ export class KubeLogsComponent {
       .map((pod) => pod.name);
   }
 
-  private single(choice: LogChoice, pod: string): Observable<KeelLogLine> {
+  private single(choice: LogChoice, pod: string): Observable<PhxLogLine> {
     const follow = this.follower(false);
     return follow(
       { ...choice, pod },
@@ -351,7 +357,7 @@ export class KubeLogsComponent {
     });
   }
 
-  private merged(choice: LogChoice): Observable<readonly KeelLogLine[]> {
+  private merged(choice: LogChoice): Observable<readonly PhxLogLine[]> {
     const follow = this.follower(true);
     const { container, previous } = choice;
     const pods$ = this.listed.pipe(

@@ -11,15 +11,12 @@ keelTest.describe('stream', () => {
     const stream = page.locator(`keel-stream[data-stream="${STREAM}"]`);
     await expect(stream).toHaveAttribute('data-phase', 'live');
     await expect(stream.getByRole('heading', { level: 1 })).toHaveText('Log');
-    await expect(stream.locator('phx-badge')).toHaveText('Live');
-    const log = stream.getByRole('log', { name: 'Log' });
+    await expect(stream.locator('phx-log-view .log__state')).toHaveText('Live');
+    const log = stream.getByRole('region', { name: 'Log' });
     await expect(log).toBeVisible();
-    await expect(log.locator('.line').first()).toBeVisible();
+    await expect(log.locator('.log__row').first()).toBeVisible();
 
-    await stream.locator('phx-log-view button.toggle').click();
-    await expect(stream.locator('phx-log-view button.toggle')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await stream.locator('phx-log-view [data-action="pause"]').click();
+    await expect(stream.locator('phx-log-view [data-action="pause"]')).toHaveText('Resume');
   });
 });

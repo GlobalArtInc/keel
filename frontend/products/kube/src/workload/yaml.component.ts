@@ -1,7 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
-import { KeelDiffComponent } from '@globalart/keel/diff';
 import { RETRY_KEY, describeError } from '@globalart/keel/renderer';
 import type { CallError } from '@globalart/keel/meta';
 import {
@@ -12,7 +11,9 @@ import {
   PhxLoaderComponent,
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
+import { PhxDiffComponent } from '@globalart/phoenix-ui/diff';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
+import { injectAside } from '../shared/aside';
 import { KubeCardComponent } from '../shared/card.component';
 import { riskText } from '../shared/risks';
 import { moment } from './format';
@@ -26,7 +27,7 @@ const EDITOR_HEIGHT = 520;
   selector: 'keel-kube-yaml',
   imports: [
     ReactiveFormsModule,
-    KeelDiffComponent,
+    PhxDiffComponent,
     KubeCardComponent,
     PhxBannerComponent,
     PhxButtonComponent,
@@ -97,7 +98,7 @@ const EDITOR_HEIGHT = 520;
             />
           </div>
           @if (compared(); as result) {
-            <keel-diff [before]="result.before" [after]="result.after" [label]="t(keys.title)" />
+            <phx-diff [before]="result.before" [after]="result.after" [label]="t(keys.title)" />
           }
         </keel-kube-card>
         @if (compared(); as result) {
@@ -196,7 +197,7 @@ const EDITOR_HEIGHT = 520;
         }
       </div>
     } @else {
-      <phx-panel>
+      <phx-panel [plain]="beside">
         @if (store.failure(); as error) {
           <phx-error [text]="describe(error)" [retryLabel]="t(retry)" (retry)="store.load()" />
         } @else {
@@ -217,6 +218,7 @@ export class KubeYamlComponent {
   readonly manager = input<YamlManager | null>(null);
   readonly locked = input(false);
 
+  protected readonly beside = injectAside() !== null;
   protected readonly keys = YAML_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly lostKey = LOST_ERROR;

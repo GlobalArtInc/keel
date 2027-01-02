@@ -46,7 +46,6 @@ export type { PropRow } from './object/props.component';
 export { KeelObjectComponent } from './object/object.component';
 export type { ObjectState } from './object/object.component';
 export { KeelReportComponent } from './report/report.component';
-export { KeelStreamComponent } from './stream/stream.component';
 export {
   DEFAULT_KEY,
   KEEL_OPEN_EXTERNAL,
@@ -201,4 +200,4 @@ export {
 } from './multi/multi-form.component';
 export type { GroupBody, MultiFormRequest, MultiOutcome } from './multi/multi-form.component';
 
-export const KEEL_RENDERER_VERSION = '0.8.0-rc.96';
+export const KEEL_RENDERER_VERSION = '0.8.0-rc.97';

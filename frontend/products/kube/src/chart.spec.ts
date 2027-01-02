@@ -144,7 +144,7 @@ describe('the page of a chart', () => {
 
     expect((fixture.nativeElement as HTMLElement).classList.contains('beside')).toBe(true);
     expect(find('button.leading')).toBeNull();
-    expect(about).toHaveBeenLastCalledWith('storefront', 'Chart');
+    expect(about).toHaveBeenLastCalledWith('storefront', 'Chart · production');
   });
 
   it('keeps a refusal to read the releases inside their card', async () => {

@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TestBed, fakeAsync, tick, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Router, provideRouter } from '@angular/router';
-import { KeelClient, KeelEvents, KeelI18n, type CallOptions } from '@globalart/keel/client';
+import {
+  KeelClient,
+  KeelDates,
+  KeelEvents,
+  KeelI18n,
+  type CallOptions,
+} from '@globalart/keel/client';
 import type {
   CallError,
   Descriptor,
@@ -233,17 +240,17 @@ describe('the page of a workload', () => {
 
     expect(find('button.restart')).toBeNull();
     expect(find('button.go-back')).toBeNull();
-    expect(find('keel-kube-card.scale')).toBeNull();
+    expect(find('.scale')).toBeNull();
     expect(find('.no-actions')?.textContent).toContain('kube.workload.error.view_only');
     expect(find('.place')?.textContent).toContain('production');
     expect(find('.ready')?.getAttribute('data-tone')).toBe('success');
-    expect(find('keel-kube-card.wrong')).toBeNull();
+    expect(find('phx-banner.wrong')).toBeNull();
   });
 
   it('names the trouble and opens the previous log of the crashed container', async () => {
     const { fixture, find, client, screen } = await render(TROUBLED);
 
-    expect(find('.wrong .sentence strong')?.textContent).toBe(SICK_POD);
+    expect(find('.wrong .title')?.textContent).toContain('kube.workload.view.wrong.oomSince');
     find('button.open-logs')?.click();
     await settle(fixture);
 
@@ -264,7 +271,7 @@ describe('the page of a workload', () => {
     const troubles = TROUBLED.troubles.map((trouble) => ({ ...trouble, container: 'proxy' }));
     const { find } = await render({ ...TROUBLED, troubles });
 
-    expect(find('.wrong .sentence')?.textContent).toContain('kube.workload.view.wrong.oomUnknown');
+    expect(find('.wrong .title')?.textContent).toContain('kube.workload.view.wrong.oomUnknown');
   });
 
   it('shows who manages it and links only an https address, cut off from the panel', async () => {
@@ -273,7 +280,11 @@ describe('the page of a workload', () => {
     const link = find<HTMLAnchorElement>('a.open-git');
     expect(link?.getAttribute('href')).toBe('https://git.example.com/platform/clusters');
     expect(link?.rel).toBe('noopener noreferrer');
-    expect(find('.back-note')).not.toBeNull();
+    expect(link?.target).toBe('_blank');
+    expect(find('.manager')?.textContent).toContain('kube.workload.manager.flux');
+    expect(find('.source .undone')?.textContent).toContain(
+      'kube.workload.view.managed.undoesWithin',
+    );
   });
 
   it.each([
@@ -295,7 +306,7 @@ describe('the page of a workload', () => {
     const { find } = await render(PARTIAL);
 
     expect(find('.partial')?.textContent).toContain('kube.workload.source.partial');
-    expect(find('.managed')).toBeNull();
+    expect(find('keel-kube-card.source')).toBeNull();
   });
 
   it('says why nothing is told of a source in a namespace Keel does not read', async () => {
@@ -303,9 +314,9 @@ describe('the page of a workload', () => {
     await TestBed.inject(KeelI18n).load('en');
     const { find } = await open(TestBed.createComponent(KubeWorkloadComponent));
 
-    const banner = find('.managed')?.textContent;
-    expect(banner).toContain('Flux manages checkout.');
-    expect(banner).toContain('Keel is set not to read this namespace');
+    const card = find('.source')?.textContent;
+    expect(card).toContain('Managed by Flux');
+    expect(card).toContain('Keel is set not to read this namespace');
     expect(find('a.open-git')).toBeNull();
     expect(find('[data-row="source"]')).toBeNull();
   });
@@ -315,11 +326,18 @@ describe('the page of a workload', () => {
       answers: { [WORKLOAD_SCALE]: ok(DONE) },
     });
     const set = () => find<HTMLButtonElement>('button.apply');
-    expect(set()?.disabled).toBe(true);
+    expect(set()).toBeNull();
+    expect(find('.back-note')).toBeNull();
 
     screen.replicas.setValue(5);
     await settle(fixture);
     expect(set()?.disabled).toBe(false);
+    expect(find('.back-note')).not.toBeNull();
+
+    screen.replicas.setValue(5000);
+    await settle(fixture);
+    expect(set()).toBeNull();
+    screen.replicas.setValue(5);
 
     confirm.mockResolvedValueOnce(false);
     await screen.scale();
@@ -426,6 +444,56 @@ describe('the page of a workload', () => {
     expect(find('.ready')?.getAttribute('data-tone')).toBe(tone);
   });
 
+  it.each([
+    [['256Mi', '256Mi'], '212 of 512 MiB'],
+    [['2Gi'], '212 MiB of 2 GiB'],
+    [['256Mi', null], '212 MiB'],
+    [['256Mi', '1e9'], '212 MiB'],
+  ])('measures the memory of a pod against the limits %j', async (limits, text) => {
+    const resources = limits.map((memoryLimit, index) => ({
+      ...HEALTHY.resources[0],
+      container: `c${index}`,
+      memoryLimit,
+    }));
+    setUp(
+      { ...HEALTHY, resources },
+      { messages: JSON.parse(readFileSync(EN, 'utf8')) as Messages },
+    );
+    await TestBed.inject(KeelI18n).load('en');
+    const { find } = await open(TestBed.createComponent(KubeWorkloadComponent));
+
+    expect(find('[data-pod] .amount')?.textContent?.trim()).toBe(text);
+    expect(find('[data-pod] .meter') !== null).toBe(text.includes(' of '));
+  });
+
+  it.each([
+    [204, 'color_accent'],
+    [205, 'color_warning'],
+    [244, 'color_danger'],
+  ])('fills the bar of %s of 256 MiB as %s', async (used, color) => {
+    const pods = [{ ...HEALTHY.pods[0], memory: used * 1024 * 1024 }];
+    const { find } = await render({ ...HEALTHY, pods });
+
+    expect(find('[data-pod] .meter')?.classList).toContain(color);
+  });
+
+  it('orders the columns of the pods and the parts of the overview', async () => {
+    const { element } = await render({ ...MANAGED, podsTotal: 30 });
+    const texts = (selector: string) =>
+      [...element.querySelectorAll(selector)].map((found) => found.textContent?.trim());
+
+    expect(texts('keel-kube-pods th')).toEqual(
+      ['pod', 'state', 'node', 'age', 'cpu', 'memory', 'restarts'].map(
+        (column) => `kube.workload.view.pods.${column}`,
+      ),
+    );
+    expect(
+      [...element.querySelectorAll('.wrong, keel-kube-card')].map((part) => part.classList[0]),
+    ).toEqual(['wrong', 'pods', 'events', 'spec', 'source']);
+    expect(texts('.spec dd').length).toBeGreaterThan(0);
+    expect(element.querySelector('button.open-pods')).not.toBeNull();
+  });
+
   it('tells the type of an event', async () => {
     const { element } = await render(TROUBLED);
 
@@ -447,7 +515,7 @@ describe('the page of a workload', () => {
     await settle(fixture);
 
     expect(element.querySelectorAll('.column')).toHaveLength(1);
-    expect(off()).toEqual([true, true, true, true]);
+    expect(off()).toEqual([true, true, undefined, undefined]);
 
     screen.replicas.markAsDirty();
     screen.load();
@@ -519,7 +587,7 @@ describe('the page of a workload', () => {
     client.feed(WORKLOAD_LOG).error(new Error('closed'));
     fixture.detectChanges();
     expect(
-      fixture.nativeElement.querySelector('keel-log [data-phase]')?.getAttribute('data-phase'),
+      fixture.nativeElement.querySelector('phx-log-view [data-phase]')?.getAttribute('data-phase'),
     ).toBe('waiting');
     await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
     expect(client.streams).toHaveLength(2);
@@ -564,6 +632,28 @@ describe('the page of a workload', () => {
     jest.useRealTimers();
   });
 
+  it('draws the log in the time zone of the person and reads a chosen period', async () => {
+    const { client, screen, fixture, find } = await render(ONE_POD);
+    jest.spyOn(TestBed.inject(KeelDates), 'zone').mockReturnValue('Asia/Tokyo');
+    screen.selectTab(2);
+    await settle(fixture);
+    const drawn = async () => {
+      await new Promise((done) => setTimeout(done, 50));
+      await settle(fixture);
+    };
+
+    client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    await drawn();
+    expect(find('phx-log-view .log__time')?.textContent).toBe('02:00:00');
+
+    fixture.debugElement
+      .query(By.css('phx-select.log__period'))
+      .triggerEventHandler('change', 'hour');
+    await drawn();
+    expect(client.streams).toHaveLength(2);
+    expect(client.streams[1].params).toMatchObject({ since: expect.any(String) });
+  });
+
   it('draws a line of the cluster as text', async () => {
     const { client, screen, fixture, element } = await render(ONE_POD);
     screen.selectTab(2);
@@ -575,8 +665,8 @@ describe('the page of a workload', () => {
     await new Promise((done) => setTimeout(done, 50));
     await settle(fixture);
 
-    expect(element.querySelector('keel-log img')).toBeNull();
-    expect(element.querySelector('keel-log .text')?.textContent).toContain('<img src=x');
+    expect(element.querySelector('phx-log-view img')).toBeNull();
+    expect(element.querySelector('phx-log-view .log__text')?.textContent).toContain('<img src=x');
   });
 
   it('follows every pod from the start and keeps that choice when one is left', async () => {

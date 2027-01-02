@@ -167,9 +167,13 @@
             "$ref": "#/$defs/VmOperationKind"
           },
           "step": {
-            "type": [
-              "string",
-              "null"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VmOperationStage"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "since": {
@@ -209,6 +213,22 @@
           "snapshot_delete",
           "restore",
           "recover"
+        ]
+      },
+      "VmOperationStage": {
+        "type": "string",
+        "enum": [
+          "image",
+          "put",
+          "disk",
+          "seed",
+          "net",
+          "start",
+          "off",
+          "stop",
+          "trash",
+          "forget",
+          "drop"
         ]
       },
       "VmMachineLeftOff": {

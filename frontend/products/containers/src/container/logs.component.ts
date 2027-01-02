@@ -10,17 +10,17 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { KeelClient, KeelI18n } from '@globalart/keel/client';
-import {
-  KeelLogComponent,
-  type KeelLogFilter,
-  type KeelLogLine,
-  type KeelLogPeriod,
-  type KeelLogState,
-} from '@globalart/keel/log';
+import { KeelClient, KeelDates, KeelI18n } from '@globalart/keel/client';
 import type { CallError } from '@globalart/keel/meta';
 import { describeError } from '@globalart/keel/renderer';
 import { PhxBannerComponent, PhxPanelComponent } from '@globalart/phoenix-ui';
+import {
+  PhxLogViewComponent,
+  type PhxLogFilter,
+  type PhxLogLine,
+  type PhxLogPeriod,
+  type PhxLogState,
+} from '@globalart/phoenix-ui/log';
 import { Observable, Subject, firstValueFrom } from 'rxjs';
 import { CONTAINER_GET, CONTAINER_LOGS, KEYS, callErrorOf, type ContainerPage } from './container';
 import { followLog, type LogPhase, type LogVerdict } from './follow-log';
@@ -33,14 +33,14 @@ const SPANS: Readonly<Record<'quarter' | 'hour' | 'day', number>> = {
   day: 24 * 60 * MINUTE_MS,
 };
 const REFUSING_CODES: readonly string[] = ['forbidden', 'not_found'];
-const FILTERS: readonly KeelLogFilter[] = ['all', 'error'];
+const FILTERS: readonly PhxLogFilter[] = ['all', 'error'];
 
 interface Bounds {
   since?: string;
   until: string | null;
 }
 
-function boundsOf(period: KeelLogPeriod): Bounds {
+function boundsOf(period: PhxLogPeriod): Bounds {
   switch (period.kind) {
     case 'tail':
       return { until: null };
@@ -53,7 +53,7 @@ function boundsOf(period: KeelLogPeriod): Bounds {
 
 @Component({
   selector: 'keel-containers-logs',
-  imports: [KeelLogComponent, PhxBannerComponent, PhxPanelComponent],
+  imports: [PhxLogViewComponent, PhxBannerComponent, PhxPanelComponent],
   template: `
     <phx-panel>
       @if (phase() === 'refused') {
@@ -61,14 +61,17 @@ function boundsOf(period: KeelLogPeriod): Bounds {
       } @else if (endedBecause()) {
         <phx-banner class="notice ended" status="warning">{{ endedBecause() }}</phx-banner>
       }
-      <keel-log
+      <phx-log-view
         [lines]="lines()"
         [state]="state()"
+        periods
         [initialPeriod]="period()"
         [label]="name()"
         [fileName]="name() + '.log'"
         [height]="height"
         [levels]="filters"
+        [timeZone]="timeZone()"
+        [locale]="locale()"
         (period)="period.set($event)"
         (retry)="retried.next()"
       />
@@ -96,16 +99,19 @@ export class ContainersLogsComponent {
   private readonly client = inject(KeelClient);
   private readonly i18n = inject(KeelI18n);
   private readonly zone = inject(NgZone);
+  private readonly dates = inject(KeelDates);
 
+  protected readonly timeZone = computed(() => this.dates.zone());
+  protected readonly locale = computed(() => this.dates.locale());
   protected readonly height = HEIGHT;
   protected readonly filters = FILTERS;
-  protected readonly period = signal<KeelLogPeriod>({ kind: 'tail' });
+  protected readonly period = signal<PhxLogPeriod>({ kind: 'tail' });
   protected readonly phase = signal<LogPhase>('live');
   protected readonly endedBecause = signal<string | null>(null);
   protected readonly refusedBecause = signal<string | null>(null);
   protected readonly retried = new Subject<void>();
 
-  protected readonly state = computed<KeelLogState>(() => {
+  protected readonly state = computed<PhxLogState>(() => {
     const phase = this.phase();
     if (phase === 'refused' || (phase === 'ended' && this.hasMoreToCome())) {
       return 'broken';
@@ -137,8 +143,8 @@ export class ContainersLogsComponent {
     });
   }
 
-  private absent(): Observable<KeelLogLine> {
-    return new Observable<KeelLogLine>((subscriber) => {
+  private absent(): Observable<PhxLogLine> {
+    return new Observable<PhxLogLine>((subscriber) => {
       this.zone.run(() => {
         this.endedBecause.set(this.i18n.t(KEYS.logGone));
         this.phase.set('ended');
@@ -147,7 +153,7 @@ export class ContainersLogsComponent {
     });
   }
 
-  private follow(id: string, engineId: string, period: KeelLogPeriod): Observable<KeelLogLine> {
+  private follow(id: string, engineId: string, period: PhxLogPeriod): Observable<PhxLogLine> {
     const { since, until } = boundsOf(period);
     return followLog(since === undefined ? { id } : { id, since }, until, {
       retried: this.retried,

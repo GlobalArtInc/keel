@@ -627,7 +627,7 @@ describe('the screen of a stack', () => {
     expect(find('.mode')).not.toBeNull();
     component.mode.set('changes');
     await settle(fixture);
-    expect(find('keel-diff')).not.toBeNull();
+    expect(find('phx-diff')).not.toBeNull();
     expect(find('phx-code-editor')).toBeNull();
   });
 

@@ -5,13 +5,14 @@ import type { Missing } from '../cluster/cluster';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
 import { OBJECT_KEYS } from '../object/object';
 import { KEYS } from '../workload/workload';
+import { injectAside } from './aside';
 import { KubeEventTableComponent, type EventRow } from './event-table.component';
 
 @Component({
   selector: 'keel-kube-events-panel',
   imports: [KubeEventTableComponent, KubeUnavailableComponent, PhxPanelComponent],
   template: `
-    <phx-panel>
+    <phx-panel [plain]="beside">
       @if (leftOut(); as text) {
         <p class="closed left-out">{{ text }}</p>
         @if (editable()) {
@@ -68,6 +69,7 @@ export class KubeEventsPanelComponent {
 
   private readonly i18n = inject(KeelI18n);
 
+  protected readonly beside = injectAside() !== null;
   protected readonly keys = KEYS;
   protected readonly editLabel = OBJECT_KEYS.editCluster;
 

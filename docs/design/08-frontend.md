@@ -54,8 +54,6 @@ cross-bumping six to eight separate npm packages. The whole library is released 
 | `@globalart/keel/client`   | `call()`, list adapter, download and upload, SSE, notifications and problems, auth and idempotency, dates | yes  |
 | `@globalart/keel/forms`    | schema + `ui` to a reactive form; pages, conditions, wizard       | yes     |
 | `@globalart/keel/renderer` | renderers by `kind`, the object renderer; view registry with generic fallback | yes |
-| `@globalart/keel/log`      | a live log: search, period, pause, wrap, download                 | yes     |
-| `@globalart/keel/diff`     | the difference of two texts, line by line                         | yes     |
 | `@globalart/keel/terminal` | a terminal over a byte stream the host provides                   | yes     |
 | `@globalart/keel/shell`    | `bootstrapKeel()`, layout, navigation, login, theme, system screens | yes   |
 | `@globalart/keel/testing`  | mock client, principal fixtures, Storybook decorators, Playwright | yes     |
@@ -1058,30 +1056,14 @@ work at once on closing; what the panel showed stays inert and unchanged until t
 unsaved input is not asked about again, and it is then destroyed. A row opened in that time cuts the
 movement short.
 
-### `/log`, `/diff` and `/terminal`
+### `/terminal`
 
-Three widgets that know nothing about a product. Containers, Kubernetes and the console of a virtual
-machine place them on their own screens, each is an entry point of its own so that a screen pays
-only for what it shows, and their labels are `keel.log.*`, `keel.diff.*` and `keel.terminal.*`.
+A widget that knows nothing about a product. Containers, Kubernetes and the console of a virtual
+machine place it on their own screens, it is an entry point of its own so that a screen pays only
+for what it shows, and its labels are `keel.terminal.*`. A live log and a comparison of two texts
+are `phx-log-view` of `@globalart/phoenix-ui/log` and `phx-diff` of `@globalart/phoenix-ui/diff`,
+labelled by `phx.*`; the renderer of a stream loads the log in a `@defer` block.
 
-- `keel-log` takes `lines`, an observable of `{ time?, source?, level?, text }` or of arrays of
-  them, and `state`, one of `live`, `waiting`, `ended` and `broken`; a source that completes or
-  fails says so itself. A broken log offers Retry, which leaves as the `retry` output, and `waiting`
-  is how the host says that it is connecting again. An ended log has nothing to pause. It asks for
-  nothing: a chosen period leaves as the `period` output and the host answers with a new `lines`.
-  Lines are gathered and drawn once per frame, the last 10 000 are kept, one line is kept up to
-  16 384 characters, ANSI and other control sequences are removed, invisible and direction-changing
-  characters are spelled out (`<U+202E>`), and only the rows around the visible ones are in the
-  document. Download and Copy give what is shown, cut lines marked as such. `levels` names the
-  choices of the level filter, `all`, `warn` and `error` unless the host asks for others.
-- `keel-diff` takes `before`, `after`, `language` (`yaml` is coloured, anything else is plain),
-  `marks` of `{ line, tone, text }` against the lines of `after`, and `mode`, `whole` or `changes`
-  with three lines around each. `reveal(line)` scrolls to a line, opening the whole file when the
-  line is hidden. A side over 256 KiB, or two sides more than 3 000 line edits apart, are not
-  compared: `after` is shown whole, with the reason. At most 5 000 lines are drawn, and the widget
-  says out of how many. A change past that opens `changes`, the changed lines left out of the view
-  are counted, and `reveal(line)` moves the drawn lines to the one asked for. Two sides that differ
-  only in line endings are reported as such.
 - `keel-terminal` takes a `KeelDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
   signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is
   the host's, and so is the session: the widget never closes it on its own. xterm.js is loaded when

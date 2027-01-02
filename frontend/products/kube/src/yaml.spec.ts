@@ -178,7 +178,7 @@ describe('the YAML of a workload', () => {
     });
 
     expect(sent(WORKLOAD_YAML_CHECK)).toEqual([{ id: HEALTHY.id, version: '41', text: EDITED }]);
-    expect(find('keel-diff')).not.toBeNull();
+    expect(find('phx-diff')).not.toBeNull();
     expect(find('.changes .others')?.textContent).toContain('kube.workload.view.yaml.others');
     expect(find('.changes .more')?.textContent).toContain('kube.workload.view.yaml.shown');
     expect(find('.changes .pods')).not.toBeNull();
@@ -344,7 +344,7 @@ describe('the YAML of a workload', () => {
     client.held[0].complete();
     await settle(fixture);
 
-    expect(find('keel-diff')).toBeNull();
+    expect(find('phx-diff')).toBeNull();
     expect(find('button.apply-change')).toBeNull();
   });
 
