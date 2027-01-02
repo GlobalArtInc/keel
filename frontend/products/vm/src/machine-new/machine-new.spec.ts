@@ -102,15 +102,15 @@ async function render(
       [FORM]: forms,
       'vm.machine.image.options': ok({
         data: [
-          { value: DEBIAN, label: 'debian-13' },
-          { value: UBUNTU, label: 'ubuntu-26.04' },
+          { value: DEBIAN, label: 'Debian 13', hint: 'x86_64' },
+          { value: UBUNTU, label: 'Ubuntu 26.04', hint: 'x86_64' },
         ],
         more: false,
       }),
       'vm.image.list': ok({
         data: [
-          { id: DEBIAN, family: 'debian', version: '13' },
-          { id: UBUNTU, family: 'ubuntu', version: '26.04' },
+          { id: DEBIAN, family: 'debian', version: '2027-01-02' },
+          { id: UBUNTU, family: 'ubuntu', version: '2027-01-02' },
         ],
         total: 2,
       }),
@@ -210,6 +210,20 @@ describe('the screen of a new machine', () => {
     dialog?.querySelector('button[phxbutton="primary"]')?.dispatchEvent(new Event('click'));
     await settle(page.fixture);
     expect(replace).toHaveBeenCalledWith({ screen: 'vm.machine.get', params: { id: MACHINE } });
+  });
+
+  it('names the system by the image and not by the day it was downloaded', async () => {
+    const page = await render(ok({}));
+    const titles = [...page.element.querySelectorAll('.image__title')].map((title) =>
+      title.textContent?.trim(),
+    );
+    expect(titles).toEqual(['Debian 13', 'Ubuntu 26.04']);
+    expect(page.find('aside')?.textContent).toContain('Debian 13');
+    const size = page.i18n.t('vm.machine.unit.gib', { number: '4' });
+    expect(page.find('[data-hint="diskGib"]')?.textContent).toContain(
+      page.i18n.t('vm.machine.new.minDisk', { image: 'Debian 13', size }),
+    );
+    expect(page.element.textContent).not.toContain('2027-01-02');
   });
 
   it('tells an administrator what is free on the node that would be taken', async () => {
