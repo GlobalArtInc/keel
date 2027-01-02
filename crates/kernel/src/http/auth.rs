@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axum::extract::{FromRequestParts, Request, State};
-use axum::http::header::{ACCEPT_LANGUAGE, AUTHORIZATION, COOKIE, ORIGIN, USER_AGENT};
+use axum::extract::rejection::RawPathParamsRejection;
+use axum::extract::{FromRequestParts, RawPathParams, Request, State};
+use axum::http::header::{
+    ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, USER_AGENT,
+};
 use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap, Method};
 use axum::middleware::Next;
@@ -20,6 +23,7 @@ use super::Shared;
 use super::cookie;
 use super::live::{Live, Resolvers};
 use super::proxy;
+use super::raw::{self, MULTIPART, Takes};
 use super::reply;
 use crate::grants;
 use crate::loader::REQUIRED_LANGUAGE;
@@ -70,7 +74,15 @@ const SEC_FETCH_DEST: &str = "sec-fetch-dest";
 const CROSS_SITE: &str = "cross-site";
 const SAME_SITE: &str = "same-site";
 const NAVIGATE: &str = "navigate";
+const NO_CORS: &str = "no-cors";
 const DOCUMENT: &str = "document";
+const REPORT: &str = "report";
+const UNSCRIPTED_TYPES: [&str; 4] = [
+    "application/csp-report",
+    "application/reports+json",
+    "application/x-www-form-urlencoded",
+    "text/plain",
+];
 const BEARER: &str = "bearer ";
 
 pub fn guest(lang: &str) -> Principal {
@@ -94,6 +106,7 @@ pub fn guest(lang: &str) -> Principal {
 pub(super) async fn authenticate(
     State(state): State<Arc<Shared>>,
     live: Live,
+    path: Result<RawPathParams, RawPathParamsRejection>,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -104,8 +117,11 @@ pub(super) async fn authenticate(
     let trusted = &state.options.trusted_proxies;
     let trusted_peer = proxy::is_trusted(proxy::peer(request.extensions()), trusted);
     let authority = proxy::authority(headers, request.uri(), trusted_peer);
+    let takes = path.map_or(Takes::Parameters, |path| raw::takes(&live, &path));
+    let delivered = credential.is_none() && takes == Takes::Anything;
     if !matches!(credential, Some(Credential::Bearer(_)))
-        && cross_site(request.method(), headers, authority)
+        && (cross_site(request.method(), headers, authority)
+            || (!delivered && unscripted(request.method(), headers, takes)))
     {
         return reply::error(KeelError::forbidden("keel.error.cross_site"), &request_id);
     }
@@ -370,8 +386,8 @@ fn session_cookie(headers: &HeaderMap) -> Option<&str> {
 }
 
 pub(super) fn cross_site(method: &Method, headers: &HeaderMap, authority: Option<&str>) -> bool {
-    if fetched_from(headers, CROSS_SITE)
-        || (fetched_from(headers, SAME_SITE) && !top_level_navigation(method, headers))
+    if lists(headers, SEC_FETCH_SITE, CROSS_SITE)
+        || (lists(headers, SEC_FETCH_SITE, SAME_SITE) && !top_level_navigation(method, headers))
     {
         return true;
     }
@@ -381,12 +397,29 @@ pub(super) fn cross_site(method: &Method, headers: &HeaderMap, authority: Option
     }
 }
 
-fn fetched_from(headers: &HeaderMap, site: &str) -> bool {
+fn unscripted(method: &Method, headers: &HeaderMap, takes: Takes) -> bool {
+    if *method == Method::GET || *method == Method::HEAD {
+        return false;
+    }
+    let typed = |kind: &str| lists(headers, CONTENT_TYPE.as_str(), kind);
+    lists(headers, SEC_FETCH_DEST, REPORT)
+        || lists(headers, SEC_FETCH_MODE, NAVIGATE)
+        || lists(headers, SEC_FETCH_MODE, NO_CORS)
+        || UNSCRIPTED_TYPES.into_iter().any(typed)
+        || (takes != Takes::Files && typed(MULTIPART))
+}
+
+fn lists(headers: &HeaderMap, name: &str, expected: &str) -> bool {
     headers
-        .get_all(SEC_FETCH_SITE)
+        .get_all(name)
         .iter()
         .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
-        .any(|member| member.trim_ascii().eq_ignore_ascii_case(site.as_bytes()))
+        .filter_map(|member| member.split(|byte| *byte == b';').next())
+        .any(|member| {
+            member
+                .trim_ascii()
+                .eq_ignore_ascii_case(expected.as_bytes())
+        })
 }
 
 fn top_level_navigation(method: &Method, headers: &HeaderMap) -> bool {
@@ -643,6 +676,37 @@ mod tests {
             HeaderValue::from_bytes(b"\xff, same-site").expect("an opaque value"),
         );
         assert!(cross_site(&Method::GET, &unreadable, Some("panel.example")));
+    }
+
+    #[test]
+    fn a_request_a_page_sends_without_a_script_is_told_by_its_type_mode_or_destination() {
+        let told = |takes: Takes, pairs: &[(&'static str, &'static str)]| {
+            unscripted(&Method::POST, &headers(pairs), takes)
+        };
+        for pair in [
+            ("content-type", "Text/Plain;charset=UTF-8"),
+            ("content-type", "application/json, text/plain"),
+            ("sec-fetch-mode", "cors, no-cors"),
+            ("sec-fetch-dest", "report"),
+        ] {
+            assert!(told(Takes::Parameters, &[pair]), "{pair:?}");
+            assert!(told(Takes::Files, &[pair]), "{pair:?}");
+            assert!(
+                !unscripted(&Method::GET, &headers(&[pair]), Takes::Parameters),
+                "{pair:?}"
+            );
+        }
+        let files = [("content-type", "multipart/form-data; boundary=x")];
+        assert!(told(Takes::Parameters, &files));
+        assert!(told(Takes::Anything, &files));
+        assert!(!told(Takes::Files, &files));
+        let scripted = [
+            ("content-type", "application/json"),
+            ("sec-fetch-mode", "cors"),
+            ("sec-fetch-dest", "empty"),
+        ];
+        assert!(!told(Takes::Parameters, &scripted));
+        assert!(!told(Takes::Parameters, &[]));
     }
 
     #[test]

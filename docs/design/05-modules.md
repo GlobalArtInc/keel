@@ -289,9 +289,10 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   credential as on any route and hands the handler an `EndpointRequest` with the principal, the raw
   body, the query and the headers without the credential, and runs neither the guards nor the
   audit of the pipeline, so the endpoint authenticates and checks access itself and may answer a
-  guest. It exists for traffic between installations that a function cannot carry: the hook of
-  `peers`, which a delivery's HMAC signature authenticates, and its pull feed, which answers the
-  peer token of a link alone ([07-ecosystem.md](07-ecosystem.md)).
+  guest; with the session cookie a `POST` is held to the types of body a script alone can send
+  ([10-contracts.md](10-contracts.md)). It exists for traffic between installations that a function
+  cannot carry: the hook of `peers`, which a delivery's HMAC signature authenticates, and its pull
+  feed, which answers the peer token of a link alone ([07-ecosystem.md](07-ecosystem.md)).
 - Custom views, `r.view("hosting.file-manager", ViewSpec { access, menu })`: a screen
   without a descriptor but with access rules for the menu; the registrar checks the
   module prefix of the name and refuses a second view or function under it, and `menu`, an

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::multipart::{Field, Multipart, MultipartError};
-use axum::extract::{FromRequest, Path, Query, Request, State};
+use axum::extract::{FromRequest, Path, Query, RawPathParams, Request, State};
 use axum::http::header::{
     ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE,
 };
@@ -30,11 +30,36 @@ use crate::registry::Function;
 
 const NO_STORE: &str = "no-store";
 const OCTET_STREAM: &str = "application/octet-stream";
-const MULTIPART: &str = "multipart/form-data";
+pub(super) const MULTIPART: &str = "multipart/form-data";
 
 pub const BODY_NOT_MULTIPART_KEY: &str = "keel.error.body_not_multipart";
 pub const PART_UNKNOWN_KEY: &str = "keel.error.part_unknown";
 pub const PART_REPEATED_KEY: &str = "keel.error.part_repeated";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Takes {
+    Parameters,
+    Files,
+    Anything,
+}
+
+pub(super) fn takes(live: &Live, path: &RawPathParams) -> Takes {
+    let part = |wanted: &str| {
+        path.iter()
+            .find(|(key, _)| *key == wanted)
+            .map(|(_, value)| value)
+    };
+    let (Some(module), Some(name)) = (part("module"), part("name")) else {
+        return Takes::Parameters;
+    };
+    if endpoint(live, module, name, EndpointMethod::Post).is_some() {
+        return Takes::Anything;
+    }
+    match resolve(live, module, name) {
+        Some(function) if function.def().kind() == Kind::Upload => Takes::Files,
+        _ => Takes::Parameters,
+    }
+}
 
 pub(super) async fn get(
     State(state): State<Arc<Shared>>,
