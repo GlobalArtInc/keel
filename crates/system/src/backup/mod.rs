@@ -9,6 +9,7 @@ mod list;
 mod restore;
 pub mod schedule;
 pub mod storage;
+pub mod unfinished;
 
 use keel_sdk::prelude::*;
 use keel_sdk::system::{Backups, TaskRunner};
@@ -78,6 +79,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .i18n("ru", include_str!("../../i18n/backup/ru.json"));
     storage::register(r);
     schedule::register(r);
+    unfinished::register(r);
     Ok(())
 }
 

@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 
 use keel_kernel::backup::{
     BackupError, Created, DataKey, Note, PASSPHRASE_VARIABLE, Passphrase, Request, Restore, Site,
+    Unfinished,
 };
 use keel_kernel::instance::SECRET_KEY_FILE;
 use keel_kernel::loader::{BootError, Sections};
 use keel_kernel::secret::Key;
 use keel_kernel::{Config, Storage};
-use keel_sdk::system::{BackupLeftOut, BackupManifest};
+use keel_sdk::system::{BackupLeftOut, BackupManifest, RestoreFault};
 use zeroize::Zeroizing;
 
 use crate::error::Error;
@@ -105,6 +106,39 @@ impl Runtime {
         requested_by: &str,
     ) -> Result<Restored, BackupCliError> {
         refuse_while_running(config).await?;
+        let base = base_of(config).await?;
+        Unfinished::begin(&config.data_dir, archive, base)?;
+        self.restore_begun(config, archive, passphrase, requested_by)
+            .await
+    }
+
+    async fn restore_begun(
+        &self,
+        config: &Config,
+        archive: &Path,
+        passphrase: Option<&Passphrase>,
+        requested_by: &str,
+    ) -> Result<Restored, BackupCliError> {
+        let restored = self
+            .restore_archive(config, archive, passphrase, requested_by)
+            .await;
+        let kept = match &restored {
+            Ok(_) => Unfinished::forget(&config.data_dir),
+            Err(error) => Unfinished::fail(&config.data_dir, fault_of(error)),
+        };
+        if let Err(unkept) = kept {
+            tracing::error!(error = %unkept, "how the restore ended could not be kept");
+        }
+        restored
+    }
+
+    async fn restore_archive(
+        &self,
+        config: &Config,
+        archive: &Path,
+        passphrase: Option<&Passphrase>,
+        requested_by: &str,
+    ) -> Result<Restored, BackupCliError> {
         let restore = Restore::open(archive, &config.data_dir)?;
         let outcome = self
             .restore_opened(config, &restore, passphrase, requested_by)
@@ -157,6 +191,9 @@ impl Runtime {
             let loaded = restore
                 .database(storage.db(), file_key.as_ref(), site.contributions())
                 .await?;
+            if let Err(unkept) = Unfinished::replaced(&config.data_dir) {
+                tracing::error!(error = %unkept, "that the database is replaced could not be kept");
+            }
             let files = restore.files(&config.data_dir, &config.file)?;
             let sources = restore
                 .sources(
@@ -212,45 +249,83 @@ impl Runtime {
     }
 
     pub(crate) async fn restore_pending(&self, config: &Config) -> Result<(), Error> {
-        if let Some(request) = Request::consume(&config.data_dir).map_err(BootError::from)? {
-            tracing::warn!(
-                archive = %request.archive.display(),
-                requested_by = %request.requested_by,
-                "a restore request is pending; restoring before the start"
-            );
-            let restored = self
-                .restore(config, &request.archive, None, &request.requested_by)
-                .await
-                .map_err(|error| match error {
-                    BackupCliError::Runtime(error) => *error,
-                    BackupCliError::Backup(error) => Error::Boot(BootError::Restore(error)),
-                    other => Error::Boot(BootError::Restore(BackupError::Archive {
-                        path: request.archive.clone(),
-                        reason: other.to_string(),
-                    })),
-                })?;
-            tracing::info!(
-                archive = %request.archive.display(),
-                tables = restored.note.tables,
-                "{RESTORE_BOOT} restored the archive the request named"
-            );
-            for left in &restored.config_left_out {
-                tracing::warn!("{left}");
+        tell_of_restored(config)?;
+        if matches!(Request::pending(&config.data_dir), Ok(None)) {
+            return Ok(());
+        }
+        refuse_while_running(config).await?;
+        let base = base_of(config).await?;
+        match Unfinished::take(&config.data_dir, base) {
+            Ok(Some(request)) => self.restore_requested(config, &request).await?,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                if let Err(unkept) = Unfinished::fail(&config.data_dir, error.fault()) {
+                    tracing::error!(error = %unkept, "why the restore did not begin could not be kept");
+                }
+                return Err(BootError::from(error).into());
             }
         }
-        if let Some(note) = Note::consume(&config.data_dir).map_err(BootError::from)? {
-            tracing::info!(
-                archive = %note.archive.display(),
-                keel = %note.keel,
-                requested_by = %note.requested_by,
-                tables = note.tables,
-                data_key = %note.data_key,
-                enabled = %note.changes(),
-                "the installation was restored from a backup; the enabled set changed: {}",
-                note.changes()
-            );
+        tell_of_restored(config)
+    }
+
+    async fn restore_requested(&self, config: &Config, request: &Request) -> Result<(), Error> {
+        tracing::warn!(
+            archive = %request.archive.display(),
+            requested_by = %request.requested_by,
+            "a restore request is pending; restoring before the start"
+        );
+        let restored = self
+            .restore_begun(config, &request.archive, None, &request.requested_by)
+            .await
+            .map_err(|error| match error {
+                BackupCliError::Runtime(error) => *error,
+                BackupCliError::Backup(error) => Error::Boot(BootError::Restore(error)),
+                other => Error::Boot(BootError::Restore(BackupError::Archive {
+                    path: request.archive.clone(),
+                    reason: other.to_string(),
+                })),
+            })?;
+        tracing::info!(
+            archive = %request.archive.display(),
+            tables = restored.note.tables,
+            "{RESTORE_BOOT} restored the archive the request named"
+        );
+        for left in &restored.config_left_out {
+            tracing::warn!("{left}");
         }
         Ok(())
+    }
+}
+
+fn tell_of_restored(config: &Config) -> Result<(), Error> {
+    let Some(note) = Note::consume(&config.data_dir).map_err(BootError::from)? else {
+        return Ok(());
+    };
+    Unfinished::forget(&config.data_dir).map_err(BootError::from)?;
+    tracing::info!(
+        archive = %note.archive.display(),
+        keel = %note.keel,
+        requested_by = %note.requested_by,
+        tables = note.tables,
+        data_key = %note.data_key,
+        enabled = %note.changes(),
+        "the installation was restored from a backup; the enabled set changed: {}",
+        note.changes()
+    );
+    Ok(())
+}
+
+async fn base_of(config: &Config) -> Result<Option<i64>, Error> {
+    let storage = Storage::connect(config).await?;
+    let base = Unfinished::base_of(storage.db()).await;
+    storage.close().await?;
+    Ok(base.map_err(BootError::from)?)
+}
+
+fn fault_of(error: &BackupCliError) -> RestoreFault {
+    match error {
+        BackupCliError::Backup(error) => error.fault(),
+        _ => RestoreFault::Other,
     }
 }
 

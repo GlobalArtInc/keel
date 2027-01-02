@@ -4,6 +4,8 @@ use serde_json::Value;
 
 const SEPARATOR: char = ',';
 const RECORD_END: &str = "\r\n";
+const FORMULA: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
+const TEXT_MARK: char = '\'';
 
 pub struct Csv;
 
@@ -16,10 +18,18 @@ impl Csv {
         }
     }
 
+    pub fn inert(text: &str) -> Cow<'_, str> {
+        if text.starts_with(FORMULA) && !is_number(text) {
+            Cow::Owned(format!("{TEXT_MARK}{text}"))
+        } else {
+            Cow::Borrowed(text)
+        }
+    }
+
     pub fn cell(value: &Value) -> String {
         match value {
             Value::Null => String::new(),
-            Value::String(text) => text.clone(),
+            Value::String(text) => Self::inert(text).into_owned(),
             Value::Bool(flag) => flag.to_string(),
             Value::Number(number) => number.to_string(),
             Value::Array(_) | Value::Object(_) => value.to_string(),
@@ -46,6 +56,14 @@ impl Csv {
     }
 }
 
+fn is_number(text: &str) -> bool {
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
+    [whole, fraction]
+        .iter()
+        .all(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -65,6 +83,32 @@ mod tests {
             "id,\"title, long\",x\r\n"
         );
         assert_eq!(Csv::record(Vec::<&str>::new()), "\r\n");
+    }
+
+    #[test]
+    fn a_text_that_starts_like_a_formula_stays_a_text_and_a_number_stays_a_number() {
+        for (text, cell) in [
+            ("=SUM(1,1)", "\"'=SUM(1,1)\""),
+            ("+cmd", "'+cmd"),
+            ("-2+3", "'-2+3"),
+            ("@SUM(1)", "'@SUM(1)"),
+            ("\t=1", "'\t=1"),
+            ("\r=1", "\"'\r=1\""),
+            ("1=1", "1=1"),
+            ("'=1", "'=1"),
+            ("-12.50", "-12.50"),
+            ("+79990000000", "+79990000000"),
+            ("-1.2.3", "'-1.2.3"),
+            ("-1.", "'-1."),
+            ("+", "'+"),
+        ] {
+            assert_eq!(
+                Csv::record([Csv::cell(&json!(text)).as_str()]),
+                format!("{cell}\r\n")
+            );
+        }
+        assert_eq!(Csv::cell(&json!(-42)), "-42");
+        assert_eq!(Csv::cell(&json!(-1.5)), "-1.5");
     }
 
     #[test]

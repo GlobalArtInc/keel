@@ -20,6 +20,11 @@ const PASSWORD: &str = "correct-horse-battery";
 const PASSPHRASE: &str = "the passphrase of the rehearsal";
 const SOURCE_FILE: &str = "notes.txt";
 const RESTORED_FILE: &str = "probe-restored.txt";
+const REQUEST: &str = "restore.request";
+const UNFINISHED: &str = "restore.unfinished";
+const POLLS: usize = 100;
+const POLL_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
+const OPEN_PROBLEMS: &str = "SELECT concat_ws('|', key, severity, params_json->>'archive', params_json->>'error', params_json->>'name') FROM notify_problem WHERE cleared_at IS NULL AND source = 'backup.restore.state'";
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 struct Title {
@@ -435,6 +440,30 @@ async fn titles_of(site: &Site) -> Vec<String> {
     site.database
         .rows("SELECT title FROM probe_item ORDER BY title")
         .await
+}
+
+async fn assert_told(running: &Running, site: &Site, expected: &str) {
+    let mut told = Vec::new();
+    for _ in 0..POLLS {
+        let mut client = Client::connect(running.socket())
+            .await
+            .expect("the socket accepts the owner");
+        client
+            .call_as(
+                "cron.job.run",
+                json!({ "id": "notify.problems.poll" }),
+                None,
+                CallOptions::default(),
+            )
+            .await
+            .expect("the socket answers");
+        told = site.database.rows(OPEN_PROBLEMS).await;
+        if told == [expected] {
+            return;
+        }
+        tokio::time::sleep(POLL_PAUSE).await;
+    }
+    panic!("{expected} is not the open problem: {told:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -981,6 +1010,141 @@ async fn a_backup_source_contribution_lands_in_the_archive_and_comes_back() {
     assert!(kv.contains(&"instance_id".to_owned()), "{kv:?}");
     assert!(kv.contains(&"secret_key".to_owned()), "{kv:?}");
     restored.stop().await.expect("the target stops");
+    target.finish().await;
+    source.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_that_fails_is_told_after_the_start_and_is_not_tried_again() {
+    let source = site().await;
+    let runtime = source
+        .runtime()
+        .module(&keel_system::cron::MODULE)
+        .module(&keel_system::notify::MODULE)
+        .module(&keel_system::backup::MODULE);
+    let target = site().await;
+    for (site, is_source) in [(&source, true), (&target, false)] {
+        assert_eq!(
+            site.cli(runtime.clone(), &["product", "enable", "probe"])
+                .await,
+            ExitCode::SUCCESS
+        );
+        let running = runtime.start(&site.config).await.expect("the site starts");
+        if is_source {
+            enrol_alice(&running).await;
+        }
+        running.stop().await.expect("the site stops");
+    }
+    let archive = source.archive("site.tar.zst");
+    let backup = ["backup", "--out", archive.to_str().expect("utf-8")];
+    assert_eq!(
+        source.cli(runtime.clone(), &backup).await,
+        ExitCode::SUCCESS
+    );
+    let request = target.config.data_dir.join(REQUEST);
+    let unfinished = target.config.data_dir.join(UNFINISHED);
+    let ask = |archive: &Path| {
+        let asked = json!({ "archive": archive, "requested_by": "alice" });
+        std::fs::write(&request, asked.to_string()).expect("the request is written");
+    };
+
+    ask(&target.archive("gone.tar.zst"));
+    let mut away = target.config.clone();
+    let elsewhere = target
+        .database
+        .url()
+        .replace(target.database.name(), "keel_away");
+    away.database = keel_kernel::DatabaseUrl::parse(&elsewhere).expect("a url");
+    assert!(runtime.start(&away).await.is_err());
+    assert!(
+        request.exists() && !unfinished.exists(),
+        "the request waits for the database"
+    );
+    assert!(runtime.start(&target.config).await.is_err());
+    assert!(!request.exists() && unfinished.exists());
+    let running = runtime
+        .start(&target.config)
+        .await
+        .expect("the previous database serves");
+    assert_told(
+        &running,
+        &target,
+        "backup.restore.problem.unchanged|warning|gone.tar.zst|backup.restore.fault.file",
+    )
+    .await;
+    assert!(titles_of(&target).await.is_empty());
+    running.stop().await.expect("the target stops");
+
+    let full = target.config.data_dir.join(format!("{UNFINISHED}.partial"));
+    std::fs::create_dir(&full).expect("a directory where the mark is written");
+    ask(&archive);
+    assert!(runtime.start(&target.config).await.is_err());
+    assert!(!request.exists() && unfinished.exists());
+    let running = runtime
+        .start(&target.config)
+        .await
+        .expect("the previous database still serves");
+    assert_told(
+        &running,
+        &target,
+        "backup.restore.problem.unchanged|warning|site.tar.zst|backup.restore.fault.file",
+    )
+    .await;
+    assert!(titles_of(&target).await.is_empty());
+    running.stop().await.expect("the target stops");
+    std::fs::remove_dir(&full).expect("the mark may be written again");
+
+    let blocked = target.config.data_dir.join(RESTORED_FILE);
+    std::fs::create_dir(&blocked).expect("a directory where the source writes its file");
+    let restore = ["restore", archive.to_str().expect("utf-8")];
+    assert_eq!(
+        target.cli(runtime.clone(), &restore).await,
+        ExitCode::FAILURE
+    );
+    let running = runtime
+        .start(&target.config)
+        .await
+        .expect("the restored database serves");
+    assert_told(
+        &running,
+        &target,
+        "backup.restore.problem.half|critical|site.tar.zst|backup.restore.fault.source|probe.notes",
+    )
+    .await;
+    assert_eq!(titles_of(&target).await, ["alpha", "beta"]);
+    running.stop().await.expect("the target stops");
+
+    ask(&target.archive("gone.tar.zst"));
+    assert!(runtime.start(&target.config).await.is_err());
+    let running = runtime
+        .start(&target.config)
+        .await
+        .expect("the restored database still serves");
+    assert_told(
+        &running,
+        &target,
+        "backup.restore.problem.half|critical|gone.tar.zst|backup.restore.fault.file",
+    )
+    .await;
+    running.stop().await.expect("the target stops");
+
+    std::fs::remove_dir(&blocked).expect("the source may write again");
+    assert_eq!(
+        target.cli(runtime.clone(), &restore).await,
+        ExitCode::SUCCESS
+    );
+    assert!(!unfinished.exists(), "a restore that ended leaves no mark");
+    for is_asked in [false, true] {
+        if is_asked {
+            ask(&archive);
+        }
+        let running = runtime
+            .start(&target.config)
+            .await
+            .expect("the target starts");
+        assert!(!unfinished.exists(), "a restore that ended is not told");
+        running.stop().await.expect("the target stops");
+    }
     target.finish().await;
     source.finish().await;
 }

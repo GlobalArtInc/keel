@@ -1007,7 +1007,10 @@ the user `keel`, which the installer's `0750 root:keel` makes the rule, the arch
 tree lands under `/var/lib/keel/backups/<archive>.etc/` and the command says so: `agent.yaml` is
 root's policy and root copies it. `keel ctl backup.restore archive=<name>` from the screen or the
 socket checks the archive and writes `/var/lib/keel/restore.request`; `keel serve` consumes the
-request before it opens its port, so the restore runs at the next restart. `hack/backup-vm.sh`
+request before it opens its port, so the restore runs at the next restart. A restore that fails there
+is not tried again: the next start shows a problem on the dashboard and notifies the administrators,
+with the reason and with the database that serves now, and the journal of `keel.service` holds the
+whole error. `hack/backup-vm.sh`
 rehearses the round trip on two machines: `take` on the first, `restore` on the second, with
 the second factor checked by hand afterwards.
 

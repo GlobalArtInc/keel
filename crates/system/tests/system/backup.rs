@@ -7,14 +7,18 @@ use keel_sdk::serde_json;
 use keel_sdk::system::BackupManifest;
 use keel_sdk::types::TaskState;
 use keel_system::backup::schedule::STATE;
+use keel_system::backup::unfinished::{PROBLEM_HALF, PROBLEM_UNCHANGED};
 use keel_system::backup::{
     APPLY, CREATE, ERROR_NAME, ERROR_NOT_FOUND, LIST, MENU_PATH, MODULE, RESTORE,
 };
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Reply, Who, tokio};
 
+use crate::notify::{boot_of, messages, run_poll};
+
 const WAIT: Duration = Duration::from_secs(30);
 const DOWNLOAD_ROUTE: &str = "/api/v1/x/task/download";
+const OPEN: &str = "SELECT key FROM notify_problem WHERE cleared_at IS NULL";
 
 async fn boot() -> Harness {
     Harness::new()
@@ -414,5 +418,71 @@ async fn backup_restore_checks_the_named_archive_and_writes_the_restore_request(
         .map(|node| node.path())
         .collect();
     assert!(menu.contains(&MENU_PATH), "{menu:?}");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_unfinished_restore_is_a_problem_at_home_and_a_notification_to_the_administrator() {
+    let harness = boot().await;
+    let mark = harness.data_dir().join("restore.unfinished");
+    let base: i64 = harness
+        .database()
+        .rows("SELECT pg_relation_filenode('keel_kv')::text")
+        .await[0]
+        .parse()
+        .expect("a number");
+    let now = harness.clock().now();
+    let leave = |at: chrono::DateTime<chrono::Utc>, base: i64, fault: Value| {
+        let text = json!({
+            "archive": "/var/lib/keel/backups/site.tar.zst",
+            "at": at,
+            "base": base,
+            "is_base_new": null,
+            "fault": fault,
+        });
+        std::fs::write(&mark, text.to_string()).expect("the mark is written");
+    };
+    run_poll(&harness).await;
+    assert!(harness.database().rows(OPEN).await.is_empty());
+
+    leave(now, base, Value::Null);
+    run_poll(&harness).await;
+    assert_eq!(harness.database().rows(OPEN).await, [PROBLEM_UNCHANGED]);
+    let home = boot_of(&harness, Who::Admin).await;
+    assert_eq!(home["problems"]["open"], json!(1), "{}", home["problems"]);
+    let told = messages(&harness, Who::Admin).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with("notify.problem.raised warning"),
+        "{told:?}"
+    );
+    assert!(messages(&harness, Who::A1).await.is_empty());
+
+    std::fs::remove_file(&mark).expect("the mark is there");
+    run_poll(&harness).await;
+    assert!(harness.database().rows(OPEN).await.is_empty());
+    assert_eq!(
+        messages(&harness, Who::Admin).await.len(),
+        2,
+        "the end of a problem is told"
+    );
+    leave(now, base, Value::Null);
+    run_poll(&harness).await;
+    assert_eq!(harness.database().rows(OPEN).await, [PROBLEM_UNCHANGED]);
+    leave(now - chrono::Duration::days(8), base, Value::Null);
+    run_poll(&harness).await;
+    assert!(harness.database().rows(OPEN).await.is_empty());
+    assert_eq!(
+        messages(&harness, Who::Admin).await.len(),
+        3,
+        "a problem that only grew old is not told as solved"
+    );
+    leave(
+        now,
+        base + 1,
+        json!({ "kind": "source", "name": "dns.zonefiles" }),
+    );
+    run_poll(&harness).await;
+    assert_eq!(harness.database().rows(OPEN).await, [PROBLEM_HALF]);
     harness.finish().await;
 }

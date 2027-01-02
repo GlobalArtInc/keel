@@ -335,7 +335,7 @@ impl Writer {
                     if self.worded.contains(column)
                         && let Some(text) = worded(&self.messages, cell)
                     {
-                        *cell = text;
+                        *cell = Csv::inert(&text).into_owned();
                     }
                 }
                 Csv::record(cells.iter().map(String::as_str))
@@ -375,6 +375,29 @@ mod tests {
         assert_eq!(
             writer(ExportFormat::Csv).line(&mut None, row.clone()),
             "No answer: late,host.error.timeout\r\n"
+        );
+        let (json, _) = Json::begin();
+        assert_eq!(
+            writer(ExportFormat::Json).line(&mut Some(json), row.clone()),
+            format!("\n{row}")
+        );
+    }
+
+    #[test]
+    fn a_worded_cell_that_starts_like_a_formula_is_a_text_in_csv_and_unchanged_in_json() {
+        let messages = json!({ "host": { "error": { "refused": "{reason}" } } });
+        let writer = |format| Writer {
+            format,
+            columns: vec!["error".to_owned(), "left".to_owned()],
+            labels: Vec::new(),
+            worded: BTreeSet::from(["error".to_owned()]),
+            messages: messages.as_object().unwrap().clone(),
+            picked: false,
+        };
+        let row = json!({ "error": "host.error.refused: =1+1", "left": -3 });
+        assert_eq!(
+            writer(ExportFormat::Csv).line(&mut None, row.clone()),
+            "'=1+1,-3\r\n"
         );
         let (json, _) = Json::begin();
         assert_eq!(
