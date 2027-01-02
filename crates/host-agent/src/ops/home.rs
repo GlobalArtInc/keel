@@ -1,3 +1,4 @@
+mod copy;
 mod walk;
 
 use std::fs::{File, OpenOptions};
@@ -27,6 +28,7 @@ use crate::protocol::{
     ERROR_ARGS, ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_IO, ERROR_NO_SPACE, ERROR_NOT_FOUND,
     ERROR_POLICY, Failure,
 };
+use copy::{Intake, room};
 use walk::{Stray, Walk};
 
 const PATH_LIMIT: usize = 4096;
@@ -156,18 +158,16 @@ pub(super) fn chmod(call: &Call<'_>, args: Chmod) -> Result<Value, Failure> {
 pub(super) fn read(call: &Call<'_>, args: Read) -> Result<Value, Failure> {
     let account = account(call, &args.user)?;
     let path = locate(&account, &args.path, Follow::Target)?;
-    let most = call.policy.download_bytes().to_string();
-    let argv = worker(call, &account, READ, &[&path, &most])?;
-    let keel = &call.policy.tools().keel;
     let bytes = capture_with(call, &args.dest, false, |file| {
-        settle(process::redirected(
-            keel,
-            &argv,
-            Stdio::null(),
-            file,
+        let mut copy = Intake::new(&file, call.policy.download_bytes(), &room)?;
+        let most = copy.limit().to_string();
+        settle(process::streamed(
+            &call.policy.tools().keel,
+            &worker(call, &account, READ, &[&path, &most])?,
             limit(call),
-        )?)
-        .map(drop)
+            &mut |bytes| copy.take(bytes),
+        )?)?;
+        copy.end()
     })?;
     Ok(json!({ "bytes": bytes }))
 }

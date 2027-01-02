@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{self, Cursor, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill, killpg};
 use nix::unistd::Pid;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::ioctl_fionbio;
 
 use crate::protocol::{ERROR_EXEC_FAILED, ERROR_IO, ERROR_TIMEOUT, ERROR_UNAVAILABLE, Failure};
 
@@ -26,6 +28,7 @@ enum Fault {
     Wait(io::Error),
     Timeout(Duration),
     Flood,
+    Refused(Failure),
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +38,7 @@ pub(crate) enum Stream {
 }
 
 type Watch<'w> = &'w mut dyn FnMut(Stream, &[u8]);
+type Take<'t> = &'t mut dyn FnMut(&[u8]) -> Result<(), Failure>;
 
 enum Event {
     Chunk(Stream, Vec<u8>),
@@ -100,6 +104,7 @@ pub(crate) fn run_until_gone(
         timeout,
         None,
         &mut |_, _| (),
+        None,
     )
     .map_err(|fault| failure(program, fault, not_run))
 }
@@ -138,6 +143,27 @@ where
         timeout,
         Some(KILL_WAIT),
         watch,
+        None,
+    )
+    .map_err(|fault| failure(program, fault, unavailable))
+}
+
+pub(crate) fn streamed(
+    program: &Path,
+    args: &[String],
+    timeout: Duration,
+    take: Take<'_>,
+) -> Result<Output, Failure> {
+    execute_watched(
+        command(program, args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+        None,
+        timeout,
+        Some(KILL_WAIT),
+        &mut |_, _| (),
+        Some(take),
     )
     .map_err(|fault| failure(program, fault, unavailable))
 }
@@ -267,7 +293,14 @@ fn execute(
     input: Option<Source>,
     timeout: Duration,
 ) -> Result<Output, Fault> {
-    execute_watched(command, input, timeout, Some(KILL_WAIT), &mut |_, _| ())
+    execute_watched(
+        command,
+        input,
+        timeout,
+        Some(KILL_WAIT),
+        &mut |_, _| (),
+        None,
+    )
 }
 
 fn execute_watched(
@@ -276,15 +309,25 @@ fn execute_watched(
     timeout: Duration,
     kill_wait: Option<Duration>,
     watch: Watch<'_>,
+    take: Option<Take<'_>>,
 ) -> Result<Output, Fault> {
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or_else(|| Fault::Wait(io::Error::other("the timeout does not fit the clock")))?;
-    let child = command.process_group(0).spawn().map_err(Fault::Start)?;
+    let mut child = command.process_group(0).spawn().map_err(Fault::Start)?;
     let Ok(raw) = i32::try_from(child.id()) else {
         return Err(Fault::Wait(abandoned(child)));
     };
     let group = Pid::from_raw(raw);
+    let passed = take.map_or(Ok(()), |take| match child.stdout.take() {
+        Some(pipe) => pass(pipe, deadline, timeout, take),
+        None => Err(Fault::Wait(io::Error::other(
+            "the process has no output to read",
+        ))),
+    });
+    if passed.is_err() {
+        terminate(group, false);
+    }
     let (sender, inbox) = mpsc::channel();
     let pending = match start(child, input, &sender) {
         Ok(pending) => pending,
@@ -294,6 +337,10 @@ fn execute_watched(
         }
     };
     drop(sender);
+    if let Err(fault) = passed {
+        reap(&inbox, kill_wait);
+        return Err(fault);
+    }
     let mut gathered = Gathered {
         pending,
         ..Gathered::default()
@@ -321,6 +368,38 @@ fn execute_watched(
         None => Err(Fault::Wait(io::Error::other(
             "the process ended without a status",
         ))),
+    }
+}
+
+fn pass(
+    mut pipe: ChildStdout,
+    deadline: Instant,
+    limit: Duration,
+    take: Take<'_>,
+) -> Result<(), Fault> {
+    ioctl_fionbio(&pipe, true).map_err(|errno| Fault::Wait(errno.into()))?;
+    let mut buffer = vec![0; CHUNK];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Fault::Timeout(limit));
+        }
+        let left =
+            Timespec::try_from(left).map_err(|error| Fault::Wait(io::Error::other(error)))?;
+        match poll(&mut [PollFd::new(&pipe, PollFlags::IN)], Some(&left)) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(errno) => return Err(Fault::Wait(errno.into())),
+        }
+        match pipe.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => take(&buffer[..read]).map_err(Fault::Refused)?,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) => {}
+            Err(error) => return Err(Fault::Wait(error)),
+        }
     }
 }
 
@@ -482,6 +561,7 @@ fn failure(
                 limit.as_secs()
             ),
         ),
+        Fault::Refused(failure) => failure,
         Fault::Flood => Failure::new(
             ERROR_IO,
             format!(
@@ -655,6 +735,48 @@ mod tests {
             "{}",
             failure.detail
         );
+    }
+
+    #[test]
+    fn a_stream_ends_at_its_refusal_and_at_the_timeout_even_when_only_a_descendant_holds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("tool");
+        let pid_file = dir.path().join("pid");
+        let args = [pid_file.display().to_string()];
+        let gone = || !alive(std::fs::read_to_string(&pid_file).unwrap().trim());
+
+        write_tool(&tool, "#!/bin/sh\necho $$ > \"$1\"\nexec cat /dev/zero\n");
+        let mut taken = 0;
+        let refused = streamed(&tool, &args, LIMIT, &mut |bytes| {
+            taken += bytes.len();
+            if taken > 1_000_000 {
+                Err(Failure::io("the copy", &io::Error::other("full")))
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+        assert_eq!(refused.detail, "the copy: full");
+        assert!(taken <= 1_000_000 + CHUNK, "{taken}");
+        assert!(gone());
+
+        for body in [
+            "printf part\nexec sleep 30\n",
+            "sleep 30 &\nprintf part\nexit 0\n",
+        ] {
+            write_tool(&tool, &format!("#!/bin/sh\necho $$ > \"$1\"\n{body}"));
+            let mut got = Vec::new();
+            let started = Instant::now();
+            let failure = streamed(&tool, &args, Duration::from_secs(1), &mut |bytes| {
+                got.extend_from_slice(bytes);
+                Ok(())
+            })
+            .unwrap_err();
+            assert_eq!(failure.key, ERROR_TIMEOUT, "{body}");
+            assert_eq!(got, b"part", "{body}");
+            assert!(started.elapsed() < Duration::from_secs(20), "{body}");
+            assert!(gone(), "{body}");
+        }
     }
 
     #[test]

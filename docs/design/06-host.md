@@ -827,16 +827,23 @@ bounds do. A file larger than `downloads.file_mb` of the policy is refused, and 
 leave the volume of the copy less than a tenth of its size free, where that tenth counts as at least
 1 GiB and at most 20 GiB.
 
-The worker asks for both before it copies a byte and then asks the volume for its free space again
-before every 8 MiB, so copies that run side by side, and whatever else fills the volume meanwhile,
-cannot pass the second bound together. It copies the size the file had when it was opened: what is
-appended to a log meanwhile is not part of the download. The holes of a sparse file are found with
-`SEEK_DATA`, take no room and stay holes in the copy; where the filesystem does not tell them, they
-are copied as zeros and count in full. The first bound counts the length of the file, holes and all,
-since that is what the client receives.
+The agent holds both itself. The worker, which runs as the account, only reads the file and sends its
+bytes, nothing but them, into a pipe; the agent writes the copy and counts what it has received, and
+at the bound it ends the worker, however much that still sends. It asks the volume for its free space
+before the first byte and again every 8 MiB, so copies that run side by side, and whatever else fills
+the volume meanwhile, cannot pass the second bound together. Zeros count like any other byte, since
+the client receives the holes of a sparse file too, and take no room: 64 KiB of nothing but zeros stay
+a hole in the copy. An end of the stream is the end of the file only when the worker then exits
+without an error, and a worker that is silent or slow is killed at the limit of the tool `keel`.
+Whatever goes wrong, the part is removed, and the account and the place of the copy are free again.
 
-A refusal is `host.error.no_space`, its detail the sizes in the words of `keel_types::copy::TooLarge`,
-and the staged part is removed. The file manager reads the two numbers back and answers
+The worker is told the bound and refuses a larger file before it sends a byte, so that the refusal
+can name the size. It sends the size the file had when it was opened: what is appended to a log
+meanwhile is not part of the download. When the agent ends a copy, the size it names is what it has
+received until then.
+
+A refusal is `host.error.no_space`, its detail the sizes in the words of `keel_types::copy::TooLarge`.
+The file manager reads the two numbers back and answers
 `hosting.file.error.too_large` with `path`, `size` and `limit`, both in whole mebibytes.
 
 The file manager removes a staged file when the operation on it has ended, well or not. A caller that
@@ -4118,7 +4125,9 @@ Impersonation is allowed only for uids in the range allotted to the installation
 account whose primary group lies in that range too; a lookup that answers another uid than the
 one asked is refused. The re-exec clears the environment, gives the program the fixed `PATH`,
 `LC_ALL=C` and the account's `HOME`, `USER` and `LOGNAME`, and starts it in `/`, and it changes
-credentials before the multi-threaded runtime is built.
+credentials before the multi-threaded runtime is built. A process the agent starts under the uid of
+an account gets no open file of the agent but the channel it is spoken to through, and for
+`host.home.write` the staged source, open for reading alone.
 
 The clients of the PostgreSQL cluster run as `keel-panel-pg` and `nobody`, system users outside the
 range that `agent-exec` refuses. The agent starts them through `setpriv` with `--no-new-privs`, in a
