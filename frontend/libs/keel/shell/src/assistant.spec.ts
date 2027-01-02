@@ -5,7 +5,12 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, BootPrincipal, Descriptor, Envelope, Messages } from '@globalart/keel/meta';
-import { KeelNavigation, KeelScreenComponent } from '@globalart/keel/renderer';
+import {
+  KEEL_WORKSPACE,
+  KeelNavigation,
+  KeelScreenComponent,
+  type KeelWorkspaceHost,
+} from '@globalart/keel/renderer';
 import {
   ASSISTANT_CREATE,
   ASSISTANT_LIST,
@@ -286,6 +291,47 @@ describe('assistant access', () => {
     expect(view.find('[data-certificate]').textContent).toContain(
       'auth.assistant.once.certificate',
     );
+  });
+
+  it('X and Cancel ask before typed input or a shown token is dropped, Done does not', async () => {
+    const confirmDiscard = jest.fn().mockResolvedValue(false);
+    const host: Partial<KeelWorkspaceHost> = {
+      activeId: () => null,
+      canLeave: () => true,
+      retitle: () => undefined,
+      confirmDiscard,
+    };
+    TestBed.configureTestingModule({ providers: [{ provide: KEEL_WORKSPACE, useValue: host }] });
+    const view = await render(ASSISTANT_CREATE, {
+      [ASSISTANT_OPTIONS]: ok({
+        data: [{ value: BOOT.principal?.id, label: 'owner' }],
+        more: false,
+      }),
+      [ASSISTANT_CREATE]: ok({ id: TOKEN_ID, token: 'kmt_secret' }),
+    });
+    const leave = jest.mocked(TestBed.inject(KeelNavigation).leave);
+    const press = async (selector: string): Promise<void> => {
+      view.find(selector).click();
+      await view.settle();
+    };
+    const name = view.find<HTMLInputElement>('keel-field[data-field="name"] input');
+    name.value = 'desk';
+    name.dispatchEvent(new Event('input'));
+    await view.settle();
+
+    await press('button.cancel');
+    await press('phx-form-sheet .header__close');
+    expect(confirmDiscard).toHaveBeenCalledTimes(2);
+
+    await press('button.save');
+    await press('keel-assistant-issued .header__close');
+    expect(confirmDiscard).toHaveBeenCalledTimes(3);
+    expect(leave).not.toHaveBeenCalled();
+
+    await press('keel-assistant-issued button.done');
+    expect(confirmDiscard).toHaveBeenCalledTimes(3);
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(view.unsaved()).toBe(false);
   });
 
   it('says that a token was issued when the form is closed before it arrives', async () => {

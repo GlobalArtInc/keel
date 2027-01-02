@@ -26,6 +26,7 @@ import {
 } from '@globalart/keel/forms';
 import type { CallError, Choice, Descriptor, Envelope } from '@globalart/keel/meta';
 import {
+  KEEL_WORKSPACE,
   KeelNavigation,
   RETRY_KEY,
   describeError,
@@ -109,10 +110,17 @@ const MINUTE_MS = 60_000;
   ],
   template: `
     @if (issued(); as token) {
-      <keel-assistant-issued [issued]="token" (done)="close()" />
+      <keel-assistant-issued
+        [issued]="token"
+        [canClose]="confirmClose"
+        (closed)="close()"
+        (done)="finish()"
+      />
     }
     @if (sheet(); as sheet) {
       <phx-form-sheet
+        #form
+        [canClose]="confirmClose"
         [title]="title()"
         [loading]="sheet.form.pending()"
         (closed)="close()"
@@ -219,7 +227,7 @@ const MINUTE_MS = 60_000;
             type="button"
             class="cancel"
             [disabled]="sheet.form.pending()"
-            (click)="close()"
+            (click)="form.requestClose()"
           >
             {{ cancelLabel() }}
           </button>
@@ -342,6 +350,7 @@ export class KeelAssistantFormComponent {
   private readonly descriptors = inject(KeelDescriptors);
   private readonly navigation = inject(KeelNavigation);
   private readonly toasts = inject(PhxToastService);
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly widgets = injectKeelWidgets();
   private readonly held = signal<AssistantFormState>({ phase: 'loading' });
   private readonly token = signal<IssuedToken | null>(null);
@@ -352,6 +361,7 @@ export class KeelAssistantFormComponent {
   private byHand = false;
   private written = 0;
   private destroyed = false;
+  private finished = false;
 
   readonly state = this.held.asReadonly();
   readonly issued = this.token.asReadonly();
@@ -401,6 +411,9 @@ export class KeelAssistantFormComponent {
   protected readonly cancelLabel = computed(() => this.i18n.t(CANCEL_KEY));
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));
 
+  protected readonly confirmClose = (): boolean | Promise<boolean> =>
+    !this.unsaved() || (this.workspace?.confirmDiscard?.() ?? true);
+
   constructor() {
     this.load();
     inject(DestroyRef).onDestroy(() => {
@@ -410,7 +423,8 @@ export class KeelAssistantFormComponent {
   }
 
   unsaved(): boolean {
-    return this.token() !== null || (this.sheet()?.form.group.dirty ?? false);
+    const shown = this.token() !== null && !this.finished;
+    return shown || (this.sheet()?.form.group.dirty ?? false);
   }
 
   load(): void {
@@ -474,6 +488,11 @@ export class KeelAssistantFormComponent {
 
   close(): void {
     this.navigation.leave();
+  }
+
+  finish(): void {
+    this.finished = true;
+    this.close();
   }
 
   protected createPrincipal(): void {

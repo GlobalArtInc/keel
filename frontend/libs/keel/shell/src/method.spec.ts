@@ -5,7 +5,12 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, Envelope, Messages } from '@globalart/keel/meta';
-import { KeelNavigation, KeelScreenComponent } from '@globalart/keel/renderer';
+import {
+  KEEL_WORKSPACE,
+  KeelNavigation,
+  KeelScreenComponent,
+  type KeelWorkspaceHost,
+} from '@globalart/keel/renderer';
 import {
   METHOD_CHECK,
   METHOD_CREATE,
@@ -187,6 +192,32 @@ describe('the sign-in method form of the shell', () => {
     await page.click('button.save');
     expect(page.leave).toHaveBeenCalled();
     expect(page.unsaved()).toBe(false);
+  });
+
+  it('X and Cancel ask before typed input is dropped', async () => {
+    const confirmDiscard = jest.fn().mockResolvedValue(false);
+    const host: Partial<KeelWorkspaceHost> = {
+      activeId: () => null,
+      canLeave: () => true,
+      retitle: () => undefined,
+      confirmDiscard,
+    };
+    TestBed.configureTestingModule({ providers: [{ provide: KEEL_WORKSPACE, useValue: host }] });
+    const page = await render(METHOD_UPDATE, { [METHOD_GET]: ok(STORED) }, { id: FIRST });
+
+    await page.click('button.cancel');
+    expect(confirmDiscard).not.toHaveBeenCalled();
+    expect(page.leave).toHaveBeenCalledTimes(1);
+
+    await page.type('name', 'Staff');
+    await page.click('button.cancel');
+    await page.click('phx-form-sheet .header__close');
+    expect(confirmDiscard).toHaveBeenCalledTimes(2);
+    expect(page.leave).toHaveBeenCalledTimes(1);
+
+    confirmDiscard.mockResolvedValue(true);
+    await page.click('button.cancel');
+    expect(page.leave).toHaveBeenCalledTimes(2);
   });
 
   it('a refusal that arrives after the form was left is told in a toast', async () => {
