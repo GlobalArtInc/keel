@@ -5,7 +5,7 @@ use keel::sdk::sea_orm::{
 };
 
 use super::{Effects, begin, commit, finish, granted};
-use crate::{database, limit, login};
+use crate::{database, databases, limit, login};
 
 fn database_dropping() -> Condition {
     database::Column::State
@@ -66,8 +66,9 @@ impl Effects {
         if !database::dropping(&row) {
             return commit(tx).await;
         }
+        let grantees = databases::grantees(&tx, &row.id).await?;
         let dropped = road
-            .drop_database(&row.name, row.owner_role.as_deref(), &[])
+            .drop_database(&row.name, row.owner_role.as_deref(), &grantees)
             .await;
         match &dropped {
             Ok(()) => {
@@ -96,7 +97,6 @@ impl Effects {
             .col_expr(database::Column::State, Expr::value(database::STATE_ERROR))
             .col_expr(database::Column::Error, Expr::value(error.key()))
             .col_expr(database::Column::Detail, Expr::value(detail))
-            .col_expr(database::Column::OnHost, Expr::value(Some(true)))
             .col_expr(database::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(database::Column::Id.eq(id))
             .filter(database_dropping())
@@ -190,7 +190,6 @@ impl Effects {
             .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
             .col_expr(login::Column::Error, Expr::value(error.key()))
             .col_expr(login::Column::Detail, Expr::value(detail))
-            .col_expr(login::Column::OnHost, Expr::value(Some(true)))
             .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(login::Column::Id.eq(id))
             .filter(login_dropping())

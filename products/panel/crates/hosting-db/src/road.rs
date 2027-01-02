@@ -19,6 +19,7 @@ const GONE: &str = "hosting.database.error.server_gone";
 const LANES: &str = "hosting.database.error.lanes";
 const HOST_EXISTS: &str = "host.error.exists";
 const HOST_POLICY: &str = "host.error.policy";
+const HOST_GONE: &str = "host.error.not_found";
 const CLIENT_TAKEN: &str = "dbclient.error.exists";
 const CLIENT_GONE: &str = "dbclient.error.not_found";
 const NOTHING_MADE: [&str; 14] = [
@@ -233,6 +234,20 @@ impl Road {
         Ok(())
     }
 
+    async fn run_drop(&self, name: &str, statement: &Statement<'_>) -> Result<()> {
+        match self.run(statement).await {
+            Err(missing) if missing.key() == HOST_GONE => {
+                tracing::info!(
+                    name,
+                    server = self.server.as_str(),
+                    "what was being dropped was no longer on this server"
+                );
+                Ok(())
+            }
+            dropped => dropped,
+        }
+    }
+
     pub(crate) async fn create_database(&self, name: &str) -> Result<()> {
         match &self.way {
             Way::Agent { .. } => {
@@ -291,7 +306,8 @@ impl Road {
                         );
                     }
                 }
-                self.run(&Statement::DatabaseDrop { database: name }).await
+                self.run_drop(name, &Statement::DatabaseDrop { database: name })
+                    .await
             }
             Way::Network { client, target } => {
                 let dropped = client.drop_database(target, name, owner).await?;
@@ -382,7 +398,10 @@ impl Road {
 
     pub(crate) async fn drop_login(&self, name: &str, databases: &[String]) -> Result<()> {
         match &self.way {
-            Way::Agent { .. } => self.run(&Statement::UserDrop { user: name }).await,
+            Way::Agent { .. } => {
+                self.run_drop(name, &Statement::UserDrop { user: name })
+                    .await
+            }
             Way::Network { client, target } => {
                 if self.engine == Engine::Postgresql {
                     for database in databases {

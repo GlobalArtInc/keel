@@ -13,7 +13,7 @@ use keel::sdk::serde_json;
 use keel::sdk::system::{LimitSource, SecretCipher, Texts};
 use keel::types::list::{FilterOp, FilterValue};
 use keel_dbclient::api::{Database, DbClient, Login};
-use keel_host::api::Origin;
+use keel_host::api::{HostExecutor, Origin};
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
 use crate::component::servers_off;
@@ -39,6 +39,7 @@ const REASON_GONE: &str = "hosting.database.adopt.reason.gone";
 const REASON_HIDDEN: &str = "hosting.database.adopt.reason.hidden";
 const REASON_NAME: &str = "hosting.database.adopt.reason.name";
 const REASON_LOCAL: &str = "hosting.database.adopt.reason.local";
+const REASON_LEFT: &str = "hosting.database.adopt.reason.left";
 const REASON_FOREIGN: &str = "hosting.database.adopt.reason.foreign";
 const REASON_OWNER_FOREIGN: &str = "hosting.database.adopt.reason.owner_foreign";
 const REASON_OTHER_DATABASE: &str = "hosting.database.adopt.reason.other_database";
@@ -49,6 +50,7 @@ const NOTICE_REFUSED_LOGIN: &str = "hosting.database.adopt.notice.refused_login"
 const NOTICE_OVER_DATABASES: &str = "hosting.database.adopt.notice.over_databases";
 const NOTICE_OVER_LOGINS: &str = "hosting.database.adopt.notice.over_logins";
 const NOTE_FAILED: &str = "hosting.database.unassigned.note.failed";
+const NOTE_LOGINS: &str = "hosting.database.unassigned.note.logins";
 const ERROR_LOCAL: &str = "hosting.database.adopt.error.local";
 const ERROR_CHOOSE: &str = "hosting.database.error.owner";
 const ERROR_CHANGED: &str = "hosting.database.server.error.changed";
@@ -66,6 +68,7 @@ const ADOPT_WAIT: Duration = Duration::from_secs(4);
 const LIST_AT_ONCE: usize = 4;
 const ID_MAX: usize = 64;
 const MAX_NAMES: usize = 200;
+const NAMED_LOGINS: usize = 20;
 const SERVER_ID: &str = "serverId";
 const NAME: &str = "name";
 const OWNER_KEY: &str = "owner";
@@ -206,9 +209,24 @@ impl ListSource for Listing {
             servers,
             rows,
             mut notes,
+            heard,
         } = gathered(call, wanted.as_ref()).await?;
         let texts = call.require::<dyn Texts>()?;
         let lang = call.principal().lang.as_str();
+        if let Some(here) = servers.iter().find(|row| row.via == VIA_AGENT && heard) {
+            let logins = left_logins(call, here).await?;
+            if !logins.is_empty() {
+                notes.push(servers::say(
+                    texts.as_ref(),
+                    lang,
+                    NOTE_LOGINS,
+                    json!({
+                        "name": servers::shown_name(texts.as_ref(), lang, here),
+                        "logins": shortened(&logins),
+                    }),
+                ));
+            }
+        }
         let reason = |key: &str| servers::say(texts.as_ref(), lang, key, json!({}));
         let mut rows = filtered(rows, query)?;
         sort(&mut rows, query);
@@ -239,6 +257,12 @@ struct Gathered {
     servers: Vec<server::Model>,
     rows: Vec<Unassigned>,
     notes: Vec<String>,
+    heard: bool,
+}
+
+struct Answer {
+    databases: Vec<Database>,
+    ours: HashSet<String>,
 }
 
 async fn gathered<P>(call: &Call<P>, wanted: Option<&BTreeSet<String>>) -> Result<Gathered> {
@@ -265,6 +289,7 @@ async fn gathered<P>(call: &Call<P>, wanted: Option<&BTreeSet<String>>) -> Resul
     let reason = |key: &str| servers::say(texts.as_ref(), lang, key, json!({}));
     let mut rows = Vec::new();
     let mut notes = Vec::new();
+    let mut heard = false;
     let asked: Vec<_> = servers
         .iter()
         .filter(|row| wanted.is_none_or(|wanted| wanted.contains(&row.id)))
@@ -275,8 +300,8 @@ async fn gathered<P>(call: &Call<P>, wanted: Option<&BTreeSet<String>>) -> Resul
         .collect();
     let answers: Vec<_> = stream::iter(asked).buffered(LIST_AT_ONCE).collect().await;
     for (row, answer) in answers {
-        let found = match answer {
-            Ok(found) => found,
+        let Answer { databases, ours } = match answer {
+            Ok(answer) => answer,
             Err(failure) if wanted.is_none() && row.via == VIA_AGENT => {
                 tracing::debug!(
                     detail = detail_of(&failure),
@@ -297,13 +322,16 @@ async fn gathered<P>(call: &Call<P>, wanted: Option<&BTreeSet<String>>) -> Resul
                 continue;
             }
         };
+        heard |= row.via == VIA_AGENT;
         let here: HashSet<&str> = kept
             .iter()
             .filter(|(server, _)| *server == row.id)
             .map(|(_, name)| name.as_str())
             .collect();
-        for database in loose(&Place::of(row.clone())?, &own, &here, found) {
-            let refusal = if row.via == VIA_AGENT {
+        for database in loose(&Place::of(row.clone())?, &own, &here, databases) {
+            let refusal = if ours.contains(&database.name) {
+                Some(REASON_LEFT)
+            } else if row.via == VIA_AGENT {
                 Some(REASON_LOCAL)
             } else if !valid_name(&database.name) {
                 Some(REASON_NAME)
@@ -330,7 +358,46 @@ async fn gathered<P>(call: &Call<P>, wanted: Option<&BTreeSet<String>>) -> Resul
         servers,
         rows,
         notes,
+        heard,
     })
+}
+
+async fn left_logins<P>(call: &Call<P>, here: &server::Model) -> Result<Vec<String>> {
+    let host = call.require::<dyn HostExecutor>()?;
+    let origin = Origin::new(PRODUCT, call.principal(), call.request_id());
+    let listed = match bounded(LIST_WAIT, survey::agent_logins(host.as_ref(), origin)).await {
+        Ok(listed) => listed,
+        Err(unread) => {
+            tracing::warn!(
+                error = unread.key(),
+                detail = detail_of(&unread),
+                "the database users of this server were not listed, so none left behind is named"
+            );
+            return Ok(Vec::new());
+        }
+    };
+    let kept: Vec<String> = login::Entity::find()
+        .select_only()
+        .column(login::Column::Name)
+        .filter(login::Column::ServerId.eq(here.id.as_str()))
+        .into_tuple()
+        .all(call.db())
+        .await?;
+    Ok(listed.there().filter(|name| !kept.contains(name)).collect())
+}
+
+fn shortened(names: &[String]) -> String {
+    let shown = names
+        .iter()
+        .take(NAMED_LOGINS)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > NAMED_LOGINS {
+        format!("{shown}, …")
+    } else {
+        shown
+    }
 }
 
 async fn offered(call: &Call<OptionsQuery>) -> Result<Choices> {
@@ -355,6 +422,7 @@ async fn offered(call: &Call<OptionsQuery>) -> Result<Choices> {
         servers,
         mut rows,
         notes,
+        ..
     } = gathered(call, None).await?;
     for note in notes {
         tracing::warn!(note, "a database server offered no databases to take over");
@@ -973,13 +1041,19 @@ async fn chosen(call: &Call<Adopt>, value: &str) -> Result<HostingUser> {
     }
 }
 
-async fn found_on(ways: &Ways, row: &server::Model, origin: Origin) -> Result<Vec<Database>> {
+async fn found_on(ways: &Ways, row: &server::Model, origin: Origin) -> Result<Answer> {
     if row.via == VIA_AGENT {
         let listed = bounded(LIST_WAIT, survey::agent_list(ways.host.as_ref(), origin)).await?;
-        return Ok(listed.outside());
+        return Ok(Answer {
+            databases: listed.found(),
+            ours: listed.ours().map(|found| found.name.clone()).collect(),
+        });
     }
     let target = servers::target(row, ways.cipher.as_ref())?;
-    bounded(LIST_WAIT, ways.client.databases(&target)).await
+    Ok(Answer {
+        databases: bounded(LIST_WAIT, ways.client.databases(&target)).await?,
+        ours: HashSet::new(),
+    })
 }
 
 fn loose(

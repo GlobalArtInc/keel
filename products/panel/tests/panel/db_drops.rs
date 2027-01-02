@@ -177,6 +177,72 @@ async fn a_network_database_keeps_its_row_until_the_drop_is_answered_and_a_faile
 }
 
 #[tokio::test]
+async fn what_is_deleted_on_this_server_stays_in_sight_until_mariadb_answers_and_can_be_deleted_again()
+ {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let shop = json!({ "name": "hp_alice_shop" });
+    let base = made(&harness, Who::A1, CREATE, shop.clone()).await;
+    state_of(&harness, "hosting_database", &base, "active").await;
+    let app = json!({ "name": "hp_alice_app", "password": PASSWORD });
+    let login = made(&harness, Who::A1, USER_CREATE, app.clone()).await;
+    state_of(&harness, LOGINS, &login, "active").await;
+    let wanted = [
+        (
+            "hosting_database",
+            DELETE,
+            &base,
+            CREATE,
+            &shop,
+            "hosting.database.error.exists",
+        ),
+        (
+            LOGINS,
+            USER_DELETE,
+            &login,
+            USER_CREATE,
+            &app,
+            "hosting.database.error.user_exists",
+        ),
+    ];
+    for (table, delete, id, create, params, taken) in wanted {
+        let ask = async || {
+            let deleted = harness.call(Who::A1, delete, json!({ "ids": [id] })).await;
+            assert_eq!(data(&deleted)["deleted"], json!(1), "{table}");
+        };
+        site.stop("mariadb");
+        ask().await;
+        answered(&harness, table, id, "error host.error.exec_failed true").await;
+        let early = harness.call(Who::A1, create, params.clone()).await;
+        assert_eq!(
+            refused(&early),
+            (
+                ErrorCode::Validation,
+                taken.to_owned(),
+                Some("name".to_owned())
+            )
+        );
+
+        site.start("mariadb");
+        site.hold("mariadb");
+        ask().await;
+        eventually("the agent drops it", async || site.held("mariadb")).await;
+        assert_eq!(
+            answer(&harness, table, id).await,
+            "pending hosting.database.error.dropping true"
+        );
+        ask().await;
+        site.release("mariadb");
+        gone_from(&harness, table, id).await;
+        let after = made(&harness, Who::A1, create, params.clone()).await;
+        state_of(&harness, table, &after, "active").await;
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn an_edit_keeps_the_rights_it_does_not_name_and_refuses_a_login_that_failed() {
     let site = Site::new();
     let harness = panel(&site).await;

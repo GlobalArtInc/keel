@@ -13,6 +13,7 @@ pub(crate) const STATE_ERROR: &str = "error";
 pub(crate) const ORIGIN_CREATED: &str = "created";
 pub(crate) const ORIGIN_ADOPTED: &str = "adopted";
 pub(crate) const DROPPING: &str = "hosting.database.error.dropping";
+pub(crate) const STILL_MADE: &str = "coalesce(on_host, NULLIF(state <> 'error', false))";
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -89,7 +90,7 @@ pub(crate) fn sends_drop(row: &Model) -> bool {
     }
     match row.on_host {
         Some(made) => made,
-        None if row.state == STATE_ERROR => row.server_id == LOCAL,
+        None if row.state == STATE_ERROR || dropping(row) => row.server_id == LOCAL,
         None => row.state == STATE_ACTIVE,
     }
 }
@@ -140,6 +141,10 @@ mod tests {
         assert!(sent(LOCAL, "shop", STATE_ERROR, None));
         assert!(!sent("db1", "shop", STATE_ACTIVE, Some(false)));
         assert!(!sent("db1", "shop", STATE_PENDING, None));
+        assert!(!sent(LOCAL, "shop", STATE_PENDING, None));
+        let mut dropped = row(LOCAL, "shop", STATE_PENDING, None);
+        dropped.error = Some(DROPPING.to_owned());
+        assert!(sends_drop(&dropped));
         let mut adopted = row("db1", "shop", STATE_ACTIVE, Some(true));
         adopted.origin = ORIGIN_ADOPTED.to_owned();
         assert!(!sends_drop(&adopted));

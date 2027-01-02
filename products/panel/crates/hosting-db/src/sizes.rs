@@ -180,7 +180,7 @@ impl Attached {
         let db = run.db();
         let origin = Origin::installation(PRODUCT, &run.request_id());
         let host = self.effects.ways.host.as_ref();
-        let mut listed = bounded(SIZES_WAIT, survey::agent_list(host, origin)).await?;
+        let listed = bounded(SIZES_WAIT, survey::agent_list(host, origin)).await?;
         undumped::settle(&db, &listed, self.clock.now()).await?;
         let errand = Errand::installation(run.db(), &run.request_id());
         if let Err(unread) = self.effects.check_uncompared(&errand).await {
@@ -189,12 +189,9 @@ impl Attached {
                 "the database users of a restored panel were not looked up; the next hour looks them up"
             );
         }
-        let measured = std::mem::take(&mut listed.databases)
-            .into_iter()
-            .filter(|found| found.present != Some(false))
-            .map(|found| (found.name, found.bytes));
+        let measured = listed.ours().map(|found| (found.name.clone(), found.bytes));
         store(&db, &row.id, measured, self.clock.now()).await?;
-        unassigned::recount(&db, row, listed.outside()).await
+        unassigned::recount(&db, row, listed.found()).await
     }
 }
 

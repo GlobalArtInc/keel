@@ -18,7 +18,7 @@ use keel_hosting_users::api::HostingUser;
 use crate::choices::{self, RECOMPUTE, SCOPE_SERVER};
 use crate::database::DROPPING;
 use crate::databases::{
-    Batch, Deleted, MANAGE, NOT_ADMIN, OPTIONS, READ, SERVERS, USERS, networked, taken_or,
+    Batch, Deleted, MANAGE, NOT_ADMIN, OPTIONS, READ, SERVERS, USERS, taken_or,
 };
 use crate::grant::{ALL, completed};
 use crate::host::{CHANGE_OWNED, Change, Effects, Errand, Named, PASSWORD_AGAIN};
@@ -1031,7 +1031,6 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
         .lock_exclusive()
         .all(db)
         .await?;
-    let network = networked(db, rows.iter().map(|row| row.server_id.clone())).await?;
     let mut dropped = Dropped {
         deleted: 0,
         named: Vec::new(),
@@ -1051,7 +1050,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             }
             continue;
         }
-        if marking.is_some() && network.contains(&row.server_id) {
+        if marking.is_some() {
             dropped.marked.push(row.id);
             continue;
         }
@@ -1091,7 +1090,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             .col_expr(login::Column::State, Expr::value(login::STATE_PENDING))
             .col_expr(login::Column::Error, Expr::value(database::DROPPING))
             .col_expr(login::Column::Detail, Expr::value(Option::<String>::None))
-            .col_expr(login::Column::OnHost, Expr::value(Some(true)))
+            .col_expr(login::Column::OnHost, Expr::cust(database::STILL_MADE))
             .col_expr(login::Column::UpdatedAt, Expr::value(now))
             .filter(login::Column::Id.is_in(dropped.marked.iter().cloned()))
             .exec(db)

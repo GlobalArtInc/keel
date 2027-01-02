@@ -3,12 +3,14 @@ use std::os::unix::fs::PermissionsExt;
 
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
-use keel::types::ErrorCode;
+use keel::types::{ErrorCode, TaskState};
 use keel_testkit::{Who, tokio};
 
 use crate::db_live::{
     Recorder, Scene, by_server, names_of, postgres, reasons, refused, server_of, writes,
 };
+use crate::publish::account_deleted;
+use crate::stops::furnished;
 use crate::support::{Site, create, data, eventually, panel, rows, run_job, state_becomes};
 
 const UNASSIGNED: &str = "hosting.database.unassigned.list";
@@ -399,6 +401,71 @@ async fn databases_of_this_server_made_outside_the_panel_are_shown_and_never_tak
 
 pub(crate) fn hex(text: &str) -> String {
     text.bytes().map(|b| format!("{b:02X}")).collect()
+}
+
+#[tokio::test]
+async fn what_a_deleted_account_leaves_on_a_stopped_mariadb_is_shown_to_an_administrator() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    furnished(&harness).await;
+    let bytes = |kind: &str, name: &str| format!("keel-row\t{kind}\t{}\t4096\n", hex(name));
+    let databases = [
+        bytes("database", "hp_alice_wp"),
+        bytes("missing", "hp_alice_gone"),
+        bytes("unassigned", "legacy_shop"),
+    ];
+    let here = |name: &str, there: u8| {
+        let host = hex("localhost");
+        format!("keel-row\t{}\t{host}\t{there}\n", hex(name))
+    };
+    let logins = [here("hp_alice_app", 1), here("hp_alice_gone", 0)];
+    for (file, rows) in [
+        ("mariadb-databases", databases.concat()),
+        ("mariadb-logins", logins.concat()),
+    ] {
+        fs::write(site.path(file), format!("{rows}keel-end\n")).expect("an answer of MariaDB");
+    }
+    let listed = async || {
+        let listed = harness
+            .call(Who::Admin, UNASSIGNED, by_server("local", ""))
+            .await;
+        data(&listed).clone()
+    };
+    let notes = |page: &Value| page["notes"].as_array().map_or(0, Vec::len);
+    let before = listed().await;
+    assert_eq!(names_of(&before), ["legacy_shop - false"], "{before}");
+    assert_eq!(notes(&before), 1, "{before}");
+
+    site.stop("mariadb");
+    assert_eq!(account_deleted(&harness).await, TaskState::Done);
+    let left = "SELECT name FROM hosting_database UNION ALL SELECT name FROM hosting_database_user";
+    assert!(rows(&harness, left).await.is_empty());
+    eventually("the drops of the account are refused", async || {
+        let calls = site.calls();
+        ["DROP DATABASE", "DROP USER"].iter().all(|drop| {
+            calls
+                .iter()
+                .any(|call| call.starts_with(drop) && call.contains("hp_alice_"))
+        })
+    })
+    .await;
+    site.start("mariadb");
+
+    let after = listed().await;
+    assert_eq!(
+        names_of(&after),
+        ["hp_alice_wp - false", "legacy_shop - false"],
+        "{after}"
+    );
+    assert_ne!(
+        after["data"][0]["reason"], after["data"][1]["reason"],
+        "{after}"
+    );
+    assert_eq!(notes(&after), 2, "{after}");
+    run_job(&harness, SIZES).await;
+    let counted = harness.call(Who::Admin, COUNT, json!({})).await;
+    assert_eq!(data(&counted)["count"], json!(2));
+    harness.finish().await;
 }
 
 #[tokio::test]

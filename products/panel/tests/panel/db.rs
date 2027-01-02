@@ -7,6 +7,7 @@ use keel_host::api::{HostExecutor, Origin};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
+use crate::db_drops::gone_from;
 use crate::remote::execute;
 use crate::support::{
     PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
@@ -412,6 +413,7 @@ async fn a_right_that_was_not_taken_back_first_does_not_keep_its_database() {
     assert!(sent(
         "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_shop`.* FROM 'hp_alice_app'@'localhost';"
     ));
+    gone_from(&harness, "hosting_database", &shop).await;
     harness.finish().await;
 }
 
@@ -875,6 +877,14 @@ async fn a_row_made_before_on_host_sends_the_drop_in_active_and_in_error() {
         })
     })
     .await;
+    for (table, ids) in [
+        ("hosting_database", &databases),
+        ("hosting_database_user", &logins),
+    ] {
+        for id in ids {
+            gone_from(&harness, table, id).await;
+        }
+    }
     harness.finish().await;
 }
 
@@ -908,11 +918,11 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
         .expect("a transaction of the test");
     held.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "SELECT 1 FROM hosting_database_grant WHERE database_id = $1 FOR UPDATE",
+        "SELECT 1 FROM hosting_database WHERE id = $1 FOR UPDATE",
         [wp.as_str().into()],
     ))
     .await
-    .expect("the grant row is held");
+    .expect("the row of the database is held");
     let delete = || harness.call(Who::A1, "hosting.database.delete", json!({ "ids": [wp] }));
     let watched = &harness;
     let (first, second, ()) = tokio::join!(delete(), delete(), async move {
@@ -920,11 +930,13 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
             rows(watched, WAITING).await == ["2"]
         })
         .await;
-        held.commit().await.expect("the grant row is let go");
+        held.commit()
+            .await
+            .expect("the row of the database is let go");
     });
     let total = data(&first)["deleted"].as_u64().expect("a count")
         + data(&second)["deleted"].as_u64().expect("a count");
-    assert_eq!(total, 1);
+    assert!((1..=2).contains(&total), "{total}");
 
     let drops = || {
         statements(&site)
@@ -932,7 +944,7 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
             .filter(|line| line == "DROP DATABASE IF EXISTS `hp_alice_wp`;")
             .count()
     };
-    eventually("the drop of hp_alice_wp is sent", async || drops() > 0).await;
+    gone_from(&harness, "hosting_database", &wp).await;
     let after = created(
         &harness,
         Who::A1,

@@ -754,7 +754,7 @@ fn a_live_login_comes_back_with_its_former_password() {
 #[ignore = "needs root, setpriv and a MariaDB client in KEEL_TEST_MARIADB"]
 fn a_live_login_keeps_no_right_on_a_database_taken_from_it_or_dropped_at_any_address() {
     let live = Live::new();
-    let clean = "DROP DATABASE IF EXISTS keel_agent; DROP DATABASE IF EXISTS my_shop; DROP DATABASE IF EXISTS hp_shop; DROP USER IF EXISTS 'alice'@'localhost', 'alice'@'%', 'alice'@'10.0.0.7', 'bob'@'10.0.0.7', 'hp_alice'@'localhost';";
+    let clean = "DROP DATABASE IF EXISTS keel_agent; DROP DATABASE IF EXISTS my_shop; DROP DATABASE IF EXISTS hp_shop; DROP USER IF EXISTS 'alice'@'localhost', 'alice'@'%', 'alice'@'10.0.0.7', 'bob'@'10.0.0.7', 'carol'@'10.0.0.7', 'hp_alice'@'localhost';";
     live.root(clean);
     let bare = live.policy(", names: bare");
     let strict = live.policy("");
@@ -788,8 +788,22 @@ fn a_live_login_keeps_no_right_on_a_database_taken_from_it_or_dropped_at_any_add
         "a login not in the journal",
     );
     opened("alice", &["%", "10.0.0.7"]);
-    run(json!({ "statement": "database.drop", "database": "my_shop" }));
+    let dropped = json!({ "statement": "database.drop", "database": "my_shop" });
+    run(dropped.clone());
     assert_eq!(rights(), "");
+
+    let carol = json!({ "statement": "user.drop", "user": "carol" });
+    for (made, key) in [
+        ("", ERROR_NOT_FOUND),
+        (
+            "CREATE DATABASE my_shop; CREATE USER 'carol'@'10.0.0.7';",
+            ERROR_POLICY,
+        ),
+    ] {
+        live.root(made);
+        refused(live.run(&bare, dropped.clone()), key, "a database");
+        refused(live.run(&bare, carol.clone()), key, "a login");
+    }
 
     for args in [
         json!({ "statement": "database.create", "database": "hp_shop" }),

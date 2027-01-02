@@ -411,11 +411,21 @@ impl<'a> Scope<'a> {
         let name = self.name(value)?;
         let mut block = Block::default();
         if self.bare() {
-            block.refuse(
-                &self.journal.not_owned(DATABASE, name, ""),
-                NOT_OURS,
-                &self.not_ours(&format!("the database {name}")),
-            );
+            block
+                .refuse(
+                    &format!(
+                        "NOT {} AND NOT {}",
+                        Journal::known(DATABASE, name),
+                        Journal::database_exists(name)
+                    ),
+                    MISSING,
+                    &format!("the database {name} is not on the server"),
+                )
+                .refuse(
+                    &self.journal.not_owned(DATABASE, name, ""),
+                    NOT_OURS,
+                    &self.not_ours(&format!("the database {name}")),
+                );
         }
         block
             .then(self.journal.take_rights(&escaped(name), None))
@@ -522,7 +532,25 @@ impl<'a> Scope<'a> {
         let name = self.name(user)?;
         let mut block = Block::default();
         if self.bare() {
-            let hosts = self.hosts_of(name)?;
+            let hosts = self.hosts_held(name)?;
+            if hosts.is_empty() {
+                block
+                    .refuse(
+                        &format!(
+                            "NOT {} AND NOT {}",
+                            Journal::known(USER, name),
+                            Journal::login_exists(name)
+                        ),
+                        MISSING,
+                        &format!("the login {name} is not on the server"),
+                    )
+                    .refuse(
+                        "TRUE",
+                        NOT_OURS,
+                        &self.not_ours(&format!("the login {name}")),
+                    );
+                return self.apply(&block, None);
+            }
             block = self.on_hosts(name, &hosts);
             block
                 .then(format!("DROP USER IF EXISTS {};", accounts(name, &hosts)))
@@ -736,6 +764,14 @@ impl<'a> Scope<'a> {
     }
 
     fn hosts_of(&self, name: &str) -> Result<Vec<String>, Failure> {
+        let hosts = self.hosts_held(name)?;
+        if hosts.is_empty() {
+            return Err(Failure::policy(self.not_ours(&format!("the login {name}"))));
+        }
+        Ok(hosts)
+    }
+
+    fn hosts_held(&self, name: &str) -> Result<Vec<String>, Failure> {
         let output = self.read(&self.journal.hosts_read(name))?;
         let mut hosts = Vec::new();
         for row in rows(&output, 1)? {
@@ -749,9 +785,6 @@ impl<'a> Scope<'a> {
                 ));
             }
             hosts.push(host);
-        }
-        if hosts.is_empty() {
-            return Err(Failure::policy(self.not_ours(&format!("the login {name}"))));
         }
         Ok(hosts)
     }
@@ -1679,6 +1712,8 @@ mod tests {
             let drop = block_of(&calls[0]);
             let check = drop.find("IF NOT EXISTS (SELECT 1 FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'shop' AND `host` = '' AND `product` = 'panel') THEN SIGNAL SQLSTATE 'KA001'").unwrap();
             assert!(check < drop.find("DROP DATABASE IF EXISTS `shop`;").unwrap());
+            let absent = drop.find("IF NOT EXISTS (SELECT 1 FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'shop') AND NOT EXISTS (SELECT 1 FROM `information_schema`.`SCHEMATA` WHERE BINARY `SCHEMA_NAME` = BINARY 'shop') THEN SIGNAL SQLSTATE 'KA003'").unwrap();
+            assert!(absent < check);
             assert!(drop.contains("DROP USER IF EXISTS 'keel.definer.shop'@'localhost';"));
             assert!(drop.contains("REVOKE ALL PRIVILEGES ON `shop`.* FROM "));
             let grant = block_of(&calls[1]);
@@ -1788,6 +1823,17 @@ mod tests {
             .unwrap_err();
             assert_eq!(refused.key, ERROR_POLICY);
             assert_eq!(client.calls().len(), 5);
+            exec(
+                call,
+                statement(json!({ "statement": "user.drop", "user": "bob" })),
+            )
+            .unwrap();
+            let calls = client.calls();
+            assert_eq!(calls.len(), 7);
+            let drop = block_of(&calls[6]);
+            let absent = drop.find("WHERE `kind` = 'user' AND `name` = 'bob') AND NOT EXISTS (SELECT 1 FROM `mysql`.`global_priv` WHERE `User` = 'bob') THEN SIGNAL SQLSTATE 'KA003'").unwrap();
+            assert!(absent < drop.find("IF TRUE THEN SIGNAL SQLSTATE 'KA001'").unwrap());
+            assert!(!drop.contains("DROP USER"));
             std::fs::remove_file(client.dir.path().join("answer")).unwrap();
             let unread = exec(
                 call,

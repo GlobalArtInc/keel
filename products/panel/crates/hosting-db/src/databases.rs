@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::escape_like;
@@ -18,7 +16,7 @@ use crate::logins::{self, Asked, Fresh};
 use crate::names::{DATABASE_MAX, NAME, NAME_MAX, OWNER, owner_on};
 use crate::place::Place;
 use crate::release::RELEASE;
-use crate::server::{self, LOCAL, VIA_NETWORK};
+use crate::server::LOCAL;
 use crate::servers::DEFAULTS;
 use crate::unassigned::{COUNT as UNASSIGNED_COUNT, LIST as UNASSIGNED};
 use crate::{database, grant, limit, login};
@@ -501,21 +499,26 @@ pub(crate) struct Dropped {
     pub(crate) marked: Vec<String>,
 }
 
-pub(crate) async fn networked<C: ConnectionTrait>(
-    db: &C,
-    servers: impl IntoIterator<Item = String>,
-) -> Result<BTreeSet<String>> {
-    let ids: BTreeSet<String> = servers.into_iter().collect();
-    if ids.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    Ok(server::Entity::find()
-        .filter(server::Column::Id.is_in(ids))
-        .filter(server::Column::Via.eq(VIA_NETWORK))
+pub(crate) async fn grantees<C: ConnectionTrait>(db: &C, id: &str) -> Result<Vec<String>> {
+    let logins: Vec<String> = grant::Entity::find()
+        .filter(grant::Column::DatabaseId.eq(id))
         .all(db)
         .await?
         .into_iter()
-        .map(|row| row.id)
+        .map(|grant| grant.database_user_id)
+        .collect();
+    if logins.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(login::Entity::find()
+        .filter(login::Column::Id.is_in(logins))
+        .filter(login::Column::State.is_in([login::STATE_ACTIVE, login::STATE_SUSPENDED]))
+        .filter(login::not_refused())
+        .order_by_asc(login::Column::Name)
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|login| login.name)
         .collect())
 }
 
@@ -530,7 +533,6 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
         .lock_exclusive()
         .all(db)
         .await?;
-    let network = networked(db, rows.iter().map(|row| row.server_id.clone())).await?;
     let mut dropped = Dropped {
         deleted: 0,
         gone: Vec::new(),
@@ -546,31 +548,11 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             removed.push(row.id);
             continue;
         }
-        if marking.is_some() && network.contains(&row.server_id) {
+        if marking.is_some() {
             dropped.marked.push(row.id);
             continue;
         }
-        let logins: Vec<String> = grant::Entity::find()
-            .filter(grant::Column::DatabaseId.eq(row.id.as_str()))
-            .all(db)
-            .await?
-            .into_iter()
-            .map(|grant| grant.database_user_id)
-            .collect();
-        let grantees = if logins.is_empty() {
-            Vec::new()
-        } else {
-            login::Entity::find()
-                .filter(login::Column::Id.is_in(logins))
-                .filter(login::Column::State.is_in([login::STATE_ACTIVE, login::STATE_SUSPENDED]))
-                .filter(login::not_refused())
-                .order_by_asc(login::Column::Name)
-                .all(db)
-                .await?
-                .into_iter()
-                .map(|login| login.name)
-                .collect()
-        };
+        let grantees = grantees(db, &row.id).await?;
         removed.push(row.id);
         dropped.gone.push(Gone {
             server: row.server_id,
@@ -597,7 +579,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
                 database::Column::Detail,
                 Expr::value(Option::<String>::None),
             )
-            .col_expr(database::Column::OnHost, Expr::value(Some(true)))
+            .col_expr(database::Column::OnHost, Expr::cust(database::STILL_MADE))
             .col_expr(database::Column::UpdatedAt, Expr::value(now))
             .filter(database::Column::Id.is_in(dropped.marked.iter().cloned()))
             .exec(db)

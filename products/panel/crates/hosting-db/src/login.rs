@@ -133,7 +133,7 @@ pub(crate) fn sends_drop(row: &Model) -> bool {
     }
     match row.on_host {
         Some(made) => made,
-        None if row.state == STATE_ERROR => row.server_id == LOCAL,
+        None if row.state == STATE_ERROR || dropping(row) => row.server_id == LOCAL,
         None => exists(&row.state),
     }
 }

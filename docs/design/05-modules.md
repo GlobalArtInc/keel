@@ -2737,7 +2737,10 @@ the panel itself never appear (when the panel or the server cannot tell its iden
 the panel's name is hidden on every PostgreSQL), and a server that does not answer becomes a note.
 At most four servers are asked at a time.
 The databases of `local` are shown without "Take over": a request of the panel never writes into
-the journal of the agent. `hosting.database.adopt { server, names, owner, logins }` takes as `names`
+the journal of the agent. Those the journal holds and no row names, left by an account whose drops
+did not reach the server, stand there with a reason of their own and count in the number of the
+hourly job, and a note names the database users `user.list` still finds on the server without a row.
+An administrator removes both on the server. `hosting.database.adopt { server, names, owner, logins }` takes as `names`
 bare names or the keys of that list, `<server>/<name>`; `server` may be left out and is then the one
 of the keys, and keys of two servers are refused at `names` with `hosting.database.error.one_server`.
 The form picks `names` from `hosting.database.unassigned.options`, for administrators: the databases
@@ -2935,15 +2938,18 @@ whose objects no journal of the panel marks. The drop sends the owner the panel 
 login goes only once it owns nothing on its server (`hosting.database.error.owns` lists what is
 left). A login the server no longer has counts as dropped, once the server has listed its logins
 without it: the same key `dbclient.error.not_found` also stands for a missing maintenance
-database, and that one keeps the row. On a network server the row stays until the server answers:
-the deletion turns it
-`pending` with `hosting.database.error.dropping` and `on_host = true` under its lock, so it is
-neither granted, edited nor retried, and a second deletion adds nothing; the hook drops and then
-removes the row, and a failure leaves it `error` with `on_host = true` and the key, so it can be
-deleted again. A restart in between leaves `error` through `hosting.database.error.interrupted`, and
+database, and that one keeps the row. On this host `host.error.not_found` says the same of a
+database or a database user neither the journal nor the server holds, while `host.error.policy`, for
+a name that is there and is not ours, keeps the row. On every server the row stays until the server
+answers: the deletion turns it `pending` with `hosting.database.error.dropping` under its lock, so
+it is neither granted, edited nor retried, keeps its name taken, and a second deletion adds nothing;
+the hook drops and then removes the row, and a failure leaves it `error` with the key, so it can be
+deleted again. `on_host` turns `true`, save for a row in `error` with `NULL` on the local server,
+which keeps it: a drop that failed says nothing about whether the object is ours. A restart in
+between leaves `error` through `hosting.database.error.interrupted`, and
 it can be deleted again as well.
-The removal of an account does not wait: its rows go at once and the drops follow the commit, so
-what a server keeps shows among its unassigned databases.
+The removal of an account does not wait for a server on the network or on this host: its rows go at
+once and the drops follow the commit, so what a server keeps shows among its unassigned databases.
 
 A suspension or a resumption takes every login of the account the server may hold, whatever the
 state of its row, one being deleted included, save a login of a network server in `error` with

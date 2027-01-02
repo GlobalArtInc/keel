@@ -1418,7 +1418,8 @@ statement needs the rows of the same product: the database for `database.drop`, 
 takes the rights at every address the journal holds for the login;
 `grant` and `privileges.set` also refuse a login whose user name has an account or privileges at an
 address the journal does not hold for the product. A name the journal does not hold answers
-`host.error.policy` whatever it is.
+`host.error.policy` whatever it is, save in `database.drop` and `user.drop`: a name that neither a row
+of any product nor the server has answers `host.error.not_found`, as there is nothing left to drop.
 
 The check and the action are one compound statement, `BEGIN NOT ATOMIC ... END`, in one run of the
 client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`), `'KA002'`

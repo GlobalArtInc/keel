@@ -166,6 +166,13 @@ impl<'a> Journal<'a> {
         format!("NOT {}", self.owned(kind, name, host))
     }
 
+    pub(super) fn known(kind: &str, name: &str) -> String {
+        format!(
+            "EXISTS (SELECT 1 FROM {OWNED} WHERE `kind` = '{kind}' AND `name` = {})",
+            literal(name)
+        )
+    }
+
     pub(super) fn claim(&self, kind: &str, name: &str, host: &str) -> String {
         format!(
             "REPLACE INTO {OWNED} (`kind`, `name`, `host`, `product`) VALUES ('{kind}', {}, {}, {});",
