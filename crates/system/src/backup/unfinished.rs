@@ -1,4 +1,5 @@
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use keel_sdk::chrono::{DateTime, Duration, SecondsFormat, Utc};
 use keel_sdk::prelude::*;
@@ -19,7 +20,10 @@ const FAULT_STOPPED: &str = "backup.restore.fault.stopped";
 const KEPT: Duration = Duration::days(7);
 
 #[derive(Default)]
-pub(super) struct Watch(OnceLock<(Arc<dyn Backups>, Arc<dyn Clock>)>);
+pub(super) struct Watch {
+    parts: OnceLock<(Arc<dyn Backups>, Arc<dyn Clock>)>,
+    is_outdated: AtomicBool,
+}
 
 pub(super) fn register(r: &mut Registrar) {
     let watch = Arc::new(Watch::default());
@@ -29,28 +33,33 @@ pub(super) fn register(r: &mut Registrar) {
 pub(super) fn attached(ctx: &Context) -> Result<()> {
     let parts = (ctx.require::<dyn Backups>()?, ctx.require::<dyn Clock>()?);
     ctx.require::<Watch>()?
-        .0
+        .parts
         .set(parts)
         .map_err(|_| KeelError::internal("keel.error.internal"))
 }
 
 fn source(watch: Arc<Watch>) -> ProblemSource {
+    let told = watch.clone();
     ProblemSource::new(SOURCE, move |_| {
         let watch = watch.clone();
         async move {
             let (backups, clock) = watch
-                .0
+                .parts
                 .get()
                 .ok_or_else(|| KeelError::unavailable("keel.error.unavailable"))?;
             let unfinished = backups.unfinished_restore().await?;
-            Ok(unfinished
-                .map(|restore| raised(&restore, clock.now()))
+            let raise = unfinished
+                .as_ref()
+                .map(|restore| raised(restore, clock.now()))
                 .transpose()?
-                .flatten()
-                .into_iter()
-                .collect())
+                .flatten();
+            watch
+                .is_outdated
+                .store(unfinished.is_some() && raise.is_none(), Ordering::Relaxed);
+            Ok(raise.into_iter().collect())
         }
     })
+    .silent_when(move |_| told.is_outdated.load(Ordering::Relaxed))
 }
 
 fn raised(restore: &UnfinishedRestore, now: DateTime<Utc>) -> Result<Option<Raise>> {

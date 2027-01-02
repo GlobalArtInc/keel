@@ -1910,8 +1910,8 @@ words of the error, which may quote what the archive holds and are in the journa
 number of the file of `keel_kv`. A replaced table has another number, so the panel knows after any
 end of the process whether the database is the previous one or that of the archive.
 The source `backup.restore.state` turns the file into a problem on the dashboard with a notification
-to the administrators: `backup.restore.problem.unchanged`, a warning for a week, when the previous
-database serves, and `backup.restore.problem.half`, critical until a restore ends, when the database
+to the administrators: `backup.restore.problem.unchanged`, a warning for a week that then goes without
+a notification, when the previous database serves, and `backup.restore.problem.half`, critical until a restore ends, when the database
 of the archive serves while files or sources did not all come back.
 
 ## Observability

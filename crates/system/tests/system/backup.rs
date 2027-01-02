@@ -431,10 +431,11 @@ async fn an_unfinished_restore_is_a_problem_at_home_and_a_notification_to_the_ad
         .await[0]
         .parse()
         .expect("a number");
-    let leave = |base: i64, fault: Value| {
+    let now = harness.clock().now();
+    let leave = |at: chrono::DateTime<chrono::Utc>, base: i64, fault: Value| {
         let text = json!({
             "archive": "/var/lib/keel/backups/site.tar.zst",
-            "at": keel_sdk::chrono::Utc::now(),
+            "at": at,
             "base": base,
             "is_base_new": null,
             "fault": fault,
@@ -444,7 +445,7 @@ async fn an_unfinished_restore_is_a_problem_at_home_and_a_notification_to_the_ad
     run_poll(&harness).await;
     assert!(harness.database().rows(OPEN).await.is_empty());
 
-    leave(base, Value::Null);
+    leave(now, base, Value::Null);
     run_poll(&harness).await;
     assert_eq!(harness.database().rows(OPEN).await, [PROBLEM_UNCHANGED]);
     let home = boot_of(&harness, Who::Admin).await;
@@ -460,7 +461,24 @@ async fn an_unfinished_restore_is_a_problem_at_home_and_a_notification_to_the_ad
     std::fs::remove_file(&mark).expect("the mark is there");
     run_poll(&harness).await;
     assert!(harness.database().rows(OPEN).await.is_empty());
+    assert_eq!(
+        messages(&harness, Who::Admin).await.len(),
+        2,
+        "the end of a problem is told"
+    );
+    leave(now, base, Value::Null);
+    run_poll(&harness).await;
+    assert_eq!(harness.database().rows(OPEN).await, [PROBLEM_UNCHANGED]);
+    leave(now - chrono::Duration::days(8), base, Value::Null);
+    run_poll(&harness).await;
+    assert!(harness.database().rows(OPEN).await.is_empty());
+    assert_eq!(
+        messages(&harness, Who::Admin).await.len(),
+        3,
+        "a problem that only grew old is not told as solved"
+    );
     leave(
+        now,
         base + 1,
         json!({ "kind": "source", "name": "dns.zonefiles" }),
     );
