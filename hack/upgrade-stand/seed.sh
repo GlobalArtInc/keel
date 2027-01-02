@@ -87,7 +87,9 @@ hosting_user() {
   becomes_active hosting.user.list "$id" || return 1
   ID[user:$name]=$id
   HOME_OF[$name]=$(getent passwd "hp_$name" | cut -d: -f6)
-  [ -n "${HOME_OF[$name]}" ]
+  [ -n "${HOME_OF[$name]}" ] || return 1
+  stat -c 'the home %n has mode %a %U:%G' "${HOME_OF[$name]}"
+  chmod o+x "${HOME_OF[$name]}"
 }
 
 site() {

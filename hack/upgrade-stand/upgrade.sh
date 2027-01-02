@@ -33,6 +33,7 @@ read -r STABLE _ <stable
 AFTER=$(cat channel/version)
 KEEL=/opt/keel/bin/current
 PANEL=https://127.0.0.1:1500
+CURRENT_COOKIE=__Host-Http-keel_session
 CERT=/var/lib/keel/tls/cert.pem
 OFFER=/srv/upgrade-stand
 OFFER_PORT=8475

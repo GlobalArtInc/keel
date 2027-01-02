@@ -68,13 +68,26 @@ all_sign_in() {
     signs_in "$login" work/again.jar || return 1
   done
 }
+sessions_of() {
+  printf '{}' | curl -sS -m 30 --cacert "$CERT" "$@" -H 'Content-Type: application/json' \
+    --data-binary @- "$PANEL/api/v1/call/auth.session.list"
+}
+token_of() { awk -F'\t' '$6 ~ /keel_session$/ { print $7 }' "work/$1.jar" | tail -n 1; }
 session_of() {
   local answer
-  answer=$(printf '{}' | calls "work/$1.jar" auth.session.list) || true
+  answer=$(sessions_of -b "work/$1.jar") || true
   printf 'auth.session.list in the session of %s: %s\n' "$1" "$answer"
   jq -e --arg login "$1" '.ok == true and .meta.principal.login == $login' <<<"$answer"
 }
 sessions_live() { session_of "$ADMIN" && session_of "$RESELLER" && session_of "$CLIENT"; }
+answers_under_the_new_name() {
+  local login got told=
+  for login in "$ADMIN" "$RESELLER" "$CLIENT"; do
+    got=$(sessions_of -H "Cookie: $CURRENT_COOKIE=$(token_of "$login")" | jq -r '.ok') || true
+    told="$told $login=${got:-nothing}"
+  done
+  printf 'auth.session.list answers ok:%s' "$told"
+}
 
 refused_over_http() {
   printf '%s\n' "$1"
@@ -85,7 +98,9 @@ suspended_is_shut_out() {
   answer=$(jq -cn --arg login "$GONE" --arg password "${PASSWORD[$GONE]}" '{$login, $password}' \
     | calls work/refused.jar auth.login) || true
   refused_over_http "$answer" || return 1
-  answer=$(printf '{}' | calls "work/$GONE.jar" auth.session.list) || true
+  answer=$(sessions_of -b "work/$GONE.jar") || true
+  refused_over_http "$answer" || return 1
+  answer=$(sessions_of -H "Cookie: $CURRENT_COOKIE=$(token_of "$GONE")") || true
   refused_over_http "$answer"
 }
 says_of_the_suspended() {
@@ -181,6 +196,9 @@ proves() {
   prove "${phase}2" "the administrator, the reseller and the client sign in with their passwords" all_sign_in
   prove "${phase}3" "the sessions opened before the update work" sessions_live
   if [ "$phase" = U ]; then
+    note "${phase}3" "the same sessions under the cookie $CURRENT_COOKIE" "$(answers_under_the_new_name)"
+  fi
+  if [ "$phase" = U ]; then
     prove "${phase}4" "the suspended client neither signs in nor goes on in its session" suspended_is_shut_out
   else
     says_of_the_suspended "${phase}4" "$version"
@@ -229,8 +247,16 @@ doctor_finds_nothing_new() {
   local now new
   now=$(failing_checks_of_doctor) || return 1
   new=$(comm -13 work/doctor.before <(printf '%s\n' "$now" | sed '/^$/d'))
+  if [ "$1" = R ]; then
+    new=$(sed '/^migrations$/d' <<<"$new")
+  fi
   cat work/doctor.log
   [ -z "$new" ]
+}
+says_of_the_migrations() {
+  local line
+  line=$(grep '^fail  migrations' work/doctor.log | head -c 200) || true
+  note "$1" "keel doctor of keel $STABLE about the migrations of keel $AFTER" "${line:-nothing}"
 }
 
 stays_quiet() {
@@ -241,5 +267,11 @@ stays_quiet() {
   prove "${phase}16" "the journal of keel has no error since the switch" journal_is_quiet "$mark"
   prove "${phase}17" "no unit has failed since" has_no_new_units_failed
   prove "${phase}18" "the home page names no new problem" has_no_new_problems
-  prove "${phase}19" "keel doctor fails nothing that it did not fail before" doctor_finds_nothing_new
+  if [ "$phase" = R ]; then
+    prove "${phase}19" "keel doctor fails nothing new beside the migrations it does not carry" \
+      doctor_finds_nothing_new "$phase"
+    says_of_the_migrations "${phase}19"
+  else
+    prove "${phase}19" "keel doctor fails nothing that it did not fail before" doctor_finds_nothing_new "$phase"
+  fi
 }
