@@ -55,7 +55,8 @@ webmail installs keel of this tree, reads a mailbox through /webmail of the pane
 reaches the mail client and what comes back, who reaches the socket it sends over, what its process may touch, what goes on while it is stopped, and what is there
 after a reboot of the machine: see webmail.sh. Before the reboot a person signs in to it, reads a letter and
 sends one with a file in Chromium, Firefox and WebKit of this machine, which needs the dependencies of frontend/, those browsers of playwright and the
-name mail.stand.test for 127.0.0.1: see frontend/e2e/webmail/client.spec.ts.
+name mail.stand.test for 127.0.0.1: see frontend/e2e/webmail/client.spec.ts. The socket the client sends over is
+then turned off for the tests marked @reads-only, which find nothing to write with, and turned on again.
 
 webmail-update installs keel $READS_NOTHING, a release whose mailboxes are not read in the browser, or the one
 \$STAND_BEFORE names, updates it as update does, says that the update alone changes nothing of the mail and
@@ -172,17 +173,29 @@ password_of_the_reader() {
   # shellcheck disable=SC2016
   inside 'bash -c '\''. /root/stand/work/passwords && printf %s "${PASSWORDS[$1]}"'\'' -- '"$READER" </dev/null
 }
+browses() {
+  local password=$1
+  shift
+  (
+    cd "$ROOT/frontend"
+    env "KEEL_E2E_URL=https://$PANEL" "KEEL_E2E_MAIL_LOGIN=$READER" "KEEL_E2E_MAIL_PASSWORD=$password" \
+      pnpm exec playwright test -c e2e/webmail/playwright.config.ts client "$@"
+  )
+}
+turns_the_way_out() {
+  inside "systemctl $1 keel-webmail-submit.socket && /opt/keel/bin/current panel setup mail" </dev/null \
+    && eventually 30 curl -skfo /dev/null "https://$PANEL/webmail/"
+}
 reads_in_browsers() {
   local password way status=0
   password=$(password_of_the_reader) && [ -n "$password" ] || return 1
   inside -N -L "127.0.0.1:$PANEL_PORT:127.0.0.1:1500" </dev/null >"$OUT/tunnel.log" 2>&1 &
   way=$!
   eventually 15 curl -sko /dev/null "https://$PANEL/readyz" || status=1
-  (
-    cd "$ROOT/frontend"
-    env "KEEL_E2E_URL=https://$PANEL" "KEEL_E2E_MAIL_LOGIN=$READER" "KEEL_E2E_MAIL_PASSWORD=$password" \
-      pnpm exec playwright test -c e2e/webmail/playwright.config.ts client
-  ) || status=1
+  browses "$password" --grep-invert @reads-only || status=1
+  turns_the_way_out "disable --now" || status=1
+  browses "$password" --grep @reads-only || status=1
+  turns_the_way_out enable || status=1
   pkill -P "$way" || status=1
   return "$status"
 }
@@ -202,7 +215,7 @@ if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
 fi
 inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
 if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
-  browsers="a person who reads a letter in Chromium, Firefox and WebKit, follows its link and sends one with a file"
+  browsers="a person who reads a letter in Chromium, Firefox and WebKit, follows its link, sends one with a file and finds nothing to write with once the socket is off"
   if [ -z "$refused" ]; then
     ok W5 "$browsers" "it all works, and the policies refuse nothing"
   else

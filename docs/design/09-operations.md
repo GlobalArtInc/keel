@@ -89,7 +89,8 @@ every first-party product, with the one shell build embedded:
   the product, and the cap went to 90,000,000 for the rebuilding of a server from its copies and for
   a second server. The check of the DNS records of a mail domain and the reading of the panel by an
   assistant brought 0.8.0-rc.77 to 89,337,808, so `hack/size-cap` holds 100,000,000 bytes for the
-  signing of mail, the firewall, the catalogue of applications and the changes made by an assistant.
+  signing of mail, the firewall, the catalogue of applications and the changes made by an assistant. The
+  mail client brought 0.8.0-rc.100 from 92,644,688 to 97,602,672 bytes.
   `hack/check-size.sh` measures the stripped musl binary against it with `wc -c`, in the Build workflow after
   `hack/check-size-test.sh` has fed it a file of exactly the cap, one byte more, a
   cap given as an argument and a cap file without a number, and in the release workflow in place of
@@ -760,7 +761,9 @@ and gets the same answers. What differs is the way, since it has no network:
   and then `keel panel setup mail`. The client then only reads, and mail programs send on. The setup keeps both
   units up to date and does not enable the socket again, which `/etc/keel-webmail/was-sending` tells it, as
   `was-on` does for the client; a masked socket counts as turned off too. `systemctl enable
-  keel-webmail-submit.socket` and the setup after it bring the sending back.
+  keel-webmail-submit.socket` and the setup after it bring the sending back. A masked socket first needs
+  `systemctl unmask keel-webmail-submit.socket` and `keel panel setup mail`, which writes the units anew, and
+  only then the enabling and the setup once more.
 - The client keeps an attached file in `/var/lib/keel-webmail` while the letter is written. It comes in pieces of
   512 KiB, up to 35 000 000 bytes for a letter, which fit into the 50 MB postfix takes. The numbers of sent
   letters stay there for 24 hours, so a request that is repeated sends nothing twice.
