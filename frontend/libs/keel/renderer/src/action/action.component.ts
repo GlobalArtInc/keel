@@ -12,7 +12,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { KeelI18n, isTaskRef } from '@globalart/keel/client';
-import { noticeOf, onceOf, type Saved } from '@globalart/keel/forms';
+import { declaresOnce, noticeOf, onceOf, type Saved } from '@globalart/keel/forms';
 import type { Action, CallError, Descriptor, Id } from '@globalart/keel/meta';
 import {
   PhxBannerComponent,
@@ -122,6 +122,7 @@ export class KeelActionComponent {
   private readonly tasks = inject(KeelTasks);
   private readonly held = signal<ActionState>({ phase: 'running' });
   private sequence = 0;
+  private awaited = 0;
 
   readonly state = this.held.asReadonly();
 
@@ -183,14 +184,22 @@ export class KeelActionComponent {
 
   unsaved(): boolean {
     const state = this.held();
-    return state.phase === 'done' && onceOf(this.descriptor(), state.data).length > 0;
+    if (state.phase === 'done') {
+      return onceOf(this.descriptor(), state.data).length > 0;
+    }
+    return (
+      state.phase === 'running' && this.awaited === this.sequence && declaresOnce(this.descriptor())
+    );
   }
 
   run(): void {
     const asked = ++this.sequence;
     const request = this.request();
     this.held.set({ phase: 'running' });
-    this.runner.run(request).then((outcome) => {
+    const sent = (): void => {
+      this.awaited = asked;
+    };
+    this.runner.run({ ...request, sent }).then((outcome) => {
       if (asked !== this.sequence) {
         return;
       }

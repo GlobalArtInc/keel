@@ -8,6 +8,7 @@ import { KeelMockClient } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { Subject } from 'rxjs';
 import { KeelFollowedActions } from './action/arrival';
 
 const CONTRACTS = resolve(__dirname, '../../../../../contracts');
@@ -146,6 +147,37 @@ describe('the screen of an action that names the screen after it', () => {
     const element: HTMLElement = harness.fixture.nativeElement;
     expect(element.textContent).toContain('shown-once');
     expect(unsaved(harness)).toBe(true);
+  });
+
+  it('counts as unsaved while a value that is shown once is on its way', async () => {
+    const result = {
+      type: 'object',
+      properties: { token: { type: 'string', 'x-keel': { once: true } } },
+    };
+    const { client, harness } = await setup(undefined, { ...APPLY, result });
+    const answer = new Subject<Envelope>();
+    const call = client.call.bind(client);
+    jest
+      .spyOn(client, 'call')
+      .mockImplementation(((func, params, options) =>
+        func === 'update.apply' ? answer : call(func, params, options)) as KeelMockClient['call']);
+    successes();
+    await harness.navigateByUrl('/');
+    await harness.navigateByUrl('/f/update.apply');
+    await settle(harness);
+    await settle(harness);
+    expect(unsaved(harness)).toBe(false);
+
+    document.querySelectorAll<HTMLButtonElement>('phx-confirm .buttons button')[0]?.click();
+    await settle(harness);
+    await settle(harness);
+    expect(unsaved(harness)).toBe(true);
+
+    answer.next(ok({ token: 'shown-once' }));
+    answer.complete();
+    await settle(harness);
+    expect(unsaved(harness)).toBe(true);
+    expect(harness.fixture.nativeElement.textContent).toContain('shown-once');
   });
 
   it('asks nothing on a return to its tab, and leaves while its task still runs', async () => {

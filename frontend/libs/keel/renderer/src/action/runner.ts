@@ -64,6 +64,7 @@ export interface ActionRequest {
   screen?: Record<string, unknown>;
   facts?: Facts;
   named?: string | null;
+  sent?: () => void;
 }
 
 export type ActionOutcome<T = unknown> = Envelope<T> | null;
@@ -328,6 +329,7 @@ export class KeelActionRunner {
       return null;
     }
     const callee = await this.callee(request.descriptor, func);
+    request.sent?.();
     const envelope = await firstValueFrom(
       this.client.call<T>(func, body, keyedOptions(callee, newIdempotencyKey())),
     ).catch((error: unknown): Envelope<T> => ({ ok: false, error: unreachable(error) }));

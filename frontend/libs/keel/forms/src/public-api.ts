@@ -73,7 +73,7 @@ export type { Saved } from './submit';
 export { loadForm, loadValues } from './load';
 export type { LoadOptions } from './load';
 export { saveFile } from './save';
-export { onceOf } from './once';
+export { declaresOnce, onceOf } from './once';
 export type { OnceRow } from './once';
 export { NOTICE_LINES, NOTICE_MORE_KEY, noticeOf, tellNotice } from './notice';
 export { KeelFormComponent, SAVE_KEY } from './form.component';
