@@ -187,6 +187,42 @@ is_started_again() {
   keeps_the_console "$1"
   lets_us_in && boot_of_the_guest && [ "$BOOTED" != "$before" ]
 }
+has_no_operation() { is_told "$MACHINE" '.data.operation == null'; }
+is_changed_and_still_runs() {
+  local before=$BOOTED
+  eventually "$FOR_AN_END" has_no_operation || true
+  call vm.machine.get "id=$MACHINE" \
+    && jq -e '.data | .state == "running" and .previousError == null' <<<"$TOLD" >/dev/null \
+    && boot_of_the_guest && [ "$BOOTED" = "$before" ]
+}
+has_a_disk_of() {
+  local bytes
+  bytes=$(guest lsblk -bdno SIZE /dev/vda | xargs)
+  log "the disk in the guest has $bytes bytes"
+  [ "$bytes" = $(($1 * 1024 * 1024)) ]
+}
+has_processors_and_memory() {
+  local processors memory
+  processors=$(guest nproc) || return 1
+  memory=$(guest awk "'/^MemTotal:/ { print int(\$2 / 1024) }'" /proc/meminfo) || return 1
+  log "the guest has $processors processors and $memory MiB"
+  [ "$processors" = "$1" ] && [ "$memory" -gt "$2" ] && [ "$memory" -le "$3" ]
+}
+grows_its_disk() {
+  call vm.disk.grow "id=$MACHINE" "sizeMib=$1" && is_changed_and_still_runs && has_a_disk_of "$1"
+}
+is_edited_while_it_runs() {
+  call vm.machine.edit "id=$MACHINE" vcpu=2 memoryMib=1536 && is_changed_and_still_runs \
+    && is_told "$MACHINE" '.data.restartNeeded' && has_processors_and_memory 1 512 1024
+}
+is_restarted_with_its_new_size() {
+  local before=$BOOTED
+  call vm.machine.restart "id=$MACHINE" && runs || return 1
+  keeps_the_console first-after-edit
+  lets_us_in && boot_of_the_guest && [ "$BOOTED" != "$before" ] \
+    && is_told "$MACHINE" '.data.restartNeeded | not' \
+    && has_processors_and_memory 2 1024 1536 && has_a_disk_of "$1"
+}
 
 remembers() {
   local operations
@@ -396,6 +432,15 @@ phase_machine() {
     "it is not so" switches_itself_off
   verdict P4 "vm.machine.start after it" "the guest has booted anew and SSH answers" \
     "it is not so" is_started_again first-after-poweroff
+
+  verdict G1 "vm.disk.grow while it runs" "the guest sees the new size in the same boot" \
+    "it is not so" grows_its_disk $((least + 1024))
+  verdict G2 "vm.machine.edit to 2 vCPUs and 1536 MiB while it runs" \
+    "the panel asks for a restart, and the guest has what it had" "it is not so" \
+    is_edited_while_it_runs
+  verdict G3 "vm.machine.restart after it" \
+    "the guest has booted anew with 2 processors, more memory and the bigger disk" \
+    "it is not so" is_restarted_with_its_new_size $((least + 1024))
 
   verdict X1 "vm.machine.cancel of a second machine whose disk is made" "accepted" "refused" \
     is_cancelled_with_its_disk_there "$least"
