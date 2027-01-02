@@ -42,14 +42,6 @@ fi
 # shellcheck source=hack/mail-stand/webmail-lib.sh
 . ./webmail-lib.sh
 
-mail_as_it_is() {
-  doveconf -n || return 1
-  find /etc/dovecot /etc/postfix -type f -not -name '*.db' -not -path '/etc/postfix/keel/*' \
-    -printf '%p %u:%g %m ' -exec sha256sum {} \; | sort
-  systemctl show --property Id,MainPID,ExecMainStartTimestampMonotonic dovecot.service
-}
-is_kept() { mail_as_it_is >work/mail-before; }
-is_the_same() { diff work/mail-before <(mail_as_it_is); }
 has_nothing_of_the_client() {
   local path
   for path in "$CLIENT_DROP_IN" /etc/keel-webmail /etc/tmpfiles.d/keel-webmail.conf \
@@ -57,12 +49,6 @@ has_nothing_of_the_client() {
     [ ! -e "$path" ] || { echo "$path is there"; return 1; }
   done
   ! getent passwd keel-webmail && ! systemctl is-active "$CLIENT" && ! systemctl is-enabled "$CLIENT"
-}
-works_as_before() {
-  local number=$1
-  expect_delivered "$number" "a letter of a program"
-  verdict "$number" "the mailbox over IMAP" "it is read" "it is not" reads_mail box@beta.test
-  works_from_mail_programs "$number"
 }
 gives_up_on_the_release_before() {
   local link=/opt/keel/bin/current now

@@ -14,7 +14,7 @@ SUBMIT = "/run/keel-mail/submit.sock"
 READ = "/run/keel-mail/imap.sock"
 ADDRESSES = {"25": "127.0.0.1", "25-outside": "192.0.2.1"}
 NOBODY = "-"
-RING = "/private/vendor/keel/ring"
+ENTRY = "/private/vendor/keel/stand"
 
 
 def trusted():
@@ -153,8 +153,8 @@ def enter(login):
 def entry(login, *values):
     with ReadOverUnix() as imap:
         imap.login(login, os.environ["STAND_PASSWORD"])
-        asked = [("SETMETADATA", f'({RING} "{value}")') for value in values]
-        for name, what in [*asked, ("GETMETADATA", f"({RING})")]:
+        asked = [("SETMETADATA", f'({ENTRY} "{value}")') for value in values]
+        for name, what in [*asked, ("GETMETADATA", f"({ENTRY})")]:
             status, told = imap._simple_command(name, '""', what)
             if status != "OK":
                 sys.exit(f"{name}: {status} {told}")
@@ -172,7 +172,7 @@ def entries_outside(login):
     ]:
         with way() as imap:
             imap.login(login, os.environ["STAND_PASSWORD"])
-            for name, what in [("SETMETADATA", f'({RING} "theirs")'), ("GETMETADATA", f"({RING})")]:
+            for name, what in [("SETMETADATA", f'({ENTRY} "theirs")'), ("GETMETADATA", f"({ENTRY})")]:
                 status, _ = imap._simple_command(name, '""', what)
                 answers.append(status)
     return " ".join(answers)

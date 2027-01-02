@@ -20,7 +20,9 @@ root or the kernel behind a link, is told nothing, that a stream lives longer th
 tells of a letter at once, and that the process has no network and reads nothing of keel.
 
 It says that a mailbox keeps entries of METADATA, in a file of its own that is copied with it and that nobody
-else reads, and that they are there after the client was off and after a reboot.
+else reads, and that they are there after the client was off and after a reboot. So a person adds a second
+mailbox at the page and has both in every browser, writes from the second one and from its alias and from no
+other address, and the client reads the map of the senders without a way to change it.
 
 It also says that a letter written at the page arrives, once for its number, with a copy in Sent, and a file
 of 35 000 000 bytes with it unchanged, that the client alone reaches the socket it sends over and not the
@@ -46,7 +48,6 @@ esac
 # shellcheck source=hack/mail-stand/webmail-lib.sh
 . ./webmail-lib.sh
 
-READER=box@beta.test
 ATTACHED='import email, sys
 from pathlib import Path
 letter = email.message_from_bytes(Path(sys.argv[1]).read_bytes())
@@ -326,6 +327,10 @@ has_no_way_into_postfix() {
   [ -S "$folder/keel-webmail" ] && ! as_the_client ls "$folder" \
     && ! as_the_client python3 -I -c "$CONNECT" "$folder/keel-webmail"
 }
+only_reads_the_map() {
+  rights "$SENDERS" 'root:root 644' && as_the_client cat "$SENDERS" \
+    && ! as_the_client tee -a "$SENDERS" </dev/null
+}
 confined() {
   verdict C1 "the process of the client" "its network has nothing but a loopback of its own" "it has more" has_no_network
   verdict C1 "the files and sockets of keel and the mailboxes" "closed to the client" "they are not" \
@@ -335,6 +340,8 @@ confined() {
   verdict C3 "the socket it sends over" "only the client reaches it" "it is not so" \
     takes_letters_of_the_client_alone
   verdict C3 "/var/spool/postfix/private" "closed to the client" "it is not" has_no_way_into_postfix
+  verdict C4 "the map of the senders" "the client reads it and cannot change it" "it is not so" \
+    only_reads_the_map
 }
 
 entry_of() {
@@ -343,17 +350,17 @@ entry_of() {
   STAND_PASSWORD=${PASSWORDS[$login]} python3 -I client.py entry "$login" "$@" >work/entry 2>&1 \
     || { cat work/entry; return 1; }
 }
-has_its_entry() { entry_of "$READER" && grep -F "$(cat work/ring)" work/entry; }
+has_its_entry() { entry_of "$READER" && grep -F "$(cat work/told)" work/entry; }
 keeps_an_entry() {
-  openssl rand -hex 16 >work/ring
-  entry_of "$READER" "$(cat work/ring)" && has_its_entry \
-    && entry_of desk@beta.test && ! grep -F "$(cat work/ring)" work/entry
+  openssl rand -hex 16 >work/told
+  entry_of "$READER" "$(cat work/told)" && has_its_entry \
+    && entry_of desk@beta.test && ! grep -F "$(cat work/told)" work/entry
 }
 lies_in_the_mailbox() {
   local home file
   home=$(doveadm user -f home "$READER") || return 1
   file=$home/Maildir/dovecot-attributes
-  stat -c '%n %U %a' "$file" && [ "$(stat -c %U "$file")" = vmail ] && grep -F "$(cat work/ring)" "$file" \
+  stat -c '%n %U %a' "$file" && [ "$(stat -c %U "$file")" = vmail ] && grep -F "$(cat work/told)" "$file" \
     && is_shut_file site-a "$file" && is_shut_file keel-webmail "$file"
 }
 is_closed_outside() {
@@ -522,6 +529,10 @@ after_the_reboot() {
     is_sent_from_the_page box@alpha.test
   verdict R2 "the mailbox over IMAP" "it is let in" "it is not" is_let_in "$READER"
   verdict R2 "its entry of METADATA" "there" "it is not" has_its_entry
+  verdict R2 "its settings" "there" "they are not" has_its_settings
+  verdict R2 "its second mailbox" "there without its password" "it is not" has_both
+  verdict R2 "a letter written from the second one" "it arrives from that address" "it does not" \
+    is_sent_by_the_other "$OTHER"
   verdict U1 "uninstall.sh --purge" "it ends well" "it does not" \
     bash bin/deploy/uninstall.sh --purge --yes
   verdict U1 "what the client had on the server" "gone" "it is not" nothing_is_left
@@ -537,6 +548,7 @@ scenario() {
   confined
   remembered
   sent
+  reads_several B1 || return 0
   followed || return 0
   stopped
   sending_turned_off || return 0

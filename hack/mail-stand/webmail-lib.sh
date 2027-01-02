@@ -16,6 +16,11 @@ LETTER_OF_THE_PAGE=work/to-send.json
 PIECE=524288
 UPLOAD=
 
+READER=box@beta.test
+OTHER=desk@alpha.test
+ADDED=
+BOTH='[["box@beta.test",true,false,["info@beta.test"]],["desk@alpha.test",false,false,["sales@alpha.test"]]]'
+
 client_process() { systemctl show --value --property MainPID "$CLIENT"; }
 at_the_panel() { curl -sSk --max-time 45 --resolve "$PANEL:127.0.0.1" "$@"; }
 browse() {
@@ -63,15 +68,15 @@ as_the_client() {
     setpriv --reuid keel-webmail --regid keel-webmail --clear-groups -- "$@"
 }
 writes_at_the_page() {
-  local to=$1 files=${2:-[]} number
+  local to=$1 files=${2:-[]} from=${3:-} number
   NUMBER=$((NUMBER + 1))
   SUBJECT="stand letter $NUMBER"
   STARTED=$SECONDS
   LETTER=
   number=$(openssl rand -base64 16 | tr '+/' '-_' | tr -d '=')
-  jq -cn --arg number "$number" --arg to "$to" --arg subject "$SUBJECT" --argjson uploads "$files" \
-    '{number: $number, to: [{address: $to}], subject: $subject, text: "Written at the page.", uploads: $uploads}' \
-    >"$LETTER_OF_THE_PAGE"
+  jq -cn --arg number "$number" --arg to "$to" --arg subject "$SUBJECT" --argjson uploads "$files" --arg from "$from" \
+    '{number: $number, to: [{address: $to}], subject: $subject, text: "Written at the page.", uploads: $uploads}
+      + if $from == "" then {} else {from: $from} end' >"$LETTER_OF_THE_PAGE"
 }
 hands_over() {
   local wanted=$1
@@ -111,6 +116,74 @@ uploads() {
         -H 'Content-Type: application/octet-stream' --data-binary @work/piece \
       && received=$(jq -er .received work/upload.body) && [ "$received" -gt "$before" ] || return 1
   done
+}
+
+keeps_its_settings() {
+  from_the_page 200 settings "/api/m/$BOX/settings" -H 'Content-Type: application/json' \
+    --data '{"name":"Reader of the stand"}' && has_its_settings
+}
+has_its_settings() {
+  is_answered 200 settings "/api/m/$BOX/settings" \
+    && jq -e '.name == "Reader of the stand"' work/settings.body
+}
+adds_the_other() {
+  jq -cn --arg login "$OTHER" --arg password "${PASSWORDS[$OTHER]}" '$ARGS.named' >work/mailbox.json
+  from_the_page 200 boxes /api/mailboxes -H 'Content-Type: application/json' \
+    --data @work/mailbox.json && has_both
+}
+has_both() {
+  is_answered 200 boxes /api/mailboxes || return 1
+  ADDED=$(jq -er --arg address "$OTHER" '.mailboxes[] | select(.address == $address) | .box' \
+    work/boxes.body) || { cat work/boxes.body; return 1; }
+  is_answered 200 other "/api/m/$ADDED/letters?folder=INBOX" && is_answered 200 boxes /api/mailboxes \
+    && cat work/boxes.body && jq -e --argjson both "$BOTH" \
+      '.ring == "open" and [.mailboxes[] | [.address, .isMain, .needsPassword, .aliases]] == $both' \
+      work/boxes.body
+}
+has_both_in_another_browser() { signs_in_the_browser "$READER" && has_both; }
+is_from() {
+  headers | grep -i '^from:'
+  [ "$(headers | grep -ci '^from:')" = 1 ] && headers | grep -i '^from:' | grep -F "<$1>"
+}
+is_sent_by_the_other() {
+  local BOX=$ADDED from=$1
+  is_sent_from_the_page desk@beta.test '[]' "$from" && is_from "$from" && has_a_copy
+}
+may_not_write_as() {
+  local BOX=$ADDED from=$1
+  writes_at_the_page desk@beta.test '[]' "$from" && is_not_sent 422 sender_refused && ! arrived
+}
+keeps_to_its_addresses() { may_not_write_as box@alpha.test && may_not_write_as "$READER"; }
+reads_several() {
+  local number=$1
+  verdict "$number" "the settings of the mailbox" "kept" "they are not" keeps_its_settings
+  must "$number" "$OTHER, added by the person who reads $READER" \
+    "read in the same session, and the aliases of both are known" "it is not so" adds_the_other || return 1
+  verdict "$number" "a letter written from the added mailbox" \
+    "it arrives from that address, with a copy in Sent of that mailbox" "it is not so" \
+    is_sent_by_the_other "$OTHER"
+  verdict "$number" "a letter from an alias of it" "the same" "it is not so" \
+    is_sent_by_the_other sales@alpha.test
+  verdict "$number" "a letter from it as the mailbox beside it, and as $READER" \
+    "refused, and nothing is sent" "it is not so" keeps_to_its_addresses
+  verdict "$number" "the same person in another browser" \
+    "both mailboxes are there, and the password of the first is enough" "they are not" \
+    has_both_in_another_browser
+}
+
+mail_as_it_is() {
+  doveconf -n || return 1
+  find /etc/dovecot /etc/postfix -type f -not -name '*.db' -not -path '/etc/postfix/keel/*' \
+    -printf '%p %u:%g %m ' -exec sha256sum {} \; | sort
+  systemctl show --property Id,MainPID,ExecMainStartTimestampMonotonic dovecot.service
+}
+is_kept() { mail_as_it_is >work/mail-before; }
+is_the_same() { diff work/mail-before <(mail_as_it_is); }
+works_as_before() {
+  local number=$1
+  expect_delivered "$number" "a letter of a program"
+  verdict "$number" "the mailbox over IMAP" "it is read" "it is not" reads_mail box@beta.test
+  works_from_mail_programs "$number"
 }
 
 is_away() {
