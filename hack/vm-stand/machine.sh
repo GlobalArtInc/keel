@@ -270,7 +270,8 @@ is_deleted_while_it_runs() {
 }
 is_not_found() {
   local answer
-  answer=$(card "$1") || true
+  answer=$(as_keel ctl vm.machine.get "id=$1" --out json 2>&1) || true
+  log "vm.machine.get: $answer"
   jq -e '.error.code == "not_found"' <<<"$answer" >/dev/null
 }
 is_deleted() {
