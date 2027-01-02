@@ -28,11 +28,11 @@ const OF_A_REMOVED_SERVER: &str = "hosting.backup.overview.database_removed";
 const OF_A_FORGOTTEN_SERVER: &str = "hosting.backup.overview.database_gone";
 const TOTAL: &str = "hosting.backup.overview.total";
 const TOTAL_FIRST: &str = "hosting.backup.overview.total_first";
-const TOTAL_OFF: &str = "hosting.backup.overview.total_off";
+const TOTAL_OFF: &str = "hosting.backup.overview.total_unruled";
 const TOTAL_ABSENT: &str = "hosting.backup.overview.total_absent";
 const TOTAL_DATABASES: &str = "hosting.backup.overview.total_databases";
 const TOTAL_DATABASES_FIRST: &str = "hosting.backup.overview.total_databases_first";
-const TOTAL_DATABASES_OFF: &str = "hosting.backup.overview.total_databases_off";
+const TOTAL_DATABASES_OFF: &str = "hosting.backup.overview.total_databases_unruled";
 const NOTICE_TITLE: &str = "hosting.backup.overview.notice.title";
 const NOTICE_TEXT: &str = "hosting.backup.overview.notice.text";
 const NOTICE_OPEN: &str = "hosting.backup.overview.notice.open";
@@ -45,6 +45,7 @@ const ABSENT_OPEN: &str = "hosting.backup.overview.absent.open";
 const PARTIAL_TITLE: &str = "hosting.backup.overview.partial.title";
 const PARTIAL_TEXT: &str = "hosting.backup.overview.partial.text";
 const PARTIAL_OPEN: &str = "hosting.backup.overview.partial.open";
+const BY_HAND: &str = "hosting.backup.overview.by_hand";
 const EVERY_STATE: &str = "hosting.backup.overview.every_state";
 const NEVER: &str = "hosting.backup.overview.never";
 const SITE_CREATE: &str = "hosting.site.create";
@@ -204,7 +205,11 @@ impl Row {
             domain,
             kind,
             state: judged.state,
-            reason: judged.troubled.and_then(|seat| voice.reason(seat)),
+            reason: if judged.is_by_hand() {
+                Some(voice.say(BY_HAND, Value::Null))
+            } else {
+                judged.troubled.and_then(|seat| voice.reason(seat))
+            },
             last_at: newest.map(|seat| seat.attempt.created_at),
             places: newest.map(|seat| voice.places(seat)).unwrap_or_default(),
             copies: judged.copies,
@@ -253,6 +258,12 @@ struct Judged<'a> {
     newest: Option<Seat<'a>>,
     troubled: Option<Seat<'a>>,
     copies: usize,
+}
+
+impl Judged<'_> {
+    fn is_by_hand(&self) -> bool {
+        self.state == Standing::Off && self.newest.is_some()
+    }
 }
 
 fn judged<'a>(newest_first: &'a [Attempt], kept: &'a Kept, cover: Cover) -> Judged<'a> {
@@ -850,6 +861,8 @@ mod tests {
             );
             let has_a_reason = judged.troubled.is_some();
             assert_eq!(has_a_reason, state.needs_attention(), "case {index}");
+            let is_by_hand = state == Standing::Off && count > 0;
+            assert_eq!(judged.is_by_hand(), is_by_hand, "case {index}");
         }
     }
 

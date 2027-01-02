@@ -65,7 +65,10 @@ async fn the_overview_tells_the_reason_and_the_storage_to_the_administrator_alon
     let other = neighbour(&harness, "blog.example.org").await;
 
     let asleep = seen(&harness, Who::Admin, OVERVIEW, json!({})).await;
-    assert_eq!(asleep["footer"], "Sites: 2, none of them is backed up");
+    assert_eq!(
+        asleep["footer"],
+        "Sites: 2, none of them is backed up on a schedule"
+    );
     assert_eq!(asleep["notice"]["title"], "Sites are not backed up");
     let opened = &asleep["notice"]["open"]["screen"];
     assert_eq!(opened, "hosting.backup.rule.edit");

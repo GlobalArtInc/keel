@@ -2112,7 +2112,7 @@ number of queries does not depend on the number of sites. `state` is the first o
 | `running` | the last attempt is being made |
 | `sending` | the copy of the newest ready backup is being sent, or is queued without an error for a storage that works |
 | `incomplete` | files of another user of the system or links among the letters did not get into the newest ready backup, or the site forwards to an application and would otherwise be `ok` |
-| `off` | nothing backs the site up |
+| `off` | no rule and no exception backs the site up; when it has a ready backup, `reason` says that a new one is made only by hand |
 | `first` | the rule or an exception backs the site up, and it has no ready backup yet |
 | `ok` | the rule or an exception backs the site up, and it has a ready backup |
 
