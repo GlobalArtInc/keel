@@ -781,7 +781,7 @@ pub(crate) fn sync(bind: Arc<BindProvider>) -> FunctionDef {
                             call.request_id(),
                         );
                         let link = match call.require::<dyn PeerLinks>() {
-                            Ok(links) => links.link(peer_id(peer)?, call.db()).await?,
+                            Ok(links) => links.link(peer_id(&current.id, peer)?, call.db()).await?,
                             Err(_) => None,
                         };
                         let link = link.ok_or_else(|| {
@@ -874,7 +874,10 @@ pub(crate) fn apply(bind: Arc<BindProvider>) -> FunctionDef {
                 let mut removed = Vec::new();
                 let changed = match params.change {
                     Change::Unlinked => {
-                        let peer = current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        let peer = current
+                            .peer_id
+                            .as_deref()
+                            .ok_or_else(|| not_linked(&current.label))?;
                         let live = match call.require::<dyn PeerLinks>() {
                             Ok(links) => links
                                 .listed(tx)
@@ -901,11 +904,17 @@ pub(crate) fn apply(bind: Arc<BindProvider>) -> FunctionDef {
                         changed
                     }
                     Change::Pulled if current.digest != params.asked => {
-                        current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        current
+                            .peer_id
+                            .as_deref()
+                            .ok_or_else(|| not_linked(&current.label))?;
                         false
                     }
                     Change::Pulled => {
-                        current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        current
+                            .peer_id
+                            .as_deref()
+                            .ok_or_else(|| not_linked(&current.label))?;
                         let answer = sync::accept(
                             params.digest.as_deref(),
                             params.key.as_ref(),
@@ -1524,9 +1533,8 @@ fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-fn peer_id(peer: &str) -> Result<Id> {
-    peer.parse()
-        .map_err(|_| KeelError::internal(ERROR_STORED).param("peer", peer))
+fn peer_id(primary: &str, peer: &str) -> Result<Id> {
+    peer.parse().map_err(|_| stored(primary))
 }
 
 fn unresolved(name: &str) -> KeelError {
@@ -1535,8 +1543,8 @@ fn unresolved(name: &str) -> KeelError {
         .param("name", name)
 }
 
-fn not_linked() -> KeelError {
-    KeelError::conflict(ERROR_PEER)
+fn not_linked(label: &str) -> KeelError {
+    KeelError::conflict(ERROR_PEER).param("peer", label)
 }
 
 fn not_found() -> KeelError {
@@ -1660,6 +1668,19 @@ mod tests {
                 !relays,
                 "{:?}",
                 worded.params()
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_that_cannot_be_followed_fills_its_message() {
+        let text = include_str!("../i18n/en.json");
+        let unread = peer_id("01J9Q3W6B1R8N5X2K4T7M0V9Z3", "nobody").expect_err("not an id");
+        for error in [unread, not_linked("edge")] {
+            assert_eq!(
+                keel_testkit::unfilled(text, error.key(), error.params()),
+                Some(Vec::new()),
+                "{error:?}"
             );
         }
     }
