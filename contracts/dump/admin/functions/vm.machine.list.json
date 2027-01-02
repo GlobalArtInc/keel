@@ -477,6 +477,9 @@
         "hidden_if": {
           "or": [
             {
+              "truthy": "ownerGone"
+            },
+            {
               "truthy": "operation"
             },
             {
@@ -504,6 +507,9 @@
         "confirm": true,
         "hidden_if": {
           "or": [
+            {
+              "truthy": "ownerGone"
+            },
             {
               "truthy": "operation"
             },
@@ -535,6 +541,9 @@
         "hidden_if": {
           "or": [
             {
+              "truthy": "ownerGone"
+            },
+            {
               "truthy": "operation"
             },
             {
@@ -562,6 +571,9 @@
         "confirm": true,
         "hidden_if": {
           "or": [
+            {
+              "truthy": "ownerGone"
+            },
             {
               "truthy": "operation.willStop"
             },

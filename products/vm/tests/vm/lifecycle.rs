@@ -188,6 +188,14 @@ async fn an_account_goes_while_the_node_is_silent_and_its_machines_go_when_the_n
     let list = site.stand.panel.call(Who::Admin, LIST, json!({})).await;
     let listed = data(&list)["data"].as_array().expect("machines");
     assert!(listed.iter().all(|row| row["ownerGone"] == json!(true)));
+    for state in ["running", "stopped", "suspended", "unknown", "error"] {
+        for action in ["start", "shutdown", "restart", "stop", "delete"] {
+            let mut row = listed[0].clone();
+            row["state"] = json!(state);
+            row["operation"] = Value::Null;
+            assert!(!site.is_offered(action, LIST, &row), "{action} {state}");
+        }
+    }
     let card = site.asks(Who::Admin, GET, machine).await;
     assert_eq!(error(&card).code, ErrorCode::NotFound);
     let listed: BTreeSet<&str> = listed

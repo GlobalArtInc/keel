@@ -347,6 +347,10 @@ async fn page(call: &Call<ListQuery>) -> Result<Page<MachineRow>> {
     })
 }
 
+fn for_an_owner(condition: &str) -> String {
+    format!("ownerGone || {condition}")
+}
+
 pub(crate) fn list() -> FunctionDef {
     function::<ListQuery, Page<MachineRow>>(LIST)
         .kind(Kind::List)
@@ -409,27 +413,27 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 power::start_action()
                     .params([("id", "$id")])
-                    .hidden_if(CANNOT_START),
+                    .hidden_if(&for_an_owner(CANNOT_START)),
             )
             .action(
                 power::shutdown_action()
                     .params([("id", "$id")])
-                    .hidden_if(IS_NOT_UP),
+                    .hidden_if(&for_an_owner(IS_NOT_UP)),
             )
             .action(
                 power::restart_action()
                     .params([("id", "$id")])
-                    .hidden_if(IS_NOT_UP),
+                    .hidden_if(&for_an_owner(IS_NOT_UP)),
             )
             .action(
                 power::stop_action()
                     .params([("id", "$id")])
-                    .hidden_if(CANNOT_STOP),
+                    .hidden_if(&for_an_owner(CANNOT_STOP)),
             )
             .action(
                 delete_action()
                     .params([("id", "$id")])
-                    .hidden_if(&format!("ownerGone || {CANNOT_DELETE}")),
+                    .hidden_if(&for_an_owner(CANNOT_DELETE)),
             )
             .row_actions(["start", "restart", "shutdown", "stop", "history", "delete"])
             .empty("vm.machine.empty", Some("create"))

@@ -3608,7 +3608,7 @@ The account goes right after it, and its limits with it. The machines keep its n
 any deletion, and so do their addresses; an administrator finds them in the list meanwhile. The card of such a machine
 and another `vm.machine.delete` of it answer `keel.error.not_found`, since the kernel lets nobody reach a row by its
 number once its account is gone, so what the node refuses for good stays in `error` with its address. The row of such a
-machine has `ownerGone`: its name is no link and it offers no deletion, only the history. The list and the card are read
+machine has `ownerGone`: its name is no link and it offers only the history. The list and the card are read
 again on `keel.account.deleted`, so a card that is open at that moment goes to the list.
 
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
