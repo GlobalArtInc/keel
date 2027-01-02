@@ -52,7 +52,7 @@ const STATES: readonly State[] = [
   {
     name: '14-remove-with-data',
     shown: INSTALLED,
-    ready: 'panel-app-remove phx-input',
+    ready: 'panel-app-remove .confirm input',
     open: ['button.remove', 'panel-app-remove .choice.data'],
   },
   { name: '20-installed-no-certificate', shown: NO_CERTIFICATE, ready: 'panel-app-installed' },

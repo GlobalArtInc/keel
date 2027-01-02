@@ -65,6 +65,7 @@ const WORDS = [
   'panel/crates/hosting-apps/i18n/en.json',
   'containers/crates/containers-apps/i18n/en.json',
 ];
+const KERNEL_WORDS: Messages = { keel: { error: { request: '{message} ({id})' } } };
 const SECRET: Envelope = okEnvelope({ login: ADMIN_LOGIN, password: ADMIN_SECRET });
 
 type Page = ComponentFixture<AppsShowComponent>;
@@ -85,7 +86,7 @@ async function render(shown: CannedAnswer, answers: Record<string, CannedAnswer>
   const fixtures = fixturesOf(readDump(DUMP, 'admin'));
   const messages = WORDS.map(
     (file) => JSON.parse(readFileSync(resolve(CRATES, file), 'utf8')) as Messages,
-  ).reduce(mergeMessages, {});
+  ).reduce(mergeMessages, KERNEL_WORDS);
   const client = new KeelMockClient({
     ...fixtures,
     catalogue: { lang: 'en', messages },
@@ -148,7 +149,7 @@ async function click(page: Page, selector: string): Promise<void> {
 }
 
 async function type(page: Page, value: string): Promise<void> {
-  const input = must('panel-app-remove phx-input input') as HTMLInputElement;
+  const input = must('panel-app-remove .confirm input') as HTMLInputElement;
   input.value = value;
   input.dispatchEvent(new Event('input'));
   await settle(page);
@@ -370,6 +371,8 @@ describe('the page of an application', () => {
     const record = t(KEYS.removeDns, { domain: DOMAIN });
     expect(textOf('panel-app-remove .stays')).toContain(record);
     expect(textOf('panel-app-remove .goes')).not.toContain(record);
+    const field = must('panel-app-remove .confirm input');
+    expect(must('panel-app-remove .confirm label').getAttribute('for')).toBe(field.id);
     await type(page, `${DOMAIN} `);
     expect(must('panel-app-remove .go').hasAttribute('disabled')).toBe(true);
     await type(page, DOMAIN);
@@ -413,6 +416,6 @@ describe('the page of an application', () => {
     expect(within(page, 'panel-app-progress')).toBeNull();
     await click(page, 'button.remove-again');
     expect(find('panel-app-remove phx-radio')).toBeNull();
-    expect(find('panel-app-remove phx-input')).not.toBeNull();
+    expect(find('panel-app-remove .confirm')).not.toBeNull();
   });
 });

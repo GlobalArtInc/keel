@@ -32,7 +32,7 @@ import { FACT_STYLES, PAIR_STYLES } from './show.styles';
           <span class="reason">{{ error.text }}</span>
         }
         @if (shown().canRetry) {
-          <span class="sub">{{ t(keys.failedRetryHint) }}</span>
+          <span class="reason">{{ t(keys.failedRetryHint) }}</span>
         }
       </phx-banner>
     } @else {

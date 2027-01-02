@@ -84,13 +84,10 @@ export interface RemoveData {
     }
 
     @if (withData()) {
-      <phx-input
-        class="confirm"
-        width="full"
-        autocomplete="off"
-        [formControl]="typed"
-        [label]="t(keys.removeConfirm)"
-      />
+      <div class="confirm">
+        <label [attr.for]="confirmId">{{ t(keys.removeConfirm) }}</label>
+        <phx-input width="full" autocomplete="off" [id]="confirmId" [formControl]="typed" />
+      </div>
     }
     @if (failure(); as text) {
       <phx-banner class="failure" status="danger">{{ text }}</phx-banner>
@@ -123,6 +120,12 @@ export interface RemoveData {
       display: flex;
       flex-direction: column;
       gap: 16px;
+    }
+    .confirm label {
+      display: block;
+      margin-bottom: 6px;
+      font-weight: 500;
+      overflow-wrap: anywhere;
     }
     .choices {
       gap: 8px;
@@ -183,6 +186,7 @@ export class AppRemoveComponent {
 
   readonly data = inject<RemoveData>(PHX_MODAL_DATA);
   protected readonly keys = KEYS;
+  protected readonly confirmId = 'hosting-app-remove-confirm';
   protected readonly typed = new FormControl('', { nonNullable: true });
   private readonly written = toSignal(this.typed.valueChanges, { initialValue: '' });
   protected readonly choice = signal<RemovalKind>(this.data.fixed ?? 'keep');
