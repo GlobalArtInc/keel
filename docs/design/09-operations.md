@@ -452,7 +452,7 @@ postfix and then removes `keel-mail-filter.service`, `/etc/keel-mail-filter` and
 `/var/lib/keel-mail-filter`; when `main.cf` or another service than `pickup` names `keel-cleanup`, it takes
 nothing out of postfix. While `master.cf` names `keel-cleanup`, or when postfix is not reloaded, all
 of them stay, the script says what is left, and a second run reloads postfix and removes them. The keys in `/var/lib/keel-panel-dkim` go with `--purge` alone, and
-`rspamd.service` stays masked. It also removes the mail client of the browser: `91-keel-webmail.conf` with a
+`rspamd.service` stays masked. It also removes the mail client of the browser: `91-keel-panel-webmail.conf` with a
 restart of dovecot, `keel-webmail.service`, its configuration and its directories; its state and its user go
 with `--purge`.
 
@@ -597,7 +597,7 @@ instead of `postfix check`, since that one also writes to the spool of postfix.
 | `system_mail` | dovecot was installed before keel and serves mail of the users of the server; the refusal names it |
 | `postfix_check`, `dovecot_check` | postfix or dovecot refuses its configuration |
 | `vmail_taken`, `mail_filter_taken`, `webmail_taken` | there is a user `vmail`, `keel-mail-filter` or `keel-webmail` with the number 0 or without a group of that name |
-| `webmail` | the mail is set up and works, its client in the browser does not: dovecot refuses or does not start with `91-keel-webmail.conf`, which is taken back then, or the unit of the client does not start. The only refusal that comes after the work and not before it |
+| `webmail` | the mail is set up and works, its client in the browser does not: dovecot refuses or does not start with `91-keel-panel-webmail.conf`, which is taken back then, or the unit of the client does not start. The only refusal that comes after the work and not before it |
 | `own_milter` | `receive_override_options`, of `pickup` or of `main.cf`, holds `no_header_body_checks`, and there is no filter of the server (below): postfix would skip the rules that tell the signer who has sent a letter |
 | `own_master_cf` | `/etc/postfix/master.cf` is missing or does not have exactly one service `pickup`; or the signer has to make way and something besides `pickup`, another service or `main.cf`, still names `keel-cleanup`, so its mail would be stuck without that service; the refusal names it |
 | `mail_filter_check` | rspamd refuses the configuration of the signer |
@@ -689,7 +689,7 @@ mail and does not send any.
   `keel panel webmail clean-letter`, with a limit of its own on memory and time, so a letter that breaks the
   cleaner costs that letter and not the service. `OOMPolicy=continue` keeps the unit when the kernel kills such
   a process.
-- `/etc/dovecot/conf.d/91-keel-webmail.conf` adds the socket to `imap-login`. Every visitor comes to dovecot
+- `/etc/dovecot/conf.d/91-keel-panel-webmail.conf` adds the socket to `imap-login`. Every visitor comes to dovecot
   from the same place, so the file also closes the penalty dovecot puts on an address after wrong passwords,
   which one visitor would bring on all; the client counts the failures itself, by the address of the visitor
   and by the mailbox. It raises `mail_max_userip_connections` of IMAP to 50 unless the server allows at least as

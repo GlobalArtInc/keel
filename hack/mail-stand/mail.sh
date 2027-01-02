@@ -346,7 +346,7 @@ snapshot() {
     /etc/dovecot/conf.d/90-keel-panel.conf /etc/ssl/keel/keel-panel-mail.pem \
     /etc/postfix/keel /etc/postfix/keel/* "/etc/$FILTER" "/etc/$FILTER"/* \
     "/etc/systemd/system/$UNIT" "$KEYS" "/var/lib/$FILTER" \
-    /etc/dovecot/conf.d/91-keel-webmail.conf /etc/keel-webmail /etc/keel-webmail/* \
+    /etc/dovecot/conf.d/91-keel-panel-webmail.conf /etc/keel-webmail /etc/keel-webmail/* \
     /etc/tmpfiles.d/keel-webmail.conf /etc/systemd/system/keel-webmail.service; do
     if [ -f "$file" ]; then
       printf '%s %s\n' "$(stat -c '%n %U:%G %a %i' "$file")" "$(sha256sum <"$file")"

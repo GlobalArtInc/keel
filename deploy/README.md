@@ -1058,7 +1058,7 @@ mail alone is taken out of postfix, together with `keel-mail-filter.service`, `/
 `/var/lib/keel-panel-dkim` and the user `keel-mail-filter`.
 
 The mail client of the browser goes as well: `keel-webmail.service`, `/etc/keel-webmail`, its line in
-`/etc/tmpfiles.d` and `/etc/dovecot/conf.d/91-keel-webmail.conf`, after which dovecot is restarted; the
+`/etc/tmpfiles.d` and `/etc/dovecot/conf.d/91-keel-panel-webmail.conf`, after which dovecot is restarted; the
 letters stay where they are. `--purge` also removes `/var/lib/keel-webmail` and the user `keel-webmail`.
 
 After `keel panel setup ssh` the rules in `/etc/ssh/sshd_config.d/keel-panel-access.conf` and the groups
