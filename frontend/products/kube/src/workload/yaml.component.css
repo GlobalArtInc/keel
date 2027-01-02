@@ -29,7 +29,7 @@ strong {
   min-width: 0;
 }
 .editor,
-keel-diff,
+phx-diff,
 .table,
 dl {
   align-self: stretch;
