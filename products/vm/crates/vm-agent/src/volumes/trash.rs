@@ -80,6 +80,14 @@ impl Budget {
     }
 }
 
+impl Drop for Trash<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = rustix::fs::flock(&self.dir, FlockOperation::Unlock) {
+            tracing::warn!(%error, "the trash of a storage is not let go until nothing has it open");
+        }
+    }
+}
+
 impl Trash<'_> {
     pub(crate) fn taken(&self, machine: Id, number: Id) -> io::Result<Option<File>> {
         folder(&self.dir, entry(machine, number))
@@ -404,4 +412,23 @@ fn some(dir: &File) -> io::Result<Vec<CString>> {
         }
     }
     Ok(names)
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use super::*;
+    use crate::scope::Site;
+
+    #[test]
+    fn a_process_that_took_the_open_trash_along_does_not_keep_it_from_the_next_call() {
+        let site = Site::new();
+        let storage = Storage::open(&site.policy(), "local").unwrap();
+        let trash = storage.trash(Duration::ZERO).unwrap();
+        let taken_along = trash.dir.try_clone().unwrap();
+        let refused = storage.trash(Duration::ZERO).map(drop).unwrap_err();
+        assert_eq!(refused.key(), BUSY);
+        drop(trash);
+        storage.trash(Duration::ZERO).map(drop).unwrap();
+        drop(taken_along);
+    }
 }
