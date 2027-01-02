@@ -1,7 +1,9 @@
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Set};
+use keel::sdk::sea_orm::{
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
+};
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec};
 use keel::types::ErrorCode;
@@ -245,14 +247,7 @@ pub(crate) fn delete(store: Arc<Store>) -> FunctionDef {
                 let installer = Installer::of(&call, &store)?;
                 call.after_commit(move |ctx| async move {
                     let origin = origin(ctx.principal(), ctx.request_id());
-                    let db = ctx.db()?;
-                    for row in gone {
-                        installer.render(db, origin.clone(), &row.site_id).await?;
-                        if let Some(stem) = row.installed {
-                            installer.drop_files(origin.clone(), &[stem]).await?;
-                        }
-                    }
-                    Ok(())
+                    installer.withdraw(ctx.db()?, origin, gone).await
                 });
                 Ok(Deleted { deleted })
             }
@@ -566,6 +561,7 @@ pub(crate) async fn drop_rows<C: keel::sdk::sea_orm::ConnectionTrait>(
     let condition = filter.into_condition();
     let rows = certificate::Entity::find()
         .filter(condition.clone())
+        .order_by_asc(certificate::Column::Domain)
         .all(db)
         .await?;
     certificate::Entity::delete_many()

@@ -149,6 +149,32 @@ impl Installer {
         self.sites.render(db, origin, &parse_id(site)?).await
     }
 
+    pub(crate) async fn withdraw(
+        &self,
+        db: &Db,
+        origin: Origin,
+        gone: Vec<certificate::Model>,
+    ) -> Result<()> {
+        let mut kept = Vec::new();
+        let mut first = None;
+        for row in gone {
+            let withdrawn = match self.render(db, origin.clone(), &row.site_id).await {
+                Ok(()) => {
+                    let stems: Vec<String> = row.installed.into_iter().collect();
+                    self.drop_files(origin.clone(), &stems).await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = withdrawn {
+                kept.push(row.domain);
+                first.get_or_insert(error);
+            }
+        }
+        first.map_or(Ok(()), |error| {
+            Err(error.param("certificates", kept.join(", ")))
+        })
+    }
+
     pub(crate) async fn install(
         &self,
         db: &Db,

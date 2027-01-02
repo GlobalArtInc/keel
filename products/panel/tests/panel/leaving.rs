@@ -251,3 +251,37 @@ async fn a_certificate_that_is_not_installed_leaves_the_server_block_with_the_on
     );
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_certificate_that_cannot_be_withdrawn_does_not_keep_the_others() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let domains = ["a.example", "b.example", "c.example"];
+    for domain in domains {
+        let id = hosted(&harness, &user, domain).await;
+        uploaded(&harness, &site, &id, domain).await;
+    }
+    execute(
+        &harness,
+        "UPDATE hosting_site SET server_config = 'keel_test_refused on;' WHERE domain = 'a.example'",
+    )
+    .await;
+
+    let ids = rows(&harness, "SELECT id FROM hosting_certificate").await;
+    let deleted = harness
+        .call(Who::A1, "hosting.certificate.delete", json!({ "ids": ids }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(3));
+    eventually("only the refused pair stays", async || {
+        names(&site.path("certs")).len() == 2
+    })
+    .await;
+    for (domain, secure) in domains.into_iter().zip([true, false, false]) {
+        let block = fs::read_to_string(site.vhost(domain)).expect("the server block");
+        assert_eq!(block.contains("listen 443 ssl;"), secure, "{block}");
+    }
+    assert!(names_only_files_that_are_there(&site));
+    harness.finish().await;
+}
