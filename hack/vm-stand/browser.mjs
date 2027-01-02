@@ -302,7 +302,12 @@ async function deletedWithTheName() {
   await clickedFor(confirm, 'vm.machine.delete');
   await dialog.waitFor({ state: 'detached' });
   await shoot('after-delete');
-  return `accepted, the panel then shows ${path()}`;
+}
+
+async function leftTheCard() {
+  await page.waitForURL((url) => url.pathname === '/f/vm.machine.list', { timeout: FOR_A_CHANGE });
+  await page.locator('[data-action="create"]').filter({ visible: true }).first().waitFor();
+  await shoot('list-instead-of-the-card');
 }
 
 async function goneFromTheList() {
@@ -428,6 +433,12 @@ async function walk() {
   if (!deleted) {
     return;
   }
+  await check(
+    'B15',
+    'the card once the machine is deleted',
+    'the panel goes to the list by itself',
+    leftTheCard,
+  );
   await check('B9', 'the list of machines after it', 'the machine is not there', goneFromTheList);
   await phaseOnTheServer('screen_gone', [machine.id, machine.address], '');
 }

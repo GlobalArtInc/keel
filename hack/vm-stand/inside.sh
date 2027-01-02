@@ -529,6 +529,7 @@ phase_volume_gone() {
 }
 phase_volume_back() {
   verdict V1 "the volume with the disk back" "mounted" "it is not" is_the_label
+  eventually 120 answers || true
   expect_ready V
   verdict V2 "keel vm setup with the disk back" "nothing to change" "it says something else" \
     has_nothing_to_change

@@ -10,9 +10,10 @@ use keel_vm_nodes::api::NodeDirectory;
 
 use crate::close::CANCEL;
 use crate::delete::{CANNOT_DELETE, delete_action};
-use crate::listing::LIST;
+use crate::listing::{ACCOUNT_DELETED, LIST};
 use crate::operation::{self, OperationKind, Stage};
 use crate::power::{CANNOT_START, CANNOT_STOP, IS_NOT_UP, LeftOff};
+use crate::protect::{CANNOT_PROTECT, CANNOT_UNPROTECT, protect_action, unprotect_action};
 use crate::state::State;
 use crate::view::{About, Card, Words, cards, clusters, is_admin, reached, system_of, systems};
 use crate::{disk, machine, power};
@@ -281,7 +282,7 @@ pub(crate) fn get() -> FunctionDef {
         .owned::<machine::Entity>()
         .key("id")
         .ui(ObjectScreen::new("vm.machine.get.title")
-            .invalidate_on(["vm.machine.*"])
+            .invalidate_on(["vm.machine.*", ACCOUNT_DELETED])
             .after(LIST)
             .action(
                 power::start_action()
@@ -310,6 +311,16 @@ pub(crate) fn get() -> FunctionDef {
                     .icon("x")
                     .confirm()
                     .hidden_if("!operation.canCancel"),
+            )
+            .action(
+                protect_action()
+                    .params([("id", "$screen.params.id"), ("to", "on")])
+                    .hidden_if(&format!("empty(disks) || {CANNOT_PROTECT}")),
+            )
+            .action(
+                unprotect_action()
+                    .params([("id", "$screen.params.id"), ("to", "off")])
+                    .hidden_if(&format!("empty(disks) || {CANNOT_UNPROTECT}")),
             )
             .action(
                 delete_action()

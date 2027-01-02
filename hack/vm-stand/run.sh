@@ -65,7 +65,7 @@ case "$scenario" in
     CPUS=4
     wanted="K1 H1 H2 H3 L1 L2 N1 K3 K4 K5 $(numbered Q) Q-hold Q-access Q1 Q2 Q3 D1 D2 D3 D4 D5 D6
       E1 M1 M2 M3 M4 M5 Z1 Z2 Z3 Z4 Z5
-      B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B14 R1 R2 R3 R4 R5 R6 R7 R8"
+      B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B14 B15 R1 R2 R3 R4 R5 R6 R7 R8"
     ;;
   setup)
     mem=6144

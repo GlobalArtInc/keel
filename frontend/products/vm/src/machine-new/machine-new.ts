@@ -46,6 +46,7 @@ export interface MachineScope {
 export interface LimitLeft {
   max: number;
   free: number;
+  until?: string | null;
 }
 
 export interface FormPool {

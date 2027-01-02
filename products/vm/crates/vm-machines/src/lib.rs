@@ -23,6 +23,7 @@ mod observe;
 pub mod operation;
 mod placement;
 mod power;
+mod protect;
 mod record;
 mod run;
 mod seal;
@@ -103,6 +104,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(power::restart())
         .function(power::preview())
         .function(power::stop())
+        .function(protect::protect())
         .function(delete::delete())
         .function(delete::preview())
         .function(history::events())

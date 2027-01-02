@@ -205,6 +205,31 @@ pub fn held_at_the_facts(node: &FakeNode) -> Held {
     held
 }
 
+pub async fn meet_at_the_protection(
+    panel: &Harness,
+    account: Id,
+    first: impl Future<Output = Reply>,
+    second: impl Future<Output = Reply>,
+) -> (Reply, Reply) {
+    let holder = panel.db().begin().await.expect("a transaction");
+    let lock =
+        format!("SELECT pg_advisory_xact_lock(hashtextextended('vm:protection:{account}', 0))");
+    holder.execute_unprepared(&lock).await.expect("the lock");
+    let (now, turn) = oneshot::channel();
+    let second = async {
+        turn.await.expect("the turn of the call");
+        second.await
+    };
+    let meet = async {
+        waits_at(panel, "vm:protection", "1").await;
+        now.send(()).expect("a call");
+        waits_at(panel, "vm:protection", "2").await;
+        holder.commit().await.expect("the end of the lock");
+    };
+    let (first, second, ()) = tokio::join!(first, second, meet);
+    (first, second)
+}
+
 pub async fn meet_at_the_operation(
     panel: &Harness,
     held: &Held,

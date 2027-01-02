@@ -3590,8 +3590,12 @@ starts nothing: `want` is `stopped`, and the person starts the machine. The hist
 
 Deleting an account deletes its machines and waits for no node. Before anything begins a `within` hook of
 `keel.account.delete` refuses it while a machine of the account is `protected`, `vm.machine.error.protected` with the
-name of the machine, and the account stays as it was. The `on_delete` of the module asks once more under the lock of
-every machine and then, in one transaction, deletes the secrets, writes `want`, `deleted`, and
+name of the machine, and the account stays as it was. The hook takes an advisory lock of its own for the account,
+`vm:protection:`, and no row of a machine, since the tasks of an account lock the account before its machines.
+`vm.machine.protect` takes the same lock before the row of the machine and then reads the state of the account, so
+whoever switches a protection on waits for the deletion and is refused with `keel.account.error.deleting`. In the task
+of the deletion the hook does nothing, or it would keep that lock until the task ends. The `on_delete` of the module asks once more under the lock of every machine and then, in one transaction,
+deletes the secrets, writes `want`, `deleted`, and
 
 - opens an operation `delete` for a machine without an open one;
 - takes a creation that did not come to `start` back, at once when the node has not heard of the machine;
@@ -3604,7 +3608,9 @@ node refused to take a creation back. Only a `delete` the node refuses is not fo
 The account goes right after it, and its limits with it. The machines keep its number until the node confirms, as in
 any deletion, and so do their addresses; an administrator finds them in the list meanwhile. The card of such a machine
 and another `vm.machine.delete` of it answer `keel.error.not_found`, since the kernel lets nobody reach a row by its
-number once its account is gone, so what the node refuses for good stays in `error` with its address.
+number once its account is gone, so what the node refuses for good stays in `error` with its address. The row of such a
+machine has `ownerGone`: its name is no link and it offers only the history. The list and the card are read
+again on `keel.account.deleted`, so a card that is open at that moment goes to the list.
 
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal of the node ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless
@@ -3627,17 +3633,27 @@ to the history and ends the operation as `done`.
 The disks lie in the trash of the node for a day, and the panel counts them for as long. The transaction that takes the
 deletion from `trash` to `forget`, so once the node has confirmed the move, writes every disk to `vm_trash` under the
 number of the disk, with the account and an `until` a day ahead. A disk that is there already is left as it is, so
-neither a repeated step nor another deletion counts it twice or longer. It counts with its full size, `size_mib`, since
-the node does not tell what a disk takes. Nothing of this refuses a deletion: a trash above `vm.disk` refuses only the
-next creation, `vm.disk.error.trash` with the time the nearest disk goes.
+neither a repeated step nor another deletion counts it twice or longer. The same transaction erases the rows whose time
+is up, but not the one of a disk that is still in `vm_disk`, since its deletion may begin anew. A disk counts with its
+full size, `size_mib`, since the node does not tell what it takes. Nothing of this refuses a deletion: a trash above
+`vm.disk` refuses only the next creation, `vm.disk.error.trash` with the time the nearest disk goes.
+
+`vm.machine.protect` with `to`, `on` or `off`, writes `protected` and belongs to the same people. It keeps a machine from
+being deleted by mistake, by whoever asks for it: `vm.machine.delete` refuses a protected one with
+`vm.machine.error.protected` and its name, and the preview below says the same with `refused` in place of a confirmation.
+Everything else is done to such a machine as to any other. The call is refused while an operation is open and, with
+`vm.machine.error.half_deleted`, after a deletion that failed; that one goes on however `protected` was set. The
+deletion of the whole account is refused too, as told above, until the protection is lifted.
 
 Before the call the panel asks `vm.machine.delete.preview`, which words the confirmation: the disk and that it is erased
 in a day, the addresses, and the place in the limits that is freed once the node has confirmed, left out for a machine of
 the root account, which has no limits. The person types the name of the machine, in the list and on the card.
 
 The card follows `vm.machine.*`, so it shows every change of the state without being reloaded; the steps inside one
-operation emit no event and are seen at its end. It declares the list as `ui.after`: whoever no longer finds the machine
-once it is deleted, a client or a reseller, is taken there, while an administrator keeps the card with `deletedAt`.
+operation emit no event and are seen at its end. It declares the list as `ui.after`: a deleted machine is not found any
+more, by an administrator either, and whoever has its card open is taken there. Only a creation that failed or was
+cancelled keeps its card, which says why. The history of a deleted machine is still told to an administrator who asks
+for it by the number of the machine.
 
 A step the node refuses for good ends the deletion as `failed`, and the machine is in `error` with all it holds, the
 limits and the addresses too. The reason is `vm.machine.error.still_on` when the machine may run, and the refusal of the
@@ -3665,7 +3681,7 @@ not deleted or meant to be, and asks nothing when there are none:
 | it runs | `stopped` or `unknown` | `running`, and `started_at` is now |
 | it is paused or on its way down, its state is not known, it is not described, has another epoch or is not there | any | nothing |
 
-This look sends nothing to the node. What a machine is meant to be changes in two cases. One is a machine that went off
+What a machine is meant to be changes in two cases. One is a machine that went off
 for the reason `guest` or `host`, switched off from inside or by somebody on the node, while its node has not been
 started again since the panel last knew the machine to run. A node that goes down to start again powers its machines off
 with the same reasons, so the first look only notes the time, `vm_machine.off_seen_at`, and `want` is `stopped` when a
@@ -3676,8 +3692,17 @@ does not say which boot it has, and when the reason is any other, a failure, a s
 itself or one it knows nothing about, `want` stays: the machine is off and is still meant to run. It stays as well when
 the last operation of the machine is a restart that ended with `vm.machine.error.guest_silent`: the guest was asked to go
 off for that restart and may do so later than it was waited for. The other is a machine that was `stopped` and runs: it
-was started past the panel, and `want` is `running`, unless the machine has `hold`. One that was `unknown` and runs keeps
-its `want`, which is the last thing the customer asked for.
+was started past the panel, and `want` is `running`, unless the machine may not run, as told next. One that was `unknown`
+and runs keeps its `want`, which is the last thing the customer asked for.
+
+The look itself sends nothing to the node, but it does not leave a machine on that may not run: one with `hold`, or one
+whose account or an account above it is not active. Such a machine is found running after the panel fell in the middle
+of a suspension, after the node refused to power it off, or when somebody started it on the node. The look opens an
+ordinary operation `stop` without a principal, whatever the state to the panel was, and `want` is `stopped`. After a
+`stop` the node refused it waits 15 minutes before the next one, so a node that keeps refusing gets an attempt every 15
+minutes, and each of them stays in the history. Nothing is opened while the node goes down, since that ends its machines
+anyway. A machine whose deletion was not finished is left out of the look, so it is not powered off either when it
+may not run.
 
 A node with many machines may need longer than two minutes to end them before it starts again. While its answer says
 that it is going down, `stopping`, the look changes no `want` and clears `off_seen_at`, also the one of a machine that
@@ -3769,7 +3794,10 @@ is written, under the advisory lock of the account, which is taken before every 
 product and held until the transaction ends. A limit that would not grow is not checked, so an account
 above a lowered limit may still do what takes no more of it. The root account has no limits, since its
 limits cannot be set. A deleted machine is not counted; `Quota::trash_allows` keeps what its disks still
-take, `vm_trash`, within `vm.disk` of the account.
+take, `vm_trash`, within another `vm.disk` of the account, a budget of its own that is not added to the disks of the
+machines that are there. `Quota::left`, which the form of a new machine shows, goes by the same check: while the trash is
+above `vm.disk` nothing of the disk space is free, and `until` says when the nearest disk goes. It is left out when the
+machines that are there take the whole limit themselves, since waiting does not help then.
 
 `operation::begin` locks the row of the machine and refuses a second operation with the kind of the one
 that runs; the index `vm_operation_open` keeps the same rule in the database. A MAC address is unique

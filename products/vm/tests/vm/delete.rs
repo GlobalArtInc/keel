@@ -20,6 +20,8 @@ use crate::undo::{LEFT, held_at};
 
 const DELETE: &str = "vm.machine.delete";
 const PREVIEW: &str = "vm.machine.delete.preview";
+const PROTECT: &str = "vm.machine.protect";
+pub const PROTECTED: &str = "vm.machine.error.protected";
 const GET: &str = "vm.machine.get";
 const MADE: &str = "create done start -";
 const GONE: &str = "delete done drop -";
@@ -32,12 +34,25 @@ const TRASHED: &str = "SELECT concat_ws(' ', trash.account_id, trash.node_id = m
     storage.name, trash.written_mib) FROM vm_trash trash \
     JOIN vm_machine machine ON machine.id = trash.machine_id \
     JOIN vm_node_storage storage ON storage.id = trash.storage_id";
+const UNTIL: &str = "SELECT until::text FROM vm_trash";
 const ADDRESS: &str = "SELECT address.state FROM vm_address_lease lease \
     JOIN vm_address address ON address.id = lease.address_id WHERE lease.holder = ";
 
 impl Site {
     async fn address(&self, machine: Id) -> String {
         self.row(&format!("{ADDRESS}'{machine}'")).await
+    }
+
+    pub async fn protects(&self, who: Who, machine: Id, to: &str) -> Reply {
+        let params = json!({ "id": machine, "to": to });
+        self.stand.panel.call(who, PROTECT, params).await
+    }
+
+    pub async fn is_protected(&self, who: Who, machine: Id, to: &str) {
+        let reply = self.protects(who, machine, to).await;
+        assert!(reply.error().is_none(), "{to}: {:?}", reply.error());
+        let card = self.card(Who::A1, machine).await;
+        assert_eq!(card["protected"], json!(to == "on"));
     }
 
     async fn is_deleted(&self, machine: Id) {
@@ -110,7 +125,12 @@ async fn a_machine_on_or_off_is_deleted_and_leaves_the_node_and_the_limits_free(
         for op in BACK {
             assert_eq!(calls(node, op), gone + 1, "{op}");
         }
-        for (who, function) in [(Who::A1, GET), (Who::A1, DELETE), (Who::Admin, DELETE)] {
+        for (who, function) in [
+            (Who::A1, GET),
+            (Who::A1, DELETE),
+            (Who::Admin, GET),
+            (Who::Admin, DELETE),
+        ] {
             let reply = site.asks(who, function, machine).await;
             assert_eq!(error(&reply).code, ErrorCode::NotFound, "{function}");
         }
@@ -319,6 +339,10 @@ async fn deleted_disks_count_against_the_disk_limit_for_a_day_and_never_hold_a_d
     let early = TimeDelta::days(1) - TimeDelta::seconds(1);
     for wait in [TimeDelta::zero(), early] {
         panel.clock().advance(wait);
+        let told = site.fill(Who::A1, "vcpu", json!({})).await;
+        let disk = &data(&told)["limits"]["disk"];
+        assert_eq!((&disk["max"], &disk["free"]), (&json!(DISK_MIB), &json!(0)));
+        assert!(disk["until"].is_string());
         let reply = site.create(Who::A1, json!({})).await;
         let refused = error(&reply);
         assert_eq!(refused.code, ErrorCode::Conflict);
@@ -328,5 +352,89 @@ async fn deleted_disks_count_against_the_disk_limit_for_a_day_and_never_hold_a_d
     }
     panel.clock().advance(TimeDelta::seconds(1));
     site.stand.poll().await;
-    site.made_and_started().await;
+    let told = site.fill(Who::A1, "vcpu", json!({})).await;
+    let free = json!({ "max": DISK_MIB, "free": DISK_MIB });
+    assert_eq!(data(&told)["limits"]["disk"], free);
+    let machine = site.made_and_started().await;
+    site.is_deleted(machine).await;
+    assert_eq!(rows(panel, TRASHED).await, [row]);
+}
+
+#[tokio::test]
+async fn a_disk_whose_deletion_is_finished_a_day_late_is_not_counted_for_another_day() {
+    let site = Site::roomy().await;
+    let panel = &site.stand.panel;
+    let machine = site.made_and_started().await;
+    let refused = AgentOpError::new(EPOCH, "the test refuses the rules");
+    site.stand.node.firewall().fail_next(refused);
+    site.obeys(DELETE, machine).await;
+    let failed = format!("{MADE}, delete failed drop {EPOCH}");
+    let kept = format!("error deleted | {failed} | created,started,failed");
+    site.comes_to(machine, &kept).await;
+    let until = rows(panel, UNTIL).await;
+    panel.clock().advance(TimeDelta::days(1));
+    site.stand.poll().await;
+    site.obeys(DELETE, machine).await;
+    let end = format!("stopped deleted | {failed}, {GONE} | created,started,failed,deleted");
+    site.comes_to(machine, &end).await;
+    assert_eq!(rows(panel, UNTIL).await, until);
+}
+
+#[tokio::test]
+async fn a_protected_machine_is_deleted_only_once_somebody_it_belongs_to_has_lifted_that() {
+    let site = Site::roomy().await;
+    let machine = site.made_and_started().await;
+    for who in [Who::A2, Who::Unrelated] {
+        let hidden = site.protects(who, machine, "on").await;
+        assert_eq!(error(&hidden).code, ErrorCode::NotFound, "{who:?}");
+    }
+    for _ in 0..2 {
+        site.is_protected(Who::A1, machine, "on").await;
+    }
+    assert_eq!(site.told(machine).await, "running,running");
+    for who in [Who::A1, Who::Reseller, Who::Admin] {
+        let reply = site.asks(who, DELETE, machine).await;
+        let refusal = error(&reply);
+        assert_eq!(
+            (refusal.code, refusal.key.as_str()),
+            (ErrorCode::Conflict, PROTECTED)
+        );
+        assert_eq!(refusal.params["name"], json!("web"));
+        let reply = site.asks(who, PREVIEW, machine).await;
+        assert_eq!(data(&reply)["refused"], json!(true), "{who:?}");
+        assert_eq!(data(&reply)["items"], json!([]), "{who:?}");
+    }
+    let untouched = format!("running running | {MADE} | created,started");
+    assert_eq!(site.power(machine).await, untouched);
+
+    site.is_protected(Who::Reseller, machine, "off").await;
+    let reply = site.asks(Who::A1, PREVIEW, machine).await;
+    assert!(data(&reply)["refused"].is_null());
+    let mut held = held_at(site.stand.node.hypervisor(), HypervisorCall::Destroy);
+    site.obeys(DELETE, machine).await;
+    held.is_reached().await;
+    let late = site.protects(Who::A1, machine, "on").await;
+    assert_eq!(error(&late).key, DELETING);
+    held.let_go();
+    let gone = format!("stopped deleted | {MADE}, {GONE} | created,started,deleted");
+    site.comes_to(machine, &gone).await;
+}
+
+#[tokio::test]
+async fn a_deletion_that_was_left_half_way_goes_on_whatever_the_protection_says() {
+    let site = Site::roomy().await;
+    let machine = site.made_and_started().await;
+    let refused = AgentOpError::new(EPOCH, "the test refuses the rules");
+    site.stand.node.firewall().fail_next(refused);
+    site.obeys(DELETE, machine).await;
+    let failed = format!("{MADE}, delete failed drop {EPOCH}");
+    let kept = format!("error deleted | {failed} | created,started,failed");
+    site.comes_to(machine, &kept).await;
+    let late = site.protects(Who::A1, machine, "on").await;
+    assert_eq!(error(&late).key, HALF_DELETED);
+
+    execute(&site.stand.panel, "UPDATE vm_machine SET protected = TRUE").await;
+    site.obeys(DELETE, machine).await;
+    let end = format!("stopped deleted | {failed}, {GONE} | created,started,failed,deleted");
+    site.comes_to(machine, &end).await;
 }
