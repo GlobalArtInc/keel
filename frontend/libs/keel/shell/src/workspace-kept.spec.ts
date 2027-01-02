@@ -479,7 +479,7 @@ describe('input kept by the workspace', () => {
     expect(TestBed.inject(Router).url).toBe('/logout');
   });
 
-  it('the cross of a form with input asks, its Cancel does not', async () => {
+  it('the cross of a form with input asks, and so does its Cancel', async () => {
     await go(OTHER);
     await go(FORM);
     await settle();
@@ -490,6 +490,11 @@ describe('input kept by the workspace', () => {
     expect(input(NAME).value).toBe('typed.example');
 
     await press('keel-form button.cancel');
+    await answer(false);
+    expect(input(NAME).value).toBe('typed.example');
+
+    await press('keel-form button.cancel');
+    await answer(true);
     expect(questions()).toBe(0);
     expect(ids()).toEqual([OTHER]);
   });

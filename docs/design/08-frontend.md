@@ -904,8 +904,8 @@ given by a host) is handled by `keel-screen`: a saved envelope shows the success
 `keel.action.done` with the title of the screen, unless the result carries a notice, and then
 leaves, unless the result carries a
 `x-keel.once` value, which keeps the screen open so that the person can copy it; the X of the form
-or the wizard leaves without a toast, after the question about unsaved input when there is some,
-while the Cancel button of the form leaves without asking. Leaving is `KeelNavigation.leave()`: with a workspace
+or the wizard and the Cancel button of the form leave without a toast, after the question about
+unsaved input when there is some. Leaving is `KeelNavigation.leave()`: with a workspace
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section, a pinned tab or `home`, where `canLeave()` is false and the X is not shown; without a
