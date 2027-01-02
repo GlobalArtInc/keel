@@ -8,6 +8,7 @@ use reqwest::Url;
 pub const ERROR_URL: &str = "webhook.error.url";
 pub const ERROR_URL_PRIVATE: &str = "webhook.error.url_private";
 pub const ERROR_URL_UNRESOLVED: &str = "webhook.error.url_unresolved";
+const NOT_WEB: &str = "not a web address";
 pub const SCHEME_HTTPS: &str = "https";
 pub const SCHEME_HTTP: &str = "http";
 
@@ -97,17 +98,18 @@ pub fn is_private(ip: IpAddr) -> bool {
 }
 
 pub fn parse(text: &str) -> Result<Url> {
-    let url = Url::parse(text).map_err(|error| {
-        KeelError::validation(ERROR_URL)
-            .field("url")
-            .param("reason", error.to_string())
-    })?;
+    let url = Url::parse(text).map_err(|error| unfit(text, error.to_string()))?;
     if !matches!(url.scheme(), SCHEME_HTTP | SCHEME_HTTPS) || url.host_str().is_none() {
-        return Err(KeelError::validation(ERROR_URL)
-            .field("url")
-            .param("reason", "not a web address"));
+        return Err(unfit(text, NOT_WEB));
     }
     Ok(url)
+}
+
+fn unfit(text: &str, reason: impl Into<String>) -> KeelError {
+    KeelError::validation(ERROR_URL)
+        .field("url")
+        .param("value", text)
+        .param("reason", reason.into())
 }
 
 fn literal(url: &Url) -> Option<IpAddr> {
@@ -126,7 +128,7 @@ pub async fn check(text: &str, allow_private: bool, resolver: &dyn Resolver) -> 
     let host = url.host_str().unwrap_or_default().to_owned();
     let port = url
         .port_or_known_default()
-        .ok_or_else(|| KeelError::validation(ERROR_URL).field("url"))?;
+        .ok_or_else(|| unfit(text, NOT_WEB))?;
     if let Some(ip) = literal(&url) {
         if !allow_private {
             return Err(Refusal::IpLiteral(ip).into());
@@ -189,6 +191,15 @@ mod tests {
         Fixed(Mutex::new(vec![
             ips.iter().map(|ip| ip.parse().unwrap()).collect(),
         ]))
+    }
+
+    fn told(error: &KeelError) {
+        let text = include_str!("../../i18n/webhooks/en.json");
+        let missing = keel_sdk::types::unfilled(text, error.key(), error.params());
+        assert!(
+            missing.is_none_or(|missing| missing.is_empty()),
+            "{error:?}"
+        );
     }
 
     fn refused(error: &KeelError, reason: &str) {
@@ -299,6 +310,8 @@ mod tests {
             let error = check(broken, true, &loopback).await.unwrap_err();
             assert_eq!(error.key(), ERROR_URL, "{broken}");
             assert_eq!(error.field_path(), Some("url"));
+            assert_eq!(error.params()["value"], broken);
+            told(&error);
         }
         let empty = resolving(&[]);
         let error = check("https://nowhere.example/in", false, &empty)
