@@ -1,11 +1,13 @@
 use std::fmt;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use futures::FutureExt;
 use futures::future::BoxFuture;
 use keel_sdk::runtime::{Spawner, StartHook, StopHook};
 use keel_sdk::{Context, Db, KeelError};
 use sea_orm::DatabaseConnection;
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 
 use super::composition::Graph;
 use super::freeze::Frozen;
@@ -252,26 +254,49 @@ impl TaskSet {
         };
         tasks.abort_all();
         while let Some(outcome) = tasks.join_next().await {
-            if let Err(error) = outcome
-                && error.is_panic()
-            {
-                tracing::error!(module = self.module, "a background task panicked");
+            if let Err(error) = outcome {
+                self.report(&error);
             }
+        }
+    }
+
+    fn report(&self, error: &JoinError) {
+        if error.is_panic() {
+            report_panic(&self.module);
         }
     }
 }
 
+async fn watched(module: String, task: BoxFuture<'static, ()>) {
+    if AssertUnwindSafe(task).catch_unwind().await.is_err() {
+        report_panic(&module);
+    }
+}
+
+fn report_panic(module: &str) {
+    tracing::error!(module, "a background task panicked");
+}
+
 impl Spawner for TaskSet {
     fn spawn(&self, task: BoxFuture<'static, ()>) {
+        let task = watched(self.module.clone(), task);
+        let mut failed = Vec::new();
         let mut guard = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
         match guard.as_mut() {
             Some(tasks) => {
+                while let Some(outcome) = tasks.try_join_next() {
+                    failed.extend(outcome.err());
+                }
                 tasks.spawn(task);
             }
             None => tracing::warn!(
                 module = self.module,
                 "a task was spawned after the module stopped; it is dropped"
             ),
+        }
+        drop(guard);
+        for error in &failed {
+            self.report(error);
         }
     }
 }
@@ -830,5 +855,65 @@ mod tests {
         set.spawn(Box::pin(async {}));
         set.shutdown().await;
         assert!(set.tasks.lock().unwrap().is_none());
+    }
+
+    fn held(set: &TaskSet) -> usize {
+        set.tasks.lock().unwrap().as_ref().map_or(0, JoinSet::len)
+    }
+
+    fn panics(logged: &Captured) -> usize {
+        logged.text().matches("a background task panicked").count()
+    }
+
+    #[tokio::test]
+    async fn finished_tasks_leave_the_set_at_the_next_spawn() {
+        let set = TaskSet::new("short");
+        let (running, mut finished) = tokio::sync::mpsc::channel::<()>(1);
+        for _ in 0..100 {
+            let running = running.clone();
+            set.spawn(Box::pin(async move { drop(running) }));
+        }
+        drop(running);
+        assert_eq!(held(&set), 100);
+        assert_eq!(finished.recv().await, None);
+        set.spawn(Box::pin(std::future::pending()));
+        assert_eq!(held(&set), 1);
+        set.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_panic_of_a_task_is_logged_when_it_happens_and_only_once() {
+        let (logged, _guard) = captured();
+        let set = TaskSet::new("broken");
+        set.spawn(Box::pin(async { panic!("the payload") }));
+        tokio::task::yield_now().await;
+        assert_eq!(panics(&logged), 1, "{}", logged.text());
+        assert!(logged.text().contains("module=\"broken\""));
+        assert!(!logged.text().contains("the payload"));
+        set.spawn(Box::pin(async {}));
+        set.shutdown().await;
+        assert_eq!(panics(&logged), 1, "{}", logged.text());
+    }
+
+    struct PanicsInDrop;
+
+    impl Drop for PanicsInDrop {
+        fn drop(&mut self) {
+            panic!("dropped");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_cancelled_task_that_panics_in_its_drop_is_logged_at_shutdown() {
+        let (logged, _guard) = captured();
+        let set = TaskSet::new("cancelled");
+        let held = PanicsInDrop;
+        set.spawn(Box::pin(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        }));
+        set.spawn(Box::pin(std::future::pending()));
+        set.shutdown().await;
+        assert_eq!(panics(&logged), 1, "{}", logged.text());
     }
 }
