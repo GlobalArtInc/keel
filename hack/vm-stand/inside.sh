@@ -13,6 +13,7 @@ install: install.sh prepares a clean server for machines, installed.sh has the c
 bin/ there are keel.tar.zst and alone/install.sh.
 screen_in <login> <address> <name> <id>, screen_gone <id> <address>: what browser.mjs asks of the
 server between its steps; screen_in reads the password of the guest from its input.
+before_reboot, after_reboot: a machine of that server runs while the server restarts.
 setup, setup_rebooted, volume_gone, volume_back: a server with Keel, an XFS volume and a
 bridge br0 without a port of its own.
 neighbour, neighbour_rebooted: a server where libvirt of Debian runs a machine of somebody else.
@@ -25,7 +26,7 @@ EOF
 
 case "${1:-}" in
   install|setup|setup_rebooted|volume_gone|volume_back|neighbour|neighbour_rebooted) ;;
-  screen_in|screen_gone) ;;
+  screen_in|screen_gone|before_reboot|after_reboot) ;;
   bridge|advice|apply|apply_now|bridged|bridge_rebooted|machine|machine_rebooted) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
