@@ -2,12 +2,12 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
-use keel::sdk::system::TaskRunner;
+use keel::sdk::system::{ContextExt, TaskRunner};
 use keel::types::ErrorCode;
 use keel_hosting_web::api::Sites;
 use keel_system::cron::api::CronJob;
 
-use crate::certificate::{self, STATE_PENDING};
+use crate::certificate::{self, KIND_ACME, KIND_UPLOADED, STATE_ERROR, STATE_PENDING};
 use crate::confirm::AWAITED;
 use crate::functions::{Nothing, Renewing, ordered, paused};
 use crate::install::{Store, origin, parse_id};
@@ -16,11 +16,43 @@ const REISSUE: &str = "hosting.certificate.reissue";
 const SCHEDULE: &str = "*/10 * * * *";
 const AT_ONCE: u64 = 10;
 const PAUSE_MAX_HOURS: i64 = 24;
+const INTERRUPTED: &str = "hosting.certificate.error.interrupted";
+const UPLOAD_INTERRUPTED: &str = "hosting.certificate.error.upload_interrupted";
 
 pub(crate) fn job() -> CronJob {
     CronJob::new(REISSUE, SCHEDULE, |run| async move {
         run.invoke(REISSUE, json!({})).await.map(drop)
     })
+}
+
+pub(crate) async fn interrupted(ctx: &Context, store: &Store) -> Result<()> {
+    let now = store.now()?;
+    for (kind, reason, reissue_at) in [
+        (KIND_ACME, INTERRUPTED, Some(now)),
+        (KIND_UPLOADED, UPLOAD_INTERRUPTED, None),
+    ] {
+        let moved = certificate::Entity::update_many()
+            .col_expr(certificate::Column::State, Expr::value(STATE_ERROR))
+            .col_expr(certificate::Column::Error, Expr::value(reason))
+            .col_expr(certificate::Column::ReissueAt, Expr::value(reissue_at))
+            .col_expr(certificate::Column::UpdatedAt, Expr::value(now))
+            .filter(certificate::Column::Kind.eq(kind))
+            .filter(certificate::Column::State.eq(STATE_PENDING))
+            .filter(certificate::Column::Installed.is_null())
+            .filter(certificate::Column::Error.is_null())
+            .filter(certificate::Column::ReissueAt.is_null())
+            .exec(&ctx.db())
+            .await?
+            .rows_affected;
+        if moved > 0 {
+            tracing::warn!(
+                rows = moved,
+                kind,
+                "certificates were still pending when the panel started; the process that made them is gone"
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn pause(tries: i32) -> Duration {

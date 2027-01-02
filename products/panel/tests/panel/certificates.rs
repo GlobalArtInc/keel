@@ -357,3 +357,40 @@ async fn a_certificate_without_files_stays_as_it_is_until_its_server_block_can_b
     becomes(&harness, &[format!("own.example uploaded {LOST}")]).await;
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_certificate_the_last_stop_cut_short_says_so_and_only_an_ordered_one_is_ordered_again() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let directory = json!({ "key": "hosting.certificate.directory", "value": NOWHERE });
+    data(&harness.call(Who::Admin, "settings.set", directory).await);
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    for domain in ["acme.example", "kept.example", "own.example"] {
+        hosted(&harness, &site, &user, domain).await;
+    }
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET state = 'pending', kind = CASE domain WHEN 'own.example' THEN 'uploaded' ELSE 'acme' END",
+    )
+    .await;
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET installed = NULL, not_after = NULL WHERE domain <> 'kept.example'",
+    )
+    .await;
+
+    let harness = started_again(harness, &site).await;
+    let shown = "SELECT domain || ' ' || state || ' ' || coalesce(error, '-') || ' ' || (reissue_at IS NOT NULL) FROM hosting_certificate ORDER BY domain";
+    assert_eq!(
+        rows(&harness, shown).await,
+        [
+            "acme.example error hosting.certificate.error.interrupted true",
+            "kept.example pending - false",
+            "own.example error hosting.certificate.error.upload_interrupted false",
+        ]
+    );
+    run_job(&harness, REISSUE_JOB).await;
+    ordered(&harness, 1).await;
+    harness.finish().await;
+}

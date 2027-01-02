@@ -1689,6 +1689,11 @@ answer, puts the row into `error` with its reason, and the orders go on with the
 While the web server is turned off nothing is ordered; the nightly renewal and the turning on take
 the same place in the queue, so one certificate is not ordered twice.
 
+A first certificate that was still `pending` when the panel stopped goes into `error` at the next
+start. An ordered one has `hosting.certificate.error.interrupted` and takes its place in the same
+queue; an uploaded one has `hosting.certificate.error.upload_interrupted` and waits for a new upload,
+since its key was kept nowhere.
+
 A site with a certificate answers a plain http request with `301` to the same address on https,
 under every name it has. Three kinds of requests stay on http: the check of the directory under
 `/.well-known/acme-challenge/`; one whose `X-Forwarded-Proto` says https, since a proxy in front has
