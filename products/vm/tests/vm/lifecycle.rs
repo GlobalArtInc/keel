@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, TransactionTrait};
 use keel::types::ErrorCode;
 use keel_testkit::{Reply, Who, tokio};
 use keel_vm_agent::hypervisor::{DomainState, Hypervisor, HypervisorError};
@@ -12,8 +13,8 @@ use crate::create::{Site, error};
 use crate::delete::PROTECTED;
 use crate::power::{LIST, START, STOP};
 use crate::run::RUNNING;
-use crate::support::{data, eventually, execute, rows};
-use crate::undo::{GET, held_at, meet_at_the_machine, meet_at_the_operation};
+use crate::support::{PATIENCE, data, eventually, execute, rows};
+use crate::undo::{GET, held_at, meet_at_the_operation, meet_at_the_protection};
 
 pub const SUSPEND: &str = "keel.account.suspend";
 const RESUME: &str = "keel.account.resume";
@@ -437,20 +438,37 @@ async fn of_a_protection_and_a_deletion_of_the_account_that_meet_the_first_one_w
     for is_deletion_first in [true, false] {
         let site = Site::roomy().await;
         let panel = &site.stand.panel;
+        let account = panel.fixtures().accounts.a1;
         let machine = site.made_powered_off().await;
         let deletion = site.asks_to_lose_the_account();
         let protection = site.protects(Who::A1, machine, "on");
         if is_deletion_first {
-            let (deleted, refused) = meet_at_the_machine(panel, deletion, protection).await;
+            let (deleted, refused) =
+                meet_at_the_protection(panel, account, deletion, protection).await;
             data(&deleted);
             let refusal = error(&refused);
             let told = (refusal.code, refusal.key.as_str());
             assert_eq!(told, (ErrorCode::Conflict, ACCOUNT_DELETING));
             site.has_no_account().await;
         } else {
-            let (protected, refused) = meet_at_the_machine(panel, protection, deletion).await;
+            let (protected, refused) =
+                meet_at_the_protection(panel, account, protection, deletion).await;
             assert!(protected.error().is_none(), "{:?}", protected.error());
             site.is_kept(&refused).await;
         }
     }
+}
+
+#[tokio::test]
+async fn the_deletion_of_an_account_is_accepted_while_something_else_holds_its_machines() {
+    let site = Site::roomy().await;
+    let machine = site.made_powered_off().await;
+    let holder = site.stand.panel.db().begin().await;
+    let holder = holder.expect("a transaction");
+    let lock = format!("SELECT id FROM vm_machine WHERE id = '{machine}' FOR UPDATE");
+    holder.execute_unprepared(&lock).await.expect("the lock");
+    let asked = tokio::time::timeout(PATIENCE, site.asks_to_lose_the_account()).await;
+    data(&asked.expect("an answer that waits for no machine"));
+    holder.commit().await.expect("the end of the lock");
+    site.has_no_account().await;
 }

@@ -1,5 +1,5 @@
 use keel::prelude::*;
-use keel::sdk::sea_orm::{ActiveModelTrait, Set};
+use keel::sdk::sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, Set, Statement};
 use keel::sdk::system::AccountSource;
 use keel::types::AccountState;
 
@@ -7,9 +7,10 @@ use crate::close::{DELETED, announce};
 use crate::machine;
 use crate::operation;
 use crate::power::HALF_DELETED;
-use crate::view::{not_found, reached};
+use crate::view::{not_found, reached, within_transaction};
 
 const PROTECT: &str = "vm.machine.protect";
+const HOLD: &str = "SELECT pg_advisory_xact_lock(hashtextextended('vm:protection:' || $1, 0))";
 const ACCOUNT_DELETING: &str = "keel.account.error.deleting";
 const PROTECTED: &str = "vm.machine.error.protected";
 pub(crate) const CANNOT_PROTECT: &str = "operation || protected";
@@ -62,10 +63,22 @@ pub(crate) fn refusal(machine: &machine::Model) -> Option<KeelError> {
     is_kept.then(|| KeelError::conflict(PROTECTED).param("name", machine.name.as_str()))
 }
 
+pub(crate) async fn held(tx: &Db, account: &str) -> Result<()> {
+    within_transaction(tx)?;
+    tx.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        HOLD,
+        [account.into()],
+    ))
+    .await?;
+    Ok(())
+}
+
 async fn switched(call: &Call<Protect>) -> Result<()> {
     let tx = call.tx()?;
     let Protect { id, to } = call.params();
     let seen = reached(call, &id.to_string()).await?;
+    held(tx, &seen.account_id).await?;
     let machine = operation::locked(tx, &seen.id).await?;
     operation::refuse_busy(tx, &machine.id).await?;
     if machine.want == DELETED {

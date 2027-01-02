@@ -15,7 +15,7 @@ use crate::history::{self, Entry, EventKind};
 use crate::numbers::PowerNumbers;
 use crate::operation::{self, OperationKind, row};
 use crate::power::{Pick, begun, sent_off, taken};
-use crate::protect::refusal;
+use crate::protect::{held, refusal};
 use crate::state::State;
 use crate::{machine, secret};
 
@@ -31,14 +31,17 @@ pub(crate) async fn refuse_protected(call: Call<Value>) -> Result<()> {
         return Ok(());
     }
     let Pick { id } = serde_json::from_value(call.params().clone())?;
-    let machines = machine::Entity::find()
-        .filter(machine::Column::AccountId.eq(id.to_string()))
+    let (tx, account) = (call.tx()?, id.to_string());
+    held(tx, &account).await?;
+    let found = machine::Entity::find()
+        .filter(machine::Column::AccountId.eq(account))
         .filter(machine::Column::DeletedAt.is_null())
+        .filter(machine::Column::Want.ne(DELETED))
+        .filter(machine::Column::Protected.eq(true))
         .order_by_asc(machine::Column::Id)
-        .lock_exclusive()
-        .all(call.tx()?)
+        .one(tx)
         .await?;
-    machines.iter().find_map(refusal).map_or(Ok(()), Err)
+    found.as_ref().and_then(refusal).map_or(Ok(()), Err)
 }
 
 async fn suspended(call: &Call<Id>) -> Result<()> {

@@ -3590,10 +3590,11 @@ starts nothing: `want` is `stopped`, and the person starts the machine. The hist
 
 Deleting an account deletes its machines and waits for no node. Before anything begins a `within` hook of
 `keel.account.delete` refuses it while a machine of the account is `protected`, `vm.machine.error.protected` with the
-name of the machine, and the account stays as it was. The hook locks the machines, and whoever switches a protection on
-waits for it and is then refused with `keel.account.error.deleting`, so none appears once the deletion has begun. In the
-task of the deletion the hook does nothing, since `on_delete` runs there in a transaction of its own and would wait for
-those locks. The `on_delete` of the module asks once more under the lock of every machine and then, in one transaction,
+name of the machine, and the account stays as it was. The hook takes an advisory lock of its own for the account,
+`vm:protection:`, and no row of a machine, since the tasks of an account lock the account before its machines.
+`vm.machine.protect` takes the same lock before the row of the machine and then reads the state of the account, so
+whoever switches a protection on waits for the deletion and is refused with `keel.account.error.deleting`. In the task
+of the deletion the hook does nothing, or it would keep that lock until the task ends. The `on_delete` of the module asks once more under the lock of every machine and then, in one transaction,
 deletes the secrets, writes `want`, `deleted`, and
 
 - opens an operation `delete` for a machine without an open one;
