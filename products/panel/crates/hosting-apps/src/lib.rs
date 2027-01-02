@@ -11,6 +11,9 @@ const PRODUCT: &str = "panel";
 const CATALOG: &str = "hosting.app.catalog";
 const OFFER: &str = "hosting.app.offer";
 const ZONE: &str = "hosting.app.zone";
+const ABOUT: &str = "hosting.app.about";
+const INSTALL: &str = "hosting.app.install";
+const SHOW: &str = "hosting.app.show";
 
 pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_app",
@@ -29,6 +32,9 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(functions::catalog())
         .function(functions::offer())
         .function(functions::zone())
+        .view(ABOUT, ViewSpec::new(Level::Admin))
+        .view(INSTALL, ViewSpec::new(Level::Admin))
+        .view(SHOW, ViewSpec::new(Level::Admin))
         .menu(
             MenuNode::new("panel/apps", CATALOG)
                 .label("hosting.app.menu")

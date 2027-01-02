@@ -10,12 +10,11 @@ use keel_hosting_users::api::HostingUsers;
 use keel_hosting_web::api::{DnsProvider, SiteZone};
 
 use crate::shelf::{APPS, Category, Memory, Reason, Shelved};
-use crate::{CATALOG, OFFER, PRODUCT, ZONE};
+use crate::{CATALOG, INSTALL, OFFER, PRODUCT, ZONE};
 
 const CONTAINERS: &str = "containers";
 const PRODUCTS: &str = "keel.product.list";
 const INSTALLED: &str = "containers.app.list";
-const INSTALL_SCREEN: &str = "hosting.app.install";
 const DNS: &str = "dns";
 const ZONE_READ: &str = "hosting.site.read";
 const DOMAIN_MAX: usize = 253;
@@ -243,7 +242,7 @@ async fn offered<P: Send + Sync>(call: &Call<P>) -> Result<HomeOffer> {
             icon: app.icon.to_owned(),
             hue: app.hue,
             action: said("hosting.app.install"),
-            screen: INSTALL_SCREEN.to_owned(),
+            screen: INSTALL.to_owned(),
             params: Map::from_iter([("app".to_owned(), json!(app.id))]),
             main: main == Some(index),
             disabled: reason.is_some(),

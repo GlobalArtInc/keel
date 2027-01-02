@@ -1,1 +1,6 @@
-["hosting.mail.domain.check", "hosting.mail.domain.create"]
+[
+  "hosting.app.catalog",
+  "hosting.mail.domain.check",
+  "hosting.mail.domain.create",
+  "hosting.site.list"
+]

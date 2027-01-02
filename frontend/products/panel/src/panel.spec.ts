@@ -20,20 +20,36 @@ const LOGO = `/brand/${PANEL_ID}/logo.svg`;
 describe('@globalart/keel-panel', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('carries the panel id, registers the views the server registers and replaces the two screens of a mail domain', () => {
+  it('carries the panel id, registers the views the server registers and replaces the screens of the app catalog, of the sites and of a mail domain', () => {
     const listed = JSON.parse(readFileSync(VIEWS, 'utf8')) as string[];
-    expect(listed).toEqual(['hosting.mail.domain.check', 'hosting.mail.domain.create']);
+    expect(listed).toEqual([
+      'hosting.app.catalog',
+      'hosting.mail.domain.check',
+      'hosting.mail.domain.create',
+      'hosting.site.list',
+    ]);
     const registered = readDump(DUMP, 'admin').boot.views;
-    expect(registered).toEqual(['hosting.file-manager', 'hosting.site.config-editor']);
+    expect(registered).toEqual([
+      'hosting.app.about',
+      'hosting.app.install',
+      'hosting.app.show',
+      'hosting.file-manager',
+      'hosting.site.config-editor',
+    ]);
     expect(readDump(DUMP, 'user').boot.views).toEqual(['hosting.file-manager']);
     expect(PANEL_VIEWS.map((view) => view.func)).toEqual([...registered, ...listed]);
     TestBed.configureTestingModule({ providers: [provideKeelPanel()] });
     const views = TestBed.runInInjectionContext(injectKeelViews);
     expect(views.map((view) => view.func)).toEqual([
+      'hosting.app.about',
+      'hosting.app.install',
+      'hosting.app.show',
       'hosting.file-manager',
       'hosting.site.config-editor',
+      'hosting.app.catalog',
       'hosting.mail.domain.check',
       'hosting.mail.domain.create',
+      'hosting.site.list',
     ]);
     expect(PANEL_ID).toBe('panel');
   });
