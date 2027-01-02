@@ -2099,6 +2099,14 @@ fn a_home_operation_runs_the_worker_as_the_account_and_never_leaves_its_home() {
             json!({ "user": "hp_files", "path": "escape" }),
         ),
         (
+            "host.home.list",
+            json!({ "user": "hp_files", "path": "escape/missing" }),
+        ),
+        (
+            "host.home.read",
+            json!({ "user": "hp_files", "path": "escape/missing", "dest": { "root": "transfer", "name": "keel-panel-download" } }),
+        ),
+        (
             "host.home.mkdir",
             json!({ "user": "hp_files", "path": "../outside/made" }),
         ),

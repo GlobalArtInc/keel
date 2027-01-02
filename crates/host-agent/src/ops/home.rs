@@ -1,5 +1,6 @@
+mod walk;
+
 use std::fs::{File, OpenOptions};
-use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -7,6 +8,7 @@ use std::time::Duration;
 
 use keel_types::way::Way;
 use nix::fcntl::OFlag;
+use rustix::io::Errno;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -25,6 +27,7 @@ use crate::protocol::{
     ERROR_ARGS, ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_IO, ERROR_NO_SPACE, ERROR_NOT_FOUND,
     ERROR_POLICY, Failure,
 };
+use walk::{Stray, Walk};
 
 const PATH_LIMIT: usize = 4096;
 const NAME_LIMIT: usize = 255;
@@ -91,6 +94,7 @@ struct Account<'a> {
     name: &'a str,
     uid: u32,
     home: PathBuf,
+    named: PathBuf,
 }
 
 #[derive(Clone, Copy)]
@@ -308,6 +312,7 @@ fn known_account<'a>(call: &Call<'_>, name: &'a str) -> Result<Account<'a>, Fail
     Ok(Account {
         name,
         uid: user.uid,
+        named: home.clone(),
         home,
     })
 }
@@ -344,46 +349,37 @@ fn leaves(account: &Account<'_>, path: &str) -> Failure {
     Failure::policy(format!("{path} leaves the home of {}", account.name))
 }
 
-fn canonical(account: &Account<'_>, path: &str, joined: &Path) -> Result<PathBuf, Failure> {
-    let canonical = joined.canonicalize().map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            Failure::new(
+fn canonical(account: &Account<'_>, path: &str, parts: &[String]) -> Result<PathBuf, Failure> {
+    let walk = Walk {
+        home: &account.home,
+        named: &account.named,
+    };
+    walk.to(&parts.iter().collect::<PathBuf>())
+        .map_err(|stray| match stray {
+            Stray::Outside => leaves(account, path),
+            Stray::Failed(Errno::NOENT) => Failure::new(
                 ERROR_NOT_FOUND,
                 format!("{path} does not exist in the home of {}", account.name),
-            )
-        } else {
-            Failure::io(path, &error)
-        }
-    })?;
-    if canonical.starts_with(&account.home) {
-        Ok(canonical)
-    } else {
-        Err(leaves(account, path))
-    }
+            ),
+            Stray::Failed(errno) => Failure::io(path, &errno.into()),
+        })
 }
 
 fn folder(account: &Account<'_>, path: &str) -> Result<String, Failure> {
-    let joined = parts(account, path)?
-        .iter()
-        .fold(account.home.clone(), |dir, part| dir.join(part));
-    text(&canonical(account, path, &joined)?)
+    text(&canonical(account, path, &parts(account, path)?)?)
 }
 
 fn locate(account: &Account<'_>, path: &str, follow: Follow) -> Result<String, Failure> {
-    let mut parts = parts(account, path)?;
-    let Some(last) = parts.pop() else {
+    let parts = parts(account, path)?;
+    let Some((last, parents)) = parts.split_last() else {
         return Err(Failure::args(format!(
             "the path names no entry below the home of {}",
             account.name
         )));
     };
-    let parent = parts
-        .iter()
-        .fold(account.home.clone(), |dir, part| dir.join(part));
-    let entry = canonical(account, path, &parent)?.join(last);
     match follow {
-        Follow::Link => text(&entry),
-        Follow::Target => text(&canonical(account, path, &entry)?),
+        Follow::Link => text(&canonical(account, path, parents)?.join(last)),
+        Follow::Target => text(&canonical(account, path, &parts)?),
     }
 }
 
