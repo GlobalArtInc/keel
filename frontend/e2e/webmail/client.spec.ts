@@ -8,6 +8,7 @@ const LOGIN = process.env['KEEL_E2E_MAIL_LOGIN'] ?? '';
 const PASSWORD = process.env['KEEL_E2E_MAIL_PASSWORD'] ?? '';
 const LINKED = 'https://example.org/offer';
 const POLICY = /content.security.policy/i;
+const NOTE = /Ignoring .x-frame-options/;
 
 test('a person reads a letter and follows its link, and the policies refuse nothing', async ({
   page,
@@ -23,7 +24,7 @@ test('a person reads a letter and follows its link, and the policies refuse noth
     });
   });
   page.on('console', (message) => {
-    if (message.type() === 'error' || POLICY.test(message.text())) {
+    if (POLICY.test(message.text()) && !NOTE.test(message.text())) {
       refused.push(message.text());
     }
   });

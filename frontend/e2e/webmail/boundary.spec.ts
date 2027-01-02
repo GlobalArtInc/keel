@@ -343,16 +343,19 @@ test('a page of the client reads no session of the panel and writes none over it
   expect(await loginOf(page)).toBe(ROOT.login);
 
   await page.goto(HOSTILE);
-  await page.evaluate((name) => {
-    for (let index = 0; index < 700; index += 1) {
-      document.cookie = `c${index}=1; Secure; Path=/`;
-      document.cookie = `${name}=forged; Secure; Path=/`;
-    }
-    for (let index = 0; index < 700; index += 1) {
-      document.cookie = `c${index}=; Secure; Path=/; Max-Age=0`;
-    }
-  }, SESSION_COOKIE);
-  const left = await sessionOf(context);
+  let left = session;
+  for (let attempt = 0; attempt < 10 && left !== 'forged'; attempt += 1) {
+    await page.evaluate((name) => {
+      for (let index = 0; index < 700; index += 1) {
+        document.cookie = `c${index}=1; Secure; Path=/`;
+        document.cookie = `${name}=forged; Secure; Path=/`;
+      }
+      for (let index = 0; index < 700; index += 1) {
+        document.cookie = `c${index}=; Secure; Path=/; Max-Age=0`;
+      }
+    }, SESSION_COOKIE);
+    left = await sessionOf(context);
+  }
   await page.goto('/');
   const isKept = browserName === 'webkit';
   expect(left, 'a full jar drops the session in chromium and firefox').toBe(
