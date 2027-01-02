@@ -20,6 +20,8 @@ import {
   KeelShellComponent,
   KeelStartup,
   KeelSu,
+  KeelTotpEnrollComponent,
+  TOTP_CONFIRM,
   chromaScale,
   keelProviders,
   plainClick,
@@ -319,9 +321,11 @@ describe('KeelShellComponent', () => {
     const fixture = await delegated(client);
     const closed = [
       jest.spyOn(TestBed.inject(PhxConfirmService), 'closeAll'),
-      jest.spyOn(TestBed.inject(PhxModalService), 'closeAll'),
       jest.spyOn(TestBed.inject(PhxDrawerService), 'closeAll'),
     ];
+    const enroll = TestBed.inject(PhxModalService).open(KeelTotpEnrollComponent, {
+      data: { secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/keel:res1' },
+    });
     const confirmed = TestBed.inject(PhxConfirmService).confirm('Delete it?');
     client.current = { ...BOOT, principal: null };
     client.expire();
@@ -331,7 +335,45 @@ describe('KeelShellComponent', () => {
       expect(closing).toHaveBeenCalled();
     }
     expect(await confirmed).toBe(false);
+    expect(enroll.isOpen).toBe(false);
     expect(TestBed.inject(Router).url).toContain('/login');
+  });
+
+  it('the end of the session leaves the recovery codes on screen until their button', async () => {
+    const client = new DelegatedClient({
+      [TOTP_CONFIRM]: [
+        { ok: true, data: { recoveryCodes: ['a1b2-c3d4'] }, meta: { requestId: 'req-codes' } },
+      ],
+    });
+    const fixture = await delegated(client);
+    const enroll = TestBed.inject(PhxModalService).open(KeelTotpEnrollComponent, {
+      data: { secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/keel:res1' },
+    });
+    await settle(fixture);
+    const inside = <T extends HTMLElement>(selector: string): T => {
+      const found = document.querySelector<T>(`keel-totp-enroll ${selector}`);
+      if (found === null) {
+        throw new Error(`nothing matches ${selector}`);
+      }
+      return found;
+    };
+    const code = inside<HTMLInputElement>('phx-input input');
+    code.value = '123456';
+    code.dispatchEvent(new Event('input'));
+    inside('form').dispatchEvent(new Event('submit'));
+    await settle(fixture);
+    await settle(fixture);
+
+    client.current = { ...BOOT, principal: null };
+    client.expire();
+    await settle(fixture);
+    await settle(fixture);
+    expect(TestBed.inject(Router).url).toContain('/login');
+    expect(enroll.isOpen).toBe(true);
+    expect(inside('[data-recovery]').textContent).toContain('a1b2-c3d4');
+
+    inside('button.finish').click();
+    expect(enroll.isOpen).toBe(false);
   });
 
   it('a return on the own will tells nothing', async () => {

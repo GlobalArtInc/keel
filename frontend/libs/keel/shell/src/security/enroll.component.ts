@@ -14,6 +14,7 @@ import {
   PhxPropComponent,
 } from '@globalart/phoenix-ui';
 import { firstValueFrom } from 'rxjs';
+import { KeelKeptDialogs } from '../kept-dialogs';
 import { codeErrorOf, codeForm } from './code';
 import {
   CODE_LABEL_KEY,
@@ -171,6 +172,7 @@ export class KeelTotpEnrollComponent {
   private readonly client = inject(KeelClient);
   private readonly i18n = inject(KeelI18n);
   private readonly ref = inject(PhxModalRef);
+  private readonly kept = inject(KeelKeptDialogs);
   private readonly held = signal<EnrollStage>(CONFIRM_STAGE);
   private readonly working = signal(false);
   private readonly refusal = signal<string | null>(null);
@@ -208,6 +210,7 @@ export class KeelTotpEnrollComponent {
         this.client.call(TOTP_CONFIRM, this.form.getRawValue()),
       ).catch((error: unknown): Envelope => ({ ok: false, error: unreachable(error) }));
       if (envelope.ok) {
+        this.kept.keep(this.ref);
         this.held.set({ kind: 'recovery', codes: recoveryCodesOf(envelope.data) });
       } else {
         this.refusal.set(codeErrorOf(this.i18n, envelope.error));

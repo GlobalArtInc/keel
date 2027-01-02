@@ -320,8 +320,11 @@ components, with the schema deciding what the descriptor leaves open:
 - Once. A result field marked `once` is shown by the form the one time the call answers it, with
   a copy control, since no replay and no later read answers it again. While such a value is on
   screen, after a form or an action, the screen counts as unsaved input: the shell keeps it across
-  the workspace tabs and asks before it is lost. A token of an assistant issued after its form was
-  closed is not shown; a toast says so and that it can be revoked in the list.
+  the workspace tabs and asks before it is lost. The screen of an action counts as unsaved already
+  while the call that answers such a value is out. A token of an assistant issued after its form was
+  closed is not shown; a toast says so and that it can be revoked in the list, and it goes away when
+  the session ends or the principal changes. The end of a session closes the open dialogs, except the
+  one that shows the recovery codes of a second factor: it stays until it is closed by hand.
 - Notice. A result field of a `form` or an `action` marked `x-ui.notice` holds lines that say what
   the call did not do. After a successful call, or the task it started, a non-empty field shows one
   warning toast that stays until it is closed: the lines one under another, five at most, then
@@ -1307,9 +1310,10 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   address within the same tab (a menu entry of the section, a link, the browser's back button, the
   choice of the switcher), "close", "close others", "close all", a child replaced by another, a tab
   evicted by the limit, which takes a block without unsaved input while there is one, a kept tab
-  sent to another address from elsewhere, the X of a form or a wizard, choosing another row of a
-  master-detail while the detail holds input, before the detail is loaded anew, and sign-out from
-  the user menu, which asks once about every tab holding input, a kept one too. "Stay" leaves the
+  sent to another address from elsewhere, the X or the Cancel of a form, the X of a wizard,
+  choosing another row of a master-detail while the detail holds input, before the detail is loaded
+  anew, and sign-out from the user menu, which asks once about every tab holding input, a kept one
+  too. "Stay" leaves the
   address, the active tab, the chosen row and the session as they were. `KeelNavigation.leave()` is
   a leave the screen has agreed to and asks nothing about that screen; a screen that has asked and
   goes elsewhere instead passes `agreed` to `KeelNavigation.screen`. An expired session and a change

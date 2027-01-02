@@ -34,6 +34,7 @@ import {
   PhxToastService,
 } from '@globalart/phoenix-ui';
 import { HOME_URL, KeelStartup, authRoute, loginUrl } from './guard';
+import { KeelKeptDialogs } from './kept-dialogs';
 import { applyBrand } from './layout/theme';
 import { KeelPersonZone } from './person-zone';
 import { KeelWorkspace } from './workspace/workspace';
@@ -185,11 +186,9 @@ export class KeelShellComponent {
   private readonly descriptors = inject(KeelDescriptors);
   private readonly workspace = inject(KeelWorkspace);
   private readonly toasts = inject(PhxToastService);
-  private readonly dialogs = [
-    inject(PhxConfirmService),
-    inject(PhxModalService),
-    inject(PhxDrawerService),
-  ];
+  private readonly modals = inject(PhxModalService);
+  private readonly panels = [inject(PhxConfirmService), inject(PhxDrawerService)];
+  private readonly kept = inject(KeelKeptDialogs);
 
   protected readonly failedText = computed(() => this.i18n.t(BOOT_FAILED_KEY));
   protected readonly coverTitle = computed(() =>
@@ -251,7 +250,8 @@ export class KeelShellComponent {
     if (this.onAuthRoute()) {
       return;
     }
-    this.dialogs.forEach((dialog) => dialog.closeAll());
+    this.panels.forEach((panel) => panel.closeAll());
+    this.modals.closeAll();
     await this.router.navigateByUrl(HOME_URL).catch(() => false);
     try {
       await this.startup.ready();
@@ -286,7 +286,12 @@ export class KeelShellComponent {
       return;
     }
     const current = this.navigatingTo() ?? this.router.url;
-    this.dialogs.forEach((dialog) => dialog.closeAll());
+    this.panels.forEach((panel) => panel.closeAll());
+    for (const ref of [...this.modals.modals()].reverse()) {
+      if (!this.kept.keeps(ref)) {
+        ref.close();
+      }
+    }
     this.startup.reset();
     void this.router.navigateByUrl(loginUrl(this.router, current));
   }
