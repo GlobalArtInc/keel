@@ -58,6 +58,7 @@ const FOCUSABLE = [
   ],
   template: `
     <phx-form-sheet
+      #sheet
       [title]="title()"
       [closable]="closable()"
       [canClose]="canClose()"
@@ -108,7 +109,7 @@ const FOCUSABLE = [
               type="button"
               class="cancel"
               [disabled]="form().pending()"
-              (click)="closed.emit()"
+              (click)="sheet.requestClose()"
             >
               {{ cancelLabel() }}
             </button>
@@ -208,6 +209,10 @@ export class KeelFormComponent {
       this.once.set([]);
       this.folded.set({});
     });
+  }
+
+  showsOnce(): boolean {
+    return this.once().length > 0;
   }
 
   async submit(): Promise<void> {

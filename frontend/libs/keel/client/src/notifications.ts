@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, linkedSignal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type {
   Envelope,
@@ -9,6 +9,7 @@ import type {
   Page,
 } from '@globalart/keel/meta';
 import { firstValueFrom } from 'rxjs';
+import { KeelBoot } from './boot';
 import { KeelClient } from './client';
 import { KeelDescriptors } from './descriptors';
 import { KeelEvents } from './events';
@@ -71,7 +72,12 @@ export async function mayCall(descriptors: KeelDescriptors, func: string): Promi
 export class KeelNotifications {
   private readonly client = inject(KeelClient);
   private readonly descriptors = inject(KeelDescriptors);
-  private readonly held = signal<readonly Note[]>([]);
+  private readonly boot = inject(KeelBoot);
+  private readonly owner = computed(() => this.boot.principal()?.id ?? null);
+  private readonly held = linkedSignal<string | null, readonly Note[]>({
+    source: this.owner,
+    computation: () => [],
+  });
 
   readonly messages = this.held.asReadonly();
   readonly unread = computed(() => this.held().filter((note) => note.unread).length);
@@ -87,10 +93,11 @@ export class KeelNotifications {
   }
 
   async refresh(): Promise<Envelope<Page<Note>>> {
+    const asker = this.owner();
     const envelope = await firstValueFrom(
       this.client.call<Page<Note>>(MESSAGE_LIST, recentMessages()),
     );
-    if (envelope.ok) {
+    if (envelope.ok && asker === this.owner()) {
       this.held.set(envelope.data.data);
     }
     return envelope;

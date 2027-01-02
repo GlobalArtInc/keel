@@ -1,4 +1,5 @@
 import {
+  ApplicationRef,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
@@ -6,10 +7,12 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { toObservable } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule, Validators, type FormControl } from '@angular/forms';
 import {
   KeelBoot,
   KeelCallError,
+  KeelClient,
   KeelDates,
   KeelDescriptors,
   KeelI18n,
@@ -24,8 +27,9 @@ import {
   type FormField,
   type KeelForm,
 } from '@globalart/keel/forms';
-import type { CallError, Choice, Descriptor, Envelope } from '@globalart/keel/meta';
+import type { CallError, Choice, Descriptor, Envelope, Id } from '@globalart/keel/meta';
 import {
+  KEEL_WORKSPACE,
   KeelNavigation,
   RETRY_KEY,
   describeError,
@@ -41,9 +45,10 @@ import {
   PhxFormSheetComponent,
   PhxLoaderComponent,
   PhxPanelComponent,
+  PhxToastService,
   PhxToggleComponent,
 } from '@globalart/phoenix-ui';
-import { firstValueFrom } from 'rxjs';
+import { filter, firstValueFrom, merge, take, takeUntil } from 'rxjs';
 import {
   ASSISTANT_CREATE,
   ASSISTANT_OPTIONS,
@@ -108,10 +113,17 @@ const MINUTE_MS = 60_000;
   ],
   template: `
     @if (issued(); as token) {
-      <keel-assistant-issued [issued]="token" (done)="close()" />
+      <keel-assistant-issued
+        [issued]="token"
+        [canClose]="confirmClose"
+        (closed)="close()"
+        (done)="finish()"
+      />
     }
     @if (sheet(); as sheet) {
       <phx-form-sheet
+        #form
+        [canClose]="confirmClose"
         [title]="title()"
         [loading]="sheet.form.pending()"
         (closed)="close()"
@@ -218,7 +230,7 @@ const MINUTE_MS = 60_000;
             type="button"
             class="cancel"
             [disabled]="sheet.form.pending()"
-            (click)="close()"
+            (click)="form.requestClose()"
           >
             {{ cancelLabel() }}
           </button>
@@ -336,10 +348,14 @@ export class KeelAssistantFormComponent {
   readonly context = injectKeelViewContext();
 
   private readonly boot = inject(KeelBoot);
+  private readonly client = inject(KeelClient);
+  private readonly root = inject(ApplicationRef).injector;
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly navigation = inject(KeelNavigation);
+  private readonly toasts = inject(PhxToastService);
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly widgets = injectKeelWidgets();
   private readonly held = signal<AssistantFormState>({ phase: 'loading' });
   private readonly token = signal<IssuedToken | null>(null);
@@ -350,6 +366,7 @@ export class KeelAssistantFormComponent {
   private byHand = false;
   private written = 0;
   private destroyed = false;
+  private finished = false;
 
   readonly state = this.held.asReadonly();
   readonly issued = this.token.asReadonly();
@@ -399,6 +416,9 @@ export class KeelAssistantFormComponent {
   protected readonly cancelLabel = computed(() => this.i18n.t(CANCEL_KEY));
   protected readonly retryLabel = computed(() => this.i18n.t(RETRY_KEY));
 
+  protected readonly confirmClose = (): boolean | Promise<boolean> =>
+    !this.unsaved() || (this.workspace?.confirmDiscard?.() ?? true);
+
   constructor() {
     this.load();
     inject(DestroyRef).onDestroy(() => {
@@ -408,7 +428,8 @@ export class KeelAssistantFormComponent {
   }
 
   unsaved(): boolean {
-    return this.sheet()?.form.group.dirty ?? false;
+    const shown = this.token() !== null && !this.finished;
+    return shown || (this.sheet()?.form.group.dirty ?? false);
   }
 
   load(): void {
@@ -448,8 +469,13 @@ export class KeelAssistantFormComponent {
     if (sheet === null || sheet.form.pending() || this.token() !== null) {
       return;
     }
+    const owner = this.boot.principal()?.id;
     const envelope = await sheet.form.submit();
-    if (envelope === null || !envelope.ok || this.destroyed) {
+    if (envelope === null || !envelope.ok) {
+      return;
+    }
+    if (this.destroyed) {
+      this.tellUnseen(sheet.form.title, owner);
       return;
     }
     const data = envelope.data as Record<string, unknown>;
@@ -464,6 +490,11 @@ export class KeelAssistantFormComponent {
 
   close(): void {
     this.navigation.leave();
+  }
+
+  finish(): void {
+    this.finished = true;
+    this.close();
   }
 
   protected createPrincipal(): void {
@@ -605,6 +636,23 @@ export class KeelAssistantFormComponent {
     if (login !== undefined) {
       this.token.set({ ...issued, user: login });
     }
+  }
+
+  private tellUnseen(title: string, owner: Id | undefined): void {
+    if (this.boot.principal()?.id !== owner) {
+      return;
+    }
+    const toast = this.toasts.warning(this.word('once.unseen'), {
+      title: this.i18n.t(title),
+      timeout: 0,
+      closable: true,
+    });
+    const replaced = toObservable(this.boot.principal, { injector: this.root }).pipe(
+      filter((principal) => principal?.id !== owner),
+    );
+    merge(this.client.unauthenticated, replaced)
+      .pipe(take(1), takeUntil(toast.afterClosed))
+      .subscribe(() => toast.close());
   }
 
   private call(func: string, params: unknown): Promise<Envelope> {

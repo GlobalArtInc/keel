@@ -9,6 +9,7 @@ import {
   input,
   output,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { KeelBoot, KeelClient, KeelI18n, isTaskRef } from '@globalart/keel/client';
 import { KeelFormComponent, injectKeelWidgets, type Saved } from '@globalart/keel/forms';
@@ -81,6 +82,7 @@ export class KeelFormScreenComponent {
   private readonly i18n = inject(KeelI18n);
   private readonly tasks = inject(KeelTasks);
   private readonly widgets = injectKeelWidgets();
+  private readonly shown = viewChild(KeelFormComponent);
   private readonly loader = formLoader(() => ({
     client: this.client,
     principal: this.boot.principal(),
@@ -117,7 +119,9 @@ export class KeelFormScreenComponent {
 
   unsaved(): boolean {
     const state = this.state();
-    return state.phase === 'ready' && state.form.group.dirty;
+    return (
+      state.phase === 'ready' && (state.form.group.dirty || this.shown()?.showsOnce() === true)
+    );
   }
 
   submitted(envelope: Saved): void {

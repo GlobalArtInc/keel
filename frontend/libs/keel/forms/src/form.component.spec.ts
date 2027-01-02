@@ -122,6 +122,28 @@ describe('keel-form', () => {
     expect(element.querySelector('phx-form-sheet .header__close')).toBeNull();
   });
 
+  it('Cancel asks the sheet before it closes', async () => {
+    const form = buildForm(EDIT, { client: new KeelMockClient() });
+    const fixture = await render(form);
+    const element: HTMLElement = fixture.nativeElement;
+    const canClose = jest.fn().mockReturnValue(false);
+    const closed = jest.fn();
+    fixture.componentRef.setInput('canClose', canClose);
+    fixture.componentInstance.closed.subscribe(closed);
+    fixture.detectChanges();
+    const cancel = element.querySelector<HTMLButtonElement>('button.cancel');
+
+    cancel?.click();
+    await fixture.whenStable();
+    expect(canClose).toHaveBeenCalledTimes(1);
+    expect(closed).not.toHaveBeenCalled();
+
+    canClose.mockReturnValue(true);
+    cancel?.click();
+    await fixture.whenStable();
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
   it('a refusal of one property of an object moves the focus to that property', async () => {
     const descriptor = load<Descriptor>('../dump/admin/functions/notify.channel.set.json');
     const client = new KeelMockClient({

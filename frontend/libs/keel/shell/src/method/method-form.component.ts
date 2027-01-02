@@ -32,6 +32,7 @@ import {
   isEmptyValue,
   markAllTouched,
   newIdempotencyKey,
+  toldError,
   unreachable,
   type FormField,
   type FormPage,
@@ -40,6 +41,7 @@ import {
 import type { CallError, Descriptor, Envelope, FieldError } from '@globalart/keel/meta';
 import {
   DONE_KEY,
+  KEEL_WORKSPACE,
   KeelNavigation,
   NOT_FOUND_KEY,
   RETRY_KEY,
@@ -153,6 +155,8 @@ const STATUSES: Readonly<Record<CheckAnswer['client'], PhxStatus>> = {
       }
       @case ('ready') {
         <phx-form-sheet
+          #sheet
+          [canClose]="confirmClose"
           [title]="title()"
           [loading]="work() !== null"
           (closed)="close()"
@@ -225,7 +229,7 @@ const STATUSES: Readonly<Record<CheckAnswer['client'], PhxStatus>> = {
               type="button"
               class="cancel"
               [disabled]="work() !== null"
-              (click)="close()"
+              (click)="sheet.requestClose()"
             >
               {{ cancelLabel() }}
             </button>
@@ -341,6 +345,7 @@ export class KeelMethodFormComponent {
   private readonly descriptors = inject(KeelDescriptors);
   private readonly navigation = inject(KeelNavigation);
   private readonly toasts = inject(PhxToastService);
+  private readonly workspace = inject(KEEL_WORKSPACE, { optional: true });
   private readonly widgets = injectKeelWidgets();
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
@@ -431,6 +436,9 @@ export class KeelMethodFormComponent {
   protected readonly notFoundTitle = computed(() => this.i18n.t(NOT_FOUND_KEY));
   protected readonly message = computed(() => describeError(this.i18n, this.failure()));
 
+  protected readonly confirmClose = (): boolean | Promise<boolean> =>
+    !this.unsaved() || (this.workspace?.confirmDiscard?.() ?? true);
+
   constructor() {
     effect(() => {
       const redirect = this.redirect() ?? '';
@@ -449,6 +457,11 @@ export class KeelMethodFormComponent {
       this.destroyed = true;
       this.drop();
     });
+  }
+
+  unsaved(): boolean {
+    const state = this.held();
+    return state.phase === 'ready' && state.form.group.dirty;
   }
 
   load(): void {
@@ -519,7 +532,11 @@ export class KeelMethodFormComponent {
     const envelope = await this.call(this.func, this.body(form), options);
     this.busy.set(null);
     if (!envelope.ok) {
-      if (!this.destroyed) {
+      if (this.destroyed) {
+        this.toasts.danger(describeError(this.i18n, toldError(envelope.error)), {
+          title: this.i18n.t(form.title),
+        });
+      } else {
         this.refused(form, envelope.error);
       }
       return;
@@ -530,6 +547,7 @@ export class KeelMethodFormComponent {
       return;
     }
     this.forgetSecrets(form);
+    form.group.markAsPristine();
     this.navigation.leave();
   }
 

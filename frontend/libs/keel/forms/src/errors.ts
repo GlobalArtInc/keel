@@ -4,7 +4,15 @@ import { FINDINGS } from './validators';
 
 export type FieldFallback = Pick<CallError, 'code' | 'key' | 'params'>;
 
+export const SAVED_BEFORE_KEY = 'keel.form.saved_before';
+
 const ROOT = /^[^.[]+/;
+
+export function toldError<T extends FieldFallback>(error: T): T {
+  return error.code === 'idempotency_mismatch'
+    ? { ...error, key: SAVED_BEFORE_KEY, params: undefined }
+    : error;
+}
 
 export function rootOf(path: string): string {
   return ROOT.exec(path)?.[0] ?? '';
@@ -59,9 +67,10 @@ function filled(entry: FieldError, fallback: FieldFallback): FieldError {
   if (entry.code || entry.key) {
     return entry;
   }
-  const finding: FieldError = { ...entry, code: fallback.code, key: fallback.key };
-  if (entry.params === undefined && fallback.params !== undefined) {
-    finding.params = fallback.params;
+  const told = toldError(fallback);
+  const finding: FieldError = { ...entry, code: told.code, key: told.key };
+  if (entry.params === undefined && told.params !== undefined) {
+    finding.params = told.params;
   }
   return finding;
 }

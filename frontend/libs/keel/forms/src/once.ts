@@ -7,6 +7,13 @@ export interface OnceRow {
   value: string;
 }
 
+const DECLARED_DEPTH = 8;
+
+export function declaresOnce(descriptor: Descriptor): boolean {
+  const result = isObject(descriptor.result) ? descriptor.result : {};
+  return holdsOnce(result, defsOf(result), 0);
+}
+
 export function onceOf(descriptor: Descriptor, data: unknown): OnceRow[] {
   const result = isObject(descriptor.result) ? descriptor.result : {};
   const rows: OnceRow[] = [];
@@ -39,6 +46,20 @@ function collect(
       collect(resolved.schema, defs, value, nested, prefix, rows);
     }
   }
+}
+
+function holdsOnce(schema: JsonObject, defs: JsonObject, depth: number): boolean {
+  return (
+    depth <= DECLARED_DEPTH &&
+    Object.values(propertiesOf(schema)).some((property) => {
+      const resolved = resolveSchema(property, defs);
+      const attrs = resolved.schema['x-keel'];
+      if (isObject(attrs) && (attrs as KeelAttrs).once === true) {
+        return true;
+      }
+      return resolved.type === 'object' && holdsOnce(resolved.schema, defs, depth + 1);
+    })
+  );
 }
 
 function textOf(value: unknown): string {

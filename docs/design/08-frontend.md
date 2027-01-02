@@ -159,6 +159,8 @@ The HTTP and SSE client.
   `Bearer` requests are not checked, so the same client serves both the browser session and
   integration tokens. Writes may carry an `Idempotency-Key`; a retry with the same body is replayed
   with `X-Keel-Idempotent-Replay`, a retry with a different body gets `409 idempotency_mismatch`.
+  A form keeps its key until a call succeeds, so that refusal means the earlier save went through:
+  the form says so and asks to be opened again (`keel.form.saved_before`).
 - Response headers. `X-Keel-Request-Id` is kept for error display and support; `X-Keel-Meta-Version`
   is watched on every response, and a changed value tells the shell that its descriptor cache is
   stale.
@@ -316,7 +318,13 @@ components, with the schema deciding what the descriptor leaves open:
 - Secret. Fields marked `secret` use the password control, with generation when `x-ui.generate`
   is set, unless they ask for a textarea or the code editor; the same flag masks the value in audit, logs and the support bundle.
 - Once. A result field marked `once` is shown by the form the one time the call answers it, with
-  a copy control, since no replay and no later read answers it again.
+  a copy control, since no replay and no later read answers it again. While such a value is on
+  screen, after a form or an action, the screen counts as unsaved input: the shell keeps it across
+  the workspace tabs and asks before it is lost. The screen of an action counts as unsaved already
+  while the call that answers such a value is out. A token of an assistant issued after its form was
+  closed is not shown; a toast says so and that it can be revoked in the list, and it goes away when
+  the session ends or the principal changes. The end of a session closes the open dialogs, except the
+  one that shows the recovery codes of a second factor: it stays until it is closed by hand.
 - Notice. A result field of a `form` or an `action` marked `x-ui.notice` holds lines that say what
   the call did not do. After a successful call, or the task it started, a non-empty field shows one
   warning toast that stays until it is closed: the lines one under another, five at most, then
@@ -896,8 +904,8 @@ given by a host) is handled by `keel-screen`: a saved envelope shows the success
 `keel.action.done` with the title of the screen, unless the result carries a notice, and then
 leaves, unless the result carries a
 `x-keel.once` value, which keeps the screen open so that the person can copy it; the X of the form
-or the wizard leaves without a toast, after the question about unsaved input when there is some,
-while the Cancel button of the form leaves without asking. Leaving is `KeelNavigation.leave()`: with a workspace
+or the wizard and the Cancel button of the form leave without a toast, after the question about
+unsaved input when there is some. Leaving is `KeelNavigation.leave()`: with a workspace
 `leaveChild()` closes the tab and returns to the tab that opened it (`opener` of the tab data, kept
 by id), or behaves as closing the tab when that one is gone, and does nothing on the tab of a menu
 section, a pinned tab or `home`, where `canLeave()` is false and the X is not shown; without a
@@ -1302,9 +1310,10 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   address within the same tab (a menu entry of the section, a link, the browser's back button, the
   choice of the switcher), "close", "close others", "close all", a child replaced by another, a tab
   evicted by the limit, which takes a block without unsaved input while there is one, a kept tab
-  sent to another address from elsewhere, the X of a form or a wizard, choosing another row of a
-  master-detail while the detail holds input, before the detail is loaded anew, and sign-out from
-  the user menu, which asks once about every tab holding input, a kept one too. "Stay" leaves the
+  sent to another address from elsewhere, the X or the Cancel of a form, the X of a wizard,
+  choosing another row of a master-detail while the detail holds input, before the detail is loaded
+  anew, and sign-out from the user menu, which asks once about every tab holding input, a kept one
+  too. "Stay" leaves the
   address, the active tab, the chosen row and the session as they were. `KeelNavigation.leave()` is
   a leave the screen has agreed to and asks nothing about that screen; a screen that has asked and
   goes elsewhere instead passes `agreed` to `KeelNavigation.screen`. An expired session and a change

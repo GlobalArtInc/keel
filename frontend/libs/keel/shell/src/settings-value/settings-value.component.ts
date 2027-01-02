@@ -13,6 +13,7 @@ import {
   SAVE_KEY,
   buildForm,
   injectKeelWidgets,
+  toldError,
   unreachable,
   type FormPage,
   type KeelForm,
@@ -172,6 +173,7 @@ export class KeelSettingsValueComponent {
   private readonly widgets = injectKeelWidgets();
   private readonly held = signal<SettingState>({ phase: 'loading' });
   private sequence = 0;
+  private destroyed = false;
 
   readonly state = this.held.asReadonly();
 
@@ -206,7 +208,15 @@ export class KeelSettingsValueComponent {
 
   constructor() {
     this.load();
-    inject(DestroyRef).onDestroy(() => this.drop());
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      this.drop();
+    });
+  }
+
+  unsaved(): boolean {
+    const state = this.held();
+    return state.phase === 'ready' && state.form.group.dirty;
   }
 
   load(): void {
@@ -249,11 +259,21 @@ export class KeelSettingsValueComponent {
       return;
     }
     const envelope = await state.form.submit();
-    if (envelope === null || !envelope.ok) {
+    if (envelope === null) {
       return;
     }
+    if (!envelope.ok) {
+      if (this.destroyed) {
+        const told = describeError(this.i18n, toldError(envelope.error));
+        this.toasts.danger(told, { title: this.title() });
+      }
+      return;
+    }
+    state.form.group.markAsPristine();
     this.toasts.success(this.i18n.t(DONE_KEY, { action: this.title() }));
-    this.navigation.back();
+    if (!this.destroyed) {
+      this.navigation.back();
+    }
   }
 
   close(): void {

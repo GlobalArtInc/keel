@@ -11,6 +11,7 @@ import {
   PhxFormSectionComponent,
   PhxFormSheetComponent,
   PhxPropListComponent,
+  type PhxFormSheetCanClose,
   type PhxProp,
 } from '@globalart/phoenix-ui';
 import {
@@ -45,7 +46,7 @@ const WORD_PREFIX = 'auth.assistant.';
     PhxPropListComponent,
   ],
   template: `
-    <phx-form-sheet [title]="word('once.title')" (closed)="done.emit()">
+    <phx-form-sheet [title]="word('once.title')" [canClose]="canClose()" (closed)="closed.emit()">
       <phx-banner status="warning" role="alert" [title]="word('once.warnTitle')">
         <p class="line">{{ word('once.warnText') }}</p>
       </phx-banner>
@@ -107,7 +108,9 @@ const WORD_PREFIX = 'auth.assistant.';
 })
 export class KeelAssistantIssuedComponent {
   readonly issued = input.required<IssuedToken>();
+  readonly canClose = input<PhxFormSheetCanClose | null>(null);
   readonly done = output<void>();
+  readonly closed = output<void>();
 
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
