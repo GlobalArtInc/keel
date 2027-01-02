@@ -387,11 +387,11 @@ sets_the_table() {
   rows=$(jq -cn --argjson owner "$(id -u site-a)" --argjson other "$(id -u site-b)" '{signers: [
     {domain: "alpha.test", selector: "three", uids: [$owner]},
     {domain: "gamma.test", selector: "one", uids: [$owner]},
-    {domain: "beta.test", selector: "one", uids: [$other]}]}')
+    {domain: "beta.test", selector: "one", uids: [$other]}], hourlyLimit: 200}')
   ask hosting.mail.sign.set "$rows" && jq -e '.ok' <<<"$ANSWER"
 }
 fills_the_table() {
-  sets_the_table && [ "$(wc -l <"$TABLE")" -eq 2 ] \
+  sets_the_table && [ "$(wc -l <"$TABLE")" -eq 4 ] \
     && jq -e '.data | .doubt == null and [.skipped[].domain] == ["gamma.test"]' <<<"$ANSWER"
 }
 empties_the_table() {
@@ -433,7 +433,7 @@ postfix_hides_the_sender() {
 loses_the_table() {
   local status=0
   chattr +i "$KEYS"
-  { ask hosting.mail.sign.set '{"signers": []}' && refused_as host.error.io; } || status=1
+  { ask hosting.mail.sign.set '{"signers": [], "hourlyLimit": 200}' && refused_as host.error.io; } || status=1
   chattr -i "$KEYS"
   [ "$status" -eq 0 ] && [ -f "$TABLE" ] && [ ! -s "$TABLE" ]
 }
@@ -493,7 +493,8 @@ gives_way() {
     && ! grep -F keel-cleanup "$MASTER_CF" && cmp work/master-without-keel "$MASTER_CF"
 }
 leaves_it_to_root() {
-  without_keel >work/master-without-keel
+  without_keel | sed -e '/^  -o smtpd_command_filter=/d' -e '/^  -o { smtpd_milters = /d' \
+    >work/master-without-keel
   set_up && grep -qF "$OWN_FILTER" work/setup.log && [ ! -e "$READY" ] \
     && rights "$OWN_MARK" 'root:root 644' \
     && ! systemctl is-active "$UNIT" && ! systemctl is-enabled "$UNIT" \
