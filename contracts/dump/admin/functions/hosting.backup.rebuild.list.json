@@ -389,6 +389,9 @@
       "again",
       "accept"
     ],
+    "empty": {
+      "title": "hosting.backup.rebuild.empty"
+    },
     "invalidate_on": [
       "hosting.backup.*",
       "hosting.site.*",
