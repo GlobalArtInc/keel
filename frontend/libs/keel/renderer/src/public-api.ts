@@ -147,7 +147,7 @@ export {
   matchesAny,
 } from './list/invalidate';
 export { SEARCH_PARAM, scopeOf, searchOf } from './list/scope';
-export { hasAlternatives, linkOf } from './list/links';
+export { hasAlternatives, linkOf, opensElsewhere } from './list/links';
 export { FIXED_ATTRIBUTE, markFixedRows } from './list/fixed';
 export {
   NEUTRAL_SLOT,
