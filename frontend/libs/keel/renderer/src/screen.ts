@@ -309,7 +309,11 @@ function nestedDepth(): number {
             />
           }
           @case ('report') {
-            <keel-report [descriptor]="descriptor()" [params]="typedParams()" />
+            @defer (on immediate) {
+              <keel-report [descriptor]="descriptor()" [params]="typedParams()" />
+            } @placeholder {
+              <phx-panel [title]="heading()" />
+            }
           }
           @case ('stream') {
             @defer (on immediate) {

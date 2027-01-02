@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { KeelClient, KeelDescriptors, KeelEvents, KeelI18n } from '@globalart/keel/client';
@@ -7,7 +8,9 @@ import {
   KeelNavigation,
   injectKeelViewContext,
   invalidations,
+  opensElsewhere,
 } from '@globalart/keel/renderer';
+import type { PhxStatTilePick } from '@globalart/phoenix-ui/stat';
 import { OBJECT_GET, type Refusal } from '../object/object';
 import { callErrorOf } from './call';
 import { Reader } from './reader';
@@ -47,10 +50,16 @@ export interface OverviewEntry {
   object: string | null;
 }
 
+export interface OverviewCount {
+  kind: string;
+  screen: string | null;
+}
+
 export class OverviewSource<T extends OverviewAnswer> {
   private readonly client = inject(KeelClient);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly navigation = inject(KeelNavigation);
+  private readonly location = inject(Location);
   private readonly i18n = inject(KeelI18n);
   private readonly params = overviewParams(injectKeelViewContext().params);
   private readonly cluster = this.params.cluster;
@@ -107,7 +116,25 @@ export class OverviewSource<T extends OverviewAnswer> {
   }
 
   openScreen(screen: string): void {
-    void this.navigation.screen({ screen, params: { cluster: this.cluster } });
+    void this.navigation.screen(this.screenTarget(screen));
+  }
+
+  screenHref(screen: string | null): string | null {
+    return screen !== null && this.can(screen)
+      ? this.location.prepareExternalUrl(this.navigation.url(this.screenTarget(screen)))
+      : null;
+  }
+
+  pickCount({ tile, event }: PhxStatTilePick, counts: readonly OverviewCount[]): void {
+    const screen = counts.find((count) => count.kind === tile.id)?.screen;
+    if (screen && !opensElsewhere(event)) {
+      event.preventDefault();
+      this.openScreen(screen);
+    }
+  }
+
+  private screenTarget(screen: string) {
+    return { screen, params: { cluster: this.cluster } };
   }
 
   private async readFunctions(): Promise<void> {

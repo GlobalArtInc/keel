@@ -12,15 +12,14 @@ import {
   signal,
 } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import { PhxSwitcherComponent, type PhxSwitcherOption } from '@globalart/phoenix-ui';
 import {
   PhxChartComponent,
   PhxChartLegendComponent,
-  PhxSwitcherComponent,
   phxChartColor,
   type PhxChartLegendItem,
   type PhxChartSeries,
-  type PhxSwitcherOption,
-} from '@globalart/phoenix-ui';
+} from '@globalart/phoenix-ui/chart';
 import {
   CHART_RANGES,
   isFractionLabel,

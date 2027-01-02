@@ -2,15 +2,13 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
 import { describeError, RETRY_KEY } from '@globalart/keel/renderer';
 import type { CallError } from '@globalart/keel/meta';
+import { PhxButtonComponent, PhxErrorComponent, PhxLoaderComponent } from '@globalart/phoenix-ui';
 import {
-  PhxButtonComponent,
   PhxChartComponent,
   PhxChartLegendComponent,
-  PhxErrorComponent,
-  PhxLoaderComponent,
   type PhxChartLegendItem,
   type PhxChartSeries,
-} from '@globalart/phoenix-ui';
+} from '@globalart/phoenix-ui/chart';
 import { DATE, TIME } from '../shared/time';
 import {
   KEYS,

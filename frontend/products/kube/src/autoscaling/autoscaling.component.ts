@@ -1,10 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import {
+  PhxStatTilesComponent,
+  type PhxStatNote,
+  type PhxStatTile,
+  type PhxStatTone,
+} from '@globalart/phoenix-ui/stat';
 import { KubeUnavailableComponent } from '../cluster/unavailable.component';
 import type { Missing } from '../cluster/cluster';
 import { CLUSTER_RIGHTS } from '../rights/rights';
 import { KubeCardComponent } from '../shared/card.component';
-import { KubeCountsComponent, type CountNote, type CountTile } from '../shared/counts.component';
 import { KubeLackingComponent } from '../shared/lacking.component';
 import { OVERVIEW_KEYS, OverviewSource } from '../shared/overview';
 import { KubeOverviewFrameComponent } from '../shared/overview-frame.component';
@@ -20,7 +25,7 @@ import {
 } from './autoscaling';
 import { KubePendingPodsComponent } from './pending.component';
 
-const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
+const NOTES: readonly (readonly [AutoscalerState, PhxStatTone])[] = [
   ['limited', 'warning'],
   ['broken', 'danger'],
   ['paused', 'muted'],
@@ -31,16 +36,16 @@ const NOTES: readonly (readonly [AutoscalerState, CountNote['tone']])[] = [
   imports: [
     KubeAttentionComponent,
     KubeCardComponent,
-    KubeCountsComponent,
     KubeLackingComponent,
     KubeOverviewFrameComponent,
     KubePendingPodsComponent,
     KubeUnavailableComponent,
+    PhxStatTilesComponent,
   ],
   template: `
     <keel-kube-overview-frame [source]="source" [heading]="t(keys.title)">
       @if (source.content(); as page) {
-        <keel-kube-counts [tiles]="tiles()" (opened)="source.openScreen($event)" />
+        <phx-stat-tiles [tiles]="tiles()" (picked)="source.pickCount($event, page.counts)" />
 
         <keel-kube-card class="attention" [heading]="t(keys.attention)" [note]="source.narrowed()">
           @if (page.attention.length) {
@@ -112,13 +117,13 @@ export class KubeAutoscalingComponent {
   protected readonly pendingList = PENDING_POD_LIST;
   protected readonly rightsScreen = CLUSTER_RIGHTS;
 
-  protected readonly tiles = computed<CountTile[]>(() =>
+  protected readonly tiles = computed<PhxStatTile[]>(() =>
     (this.source.content()?.counts ?? []).map((count) => ({
       id: count.kind,
       label: this.kindLabel(count.kind),
       value: this.number(count.total),
       notes: this.notes(count),
-      screen: count.screen !== null && this.source.can(count.screen) ? count.screen : null,
+      href: this.source.screenHref(count.screen),
     })),
   );
   protected readonly lacking = computed(() => {
@@ -170,7 +175,7 @@ export class KubeAutoscalingComponent {
     return this.i18n.has(key) ? this.i18n.t(key) : kind;
   }
 
-  private notes(count: AutoscalerCount): CountNote[] {
+  private notes(count: AutoscalerCount): PhxStatNote[] {
     return NOTES.filter(([id]) => count[id] > 0).map(([id, tone]) => ({
       id,
       tone,

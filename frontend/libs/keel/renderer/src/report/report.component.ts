@@ -15,7 +15,6 @@ import { KeelPageComponent, bodyOf, buildForm, unreachable } from '@globalart/ke
 import type { CallError, Chart, Descriptor, Envelope, ExportFormat } from '@globalart/keel/meta';
 import {
   PhxButtonComponent,
-  PhxChartComponent,
   PhxDropdownComponent,
   PhxDropdownItemComponent,
   PhxDropdownTriggerDirective,
@@ -25,9 +24,9 @@ import {
   PhxPageHeaderComponent,
   PhxPanelComponent,
   PhxTableCellDirective,
-  type PhxChartType,
   type PhxColumn,
 } from '@globalart/phoenix-ui';
+import { PhxChartComponent, type PhxChartType } from '@globalart/phoenix-ui/chart';
 import {
   type Observable,
   catchError,

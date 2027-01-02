@@ -5,7 +5,12 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { KeelClient, KeelEvents, KeelI18n, KeelRestart } from '@globalart/keel/client';
 import type { Descriptor, Envelope, Event as KeelEvent, Messages } from '@globalart/keel/meta';
-import { KEEL_VIEW_CONTEXT, KeelNavigation, KeelTasks } from '@globalart/keel/renderer';
+import {
+  KEEL_VIEW_CONTEXT,
+  KeelNavigation,
+  KeelTasks,
+  type ScreenTarget,
+} from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
 import { providePhoenixIcons } from '@globalart/phoenix-ui';
 import { Subject } from 'rxjs';
@@ -53,7 +58,15 @@ async function render<T>(
       { provide: KeelEvents, useValue: { dataInvalidate$: events } },
       { provide: KeelRestart, useValue: { expect: jest.fn() } },
       { provide: KeelTasks, useValue: {} },
-      { provide: KeelNavigation, useValue: { screen, leave: jest.fn() } },
+      {
+        provide: KeelNavigation,
+        useValue: {
+          screen,
+          leave: jest.fn(),
+          url: (target: ScreenTarget) =>
+            `/s/${target.screen}?cluster=${target.params?.['cluster']}`,
+        },
+      },
       { provide: KEEL_VIEW_CONTEXT, useValue: { params: { cluster: 'kc_1', namespaces } } },
     ],
   });
@@ -67,9 +80,11 @@ async function render<T>(
   const text = (selector: string) => find(selector)?.textContent?.replace(/\s+/g, ' ').trim();
   const press = (selector: string) => find<HTMLButtonElement>(selector)?.click();
   const tile = (kind: string) =>
-    [...element.querySelectorAll(`[data-count="${kind}"] .tile > span`)].map((line) =>
-      line.textContent?.trim(),
-    );
+    [
+      ...element.querySelectorAll(
+        ['.label', '.value__number', '.note'].map((part) => `[data-tile="${kind}"] ${part}`).join(),
+      ),
+    ].map((line) => line.textContent?.trim());
   return { client, events, screen, fixture, element, find, text, press, tile };
 }
 
@@ -95,7 +110,7 @@ describe('the overview of autoscaling', () => {
       'Not working: 1',
     ]);
     expect(tile('vertical')).toEqual(['Vertical Pod Autoscalers', '3']);
-    expect(find('[data-count="vertical"] button')).toBeNull();
+    expect(find('[data-tile="vertical"] a')).toBeNull();
     expect(text('.attention tbody tr')).toContain('HorizontalPodAutoscaler · shop');
     expect(text('.attention tbody tr')).toContain('2 of 5');
     expect(element.querySelectorAll('[data-attention] button.name')).toHaveLength(2);
@@ -103,7 +118,7 @@ describe('the overview of autoscaling', () => {
     expect(text('.pending tbody tr')).toContain('0.5 cores');
     expect(text('.pending tbody tr')).toContain('8 GiB');
 
-    press('[data-count="horizontal"] button');
+    press('[data-tile="horizontal"] a');
     expect(screen).toHaveBeenLastCalledWith({
       screen: scaling.HPA_LIST,
       params: { cluster: 'kc_1' },
@@ -119,6 +134,27 @@ describe('the overview of autoscaling', () => {
       params: { cluster: 'kc_1' },
     });
   });
+
+  it.each([{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }])(
+    'leaves a count pressed with %o to the browser',
+    async (held) => {
+      const { find, screen } = await autoscaling(ok(scaling.FULL));
+      const link = find<HTMLAnchorElement>('[data-tile="horizontal"] a');
+      let taken: boolean | undefined;
+      const stay = (event: Event) => {
+        taken = event.defaultPrevented;
+        event.preventDefault();
+      };
+      window.addEventListener('click', stay);
+
+      link?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...held }));
+      window.removeEventListener('click', stay);
+
+      expect(link?.getAttribute('href')).toContain(`/s/${scaling.HPA_LIST}?cluster=kc_1`);
+      expect(taken).toBe(false);
+      expect(screen).not.toHaveBeenCalled();
+    },
+  );
 
   it('says how many namespaces are counted and what waits in the others', async () => {
     const { client, text } = await render(
@@ -144,7 +180,7 @@ describe('the overview of autoscaling', () => {
     const { find } = await autoscaling(ok(scaling.FULL), []);
 
     expect(find('button.name')).toBeNull();
-    expect(find('[data-count] button')).toBeNull();
+    expect(find('[data-tile] a')).toBeNull();
     expect(find('button.all-pending')).toBeNull();
   });
 
@@ -175,7 +211,7 @@ describe('the overview of autoscaling', () => {
 
     expect(text('.refusal')).toContain('Nothing to scale with');
     expect(find('keel-kube-card')).toBeNull();
-    expect(find('keel-kube-counts')).toBeNull();
+    expect(find('phx-stat-tiles')).toBeNull();
   });
 
   it.each([
@@ -240,7 +276,7 @@ describe('the overview of Flux', () => {
     expect(text('.latest .revision')).toBe('main@sha1:1f4c9d2');
     expect(find('.failures .shown')).toBeNull();
 
-    press('[data-count="kustomization"] button');
+    press('[data-tile="kustomization"] a');
     expect(screen).toHaveBeenLastCalledWith({
       screen: flux.KUSTOMIZATION_LIST,
       params: { cluster: 'kc_1' },
