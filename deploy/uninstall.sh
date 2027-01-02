@@ -94,7 +94,8 @@ of them is in force any more: keel installed again starts with the firewall off.
 On a server with the mail of the panel it takes the signer out of
 /etc/postfix/master.cf, reloads postfix and removes ${MAIL_UNITS[*]}
 and ${MAIL_FILTER_FILES[*]}. The mail goes on
-unsigned. The packages, rspamd among them, stay, rspamd.service stays masked when
+unsigned, and nobody checks the From of the letters of mail programs or counts
+their recipients any more. The packages, rspamd among them, stay, rspamd.service stays masked when
 keel masked it, and the keys in $MAIL_KEYS go with --purge alone.
 
 On a server prepared by keel panel setup ssh the rules of sshd in
@@ -474,11 +475,11 @@ names_mail_filter() {
   local text
   [ -e "$MASTER_CF" ] || return 1
   text=$(sed '/^[[:space:]]*#/d' "$MASTER_CF") || return 0
-  grep -qF keel-cleanup <<<"$text"
+  grep -qE 'keel-cleanup|keel-mail-filter' <<<"$text"
 }
 
 mail_settings() {
-  local main named
+  local main named parameter
   main=$(postconf -h cleanup_service_name) || return 1
   named=$(postconf -P '*/*/cleanup_service_name') || return 1
   named=$(sed -nE 's/^([^ ]+) = keel-cleanup$/\1/p' <<<"$named")
@@ -486,6 +487,10 @@ mail_settings() {
     return 1
   fi
   printf '%s\n' "$named"
+  for parameter in smtpd_command_filter smtpd_milters; do
+    named=$(postconf -P "*/inet/$parameter") || return 1
+    sed -nE 's#^(submissions?/inet/[a-z_]+) = .*/keel-mail-filter/.*#\1#p' <<<"$named"
+  done
   postconf -M keel-cleanup/unix | sed -nE 's/^keel-cleanup .*/keel-cleanup/p'
 }
 
@@ -519,7 +524,7 @@ remove_mail_filter() {
   fi
   begin "removing the signer of the mail"
   if ! unwire_mail; then
-    say "postfix may still use the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. See that main.cf and $MASTER_CF name keel-cleanup no more, neither as cleanup_service_name nor as a service, and that postfix reload ends well, and run this script again" >&2
+    say "postfix may still use the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. See that main.cf and $MASTER_CF name keel-cleanup no more, neither as cleanup_service_name nor as a service, that no service of $MASTER_CF names a file of keel-mail-filter, and that postfix reload ends well, and run this script again" >&2
     return
   fi
   stop_unit "${MAIL_UNITS[0]}"

@@ -74,11 +74,14 @@ proptest! {
             let skipped = write(&room.keys(), &rows, true).unwrap();
             let table = fs::read_to_string(room.path(KEYS).join(TABLE)).unwrap();
             let is_kept = |signer: &&Signer| !skipped.iter().any(|name| name.domain == signer.domain);
-            let kept: usize = signers.iter().filter(is_kept).map(|signer| signer.uids.len()).sum();
+            let kept: usize = signers.iter().filter(is_kept).map(|signer| signer.uids.len() + 1).sum();
             prop_assert_eq!(table.lines().count(), kept);
             for line in table.lines() {
                 let (uid, name) = line.split_once(':').unwrap();
                 prop_assert_eq!(name, "a.test one");
+                if uid == BOX {
+                    continue;
+                }
                 let uid: u32 = uid.parse().unwrap();
                 prop_assert!(signers.iter().any(|signer| signer.uids.contains(&uid)));
                 prop_assert!(uid == 0 || (uid >= 1000 && uid != 65534 && uid != 65535));

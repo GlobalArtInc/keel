@@ -12,6 +12,7 @@ use rustix::net::{AddressFamily, SocketAddrUnix, SocketType, connect, socket};
 use crate::PRODUCT;
 use crate::keys::{KEYS_MAX, Key, Keys, NAME_MAX, Name, SELECTOR_MAX, under};
 use crate::seal::Seal;
+use crate::sending::{LIMITED, LMTP, Limited, PER_HOUR_MAX, limited, try_the_queue_again};
 use crate::wiring::{Doubt, MILTER, OWN_FILTER, Reason, UNIT, Wiring};
 
 pub(crate) const KEY_MAKE: &str = "hosting.mail.key.make";
@@ -19,6 +20,7 @@ pub(crate) const KEY_PLACE: &str = "hosting.mail.key.place";
 pub(crate) const KEY_REMOVE: &str = "hosting.mail.key.remove";
 pub(crate) const SIGN_SET: &str = "hosting.mail.sign.set";
 pub(crate) const SIGN_STATE: &str = "hosting.mail.sign.state";
+pub(crate) const QUEUE_RETRY: &str = "hosting.mail.queue.retry";
 pub(crate) const ERROR_ARGS: &str = "host.error.args";
 pub(crate) const ERROR_IO: &str = "host.error.io";
 pub(crate) const ERROR_NOT_FOUND: &str = "host.error.not_found";
@@ -27,11 +29,13 @@ pub(crate) const ERROR_UNSUPPORTED: &str = "host.error.unsupported";
 
 const CLASS: &str = "mail_signing";
 const TABLE: &str = "signers";
+const LIMITS: &str = "limits";
+const BOX: &str = "box";
 pub(crate) const ENTRIES_MAX: usize = KEYS_MAX;
 pub(crate) const UIDS_MAX: usize = 1_000;
 pub(crate) const ROWS_MAX: usize = 100_000;
 const ROW_MAX: usize = "4294967295:".len() + NAME_MAX + " ".len() + SELECTOR_MAX + "\n".len();
-const TABLE_MAX: u64 = (ROWS_MAX * ROW_MAX) as u64;
+const TABLE_MAX: u64 = ((ROWS_MAX + ENTRIES_MAX) * ROW_MAX) as u64;
 const FIRST_PERSON: u32 = 1000;
 const NOBODIES: [u32; 2] = [65534, 65535];
 const SYSTEMCTL: &str = "systemctl";
@@ -64,10 +68,15 @@ pub(crate) struct Signer {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
-#[schemars(crate = "keel::sdk::schemars")]
+#[serde(
+    crate = "keel::sdk::serde",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 pub(crate) struct Signers {
     pub(crate) signers: Vec<Signer>,
+    pub(crate) hourly_limit: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -117,11 +126,19 @@ pub(crate) struct HeldKey {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct Retried {
+    pub(crate) retried: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct State {
     pub(crate) running: bool,
     pub(crate) listening: bool,
     pub(crate) hostname: Option<String>,
     pub(crate) keys: Vec<HeldKey>,
+    pub(crate) limited: Vec<Limited>,
     pub(crate) doubt: Option<Doubt>,
 }
 
@@ -142,12 +159,14 @@ struct Server {
 
 pub(crate) fn all() -> Vec<AgentOp> {
     let state = |scope: &dyn AgentScope, _: Nothing| Server::at(scope.system_root()).state();
+    let retry = |scope: &dyn AgentScope, _: Nothing| Server::at(scope.system_root()).retry();
     vec![
         change(KEY_MAKE, Server::make),
         change(KEY_PLACE, Server::place),
         change(KEY_REMOVE, Server::remove),
         change(SIGN_SET, Server::set),
         AgentOp::read::<Nothing, State>(SIGN_STATE, state).policy(CLASS),
+        AgentOp::read::<Nothing, Retried>(QUEUE_RETRY, retry).policy(CLASS),
     ]
 }
 
@@ -210,6 +229,13 @@ impl Server {
     }
 
     fn set(&self, args: Signers) -> Result<Written, AgentOpError> {
+        let hourly = args.hourly_limit;
+        if !(1..=PER_HOUR_MAX).contains(&hourly) {
+            return Err(AgentOpError::new(
+                ERROR_ARGS,
+                format!("the limit of an hour is not 1 to {PER_HOUR_MAX} recipients"),
+            ));
+        }
         let keys = Keys::open(&self.base);
         let (doubt, is_wired) = match self.asking(Wiring::read) {
             Ok(wiring) => (self.doubt(&wiring), wiring.has_our_service()),
@@ -232,9 +258,10 @@ impl Server {
         {
             tracing::warn!(?reason, ?detail, "no mail is signed any more");
         }
+        let limits = keys.put(LIMITS, format!("hour {hourly}\n").as_bytes());
         let written = rows_of(args.signers).and_then(|rows| write(&keys, &rows, doubt.is_none()));
         match written {
-            Ok(skipped) => Ok(Written { skipped, doubt }),
+            Ok(skipped) => limits.map(|_| Written { skipped, doubt }),
             Err(fault) => Err(unsigned(&keys, fault)),
         }
     }
@@ -283,8 +310,16 @@ impl Server {
             listening: listens(&under(&self.base, MILTER.trim_start_matches("unix:"))),
             hostname,
             keys: self.held()?,
+            limited: limited(&under(&self.base, LIMITED)),
             doubt,
         })
+    }
+
+    fn retry(&self) -> Result<Retried, AgentOpError> {
+        let lmtp = under(&self.base, LMTP);
+        let retried = self.asking(|setup| try_the_queue_again(setup, || listens(&lmtp)));
+        let retried = retried.map_err(|fault| AgentOpError::new(ERROR_IO, fault.to_string()))?;
+        Ok(Retried { retried })
     }
 
     fn held(&self) -> Result<Vec<HeldKey>, AgentOpError> {
@@ -370,6 +405,7 @@ fn write(keys: &Keys, rows: &Rows, is_safe: bool) -> Result<Vec<KeyName>, AgentO
             for uid in uids {
                 table.push_str(&format!("{uid}:{domain} {selector}\n"));
             }
+            table.push_str(&format!("{BOX}:{domain} {selector}\n"));
         } else {
             skipped.push(KeyName::of(name));
         }
@@ -384,7 +420,7 @@ fn without(keys: &Keys, uid: u32) -> Result<(), AgentOpError> {
     let written = match keys.text(TABLE, TABLE_MAX) {
         Ok(None) => return Ok(()),
         Ok(Some(table)) => {
-            let is_kept = |row: &&str| user_of(row).is_some_and(|user| user != uid);
+            let is_kept = |row: &&str| stays_without(row, uid);
             let kept: String = table.split_inclusive('\n').filter(is_kept).collect();
             if kept == table {
                 return Ok(());
@@ -411,12 +447,15 @@ fn without(keys: &Keys, uid: u32) -> Result<(), AgentOpError> {
     Ok(())
 }
 
-fn user_of(row: &str) -> Option<u32> {
-    let (user, named) = row.strip_suffix('\n')?.split_once(':')?;
-    let (domain, selector) = named.split_once(' ')?;
-    Name::of(domain, selector).ok()?;
-    let uid: u32 = user.parse().ok()?;
-    (uid.to_string() == user).then_some(uid)
+fn stays_without(row: &str, uid: u32) -> bool {
+    let named = row.strip_suffix('\n').and_then(|row| row.split_once(':'));
+    let Some((holder, (domain, selector))) =
+        named.and_then(|(holder, name)| Some((holder, name.split_once(' ')?)))
+    else {
+        return false;
+    };
+    let is_another = |user: u32| user != uid && user.to_string() == holder;
+    Name::of(domain, selector).is_ok() && (holder == BOX || holder.parse().is_ok_and(is_another))
 }
 
 fn unsigned(keys: &Keys, fault: AgentOpError) -> AgentOpError {
@@ -463,6 +502,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::sending::PER_HOUR;
     use crate::wiring::tests::{MAIN, SERVICES};
     use crate::wiring::{KEYS, SEAL};
 
@@ -589,6 +629,7 @@ here=${0%/usr/sbin/*}
     fn signers(signers: &[Signer]) -> Signers {
         Signers {
             signers: signers.to_vec(),
+            hourly_limit: PER_HOUR,
         }
     }
 
@@ -751,7 +792,7 @@ here=${0%/usr/sbin/*}
         let written = server.set(signers(&rows)).unwrap();
         assert_eq!(written.skipped, [named("gamma.test", "one")]);
         assert_eq!(written.doubt, None);
-        let table = "0:alpha.test one\n1000:alpha.test one\n1001:beta.test two\n";
+        let table = "0:alpha.test one\n1000:alpha.test one\nbox:alpha.test one\n1001:beta.test two\nbox:beta.test two\n";
         assert_eq!(room.table(), table);
         let meta = fs::metadata(room.key(TABLE)).unwrap();
         assert_eq!(meta.mode() & 0o7777, 0o640);
@@ -759,6 +800,42 @@ here=${0%/usr/sbin/*}
         assert_eq!(fs::metadata(room.key(TABLE)).unwrap().ino(), meta.ino());
         server.set(signers(&[])).unwrap();
         assert_eq!(room.table(), "");
+    }
+
+    #[test]
+    fn the_limit_of_an_hour_is_written_also_when_nobody_signs() {
+        let room = Room::new();
+        let server = room.server();
+        let asked = |hourly_limit| Signers {
+            hourly_limit,
+            ..signers(&[])
+        };
+        for limit in [1, PER_HOUR_MAX] {
+            server.set(asked(limit)).unwrap();
+            let limits = fs::read_to_string(room.key(LIMITS)).unwrap();
+            assert_eq!(limits, format!("hour {limit}\n"));
+        }
+        for limit in [0, PER_HOUR_MAX + 1] {
+            assert_eq!(key_of(server.set(asked(limit))), ERROR_ARGS);
+        }
+        let mode = fs::metadata(room.key(LIMITS)).unwrap().mode();
+        assert_eq!(mode & 0o7777, 0o640);
+    }
+
+    #[test]
+    fn the_queue_is_tried_again_once_dovecot_takes_letters() {
+        let room = Room::new();
+        let queue = "#!/bin/sh\necho \"$*\" >>\"${0%/usr/sbin/*}/queue\"\n";
+        room.write("usr/sbin/postqueue", queue, 0o755);
+        let lmtp = room.path(LMTP);
+        fs::create_dir_all(lmtp.parent().unwrap()).unwrap();
+        let listening = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            UnixListener::bind(lmtp).unwrap()
+        });
+        assert_eq!(room.server().retry().unwrap(), Retried { retried: true });
+        drop(listening.join().unwrap());
+        assert_eq!(fs::read_to_string(room.path("queue")).unwrap(), "-f\n");
     }
 
     #[test]
@@ -782,7 +859,7 @@ here=${0%/usr/sbin/*}
             entries(ROWS_MAX / UIDS_MAX + 1, &users[1..]),
         ]) {
             server.set(good.clone()).unwrap();
-            assert_eq!(room.table(), "1000:alpha.test one\n");
+            assert_eq!(room.table(), "1000:alpha.test one\nbox:alpha.test one\n");
             let refused = server.set(signers(&rows));
             assert_eq!(key_of(refused), ERROR_ARGS, "{:?}", rows[0]);
             assert_eq!(room.table(), "");
@@ -806,7 +883,7 @@ here=${0%/usr/sbin/*}
         assert_eq!(fs::metadata(&table).unwrap().ino(), before);
         fs::remove_dir(room.key(".new")).unwrap();
         server.set(rows(&[0])).unwrap();
-        assert_eq!(room.table(), "0:alpha.test one\n");
+        assert_eq!(room.table(), "0:alpha.test one\nbox:alpha.test one\n");
     }
 
     fn leaves(room: &Room, account: &AgentAccount) {
@@ -823,8 +900,7 @@ here=${0%/usr/sbin/*}
             signer("alpha.test", "one", &[0, 1000, 10000]),
             signer("beta.test", "one", &[0, 1000, 1001]),
         ];
-        let without_it =
-            "0:alpha.test one\n10000:alpha.test one\n0:beta.test one\n1001:beta.test one\n";
+        let without_it = "0:alpha.test one\n10000:alpha.test one\nbox:alpha.test one\n0:beta.test one\n1001:beta.test one\nbox:beta.test one\n";
         for account in [
             AgentAccount::new("site-a", 1000, "/var/www/site-a"),
             AgentAccount::upcoming("site-b", 1000),
@@ -856,11 +932,14 @@ here=${0%/usr/sbin/*}
         room.hold("alpha.test", "one");
         fs::write(
             room.key(TABLE),
-            "0:alpha.test one\n 1000:alpha.test one\n\"1000:alpha.test\" one\n01000:alpha.test one\n1001:alpha.test one\n1000:alpha.test one",
+            "0:alpha.test one\n 1000:alpha.test one\n\"1000:alpha.test\" one\n01000:alpha.test one\n1001:alpha.test one\nbox:alpha.test one\nbox:alpha one\nboxes:alpha.test one\n1000:alpha.test one",
         )
         .unwrap();
         leaves(&room, &next);
-        assert_eq!(room.table(), "0:alpha.test one\n1001:alpha.test one\n");
+        assert_eq!(
+            room.table(),
+            "0:alpha.test one\n1001:alpha.test one\nbox:alpha.test one\n"
+        );
 
         fs::write(room.key(TABLE), b"1000:alpha.test one\n\xff\n").unwrap();
         leaves(&room, &next);
@@ -980,7 +1059,7 @@ here=${0%/usr/sbin/*}
     fn what_changes_the_keys_or_the_table_holds_the_lock_of_the_host() {
         for op in all() {
             let access = match op.name() {
-                SIGN_STATE => AgentAccess::Read,
+                SIGN_STATE | QUEUE_RETRY => AgentAccess::Read,
                 _ => AgentAccess::Host,
             };
             assert_eq!(op.access(&json!({})), Ok(access), "{}", op.name());

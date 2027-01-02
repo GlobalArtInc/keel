@@ -32,7 +32,6 @@ async fn switch(call: &Call<Id>, mail: Arc<Mail>, suspended: bool) -> Result<()>
     let tx = call.tx()?;
     let ids: Vec<String> = mailbox::Entity::find()
         .filter(mailbox::Column::AccountId.eq(account.as_str()))
-        .filter(mailbox::Column::Suspended.eq(!suspended))
         .all(tx)
         .await?
         .into_iter()

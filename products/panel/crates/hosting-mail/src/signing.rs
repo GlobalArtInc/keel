@@ -9,8 +9,8 @@ use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::futures::stream::{self, StreamExt};
 use keel::sdk::sea_orm::sea_query::{Expr, OnConflict};
 use keel::sdk::sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    Set, TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Set, TransactionTrait,
 };
 use keel::sdk::serde_json;
 use keel::sdk::tokio::sync::{Mutex, MutexGuard};
@@ -28,12 +28,14 @@ use crate::ops::{
     KeyName, Made, Placed, ROWS_MAX, Removed, SIGN_SET, SIGN_STATE, SealedKey, Signer, Signers,
     State, UIDS_MAX, Written,
 };
+use crate::sending::{PER_HOUR, PER_HOUR_MAX};
 use crate::wiring::{Doubt, KEYS, Reason};
-use crate::{PRODUCT, domain, records};
+use crate::{HOURLY_LIMIT, PRODUCT, domain, mailbox, records};
 
 const ROOT: u32 = 0;
 const DETACHED: &str = "hosting.mail.error.detached";
 const MISSING: &str = "keel.error.service_missing";
+const SETTING_VALUE: &str = "keel.error.setting_value";
 const ONE_AT_A_TIME: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('hosting_mail:signing', 0))";
 const REQUEST_MAX: usize = 900_000;
@@ -56,11 +58,13 @@ struct Attached {
     host: Arc<dyn HostExecutor>,
     clock: Arc<dyn Clock>,
     users: Arc<dyn HostingUsers>,
+    settings: Arc<dyn SettingsSource>,
 }
 
 #[derive(Default)]
 struct Standing {
     is_empty: bool,
+    hourly_limit: Option<u32>,
     is_swept: bool,
     tried: BTreeMap<String, DateTime<Utc>>,
     looked_up_to: Option<String>,
@@ -100,9 +104,14 @@ pub(crate) struct Seen {
     doubt: Option<String>,
     making: Option<Trouble>,
     signing: Option<Trouble>,
+    limited: Vec<String>,
 }
 
 impl Seen {
+    pub(crate) fn limited(&self) -> &[String] {
+        &self.limited
+    }
+
     pub(crate) fn signs_for(&self, domain: &str) -> Option<bool> {
         let is_named = !self.left_out.contains(domain) && !self.missing.contains(domain);
         self.signs.map(|signs| signs && is_named)
@@ -195,6 +204,7 @@ impl Signing {
             host: ctx.require::<dyn HostExecutor>()?,
             clock: ctx.require::<dyn Clock>()?,
             users: ctx.require::<dyn HostingUsers>()?,
+            settings: ctx.require::<dyn SettingsSource>()?,
         });
         Ok(())
     }
@@ -351,11 +361,43 @@ impl Signing {
             }
             outcome => outcome,
         };
+        let limited = self.limited(db).await;
         let mut seen = self.seen_now();
+        let outcome = match limited {
+            Ok(limited) => {
+                seen.limited = limited;
+                outcome
+            }
+            Err(error) => outcome.and(Err(error)),
+        };
         seen.signing = outcome.err().map(|error| {
             let what = "the signing of the mail is not up to date";
             Trouble::after(seen.signing.as_ref(), &error, what)
         });
+    }
+
+    async fn limited(&self, db: &Db) -> Result<Vec<String>> {
+        if mailbox::Entity::find().count(db).await? == 0 {
+            return Ok(Vec::new());
+        }
+        match self.ask().await {
+            Ok(state) => Ok(state.limited.into_iter().map(|one| one.mailbox).collect()),
+            Err(error) if is_not_set_up(&error) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) async fn hourly_limit(&self, db: &Db) -> Result<u32> {
+        let settings = &self.attached()?.settings;
+        let value = settings
+            .resolve(HOURLY_LIMIT, Id::ROOT_ACCOUNT, db)
+            .await?
+            .unwrap_or_else(|| json!(PER_HOUR));
+        value
+            .as_u64()
+            .and_then(|limit| u32::try_from(limit).ok())
+            .filter(|limit| (1..=PER_HOUR_MAX).contains(limit))
+            .ok_or_else(|| KeelError::internal(SETTING_VALUE).param("key", HOURLY_LIMIT))
     }
 
     async fn reconciled(&self, db: &Db, looks: Option<Looks<'_>>) -> Result<()> {
@@ -424,27 +466,31 @@ impl Signing {
 
     async fn write(&self, db: &Db, host: &Host<'_>, standing: &mut Standing) -> Result<Written> {
         let table = self.table(db).await?;
+        let hourly_limit = self.hourly_limit(db).await?;
         let nothing = Written {
             skipped: Vec::new(),
             doubt: None,
         };
         let is_empty = table.signers.is_empty();
-        if is_empty && standing.is_empty {
+        if is_empty && standing.is_empty && standing.hourly_limit == Some(hourly_limit) {
             self.seen_now().take(&nothing, &table);
             return Ok(nothing);
         }
         standing.is_empty = false;
         let signers = Signers {
             signers: table.signers.clone(),
+            hourly_limit,
         };
         match host.op::<_, Written>(SIGN_SET, &signers).await {
             Ok(written) => {
                 standing.is_empty = is_empty;
+                standing.hourly_limit = Some(hourly_limit);
                 self.seen_now().take(&written, &table);
                 Ok(written)
             }
             Err(error) if is_empty && is_not_set_up(&error) => {
                 standing.is_empty = true;
+                standing.hourly_limit = (hourly_limit == PER_HOUR).then_some(hourly_limit);
                 self.seen_now().take(&nothing, &table);
                 Ok(nothing)
             }
@@ -664,6 +710,7 @@ impl Signing {
                     listening: false,
                     hostname: None,
                     keys: Vec::new(),
+                    limited: Vec::new(),
                     doubt: beside_a_filter().doubt,
                 }))
             }
@@ -714,7 +761,7 @@ fn beside_a_filter() -> Written {
     }
 }
 
-fn is_not_set_up(error: &KeelError) -> bool {
+pub(crate) fn is_not_set_up(error: &KeelError) -> bool {
     error.key() == ERROR_NOT_FOUND || error.key() == ERROR_POLICY
 }
 
@@ -1019,6 +1066,7 @@ mod tests {
         let table = drawn(&holders, &domains, &BTreeMap::new());
         let sent = Signers {
             signers: table.signers.clone(),
+            hourly_limit: PER_HOUR_MAX,
         };
         let bytes = serde_json::to_vec(&sent).expect("the request").len();
         assert!(bytes <= REQUEST_MAX + 100, "{bytes}");

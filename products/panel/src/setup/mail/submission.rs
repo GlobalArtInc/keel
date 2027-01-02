@@ -1,3 +1,5 @@
+use std::mem;
+
 use keel::setup::{Fault, Found, Setup};
 use keel_hosting_mail::wiring::{Entry, MASTER_CF, POSTCONF};
 
@@ -10,6 +12,7 @@ pub(super) const READY: &str = "/etc/postfix/keel/submission-ready";
 pub(super) const OWN: &str = "/etc/postfix/keel/own-submission";
 const INET: &str = "inet";
 const SYSLOG_NAME: &str = "syslog_name";
+const OF_THE_FILTER: [&str; 2] = ["smtpd_command_filter", "smtpd_milters"];
 const PORTS: [(u16, &[&str]); 2] = [
     (465, &["submissions", "smtps", "ssmtp", "urd"]),
     (587, &["submission"]),
@@ -17,8 +20,14 @@ const PORTS: [(u16, &[&str]); 2] = [
 const SOCKETS: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
 const LISTENS: &str = "0A";
 
-pub(super) struct Submission {
+struct Written {
+    services: String,
     wired: Vec<u8>,
+}
+
+pub(super) struct Submission {
+    written: Written,
+    unfiltered: Written,
     other: Option<String>,
     ready: Found,
     is_unmarked: bool,
@@ -45,12 +54,17 @@ impl Submission {
                 ),
             );
         }
-        let text = match other {
+        let services = match other {
             Some(_) => "",
             None => SERVICES,
         };
+        let written = |services: String| Written {
+            wired: edited(before, placing(before, &ours, &services)),
+            services,
+        };
         Ok(Self {
-            wired: edited(before, placing(before, &ours, text)),
+            written: written(services.to_owned()),
+            unfiltered: written(unfiltered(services)),
             other,
             ready: setup.file(READY)?,
             is_unmarked: false,
@@ -58,7 +72,11 @@ impl Submission {
     }
 
     pub(super) fn wired(&self) -> &[u8] {
-        &self.wired
+        &self.written.wired
+    }
+
+    pub(super) fn go_without_the_filter(&mut self) {
+        mem::swap(&mut self.written, &mut self.unfiltered);
     }
 
     pub(super) fn prepare(&mut self, setup: &mut Setup<'_>, is_changed: bool) -> Result<(), Fault> {
@@ -79,7 +97,7 @@ impl Submission {
         }
         let read = setup.ask(POSTCONF, &["-xP"], FOR_A_QUESTION)?.whole()?.out;
         let read: Vec<&str> = read.lines().map(str::trim).collect();
-        let entries = entries_of(SERVICES.as_bytes());
+        let entries = entries_of(self.written.services.as_bytes());
         let is_read = entries.iter().all(|entry| {
             entry.options.iter().all(|(name, value)| {
                 let line = format!("{}/{}/{name} = {value}", entry.name, entry.kind);
@@ -124,6 +142,25 @@ impl Submission {
 fn mark(setup: &mut Setup<'_>, file: &'static str) -> Result<(), Fault> {
     let found = setup.file(file)?;
     setup.write(&found, b"", PLAIN, None).map(drop)
+}
+
+pub(super) fn without_the_filter(master: &[u8]) -> Vec<u8> {
+    let mut entries = entries_of(master);
+    entries.retain(is_ours);
+    let bare: Vec<String> = entries
+        .iter()
+        .map(|entry| unfiltered(&String::from_utf8_lossy(&master[entry.place.clone()])))
+        .collect();
+    let places = entries.iter().map(|entry| entry.place.clone());
+    edited(
+        master,
+        places.zip(bare.iter().map(String::as_str)).collect(),
+    )
+}
+
+pub(super) fn unfiltered(services: &str) -> String {
+    let is_kept = |line: &&str| !OF_THE_FILTER.iter().any(|name| line.contains(name));
+    services.split_inclusive('\n').filter(is_kept).collect()
 }
 
 fn is_ours(entry: &Entry) -> bool {
@@ -228,11 +265,26 @@ pickup    unix  n       -       y       60      1       pickup
                 ),
                 ("smtpd_authorized_xclient_hosts", ""),
                 ("smtpd_authorized_xforward_hosts", ""),
+                (
+                    "smtpd_command_filter",
+                    "regexp:/etc/keel-mail-filter/recipients",
+                ),
+                (
+                    "smtpd_milters",
+                    "{ unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=tempfail }",
+                ),
                 ("milter_macro_daemon_name", "keel-submit"),
             ] {
                 assert_eq!(service.option(name), Some(value), "{} {name}", service.name);
             }
         }
+        let bare = unfiltered(SERVICES);
+        assert_eq!(bare.lines().count(), SERVICES.lines().count() - 4);
+        assert!(!bare.contains("keel-mail-filter"), "{bare}");
+        let whole = [STOCK, SERVICES, "# of root\n"].concat();
+        let left = without_the_filter(whole.as_bytes());
+        assert_eq!(left, [STOCK, &bare, "# of root\n"].concat().as_bytes());
+        assert_eq!(without_the_filter(STOCK.as_bytes()), STOCK.as_bytes());
         let level = |at: usize| services[at].option("smtpd_tls_security_level");
         assert_eq!([0, 1].map(level), [Some("encrypt"); 2]);
     }

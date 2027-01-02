@@ -21,6 +21,13 @@ const CLEANUP: &str = "cleanup";
 const LOCAL_MILTERS: &str = "non_smtpd_milters";
 const DAEMON_NAME: &str = "milter_macro_daemon_name";
 const DAEMON: &str = "keel-local";
+const SUBMIT: &str = "keel-submit";
+const SYSLOG_NAME: &str = "syslog_name";
+const INET: &str = "inet";
+const OF_MAIL_PROGRAMS: [(&str, &str); 2] = [
+    ("submissions", "postfix/keel-submissions"),
+    ("submission", "postfix/keel-submission"),
+];
 const HEADER_CHECKS: &str = "header_checks";
 const ORIGIN: &str = "regexp:/etc/keel-mail-filter/origin";
 const MIME_CHECKS: &str = "mime_header_checks";
@@ -114,7 +121,7 @@ impl Wiring {
         let names = [
             &["-x"][..],
             &FILTERS[..],
-            &[OVERRIDES, MAIL_NAME, HOST_NAME][..],
+            &[OVERRIDES, DAEMON_NAME, MAIL_NAME, HOST_NAME][..],
         ]
         .concat();
         let main = setup.ask(POSTCONF, &names, FOR_A_QUESTION)?.whole()?.out;
@@ -176,6 +183,12 @@ impl Wiring {
             );
             return Some(Doubt::new(Reason::OtherService, &detail));
         }
+        if let Some(found) = self.another_of_mail_programs() {
+            let detail = format!(
+                "{found} names {SUBMIT} as well, which only the services of keel for the letters of mail programs may do, so a letter that came another way could be signed"
+            );
+            return Some(Doubt::new(Reason::OtherService, &detail));
+        }
         let name = [MAIL_NAME, HOST_NAME]
             .into_iter()
             .find(|name| !self.fits_the_sender_line(name))?;
@@ -183,6 +196,26 @@ impl Wiring {
             "{name} of postfix is empty or holds a character that hides from the rules of keel who has sent a letter"
         );
         Some(Doubt::new(Reason::SenderLine, &detail))
+    }
+
+    fn another_of_mail_programs(&self) -> Option<String> {
+        let names_it = |value: &str| names(value.as_bytes(), SUBMIT);
+        if names_it(&self.value(DAEMON_NAME)) {
+            return Some(format!("{DAEMON_NAME} of {MAIN_CF}"));
+        }
+        let is_another = |entry: &&Entry| {
+            let is_ours = OF_MAIL_PROGRAMS.iter().any(|(name, syslog_name)| {
+                entry.name == *name
+                    && entry.kind == INET
+                    && entry.option(SYSLOG_NAME) == Some(syslog_name)
+            });
+            !is_ours && entry.options.iter().any(|(_, value)| names_it(value))
+        };
+        let entry = self.services.iter().find(is_another)?;
+        Some(format!(
+            "the service {}/{} of {MASTER_CF}",
+            entry.name, entry.kind
+        ))
     }
 
     fn fits_the_sender_line(&self, name: &str) -> bool {
@@ -305,11 +338,15 @@ fn given_to_pickup(pickup: &Entry, name: &str, value: &str) -> String {
 }
 
 pub fn names_ours(text: &[u8]) -> bool {
+    names(text, OURS)
+}
+
+fn names(text: &[u8], ours: &str) -> bool {
     let is_between = |c: char| !c.is_ascii_alphanumeric() && !"-_./".contains(c);
     String::from_utf8_lossy(text)
         .lines()
         .filter(|line| !line.trim_ascii_start().starts_with('#'))
-        .any(|line| line.split(is_between).any(|word| word == OURS))
+        .any(|line| line.split(is_between).any(|word| word == ours))
 }
 
 fn entries_read(services: &str) -> Vec<Entry> {
@@ -382,7 +419,8 @@ keel-cleanup/unix/header_checks = regexp:/etc/keel-mail-filter/origin
 keel-cleanup/unix/mime_header_checks =
 keel-cleanup/unix/non_smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, default_action=accept }
 keel-cleanup/unix/milter_macro_daemon_name = keel-local
-submission/inet/syslog_name = postfix/submission
+submission/inet/syslog_name = postfix/keel-submission
+submission/inet/milter_macro_daemon_name = keel-submit
 ";
 
     fn seen(main: &str, services: &str) -> Option<Reason> {
@@ -413,6 +451,18 @@ submission/inet/syslog_name = postfix/submission
                 Reason::OtherService,
                 with("smtp/inet/cleanup_service_name = keel-cleanup"),
             ),
+            (
+                Reason::OtherService,
+                with("smtp/inet/milter_macro_daemon_name = keel-submit"),
+            ),
+            (
+                Reason::OtherService,
+                SERVICES.replace("postfix/keel-submission", "postfix/submission"),
+            ),
+            (
+                Reason::OtherService,
+                SERVICES.replace("submission/inet/", "submission/unix/"),
+            ),
             (Reason::SenderLine, with("pickup/unix/mail_name = a\u{1}b")),
         ] {
             assert_eq!(seen(MAIN, &services), Some(reason), "{services}");
@@ -434,6 +484,11 @@ submission/inet/syslog_name = postfix/submission
                 "receive_override_options = no_header_body_checks",
             ),
             (Reason::OwnFilter, "= cleanup\n", "= keel-cleanup\n"),
+            (
+                Reason::OtherService,
+                "mail_name = Postfix",
+                "mail_name = Postfix\nmilter_macro_daemon_name = keel-submit",
+            ),
             (Reason::SenderLine, "Postfix", "Post\rfix"),
             (Reason::SenderLine, "mail.example.test", "mail example"),
             (Reason::SenderLine, "mail.example.test", ""),

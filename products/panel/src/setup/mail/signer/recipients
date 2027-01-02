@@ -1,0 +1,3 @@
+if /^[[:space:]]*RCPT/
+!/^RCPT[[:space:]]+TO:[[:space:]]*<[^][:space:][:cntrl:]"(),.:;<>@\\[]+(\.[^][:space:][:cntrl:]"(),.:;<>@\\[]+)*@([^[:punct:][:space:][:cntrl:]]+([_-]+[^[:punct:][:space:][:cntrl:]]+)*(\.[^[:punct:][:space:][:cntrl:]]+([_-]+[^[:punct:][:space:][:cntrl:]]+)*)*|\[(IPv6:)?[[:xdigit:].:]+\])>([[:space:]]|$)/ RCPT TO:<>
+endif

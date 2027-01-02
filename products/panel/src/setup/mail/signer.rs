@@ -15,6 +15,7 @@ use rand::TryRng;
 use rand::rngs::SysRng;
 
 use super::master_cf::entries_of;
+use super::submission::without_the_filter;
 use super::{Change, FOR_A_CHANGE, Owner, PLAIN, POSTFIX_UNIT, accepts};
 
 pub(super) const RSPAMD: &str = "rspamd";
@@ -80,7 +81,7 @@ const FOR_ROOT_ALONE: Rights = Rights {
     group: "root",
     mode: 0o600,
 };
-const FILES: [(&str, &str, &Service); 4] = [
+const FILES: [(&str, &str, &Service); 5] = [
     (CONF, include_str!("signer/rspamd.conf"), &UNIT),
     (
         "/etc/keel-mail-filter/sign.lua",
@@ -90,6 +91,11 @@ const FILES: [(&str, &str, &Service); 4] = [
     (
         "/etc/keel-mail-filter/origin",
         include_str!("signer/origin"),
+        &POSTFIX_UNIT,
+    ),
+    (
+        "/etc/keel-mail-filter/recipients",
+        include_str!("signer/recipients"),
         &POSTFIX_UNIT,
     ),
     (
@@ -125,17 +131,21 @@ pub(super) fn keep_the_stock_one_off(setup: &mut Setup<'_>) -> Result<(), Fault>
     setup.done(SYSTEMCTL, &["mask", STOCK_UNIT], FOR_A_CHANGE)
 }
 
-pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
+pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<Option<Vec<u8>>, Fault> {
     let own_filter = setup.file(OWN_FILTER)?;
     let Some(other) = other_filter(setup)? else {
         if own_filter.content().is_some() {
             setup.give_way();
         }
-        return setup.remove(&own_filter);
+        setup.remove(&own_filter)?;
+        return Ok(None);
     };
     let (main, master) = (setup.file(MAIN_CF)?, setup.file(MASTER_CF)?);
     let before = master.content().unwrap_or_default();
-    let after = master_cf::unwired(before, main.content().unwrap_or_default())?;
+    let mut after = master_cf::unwired(before, main.content().unwrap_or_default())?;
+    if other.is_filter {
+        after = without_the_filter(&after);
+    }
     let is_wired = after != before || setup.is_stale(&POSTFIX_UNIT)?;
     let mut marks = vec![setup.file(READY)?];
     if !other.is_filter {
@@ -143,7 +153,7 @@ pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
     }
     let is_on = other.is_filter && !setup.is_off(&UNIT)?;
     if !is_wired && !is_on && marks.iter().all(|mark| mark.content().is_none()) {
-        return Ok(());
+        return Ok(None);
     }
     setup.give_way();
     for mark in &marks {
@@ -159,7 +169,8 @@ pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
         setup.switch_off(&UNIT)?;
     }
     if other.is_filter {
-        return Ok(());
+        let is_planned = setup.is_check() && after != before;
+        return Ok(is_planned.then_some(after));
     }
     let done = match (is_wired, setup.is_check()) {
         (false, _) => LEFT_ALONE.to_owned(),

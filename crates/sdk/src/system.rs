@@ -285,6 +285,13 @@ pub fn account_in_service(account_id: &'static str) -> String {
     in_service(account_id, "")
 }
 
+pub fn account_itself_in_service(account_id: &'static str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM keel_account own WHERE own.id = {account_id} \
+         AND own.state = 'active')"
+    )
+}
+
 pub fn account_in_service_since(account_id: &'static str, since: &'static str) -> String {
     in_service(account_id, &format!(" OR up.suspended_at >= {since}"))
 }

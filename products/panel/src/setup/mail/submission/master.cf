@@ -18,6 +18,8 @@ submissions inet n       -       n       -       -       smtpd
   -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject
   -o smtpd_authorized_xclient_hosts=
   -o smtpd_authorized_xforward_hosts=
+  -o smtpd_command_filter=regexp:/etc/keel-mail-filter/recipients
+  -o { smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=tempfail } }
   -o milter_macro_daemon_name=keel-submit
 submission inet n       -       n       -       -       smtpd
   -o syslog_name=postfix/keel-submission
@@ -39,4 +41,6 @@ submission inet n       -       n       -       -       smtpd
   -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject
   -o smtpd_authorized_xclient_hosts=
   -o smtpd_authorized_xforward_hosts=
+  -o smtpd_command_filter=regexp:/etc/keel-mail-filter/recipients
+  -o { smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=tempfail } }
   -o milter_macro_daemon_name=keel-submit
