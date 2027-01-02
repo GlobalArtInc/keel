@@ -4,8 +4,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use keel_kernel::backup::{
-    BackupError, Created, DataKey, Note, PASSPHRASE_VARIABLE, Passphrase, REQUEST_FILE, Request,
-    Restore, Site, Unfinished,
+    BackupError, Created, DataKey, Note, PASSPHRASE_VARIABLE, Passphrase, Request, Restore, Site,
+    Unfinished,
 };
 use keel_kernel::instance::SECRET_KEY_FILE;
 use keel_kernel::loader::{BootError, Sections};
@@ -250,25 +250,17 @@ impl Runtime {
 
     pub(crate) async fn restore_pending(&self, config: &Config) -> Result<(), Error> {
         tell_of_restored(config)?;
-        let pending = Request::pending(&config.data_dir);
-        if matches!(pending, Ok(None)) {
+        if matches!(Request::pending(&config.data_dir), Ok(None)) {
             return Ok(());
         }
-        let archive = pending
-            .ok()
-            .flatten()
-            .map_or_else(|| PathBuf::from(REQUEST_FILE), |request| request.archive);
         refuse_while_running(config).await?;
         let base = base_of(config).await?;
-        let begun = Unfinished::begin(&config.data_dir, &archive, base);
-        let request = Request::consume(&config.data_dir);
-        begun.map_err(BootError::from)?;
-        match request {
+        match Unfinished::take(&config.data_dir, base) {
             Ok(Some(request)) => self.restore_requested(config, &request).await?,
-            Ok(None) => Unfinished::forget(&config.data_dir).map_err(BootError::from)?,
+            Ok(None) => return Ok(()),
             Err(error) => {
                 if let Err(unkept) = Unfinished::fail(&config.data_dir, error.fault()) {
-                    tracing::error!(error = %unkept, "the reason of the failed restore could not be kept");
+                    tracing::error!(error = %unkept, "why the restore did not begin could not be kept");
                 }
                 return Err(BootError::from(error).into());
             }

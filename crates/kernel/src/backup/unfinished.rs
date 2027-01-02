@@ -1,6 +1,7 @@
 use std::borrow::Cow;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -9,11 +10,13 @@ use keel_sdk::sea_orm::sqlx;
 use keel_sdk::system::{RestoreFault, UnfinishedRestore};
 use serde::{Deserialize, Serialize};
 
+use super::restore::{REQUEST_FILE, Request};
 use super::{BackupError, files};
 
 pub const UNFINISHED_FILE: &str = "restore.unfinished";
 const NAMED_MAX: usize = 200;
 const BASE: &str = "SELECT pg_relation_filenode(to_regclass('keel_kv'))::bigint";
+const NOT_KEPT: &str = "the write did not end";
 const BASE_STEP: &str = "tell which database this is";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +40,30 @@ impl Unfinished {
     }
 
     pub fn begin(data_dir: &Path, archive: &Path, base: Option<i64>) -> Result<(), BackupError> {
+        Self::anew(data_dir, archive, base).write(data_dir)
+    }
+
+    pub fn take(data_dir: &Path, base: Option<i64>) -> Result<Option<Request>, BackupError> {
+        let pending = Request::pending(data_dir);
+        let archive = match &pending {
+            Ok(None) => return Ok(None),
+            Ok(Some(request)) => request.archive.as_path(),
+            Err(_) => Path::new(REQUEST_FILE),
+        };
+        let mark = Self::anew(data_dir, archive, base);
+        if mark.is_base_new == Some(true) {
+            let written = mark.write(data_dir);
+            let request = Request::consume(data_dir);
+            return written.and(request);
+        }
+        let path = data_dir.join(REQUEST_FILE);
+        fs::rename(&path, data_dir.join(UNFINISHED_FILE))
+            .map_err(|source| BackupError::Write { path, source })?;
+        mark.write(data_dir)?;
+        pending
+    }
+
+    fn anew(data_dir: &Path, archive: &Path, base: Option<i64>) -> Self {
         let earlier = Self::read(data_dir).unwrap_or_else(|error| {
             tracing::error!(error = %error, "the mark of the earlier restore could not be read");
             None
@@ -49,7 +76,6 @@ impl Unfinished {
             is_base_new: was_new.then_some(true),
             fault: None,
         }
-        .write(data_dir)
     }
 
     pub fn replaced(data_dir: &Path) -> Result<(), BackupError> {
@@ -120,17 +146,33 @@ impl Unfinished {
 
     fn read(data_dir: &Path) -> Result<Option<Self>, BackupError> {
         let path = data_dir.join(UNFINISHED_FILE);
-        let text = match fs::read(&path) {
-            Ok(text) => text,
+        let (text, at) = match whole(&path) {
+            Ok(found) => found,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(source) => return Err(BackupError::Read { path, source }),
         };
+        if let Ok(request) = serde_json::from_slice::<Request>(&text) {
+            return Ok(Some(Self::not_begun(request, at, &path)));
+        }
         serde_json::from_slice(&text)
             .map(Some)
             .map_err(|error| BackupError::Archive {
                 path,
                 reason: format!("the mark of the restore does not parse: {error}"),
             })
+    }
+
+    fn not_begun(request: Request, at: DateTime<Utc>, path: &Path) -> Self {
+        Self {
+            archive: request.archive,
+            at,
+            base: None,
+            is_base_new: Some(false),
+            fault: Some(RestoreFault::File {
+                path: named(&path.display().to_string()),
+                failure: NOT_KEPT.to_owned(),
+            }),
+        }
     }
 
     fn write(&self, data_dir: &Path) -> Result<(), BackupError> {
@@ -166,6 +208,15 @@ impl BackupError {
             _ => RestoreFault::Other,
         }
     }
+}
+
+fn whole(path: &Path) -> io::Result<(Vec<u8>, DateTime<Utc>)> {
+    let mut file = File::open(path)?;
+    let at =
+        DateTime::from_timestamp(file.metadata()?.ctime(), 0).ok_or(io::ErrorKind::InvalidData)?;
+    let mut text = Vec::new();
+    file.read_to_end(&mut text)?;
+    Ok((text, at))
 }
 
 fn named(text: &str) -> String {
@@ -231,6 +282,47 @@ mod tests {
             ]
         );
         assert_eq!(named(&"x".repeat(NAMED_MAX + 1)).len(), NAMED_MAX);
+    }
+
+    #[test]
+    fn a_request_is_the_mark_when_no_other_can_be_written_and_hides_no_replaced_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path();
+        let request = Request {
+            archive: PathBuf::from("/srv/site.tar.zst"),
+            requested_by: "alice".into(),
+        };
+        let ask = || request.write(data_dir).unwrap();
+        let full = data_dir.join(format!("{UNFINISHED_FILE}.partial"));
+        assert_eq!(Unfinished::take(data_dir, Some(1)).unwrap(), None);
+
+        fs::create_dir(&full).unwrap();
+        let asked = ask();
+        let long_ago = std::time::UNIX_EPOCH;
+        File::open(&asked).unwrap().set_modified(long_ago).unwrap();
+        let refused = Unfinished::take(data_dir, Some(1)).unwrap_err();
+        assert!(matches!(refused, BackupError::Write { .. }), "{refused}");
+        assert!(!asked.exists());
+        let mark = Unfinished::read(data_dir).unwrap().unwrap();
+        assert_eq!(mark.archive, request.archive);
+        assert!(Utc::now() - mark.at < chrono::Duration::minutes(5));
+        assert!(!mark.is_replaced(Some(2)));
+        assert!(matches!(mark.fault, Some(RestoreFault::File { .. })));
+        assert_eq!(Unfinished::read(data_dir).unwrap(), Some(mark));
+
+        fs::remove_dir(&full).unwrap();
+        ask();
+        let taken = Unfinished::take(data_dir, Some(1)).unwrap();
+        assert_eq!(taken, Some(request.clone()));
+        assert!(!asked.exists());
+        let begun = Unfinished::read(data_dir).unwrap().unwrap();
+        assert_eq!((begun.base, begun.is_base_new), (Some(1), None));
+
+        fs::create_dir(&full).unwrap();
+        ask();
+        assert!(Unfinished::take(data_dir, Some(2)).is_err());
+        assert!(!asked.exists());
+        assert_eq!(Unfinished::read(data_dir).unwrap(), Some(begun));
     }
 
     async fn state(data_dir: &Path, db: &DatabaseConnection) -> (bool, Option<RestoreFault>) {

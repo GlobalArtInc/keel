@@ -1900,9 +1900,12 @@ root's policy and root copies it. Restore from the UI is `backup.restore`; its t
 and writes `<data_dir>/restore.request`. `keel serve` consumes the request before it opens its port,
 so the restore runs at the next restart.
 
-A request is tried once. When the database answers, the start writes `<data_dir>/restore.unfinished`
-(mode 0600), takes the request away and restores; while the database does not answer, the request
-waits. `keel restore` writes the same file before it begins. A restore that ends removes the file. One
+A request is tried once. When the database answers, the start renames the request to
+`<data_dir>/restore.unfinished` (mode 0600), writes the mark of the restore over it and restores; while
+the database does not answer, the request waits. A rename needs no room on the disk, so when the mark
+cannot be written, the restore does not begin and the request in its place tells that nothing changed.
+A mark that says the database is already that of an archive is not replaced by a bare request: it stays,
+and the request is removed. `keel restore` writes the same file before it begins. A restore that ends removes the file. One
 that fails or is cut off ends the process and leaves the file, and the next start serves without a second
 try. The file holds the path of the archive, the time, what stopped the restore (the step and the
 SQLSTATE of the database, a path and the kind of its error, or the name of the source; never the

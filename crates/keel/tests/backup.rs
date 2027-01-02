@@ -1075,6 +1075,25 @@ async fn a_restore_that_fails_is_told_after_the_start_and_is_not_tried_again() {
     assert!(titles_of(&target).await.is_empty());
     running.stop().await.expect("the target stops");
 
+    let full = target.config.data_dir.join(format!("{UNFINISHED}.partial"));
+    std::fs::create_dir(&full).expect("a directory where the mark is written");
+    ask(&archive);
+    assert!(runtime.start(&target.config).await.is_err());
+    assert!(!request.exists() && unfinished.exists());
+    let running = runtime
+        .start(&target.config)
+        .await
+        .expect("the previous database still serves");
+    assert_told(
+        &running,
+        &target,
+        "backup.restore.problem.unchanged|warning|site.tar.zst|backup.restore.fault.file",
+    )
+    .await;
+    assert!(titles_of(&target).await.is_empty());
+    running.stop().await.expect("the target stops");
+    std::fs::remove_dir(&full).expect("the mark may be written again");
+
     let blocked = target.config.data_dir.join(RESTORED_FILE);
     std::fs::create_dir(&blocked).expect("a directory where the source writes its file");
     let restore = ["restore", archive.to_str().expect("utf-8")];
