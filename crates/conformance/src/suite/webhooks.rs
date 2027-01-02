@@ -34,6 +34,7 @@ pub async fn run(suite: &mut Suite) -> Result<(), Aborted> {
         &listener.hook_url("admin"),
         ADMIN_SECRET,
         probes::MASK,
+        None,
     )
     .await;
     let admin_subscription = suite.report.check(
@@ -104,27 +105,41 @@ pub async fn run(suite: &mut Suite) -> Result<(), Aborted> {
         "keel.principal.list finds the user for the webhook checks",
         outcome,
     )?;
-    let outcome = suite.su(&user).await;
-    suite
-        .report
-        .check("auth.su into the user for the webhook checks", outcome)?;
     let answer = subscribe(
         suite,
         "conformance user",
         &listener.hook_url("user"),
         USER_SECRET,
         probes::MASK,
+        Some(user.account),
     )
     .await;
     let user_subscription = suite.report.check(
-        "webhook.subscription.set as the user to webhook.subscription.* answers the chosen secret once",
+        "webhook.subscription.set in the user's account to webhook.subscription.* answers the chosen secret once",
         subscribed(answer, USER_SECRET, probes::MASK),
     )?;
     let name = suite.name("hook-user");
-    let outcome = probes::create(suite, &name).await;
+    let outcome = probes::create_in(suite, user.account, &name).await;
     let user_probe = suite.report.check(
-        "webhook.subscription.set as the user saves the user's probe",
+        "webhook.subscription.set saves a probe in the user's account",
         outcome,
+    )?;
+    let outcome = suite.su(&user).await;
+    suite
+        .report
+        .check("auth.su into the user for the webhook checks", outcome)?;
+    let answer = subscribe(
+        suite,
+        "conformance private",
+        &listener.hook_url("user"),
+        USER_SECRET,
+        probes::MASK,
+        None,
+    )
+    .await;
+    suite.report.check(
+        "webhook.subscription.set as the user to a private address answers 422 on url, though an admin is admitted",
+        probes::refused_private(answer),
     )?;
     let outcome = suite.su_exit().await;
     suite
@@ -206,6 +221,7 @@ async fn retries(suite: &mut Suite, listener: &Listener) -> Result<(), Aborted> 
         &listener.flaky_url("retry"),
         RETRY_SECRET,
         probes::DELETED,
+        None,
     )
     .await;
     let subscription = suite.report.check(
@@ -294,15 +310,15 @@ async fn subscribe(
     url: &str,
     secret: &str,
     mask: &str,
+    account: Option<Id>,
 ) -> Result<Answer, Failure> {
+    let mut params = json!({ "name": name, "url": url, "secret": secret, "events": [mask] });
+    if let Some(account) = account {
+        params["account"] = json!(account);
+    }
     suite
         .client
-        .call(
-            probes::SET,
-            json!({ "name": name, "url": url, "secret": secret, "events": [mask] }),
-            Credential::Session,
-            &[],
-        )
+        .call(probes::SET, params, Credential::Session, &[])
         .await
         .map(Answer::confidential)
 }

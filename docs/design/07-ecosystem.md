@@ -608,9 +608,10 @@ link: it is named `peer-<link id>`, owned by the link's principal in the root ac
 `<url>/api/v1/x/peer/hook` of the address the initiator gave, carries the level granted to the link
 (at most `admin`), whose account scope the consumer applies, starts after the outbox `seq` of the
 pairing, refuses `webhook.subscription.set`, `.toggle` and `.delete` with `409 webhook.error.peer`
-and goes with `peer.delete` and its deliveries not yet sent. It obeys `webhook.private_targets` as a
-user's subscription does, so a delivery to an address resolving to a private network fails with
-`webhook.error.url_private` at each attempt while the setting is off. The receiving side keeps the
+and goes with `peer.delete` and its deliveries not yet sent. It obeys `webhook.private_targets` as the
+subscription of an administrator does, so a delivery to an address resolving to a private network
+fails with `webhook.error.url_private` at each attempt while the setting is off; the setting opens no
+private address to a subscriber below `admin` ([05-modules.md](05-modules.md)). The receiving side keeps the
 secret in this subscription alone and the initiator in its link, so the hook of the side that signs
 refuses whatever the other side signs.
 

@@ -1780,12 +1780,18 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - Signatures are HMAC-SHA256 ([07-ecosystem.md](07-ecosystem.md)); retries at 1m, 5m, 30m, 2h
   and 12h; the sixth failure marks the delivery `dead` and raises `webhook.dead_letter` for the
   subscription as a problem, cleared by a retry that delivers.
-- The installation's own network is guarded by the setting `webhook.private_targets` (admin
-  level, `false` by default): while it is off, `webhook.subscription.set` refuses on `url` a
-  scheme other than `https`, an IP literal and a host that resolves to a loopback, link-local,
-  private, unique-local or unspecified address, and the sender resolves the name again at send
-  time, fails the attempt when any answer is private and pins the checked addresses on the
-  request, so a rebinding name reaches nothing.
+- The installation's own network is guarded: `webhook.subscription.set` refuses on `url` with
+  `webhook.error.url_private` a scheme other than `https`, an IP literal and a host that resolves to
+  a loopback, link-local, private, unique-local or unspecified address, and the sender resolves the
+  name again at send time, fails the attempt with the same error when any answer is private and pins
+  the checked addresses on the request, so a rebinding name reaches nothing. The setting
+  `webhook.private_targets` (admin level, `false` by default) opens that network to the
+  subscriptions of links and to subscribers of level `admin` and above alone. Below `admin` the
+  guard holds whatever the setting says. The subscriber is whoever last set the target, `principal_id`,
+  and is judged twice, by the level of the call that saves it and by the level it holds at each
+  attempt, so a subscription whose subscriber is below `admin` or unknown posts to no private address
+  and its deliveries name the reason in `lastError`. An administrator who wants a client's events at
+  a private address places the subscription in the client's account as its own.
 - Delivery reads the outbox at-least-once with its own cursor, `webhook_cursor`, through
   `OutboxSubscriber`, one delivery per enabled subscription whose masks match the event type and
   whose scope admits the event's subject ([02-functions.md](02-functions.md)). An event another

@@ -315,7 +315,7 @@ async fn post(
         })?),
         None => None,
     };
-    let allow_private = started.private_targets().await?;
+    let allow_private = started.admits_private(subscription).await?;
     let target = targets::check(
         &subscription.url,
         allow_private,

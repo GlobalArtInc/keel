@@ -8,7 +8,7 @@ use rand::rngs::SysRng;
 use super::super::entity::subscription;
 use super::super::masks;
 use super::super::peer::owned_by_link;
-use super::super::started::private_targets;
+use super::super::started::private_targets_for;
 use super::super::targets::{self, Resolver, resolver_or_system};
 use super::deliveries::DELIVERY_LIST;
 use super::{PERMISSION_MANAGE, Pick, Subscription, load_subscription, subscription_of};
@@ -234,7 +234,8 @@ pub fn subscription_set() -> FunctionDef {
             check_masks(&params.events)?;
             let chosen = chosen_secret(params.secret.as_ref())?;
             let settings = call.require::<dyn SettingsSource>()?;
-            let allow_private = private_targets(settings.as_ref(), call.db()).await?;
+            let level = call.principal().level;
+            let allow_private = private_targets_for(level, settings.as_ref(), call.db()).await?;
             let resolver = resolver_or_system(call.require::<dyn Resolver>().ok());
             targets::check(&params.url, allow_private, resolver.as_ref()).await?;
             let cipher = call.require::<dyn SecretCipher>()?;

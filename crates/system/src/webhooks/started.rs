@@ -6,9 +6,11 @@ use keel_sdk::system::{
 };
 use tokio::sync::Notify;
 
+use super::entity::subscription;
 use super::targets::Resolver;
 
 pub const PRIVATE_TARGETS_KEY: &str = "webhook.private_targets";
+const PRIVATE_TARGETS_LEVEL: Level = Level::Admin;
 
 pub struct Seams {
     pub db: Db,
@@ -49,13 +51,35 @@ impl Started {
         self.wake.notified().await;
     }
 
-    pub async fn private_targets(&self) -> Result<bool> {
-        private_targets(self.seams.settings.as_ref(), &self.seams.db).await
+    pub async fn admits_private(&self, subscription: &subscription::Model) -> Result<bool> {
+        if !private_targets(self.seams.settings.as_ref(), self.db()).await? {
+            return Ok(false);
+        }
+        if subscription.peer_id.is_some() {
+            return Ok(true);
+        }
+        let level = match subscription.principal_id.parse::<Id>() {
+            Ok(id) if id == Id::ROOT_ACCOUNT => Some(Level::Owner),
+            Ok(id) => {
+                let found = self.seams.principals.by_id(id, self.db()).await?;
+                found.map(|principal| principal.level)
+            }
+            Err(_) => None,
+        };
+        Ok(level.is_some_and(|level| level >= PRIVATE_TARGETS_LEVEL))
     }
 
     pub fn emitted_here(&self, instance: Id) -> bool {
         self.seams.instance.is_none_or(|local| local == instance)
     }
+}
+
+pub async fn private_targets_for(
+    level: Level,
+    settings: &dyn SettingsSource,
+    db: &Db,
+) -> Result<bool> {
+    Ok(level >= PRIVATE_TARGETS_LEVEL && private_targets(settings, db).await?)
 }
 
 pub async fn private_targets(settings: &dyn SettingsSource, db: &Db) -> Result<bool> {

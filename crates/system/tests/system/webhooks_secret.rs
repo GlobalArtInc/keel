@@ -34,9 +34,9 @@ async fn a_subscription_secret_is_answered_once_sealed_at_rest_and_masked_in_aud
     data(&allowed);
     let created = harness
         .call(
-            Who::A1,
+            Who::Admin,
             SUBSCRIPTION_SET,
-            json!({ "name": "sealed", "url": "http://127.0.0.1:9/in", "secret": SECRET, "events": ["note.*"] }),
+            json!({ "name": "sealed", "url": "http://127.0.0.1:9/in", "secret": SECRET, "events": ["note.*"], "account": harness.fixtures().accounts.a1 }),
         )
         .await;
     let created = data(&created).clone();

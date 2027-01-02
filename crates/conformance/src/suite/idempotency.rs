@@ -102,23 +102,18 @@ pub async fn run(suite: &mut Suite) -> Result<(), Aborted> {
         .report
         .check("auth.su into the user for the idempotency checks", outcome)?;
     let answer = keyed(suite, probes::SET, body, &key).await;
-    let theirs = suite.report.check(
-        "the admin's key and body sent by the user run anew for the user, not replayed",
-        fresh(answer).and_then(|(id, _)| {
-            ensure(id != first, || {
-                format!("the user was answered the admin's probe {first}")
-            })?;
-            Ok(id)
-        }),
+    suite.report.check(
+        "the admin's key and body sent by the user are judged anew for the user, not replayed",
+        probes::refused_private(answer),
     )?;
     let outcome = suite.su_exit().await;
     suite.report.check(
         "auth.su.exit back to the admin after the idempotency checks",
         outcome,
     )?;
-    let outcome = probes::delete(suite, &[first, theirs]).await;
+    let outcome = probes::delete(suite, &[first]).await;
     suite.report.check(
-        "webhook.subscription.delete removes the probes of the idempotency checks",
+        "webhook.subscription.delete removes the probe of the idempotency checks",
         outcome,
     )?;
     let answer = suite
