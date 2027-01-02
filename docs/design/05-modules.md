@@ -1780,6 +1780,15 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - Signatures are HMAC-SHA256 ([07-ecosystem.md](07-ecosystem.md)); retries at 1m, 5m, 30m, 2h
   and 12h; the sixth failure marks the delivery `dead` and raises `webhook.dead_letter` for the
   subscription as a problem, cleared by a retry that delivers.
+- At most 16 deliveries are under way at once, in two lanes that do not wait for each other: 4
+  places for the subscriptions of links and 12 for all others. A subscription has one delivery under
+  way, the first of its due ones by `next_at` and `id`, and an account at most 4, so a receiver that
+  does not answer within the 30 seconds of an attempt holds up its own subscription and never a link
+  or every other account.
+- An account holds at most 50 subscriptions, those of links aside; creating one more or moving one
+  there answers `limit_exceeded` `webhook.error.subscription_limit` to any caller. Only an
+  administrator adds more, and only to the root account. An account that already has more keeps them
+  all and can change and delete them.
 - The installation's own network is guarded: `webhook.subscription.set` refuses on `url` with
   `webhook.error.url_private` a scheme other than `https`, an IP literal and a host that resolves to
   a loopback, link-local, private, unique-local or unspecified address, and the sender resolves the

@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -19,14 +20,15 @@ use keel_sdk::serde_json;
 use keel_sdk::system::SecretCipher;
 use keel_sdk::types::Event;
 use keel_system::webhooks::{
-    CURSOR, DEAD_LETTER, DELIVERY_LIST, DELIVERY_RETRY, ERROR_MASK, ERROR_NOT_RETRYABLE,
-    ERROR_SECRET_SHORT, ERROR_URL_PRIVATE, EVENT_ID_HEADER, FUNCTIONS, LADDER, MAX_ATTEMPTS,
-    MENU_PATH, MODULE, PRIVATE_TARGETS_KEY, Resolver, SECRET_GENERATED_BYTES, SECRET_MIN_BYTES,
+    ACCOUNT_PLACES, ACCOUNT_SUBSCRIPTIONS, CURSOR, DEAD_LETTER, DELIVERY_LIST, DELIVERY_RETRY,
+    ERROR_MASK, ERROR_NOT_RETRYABLE, ERROR_SECRET_SHORT, ERROR_SUBSCRIPTION_LIMIT,
+    ERROR_URL_PRIVATE, EVENT_ID_HEADER, FUNCTIONS, LADDER, LINK_PLACES, MAX_ATTEMPTS, MENU_PATH,
+    MODULE, PLACES, PRIVATE_TARGETS_KEY, Resolver, SECRET_GENERATED_BYTES, SECRET_MIN_BYTES,
     SIGNATURE_HEADER, STATE_DEAD, STATE_DELIVERED, STATE_FAILED, STATE_PENDING,
     SUBSCRIPTION_DELETE, SUBSCRIPTION_GET, SUBSCRIPTION_LIST, SUBSCRIPTION_SET,
     SUBSCRIPTION_TOGGLE, base64url, drop_account, verify,
 };
-use keel_testkit::{Fixture, Harness, Reply, Who, tokio};
+use keel_testkit::{ErrorCode, Fixture, Harness, Reply, Who, tokio};
 use tokio::net::TcpListener;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -232,12 +234,15 @@ impl Received {
 enum Answer {
     Status(u16),
     Redirect(String),
+    Slow(Duration),
 }
 
 #[derive(Clone)]
 struct Hooks {
     received: Arc<Mutex<Vec<Received>>>,
     answers: Arc<Mutex<HashMap<String, Answer>>>,
+    open: Arc<AtomicUsize>,
+    most: Arc<AtomicUsize>,
 }
 
 async fn hook(
@@ -267,6 +272,13 @@ async fn hook(
             { StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR) }
                 .into_response()
         }
+        Some(Answer::Slow(pause)) => {
+            let open = hooks.open.fetch_add(1, Ordering::SeqCst) + 1;
+            hooks.most.fetch_max(open, Ordering::SeqCst);
+            tokio::time::sleep(pause).await;
+            hooks.open.fetch_sub(1, Ordering::SeqCst);
+            StatusCode::OK.into_response()
+        }
         None => StatusCode::OK.into_response(),
     }
 }
@@ -281,6 +293,8 @@ impl Listener {
         let hooks = Hooks {
             received: Arc::new(Mutex::new(Vec::new())),
             answers: Arc::new(Mutex::new(HashMap::new())),
+            open: Arc::new(AtomicUsize::new(0)),
+            most: Arc::new(AtomicUsize::new(0)),
         };
         let router = Router::new()
             .route("/hook/{name}", post(hook))
@@ -942,6 +956,164 @@ async fn a_user_of_the_resellers_account_who_repoints_its_subscription_receives_
     let rows = deliveries(&harness).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].starts_with(&id), "{rows:?}");
+    harness.finish().await;
+}
+
+async fn place_hanging(harness: &Harness, listener: &Listener, account: Id) {
+    for number in 0..=ACCOUNT_PLACES {
+        let name = format!("hanging {number}");
+        place(harness, account, &name, &listener.url("hanging")).await;
+    }
+}
+
+#[tokio::test]
+async fn receivers_that_hang_hold_up_neither_another_account_nor_a_link() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    listener.answer("hanging", Answer::Slow(Duration::from_secs(600)));
+    let accounts = &harness.fixtures().accounts;
+    let link = place(&harness, accounts.root, "link", &listener.url("link")).await;
+    let id = link["id"].as_str().expect("an id");
+    harness
+        .database()
+        .rows(&format!(
+            "UPDATE webhook_subscription SET peer_id = '{}', level = 'admin' WHERE id = '{id}'",
+            Id::generate()
+        ))
+        .await;
+    place(&harness, accounts.a2, "open", &listener.url("open")).await;
+
+    place_hanging(&harness, &listener, accounts.a1).await;
+    save(&harness, Who::A1).await;
+    wait_until("the places of one account are taken", || async {
+        listener.received("hanging").len() == ACCOUNT_PLACES
+    })
+    .await;
+    save(&harness, Who::A2).await;
+    wait_until("another account is served", || async {
+        listener.received("open").len() == 1
+    })
+    .await;
+
+    place_hanging(&harness, &listener, accounts.a2).await;
+    place_hanging(&harness, &listener, accounts.reseller).await;
+    save(&harness, Who::A2).await;
+    save(&harness, Who::Reseller).await;
+    wait_until("the places of the clients are taken", || async {
+        listener.received("hanging").len() == PLACES - LINK_PLACES
+    })
+    .await;
+    let note = save(&harness, Who::Admin).await;
+    wait_until("the link is served", || async {
+        let hits = listener.received("link");
+        hits.iter().any(|hit| hit.event().data["id"] == json!(note))
+    })
+    .await;
+    assert_eq!(listener.received("hanging").len(), PLACES - LINK_PLACES);
+    assert_eq!(PLACES, 16);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_subscription_has_one_delivery_under_way_and_keeps_the_order_of_its_queue() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    listener.answer("slow", Answer::Slow(Duration::from_millis(400)));
+    let root = harness.fixtures().accounts.root;
+    place(&harness, root, "slow", &listener.url("slow")).await;
+    let mut saved = Vec::new();
+    for queued in 1..=6 {
+        saved.push(json!(save(&harness, Who::Admin).await));
+        wait_until("the event is queued", || async {
+            deliveries(&harness).await.len() == queued
+        })
+        .await;
+        harness
+            .clock()
+            .advance(keel_sdk::chrono::Duration::seconds(1));
+    }
+    wait_until("every delivery is made", || async {
+        let rows = deliveries(&harness).await;
+        rows.iter().all(|row| row.contains(STATE_DELIVERED))
+    })
+    .await;
+    assert_eq!(listener.hooks.most.load(Ordering::SeqCst), 1);
+    let sent: Vec<Value> = listener
+        .received("slow")
+        .iter()
+        .map(|hit| hit.event().data["id"].clone())
+        .collect();
+    assert_eq!(sent, saved);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_of_a_client_takes_fifty_subscriptions_and_keeps_those_it_has_beyond() {
+    let harness = boot().await;
+    answer(&harness, "hooks.example", &[PUBLIC]);
+    let accounts = &harness.fixtures().accounts;
+    let (a1, principal) = (accounts.a1, harness.principal(Who::A1).id);
+    let staff = principal_in(&harness, "staff", Level::User, accounts.root).await;
+    for (prefix, account) in [("held", a1), ("root", accounts.root)] {
+        harness
+            .database()
+            .rows(&format!(
+                "INSERT INTO webhook_subscription (id, account_id, principal_id, name, url, secret, \
+                 events, enabled, created_at, created_by, updated_at) SELECT '{prefix}-' || n, \
+                 '{account}', '{principal}', 'held', 'https://hooks.example/in', 's', \
+                 '{{x.never.*}}', false, now(), 'a1', now() FROM generate_series(0, {ACCOUNT_SUBSCRIPTIONS}) n"
+            ))
+            .await;
+    }
+    let fresh =
+        json!({ "name": "fresh", "url": "https://hooks.example/in", "events": [MASK_NOTES] });
+    let mut in_a1 = fresh.clone();
+    in_a1["account"] = json!(a1);
+    let elsewhere = data(
+        &harness
+            .call(Who::Admin, SUBSCRIPTION_SET, fresh.clone())
+            .await,
+    )
+    .clone();
+    let mut moved = in_a1.clone();
+    moved["id"] = elsewhere["id"].clone();
+    for (who, params) in [
+        (Who::A1, &fresh),
+        (Who::Admin, &in_a1),
+        (Who::Admin, &moved),
+    ] {
+        let reply = harness.call(who, SUBSCRIPTION_SET, params.clone()).await;
+        let error = reply.error().expect("a refusal");
+        assert_eq!(
+            (error.code, error.key.as_str(), &error.params["max"]),
+            (
+                ErrorCode::LimitExceeded,
+                ERROR_SUBSCRIPTION_LIMIT,
+                &json!(ACCOUNT_SUBSCRIPTIONS)
+            ),
+            "{who} {params}"
+        );
+    }
+    let reply = harness
+        .call_as_principal(&staff, SUBSCRIPTION_SET, fresh.clone())
+        .await;
+    assert_eq!(
+        reply.error().expect("a refusal").key,
+        ERROR_SUBSCRIPTION_LIMIT
+    );
+    let count =
+        format!("SELECT count(*)::text FROM webhook_subscription WHERE account_id = '{a1}'");
+    assert_eq!(harness.database().rows(&count).await, ["51"]);
+
+    harness
+        .database()
+        .rows("DELETE FROM webhook_subscription WHERE id IN ('held-0', 'held-1')")
+        .await;
+    let last = harness.call(Who::A1, SUBSCRIPTION_SET, fresh.clone()).await;
+    let mut edited = fresh;
+    edited["id"] = data(&last)["id"].clone();
+    data(&harness.call(Who::A1, SUBSCRIPTION_SET, edited).await);
+    assert_eq!(harness.database().rows(&count).await, ["50"]);
     harness.finish().await;
 }
 
