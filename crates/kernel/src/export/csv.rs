@@ -19,7 +19,7 @@ impl Csv {
     }
 
     pub fn inert(text: &str) -> Cow<'_, str> {
-        if text.starts_with(FORMULA) {
+        if text.starts_with(FORMULA) && !is_number(text) {
             Cow::Owned(format!("{TEXT_MARK}{text}"))
         } else {
             Cow::Borrowed(text)
@@ -56,6 +56,14 @@ impl Csv {
     }
 }
 
+fn is_number(text: &str) -> bool {
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
+    [whole, fraction]
+        .iter()
+        .all(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -88,6 +96,11 @@ mod tests {
             ("\r=1", "\"'\r=1\""),
             ("1=1", "1=1"),
             ("'=1", "'=1"),
+            ("-12.50", "-12.50"),
+            ("+79990000000", "+79990000000"),
+            ("-1.2.3", "'-1.2.3"),
+            ("-1.", "'-1."),
+            ("+", "'+"),
         ] {
             assert_eq!(
                 Csv::record([Csv::cell(&json!(text)).as_str()]),
