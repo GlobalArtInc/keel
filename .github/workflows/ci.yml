@@ -127,8 +127,8 @@ jobs:
         with:
           tool: cargo-deny
 
-      - name: Advisories and licences
-        run: cargo deny check advisories licenses
+      - name: Advisories, licences and sources
+        run: cargo deny check advisories licenses sources
 
       - name: The schema of the wire contract is committed
         run: cargo run -p keel-dev -- types --out contracts/schema --check

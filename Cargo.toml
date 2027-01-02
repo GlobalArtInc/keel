@@ -73,6 +73,7 @@ keel-vm-libvirt = { path = "products/vm/crates/vm-libvirt" }
 keel-vm-machines = { path = "products/vm/crates/vm-machines" }
 keel-vm-networks = { path = "products/vm/crates/vm-networks" }
 keel-vm-nodes = { path = "products/vm/crates/vm-nodes" }
+keel-webmail = { git = "https://github.com/GlobalArtInc/keel-webmail", rev = "1441d240bd1bcce3c6072cf71d00b830bed73977" }
 keel-words = { path = "crates/words" }
 
 aes-gcm = "0.11"
@@ -99,7 +100,7 @@ hmac = "0.13"
 hostname = "0.4"
 http = "1"
 httparse = "1"
-hyper = { version = "1", features = ["client", "http2"] }
+hyper = { version = "1", features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 idna = "1"
 indexmap = { version = "2", features = ["serde"] }
@@ -319,6 +320,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.keel-vm-nodes]
+opt-level = "s"
+
+[profile.release.package.keel-webmail]
 opt-level = "s"
 
 [profile.release.package.sqlx-mysql]

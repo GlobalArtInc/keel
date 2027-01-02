@@ -69,11 +69,11 @@ jobs:
         with:
           shared-key: test
 
-      - name: Build keel with demo, dns and panel, without its frontend
+      - name: Build keel with demo, dns, panel and webmail, without its frontend
         run: |
           mkdir -p frontend/dist/shell "$STAND_KEEL/bin/deploy"
           echo '<!doctype html>' >frontend/dist/shell/index.html
-          cargo build -p keel-bin --no-default-features --features demo,dns,panel
+          cargo build -p keel-bin --no-default-features --features demo,dns,panel,webmail
           cargo build -p keel-release
           cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/bin/"
           cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
