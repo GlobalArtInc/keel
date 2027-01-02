@@ -21,7 +21,7 @@ use crate::naming::Policy;
 use crate::password::PASSWORD;
 use crate::provision::PROVISION;
 use crate::repair::REPAIR;
-use crate::rows::{Figures, Rows, masks, shown};
+use crate::rows::{Figures, Rows, masks, problem, shown};
 use crate::{PRODUCT, removal, user};
 
 pub(crate) const READ: &str = "hosting.user.read";
@@ -99,6 +99,7 @@ struct Deleted {
 struct Card {
     #[serde(flatten)]
     row: user::Model,
+    problem: Option<String>,
     retryable: Option<bool>,
 }
 
@@ -150,6 +151,8 @@ pub(crate) fn list(figures: Arc<Figures>) -> FunctionDef {
                 (crate::rows::PROBLEM_FAILED, Tone::Danger),
                 (crate::rows::PROBLEM_MISSING, Tone::Danger),
                 (crate::rows::PROBLEM_UNCONFIRMED, Tone::Warning),
+                (crate::rows::PROBLEM_NOT_LOCKED, Tone::Danger),
+                (crate::rows::PROBLEM_NOT_UNLOCKED, Tone::Warning),
             ]))
             .column(
                 Column::new("shell", ColumnType::Boolean)
@@ -238,9 +241,12 @@ pub(crate) fn get() -> FunctionDef {
         .handler(|call: Call<Pick>| async move {
             let row = load(call.db(), &call.params().id).await?;
             let now = call.require::<dyn Clock>()?.now();
+            let retryable = user::waits_for_retry(&row, now);
+            let row = shown(row, masks(&call).await?);
             Ok(Card {
-                retryable: Some(user::waits_for_retry(&row, now)),
-                row: shown(row, masks(&call).await?),
+                problem: problem(&row).map(str::to_owned),
+                retryable: Some(retryable),
+                row,
             })
         })
 }
@@ -276,6 +282,7 @@ pub(crate) fn create() -> FunctionDef {
                 error: Set(None),
                 on_host: Set(None),
                 confirmed: Set(false),
+                behind: Set(false),
                 principal_id: Set(params.principal.map(|principal| principal.to_string())),
                 full_name: Set(text(params.full_name.as_deref())),
                 comment: Set(text(params.comment.as_deref())),

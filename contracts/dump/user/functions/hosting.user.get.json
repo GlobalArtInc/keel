@@ -92,6 +92,12 @@
       "updatedAt": {
         "type": "string",
         "format": "date-time"
+      },
+      "problem": {
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [

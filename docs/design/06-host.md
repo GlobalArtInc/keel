@@ -1344,7 +1344,7 @@ not sent again by the loop, its error is written to the row; "Retry" sends it an
 account the agent made outlives the move to `error`, so "Retry" can still finish the row. When the
 row is deleted, the account made for it is removed once the agent names the same uid, gid and home,
 and any other account is left alone; how a removal is kept until it is done is said in
-"Deleted users" below. A restart loses this memory, so the rows
+"Deleted and suspended users" below. A restart loses this memory, so the rows
 it finds `pending` go to `error` as said above. When the panel remembers no such answer and the row
 has no mark `confirmed`, which its creation or the comparison after a restore sets
 ([09-operations.md](09-operations.md)), its deletion first asks `host.user.get` and removes the
@@ -1360,7 +1360,8 @@ while it looks and while it calls: when another row of that name has an account 
 one, the removal sends nothing and leaves a warning. A create looks its row up again under the lock
 and asks for nothing when the row is gone; one whose row is deleted while the agent works removes the
 account only after it has let the lock go. A lock, an unlock and a shell leave by the id of the
-row, each in a short transaction holding the row `FOR SHARE`, and send what the row says at that
+row, each in a short transaction holding the row, `FOR SHARE` for a shell and `FOR NO KEY UPDATE` for
+the others, and send what the row says at that
 moment: a suspended row is locked, an active one unlocked, and its shell is the one it holds.
 A database or database user names its hosting user in the field `owner`, checked against the
 caller's accounts on the server, its limit counted on that user's account; FTP logins carry no
@@ -1372,7 +1373,7 @@ and its limits are in [05-modules.md](05-modules.md#the-panel-bundle). The agent
 `privileges.set` with the three flags of the grant row and the addresses of the login, not as a
 `grant` of everything.
 
-### Deleted users
+### Deleted and suspended users
 
 What the panel has said about a hosting user and the host has not done yet is a debt in the database,
 so neither an agent that does not answer nor a restart of the panel loses it.
@@ -1397,6 +1398,14 @@ known, as for a user whose create was never answered, and an account stands in t
 in the one the panel gives the name, nothing is locked or removed: the problem
 `hosting.user.removal_unsure` leaves it to an administrator, and the name is free once the host has no
 such account.
+
+**A suspension and a resumption.** The transaction that changes the state of the rows marks them
+`behind`, and the lock or the unlock that the host took clears the mark in the transaction that holds
+the row. One user the host refuses does not keep the next from its lock. A loop sends what is left
+after 5 seconds and then ever more rarely, every five minutes at most. Until then the list of users and
+`hosting.user.get` say `not_locked` beside `suspended`, or `not_unlocked` beside `active`. An account
+the host does not have counts as done, and a user not compared with the host yet waits for the
+comparison. An update from a version without the mark sends the lock of every suspended user once.
 
 ### MariaDB names and the journal
 
@@ -2703,7 +2712,7 @@ the account of the domain by one foreign key, and the table leaves out a row who
 closed user leaves the table before the account of the system is removed, since the next user may get its
 number: `HostingUserWatch` of the `api` of `hosting-users` is called first. While it fails, the account of
 the system stays, locked, and `hosting_user_removal` keeps its name, uid and home, since the row of the
-user is gone by then. The panel tries again as with every removal ("Deleted users")
+user is gone by then. The panel tries again as with every removal ("Deleted and suspended users")
 and removes the account once the table is written, provided that its uid
 and home are still the ones kept. Until then the problem `hosting.user.removal` names the account and the
 reason, or `hosting.user.removal_not_locked` when the account could not even be locked. When a user has

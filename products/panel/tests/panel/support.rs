@@ -133,7 +133,7 @@ case $op in
   *) exit 2 ;;
 esac
 "#;
-const USERMOD: &str = "echo \"usermod $*\" >> LOG\nif [ -f ROOT/hold-usermod ]; then : > ROOT/held-usermod; while [ -f ROOT/hold-usermod ]; do sleep 0.05; done; rm -f ROOT/held-usermod; fi\nshell=; lock=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --shell) shell=$2; shift 2;;\n    --expiredate) shift 2;;\n    --lock) lock=yes; shift;;\n    --unlock) lock=no; shift;;\n    *) echo \"usermod: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nif [ \"$lock\" = yes ]; then : > ROOT/locked-$1; fi\nif [ \"$lock\" = no ]; then rm -f ROOT/locked-$1; fi\nif [ -n \"$shell\" ]; then awk -F: -v OFS=: -v k=\"$1\" -v s=\"$shell\" '$1 == k { $7 = s } { print }' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd; fi\nexit 0\n";
+const USERMOD: &str = "echo \"usermod $*\" >> LOG\nfor last; do :; done\nif [ -f \"ROOT/refused-$last\" ]; then echo 'usermod: cannot lock /etc/passwd; try again later.' >&2; exit 1; fi\nif [ -f ROOT/hold-usermod ]; then : > ROOT/held-usermod; while [ -f ROOT/hold-usermod ]; do sleep 0.05; done; rm -f ROOT/held-usermod; fi\nshell=; lock=\nwhile [ $# -gt 1 ]; do\n  case $1 in\n    --shell) shell=$2; shift 2;;\n    --expiredate) shift 2;;\n    --lock) lock=yes; shift;;\n    --unlock) lock=no; shift;;\n    *) echo \"usermod: unexpected $1\" >&2; exit 3;;\n  esac\ndone\nif [ \"$lock\" = yes ]; then : > ROOT/locked-$1; fi\nif [ \"$lock\" = no ]; then rm -f ROOT/locked-$1; fi\nif [ -n \"$shell\" ]; then awk -F: -v OFS=: -v k=\"$1\" -v s=\"$shell\" '$1 == k { $7 = s } { print }' ROOT/passwd > ROOT/passwd.new && mv ROOT/passwd.new ROOT/passwd; fi\nexit 0\n";
 
 pub(crate) struct Site {
     dir: tempfile::TempDir,
@@ -420,6 +420,15 @@ impl Site {
 
     pub(crate) fn locked(&self, user: &str) -> bool {
         self.path(&format!("locked-{user}")).exists()
+    }
+
+    pub(crate) fn refuse_usermod(&self, user: &str, refused: bool) {
+        let flag = self.path(&format!("refused-{user}"));
+        if refused {
+            fs::write(flag, "").expect("the flag of a refused account");
+        } else {
+            fs::remove_file(flag).expect("the flag of a refused account is removed");
+        }
     }
 
     pub(crate) fn silence(&self, tool: &str, silent: bool) {

@@ -34,6 +34,7 @@ pub(crate) async fn unfinished(ctx: Context) -> Result<()> {
     let effects = Effects::started(&ctx)?;
     ctx.spawn(effects.follow(ctx.db()));
     ctx.spawn(Effects::started(&ctx)?.finish_removals(ctx.db()));
+    ctx.spawn(Effects::started(&ctx)?.finish_locks(ctx.db()));
     ctx.spawn(confirm::follow(
         ctx.require::<dyn HostExecutor>()?,
         ctx.require::<dyn Clock>()?,
@@ -75,6 +76,7 @@ async fn switch(call: &Call<Id>, from: &str, to: &str) -> Result<()> {
     }
     user::Entity::update_many()
         .col_expr(user::Column::State, Expr::value(to))
+        .col_expr(user::Column::Behind, Expr::value(true))
         .col_expr(user::Column::UpdatedAt, Expr::value(now))
         .filter(user::Column::AccountId.eq(account.as_str()))
         .filter(user::Column::State.eq(from))

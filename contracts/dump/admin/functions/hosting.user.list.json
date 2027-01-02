@@ -397,6 +397,8 @@
           "exists": "danger",
           "failed": "danger",
           "missing": "danger",
+          "not_locked": "danger",
+          "not_unlocked": "warning",
           "policy": "danger",
           "unconfirmed": "warning"
         }

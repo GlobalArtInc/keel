@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::sea_orm::sea_query::Expr;
+use keel::sdk::sea_orm::sea_query::{Expr, LockType};
 use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     Statement, TransactionTrait, UpdateMany,
@@ -408,7 +408,7 @@ impl Effects {
             Err(error) if error.key() == HOST_POLICY && self.making.made(id).is_some() => {}
             Ok(_) | Err(_) => self.making.refute(id),
         }
-        let recorded = self.record(&tx, id, &row.name, made).await?;
+        let recorded = self.record(&tx, id, &row.name, made, adopted).await?;
         commit(tx).await?;
         Ok(match recorded {
             Recorded::Refused(error) => Outcome::Refused(error),
@@ -426,6 +426,7 @@ impl Effects {
         id: &str,
         name: &str,
         made: Result<Created<User>>,
+        adopted: bool,
     ) -> Result<Recorded> {
         let update = user::Entity::update_many()
             .col_expr(user::Column::UpdatedAt, Expr::value(self.clock.now()))
@@ -440,6 +441,7 @@ impl Effects {
                     .col_expr(user::Column::Error, Expr::value(Option::<String>::None))
                     .col_expr(user::Column::OnHost, Expr::value(Some(true)))
                     .col_expr(user::Column::Confirmed, Expr::value(true))
+                    .col_expr(user::Column::Behind, Expr::value(adopted))
                     .exec(tx)
                     .await?
                     .rows_affected;
@@ -516,6 +518,7 @@ impl Effects {
         if locked {
             user::Entity::update_many()
                 .col_expr(user::Column::State, Expr::value(user::STATE_SUSPENDED))
+                .col_expr(user::Column::Behind, Expr::value(true))
                 .col_expr(user::Column::UpdatedAt, Expr::value(self.clock.now()))
                 .filter(user::Column::Id.eq(id))
                 .filter(user::Column::State.eq(user::STATE_ACTIVE))
@@ -537,18 +540,63 @@ impl Effects {
         let db = ctx.db()?;
         let origin = origin(ctx);
         self.watches.mention(db).await;
+        let mut first = None;
         for id in ids {
-            self.touch(db, &origin, id, Touch::State).await?;
+            if let Err(error) = self.touch(db, &origin, id, Touch::State).await {
+                tracing::error!(
+                    id,
+                    error = %error,
+                    "the lock or unlock of a hosting user did not reach the host; it is sent again"
+                );
+                first.get_or_insert(error);
+            }
         }
-        Ok(())
+        first.map_or(Ok(()), Err)
+    }
+
+    pub(crate) async fn finish_locks(self, db: Db) {
+        let (effects, db) = (&self, &db);
+        again(
+            "the lock or unlock of a hosting user still waits for the host",
+            || effects.look_at_locks(db),
+        )
+        .await;
+    }
+
+    async fn look_at_locks(&self, db: &Db) -> Result<Option<String>> {
+        let ids: Vec<String> = user::Entity::find()
+            .select_only()
+            .column(user::Column::Id)
+            .filter(user::behind())
+            .order_by_asc(user::Column::Id)
+            .into_tuple()
+            .all(db)
+            .await?;
+        let request = Id::generate().to_string();
+        let origin = Origin::installation(PRODUCT, &request);
+        let mut left = None;
+        for id in &ids {
+            if let Err(error) = self.touch(db, &origin, id, Touch::State).await {
+                left = Some(reason(&error));
+            }
+        }
+        Ok(left)
     }
 
     async fn touch(&self, db: &Db, origin: &Origin, id: &str, touch: Touch) -> Result<()> {
         let tx = begin(db).await?;
-        let Some(row) = user::Entity::find_by_id(id).lock_shared().one(&tx).await? else {
+        let held = match touch {
+            Touch::State => LockType::NoKeyUpdate,
+            Touch::Shell => LockType::Share,
+        };
+        let Some(row) = user::Entity::find_by_id(id).lock(held).one(&tx).await? else {
             return commit(tx).await;
         };
-        if !user::usable(&row) {
+        let due = match touch {
+            Touch::State => row.behind,
+            Touch::Shell => true,
+        };
+        if !due || !user::usable(&row) {
             return commit(tx).await;
         }
         let host = self.host.on(origin.clone());
@@ -556,11 +604,22 @@ impl Effects {
         let name = row.name.as_str();
         let claim = Claim::of(row.confirmed, row.home.as_deref());
         let sent = match self.holds(&users, name, claim).await {
-            Ok(true) => apply(&users, &row, touch).await,
-            Ok(false) => Ok(()),
+            Ok(true) => apply(&users, &row, touch).await.map(|()| true),
+            Ok(false) => Ok(false),
             Err(error) => Err(error),
         };
-        finish(tx, sent).await
+        let settled = match &sent {
+            Ok(sent) => *sent,
+            Err(error) => error.code() == ErrorCode::NotFound,
+        };
+        if settled && matches!(touch, Touch::State) {
+            user::Entity::update_many()
+                .col_expr(user::Column::Behind, Expr::value(false))
+                .filter(user::Column::Id.eq(id))
+                .exec(&tx)
+                .await?;
+        }
+        finish(tx, sent.map(drop)).await
     }
 
     pub(crate) async fn remove(&self, ctx: &AfterContext, rows: &[Dropped]) -> Result<()> {

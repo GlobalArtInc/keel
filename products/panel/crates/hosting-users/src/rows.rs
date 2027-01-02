@@ -17,6 +17,8 @@ pub(crate) const PROBLEM_POLICY: &str = "policy";
 pub(crate) const PROBLEM_FAILED: &str = "failed";
 pub(crate) const PROBLEM_MISSING: &str = "missing";
 pub(crate) const PROBLEM_UNCONFIRMED: &str = "unconfirmed";
+pub(crate) const PROBLEM_NOT_LOCKED: &str = "not_locked";
+pub(crate) const PROBLEM_NOT_UNLOCKED: &str = "not_unlocked";
 pub(crate) const HOST_POLICY: &str = "host.error.policy";
 
 #[derive(Serialize, JsonSchema)]
@@ -189,12 +191,7 @@ impl ListSource for Rows {
 impl UserRow {
     fn of(row: user::Model, own_account: bool) -> Self {
         Self {
-            problem: row
-                .error
-                .as_deref()
-                .map(problem_of)
-                .or_else(|| user::uncompared(&row).then_some(PROBLEM_UNCONFIRMED))
-                .map(str::to_owned),
+            problem: problem(&row).map(str::to_owned),
             sign_in: if row.principal_id.is_some() {
                 SIGN_IN
             } else {
@@ -257,6 +254,20 @@ pub(crate) fn shown(mut row: user::Model, masked: bool) -> user::Model {
         row.error = Some(EXISTS.to_owned());
     }
     row
+}
+
+pub(crate) fn problem(row: &user::Model) -> Option<&'static str> {
+    if let Some(key) = row.error.as_deref() {
+        return Some(problem_of(key));
+    }
+    if user::uncompared(row) {
+        return Some(PROBLEM_UNCONFIRMED);
+    }
+    match row.state.as_str() {
+        user::STATE_SUSPENDED if row.behind => Some(PROBLEM_NOT_LOCKED),
+        user::STATE_ACTIVE if row.behind => Some(PROBLEM_NOT_UNLOCKED),
+        _ => None,
+    }
 }
 
 fn problem_of(key: &str) -> &'static str {
@@ -375,6 +386,7 @@ mod tests {
             error: None,
             on_host: Some(true),
             confirmed: true,
+            behind: false,
             principal_id: principal.map(|id| id.to_string()),
             full_name: None,
             comment: None,
@@ -468,6 +480,7 @@ mod tests {
             error: Some(HOST_POLICY.to_owned()),
             on_host: Some(false),
             confirmed: true,
+            behind: false,
             principal_id: None,
             full_name: None,
             comment: None,
@@ -487,6 +500,22 @@ mod tests {
             shown(failed, true).error.as_deref(),
             Some("host.error.exec_failed")
         );
+    }
+
+    #[test]
+    fn a_state_the_host_did_not_take_yet_is_never_shown_alone() {
+        let told = |state: &str, behind| {
+            let row = user::Model {
+                state: state.to_owned(),
+                behind,
+                ..linked(None)
+            };
+            problem(&row)
+        };
+        assert_eq!(told(user::STATE_SUSPENDED, true), Some(PROBLEM_NOT_LOCKED));
+        assert_eq!(told(user::STATE_ACTIVE, true), Some(PROBLEM_NOT_UNLOCKED));
+        assert_eq!(told(user::STATE_SUSPENDED, false), None);
+        assert_eq!(told(user::STATE_ACTIVE, false), None);
     }
 
     #[test]
