@@ -127,8 +127,7 @@ const NOTHING = '—';
   `,
   styleUrl: '../shared/table.css',
   styles: `
-    th,
-    td {
+    tbody td {
       vertical-align: middle;
     }
     .status,
