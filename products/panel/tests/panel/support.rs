@@ -129,7 +129,10 @@ case $op in
   chmod) chmod "$2" "$1" ;;
   read) cat "$1" ;;
   way) cat ROOT/told-way ;;
-  write) cat > "$1" ;;
+  write)
+    if [ -f ROOT/hold-write ]; then : > ROOT/held-write; while [ -f ROOT/hold-write ]; do sleep 0.05; done; rm -f ROOT/held-write; fi
+    cat > "$1"
+    ;;
   *) exit 2 ;;
 esac
 "#;

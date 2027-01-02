@@ -51,6 +51,9 @@ const VERSION_WILDCARD: char = '*';
 const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 const MAX_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 const ANSWER_MARGIN_SECONDS: u64 = 60;
+const MEBIBYTE: u64 = 1024 * 1024;
+const DEFAULT_DOWNLOAD_MB: u64 = 10 * 1024;
+const MAX_DOWNLOAD_MB: u64 = 1024 * 1024;
 const PACKAGE_NAME_LIMIT: usize = 128;
 
 pub(crate) mod tool {
@@ -148,6 +151,8 @@ pub enum PolicyError {
     Timeout { name: String },
     #[error("timeouts names {0}, which is not a check, an entry of exec_allow or a tool")]
     TimeoutTool(String),
+    #[error("downloads.file_mb is not between 1 and {max}", max = MAX_DOWNLOAD_MB)]
+    DownloadSize,
     #[error("packages.allow carries {0}, which is not a package name")]
     PackageName(String),
     #[error("the product {product} names its accounts bare, which needs a uid_range")]
@@ -216,6 +221,8 @@ pub struct Policy {
     #[serde(default)]
     timeouts: Timeouts,
     #[serde(default)]
+    downloads: Downloads,
+    #[serde(default)]
     packages: Packages,
     #[serde(default, deserialize_with = "stated_software")]
     software: Option<Software>,
@@ -275,6 +282,25 @@ impl Default for Timeouts {
 
 fn default_timeout_seconds() -> u64 {
     DEFAULT_TIMEOUT_SECONDS
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Downloads {
+    #[serde(default = "default_download_mb")]
+    file_mb: u64,
+}
+
+impl Default for Downloads {
+    fn default() -> Self {
+        Self {
+            file_mb: DEFAULT_DOWNLOAD_MB,
+        }
+    }
+}
+
+fn default_download_mb() -> u64 {
+    DEFAULT_DOWNLOAD_MB
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -903,6 +929,9 @@ impl Policy {
         }) {
             return Err(PolicyError::TimeoutTool(name.clone()));
         }
+        if !(1..=MAX_DOWNLOAD_MB).contains(&policy.downloads.file_mb) {
+            return Err(PolicyError::DownloadSize);
+        }
         if let Some(name) = policy
             .packages
             .allow
@@ -1107,6 +1136,10 @@ impl Policy {
                 .fold(timeouts.default_seconds, u64::max)
                 + ANSWER_MARGIN_SECONDS
         }))
+    }
+
+    pub(crate) fn download_bytes(&self) -> u64 {
+        self.downloads.file_mb * MEBIBYTE
     }
 
     pub(crate) fn allows_package(&self, name: &str) -> bool {
@@ -1484,6 +1517,26 @@ policy:
                     Policy::parse(&text).unwrap_err(),
                     PolicyError::Timeout { name } if name == "answer_seconds"
                 ),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_download_is_bounded_by_the_policy_and_a_policy_without_the_section_has_a_bound_too() {
+        for (text, gibibytes) in [
+            ("policy: {}\n", 10),
+            ("policy:\n  downloads: {}\n", 10),
+            ("policy:\n  downloads: { file_mb: 1024 }\n", 1),
+            ("policy:\n  downloads: { file_mb: 1048576 }\n", 1024),
+        ] {
+            let policy = Policy::parse(text).unwrap();
+            assert_eq!(policy.download_bytes(), gibibytes << 30, "{text}");
+        }
+        for refused in ["0", "1048577"] {
+            let text = format!("policy:\n  downloads: {{ file_mb: {refused} }}\n");
+            assert!(
+                matches!(Policy::parse(&text), Err(PolicyError::DownloadSize)),
                 "{refused}"
             );
         }

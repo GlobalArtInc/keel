@@ -1,5 +1,6 @@
 mod agent;
 mod homes;
+mod leftovers;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -9,8 +10,9 @@ use keel::sdk::system::{TaskRunner, TaskSpec};
 
 use crate::config::HostingConfig;
 use crate::user;
-use agent::{Home, Listing, stage, staged_name, unstage};
+use agent::{Home, Listing, UPLOADED, stage, staged_name, unstage};
 pub(crate) use homes::Homes;
+pub(crate) use leftovers::follow as follow_leftovers;
 
 pub(crate) const READ: &str = "hosting.file.read";
 pub(crate) const MANAGE: &str = "hosting.file.manage";
@@ -201,7 +203,7 @@ pub(crate) fn upload() -> FunctionDef {
                 .decode(params.content.as_bytes())
                 .map_err(|_| KeelError::validation(UNREADABLE).field("content"))?;
             let config = call.config::<HostingConfig>()?;
-            let staged = staged_name("upload");
+            let staged = staged_name(UPLOADED);
             stage(&config, &staged, &bytes).await?;
             let apply = Apply {
                 staged: Some(staged.clone()),
@@ -301,7 +303,7 @@ async fn spawn<P>(call: &Call<P>, apply: &Apply) -> Result<TaskRef> {
             params: keel::sdk::serde_json::to_value(apply)?,
             principal: call.principal().clone(),
             class: CLASS.to_owned(),
-            sequence: Vec::new(),
+            sequence: vec![apply.user.to_string()],
             resumable: false,
             request_id: Some(call.request_id().to_owned()),
         })

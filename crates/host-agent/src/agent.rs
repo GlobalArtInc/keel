@@ -347,6 +347,10 @@ impl Bound {
     pub async fn serve(mut self, shutdown: impl Future<Output = ()>) {
         let (stop, stopped) = watch::channel(false);
         let clock = Clock::start(&self.context, std::mem::take(&mut self.duties), &stop);
+        tokio::spawn(ops::sweep_restores(
+            Arc::clone(&self.context),
+            stopped.clone(),
+        ));
         let mut shutdown = std::pin::pin!(shutdown);
         let mut watch = tokio::time::interval(SOCKET_WATCH);
         watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -530,7 +534,7 @@ async fn answer(
 
 pub(crate) type Stopped = watch::Receiver<bool>;
 
-async fn told(stopped: &mut Stopped) {
+pub(crate) async fn told(stopped: &mut Stopped) {
     let _ = stopped.wait_for(|stopped| *stopped).await;
 }
 
@@ -767,6 +771,21 @@ fn begun(
         }
     });
     receiver
+}
+
+pub(crate) async fn apart<T: Send + 'static>(
+    context: &Arc<Context>,
+    work: impl FnOnce(&Context) -> Result<T, Failure> + Send + 'static,
+) -> Result<T, Failure> {
+    let context = Arc::clone(context);
+    tokio::task::spawn_blocking(move || unwound(|| work(&context)))
+        .await
+        .unwrap_or_else(|error| {
+            Err(Failure::new(
+                ERROR_IO,
+                format!("the work did not finish: {error}"),
+            ))
+        })
 }
 
 fn unwound<T>(work: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {

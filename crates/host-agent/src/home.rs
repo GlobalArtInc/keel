@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use keel_types::copy::TooLarge;
 use keel_types::way::{Looker, Way};
 use nix::fcntl::OFlag;
 use serde::Serialize;
@@ -25,6 +26,7 @@ pub(crate) const EXIT_NOT_FOUND: u8 = 3;
 pub(crate) const EXIT_EXISTS: u8 = 4;
 pub(crate) const EXIT_OUTSIDE: u8 = 5;
 pub(crate) const EXIT_KIND: u8 = 6;
+pub(crate) const EXIT_TOO_LARGE: u8 = 7;
 
 const LIST_LIMIT: usize = 5000;
 const DIR_MODE: u32 = 0o755;
@@ -47,6 +49,8 @@ enum HomeError {
         path: PathBuf,
         expected: &'static str,
     },
+    #[error(transparent)]
+    TooLarge(TooLarge),
     #[error("{}: {source}", path.display())]
     Io {
         path: PathBuf,
@@ -63,6 +67,7 @@ impl HomeError {
             Self::Exists(_) => EXIT_EXISTS,
             Self::Outside { .. } => EXIT_OUTSIDE,
             Self::Kind { .. } => EXIT_KIND,
+            Self::TooLarge(_) => EXIT_TOO_LARGE,
             Self::Io { .. } => EXIT_IO,
         }
     }
@@ -130,7 +135,7 @@ fn run(args: &[OsString], input: &mut dyn Read, output: &mut dyn Write) -> Resul
         (RENAME, [from, to]) => rename(&home, from, to),
         (REMOVE, [path]) => remove(&home, path),
         (CHMOD, [path, mode]) => chmod(&home, path, mode),
-        (READ, [path]) => read(&home, path, output),
+        (READ, [path, most]) => read(&home, path, most, output),
         (WRITE, [path]) => write(&home, path, input),
         _ => Err(HomeError::Usage(format!(
             "{op} with {} operands is not an operation of {SUBCOMMAND}",
@@ -315,11 +320,14 @@ fn chmod(home: &Path, path: &str, mode: &str) -> Result<(), HomeError> {
         .map_err(|source| io_error(&path, source))
 }
 
-fn read(home: &Path, path: &str, output: &mut dyn Write) -> Result<(), HomeError> {
+fn read(home: &Path, path: &str, most: &str, output: &mut dyn Write) -> Result<(), HomeError> {
+    let limit = most
+        .parse()
+        .map_err(|_| HomeError::Usage(format!("{most} is not a number of bytes")))?;
     let path = entry(home, path)?;
-    let mut file = OpenOptions::new()
+    let file = OpenOptions::new()
         .read(true)
-        .custom_flags(OFlag::O_NOFOLLOW.bits())
+        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
         .open(&path)
         .map_err(|source| match source.raw_os_error() {
             Some(code) if code == nix::errno::Errno::ELOOP as i32 => HomeError::Kind {
@@ -335,7 +343,11 @@ fn read(home: &Path, path: &str, output: &mut dyn Write) -> Result<(), HomeError
             expected: "a regular file",
         });
     }
-    io::copy(&mut file, output).map_err(|source| io_error(&path, source))?;
+    let size = meta.len();
+    if size > limit {
+        return Err(HomeError::TooLarge(TooLarge { size, limit }));
+    }
+    io::copy(&mut file.take(size), output).map_err(|source| io_error(&path, source))?;
     Ok(())
 }
 
@@ -464,7 +476,8 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(
-            home.run(READ, &[&home.at("site/main.html")], b"").unwrap(),
+            home.run(READ, &[&home.at("site/main.html"), "12"], b"")
+                .unwrap(),
             b"<p>hello</p>"
         );
         home.run(WRITE, &[&home.at("site/other.html")], b"x")
@@ -527,7 +540,7 @@ mod tests {
         symlink(&beside, home.home().join("escape")).unwrap();
         for (op, operands) in [
             (LIST, vec![home.at("escape")]),
-            (READ, vec![home.at("escape/secret")]),
+            (READ, vec![home.at("escape/secret"), "100".to_owned()]),
             (WRITE, vec![home.at("escape/planted")]),
             (MKDIR, vec![home.at("../beside/made")]),
             (REMOVE, vec![home.home().display().to_string()]),
@@ -543,13 +556,36 @@ mod tests {
             "outside"
         );
         assert!(!beside.join("planted").exists() && !beside.join("made").exists());
-        let link = home.run(READ, &[&home.at("escape")], b"").unwrap_err();
+        let link = home
+            .run(READ, &[&home.at("escape"), "100"], b"")
+            .unwrap_err();
         assert_eq!(link.code(), EXIT_KIND, "{link}");
         home.run(REMOVE, &[&home.at("escape")], b"").unwrap();
         assert!(
             beside.join("secret").exists(),
             "removing a link leaves its target"
         );
+    }
+
+    #[test]
+    fn a_file_above_the_limit_is_refused_with_its_size_before_a_byte_of_it_is_sent() {
+        let home = Home::new();
+        home.run(WRITE, &[&home.at("big")], &[7; 100]).unwrap();
+        let sent = home.run(READ, &[&home.at("big"), "100"], b"").unwrap();
+        assert_eq!(sent, [7; 100]);
+        let refused = home.run(READ, &[&home.at("big"), "99"], b"").unwrap_err();
+        assert_eq!(refused.code(), EXIT_TOO_LARGE, "{refused}");
+        let told = TooLarge {
+            size: 100,
+            limit: 99,
+        };
+        assert_eq!(refused.to_string().parse(), Ok(told));
+        for most in [None, Some("-1")] {
+            let path = home.at("big");
+            let operands: Vec<&str> = [path.as_str()].into_iter().chain(most).collect();
+            let refused = home.run(READ, &operands, b"").unwrap_err();
+            assert_eq!(refused.code(), EXIT_USAGE, "{refused}");
+        }
     }
 
     #[test]

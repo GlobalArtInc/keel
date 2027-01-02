@@ -4,10 +4,10 @@ use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use keel::sdk::system::ContextExt;
 use keel_host::api::HostExecutor;
 
-use crate::confirm;
+use crate::config::HostingConfig;
 use crate::functions::{drop_rows, remove_after_commit};
 use crate::host::Effects;
-use crate::user;
+use crate::{confirm, files, user};
 
 const INTERRUPTED: &str = "hosting.user.error.interrupted";
 
@@ -39,6 +39,7 @@ pub(crate) async fn unfinished(ctx: Context) -> Result<()> {
         ctx.require::<dyn Clock>()?,
         ctx.db(),
     ));
+    ctx.spawn(files::follow_leftovers(ctx.config::<HostingConfig>()?));
     Ok(())
 }
 

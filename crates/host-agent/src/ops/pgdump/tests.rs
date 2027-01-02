@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::script::key;
-use super::{Cluster, DETAIL_LIMIT, share_of};
+use super::{Cluster, DETAIL_LIMIT, Object, share_of, swept};
 use crate::ops::{Context, answered, locks, seal};
 use crate::policy::Policy;
 use crate::protocol::{
@@ -31,7 +31,8 @@ case $input in
   *'CREATE ROLE'*) printf ' create\n' >> ROOT/log;;
   *'SET ROLE'*) printf ' grant\n' >> ROOT/log; printf '%s\n' "$input" > ROOT/grant;;
   *'BEGIN;'*) printf ' swap\n' >> ROOT/log; if [ -e ROOT/locked ]; then cat ROOT/locked >&2; exit 3; fi;;
-  *) printf ' sweep\n' >> ROOT/log; echo 'ERROR:  role "x" cannot be dropped' >&2;;
+  *'UNION SELECT'*) printf ' names\n' >> ROOT/log; cat ROOT/names;;
+  *) printf ' sweep\n' >> ROOT/log; printf '%s\n' "$input" >> ROOT/swept; echo 'ERROR:  role "x" cannot be dropped' >&2;;
 esac
 "#;
 const PG_DUMP: &str = r#"#!/bin/sh
@@ -357,6 +358,55 @@ fn a_failed_restore_is_swept_away_never_swapped_in_and_never_shows_its_password(
         assert!(!log.iter().any(|line| line.contains("swap")), "{log:?}");
         assert_eq!(log.last().map(String::as_str), Some("keel-panel-pg sweep"));
     }
+}
+
+#[test]
+fn a_starting_agent_sweeps_what_every_restore_left_and_passes_over_a_database_being_copied() {
+    let site = Site::new("postgresql");
+    let clear = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(swept(&site.context))
+    };
+    let (first, second) = ("00112233445566aa", "00112233445566bb");
+    let (shop, gone) = (key("shop"), key("gone"));
+    site.write(
+        "names",
+        &format!(
+            "blog\nkeel.replaced.{gone}.{second}\nkeel.restore.{gone}.{first}\nkeel.restore.{shop}.{first}\nkeel.restore.{shop}'.{first}\nkeel.restore.{shop}\nshop\n"
+        ),
+    );
+    let tails = || {
+        let path = site.dir.path().join("swept");
+        let scripts = fs::read_to_string(&path).unwrap_or_default();
+        fs::write(&path, "").unwrap();
+        let tails: Vec<String> = scripts
+            .lines()
+            .filter_map(|line| line.split_once("^keel[.](restore|replaced)[.]"))
+            .map(|(_, tail)| tail.trim_end_matches('\'').to_owned())
+            .collect();
+        tails
+    };
+    let tail = |key: &str, mark: &str| format!("{key}[.]{mark}$");
+    let shop_copied = site
+        .context
+        .locks
+        .objects([Object::PostgresDatabase("shop".to_owned())]);
+    let copying = locks::held(&shop_copied, PATIENCE).unwrap();
+    clear().unwrap();
+    assert_eq!(tails(), [tail(&gone, first), tail(&gone, second)]);
+    drop(copying);
+    clear().unwrap();
+    assert_eq!(
+        tails(),
+        [tail(&gone, first), tail(&gone, second), tail(&shop, first)]
+    );
+    assert!(locks::held(&shop_copied, PATIENCE).is_ok());
+
+    fs::remove_file(site.dir.path().join("run/.s.PGSQL.5433")).unwrap();
+    assert_eq!(clear().unwrap_err().key, ERROR_UNAVAILABLE);
 }
 
 #[test]

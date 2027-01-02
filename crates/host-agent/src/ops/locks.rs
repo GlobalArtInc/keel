@@ -113,8 +113,8 @@ impl Locks {
         Claim::of([self.whole_host()])
     }
 
-    pub(super) fn host_and(&self, object: Object) -> Claim {
-        Claim::of([self.turn([object]), self.whole_host()])
+    pub(super) fn host_and(&self, objects: impl IntoIterator<Item = Object>) -> Claim {
+        Claim::of([self.turn(objects), self.whole_host()])
     }
 
     pub(super) fn objects(&self, objects: impl IntoIterator<Item = Object>) -> Claim {
@@ -421,10 +421,10 @@ mod tests {
         copying.release_host();
         assert!(copying.covers(&shop()));
         assert!(poll(&mut call(locks.host())).is_some());
-        assert!(poll(&mut call(locks.host_and(shop()))).is_none());
+        assert!(poll(&mut call(locks.host_and([shop()]))).is_none());
         assert!(poll(&mut call(locks.host())).is_some());
         drop(copying);
-        assert!(poll(&mut call(locks.host_and(shop()))).is_some());
+        assert!(poll(&mut call(locks.host_and([shop()]))).is_some());
     }
 
     #[test]
@@ -438,6 +438,62 @@ mod tests {
                 .names()
                 .starts_with("the locks of the directory /home/a and 2 more and "),
         );
+    }
+
+    #[test]
+    fn a_copy_of_a_file_holds_back_its_own_account_alone_and_never_the_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let getent = dir.path().join("getent");
+        write_tool(
+            &getent,
+            &format!(
+                "#!/bin/sh\n[ \"$3\" = kd_alice ] || exit 2\necho kd_alice:x:100000:100000::{}/alice:/bin/sh\n",
+                dir.path().display()
+            ),
+        );
+        let policy = Policy::parse(&format!(
+            "policy:\n  uid_range: {{ from: 100000, to: 100009 }}\n  products:\n    demo: {{ user_prefix: kd_ }}\n  tools: {{ getent: {} }}\n",
+            getent.display()
+        ))
+        .unwrap();
+        let context = Context::new(policy, 0, PathBuf::new());
+        let begin = |op: &str, args: serde_json::Value| {
+            let request = json!({
+                "id": 1,
+                "op": op,
+                "actor": { "login": "alice", "level": "user" },
+                "request_id": "r",
+                "product": "demo",
+                "args": args,
+            });
+            let request = serde_json::from_value(request).unwrap();
+            call(context.claim(&request).unwrap())
+        };
+        let staged = json!({ "root": "transfer", "name": "keel-demo-1" });
+        let read = |user: &str| {
+            let args = json!({ "user": user, "path": "big", "dest": staged });
+            begin("host.home.read", args)
+        };
+        let write = |user: &str| {
+            let args = json!({ "user": user, "path": "big", "source": staged });
+            begin("host.home.write", args)
+        };
+        let delete = || begin("host.user.delete", json!({ "name": "kd_alice" }));
+        for copy in [&read as &dyn Fn(&str) -> Call, &write] {
+            let copying = poll(&mut copy("kd_alice")).unwrap();
+            assert!(poll(&mut read("kd_alice")).is_none());
+            assert!(poll(&mut write("kd_alice")).is_none());
+            assert!(poll(&mut copy("kd_bob")).is_some());
+            assert!(poll(&mut begin("host.home.list", json!({}))).is_some());
+            let mut deletion = delete();
+            assert!(poll(&mut deletion).is_none());
+            assert!(poll(&mut begin("host.user.modify", json!({}))).is_some());
+            drop(copying);
+            let deleting = poll(&mut deletion).unwrap();
+            assert!(poll(&mut copy("kd_alice")).is_none());
+            drop(deleting);
+            assert!(poll(&mut copy("kd_alice")).is_some());
+        }
     }
 
     #[test]

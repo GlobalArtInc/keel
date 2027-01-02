@@ -99,7 +99,7 @@ impl Site {
         )
         .expect("group");
         let policy = format!(
-            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000003 }}\n  file_roots: {{ zones: {root}/zones, www: {root}/www, accounts: {root}/accounts, transfer: {root}/transfer }}\n  services: [named, php*-fpm]\n  checks: {{ named.check: [\"{root}/bin/named-checkconf\", \"-z\"] }}\n  exec_allow: [certbot]\n  products:\n    dns: {{ drop_in_prefix: keel-dns- }}\n    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [accounts] }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    useradd: {root}/bin/useradd\n    userdel: {root}/bin/userdel\n    usermod: {root}/bin/usermod\n    groupadd: {root}/bin/groupadd\n    groupdel: {root}/bin/groupdel\n    shells: {root}/shells\n    cron_spool: {root}/spool\n    keel: {root}/bin/keel\n",
+            "policy:\n  uid_range: {{ from: 4000000000, to: 4000000003 }}\n  file_roots: {{ zones: {root}/zones, www: {root}/www, accounts: {root}/accounts, transfer: {root}/transfer }}\n  downloads: {{ file_mb: 1 }}\n  services: [named, php*-fpm]\n  checks: {{ named.check: [\"{root}/bin/named-checkconf\", \"-z\"] }}\n  exec_allow: [certbot]\n  products:\n    dns: {{ drop_in_prefix: keel-dns- }}\n    panel: {{ user_prefix: hp_, drop_in_prefix: keel-panel-, account_roots: [accounts] }}\n  tools:\n    systemctl: {root}/bin/systemctl\n    getent: {root}/bin/getent\n    useradd: {root}/bin/useradd\n    userdel: {root}/bin/userdel\n    usermod: {root}/bin/usermod\n    groupadd: {root}/bin/groupadd\n    groupdel: {root}/bin/groupdel\n    shells: {root}/shells\n    cron_spool: {root}/spool\n    keel: {root}/bin/keel\n",
             root = root.display()
         );
         Self::launch(dir, &policy, prefix, admitted)
@@ -408,7 +408,7 @@ fn write_stubs(root: &Path) {
     stub(
         root,
         "keel",
-        "echo \"keel $*\" >> LOG\n[ \"$1\" = agent-exec ] && [ \"$2\" = --uid ] || exit 126\nshift 3\n[ \"$1\" = --policy ] && shift 2\nshift\n[ \"$1\" = agent-home ] && [ \"$2\" = --home ] || exit 2\nshift 3\nop=$1; shift\ncase $op in\n  list) printf '{\"entries\":[],\"truncated\":false}';;\n  write) cat > \"$1\";;\n  read) cat \"$1\";;\n  way) echo '/root/secret' >&2; cat ROOT/told-way;;\n  rename) if [ -e \"$2\" ]; then echo \"$2 already exists\" >&2; exit 4; fi; mv \"$1\" \"$2\";;\n  *) exit 2;;\nesac\n",
+        "echo \"keel $*\" >> LOG\n[ \"$1\" = agent-exec ] && [ \"$2\" = --uid ] || exit 126\nshift 3\n[ \"$1\" = --policy ] && shift 2\nshift\n[ \"$1\" = agent-home ] && [ \"$2\" = --home ] || exit 2\nshift 3\nop=$1; shift\ncase $op in\n  list) printf '{\"entries\":[],\"truncated\":false}';;\n  write) cat > \"$1\";;\n  read) if ls -l /proc/$$/fd 2>/dev/null | grep -q /transfer/; then exit 9; fi; cat \"$1\"; if [ -f ROOT/then ]; then . ROOT/then; fi;;\n  way) echo '/root/secret' >&2; cat ROOT/told-way;;\n  rename) if [ -e \"$2\" ]; then echo \"$2 already exists\" >&2; exit 4; fi; mv \"$1\" \"$2\";;\n  *) exit 2;;\nesac\n",
     );
     stub(
         root,
@@ -1562,11 +1562,11 @@ fn the_socket_is_bound_again_when_it_disappears() {
 }
 
 #[test]
-fn a_starting_agent_removes_only_the_dumps_an_agent_left_unfinished() {
+fn a_starting_agent_removes_only_the_dumps_and_downloads_an_agent_left_unfinished() {
     let dir = Site::tree();
     let root = dir.path().to_owned();
     let policy = format!(
-        "policy:\n  file_roots: {{ dumps: {root}/dumps, zones: {root}/zones }}\n  products:\n    panel: {{ drop_in_prefix: keel-panel- }}\n",
+        "policy:\n  file_roots: {{ dumps: {root}/dumps, transfer: {root}/transfer, zones: {root}/zones }}\n  products:\n    panel: {{ drop_in_prefix: keel-panel- }}\n",
         root = root.display()
     );
     let plant = |name: &str, mode: u32| {
@@ -1579,6 +1579,7 @@ fn a_starting_agent_removes_only_the_dumps_an_agent_left_unfinished() {
     let cut = [
         "dumps/.keel-panel-1-0.sql.tmp",
         "dumps/.keel-panel-1-pg0.dump.tmp",
+        "transfer/.keel-panel-download-1.tmp",
     ];
     let gone = cut.map(|name| plant(name, 0o600));
     let mut kept = [
@@ -1587,6 +1588,8 @@ fn a_starting_agent_removes_only_the_dumps_an_agent_left_unfinished() {
         "dumps/.keel-other-1.sql.tmp",
         "dumps/.keel-panel-.tmp",
         "zones/.keel-panel-1-0.sql.tmp",
+        "transfer/keel-panel-download-1",
+        "transfer/keel-panel-upload-1",
     ]
     .map(|name| plant(name, 0o600))
     .to_vec();
@@ -1611,6 +1614,42 @@ fn a_starting_agent_removes_only_the_dumps_an_agent_left_unfinished() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     assert!(runtime.block_on(second.bind(&site.socket)).is_err());
     assert!(written.exists());
+}
+
+#[test]
+fn a_starting_agent_removes_what_an_interrupted_restore_of_postgresql_left() {
+    let dir = Site::tree();
+    let root = dir.path().to_owned();
+    let left = "00112233445566778899aabbccddeeff.0011223344556677";
+    stub(
+        &root,
+        "setpriv",
+        "while [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+    );
+    stub(
+        &root,
+        "psql",
+        &format!(
+            "input=$(cat)\ncase $input in\n  *server_version_num*) echo 170006;;\n  *'UNION SELECT'*) echo keel.restore.{left};;\n  *) printf '%s\\n' \"$input\" > ROOT/swept.part; mv ROOT/swept.part ROOT/swept;;\nesac\n"
+        ),
+    );
+    fs::create_dir(root.join("cluster")).unwrap();
+    fs::write(root.join("cluster/.s.PGSQL.5433"), "").unwrap();
+    let policy = format!(
+        "policy:\n  software: {{ allow: [postgresql] }}\n  tools: {{ setpriv: {root}/bin/setpriv, postgresql_bin: {root}/bin, postgresql_socket: {root}/cluster }}\n",
+        root = root.display()
+    );
+    let _site = Site::launch(dir, &policy, "restores", own_uid());
+    let started = Instant::now();
+    while !root.join("swept").exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "nothing was swept"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let script = fs::read_to_string(root.join("swept")).unwrap();
+    assert!(script.contains(&left.replace('.', "[.]")), "{script}");
 }
 
 #[test]
@@ -2065,6 +2104,46 @@ fn a_home_operation_runs_the_worker_as_the_account_and_never_leaves_its_home() {
     assert_eq!(fs::read_to_string(&staged).expect("the download"), "hello");
     let meta = fs::metadata(&staged).expect("the download");
     assert_eq!((meta.uid(), meta.mode() & 0o777), (own_uid(), 0o600));
+    let calls = site.calls();
+    let copied = calls.last().expect("a call");
+    assert!(
+        copied.ends_with(&format!(" read {}/site/index.html 1048576", home.display())),
+        "{copied}"
+    );
+    let told = "the file takes 2097152 bytes, and 1048576 can be copied now";
+    for (then, key, detail) in [
+        (
+            format!("echo '{told}' >&2; exit 7"),
+            "host.error.no_space",
+            told,
+        ),
+        (
+            "exec cat /dev/zero".to_owned(),
+            "host.error.no_space",
+            " bytes, and 1048576 can be copied now",
+        ),
+        (
+            "echo 'the disk went away' >&2; exit 1".to_owned(),
+            "host.error.io",
+            "the disk went away",
+        ),
+        ("kill -9 $$".to_owned(), "host.error.exec_failed", "signal"),
+    ] {
+        fs::write(root.join("then"), &then).expect("what the worker does next");
+        let failed = site.call(
+            "host.home.read",
+            "panel",
+            json!({ "user": "hp_files", "path": "site/index.html", "dest": { "root": "transfer", "name": "keel-panel-broken" } }),
+        );
+        let said = refused(&failed, key);
+        assert!(said.contains(detail), "{then}: {said}");
+        let mut left: Vec<_> = fs::read_dir(root.join("transfer"))
+            .expect("the transfer directory")
+            .map(|entry| entry.expect("an entry").file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["keel-panel-download", "keel-panel-upload"], "{then}");
+    }
     let taken = site.call(
         "host.home.rename",
         "panel",
@@ -2076,6 +2155,14 @@ fn a_home_operation_runs_the_worker_as_the_account_and_never_leaves_its_home() {
         (
             "host.home.list",
             json!({ "user": "hp_files", "path": "escape" }),
+        ),
+        (
+            "host.home.list",
+            json!({ "user": "hp_files", "path": "escape/missing" }),
+        ),
+        (
+            "host.home.read",
+            json!({ "user": "hp_files", "path": "escape/missing", "dest": { "root": "transfer", "name": "keel-panel-download" } }),
         ),
         (
             "host.home.mkdir",

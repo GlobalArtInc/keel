@@ -106,7 +106,7 @@ pub(super) fn read(call: &Call<'_>, args: Read) -> Result<Value, Failure> {
 pub(super) fn claim(call: &Call<'_>, locks: &Locks, args: &Remove) -> Result<Claim, Failure> {
     if args.recursive {
         let target = removable(call, &args.dest)?;
-        Ok(locks.host_and(Object::Directory(target)))
+        Ok(locks.host_and([Object::Directory(target)]))
     } else {
         Ok(locks.host())
     }

@@ -2453,7 +2453,8 @@ level of `path` from the home down through `host.home.mkdir`, as the account and
 and answers `Made` when the last level is new and `Found` when a directory was there. Only after
 `Made` it writes the page, `index.html` of `hosting-web`, and only where the new directory holds no
 file of that name; a page that could not be written is a warning in the log, since the directory is
-there. The root is prepared for a new site, for an edit that changes `root` and for an edit of a site
+there. The page is waited for 10 seconds, since the other sites wait meanwhile, so a user who copies a
+large file just then gets the site without it. The root is prepared for a new site, for an edit that changes `root` and for an edit of a site
 that is not `active`, which is its retry. On a site whose root is prepared a certificate, a
 suspension, a change of PHP or of the overrides never touches the files of the customer. A new root
 is at most 16 directories deep; a site that already has a deeper one keeps it.

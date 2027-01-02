@@ -1,5 +1,7 @@
+mod copy;
+mod walk;
+
 use std::fs::{File, OpenOptions};
-use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -7,6 +9,7 @@ use std::time::Duration;
 
 use keel_types::way::Way;
 use nix::fcntl::OFlag;
+use rustix::io::Errno;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -14,16 +17,19 @@ use super::exec::capture_with;
 use super::locks::{Claim, Locks};
 use super::turns::Object;
 use super::user::inside;
-use super::{CATALOGUE_CLASS, Call, Dest, OP_HOME_WAY};
+use super::{CATALOGUE_CLASS, Call, Dest, OP_HOME_READ, OP_HOME_WAY, parse};
 use crate::home::{
-    CHMOD, EXIT_EXISTS, EXIT_IO, EXIT_KIND, EXIT_NOT_FOUND, EXIT_OUTSIDE, EXIT_USAGE, HOME_FLAG,
-    LIST, MKDIR, READ, REMOVE, RENAME, SUBCOMMAND, WAY, WRITE, parse_mode,
+    CHMOD, EXIT_EXISTS, EXIT_IO, EXIT_KIND, EXIT_NOT_FOUND, EXIT_OUTSIDE, EXIT_TOO_LARGE,
+    EXIT_USAGE, HOME_FLAG, LIST, MKDIR, READ, REMOVE, RENAME, SUBCOMMAND, WAY, WRITE, parse_mode,
 };
 use crate::policy::tool;
 use crate::process;
 use crate::protocol::{
-    ERROR_ARGS, ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_IO, ERROR_NOT_FOUND, ERROR_POLICY, Failure,
+    ERROR_ARGS, ERROR_EXEC_FAILED, ERROR_EXISTS, ERROR_IO, ERROR_NO_SPACE, ERROR_NOT_FOUND,
+    ERROR_POLICY, Failure,
 };
+use copy::{Intake, room};
+use walk::{Stray, Walk};
 
 const PATH_LIMIT: usize = 4096;
 const NAME_LIMIT: usize = 255;
@@ -90,6 +96,7 @@ struct Account<'a> {
     name: &'a str,
     uid: u32,
     home: PathBuf,
+    named: PathBuf,
 }
 
 #[derive(Clone, Copy)]
@@ -151,17 +158,16 @@ pub(super) fn chmod(call: &Call<'_>, args: Chmod) -> Result<Value, Failure> {
 pub(super) fn read(call: &Call<'_>, args: Read) -> Result<Value, Failure> {
     let account = account(call, &args.user)?;
     let path = locate(&account, &args.path, Follow::Target)?;
-    let argv = worker(call, &account, READ, &[&path])?;
-    let keel = &call.policy.tools().keel;
     let bytes = capture_with(call, &args.dest, false, |file| {
-        settle(process::redirected(
-            keel,
-            &argv,
-            Stdio::null(),
-            file,
+        let mut copy = Intake::new(&file, call.policy.download_bytes(), &room)?;
+        let most = copy.limit().to_string();
+        settle(process::streamed(
+            &call.policy.tools().keel,
+            &worker(call, &account, READ, &[&path, &most])?,
             limit(call),
-        )?)
-        .map(drop)
+            &mut |bytes| copy.take(bytes),
+        )?)?;
+        copy.end()
     })?;
     Ok(json!({ "bytes": bytes }))
 }
@@ -186,12 +192,28 @@ pub(super) fn write(call: &Call<'_>, args: Write) -> Result<Value, Failure> {
     Ok(json!({ "bytes": bytes }))
 }
 
-pub(super) fn claim_way(locks: &Locks, args: &Root) -> Claim {
-    let object = Object::Named {
-        class: CATALOGUE_CLASS.to_owned(),
-        key: format!("way {}", args.user),
+pub(super) fn claim_copy(locks: &Locks, op: &str, args: &Value) -> Result<Claim, Failure> {
+    let user = if op == OP_HOME_READ {
+        parse::<Read>(args)?.user
+    } else {
+        parse::<Write>(args)?.user
     };
-    locks.read_of(OP_HOME_WAY, object)
+    Ok(locks.read_of(op, copy_of(&user)))
+}
+
+pub(super) fn copy_of(user: &str) -> Object {
+    of_account("copy", user)
+}
+
+pub(super) fn claim_way(locks: &Locks, args: &Root) -> Claim {
+    locks.read_of(OP_HOME_WAY, of_account("way", &args.user))
+}
+
+fn of_account(work: &str, user: &str) -> Object {
+    Object::Named {
+        class: CATALOGUE_CLASS.to_owned(),
+        key: format!("{work} {user}"),
+    }
 }
 
 pub(super) fn way(call: &Call<'_>, args: Root) -> Result<Value, Failure> {
@@ -290,6 +312,7 @@ fn known_account<'a>(call: &Call<'_>, name: &'a str) -> Result<Account<'a>, Fail
     Ok(Account {
         name,
         uid: user.uid,
+        named: home.clone(),
         home,
     })
 }
@@ -326,46 +349,37 @@ fn leaves(account: &Account<'_>, path: &str) -> Failure {
     Failure::policy(format!("{path} leaves the home of {}", account.name))
 }
 
-fn canonical(account: &Account<'_>, path: &str, joined: &Path) -> Result<PathBuf, Failure> {
-    let canonical = joined.canonicalize().map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            Failure::new(
+fn canonical(account: &Account<'_>, path: &str, parts: &[String]) -> Result<PathBuf, Failure> {
+    let walk = Walk {
+        home: &account.home,
+        named: &account.named,
+    };
+    walk.to(&parts.iter().collect::<PathBuf>())
+        .map_err(|stray| match stray {
+            Stray::Outside => leaves(account, path),
+            Stray::Failed(Errno::NOENT) => Failure::new(
                 ERROR_NOT_FOUND,
                 format!("{path} does not exist in the home of {}", account.name),
-            )
-        } else {
-            Failure::io(path, &error)
-        }
-    })?;
-    if canonical.starts_with(&account.home) {
-        Ok(canonical)
-    } else {
-        Err(leaves(account, path))
-    }
+            ),
+            Stray::Failed(errno) => Failure::io(path, &errno.into()),
+        })
 }
 
 fn folder(account: &Account<'_>, path: &str) -> Result<String, Failure> {
-    let joined = parts(account, path)?
-        .iter()
-        .fold(account.home.clone(), |dir, part| dir.join(part));
-    text(&canonical(account, path, &joined)?)
+    text(&canonical(account, path, &parts(account, path)?)?)
 }
 
 fn locate(account: &Account<'_>, path: &str, follow: Follow) -> Result<String, Failure> {
-    let mut parts = parts(account, path)?;
-    let Some(last) = parts.pop() else {
+    let parts = parts(account, path)?;
+    let Some((last, parents)) = parts.split_last() else {
         return Err(Failure::args(format!(
             "the path names no entry below the home of {}",
             account.name
         )));
     };
-    let parent = parts
-        .iter()
-        .fold(account.home.clone(), |dir, part| dir.join(part));
-    let entry = canonical(account, path, &parent)?.join(last);
     match follow {
-        Follow::Link => text(&entry),
-        Follow::Target => text(&canonical(account, path, &entry)?),
+        Follow::Link => text(&canonical(account, path, parents)?.join(last)),
+        Follow::Target => text(&canonical(account, path, &parts)?),
     }
 }
 
@@ -433,6 +447,7 @@ fn settle(output: Output) -> Result<Output, Failure> {
         Some(EXIT_EXISTS) => ERROR_EXISTS,
         Some(EXIT_OUTSIDE) => ERROR_POLICY,
         Some(EXIT_KIND | EXIT_USAGE) => ERROR_ARGS,
+        Some(EXIT_TOO_LARGE) => ERROR_NO_SPACE,
         Some(EXIT_IO) => ERROR_IO,
         _ => ERROR_EXEC_FAILED,
     };

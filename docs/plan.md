@@ -9187,7 +9187,7 @@ security review left without a fix, are listed last, unticked.
       feature of every edition without reading the lease, and the backup manifest records the
       default edition; the renderer does not honour `disabled` on an action that the read-only
       guard refuses, so the call answers `402` instead; remote backup targets with
-      `keel-storage`; a sweep of the transfer files a crash leaves behind; reports mailed on a
+      `keel-storage`; reports mailed on a
       schedule, a reseller's sparkline over its subtree and schedules in the account's time zone.
 - [ ] Left without a fix by the security review, for the milestone that needs each: an FTP
       directory is confined by name, and the hosting user can turn it into a link that vsftpd

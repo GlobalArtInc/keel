@@ -52,6 +52,7 @@ pub(crate) use extension::{Returned, of_the_agent};
 pub use jobs::Jobs;
 pub use leaving::Leaving;
 pub(crate) use locks::{Claim, Held};
+pub(crate) use pgdump::sweep_restores;
 pub(crate) use unfinished::clear as clear_unfinished;
 pub(crate) use user::silence;
 
@@ -130,6 +131,8 @@ const BUILT_IN: [(&str, BuiltIn); 57] = [
     (OP_PANEL_SEEN, BuiltIn::Contact),
     (OP_HOME_LIST, BuiltIn::HomeList),
     (OP_HOME_WAY, BuiltIn::HomeWay),
+    (OP_HOME_READ, BuiltIn::HomeCopy),
+    (OP_HOME_WRITE, BuiltIn::HomeCopy),
     (software::OP_INSTALL, BuiltIn::Software),
     (software::OP_REMOVE, BuiltIn::Software),
     (pgdump::OP_DUMP, BuiltIn::PostgresCopy),
@@ -147,8 +150,6 @@ const BUILT_IN: [(&str, BuiltIn); 57] = [
     (OP_HOME_RENAME, BuiltIn::Host),
     (OP_HOME_REMOVE, BuiltIn::Host),
     (OP_HOME_CHMOD, BuiltIn::Host),
-    (OP_HOME_READ, BuiltIn::Host),
-    (OP_HOME_WRITE, BuiltIn::Host),
     (OP_SERVICE_RELOAD, BuiltIn::Host),
     (OP_SERVICE_RESTART, BuiltIn::Host),
     (OP_SERVICE_START, BuiltIn::Host),
@@ -243,6 +244,7 @@ enum BuiltIn {
     Contact,
     HomeList,
     HomeWay,
+    HomeCopy,
     Host,
     Software,
     PostgresCopy,
@@ -523,6 +525,7 @@ impl Context {
             BuiltIn::Read | BuiltIn::Contact => Ok(locks.read(op)),
             BuiltIn::HomeList => Ok(locks.read(op).then(locks.shared_accounts())),
             BuiltIn::HomeWay => Ok(home::claim_way(locks, &parse(args)?)),
+            BuiltIn::HomeCopy => home::claim_copy(locks, op, args),
             BuiltIn::Host => Ok(locks.host()),
             BuiltIn::PostgresCopy => pgdump::claim(&call, locks, request),
             BuiltIn::Mariadb => mariadb::claim(&call, locks, &parse(args)?),
@@ -1123,12 +1126,13 @@ mod tests {
             ),
             (BuiltIn::HomeList, "host.home.list"),
             (BuiltIn::HomeWay, "host.home.way"),
+            (BuiltIn::HomeCopy, "host.home.read host.home.write"),
             (
                 BuiltIn::Host,
                 "host.user.create host.user.modify host.group.create host.group.delete \
                  host.fs.write host.fs.mkdir host.home.mkdir host.home.rename host.home.remove \
-                 host.home.chmod host.home.read host.home.write host.service.reload \
-                 host.service.restart host.service.start host.service.stop host.template.apply \
+                 host.home.chmod host.service.reload host.service.restart host.service.start \
+                 host.service.stop host.template.apply \
                  host.pkg.install host.pkg.remove host.pkg.refresh host.cron.write \
                  host.cron.remove host.quota.set host.exec host.plugin.account \
                  host.postgres.login",
@@ -1255,6 +1259,9 @@ mod tests {
         let postgres = format!("the lock of the PostgreSQL database shop and {changes}");
         let copy = format!("the lock of the MariaDB database kd_shop and {changes}");
         let change = format!("the lock of the MariaDB database kd_shop and {host}");
+        let copied = |op: &str| {
+            format!("the lock of host copy kd_alice and one of the 8 places of host.home.{op}")
+        };
         for (op, args, names) in [
             (
                 "host.postgres.dump",
@@ -1298,8 +1305,8 @@ mod tests {
                 "host.user.delete",
                 json!({ "name": "kd_alice" }),
                 format!(
-                    "{} and {host} and the lock of the accounts",
-                    directory("kd_alice")
+                    "the locks of the directory {}/homes/kd_alice and 1 more and {host} and the lock of the accounts",
+                    root.display()
                 ),
             ),
             (
@@ -1308,6 +1315,16 @@ mod tests {
                 format!("{host} and the lock of the accounts"),
             ),
             ("host.fs.write", Value::Null, host.to_owned()),
+            (
+                "host.home.read",
+                json!({ "user": "kd_alice", "path": "a", "dest": place }),
+                copied("read"),
+            ),
+            (
+                "host.home.write",
+                json!({ "user": "kd_alice", "path": "a", "source": place }),
+                copied("write"),
+            ),
         ] {
             let claim = context.claim(&asked(op, "demo", args.clone()));
             let claim = claim.unwrap_or_else(|failure| panic!("{op} {args}: {failure:?}"));

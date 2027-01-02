@@ -8,18 +8,17 @@ use nix::unistd::geteuid;
 use super::exec::{CAPTURE_MODE, captured};
 use super::{Context, valid_file_name};
 
-const DUMPS_ROOT: &str = "dumps";
+const ROOTS: [&str; 2] = ["dumps", "transfer"];
 
 pub(crate) fn clear(context: &Context) {
-    let Some(root) = context.policy.root(DUMPS_ROOT) else {
-        return;
-    };
-    if let Err(error) = cleared(context, root) {
-        tracing::warn!(
-            root = %root.display(),
-            error = %error,
-            "dumps an agent left unfinished may still be there"
-        );
+    for root in ROOTS.iter().filter_map(|root| context.policy.root(root)) {
+        if let Err(error) = cleared(context, root) {
+            tracing::warn!(
+                root = %root.display(),
+                error = %error,
+                "copies an agent left unfinished may still be there"
+            );
+        }
     }
 }
 
@@ -45,7 +44,7 @@ fn cleared(context: &Context, root: &Path) -> io::Result<()> {
             continue;
         }
         fs::remove_file(&path)?;
-        tracing::info!(file = %path.display(), "a dump an agent left unfinished is removed");
+        tracing::info!(file = %path.display(), "a copy an agent left unfinished is removed");
     }
     Ok(())
 }

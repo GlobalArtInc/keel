@@ -1,5 +1,6 @@
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::bytes::Bytes;
@@ -9,6 +10,8 @@ use keel::sdk::futures::stream;
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::tokio::fs::{self, File, OpenOptions};
 use keel::sdk::tokio::io::{AsyncReadExt, AsyncWriteExt};
+use keel::sdk::tokio::time::timeout;
+use keel::types::copy::TooLarge;
 use keel_host::api::{Dest, HostExecutor, Origin};
 
 use crate::PRODUCT;
@@ -25,13 +28,19 @@ const OP_READ: &str = "host.home.read";
 const OP_WRITE: &str = "host.home.write";
 const TRANSFER_ROOT: &str = "transfer";
 const STAGED_PREFIX: &str = "keel-panel-";
+pub(super) const DOWNLOADED: &str = "download";
+pub(super) const UPLOADED: &str = "upload";
+pub(super) const PAGE: &str = "page";
 const STAGED_MODE: u32 = 0o600;
+const PAGE_WAIT: Duration = Duration::from_secs(10);
 const OCTET_STREAM: &str = "application/octet-stream";
 const OUTSIDE: &str = "hosting.file.error.outside";
 const MISSING: &str = "hosting.file.error.missing";
 const EXISTS: &str = "hosting.file.error.exists";
 const FAILED: &str = "hosting.file.error.failed";
+const TOO_LARGE: &str = "hosting.file.error.too_large";
 const TRANSFER: &str = "hosting.file.error.transfer";
+const MIB: u64 = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -127,6 +136,15 @@ impl Home {
             .map_err(|error| field.remap(error))
     }
 
+    async fn copy(&self, name: &str, args: Value, path: &str) -> Result<()> {
+        self.host
+            .on(self.origin.clone())
+            .long_op::<_, Value>(name, &args)
+            .await
+            .map(drop)
+            .map_err(|error| Blame::path(path).remap(error))
+    }
+
     pub(crate) async fn list(&self, path: &str) -> Result<Listing> {
         let listed: Listed = self
             .op(
@@ -212,10 +230,24 @@ impl Home {
         if listing.entries.iter().any(|entry| entry.name == page.name) {
             return Ok(());
         }
-        let staged = staged_name("page");
+        let staged = staged_name(PAGE);
         stage(config, &staged, &page.content).await?;
-        self.write(config, &format!("{dir}/{}", page.name), &staged)
-            .await
+        let path = format!("{dir}/{}", page.name);
+        let args = self.to_write(&path, &staged);
+        let writing = self.op::<Value>(OP_WRITE, args, Blame::path(&path));
+        let written = timeout(PAGE_WAIT, writing).await;
+        discard(&config.transfer_path(&staged)).await;
+        written
+            .unwrap_or_else(|_| {
+                let detail = format!("the page was not written within {PAGE_WAIT:?}");
+                Err(KeelError::unavailable("host.error.timeout").param("detail", detail))
+            })
+            .map(drop)
+    }
+
+    fn to_write(&self, path: &str, staged: &str) -> Value {
+        let source = Dest::new(TRANSFER_ROOT, staged);
+        json!({ "user": self.user, "path": path, "source": source })
     }
 
     pub(crate) async fn rename(&self, from: &str, to: &str) -> Result<()> {
@@ -257,31 +289,24 @@ impl Home {
         path: &str,
         staged: &str,
     ) -> Result<()> {
-        let written: Result<Value> = self
-            .op(
-                OP_WRITE,
-                json!({ "user": self.user, "path": path, "source": Dest::new(TRANSFER_ROOT, staged) }),
-                Blame::path(path),
-            )
-            .await;
+        let written = self.copy(OP_WRITE, self.to_write(path, staged), path).await;
         discard(&config.transfer_path(staged)).await;
-        written.map(drop)
+        written
     }
 
     pub(crate) async fn download(&self, config: &HostingConfig, path: &str) -> Result<Download> {
-        let staged = staged_name("download");
-        let _: Value = self
-            .op(
-                OP_READ,
-                json!({ "user": self.user, "path": path, "dest": Dest::new(TRANSFER_ROOT, &staged) }),
-                Blame::path(path),
-            )
-            .await?;
+        let staged = staged_name(DOWNLOADED);
+        let dest = Dest::new(TRANSFER_ROOT, &staged);
+        let args = json!({ "user": self.user, "path": path, "dest": dest });
         let local = config.transfer_path(&staged);
-        let file = File::open(&local).await;
+        let file = match self.copy(OP_READ, args, path).await {
+            Ok(()) => File::open(&local)
+                .await
+                .map_err(|error| transfer_error(&local, error)),
+            Err(error) => Err(error),
+        };
         discard(&local).await;
-        let file = file.map_err(|error| transfer_error(&local, error))?;
-        Ok(Download::new(filename(path), OCTET_STREAM, body(file)))
+        Ok(Download::new(filename(path), OCTET_STREAM, body(file?)))
     }
 }
 
@@ -298,6 +323,11 @@ fn levels(path: &str) -> Result<Vec<&str>> {
 
 pub(crate) fn staged_name(kind: &str) -> String {
     format!("{STAGED_PREFIX}{kind}-{}", Id::generate())
+}
+
+pub(super) fn staged_kind(name: &str) -> Option<&str> {
+    let (kind, id) = name.strip_prefix(STAGED_PREFIX)?.rsplit_once('-')?;
+    id.parse::<Id>().ok().map(|_| kind)
 }
 
 pub(crate) async fn stage(config: &HostingConfig, name: &str, bytes: &[u8]) -> Result<()> {
@@ -326,7 +356,15 @@ pub(crate) async fn unstage(config: &HostingConfig, name: &str) {
 }
 
 async fn discard(path: &Path) {
-    let _ = fs::remove_file(path).await;
+    if let Err(error) = fs::remove_file(path).await
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            file = %path.display(),
+            error = %error,
+            "a staged file could not be removed from the transfer directory; it is tried again later"
+        );
+    }
 }
 
 fn transfer_error(path: &Path, error: io::Error) -> KeelError {
@@ -377,24 +415,35 @@ impl<'a> Blame<'a> {
             "host.error.policy" => KeelError::forbidden(OUTSIDE).param("path", self.path),
             "host.error.not_found" => KeelError::not_found(MISSING).param("path", self.path),
             "host.error.exists" => KeelError::conflict(EXISTS).param("path", self.taken),
-            "host.error.args" | "host.error.io" => {
-                let detail = error
-                    .params()
-                    .get("detail")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                KeelError::validation(FAILED)
+            "host.error.args" | "host.error.io" => KeelError::validation(FAILED)
+                .param("path", self.path)
+                .param("detail", detail(&error)),
+            "host.error.no_space" => match detail(&error).parse() {
+                Ok(TooLarge { size, limit }) => KeelError::validation(TOO_LARGE)
                     .param("path", self.path)
-                    .param("detail", detail)
-            }
+                    .param("size", size.div_ceil(MIB))
+                    .param("limit", limit / MIB),
+                Err(_) => error,
+            },
             _ => error,
         }
     }
 }
 
+fn detail(error: &KeelError) -> &str {
+    error
+        .params()
+        .get("detail")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use keel::sdk::tokio;
+
     use super::*;
 
     #[test]
@@ -414,6 +463,21 @@ mod tests {
             .remap(KeelError::internal("host.error.io").param("detail", "Permission denied"));
         assert_eq!((denied.key(), denied.status()), (FAILED, 422));
         assert_eq!(denied.params()["detail"], "Permission denied");
+        let no_space =
+            |detail: &str| KeelError::unavailable("host.error.no_space").param("detail", detail);
+        let told = TooLarge {
+            size: 2 * MIB + 1,
+            limit: 2 * MIB - 1,
+        };
+        let large = Blame::path("x").remap(no_space(&told.to_string()));
+        assert_eq!((large.key(), large.status()), (TOO_LARGE, 422));
+        assert_eq!(large.params()["path"], "x");
+        assert_eq!(
+            (&large.params()["size"], &large.params()["limit"]),
+            (&json!(3), &json!(1))
+        );
+        let full = Blame::path("x").remap(no_space("the volume is full"));
+        assert_eq!(full.key(), "host.error.no_space");
         let other = Blame::path("x").remap(KeelError::unavailable("host.error.unreachable"));
         assert_eq!(other.key(), "host.error.unreachable");
     }
@@ -432,6 +496,79 @@ mod tests {
         assert_eq!(filename("site/index.html"), "index.html");
         assert_eq!(filename("site/logs/"), "logs");
         assert_eq!(filename(""), "download");
-        assert!(staged_name("upload").starts_with("keel-panel-upload-"));
+        assert!(staged_name(UPLOADED).starts_with("keel-panel-upload-"));
+    }
+
+    struct Agent {
+        transfer: PathBuf,
+    }
+
+    #[async_trait]
+    impl HostExecutor for Agent {
+        async fn execute(&self, _origin: &Origin, op: &str, _args: Value) -> Result<Value> {
+            panic!("{op} is given up before its copy ends");
+        }
+
+        async fn execute_long(&self, _origin: &Origin, op: &str, args: Value) -> Result<Value> {
+            if op == OP_READ {
+                let staged = args["dest"]["name"].as_str().unwrap();
+                std::fs::write(self.transfer.join(staged), "hello").unwrap();
+            }
+            Err(KeelError::unavailable("host.error.unreachable"))
+        }
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_copy_is_waited_for_to_its_end_and_leaves_nothing_staged_when_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = HostingConfig {
+            transfer_dir: dir.path().display().to_string(),
+        };
+        let agent = Agent {
+            transfer: dir.path().to_owned(),
+        };
+        let origin = Origin::installation(PRODUCT, "r");
+        let home = Home::new(Arc::new(agent), origin, "hp_a");
+        let failed = home.download(&config, "big").await.err().unwrap();
+        assert_eq!(failed.key(), "host.error.unreachable");
+        let staged = staged_name(UPLOADED);
+        stage(&config, &staged, b"hello").await.unwrap();
+        home.write(&config, "big", &staged).await.unwrap_err();
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+    }
+
+    struct Busy;
+
+    #[async_trait]
+    impl HostExecutor for Busy {
+        async fn execute(&self, _origin: &Origin, op: &str, _args: Value) -> Result<Value> {
+            match op {
+                OP_MKDIR => Ok(json!({})),
+                OP_LIST => Ok(json!({ "entries": [], "truncated": false })),
+                _ => std::future::pending().await,
+            }
+        }
+
+        async fn execute_long(&self, _origin: &Origin, op: &str, _args: Value) -> Result<Value> {
+            panic!("{op} of a page is waited for as long as a copy");
+        }
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio", start_paused = true)]
+    async fn a_page_that_has_to_wait_is_given_up_soon_and_leaves_nothing_staged() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = HostingConfig {
+            transfer_dir: dir.path().display().to_string(),
+        };
+        let home = Home::new(Arc::new(Busy), Origin::installation(PRODUCT, "r"), "hp_a");
+        let page = StarterPage {
+            name: "index.html",
+            content: b"hello".to_vec(),
+        };
+        let started = tokio::time::Instant::now();
+        let prepared = home.prepare(&config, "site", &page).await.unwrap();
+        assert!(matches!(prepared, Prepared::Made));
+        assert!(started.elapsed() < 2 * PAGE_WAIT, "{:?}", started.elapsed());
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 }
