@@ -7,6 +7,7 @@ on:
       - 'hack/containers-stand/lib.sh'
       - '.github/workflows/vm-stand.yml'
       - 'deploy/systemd/keel-privileged.service'
+      - 'deploy/systemd/keel-vm-guests.service'
       - 'crates/keel/src/agent/check/**'
       - 'crates/kernel/src/backup/**'
       - 'products/vm/src/**'

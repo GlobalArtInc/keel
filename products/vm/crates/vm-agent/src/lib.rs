@@ -11,6 +11,7 @@ pub mod firewall;
 mod firewall_stand;
 #[cfg(any(target_os = "linux", test))]
 mod frames;
+pub mod going_down;
 mod held;
 pub mod hypervisor;
 mod id;
