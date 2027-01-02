@@ -77,14 +77,18 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .map(drop)
         })
         .ready(move |ctx| async move {
-            let shared = ready.started()?.clone();
+            let shared = ready.started()?;
             let lock = ctx.require::<dyn AdvisoryLock>()?;
             ctx.spawn(scheduler::lead(shared, lock));
             Ok(())
         })
         .stop(move || async move {
             match stopped.started() {
-                Ok(shared) => shared.stop().await,
+                Ok(shared) => {
+                    let outcome = shared.stop().await;
+                    stopped.release();
+                    outcome
+                }
                 Err(_) => Ok(()),
             }
         });

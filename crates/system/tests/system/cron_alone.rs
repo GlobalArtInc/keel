@@ -61,5 +61,8 @@ async fn cron_alone_boots_with_its_table_holds_its_lock_and_answers_cron_job_lis
     assert!(output.text.contains("Job"), "{}", output.text);
     assert!(output.text.contains("Schedule"), "{}", output.text);
     socket.stop().await.expect("the socket stops");
+    drop(scheduler);
+    let services = Arc::downgrade(harness.registry().services());
     harness.finish().await;
+    assert_eq!(services.strong_count(), 0);
 }

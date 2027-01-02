@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use keel_sdk::KeelError;
 use keel_sdk::async_trait::async_trait;
@@ -8,13 +8,13 @@ use keel_sdk::system::{Caller, CallerOptions};
 use keel_types::{Envelope, Principal, Via};
 use serde_json::Value;
 
-use super::{CallOptions, Dispatcher};
+use super::{CallOptions, Dispatcher, Inner};
 use crate::grants;
 use crate::registry::Registry;
 
 #[derive(Default)]
 pub struct CallerHandle {
-    dispatcher: Mutex<Option<Dispatcher>>,
+    dispatcher: Mutex<Weak<Inner>>,
 }
 
 impl CallerHandle {
@@ -22,25 +22,23 @@ impl CallerHandle {
         Self::default()
     }
 
-    pub fn fill(&self, dispatcher: Dispatcher) {
+    pub fn fill(&self, dispatcher: &Dispatcher) {
         *self
             .dispatcher
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(dispatcher);
+            .unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&dispatcher.inner);
     }
 
     pub fn is_filled(&self) -> bool {
-        self.dispatcher
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+        self.dispatcher().is_some()
     }
 
     pub(crate) fn dispatcher(&self) -> Option<Dispatcher> {
         self.dispatcher
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .upgrade()
+            .map(|inner| Dispatcher { inner })
     }
 
     pub(crate) fn registry(&self) -> Option<Arc<Registry>> {
@@ -90,5 +88,41 @@ impl fmt::Debug for CallerHandle {
         f.debug_struct("CallerHandle")
             .field("filled", &self.is_filled())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use sea_orm::DatabaseConnection;
+
+    use super::*;
+    use crate::loader::Composition;
+
+    #[tokio::test]
+    async fn a_closed_dispatcher_goes_from_memory_with_its_last_holder() {
+        let kernel = Composition::new()
+            .resolve()
+            .expect("the composition resolves")
+            .init()
+            .expect("init registers")
+            .freeze()
+            .expect("the registries freeze")
+            .start(DatabaseConnection::Disconnected)
+            .await
+            .expect("the kernel starts");
+        let dispatcher =
+            Dispatcher::new(kernel.registry().clone(), DatabaseConnection::Disconnected)
+                .expect("every schema compiles");
+        assert!(dispatcher.fill_caller());
+        let inner = Arc::downgrade(&dispatcher.inner);
+        let services = Arc::downgrade(kernel.registry().services());
+        kernel.stop().await.expect("the kernel stops");
+        dispatcher.close(Duration::ZERO).await;
+        assert!(inner.upgrade().is_some());
+        drop(dispatcher);
+        assert_eq!((inner.strong_count(), services.strong_count()), (0, 0));
+        assert!(inner.upgrade().is_none());
     }
 }

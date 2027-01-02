@@ -465,7 +465,7 @@ impl Dispatcher {
     pub fn fill_caller(&self) -> bool {
         match self.inner.registry.services().get::<CallerHandle>() {
             Some(handle) => {
-                handle.fill(self.clone());
+                handle.fill(self);
                 true
             }
             None => false,
