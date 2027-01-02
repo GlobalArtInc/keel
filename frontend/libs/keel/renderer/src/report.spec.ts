@@ -5,9 +5,10 @@ import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { KeelBoot, KeelClient, KeelI18n } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope } from '@globalart/keel/meta';
-import { KeelReportComponent } from '@globalart/keel/renderer';
 import { KeelMockClient } from '@globalart/keel/testing';
-import { PhxChartComponent, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { providePhoenixIcons } from '@globalart/phoenix-ui';
+import { PhxChartComponent } from '@globalart/phoenix-ui/chart';
+import { KeelReportComponent } from './report/report.component';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const DUMP = resolve(__dirname, '../../../../../contracts/dump');
