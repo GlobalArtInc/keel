@@ -63,6 +63,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_client_brings_its_page() {
+        assert!(keel_webmail::has_page());
+    }
+
+    #[test]
     fn the_cleaner_is_this_binary_asked_for_the_hidden_step() {
         let cleaner = cleaner();
         assert_eq!(cleaner.program, Path::new(ITSELF));

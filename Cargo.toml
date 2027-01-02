@@ -73,7 +73,7 @@ keel-vm-libvirt = { path = "products/vm/crates/vm-libvirt" }
 keel-vm-machines = { path = "products/vm/crates/vm-machines" }
 keel-vm-networks = { path = "products/vm/crates/vm-networks" }
 keel-vm-nodes = { path = "products/vm/crates/vm-nodes" }
-keel-webmail = { git = "https://github.com/GlobalArtInc/keel-webmail", rev = "1441d240bd1bcce3c6072cf71d00b830bed73977" }
+keel-webmail = { git = "https://github.com/GlobalArtInc/keel-webmail", tag = "v0.1.0" }
 keel-words = { path = "crates/words" }
 
 aes-gcm = "0.11"
