@@ -877,6 +877,10 @@ itself, and the question before a restore names its size. For a restore the disk
 `/var/lib/keel-panel-backups` for one archive and 1 GiB. With less the restore fails and the site stays as
 it was. Other backups and restores wait meanwhile.
 
+A restore never deletes a directory that has something in it. When the backup holds a file or a link of the
+same name, the directory stays beside it as `<name>.before-restore-<date>`, and the log of the task names it.
+Delete it once nothing in it is needed.
+
 A backup of a site leaves 1 GiB free on the disk with `/var/lib/keel-panel-backups`; with less it is listed
 as failed and the older ones stay.
 

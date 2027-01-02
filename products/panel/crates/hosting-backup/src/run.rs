@@ -816,6 +816,9 @@ impl<P> Work<'_, P> {
         if contents.foreign {
             self.note(FOREIGN).await?;
         }
+        if let Some(line) = contents.set_aside.told() {
+            self.note(&line).await?;
+        }
         let mut restored = Restored {
             id: id.to_owned(),
             files: contents.files,

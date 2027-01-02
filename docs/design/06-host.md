@@ -1729,6 +1729,15 @@ it the agent looks at the free space of the disk the copy is on, and answers `ho
 when less than 1 GiB is left to ordinary users: the copy is gone, and nothing of the home, the dumps
 or the mail has changed.
 
+Where the archive holds a file or a link and the site or the mailbox now has a directory, an empty one is
+removed and one with something in it is renamed beside its place to `<name>.before-restore-<YYYY-MM-DD>`,
+with `-2` and so on after it while that name is taken, and a long name cut at its end so that it fits. The
+rename goes by the descriptor of the directory above and never over something else, so a link there is not
+followed and nothing is overwritten. `unpack` answers `setAside`, the number of such directories and the first
+twenty of them, and the log of the task names them; a restore that stops names them in its error. An
+error on the way begins with the path of the entry: from the home for a file of the site, from the top of the
+archive for the rest.
+
 The mail of an archive, everything under `mail/`, holds directories and regular files alone. All mailboxes
 of the server belong to one user of the system, so nothing in a mailbox may lead out of it. `pack` leaves
 out whatever else lies in a maildir, a link above all. `unpack` never writes such an entry, a hard link

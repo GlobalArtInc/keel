@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use rustix::fs::{self as at, AtFlags, Dir, FileType, Gid, Mode, OFlags, Uid};
+use rustix::fs::{self as at, AtFlags, Dir, FileType, Gid, Mode, OFlags, RenameFlags, Uid};
 use rustix::io::Errno;
 use tar::{Builder, Entry, EntryType, Header};
 
@@ -18,6 +18,10 @@ const PERMISSIONS: u32 = 0o777;
 const RESTORED: u32 = 0o775;
 const LINK_MODE: u32 = 0o777;
 const SHOWN_MAX: usize = 256;
+const WHOLE_MAX: usize = 4096;
+const NAME_MAX: usize = 255;
+const ASIDE: &str = ".before-restore-";
+const ASIDE_TRIES: u32 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Placement {
@@ -87,6 +91,14 @@ impl Packed {
 }
 
 pub(crate) fn shown(path: &Path) -> String {
+    printable(path, SHOWN_MAX)
+}
+
+pub(crate) fn whole(path: &Path) -> String {
+    printable(path, WHOLE_MAX)
+}
+
+fn printable(path: &Path, most: usize) -> String {
     let mut shown = String::new();
     for sign in path.to_string_lossy().chars() {
         let sign = if is_unprintable(sign) {
@@ -94,7 +106,7 @@ pub(crate) fn shown(path: &Path) -> String {
         } else {
             sign
         };
-        if shown.len() + sign.len_utf8() > SHOWN_MAX {
+        if shown.len() + sign.len_utf8() > most {
             break;
         }
         shown.push(sign);
@@ -327,6 +339,7 @@ pub(crate) fn unpack<R: Read>(
     relative: &Path,
     placement: Placement,
     room: Room,
+    aside: &mut Aside<'_>,
 ) -> io::Result<bool> {
     room.left_on(base)?;
     let parts = names(relative)?;
@@ -350,7 +363,7 @@ pub(crate) fn unpack<R: Read>(
             settle(&dir, placement.uid, placement.gid, mode)?;
         }
         EntryType::Regular => {
-            clear(&parent, last)?;
+            clear(&parent, last, aside)?;
             let file = File::from(at::openat(
                 &parent,
                 *last,
@@ -368,7 +381,7 @@ pub(crate) fn unpack<R: Read>(
             let Some(target) = entry.link_name()? else {
                 return Ok(false);
             };
-            clear(&parent, last)?;
+            clear(&parent, last, aside)?;
             at::symlinkat(target.as_ref(), &parent, *last)?;
             let stat = at::statat(&parent, *last, AtFlags::SYMLINK_NOFOLLOW)?;
             if stat.st_uid != placement.uid || stat.st_gid != placement.gid {
@@ -394,12 +407,64 @@ fn settle(file: &File, uid: u32, gid: u32, mode: u32) -> io::Result<()> {
     file.set_permissions(Permissions::from_mode(mode))
 }
 
-fn clear(parent: &OwnedFd, name: &OsStr) -> io::Result<()> {
+fn clear(parent: &OwnedFd, name: &OsStr, aside: &mut Aside<'_>) -> io::Result<()> {
     match lookup(parent, name)?.map(|stat| FileType::from_raw_mode(stat.st_mode)) {
         None => Ok(()),
-        Some(FileType::Directory) => Ok(at::unlinkat(parent, name, AtFlags::REMOVEDIR)?),
+        Some(FileType::Directory) => match at::unlinkat(parent, name, AtFlags::REMOVEDIR) {
+            Err(Errno::NOTEMPTY | Errno::EXIST) => aside.take(parent, name),
+            removed => Ok(removed?),
+        },
         Some(_) => Ok(at::unlinkat(parent, name, AtFlags::empty())?),
     }
+}
+
+pub(crate) struct Aside<'d> {
+    day: &'d str,
+    pub(crate) name: Option<OsString>,
+}
+
+impl<'d> Aside<'d> {
+    pub(crate) fn on(day: &'d str) -> Self {
+        Self { day, name: None }
+    }
+
+    fn take(&mut self, parent: &OwnedFd, name: &OsStr) -> io::Result<()> {
+        for attempt in 1..=ASIDE_TRIES {
+            let free = aside_of(name, self.day, attempt);
+            match at::renameat_with(parent, name, parent, &free, RenameFlags::NOREPLACE) {
+                Ok(()) => {
+                    self.name = Some(free);
+                    return Ok(());
+                }
+                Err(Errno::EXIST) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("a directory is in the way, and {ASIDE_TRIES} were moved aside before it"),
+        ))
+    }
+}
+
+fn aside_of(name: &OsStr, day: &str, attempt: u32) -> OsString {
+    let mut suffix = format!("{ASIDE}{day}");
+    if attempt > 1 {
+        suffix.push_str(&format!("-{attempt}"));
+    }
+    let name = name.as_bytes();
+    let most = NAME_MAX.saturating_sub(suffix.len());
+    let kept = if name.len() <= most {
+        name.len()
+    } else {
+        (most.saturating_sub(3)..=most)
+            .rev()
+            .find(|end| name[*end] & 0xc0 != 0x80)
+            .unwrap_or(most)
+    };
+    let mut aside = OsStr::from_bytes(&name[..kept]).to_owned();
+    aside.push(suffix);
+    aside
 }
 
 fn lookup(dir: &OwnedFd, name: &OsStr) -> io::Result<Option<at::Stat>> {
@@ -452,6 +517,8 @@ mod tests {
 
     use super::*;
     use crate::room::ROOM;
+
+    const DAY: &str = "2027-01-02";
 
     fn uid(path: &Path) -> u32 {
         fs::metadata(path).unwrap().uid()
@@ -575,7 +642,8 @@ mod tests {
             let mut entry = entry.unwrap();
             let path = entry.path().unwrap().into_owned();
             let relative = path.strip_prefix("files").unwrap().to_owned();
-            if unpack(&mut entry, &dir, &relative, placement, ROOM).unwrap() {
+            let mut aside = Aside::on(DAY);
+            if unpack(&mut entry, &dir, &relative, placement, ROOM, &mut aside).unwrap() {
                 restored += 1;
             }
         }
@@ -682,6 +750,63 @@ mod tests {
     }
 
     #[test]
+    fn a_directory_in_the_way_is_moved_aside_under_a_free_name_and_no_link_is_followed() {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("shadow"), "secret").unwrap();
+        let site = tempfile::tempdir().unwrap();
+        let parent = open_dir(site.path()).unwrap();
+        let name = OsStr::new("current");
+        let first = "current.before-restore-2027-01-02";
+        let second = "current.before-restore-2027-01-02-2";
+        let fill = |text: &str| {
+            fs::create_dir(site.path().join(name)).unwrap();
+            fs::write(site.path().join(name).join("own.txt"), text).unwrap();
+        };
+        let read = |dir: &str| fs::read_to_string(site.path().join(dir).join("own.txt")).unwrap();
+
+        fs::create_dir(site.path().join(name)).unwrap();
+        let mut aside = Aside::on(DAY);
+        clear(&parent, name, &mut aside).unwrap();
+        assert_eq!(aside.name, None);
+
+        fill("one");
+        clear(&parent, name, &mut aside).unwrap();
+        assert_eq!(aside.name.as_deref(), Some(OsStr::new(first)));
+        assert_eq!(read(first), "one");
+
+        fs::remove_dir_all(site.path().join(first)).unwrap();
+        symlink(outside.path(), site.path().join(first)).unwrap();
+        fill("two");
+        clear(&parent, name, &mut aside).unwrap();
+        assert_eq!(aside.name.as_deref(), Some(OsStr::new(second)));
+        assert_eq!(read(second), "two");
+        assert_eq!(
+            fs::read_link(site.path().join(first)).unwrap(),
+            outside.path()
+        );
+
+        symlink(outside.path(), site.path().join(name)).unwrap();
+        clear(&parent, name, &mut Aside::on(DAY)).unwrap();
+        assert!(fs::symlink_metadata(site.path().join(name)).is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_name_that_grows_too_long_is_cut_between_its_letters() {
+        for (name, attempt, kept) in [
+            ("a".repeat(229), 1, 229),
+            ("a".repeat(255), 1, 229),
+            ("a".repeat(255), 12, 226),
+            ("я".repeat(127), 1, 228),
+        ] {
+            let aside = aside_of(OsStr::new(&name), DAY, attempt);
+            let aside = aside.to_str().unwrap();
+            assert!(aside.len() <= NAME_MAX, "{aside}");
+            assert_eq!(aside.find(ASIDE), Some(kept), "{aside}");
+        }
+    }
+
+    #[test]
     fn a_path_is_shown_without_what_cannot_be_printed_and_no_longer_than_its_limit() {
         let odd = OsStr::from_bytes(b"a\nb\x1b[0m\xff\xe2\x80\xaegpj.txt");
         assert_eq!(
@@ -723,7 +848,9 @@ mod tests {
             let mut entry = entry.unwrap();
             let path = entry.path().unwrap().into_owned();
             let relative = path.strip_prefix("files").unwrap().to_owned();
-            assert!(unpack(&mut entry, &base, &relative, placement, ROOM).unwrap());
+            let mut aside = Aside::on(DAY);
+            assert!(unpack(&mut entry, &base, &relative, placement, ROOM, &mut aside).unwrap());
+            assert_eq!(aside.name, None);
         }
         let mode = |path: &str| fs::metadata(target.path().join(path)).unwrap().mode() & 0o7777;
         assert_eq!(mode("shared"), 0o775);

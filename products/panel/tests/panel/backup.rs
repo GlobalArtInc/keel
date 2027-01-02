@@ -332,6 +332,8 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
     fs::write(root.join("index.php"), "<?php echo 'defaced';").expect("a changed index");
     fs::remove_dir_all(root.join("css")).expect("the stylesheets are gone");
     fs::remove_file(root.join("home.php")).expect("the link is gone");
+    fs::create_dir(root.join("home.php")).expect("a directory in its place");
+    fs::write(root.join("home.php/own.txt"), "kept").expect("a file in it");
     fs::remove_file(maildir.join("Maildir/cur/1.eml")).expect("the message is gone");
     let before = site.calls().len();
     fs::write(
@@ -348,6 +350,15 @@ async fn a_site_backup_contains_files_databases_and_mail_and_restores() {
     let log = data(&task)["logTail"].to_string();
     let named = "these use another database and will not run until somebody with rights on both creates them again: procedure p, event e";
     assert!(log.contains(named), "{log}");
+    let aside = fs::read_dir(&root)
+        .expect("the document root")
+        .map(|entry| entry.expect("an entry").file_name())
+        .filter_map(|name| name.into_string().ok())
+        .find(|name| name.starts_with("home.php.before-restore-"))
+        .expect("the directory moved aside");
+    assert!(log.contains(&format!("public/{aside}")), "{log}");
+    let own = fs::read_to_string(root.join(aside).join("own.txt"));
+    assert_eq!(own.expect("what was in it"), "kept");
     assert_eq!(restored["files"], 5, "{restored}");
     assert_eq!(restored["databases"], json!([DATABASE]));
     assert_eq!(restored["mailboxes"], json!([ADDRESS]));

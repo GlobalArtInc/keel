@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use keel::prelude::*;
+use keel::sdk::chrono::Utc;
 use keel::sdk::serde_json;
 use nix::unistd::{Uid, User};
 use tar::{Archive, Builder, Entry, EntryType};
 
 use crate::room::{self, ROOM, Room, Sparing};
 use crate::seal::{self, Hashing, Seal, Timed};
-use crate::tree::{self, Links, Placement};
+use crate::tree::{self, Aside, Links, Placement};
 
 pub(crate) const PACK: &str = "hosting.backup.pack";
 pub(crate) const UNPACK: &str = "hosting.backup.unpack";
@@ -43,6 +44,7 @@ const LEVEL: i32 = 3;
 const DOCUMENT_MODE: u32 = 0o755;
 const MAILDIR_MODE: u32 = 0o700;
 const NAME_MAX: usize = 255;
+const SET_ASIDE_SHOWN: usize = 20;
 const ERROR_POLICY: &str = "host.error.policy";
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_IO: &str = "host.error.io";
@@ -152,6 +154,51 @@ pub(crate) struct Contents {
     pub(crate) left_out_first: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) foreign: bool,
+    #[serde(default, skip_serializing_if = "SetAside::is_empty")]
+    pub(crate) set_aside: SetAside,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+pub(crate) struct SetAside {
+    count: u64,
+    first: Vec<String>,
+}
+
+impl SetAside {
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn add(&mut self, path: &Path) {
+        self.count += 1;
+        if self.first.len() < SET_ASIDE_SHOWN {
+            let path = tree::whole(path);
+            tracing::warn!(
+                path,
+                "a directory was in the way of a file or a link of a backup and is moved aside"
+            );
+            self.first.push(path);
+        }
+    }
+
+    pub(crate) fn told(&self) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        let first = self.first.join(", ");
+        let more = self.count - self.first.len() as u64;
+        let more = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        Some(format!(
+            "directories that were in the way of files or links of the backup: {}, kept with what is in them as {first}{more}",
+            self.count
+        ))
+    }
 }
 
 #[derive(Serialize)]
@@ -188,6 +235,13 @@ impl Unfit {
             Self::Strangers(_) => STRANGERS,
         }
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{text}")]
+struct Told {
+    text: String,
+    source: io::Error,
 }
 
 struct Claim {
@@ -234,6 +288,8 @@ impl<R: Read> Read for Rationed<'_, R> {
 
 struct Taking<'r> {
     root: OwnedFd,
+    site: &'r Path,
+    day: String,
     placement: Placement,
     dumps: BTreeMap<&'r str, &'r Path>,
     postgres: BTreeMap<&'r str, &'r Path>,
@@ -417,6 +473,7 @@ fn write(
             left_out: Some(left_out),
             left_out_first,
             foreign: false,
+            set_aside: SetAside::default(),
         },
         digest,
     ))
@@ -563,10 +620,13 @@ fn read(file: File, resolved: &Resolved, limits: Limits, is_foreign: bool) -> io
     let limits = if is_foreign { limits } else { limits.of_own() };
     let home = tree::open_dir(&resolved.home)?;
     let placement = Placement::of_account(&home, DOCUMENT_MODE, primary_group)?;
-    let root = tree::descend(&home, &resolved.root, Some(placement))?
+    let root = tree::descend(&home, &resolved.root, Some(placement))
+        .map_err(|error| told(&resolved.root, error))?
         .ok_or_else(|| io::Error::other("the document root could not be created"))?;
     let mut taking = Taking {
         root,
+        site: &resolved.root,
+        day: Utc::now().format("%Y-%m-%d").to_string(),
         placement,
         dumps: by_name(&resolved.dumps),
         postgres: by_name(&resolved.postgres),
@@ -583,34 +643,51 @@ fn read(file: File, resolved: &Resolved, limits: Limits, is_foreign: bool) -> io
             left_out: None,
             left_out_first: None,
             foreign: is_foreign,
+            set_aside: SetAside::default(),
         },
     };
-    let left = Cell::new(u64::MAX);
-    let mut archive = Archive::new(Rationed {
-        inner: Timed::new(zstd::Decoder::new(file)?, resolved.deadline),
-        left: &left,
-    });
-    let mut entries = archive.entries()?;
-    let mut taken = 0;
-    loop {
-        left.set(limits.names);
-        let Some(entry) = entries.next() else {
-            return Ok(taking.contents);
-        };
-        let mut entry = entry?;
-        left.set(u64::MAX);
-        if taken == limits.entries {
-            return Err(io::Error::other(format!(
-                "the archive holds more than {taken} entries"
-            )));
-        }
-        taken += 1;
-        taking.take(&mut entry)?;
-        io::copy(&mut entry, &mut io::sink())?;
+    match taking.take_all(file, resolved.deadline, limits) {
+        Ok(()) => Ok(taking.contents),
+        Err(error) => Err(match taking.contents.set_aside.told() {
+            Some(kept) => io::Error::new(
+                error.kind(),
+                Told {
+                    text: format!("{error}; {kept}"),
+                    source: error,
+                },
+            ),
+            None => error,
+        }),
     }
 }
 
 impl Taking<'_> {
+    fn take_all(&mut self, file: File, deadline: Instant, limits: Limits) -> io::Result<()> {
+        let left = Cell::new(u64::MAX);
+        let mut archive = Archive::new(Rationed {
+            inner: Timed::new(zstd::Decoder::new(file)?, deadline),
+            left: &left,
+        });
+        let mut entries = archive.entries()?;
+        let mut taken = 0;
+        loop {
+            left.set(limits.names);
+            let Some(entry) = entries.next() else {
+                return Ok(());
+            };
+            let mut entry = entry?;
+            left.set(u64::MAX);
+            if taken == limits.entries {
+                return Err(io::Error::other(format!(
+                    "the archive holds more than {taken} entries"
+                )));
+            }
+            taken += 1;
+            self.take(&mut entry)?;
+            io::copy(&mut entry, &mut io::sink())?;
+        }
+    }
+
     fn take<R: Read>(&mut self, entry: &mut Entry<'_, R>) -> io::Result<()> {
         let kind = entry.header().entry_type();
         if kind == EntryType::GNUSparse {
@@ -641,12 +718,20 @@ impl Taking<'_> {
             }
             [section, rest @ ..] if *section == FILES_DIR && !rest.is_empty() => {
                 let relative: PathBuf = rest.iter().collect();
-                if tree::unpack(entry, &self.root, &relative, self.placement, room)? {
+                let place = self.site.join(&relative);
+                let mut aside = Aside::on(&self.day);
+                let (root, placement) = (&self.root, self.placement);
+                let unpacked = tree::unpack(entry, root, &relative, placement, room, &mut aside);
+                if let Some(name) = aside.name {
+                    self.contents.set_aside.add(&place.with_file_name(name));
+                }
+                if unpacked.map_err(|error| told(&place, error))? {
                     self.contents.files += 1;
                 }
             }
             [section, file] if *section == DATABASES_DIR && kind == EntryType::Regular => {
-                let dumped = extract_dump(entry, file, DUMP_SUFFIX, &self.dumps, room)?;
+                let dumped = extract_dump(entry, file, DUMP_SUFFIX, &self.dumps, room)
+                    .map_err(|error| told(&path, error))?;
                 if let Some(database) = dumped
                     && !self.contents.databases.contains(&database)
                 {
@@ -654,7 +739,8 @@ impl Taking<'_> {
                 }
             }
             [section, file] if *section == POSTGRES_DIR && kind == EntryType::Regular => {
-                let dumped = extract_dump(entry, file, POSTGRES_SUFFIX, &self.postgres, room)?;
+                let dumped = extract_dump(entry, file, POSTGRES_SUFFIX, &self.postgres, room)
+                    .map_err(|error| told(&path, error))?;
                 if let Some(database) = dumped {
                     let size = self.sizes.get(&database).copied().ok_or_else(|| {
                         io::Error::other(format!(
@@ -667,10 +753,20 @@ impl Taking<'_> {
                 }
             }
             [section, address, rest @ ..] if *section == MAIL_DIR && !rest.is_empty() => {
-                if let Some((maildir, placement)) = self.maildir(address)? {
-                    let relative: PathBuf = rest.iter().collect();
-                    tree::unpack(entry, maildir, &relative, *placement, room)?;
+                let day = self.day.clone();
+                let mut aside = Aside::on(&day);
+                let unpacked = match self.maildir(address) {
+                    Ok(None) => return Ok(()),
+                    Ok(Some((maildir, placement))) => {
+                        let relative: PathBuf = rest.iter().collect();
+                        tree::unpack(entry, maildir, &relative, *placement, room, &mut aside)
+                    }
+                    Err(error) => Err(error),
+                };
+                if let Some(name) = aside.name {
+                    self.contents.set_aside.add(&path.with_file_name(name));
                 }
+                unpacked.map_err(|error| told(&path, error))?;
             }
             _ => {}
         }
@@ -874,6 +970,26 @@ fn unopened(path: &Path, name: &str, error: &io::Error) -> AgentOpError {
     }
 }
 
+fn told(place: &Path, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        Told {
+            text: format!("{}: {error}", tree::whole(place)),
+            source: error,
+        },
+    )
+}
+
+fn cause(mut error: &io::Error) -> &io::Error {
+    while let Some(told) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<Told>())
+    {
+        error = &told.source;
+    }
+    error
+}
+
 fn unfit(error: &io::Error) -> Option<&Unfit> {
     error.get_ref()?.downcast_ref()
 }
@@ -883,16 +999,17 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
         return AgentOpError::new(
             ERROR_TIMEOUT,
             format!(
-                "{} was not finished within the time the limit {LIMIT} of the agent gives it",
+                "{} was not finished within the time the limit {LIMIT} of the agent gives it: {error}",
                 path.display()
             ),
         );
     }
-    let key = if seal::refused(error) {
+    let cause = cause(error);
+    let key = if seal::refused(cause) {
         ERROR_POLICY
-    } else if room::lacking(error) {
+    } else if room::lacking(cause) {
         ERROR_NO_SPACE
-    } else if let Some(unfit) = unfit(error) {
+    } else if let Some(unfit) = unfit(cause) {
         unfit.key()
     } else {
         ERROR_IO
@@ -1279,7 +1396,7 @@ mod tests {
         let opened = || tree::open_file(&archive).unwrap();
         for is_foreign in [true, false] {
             let refused = read(opened(), &resolved, limits, is_foreign).unwrap_err();
-            assert!(room::lacking(&refused), "{refused}");
+            assert!(room::lacking(cause(&refused)), "{refused}");
             unchanged(&scope, "a disk that filled up after the copy");
         }
         let dumps = by_name(&resolved.dumps);
@@ -1292,7 +1409,7 @@ mod tests {
             room,
         )
         .unwrap_err();
-        assert!(room::lacking(&refused), "{refused}");
+        assert!(room::lacking(cause(&refused)), "{refused}");
         assert_eq!(fs::read_dir(scope.path("dumps")).unwrap().count(), 0);
         read(opened(), &resolved, LIMITS, false).unwrap();
     }
@@ -1508,6 +1625,96 @@ mod tests {
         assert_eq!(fs::read_dir(&next).unwrap().count(), 0);
         let letter = scope.path("maildirs/keel-panel-m1/Maildir/.Out/1.eml");
         assert_eq!(fs::read_to_string(letter).unwrap(), "hi");
+    }
+
+    fn blocked(path: &Path) {
+        fs::remove_file(path).unwrap();
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("own.txt"), "kept").unwrap();
+    }
+
+    #[test]
+    fn a_directory_in_the_way_of_a_file_or_a_link_is_kept_beside_it_and_named() {
+        let scope = Scope::new();
+        site(&scope);
+        let root = scope.path("www/keel-panel-alice/public_html");
+        symlink("releases/1", root.join("current")).unwrap();
+        pack(&scope, args()).unwrap();
+        for path in [
+            &root.join("current"),
+            &scope.path(INDEX),
+            &scope.path(MESSAGE),
+        ] {
+            blocked(path);
+        }
+
+        let unpacked = unpack(&scope, unsized_args()).unwrap();
+        assert_eq!(
+            fs::read_to_string(scope.path(INDEX)).unwrap(),
+            "<?php echo 1;"
+        );
+        assert_eq!(
+            fs::read_link(root.join("current")).unwrap(),
+            Path::new("releases/1")
+        );
+        assert!(fs::symlink_metadata(scope.path(MESSAGE)).unwrap().is_file());
+        let kept = &unpacked.set_aside;
+        assert_eq!((kept.count, kept.first.len()), (3, 3));
+        for (path, place, root) in [
+            (
+                &kept.first[0],
+                "public_html/current",
+                "www/keel-panel-alice",
+            ),
+            (
+                &kept.first[1],
+                "public_html/index.php",
+                "www/keel-panel-alice",
+            ),
+            (&kept.first[2], "mail/info@a.org/Maildir/cur/1.eml", ""),
+        ] {
+            let day = path.strip_prefix(place).unwrap();
+            assert!(day.starts_with(".before-restore-2"), "{path}");
+            if !root.is_empty() {
+                let own = scope.path(root).join(path).join("own.txt");
+                assert_eq!(fs::read_to_string(own).unwrap(), "kept");
+            }
+            assert!(kept.told().unwrap().contains(path.as_str()));
+        }
+
+        let again = serde_json::to_value(unpack(&scope, unsized_args()).unwrap()).unwrap();
+        assert!(again.get("setAside").is_none(), "{again}");
+        serde_json::from_value::<Contents>(again).unwrap();
+    }
+
+    #[test]
+    fn a_restore_that_stops_names_the_path_in_the_site_and_what_it_moved_aside() {
+        let scope = Scope::new();
+        site(&scope);
+        let root = scope.path("www/keel-panel-alice/public_html");
+        fs::create_dir(root.join("media")).unwrap();
+        fs::write(root.join("media/logo.svg"), "<svg/>").unwrap();
+        let coming = crafted(&scope, |builder| {
+            put(builder, "files/index.php", "new", 0);
+            put(builder, "files/media/logo.svg/x", "new", 0);
+        });
+        blocked(&scope.path(INDEX));
+        let stopped = unpack(&scope, coming).unwrap_err();
+        assert_eq!(stopped.key(), ERROR_IO);
+        for named in [
+            "public_html/media/logo.svg/x: ",
+            "public_html/index.php.before-restore-2",
+        ] {
+            assert!(stopped.detail().contains(named), "{}", stopped.detail());
+        }
+
+        let room = Room {
+            spare: u64::MAX,
+            ..ROOM
+        };
+        let full = room.left_on(tree::open_dir(&root).unwrap()).unwrap_err();
+        let full = told(Path::new("a"), told(Path::new("b"), full));
+        assert_eq!(failed(Path::new("c"), &full).key(), ERROR_NO_SPACE);
     }
 
     #[test]
