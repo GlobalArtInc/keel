@@ -4,11 +4,11 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use keel_kernel::backup::{
-    BackupError, Created, DataKey, Note, PASSPHRASE_VARIABLE, Passphrase, Request, Restore, Site,
-    Unfinished,
+    BackupError, Created, DataKey, FileKey, Note, PASSPHRASE_VARIABLE, Passphrase, Plan, Request,
+    Restore, Site, Unfinished, settle,
 };
 use keel_kernel::instance::SECRET_KEY_FILE;
-use keel_kernel::loader::{BootError, Sections};
+use keel_kernel::loader::{BootError, Graph, Sections};
 use keel_kernel::secret::Key;
 use keel_kernel::{Config, Storage};
 use keel_sdk::system::{BackupLeftOut, BackupManifest, RestoreFault};
@@ -161,55 +161,68 @@ impl Runtime {
             .iter()
             .map(|product| product.id.clone())
             .collect();
+        let graph = self.restored_graph(config, &enabled)?;
+        let frozen = graph
+            .init()
+            .map_err(BootError::from)
+            .map_err(Error::from)?
+            .freeze()
+            .map_err(BootError::from)
+            .map_err(Error::from)?;
+        let services = frozen.registry().services();
+        let site = Site::new(frozen.graph(), frozen.registry());
+        site.admits(manifest)?;
+        let ledgers = restore.ledgers()?;
+        let carried = [enabled, ledgers.disabled(&graph)].concat();
+        let wide = self
+            .restored_graph(config, &carried)?
+            .init()
+            .map_err(BootError::from)
+            .map_err(Error::from)?;
+        let plan = Plan::new(&ledgers, &graph, site.contributions(), &wide)?;
+        let archived_key = passphrase
+            .map(|passphrase| restore.secret_key(passphrase))
+            .transpose()?;
+        let former = Storage::connect(config).await.map_err(Error::from)?;
+        let replaced = async {
+            settle(&config.data_dir, &former).await?;
+            let host_key = match &archived_key {
+                Some(_) => None,
+                None => host_key(&config.data_dir)?,
+            };
+            let file_key = match (&archived_key, &host_key) {
+                (Some(key), _) => FileKey::Archived(key),
+                (None, Some(key)) => FileKey::Host(key),
+                (None, None) => FileKey::Absent,
+            };
+            restore.database(config, &former, &plan, file_key).await
+        }
+        .await;
+        let closed = former.close().await;
+        let replaced = replaced?;
+        if let Err(unkept) = Unfinished::replaced(&config.data_dir) {
+            tracing::error!(error = %unkept, "that the database is replaced could not be kept");
+        }
+        closed.map_err(Error::from)?;
         let storage = Storage::connect(config).await.map_err(Error::from)?;
         let outcome = async {
-            let graph = self
-                .composition(&enabled)?
-                .key(throwaway_key()?)
-                .sections(Sections::new(&config.file, config.sections.clone()))
-                .data_dir(config.data_dir.clone())
-                .resolve()
-                .map_err(Error::from)?;
-            let frozen = graph
-                .init()
-                .map_err(BootError::from)
-                .map_err(Error::from)?
-                .freeze()
-                .map_err(BootError::from)
-                .map_err(Error::from)?;
-            let site = Site::new(frozen.graph(), frozen.registry());
-            site.admits(manifest)?;
-            graph.migrate(&storage).await.map_err(Error::from)?;
-            let (file_key, secret_key) = match passphrase {
-                Some(passphrase) => {
-                    let key = restore.secret_key(passphrase)?;
-                    let path = restore.write_secret_key(&config.data_dir, &key)?;
-                    (Some(key), Some(path))
-                }
-                None => (host_key(&config.data_dir)?, None),
-            };
-            let loaded = restore
-                .database(storage.db(), file_key.as_ref(), site.contributions())
-                .await?;
-            if let Err(unkept) = Unfinished::replaced(&config.data_dir) {
-                tracing::error!(error = %unkept, "that the database is replaced could not be kept");
-            }
             let files = restore.files(&config.data_dir, &config.file)?;
             let sources = restore
                 .sources(
                     site.contributions(),
-                    frozen.registry().services(),
+                    services,
                     storage.db(),
                     &config.data_dir,
                 )
                 .await?;
+            let loaded = replaced.loaded;
             let note = Note {
                 archive: restore.archive().to_owned(),
                 at: site.now(),
                 keel: manifest.keel.clone(),
                 requested_by: requested_by.to_owned(),
-                products_before: loaded.products_before,
-                products_after: loaded.products_after,
+                products_before: replaced.products_before,
+                products_after: loaded.products,
                 data_key: match loaded.data_key {
                     DataKey::Kept => "kept",
                     DataKey::Dropped => "dropped",
@@ -228,12 +241,25 @@ impl Runtime {
                 config_left_out: manifest.left_out.clone(),
                 files_written: files.etc.written.len() + files.data.written.len(),
                 sources_skipped: sources.skipped,
-                secret_key,
+                secret_key: replaced.secret_key,
             })
         }
         .await;
         storage.close().await.map_err(Error::from)?;
         outcome
+    }
+
+    fn restored_graph(
+        &self,
+        config: &Config,
+        products: &[String],
+    ) -> Result<Graph, BackupCliError> {
+        let composition = self
+            .composition(products)?
+            .key(throwaway_key()?)
+            .sections(Sections::new(&config.file, config.sections.clone()))
+            .data_dir(config.data_dir.clone());
+        Ok(composition.resolve().map_err(Error::from)?)
     }
 
     fn check_bundles(&self, manifest: &BackupManifest) -> Result<(), BackupError> {

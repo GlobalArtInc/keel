@@ -2,7 +2,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, 
 
 use super::composition::Graph;
 use crate::migrations;
-use crate::storage::{Storage, StorageError};
+use crate::storage::{MigrationLock, Storage, StorageError};
 
 pub const ACTIVE: &str = "active";
 pub const ORPHANED: &str = "orphaned";
@@ -31,7 +31,7 @@ pub enum MigrateError {
 impl Graph {
     pub async fn migrate(&self, storage: &Storage) -> Result<Migrated, MigrateError> {
         let lock = storage.lock_migrations().await?;
-        let result = self.migrate_locked(storage).await;
+        let result = self.migrate_held(storage, &lock).await;
         lock.release().await;
         let migrated = result?;
         tracing::info!(
@@ -43,7 +43,11 @@ impl Graph {
         Ok(migrated)
     }
 
-    async fn migrate_locked(&self, storage: &Storage) -> Result<Migrated, MigrateError> {
+    pub(crate) async fn migrate_held(
+        &self,
+        storage: &Storage,
+        _held: &MigrationLock,
+    ) -> Result<Migrated, MigrateError> {
         let mut migrated = Migrated {
             kernel: storage.apply(&migrations::KERNEL).await?,
             ..Migrated::default()

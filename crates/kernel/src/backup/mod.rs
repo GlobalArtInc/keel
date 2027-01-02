@@ -1,8 +1,10 @@
 mod archive;
 mod dump;
 mod files;
+mod identity;
 mod manifest;
 mod prechange;
+mod replay;
 mod restore;
 mod retention;
 mod seal;
@@ -17,14 +19,18 @@ use keel_sdk::KeelError;
 use keel_sdk::sea_orm::sqlx;
 use keel_types::ErrorCode;
 
+use crate::loader::MigrateError;
 use crate::secret::KeyError;
+use crate::storage::StorageError;
 
 pub use archive::read_manifest;
 pub use dump::DataKey;
 pub use files::KEPT_SUFFIX;
+pub use identity::settle;
 pub use manifest::compatible;
 pub use prechange::{MANIFEST as DUMP_MANIFEST, PreChange};
-pub use restore::{Note, Request, Restore};
+pub use replay::Ledgers;
+pub use restore::{FileKey, Note, Plan, Request, Restore};
 pub use seal::{FILE as SEALED_KEY_FILE, PASSPHRASE_VARIABLE, Passphrase, SealedKey};
 pub use service::{Created, DIRECTORY, Handle, Site};
 pub use unfinished::Unfinished;
@@ -84,6 +90,14 @@ pub enum BackupError {
     },
     #[error("the archive names the product {id}, which this binary does not carry; it carries {}", carried(.known))]
     Bundle { id: String, known: Vec<String> },
+    #[error(
+        "the archive records the migration {migration} of the module {module}, which this binary does not carry"
+    )]
+    Schema { module: String, migration: String },
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error(transparent)]
+    Migrate(#[from] MigrateError),
     #[error("the passphrase does not open the sealed secret key of the archive")]
     Passphrase,
     #[error("the archive carries no secret key; a backup taken with --with-secret-key does")]
@@ -126,11 +140,12 @@ impl From<BackupError> for KeelError {
                     .param("reason", text)
                     .source(error)
             }
-            BackupError::Entry { .. } | BackupError::NoSecretKey | BackupError::Passphrase => {
-                KeelError::with_key(ErrorCode::Validation, ERROR_ARCHIVE)
-                    .param("reason", text)
-                    .source(error)
-            }
+            BackupError::Entry { .. }
+            | BackupError::Schema { .. }
+            | BackupError::NoSecretKey
+            | BackupError::Passphrase => KeelError::with_key(ErrorCode::Validation, ERROR_ARCHIVE)
+                .param("reason", text)
+                .source(error),
             BackupError::Exists { path } => KeelError::conflict(ERROR_EXISTS)
                 .param("path", path.display().to_string())
                 .source(error),

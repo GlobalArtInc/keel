@@ -1,20 +1,25 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use keel_sdk::BackupSource;
 use keel_sdk::runtime::{Contributions, Services};
 use keel_sdk::sea_orm::DatabaseConnection;
 use keel_sdk::system::BackupManifest;
+use keel_sdk::{BackupSource, ModuleDef};
 use keel_types::Id;
 use serde::{Deserialize, Serialize};
 
+use super::replay::{self, Ledgers, Replay};
 use super::sources::SourcesRestored;
-use super::{BackupError, archive, dump, files, seal, service, sources};
+use super::{BackupError, archive, dump, files, identity, seal, service, sources};
+use crate::config::Config;
 use crate::instance::SECRET_KEY_FILE;
+use crate::loader::{Graph, Initialised};
 use crate::secret::Key;
+use crate::storage::{MigrationLock, Storage};
 
 pub const REQUEST_FILE: &str = "restore.request";
 
@@ -155,6 +160,66 @@ pub struct FilesRestored {
     pub data: files::Restored,
 }
 
+pub struct Plan<'a> {
+    graph: &'a Graph,
+    dormant: Vec<&'static ModuleDef>,
+    replay: Replay,
+    forget: BTreeSet<(String, String)>,
+}
+
+impl<'a> Plan<'a> {
+    pub fn new(
+        ledgers: &Ledgers,
+        graph: &'a Graph,
+        contributions: &Contributions,
+        wide: &Initialised,
+    ) -> Result<Self, BackupError> {
+        let dormant = ledgers.dormant(graph, wide.graph());
+        let replay = Replay::new(ledgers, graph.modules().iter().chain(&dormant).copied())?;
+        let forget = contributions
+            .of::<BackupSource>()
+            .chain(wide.contributed::<BackupSource>())
+            .flat_map(|source| source.forgotten().iter().cloned())
+            .collect();
+        Ok(Self {
+            graph,
+            dormant,
+            replay,
+            forget,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum FileKey<'a> {
+    Archived(&'a Key),
+    Host(&'a Key),
+    Absent,
+}
+
+impl<'a> FileKey<'a> {
+    fn any(self) -> Option<&'a Key> {
+        match self {
+            Self::Archived(key) | Self::Host(key) => Some(key),
+            Self::Absent => None,
+        }
+    }
+
+    fn archived(self) -> Option<&'a Key> {
+        match self {
+            Self::Archived(key) => Some(key),
+            Self::Host(_) | Self::Absent => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    pub loaded: dump::Loaded,
+    pub products_before: Vec<String>,
+    pub secret_key: Option<PathBuf>,
+}
+
 #[derive(Debug)]
 pub struct Restore {
     archive: PathBuf,
@@ -217,34 +282,86 @@ impl Restore {
         sealed.open(passphrase)
     }
 
-    pub fn write_secret_key(&self, data_dir: &Path, key: &Key) -> Result<PathBuf, BackupError> {
-        let path = data_dir.join(SECRET_KEY_FILE);
-        files::write_whole(
-            &path,
-            format!("{}\n", key.to_hex()).as_bytes(),
-            SECRET_KEY_MODE,
-        )?;
-        Ok(path)
+    pub fn ledgers(&self) -> Result<Ledgers, BackupError> {
+        Ledgers::read(
+            &self.archive,
+            &self.staging.join(archive::DB_DIR),
+            &self.manifest.tables,
+        )
     }
 
     pub async fn database(
         &self,
-        db: &DatabaseConnection,
+        config: &Config,
+        live: &Storage,
+        plan: &Plan<'_>,
+        file_key: FileKey<'_>,
+    ) -> Result<Replaced, BackupError> {
+        let mut lock = live.lock_migrations().await?;
+        let outcome = self.replace(config, live, &mut lock, plan, file_key).await;
+        if outcome.is_err() {
+            if let Err(error) = Storage::discard_stage(&mut lock).await {
+                tracing::warn!(error = %error, "the next start removes it");
+            }
+            if let Err(error) = identity::settle_held(&config.data_dir, live.db()).await {
+                tracing::warn!(error = %error, "the next start tries again");
+            }
+        }
+        lock.release().await;
+        outcome
+    }
+
+    async fn replace(
+        &self,
+        config: &Config,
+        live: &Storage,
+        lock: &mut MigrationLock,
+        plan: &Plan<'_>,
+        file_key: FileKey<'_>,
+    ) -> Result<Replaced, BackupError> {
+        let products_before = dump::enabled_products(live.db()).await?;
+        let stage = Storage::stage(config, lock).await?;
+        let built = async {
+            let loaded = self.build(&stage, lock, plan, file_key.any()).await?;
+            let archived = file_key.archived();
+            identity::prepare(&config.data_dir, &self.archive, stage.db(), archived).await?;
+            Ok::<_, BackupError>(loaded)
+        }
+        .await;
+        let closed = stage.close().await;
+        let loaded = built?;
+        closed?;
+        Storage::promote(lock).await?;
+        identity::install(&config.data_dir)?;
+        Ok(Replaced {
+            loaded,
+            products_before,
+            secret_key: file_key
+                .archived()
+                .map(|_| config.data_dir.join(SECRET_KEY_FILE)),
+        })
+    }
+
+    async fn build(
+        &self,
+        stage: &Storage,
+        lock: &MigrationLock,
+        plan: &Plan<'_>,
         file_key: Option<&Key>,
-        contributions: &Contributions,
     ) -> Result<dump::Loaded, BackupError> {
-        let forget: Vec<(String, String)> = contributions
-            .of::<BackupSource>()
-            .flat_map(|source| source.forgotten().iter().cloned())
-            .collect();
-        dump::load(
-            db,
-            &self.staging.join(archive::DB_DIR),
-            &self.manifest.tables,
-            file_key,
-            &forget,
-        )
-        .await
+        plan.replay.bring_up(stage).await?;
+        let dir = self.staging.join(archive::DB_DIR);
+        let loaded = dump::load(stage.db(), &dir, &self.manifest.tables, file_key).await?;
+        plan.replay.let_go(stage).await?;
+        plan.graph.migrate_held(stage, lock).await?;
+        for def in &plan.dormant {
+            if let Some(catalogue) = def.migrations {
+                let applied = stage.apply(catalogue).await;
+                applied.map_err(replay::failed(def.id))?;
+            }
+        }
+        dump::forget(stage.db(), &plan.forget).await?;
+        Ok(loaded)
     }
 
     pub fn files(&self, data_dir: &Path, config_file: &Path) -> Result<FilesRestored, BackupError> {

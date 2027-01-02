@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use keel_sdk::migrator::{self, Migrations};
+use keel_sdk::migrator::{self, Marking, Migrations};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbErr, TransactionTrait,
 };
@@ -12,7 +12,13 @@ pub mod lock;
 
 pub use lock::{MigrationLock, SessionLocks};
 
+pub const STAGE: &str = "keel_restore";
+
 const POOL_SIZE: u32 = 20;
+const STAGE_POOL: Pool = Pool {
+    max_connections: 4,
+    idle_timeout: None,
+};
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +61,16 @@ pub enum StorageError {
         #[source]
         source: DbErr,
     },
+    #[error("could not remove the schema \"{STAGE}\", which a restore left: {source}")]
+    Discard {
+        #[source]
+        source: DbErr,
+    },
+    #[error("could not put the restored schema in the place of \"{SCHEMA}\": {source}")]
+    Promote {
+        #[source]
+        source: DbErr,
+    },
     #[error("migrations failed: {0}")]
     Migration(#[from] migrator::Error),
     #[error("the migration task ended early: {0}")]
@@ -69,7 +85,28 @@ impl Storage {
     }
 
     pub async fn connect_with(config: &Config, pool: Pool) -> Result<Self, StorageError> {
-        let schema = SCHEMA.to_owned();
+        Self::open(config, pool, SCHEMA).await
+    }
+
+    pub async fn stage(config: &Config, lock: &mut MigrationLock) -> Result<Self, StorageError> {
+        Self::discard_stage(lock).await?;
+        Self::open(config, STAGE_POOL, STAGE).await
+    }
+
+    pub async fn discard_stage(lock: &mut MigrationLock) -> Result<bool, StorageError> {
+        lock.drop_schema(STAGE)
+            .await
+            .map_err(|source| StorageError::Discard { source })
+    }
+
+    pub async fn promote(lock: &mut MigrationLock) -> Result<(), StorageError> {
+        lock.replace_schema(SCHEMA, STAGE)
+            .await
+            .map_err(|source| StorageError::Promote { source })
+    }
+
+    async fn open(config: &Config, pool: Pool, schema: &str) -> Result<Self, StorageError> {
+        let schema = schema.to_owned();
         let mut options = ConnectOptions::new(config.database.expose());
         options
             .max_connections(pool.max_connections)
@@ -104,7 +141,15 @@ impl Storage {
     }
 
     pub async fn migrate(&self) -> Result<Vec<String>, StorageError> {
-        let lock = self.lock_migrations().await?;
+        let mut lock = self.lock_migrations().await?;
+        match Self::discard_stage(&mut lock).await {
+            Ok(false) => {}
+            Ok(true) => tracing::warn!(
+                schema = STAGE,
+                "removed what a restore that did not finish had loaded"
+            ),
+            Err(error) => tracing::warn!(error = %error, "the next start tries again"),
+        }
         let applied = self.apply(&migrations::KERNEL).await?;
         lock.release().await;
         tracing::info!(
@@ -116,11 +161,41 @@ impl Storage {
     }
 
     pub async fn apply(&self, catalogue: &'static Migrations) -> Result<Vec<String>, StorageError> {
+        self.blocking(move |db| async move { catalogue.apply(&db).await })
+            .await
+    }
+
+    pub(crate) async fn mark(
+        &self,
+        catalogue: &'static Migrations,
+        name: &str,
+    ) -> Result<(), StorageError> {
+        let name = name.to_owned();
+        self.blocking(
+            move |db| async move { catalogue.mark(&db, Marking::One(&name)).await.map(drop) },
+        )
+        .await
+    }
+
+    pub(crate) async fn unmark(
+        &self,
+        catalogue: &'static Migrations,
+        name: &str,
+    ) -> Result<(), StorageError> {
+        let name = name.to_owned();
+        self.blocking(move |db| async move { catalogue.unmark(&db, &name).await })
+            .await
+    }
+
+    async fn blocking<T, F, Fut>(&self, work: F) -> Result<T, StorageError>
+    where
+        T: Send + 'static,
+        F: FnOnce(DatabaseConnection) -> Fut + Send + 'static,
+        Fut: Future<Output = migrator::Result<T>>,
+    {
         let db = self.db.clone();
         let handle = tokio::runtime::Handle::current();
-        let applied =
-            tokio::task::spawn_blocking(move || handle.block_on(catalogue.apply(&db))).await??;
-        Ok(applied)
+        Ok(tokio::task::spawn_blocking(move || handle.block_on(work(db))).await??)
     }
 
     pub async fn close(self) -> Result<(), StorageError> {

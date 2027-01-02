@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::{BackupError, files};
 use crate::instance::{KV_INSTANCE_KEY, KV_SECRET_KEY};
 use crate::migrations::LEDGER;
+use crate::products;
 use crate::secret::{Key, Sealed};
 
 const TABLE_EXTENSION: &str = "copy";
@@ -24,8 +25,8 @@ const TABLES: &str = "SELECT table_name::text FROM information_schema.tables WHE
 const COLUMNS: &str = "SELECT column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND is_generated = 'NEVER' ORDER BY ordinal_position";
 const SEQUENCED: &str = "SELECT column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND (is_identity = 'YES' OR column_default LIKE 'nextval(%') ORDER BY ordinal_position";
 const FOREIGN_KEYS: &str = "SELECT child.relname::text, parent.relname::text FROM pg_constraint c JOIN pg_class child ON child.oid = c.conrelid JOIN pg_class parent ON parent.oid = c.confrelid JOIN pg_namespace n ON n.oid = child.relnamespace WHERE c.contype = 'f' AND n.nspname = current_schema()";
-const PRODUCTS: &str = "SELECT value::text FROM keel_kv WHERE key = 'products'";
-const SECRET_KEY: &str = "SELECT value::text FROM keel_kv WHERE key = $1";
+const KV_EXISTS: &str = "SELECT to_regclass('keel_kv') IS NOT NULL";
+const VALUE: &str = "SELECT value::text FROM keel_kv WHERE key = $1";
 const DROP_SECRET_KEY: &str = "DELETE FROM keel_kv WHERE key = $1";
 const BEGIN_SNAPSHOT: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 const BEGIN: &str = "BEGIN";
@@ -56,13 +57,11 @@ pub enum DataKey {
 pub struct Loaded {
     pub loaded: Vec<(String, u64)>,
     pub skipped: Vec<String>,
-    pub truncated: Vec<String>,
-    pub products_before: Vec<String>,
-    pub products_after: Vec<String>,
+    pub products: Vec<String>,
     pub data_key: DataKey,
 }
 
-fn is_ledger(table: &str) -> bool {
+pub(super) fn is_ledger(table: &str) -> bool {
     table == LEDGER
         || (table.starts_with(&format!("{LEDGER_PREFIX}_")) && !table.ends_with(CHECKSUM_SUFFIX))
 }
@@ -71,7 +70,7 @@ fn is_ledger_owned(table: &str) -> bool {
     table.starts_with(LEDGER_PREFIX)
 }
 
-fn file_of(dir: &Path, table: &str) -> PathBuf {
+pub(super) fn file_of(dir: &Path, table: &str) -> PathBuf {
     dir.join(format!("{table}.{TABLE_EXTENSION}"))
 }
 
@@ -103,12 +102,7 @@ pub async fn write(db: &DatabaseConnection, dir: &Path) -> Result<Dumped, Backup
 }
 
 async fn copy_all(conn: &mut PgConnection, dir: &Path) -> Result<Dumped, BackupError> {
-    let schema: String = sqlx::query(SCHEMA)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(sql("read the schema"))?
-        .try_get(0)
-        .map_err(sql("read the schema"))?;
+    let schema = schema_of(conn).await?;
     let names = table_names(conn).await?;
     let mut tables = Vec::with_capacity(names.len());
     let mut ledgers = BTreeMap::new();
@@ -125,6 +119,15 @@ async fn copy_all(conn: &mut PgConnection, dir: &Path) -> Result<Dumped, BackupE
         tables,
         ledgers,
     })
+}
+
+async fn schema_of(conn: &mut PgConnection) -> Result<String, BackupError> {
+    sqlx::query(SCHEMA)
+        .fetch_one(conn)
+        .await
+        .map_err(sql("read the schema"))?
+        .try_get(0)
+        .map_err(sql("read the schema"))
 }
 
 async fn table_names(conn: &mut PgConnection) -> Result<Vec<String>, BackupError> {
@@ -215,25 +218,67 @@ pub async fn load(
     dir: &Path,
     tables: &[BackupTable],
     file_key: Option<&Key>,
-    forget: &[(String, String)],
 ) -> Result<Loaded, BackupError> {
     let mut held = acquire(db).await?;
     let conn: &mut PgConnection = &mut held;
+    begin(conn).await?;
+    let loaded = copy_all_in(conn, dir, tables, file_key).await;
+    end(conn, loaded).await
+}
+
+pub async fn forget(
+    db: &DatabaseConnection,
+    columns: &BTreeSet<(String, String)>,
+) -> Result<(), BackupError> {
+    let mut held = acquire(db).await?;
+    let conn: &mut PgConnection = &mut held;
+    begin(conn).await?;
+    let forgotten = forget_all(conn, columns).await;
+    end(conn, forgotten).await
+}
+
+pub async fn stored(db: &DatabaseConnection, key: &str) -> Result<Option<String>, BackupError> {
+    let step = "look for keel_kv";
+    let mut held = acquire(db).await?;
+    let exists: bool = sqlx::query(KV_EXISTS)
+        .fetch_one(&mut *held)
+        .await
+        .map_err(sql(step))?
+        .try_get(0)
+        .map_err(sql(step))?;
+    if exists {
+        value_of(&mut held, key).await
+    } else {
+        Ok(None)
+    }
+}
+
+pub async fn enabled_products(db: &DatabaseConnection) -> Result<Vec<String>, BackupError> {
+    Ok(product_ids(stored(db, products::KEY).await?))
+}
+
+async fn begin(conn: &mut PgConnection) -> Result<(), BackupError> {
     sqlx::query(BEGIN)
-        .execute(&mut *conn)
+        .execute(conn)
         .await
         .map_err(sql("begin the restore"))?;
-    let loaded = copy_all_in(conn, dir, tables, file_key, forget).await;
-    match loaded {
-        Ok(loaded) => {
+    Ok(())
+}
+
+async fn end<T>(
+    conn: &mut PgConnection,
+    outcome: Result<T, BackupError>,
+) -> Result<T, BackupError> {
+    match outcome {
+        Ok(value) => {
             sqlx::query(COMMIT)
-                .execute(&mut *conn)
+                .execute(conn)
                 .await
                 .map_err(sql("commit the restore"))?;
-            Ok(loaded)
+            Ok(value)
         }
         Err(error) => {
-            let _ = sqlx::query(ROLLBACK).execute(&mut *conn).await;
+            let _ = sqlx::query(ROLLBACK).execute(conn).await;
             Err(error)
         }
     }
@@ -244,31 +289,16 @@ async fn copy_all_in(
     dir: &Path,
     tables: &[BackupTable],
     file_key: Option<&Key>,
-    forget: &[(String, String)],
 ) -> Result<Loaded, BackupError> {
-    let schema: String = sqlx::query(SCHEMA)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(sql("read the schema"))?
-        .try_get(0)
-        .map_err(sql("read the schema"))?;
-    let products_before = products_of(conn).await?;
+    let schema = schema_of(conn).await?;
     let existing: BTreeSet<String> = table_names(conn).await?.into_iter().collect();
-    let truncated: Vec<String> = existing
+    let seeded: Vec<String> = existing
         .iter()
         .filter(|table| !is_ledger_owned(table))
-        .cloned()
+        .map(|table| format!("{}.{}", quote(&schema), quote(table)))
         .collect();
-    if !truncated.is_empty() {
-        let statement = format!(
-            "TRUNCATE {}",
-            truncated
-                .iter()
-                .map(|table| format!("{}.{}", quote(&schema), quote(table)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        sqlx::query(&statement)
+    if !seeded.is_empty() {
+        sqlx::query(&format!("TRUNCATE {}", seeded.join(", ")))
             .execute(&mut *conn)
             .await
             .map_err(sql("truncate the tables"))?;
@@ -292,21 +322,28 @@ async fn copy_all_in(
         realign_sequences(conn, &schema, &table.name).await?;
         loaded.push((table.name.clone(), rows));
     }
-    for (table, column) in forget {
-        if existing.contains(table) {
-            forget_column(conn, &schema, table, column).await?;
-        }
-    }
-    let products_after = products_of(conn).await?;
+    let enabled = product_ids(value_of(conn, products::KEY).await?);
     let data_key = reconcile_data_key(conn, file_key).await?;
     Ok(Loaded {
         loaded,
         skipped,
-        truncated,
-        products_before,
-        products_after,
+        products: enabled,
         data_key,
     })
+}
+
+async fn forget_all(
+    conn: &mut PgConnection,
+    columns: &BTreeSet<(String, String)>,
+) -> Result<(), BackupError> {
+    let schema = schema_of(conn).await?;
+    let existing = table_names(conn).await?;
+    for (table, column) in columns {
+        if existing.contains(table) {
+            forget_column(conn, &schema, table, column).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn forget_column(
@@ -359,39 +396,40 @@ async fn realign_sequences(
     Ok(())
 }
 
-async fn products_of(conn: &mut PgConnection) -> Result<Vec<String>, BackupError> {
-    let row = sqlx::query(PRODUCTS)
-        .fetch_optional(&mut *conn)
+async fn value_of(conn: &mut PgConnection, key: &str) -> Result<Option<String>, BackupError> {
+    let step = format!("read {key} of keel_kv");
+    sqlx::query(VALUE)
+        .bind(key)
+        .fetch_optional(conn)
         .await
-        .map_err(sql("read the enabled products"))?;
-    let Some(row) = row else {
-        return Ok(Vec::new());
-    };
-    let text: String = row.try_get(0).map_err(sql("read the enabled products"))?;
-    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-    Ok(value
+        .map_err(sql(&step))?
+        .map(|row| row.try_get(0))
+        .transpose()
+        .map_err(sql(&step))
+}
+
+fn product_ids(stored: Option<String>) -> Vec<String> {
+    let value: serde_json::Value = stored
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    value
         .as_object()
         .map(|set| set.keys().cloned().collect())
-        .unwrap_or_default())
+        .unwrap_or_default()
+}
+
+pub fn opens(key: &Key, sealed: &str) -> bool {
+    serde_json::from_str::<Sealed>(sealed).is_ok_and(|sealed| key.open(&sealed).is_ok())
 }
 
 async fn reconcile_data_key(
     conn: &mut PgConnection,
     file_key: Option<&Key>,
 ) -> Result<DataKey, BackupError> {
-    let row = sqlx::query(SECRET_KEY)
-        .bind(KV_SECRET_KEY)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(sql("read the wrapped data key"))?;
-    let Some(row) = row else {
+    let Some(sealed) = value_of(conn, KV_SECRET_KEY).await? else {
         return Ok(DataKey::Absent);
     };
-    let text: String = row.try_get(0).map_err(sql("read the wrapped data key"))?;
-    let opens = file_key.is_some_and(|key| {
-        serde_json::from_str::<Sealed>(&text).is_ok_and(|sealed| key.open(&sealed).is_ok())
-    });
-    if opens {
+    if file_key.is_some_and(|key| opens(key, &sealed)) {
         return Ok(DataKey::Kept);
     }
     for key in [KV_SECRET_KEY, KV_INSTANCE_KEY] {
@@ -563,8 +601,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_forgotten_column_takes_its_default_after_the_load_and_a_refused_one_rolls_the_load_back()
-     {
+    async fn a_forgotten_column_takes_its_default_and_a_refused_one_leaves_every_column_as_it_was()
+    {
         use keel_sdk::sea_orm::ConnectionTrait;
 
         let test = keel_testkit::TestDatabase::create().await;
@@ -584,47 +622,28 @@ mod tests {
         let dumped = write(db, dir.path()).await.unwrap();
         let pair = |table: &str, column: &str| (table.to_owned(), column.to_owned());
 
-        let loaded = load(
-            db,
-            dir.path(),
-            &dumped.tables,
-            None,
-            &[
-                pair("probe_zone", "digest"),
-                pair("probe_zone", "served"),
-                pair("probe_gone", "digest"),
-            ],
-        )
-        .await
-        .unwrap();
+        let loaded = load(db, dir.path(), &dumped.tables, None).await.unwrap();
         assert!(
             loaded
                 .loaded
                 .iter()
                 .any(|(table, rows)| table == "probe_zone" && *rows == 2)
         );
-        assert_eq!(values(db).await, ["a - false kept", "b - false also kept"]);
-
-        db.execute_unprepared("UPDATE probe_zone SET note = 'changed' WHERE id = 'a'")
-            .await
-            .unwrap();
-        let error = load(
-            db,
-            dir.path(),
-            &dumped.tables,
-            None,
-            &[pair("probe_zone", "digest"), pair("probe_zone", "note")],
-        )
-        .await
-        .unwrap_err();
+        let refused = BTreeSet::from([pair("probe_zone", "digest"), pair("probe_zone", "note")]);
+        let error = forget(db, &refused).await.unwrap_err();
         assert!(
             matches!(&error, BackupError::Database { step, .. } if step == "forget probe_zone.note"),
             "{error}"
         );
-        assert_eq!(
-            values(db).await,
-            ["a - false changed", "b - false also kept"]
-        );
+        assert_eq!(values(db).await, ["a d1 true kept", "b - true also kept"]);
+
+        let forgotten = BTreeSet::from([
+            pair("probe_zone", "digest"),
+            pair("probe_zone", "served"),
+            pair("probe_gone", "digest"),
+        ]);
+        forget(db, &forgotten).await.unwrap();
+        assert_eq!(values(db).await, ["a - false kept", "b - false also kept"]);
         storage.close().await.unwrap();
         test.finish().await;
     }

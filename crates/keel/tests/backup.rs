@@ -396,6 +396,17 @@ fn raw_manifest_of(archive: &Path) -> Value {
 }
 
 fn with_edition(archive: &Path, out: &Path, edition: &str) {
+    rewritten(archive, out, |path, bytes| {
+        if path != Path::new("manifest.json") {
+            return bytes;
+        }
+        let mut manifest: Value = serde_json::from_slice(&bytes).expect("the manifest parses");
+        manifest["products"][0]["edition"] = json!(edition);
+        serde_json::to_vec(&manifest).expect("the manifest is written")
+    });
+}
+
+fn rewritten(archive: &Path, out: &Path, change: impl Fn(&Path, Vec<u8>) -> Vec<u8>) {
     let decoder = zstd::Decoder::new(std::fs::File::open(archive).expect("the archive opens"))
         .expect("a zstd stream");
     let mut source = tar::Archive::new(decoder);
@@ -408,12 +419,8 @@ fn with_edition(archive: &Path, out: &Path, edition: &str) {
         let path = entry.path().expect("a path").into_owned();
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes).expect("the entry reads");
-        if path == Path::new("manifest.json") {
-            let mut manifest: Value = serde_json::from_slice(&bytes).expect("the manifest parses");
-            manifest["products"][0]["edition"] = json!(edition);
-            bytes = serde_json::to_vec(&manifest).expect("the manifest is written");
-            header.set_size(bytes.len() as u64);
-        }
+        let bytes = change(&path, bytes);
+        header.set_size(bytes.len() as u64);
         header.set_cksum();
         copy.append_data(&mut header, &path, bytes.as_slice())
             .expect("the entry is copied");
@@ -1144,6 +1151,164 @@ async fn a_restore_that_fails_is_told_after_the_start_and_is_not_tried_again() {
             .expect("the target starts");
         assert!(!unfinished.exists(), "a restore that ended is not told");
         running.stop().await.expect("the target stops");
+    }
+    target.finish().await;
+    source.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_data_of_a_disabled_product_comes_back_with_the_product_still_disabled() {
+    let source = site().await;
+    let runtime = source.runtime();
+    let done = source
+        .cli(runtime.clone(), &["product", "enable", "probe"])
+        .await;
+    assert_eq!(done, ExitCode::SUCCESS);
+    let running = runtime
+        .start(&source.config)
+        .await
+        .expect("the source starts");
+    enrol_alice(&running).await;
+    running.stop().await.expect("the source stops");
+    let archive = source.archive("disabled.tar.zst");
+    for args in [
+        ["product", "disable", "probe"],
+        ["backup", "--out", archive.to_str().expect("utf-8")],
+    ] {
+        let done = source.cli(runtime.clone(), &args).await;
+        assert_eq!(done, ExitCode::SUCCESS, "{args:?}");
+    }
+
+    let target = site().await;
+    let done = target
+        .cli(
+            runtime.clone(),
+            &["restore", archive.to_str().expect("utf-8")],
+        )
+        .await;
+    assert_eq!(done, ExitCode::SUCCESS);
+    assert_eq!(titles_of(&target).await, ["alpha", "beta"]);
+    assert_eq!(
+        target
+            .database
+            .rows("SELECT state FROM keel_module WHERE id = 'probe'")
+            .await,
+        ["orphaned"]
+    );
+    let restored = runtime
+        .start(&target.config)
+        .await
+        .expect("the target starts");
+    assert!(restored.products().is_empty(), "{:?}", restored.products());
+    restored.stop().await.expect("the target stops");
+    target.finish().await;
+    source.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_that_cannot_load_the_rows_leaves_the_secret_key_and_the_data_of_the_panel() {
+    let site = site().await;
+    let runtime = site.runtime();
+    let done = site
+        .cli(runtime.clone(), &["product", "enable", "probe"])
+        .await;
+    assert_eq!(done, ExitCode::SUCCESS);
+    let running = runtime.start(&site.config).await.expect("the site starts");
+    enrol_alice(&running).await;
+    running.stop().await.expect("the site stops");
+    let archive = site.archive("whole.tar.zst");
+    let sealed = ["--with-secret-key", "--passphrase", PASSPHRASE];
+    let backup = [
+        &["backup", "--out", archive.to_str().expect("utf-8")][..],
+        &sealed,
+    ]
+    .concat();
+    assert_eq!(site.cli(runtime.clone(), &backup).await, ExitCode::SUCCESS);
+    let broken = site.archive("broken.tar.zst");
+    rewritten(&archive, &broken, |path, bytes| {
+        if path == Path::new("db/probe_item.copy") {
+            b"a row of something else\n".to_vec()
+        } else {
+            bytes
+        }
+    });
+    let key = site.config.data_dir.join("secret.key");
+    let own = format!("{}\n", "5a".repeat(32));
+    std::fs::write(&key, &own).unwrap();
+
+    let restore = |archive: &Path| {
+        [
+            &["restore".to_owned(), archive.display().to_string()][..],
+            &sealed.map(str::to_owned),
+        ]
+        .concat()
+    };
+    let run = async |args: Vec<String>| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        site.cli(runtime.clone(), &args).await
+    };
+    assert_eq!(run(restore(&broken)).await, ExitCode::FAILURE);
+    assert_eq!(std::fs::read_to_string(&key).unwrap(), own);
+    assert!(!site.config.data_dir.join("secret.key.restoring").exists());
+    assert_eq!(titles_of(&site).await, ["alpha", "beta"]);
+    assert_eq!(run(restore(&archive)).await, ExitCode::SUCCESS);
+    assert_ne!(std::fs::read_to_string(&key).unwrap(), own);
+    site.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_puts_the_key_and_the_instance_id_of_a_restore_that_was_cut_off_in_place() {
+    const FILES: [&str; 2] = ["secret.key", "instance.id"];
+
+    let source = site().await;
+    let runtime = source.runtime();
+    let running = runtime
+        .start(&source.config)
+        .await
+        .expect("the source starts");
+    let identity = identity_of(&running).await;
+    running.stop().await.expect("the source stops");
+    let archive = source.archive("identity.tar.zst");
+    let archive = archive.to_str().expect("utf-8");
+    let sealed = ["--with-secret-key", "--passphrase", PASSPHRASE];
+    let backup = [&["backup", "--out", archive][..], &sealed].concat();
+    let done = source.cli(runtime.clone(), &backup).await;
+    assert_eq!(done, ExitCode::SUCCESS);
+
+    let target = site().await;
+    let data = |name: &str| target.config.data_dir.join(name);
+    let waiting = |name: &str| data(&format!("{name}.restoring"));
+    let running = runtime
+        .start(&target.config)
+        .await
+        .expect("the target starts");
+    assert_ne!(identity_of(&running).await, identity);
+    running.stop().await.expect("the target stops");
+    for file in FILES {
+        std::fs::copy(data(file), target.archive(file)).unwrap();
+    }
+    let restore = [&["restore", archive][..], &sealed].concat();
+    let done = target.cli(runtime.clone(), &restore).await;
+    assert_eq!(done, ExitCode::SUCCESS);
+
+    for of_the_archive in [true, false] {
+        for file in FILES {
+            if of_the_archive {
+                std::fs::rename(data(file), waiting(file)).unwrap();
+                std::fs::copy(target.archive(file), data(file)).unwrap();
+            } else {
+                std::fs::copy(target.archive(file), waiting(file)).unwrap();
+            }
+        }
+        let running = runtime
+            .start(&target.config)
+            .await
+            .expect("the target starts");
+        assert_eq!(identity_of(&running).await, identity, "{of_the_archive}");
+        running.stop().await.expect("the target stops");
+        for file in FILES {
+            assert!(!waiting(file).exists(), "{file}, {of_the_archive}");
+        }
     }
     target.finish().await;
     source.finish().await;

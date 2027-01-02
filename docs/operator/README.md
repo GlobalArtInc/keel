@@ -1115,6 +1115,11 @@ runuser -u keel -- keel ctl backup.list
   KEEL_BACKUP_PASSPHRASE="$(age -d keel-copies-<id>.age)" runuser -u keel -- keel restore <archive> --with-secret-key
   ```
 
+- **What a restore replaces.** An archive of an older version is brought to the version that runs, as an
+  update would. The present database stays as it is until the archive is loaded whole, so a restore that
+  fails on the way changes nothing, and the disk holds both for that time. Then the schema `keel` of the
+  database is replaced: a table of your own in it is gone, and so are the rights you gave other roles on
+  it. Keep your own tables in another schema and give the rights again.
 - **After a restore** the accounts, sites and mailboxes are in the panel, the mailboxes are empty, and a
   MariaDB database this server does not have gets the state `error`.
 - **When a storage is disconnected**, the schedule keeps its copies on this server only, at least one.
@@ -1132,6 +1137,29 @@ runuser -u keel -- keel ctl backup.list
   from this server and from the storage.
 - The schedule never sends or removes archives you make yourself. An archive that waits for its restore
   at the next start is not removed either, and cannot be deleted.
+
+### Back to version 0.6.2 with a copy of it
+
+`keel update rollback` returns to the previous version and keeps the data. When you want the data of a
+copy that 0.6.2 made as well, and not only the version, remove the schema of the newer version first:
+0.6.2 loads its copy only into its own tables. Take a copy before the rollback, with the newer version
+still running; that version restores it when you change your mind.
+
+```
+runuser -u keel -- keel backup --with-secret-key
+```
+
+After the rollback, as root:
+
+```
+systemctl stop keel.service
+runuser -u keel -- psql -d keel -c 'DROP SCHEMA keel CASCADE'
+runuser -u keel -- keel restore <archive of 0.6.2> --with-secret-key
+systemctl start keel.service
+```
+
+Leave `--with-secret-key` out when the archive carries no secret key. With a database on another server
+give `psql` the address from `/etc/keel/config.yaml`.
 
 ### Files a backup leaves out
 

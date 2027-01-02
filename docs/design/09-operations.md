@@ -1867,13 +1867,38 @@ another with two-factor authentication still working.
 same major alone, and never an archive newer than the binary, since an additive migration may
 have added a column this binary does not know. The enabled set is restored with the database,
 because it lives in `keel_kv`; `restore` refuses a binary that does not carry one of the bundles
-the manifest names, and the next start reports what the restored set changed. It runs the
-binary's migrations for the products the manifest names, then in one transaction truncates every
-table of the schema except the migration ledgers and loads the dump parents first, realigning the
-sequences; the ledgers stay the binary's, so the next start re-runs nothing. Before the commit the
-same transaction returns to their defaults the columns the loaded modules' `BackupSource`
-contributions forget, because they describe the machine the dump was taken on and not the one it
-lands on. `dns-zones` forgets the digest under which a zone was last published and whether the
+the manifest names, and the next start reports what the restored set changed.
+
+The dump takes the way an update takes. Beside `keel` the restore builds the schema `keel_restore`
+in the same database: it applies exactly the migrations the ledgers of the archive record, even when
+one with a lower number is missing among them, loads the dump parents first and realigns the
+sequences, and only then applies the remaining migrations of the binary, so what a migration seeds
+or fills is there as it is after an update. A migration the archive records and the binary does not
+carry, though it carries the module, refuses the archive before anything is changed, and so does an
+archive without `keel_migration`. A product that is disabled in the archive is brought along when
+its modules have ledgers there and the binary carries it: its tables are loaded and migrated to the
+end, and its modules stay `orphaned` in `keel_module`. Tables of modules the binary does not carry
+are left out and named. After the migrations the restore returns to their defaults the columns the
+`BackupSource` contributions forget, those of the disabled products too, because they describe the
+machine the dump was taken on and not the one it lands on. The order matters: a migration may fill
+such a column for the rows it finds.
+
+One short transaction then drops the schema `keel` and renames `keel_restore` to it. The migration
+lock is held from before the first statement to after that transaction, and the transaction runs on
+the connection that holds it. Until it commits, `keel`, `secret.key` and `instance.id` are what they
+were; an error before it removes `keel_restore`, and a restore that was cut off leaves it to the next
+restore or the next start, which remove it under the same lock.
+
+The secret key of the archive is opened before the restore connects to the database. Before the
+transaction it is written beside the present one as `secret.key.restoring`, readable by `keel` alone,
+and the instance id of the loaded rows as `instance.id.restoring`; after the commit, still under the
+lock, both are renamed over the present files. A start, and a restore before it reads the key of the
+host, ends what was cut off between: a file that belongs to the database, a key that opens its wrapped
+data key or the id it holds, takes its place, and any other is removed. The disk holds both schemas
+meanwhile. Whatever else stood in `keel`, such as a table made by hand or the rights of other roles,
+goes with the old schema.
+
+`dns-zones` forgets the digest under which a zone was last published and whether the
 index of bind includes it, the digest of the last pull of a primary and what a replica had loaded,
 so after a restore on another machine the next run of the minute job `dns.secondary.tick` writes
 the index, the key files of the secondaries and the file of every primary that serves replicas,

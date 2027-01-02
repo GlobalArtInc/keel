@@ -13,7 +13,7 @@ use keel_system::backup::schedule::{DUE, EDIT, GET, RUN, STORAGES, TAKE, TEND};
 use keel_system::backup::storage::{DELETE, PREVIEW};
 use keel_system::backup::{APPLY, LIST, RESTORE};
 use keel_system::tasks::api::Drain;
-use keel_testkit::{Key, Passphrase, Restore, SEALED_KEY_FILE, SealedKey, Who, tokio};
+use keel_testkit::{Key, Passphrase, SEALED_KEY_FILE, SealedKey, Who, tokio};
 
 use crate::backup_copies::{BLOCKED, PASSWORD, Stand, commit, limited, modules, sealing};
 use crate::backup_storages::{data, refused, with};
@@ -209,17 +209,8 @@ fn a_time_missed_more_than_once_gives_one_copy() {
         ));
         let drain = stand.service::<Drain>();
         drain.quiesce(Id::generate()).await.expect("pauses");
-        let harness = &stand.harness;
-        let restore = Restore::open(&archive, harness.data_dir()).expect("opens");
-        restore
-            .database(
-                harness.db(),
-                Some(harness.key()),
-                harness.registry().contributions(),
-            )
-            .await
-            .expect("is restored");
-        restore.close().expect("leaves nothing");
+        let restored = stand.harness.restore(&archive).await;
+        restored.expect("is restored");
         drain.resume().expect("goes on");
         assert_eq!(stand.rows(ARCHIVES).await, ["0"]);
         assert_eq!(stand.rows(ERROR).await, [""]);

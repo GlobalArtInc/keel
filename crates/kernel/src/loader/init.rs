@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::fmt;
 
 use keel_sdk::runtime::{Contributions, Derived, RegistrationError, Registrations};
@@ -121,6 +122,12 @@ fn derive(registrars: &mut [Registrar]) -> Vec<(usize, Derived)> {
 impl Initialised {
     pub fn graph(&self) -> &Graph {
         &self.graph
+    }
+
+    pub(crate) fn contributed<T: Any + Send + Sync>(&self) -> impl Iterator<Item = &T> {
+        self.registrations
+            .iter()
+            .flat_map(|registered| registered.contributions.of::<T>())
     }
 }
 

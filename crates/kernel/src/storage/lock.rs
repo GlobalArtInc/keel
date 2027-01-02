@@ -4,9 +4,9 @@ use std::sync::OnceLock;
 use keel_sdk::KeelError;
 use keel_sdk::async_trait::async_trait;
 use keel_sdk::system::{AdvisoryLock, LockGuard};
-use sea_orm::DatabaseConnection;
 use sea_orm::sqlx::pool::PoolConnection;
-use sea_orm::sqlx::{self, Executor, Postgres};
+use sea_orm::sqlx::{self, Connection, Executor, Postgres};
+use sea_orm::{DatabaseConnection, DbErr};
 
 use super::StorageError;
 
@@ -19,6 +19,9 @@ pub const CRON: i64 = i64::from_be_bytes(*b"keelcron");
 pub const OUTBOX: i64 = i64::from_be_bytes(*b"keeloutb");
 pub const PRINCIPALS: i64 = i64::from_be_bytes(*b"keelprin");
 
+const SCHEMA_LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '30s'";
+const SCHEMA_EXISTS: &str = "SELECT to_regnamespace($1) IS NOT NULL";
+
 pub struct MigrationLock {
     connection: PoolConnection<Postgres>,
 }
@@ -27,6 +30,32 @@ impl MigrationLock {
     pub(super) async fn take(db: &DatabaseConnection) -> Result<Self, StorageError> {
         let connection = pinned(db, MIGRATIONS).await.map_err(lock_failed)?;
         Ok(Self { connection })
+    }
+
+    pub(super) async fn drop_schema(&mut self, schema: &str) -> Result<bool, DbErr> {
+        let exists: bool = sqlx::query_scalar(SCHEMA_EXISTS)
+            .bind(quote(schema))
+            .fetch_one(&mut *self.connection)
+            .await
+            .map_err(refused)?;
+        if exists {
+            self.at_once(&[drop_cascade(schema)]).await?;
+        }
+        Ok(exists)
+    }
+
+    pub(super) async fn replace_schema(&mut self, old: &str, new: &str) -> Result<(), DbErr> {
+        let rename = format!("ALTER SCHEMA {} RENAME TO {}", quote(new), quote(old));
+        self.at_once(&[drop_cascade(old), rename]).await
+    }
+
+    async fn at_once(&mut self, statements: &[String]) -> Result<(), DbErr> {
+        let mut txn = self.connection.begin().await.map_err(refused)?;
+        txn.execute(SCHEMA_LOCK_TIMEOUT).await.map_err(refused)?;
+        for statement in statements {
+            txn.execute(statement.as_str()).await.map_err(refused)?;
+        }
+        txn.commit().await.map_err(refused)
     }
 
     pub async fn release(mut self) {
@@ -48,8 +77,20 @@ async fn pinned(
 
 fn lock_failed(source: sqlx::Error) -> StorageError {
     StorageError::Lock {
-        source: sea_orm::DbErr::Conn(sea_orm::RuntimeErr::SqlxError(source)),
+        source: DbErr::Conn(sea_orm::RuntimeErr::SqlxError(source)),
     }
+}
+
+fn refused(source: sqlx::Error) -> DbErr {
+    DbErr::Exec(sea_orm::RuntimeErr::SqlxError(source))
+}
+
+fn drop_cascade(schema: &str) -> String {
+    format!("DROP SCHEMA {} CASCADE", quote(schema))
+}
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 #[derive(Default)]

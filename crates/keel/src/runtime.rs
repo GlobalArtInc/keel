@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use keel_kernel::backup::settle;
 use keel_kernel::doctor::{self, Doctor, Layout};
 use keel_kernel::http::{Frontend, Mount, TLS_SHUTDOWN_GRACE};
 use keel_kernel::keel::SetupHandle;
@@ -107,6 +108,9 @@ impl Runtime {
 
     async fn start_with(&self, config: &Config, storage: &Storage) -> Result<Running, Error> {
         let enabled = self.enabled(storage).await?.ids;
+        settle(&config.data_dir, storage)
+            .await
+            .map_err(BootError::from)?;
         let instance = Instance::establish(&config.data_dir, storage.db()).await?;
         let tls = TlsMaterial::load(&config.tls, &config.data_dir, config.listen)
             .map_err(HttpError::Tls)?;

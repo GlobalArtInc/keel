@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
 use chrono::{DateTime, Utc};
+use keel_kernel::backup::{FileKey, Plan, Restore};
 use keel_kernel::dispatcher::{LiveBus, SchemaError};
 use keel_kernel::http::TLS_SHUTDOWN_GRACE;
 use keel_kernel::instance::InstanceKey;
@@ -475,6 +476,26 @@ impl Harness {
 
     pub fn data_dir(&self) -> &Path {
         self.data_dir.path()
+    }
+
+    pub async fn restore(&self, archive: &Path) -> Result<(), BootError> {
+        let mut config = self.database().config();
+        config.data_dir = self.data_dir().to_owned();
+        let graph = self
+            .kernel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .graph()
+            .clone();
+        let wide = graph.init()?;
+        let restore = Restore::open(archive, self.data_dir())?;
+        let ledgers = restore.ledgers()?;
+        let plan = Plan::new(&ledgers, &graph, self.registry().contributions(), &wide)?;
+        restore
+            .database(&config, &self.storage, &plan, FileKey::Host(&self.key))
+            .await?;
+        restore.close()?;
+        Ok(())
     }
 
     pub fn agent_socket(&self) -> Option<PathBuf> {

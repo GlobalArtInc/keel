@@ -69,6 +69,10 @@ Pool parameters: 20 connections, connect and acquire timeout 10 s, `search_path`
 installation's schema `keel`, which the kernel creates at connect time when it is missing, so the
 role needs `CREATE` on its database, which the role that owns the database has. Every table of
 every enabled module, ledgers included, lives in that schema; `public` is not on the search path.
+Nothing but Keel's own tables belongs there: a restore replaces the whole schema, and builds the new
+one under the name `keel_restore`, which a start removes when it finds it
+([09-operations.md](09-operations.md)). No extension is created in either of them, since dropping
+the schema would take the extension along.
 
 The placeholder `${KEEL_DB_PASS}` is the only substitution the kernel performs in the
 `database` value: the variable's value is percent-encoded and put in the placeholder's place, an
@@ -171,6 +175,10 @@ Within one major version migrations are additive only: they may add a table, a c
 and may never rename or drop one. An older binary therefore runs against a newer schema without
 noticing, which is what makes a rollback of the binary possible without down files. `keel-dev
 check` lints migration files for this rule, and CI runs the check on every change.
+
+A released migration keeps its name and its file for good. An archive records by name the
+migrations its rows were written under, and `keel restore` runs exactly those before it loads them,
+so a binary that no longer carries one of them refuses the archive.
 
 A change that breaks the schema is a major release. The release manifest of a channel carries a
 `contract` field, and `update rollback` refuses to cross a contract boundary without `--restore`

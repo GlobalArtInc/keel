@@ -189,6 +189,7 @@ impl BackupError {
         match self {
             Self::Archive { .. }
             | Self::Entry { .. }
+            | Self::Schema { .. }
             | Self::Incompatible { .. }
             | Self::Bundle { .. } => RestoreFault::Archive,
             Self::Create { path, source }
@@ -250,6 +251,10 @@ mod tests {
                 entry: SECRET.to_owned(),
                 reason: "it leaves the archive",
             },
+            BackupError::Schema {
+                module: "note".to_owned(),
+                migration: SECRET.to_owned(),
+            },
             BackupError::Write { path, source: io() },
             BackupError::Database {
                 step: "copy note_item in\n".to_owned(),
@@ -265,6 +270,7 @@ mod tests {
         assert_eq!(
             faults,
             [
+                RestoreFault::Archive,
                 RestoreFault::Archive,
                 RestoreFault::Archive,
                 RestoreFault::File {

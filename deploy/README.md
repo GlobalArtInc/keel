@@ -993,10 +993,11 @@ operator's until the S3 target of M5.
 
 `keel restore <archive> [--with-secret-key [--passphrase-file <path>]]` runs as the user `keel` with the service stopped.
 It refuses an archive of another major version or one newer than the binary, and one naming a
-product bundle the binary does not carry. It applies the binary's migrations for the products
-the manifest names, truncates every table of the schema except the migration ledgers and loads
-the dump parents first, so the ledgers stay the binary's and the data becomes the archive's;
-tables of the archive without a table in the schema are skipped and named. The enabled set
+product bundle the binary does not carry. It builds the schema `keel_restore` beside `keel`: the
+migrations the archive was taken under, its rows, then the rest of the migrations of the binary, as
+an update would run them. The schema `keel` is replaced by it in one transaction at the end, and
+until then an error changes nothing. Tables of the archive without a table in the new schema are
+skipped and named. The enabled set
 comes back with `keel_kv`, and the next start logs what it changed. With `--with-secret-key` the
 key is opened with the passphrase and written to `/var/lib/keel/secret.key`; without it, the
 wrapped data key of the dump is kept when this host's `secret.key` opens it and dropped
