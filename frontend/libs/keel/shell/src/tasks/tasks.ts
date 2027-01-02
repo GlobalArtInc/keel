@@ -1,6 +1,7 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, linkedSignal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
+  KeelBoot,
   KeelClient,
   KeelDescriptors,
   KeelEvents,
@@ -49,7 +50,12 @@ export class KeelTaskWatch {
   private readonly client = inject(KeelClient);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly events = inject(KeelEvents);
-  private readonly active = signal<ReadonlySet<Id>>(new Set());
+  private readonly boot = inject(KeelBoot);
+  private readonly owner = computed(() => this.boot.principal()?.id ?? null);
+  private readonly active = linkedSignal<string | null, ReadonlySet<Id>>({
+    source: this.owner,
+    computation: () => new Set<Id>(),
+  });
 
   readonly count = computed(() => this.active().size);
   readonly frames$: Observable<TaskProgress> = this.events.taskProgress$;
@@ -63,10 +69,11 @@ export class KeelTaskWatch {
   }
 
   async list(): Promise<Envelope<Page<TaskRow>>> {
+    const asker = this.owner();
     const envelope = await firstValueFrom(
       this.client.call<Page<TaskRow>>(TASK_LIST, recentTasks()),
     ).catch(failed<Page<TaskRow>>);
-    if (envelope.ok) {
+    if (envelope.ok && asker === this.owner()) {
       this.active.set(activeIds(envelope.data.data));
     }
     return envelope;

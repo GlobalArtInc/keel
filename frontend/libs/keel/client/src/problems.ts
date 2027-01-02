@@ -1,6 +1,7 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, inject, linkedSignal } from '@angular/core';
 import type { Envelope, Id, ListQuery, Page } from '@globalart/keel/meta';
 import { Subscription, auditTime, filter, firstValueFrom } from 'rxjs';
+import { KeelBoot } from './boot';
 import { KeelClient } from './client';
 import { KeelDescriptors } from './descriptors';
 import { KeelEvents } from './events';
@@ -53,7 +54,12 @@ export class KeelProblems {
   private readonly client = inject(KeelClient);
   private readonly descriptors = inject(KeelDescriptors);
   private readonly events = inject(KeelEvents);
-  private readonly held = signal<readonly Problem[]>([]);
+  private readonly boot = inject(KeelBoot);
+  private readonly owner = computed(() => this.boot.principal()?.id ?? null);
+  private readonly held = linkedSignal<string | null, readonly Problem[]>({
+    source: this.owner,
+    computation: () => [],
+  });
   private watching: Subscription | null = null;
 
   readonly problems = this.held.asReadonly();
@@ -90,10 +96,11 @@ export class KeelProblems {
   }
 
   async refresh(): Promise<Envelope<Page<Problem>>> {
+    const asker = this.owner();
     const envelope = await firstValueFrom(
       this.client.call<Page<Problem>>(PROBLEM_LIST, openProblems()),
     );
-    if (envelope.ok) {
+    if (envelope.ok && asker === this.owner()) {
       this.held.set(envelope.data.data);
     }
     return envelope;

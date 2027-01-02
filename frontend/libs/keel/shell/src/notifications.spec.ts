@@ -5,6 +5,7 @@ import { Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import {
   KEEL_EVENT_SOURCE,
+  KeelBoot,
   KeelClient,
   KeelEvents,
   KeelNotifications,
@@ -18,9 +19,10 @@ import {
   type Problem,
 } from '@globalart/keel/client';
 import type { Boot, Descriptor, Envelope, Messages } from '@globalart/keel/meta';
-import { keelProviders } from '@globalart/keel/shell';
+import { KeelTaskWatch, keelProviders } from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource, pageEnvelope } from '@globalart/keel/testing';
 import { PhxDrawerService, PhxToastService } from '@globalart/phoenix-ui';
+import { Subject, of } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const RAISED = '01J9Q3W6B1R8N5X2K4T7M0V9N1';
@@ -389,5 +391,50 @@ describe('the notification centre', () => {
       ?.click();
     await settle(other.harness);
     expect(centre(other.element)?.querySelector('[data-problems]')).toBeNull();
+  });
+
+  it('what one principal was shown is not shown to the next one, an answer still on its way included', async () => {
+    const boot = load<Boot>('boot.json');
+    const own = boot.principal;
+    if (!own) {
+      throw new Error('the boot fixture has no principal');
+    }
+    const rows = pageEnvelope([{ id: 'task-1', state: 'running', open: true, unread: true }]);
+    const mock = client(ALL, boot);
+    mock.answer(TASK_LIST, rows);
+    TestBed.configureTestingModule({
+      providers: [...keelProviders(), { provide: KeelClient, useValue: mock }],
+    });
+    const held = TestBed.inject(KeelBoot);
+    const notes = TestBed.inject(KeelNotifications);
+    const problems = TestBed.inject(KeelProblems);
+    const tasks = TestBed.inject(KeelTaskWatch);
+    const enter = async (id: string): Promise<void> => {
+      jest
+        .spyOn(mock, 'boot')
+        .mockReturnValue(of({ body: { ...boot, principal: { ...own, id } }, etag: null }));
+      await held.refresh();
+    };
+    await held.load();
+    await Promise.all([notes.refresh(), problems.refresh(), tasks.list()]);
+    expect(notes.unread()).toBe(1);
+    expect(problems.problems()).toHaveLength(1);
+    expect(tasks.count()).toBe(1);
+
+    await enter(OTHER_ACCOUNT);
+    expect(notes.messages()).toEqual([]);
+    expect(problems.problems()).toEqual([]);
+    expect(tasks.count()).toBe(0);
+
+    const answer = new Subject<never>();
+    const calls = jest.spyOn(mock, 'call').mockReturnValue(answer);
+    const late = [notes.refresh(), problems.refresh(), tasks.list()];
+    calls.mockRestore();
+    await enter(own.id);
+    answer.next(rows as never);
+    await Promise.all(late);
+    expect(notes.messages()).toEqual([]);
+    expect(problems.problems()).toEqual([]);
+    expect(tasks.count()).toBe(0);
   });
 });
