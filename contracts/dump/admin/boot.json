@@ -1798,6 +1798,9 @@
   ],
   "dashboard_refresh": 60,
   "views": [
+    "hosting.app.about",
+    "hosting.app.install",
+    "hosting.app.show",
     "hosting.file-manager",
     "hosting.site.config-editor"
   ],

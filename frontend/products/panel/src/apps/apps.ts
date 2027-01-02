@@ -46,6 +46,7 @@ export const KEYS = {
   needDisk: 'hosting.app.need.disk',
   unfitMemory: 'hosting.app.unfit.memory',
   unfitUnknown: 'hosting.app.unfit.unknown',
+  offerUnfit: 'hosting.app.offer.unfit',
   columnApp: 'hosting.app.column.app',
   columnAddress: 'hosting.app.column.address',
   columnState: 'hosting.app.column.state',

@@ -551,7 +551,13 @@ export const BOOT_ONE: Boot = {
     },
   ],
   dashboard_refresh: 60,
-  views: ['hosting.file-manager', 'hosting.site.config-editor'],
+  views: [
+    'hosting.app.about',
+    'hosting.app.install',
+    'hosting.app.show',
+    'hosting.file-manager',
+    'hosting.site.config-editor',
+  ],
   meta: 'm-0000000000000000',
   problems: { open: 0, critical: 0 },
 };

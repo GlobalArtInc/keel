@@ -279,8 +279,8 @@ echo "--- keel-dev views share"
 shares=$("$dev" views share --dump "$dump" --frontend "$frontend")
 printf '%s\n' "$shares"
 printf '%s\n' "$shares" \
-  | awk '$1 == "panel" { split($2, views, "/"); found = 1; exit !(views[1] == 4 && $3 + 0 <= 10) } END { if (!found) exit 1 }' \
-  || fail "keel-dev views share must report exactly four views for panel, at most 10 % of its functions"
+  | awk '$1 == "panel" { split($2, views, "/"); found = 1; exit !(views[1] == 9 && $3 + 0 <= 10) } END { if (!found) exit 1 }' \
+  || fail "keel-dev views share must report exactly nine views for panel, at most 10 % of its functions"
 printf '%s\n' "$shares" \
   | awk '$1 == "vm" { split($2, views, "/"); found = 1; exit !(views[1] == 1 && $3 + 0 <= 10) } END { if (!found) exit 1 }' \
   || fail "keel-dev views share must report exactly one view for vm, at most 10 % of its functions"

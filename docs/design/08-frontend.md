@@ -1852,9 +1852,10 @@ Milestone targets: at M5 `panel` has exactly two custom views (the file manager 
 configuration editor) and the share of custom views is at most 10 % of the functions of `panel`
 (see [../plan.md](../plan.md)). M5 closed with two views over 66 functions of `panel`, 3.0 %, and
 5 over 194 functions, 2.6 %, for the composition. The mail domain screens added two replacements of
-generic screens, listed in `frontend/products/panel/views.json`, and `hack/descriptors.sh` fails
-unless `keel-dev views share` reports exactly those four for `panel` within that share. The views,
-written in `frontend/products/panel` with phoenix-ui components alone:
+generic screens and the catalog of applications five views, and `hack/descriptors.sh` fails unless
+`keel-dev views share` reports exactly these nine for `panel` within that share. The replacements
+are listed in `frontend/products/panel/views.json`. The views, written in `frontend/products/panel`
+with phoenix-ui components alone:
 
 - `hosting.file-manager` (module `hosting`, menu node `panel/files`) lists,
   uploads, renames, downloads, changes the mode of and deletes files in the home of a hosting
@@ -1885,6 +1886,14 @@ written in `frontend/products/panel` with phoenix-ui components alone:
 - the form of `hosting.mail.domain.create` is replaced by a view that draws the same form and then
   opens the page of the new domain only when the answer says `needsRecords`, since a form has no
   way to choose where it leads from its result.
+- the catalog of applications replaces the screen of `hosting.app.catalog` and shows what is
+  installed above what can be installed; `hosting.app.about`, `hosting.app.install` and
+  `hosting.app.show` (module `hosting_app`, `Level::Admin`) are the page of an application before
+  the installation, its form and its page afterwards. All of them call `containers.app.*` by name,
+  and turn containers on with the action of `keel.product.list`, so the panel depends on no product.
+- the list of websites replaces the screen of `hosting.site.list`: it is the generic list, and an
+  administrator who has no website yet is offered a ready application or an empty website instead
+  of the plain empty state.
 
 `vm` has one replacement of its own, listed in `frontend/products/vm/views.json`: the screen of a
 new machine stands in for the form of `vm.machine.create`, written in `frontend/products/vm` with
