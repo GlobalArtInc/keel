@@ -756,6 +756,11 @@ and gets the same answers. What differs is the way, since it has no network:
   `/etc/keel-webmail/config.yaml` tells the client where to send, and it shows no button for that without the line.
 - Beside another submission or a filter of the server keel has none of the three services. Then the setup leaves
   the line out, takes the socket and its units away, and the client only reads.
+- To leave the mailboxes in the browser without sending, run `systemctl disable --now keel-webmail-submit.socket`
+  and then `keel panel setup mail`. The client then only reads, and mail programs send on. The setup keeps both
+  units up to date and does not enable the socket again, which `/etc/keel-webmail/was-sending` tells it, as
+  `was-on` does for the client; a masked socket counts as turned off too. `systemctl enable
+  keel-webmail-submit.socket` and the setup after it bring the sending back.
 - The client keeps an attached file in `/var/lib/keel-webmail` while the letter is written. It comes in pieces of
   512 KiB, up to 35 000 000 bytes for a letter, which fit into the 50 MB postfix takes. The numbers of sent
   letters stay there for 24 hours, so a request that is repeated sends nothing twice.
@@ -814,8 +819,9 @@ stopped, and its configuration is not touched.
 
 ##### The letters of mail programs
 
-The services `submissions`, `submission` and `keel-webmail` ask the same signer over the same socket and call
-themselves `keel-submit`. `sign.lua` goes by the name of the service and by the user who has signed in; it does not
+The services `submissions`, `submission` and `keel-webmail` ask the same signer over the same socket. The first
+two call themselves `keel-submit` and the third `keel-webmail`: a release without the client takes another
+service that says `keel-submit` for one of somebody else and would sign nothing after a return to it. `sign.lua` goes by the name of the service and by the user who has signed in; it does not
 read `X-Keel-Origin` there, and a letter of a program of the server is judged as before.
 
 - A letter needs exactly one header `From` with one address, and `keel-panel-senders` has to name the mailbox
@@ -1130,7 +1136,10 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
   `413` before a byte of it is read. A body without that header may have 64 KiB and is a `413` after them.
 - A body over 64 KiB also needs one of 32 places for such bodies, of which one address gets 8; without one it is a
   `503`, and smaller requests go on. The place is taken until the answer begins and for as long as the kernel
-  holds the bytes, which a service that answers without reading them could draw out. So large bodies take 16 MiB.
+  holds the bytes, which a service that answers without reading them could draw out. The
+  server itself, `127.0.0.1` and `::1`, has 8 places of its own beside the 32. So 40 large bodies take 20 MiB at
+  the most: a body is copied into one piece of memory of its declared length as it comes, and one that comes by
+  the byte holds none of the buffers it came in.
 - The service has 2 seconds to take the connection, 35 to begin its answer and
   60 between two parts of it.
 - At most 480 requests are on their way at once. An address gets no more than an eighth of the places that are
