@@ -941,8 +941,10 @@ through the same `ListSource` with the same scope and strip as the interactive l
 never contains a column or a row the caller could not see on screen. `func` must name a list the
 caller may call, `columns` an optional subset of the caller's projected columns, `query` loses
 `page` and `pageSize`; `format` is `csv` (RFC 4180, a header row of the translated column
-labels, and the cells of a `message` column in the words the screen shows) or `json` (one array,
-the values as they are), the file named `<func>-<date>.<ext>` in the caller's zone. Above a
+labels, the cells of a `message` column in the words the screen shows, and a leading apostrophe
+before a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, so a spreadsheet does
+not calculate it; a negative number stays a number) or `json` (one array, the values as they are),
+the file named `<func>-<date>.<ext>` in the caller's zone. Above a
 row threshold, `batch_threshold(10000)` on the function read against the total of the first
 page, the call becomes a task through `Call::spawn_self_as_task` and the raw route answers the
 `TaskRef` envelope in place of the stream; the job writes the file to its output and its result

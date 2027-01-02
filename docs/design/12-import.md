@@ -262,9 +262,9 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   `Cache-Control: no-store`. It is taken by POST only (`post_only` of the SDK): a GET or a HEAD of
   the raw route answers `keel.error.method_not_allowed` with `Allow: POST` before the handler runs,
   because the download spends the rows and a link from another site carries a cookie with
-  `SameSite=Lax`. The client of the panel downloads it by POST. Cells are quoted as the list export quotes them (RFC 4180). The list export has no
-  rule for a cell that starts like a formula, so here a cell that starts with `=`, `+`, `-`, `@`, a
-  tab or a carriage return gets a leading apostrophe. The download runs in read
+  `SameSite=Lax`. The client of the panel downloads it by POST. Cells are quoted as the list export quotes them (RFC 4180), and by
+  the rule of that export a cell that starts like a formula, with `=`, `+`, `-`, `@`, a tab or a
+  carriage return, gets a leading apostrophe. The download runs in read
   mode and refuses before it reads anything a read-only token (`keel.error.token_read_only`) and a
   token whose scope does not admit `import.secret.take` (`keel.error.token_scope` naming
   `import.run.secrets`). One download answers at most 100 000 rows, the oldest first; the rest wait
