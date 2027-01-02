@@ -69,10 +69,11 @@ same() {
   fi
 }
 
-ctl() { (cd /var/lib/keel && runuser -u keel -- "$KEEL" ctl "$@" --out json) 2>>"$STAND_LOG"; }
+ctl() { (cd /var/lib/keel && runuser -u keel -- "$KEEL" ctl "$@" --out json); }
 
 call() {
-  ANSWER=$(ctl "$@") || true
+  ANSWER=$(ctl "$@" 2>/tmp/ctl.err) || true
+  [ -n "$ANSWER" ] || ANSWER=$(cat /tmp/ctl.err)
   log "$* -> $ANSWER"
   jq -e '.ok' <<<"$ANSWER" >/dev/null 2>&1
 }
@@ -141,13 +142,17 @@ pg_of() {
   (cd /tmp && runuser -u postgres -- "$@")
 }
 
+pg_socket() {
+  dirname "$(find /run -name ".s.PGSQL.$PG_PORT" | head -n 1)"
+}
+
 pg_dumped() {
-  pg_of pg_dump -p "$PG_PORT" --no-owner --no-privileges "$1" \
+  pg_of pg_dump -h "$(pg_socket)" -p "$PG_PORT" --no-owner --no-privileges "$1" \
     | grep -vE '^(--|\\restrict|\\unrestrict|$)'
 }
 
 pg_owners() {
-  pg_of psql -p "$PG_PORT" -d "$1" -AtXc \
+  pg_of psql -h "$(pg_socket)" -p "$PG_PORT" -d "$1" -AtXc \
     "SELECT tablename || ' ' || tableowner FROM pg_tables WHERE schemaname = 'public' ORDER BY 1"
 }
 
