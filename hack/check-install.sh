@@ -289,7 +289,8 @@ check "keel-webmail.service runs as a user of its own" test "$(unit_value keel-w
 check "keel-webmail.service reaches no network" test "$(unit_value keel-webmail.service PrivateNetwork) $(unit_value keel-webmail.service RestrictAddressFamilies)" = "yes AF_UNIX"
 check "keel-webmail.service stays off until the mail is set up" test "$(unit_value keel-webmail.service ConditionPathExists)" = "/etc/keel-webmail/config.yaml"
 check "keel-webmail.service outlives a letter that takes its memory" test "$(unit_value keel-webmail.service MemoryMax) $(unit_value keel-webmail.service OOMPolicy)" = "256M continue"
-check "keel-webmail.service sees neither the secrets of keel nor the mailboxes" test "$(unit_value keel-webmail.service InaccessiblePaths | tr '\n' ' ')" = "-/etc/keel -/run/keel -/run/postgresql -/var/lib/keel -/var/lib/keel-panel-mail -/var/lib/keel-panel-dkim "
+check "keel-webmail.service sees neither the secrets of keel nor the mailboxes nor the sites" test "$(unit_value keel-webmail.service InaccessiblePaths | tr '\n' ' ')" = "-/etc/keel -/run/keel -/run/postgresql -/var/lib/keel -/var/lib/keel-panel-mail -/var/lib/keel-panel-dkim -/var/www "
+check "a release that does not know the mail client is not asked for it over and over" test "$(unit_value keel-webmail.service RestartPreventExitStatus)" = 2
 check "keel-link.service runs as keel" test "$(unit_value keel-link.service User)" = "keel"
 check "keel-link.service gets a copy of node.yaml from systemd" test "$(unit_value keel-link.service LoadCredential)" = "node.yaml:/etc/keel/node.yaml"
 check "keel-link.service keeps its keys in a directory of its own" test "$(unit_value keel-link.service StateDirectory) $(unit_value keel-link.service StateDirectoryMode)" = "keel-link 0700"
