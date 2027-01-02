@@ -735,7 +735,10 @@ mod tests {
                 ("accept", "text/html"),
                 ("authorization", "Bearer secret"),
                 ("connection", "keep-alive, X-Once"),
-                ("cookie", "__Host-keel_session=secret; __Host-beside=one"),
+                (
+                    "cookie",
+                    "__Host-Http-keel_session=secret; __Host-beside=one",
+                ),
                 ("cookie", "__Host-beside-not=two;__Host-beside=three=3"),
                 ("forwarded", "for=192.0.2.1"),
                 ("upgrade", "websocket"),
@@ -875,8 +878,8 @@ mod tests {
                  Retry-After: 1\r\n\
                  Service-Worker-Allowed: /\r\n\
                  Set-Cookie: __Host-beside=one; Path=/; Secure\r\n\
-                 Set-Cookie: __Host-keel_session=two; Path=/; Secure\r\n\
-                 Set-Cookie: =__Host-keel_session=three\r\n\
+                 Set-Cookie: __Host-Http-keel_session=two; Path=/; Secure\r\n\
+                 Set-Cookie: =__Host-Http-keel_session=three\r\n\
                  Set-Cookie: other=four; __Host-beside=five\r\n\
                  SourceMap: /api\r\n\
                  Strict-Transport-Security: max-age=1\r\n\

@@ -1143,9 +1143,10 @@ Headers do not bound everything. What is left, and no header closes:
   It reads them as foreign input: none of it gives a right, and the service at the other end ties such a sign-in to
   the person and the session.
 - No browser lets a page write over the session cookie, but in Chromium and Firefox hundreds of other cookies
-  push it out, and the page then puts one of its own in its place. It can only put one it knows, so the person
-  ends up signed out or in the account of somebody else, as after a link to `/logout` or to `/login?key=…`; it
-  reads and uses none of the panel's own.
+  push it out, and the person is signed out, as after a link to `/logout`. A browser that knows the
+  `__Host-Http-` prefix ([10-contracts.md](10-contracts.md)) lets no page put a cookie of its own in that
+  place; an older one does. The page can only put one it knows, so there the person may end up in the account
+  of somebody else, as after a link to `/login?key=…`. It reads and uses none of the panel's own.
 - A reverse proxy that decodes `%2f` before it passes a path on makes `/webmail/..%2fapi` a path of the panel
   ("Running KeelPanel" in `deploy/README.md`).
 

@@ -474,7 +474,8 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
 - The former name of the cookie, `__Host-keel_session`, is not read: a request that brings it alone
   is a guest's. Every route of `/api/v1` but `/api/v1/instance` answers a request that brought it
   with a `Set-Cookie` that clears it, beside the session cookie the same answer may set or clear.
-  Everyone signs in once after the update that changes the name.
+  Everyone signs in once after the update that changes the name, and again after a return to a
+  version before it, which does not read the current name.
 - A peer token granted `onBehalf` may carry `X-Keel-On-Behalf-Of: origin=<name>:<instance>;
   external_id=<id>`, the name a lowercase ASCII letter followed by up to 63 lowercase letters,
   digits and `_`, the instance a canonical ULID and the external id 1 to 256 visible ASCII
