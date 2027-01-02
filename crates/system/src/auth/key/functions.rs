@@ -1,5 +1,5 @@
 use keel_sdk::prelude::*;
-use keel_sdk::system::{PeerReach, PrincipalSource};
+use keel_sdk::system::{Client, PeerReach, PrincipalSource};
 use keel_sdk::types::{MetaPrincipal, Via};
 
 use super::super::functions::{below_caller, http_client, login_principal, open_session};
@@ -15,6 +15,7 @@ pub const HANDOVER: &str = "auth.key.handover";
 pub const ERROR_TARGET: &str = "auth.error.key_target";
 pub const ERROR_EXTERNAL_ID: &str = "auth.error.external_id";
 pub const ERROR_HANDOVER: &str = "auth.error.handover";
+pub const ERROR_OTHER: &str = "auth.error.key_other";
 pub const MAX_EXTERNAL_ID: usize = 256;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -58,6 +59,7 @@ pub struct Issued {
 pub struct Redeem {
     #[schemars(extend("x-keel" = json!({ "secret": true })))]
     pub key: Secret,
+    pub replace: Option<Id>,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -236,12 +238,33 @@ pub fn handover() -> FunctionDef {
         })
 }
 
+fn session_holder(caller: &Principal) -> &Principal {
+    caller
+        .actor
+        .as_deref()
+        .filter(|actor| actor.via == Via::Su)
+        .unwrap_or(caller)
+}
+
+fn may_replace(call: &Call<Redeem>, client: &Client, next: &Principal) -> Result<()> {
+    let holder = session_holder(call.principal());
+    if client.session.is_none() || holder.id == next.id || call.params().replace == Some(holder.id)
+    {
+        return Ok(());
+    }
+    Err(KeelError::conflict(ERROR_OTHER)
+        .param("login", next.login.as_str())
+        .param("current", holder.login.as_str())
+        .param("holder", holder.id.to_string()))
+}
+
 pub fn redeem() -> FunctionDef {
     function::<Redeem, Redeemed>("auth.key.redeem")
         .kind(Kind::Form)
         .mode(Mode::Write)
         .level(Level::Guest)
         .unowned()
+        .audit_result()
         .ui(Form::new("auth.key.redeem.title").page("main", ["key"]))
         .handler(|call: Call<Redeem>| async move {
             let client = http_client(&call)?;
@@ -259,6 +282,7 @@ pub fn redeem() -> FunctionDef {
                 return Err(key_refused());
             }
             let principal = login_principal(&call, principal_id(&row)?, key_refused).await?;
+            may_replace(&call, client, &principal)?;
             let link = parsed(row.link_principal_id.as_deref());
             let principal = open_session(&call, principal, client, now, link, None, false).await?;
             Ok(Redeemed {

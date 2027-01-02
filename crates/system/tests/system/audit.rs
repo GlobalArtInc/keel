@@ -306,11 +306,15 @@ async fn logins_and_password_changes_are_masked_and_no_session_token_key_or_fact
         ),
     )
     .await;
+    let opened = format!(
+        "auth.key.redeem committed {} -",
+        redeemed_as(&a1, harness.principal(Who::Owner).id)
+    );
     assert_eq!(
         functions,
         [
             "auth.key.issue committed - -",
-            "auth.key.redeem committed - -",
+            opened.as_str(),
             "auth.token.create committed - -",
             "auth.totp.confirm committed - -",
             "auth.totp.enroll committed - -",
@@ -339,6 +343,64 @@ async fn logins_and_password_changes_are_masked_and_no_session_token_key_or_fact
         .await;
         assert_eq!(leaked, ["0"], "{needle} reached the trail");
     }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+fn redeemed_as(principal: &Principal, issued_by: Id) -> String {
+    format!(
+        "{{\"issuedBy\": \"{issued_by}\", \"redirect\": \"/f/note.list\", \"principal\": {{\"id\": \"{}\", \"actor\": null, \"level\": \"{}\", \"login\": \"{}\", \"account\": \"{}\"}}}}",
+        principal.id,
+        principal.level.as_str(),
+        principal.login,
+        principal.account_id
+    )
+}
+
+#[tokio::test]
+async fn a_login_key_over_the_session_of_another_person_leaves_who_was_there_who_came_and_who_sent_them()
+ {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1);
+    let a2 = harness.principal(Who::A2);
+    let issued = harness
+        .call(
+            Who::Admin,
+            "auth.key.issue",
+            json!({ "principal": a1.id, "ttl": 60, "redirect": "/f/note.list" }),
+        )
+        .await;
+    let key = issued
+        .data()
+        .unwrap_or_else(|| panic!("auth.key.issue: {:?}", issued.error()))["key"]
+        .clone();
+    let cookie = login(&http, Who::A2).await;
+    let asked = call(&http, &cookie, "auth.key.redeem", json!({ "key": key })).await;
+    error_of(&asked, 409, "auth.error.key_other");
+    let params = json!({ "key": key, "replace": a2.id });
+    let agreed = call(&http, &cookie, "auth.key.redeem", params).await;
+    assert_eq!(agreed.status, 200, "{}", agreed.body);
+    flush(&harness).await;
+
+    assert_eq!(
+        rows(
+            &harness,
+            "SELECT status || ' ' || coalesce(error_key, '-') || ' ' || principal_id || ' ' || principal_login || ' ' || params_redacted::text || ' ' || coalesce(after::text, '-') FROM audit_call WHERE function = 'auth.key.redeem' ORDER BY status"
+        )
+        .await,
+        [
+            format!(
+                "committed - {} a2 {{\"key\": \"***\", \"replace\": \"{}\"}} {}",
+                a2.id,
+                a2.id,
+                redeemed_as(a1, harness.principal(Who::Admin).id)
+            ),
+            format!(
+                "failed auth.error.key_other {} a2 {{\"key\": \"***\"}} -",
+                a2.id
+            ),
+        ]
+    );
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }
