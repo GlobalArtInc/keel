@@ -1,7 +1,9 @@
 use keel::prelude::*;
+use keel::sdk::chrono::{DateTime, Utc};
 use keel_vm_agent::ops::seed::SeedAddress;
 
 use crate::falls::Falls;
+use crate::operation::Stage;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -58,8 +60,14 @@ pub(crate) struct PowerNumbers {
     pub(crate) start: Id,
     #[serde(default = "Id::generate")]
     pub(crate) stop: Id,
+    #[serde(default = "Id::generate")]
+    pub(crate) guest: Id,
     #[serde(default)]
     pub(crate) is_autostart: bool,
+    #[serde(default)]
+    pub(crate) first: Option<Stage>,
+    #[serde(default)]
+    pub(crate) asked_at: Option<DateTime<Utc>>,
 }
 
 impl PowerNumbers {
@@ -68,7 +76,10 @@ impl PowerNumbers {
             net: Id::generate(),
             start: Id::generate(),
             stop: Id::generate(),
+            guest: Id::generate(),
             is_autostart: false,
+            first: None,
+            asked_at: None,
         }
     }
 }

@@ -10,7 +10,7 @@ import {
   type Messages,
   type Total,
 } from '@globalart/keel/meta';
-import type { PhxChartSeries, PhxChartType } from '@globalart/phoenix-ui';
+import type { PhxChartSeries, PhxChartType } from '@globalart/phoenix-ui/chart';
 import type { Row } from '../action/runner';
 import { DAY_FORMAT, MOMENT_FORMAT, type ColumnTotal } from '../columns';
 import { dateFormatter, numberFormatter } from '../intl';

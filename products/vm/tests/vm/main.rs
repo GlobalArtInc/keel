@@ -18,6 +18,7 @@ mod power;
 mod refresh;
 mod run;
 mod seal;
+mod shutdown;
 mod storages;
 mod strays;
 mod support;

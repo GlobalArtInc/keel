@@ -16,7 +16,7 @@ use crate::create::CREATE;
 use crate::delete::{CANNOT_DELETE, delete_action};
 use crate::history::{EVENTS, MACHINE_SCOPE};
 use crate::operation::{self, OperationKind, row};
-use crate::power::{CANNOT_START, CANNOT_STOP, LeftOff};
+use crate::power::{CANNOT_START, CANNOT_STOP, IS_NOT_UP, LeftOff};
 use crate::state::State;
 use crate::view::{
     Words, cards, clusters, first_address, is_admin, living, nodes, system_of, systems,
@@ -392,6 +392,16 @@ pub(crate) fn list() -> FunctionDef {
                     .hidden_if(CANNOT_START),
             )
             .action(
+                power::shutdown_action()
+                    .params([("id", "$id")])
+                    .hidden_if(IS_NOT_UP),
+            )
+            .action(
+                power::restart_action()
+                    .params([("id", "$id")])
+                    .hidden_if(IS_NOT_UP),
+            )
+            .action(
                 power::stop_action()
                     .params([("id", "$id")])
                     .hidden_if(CANNOT_STOP),
@@ -401,7 +411,7 @@ pub(crate) fn list() -> FunctionDef {
                     .params([("id", "$id")])
                     .hidden_if(CANNOT_DELETE),
             )
-            .row_actions(["start", "stop", "history", "delete"])
+            .row_actions(["start", "restart", "shutdown", "stop", "history", "delete"])
             .empty("vm.machine.empty", Some("create"))
             .invalidate_on(["vm.machine.*"]))
         .default_sort(NAME, SortDir::Asc)

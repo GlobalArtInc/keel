@@ -1060,9 +1060,11 @@ movement short.
 They are widgets of phoenix-ui, not entry points of this package: `phx-terminal` of
 `@globalart/phoenix-ui/terminal`, `phx-log-view` of `@globalart/phoenix-ui/log` and `phx-diff` of
 `@globalart/phoenix-ui/diff`, labelled by `phx.*`. The renderer of a stream loads the log in a
-`@defer` block. The xterm.js packages are optional peers of phoenix-ui, so the application that
-shows a terminal depends on them. A screen gives `phx-terminal` a `PhxPipeDuplex` over
-`KeelPipes.open` with `once`, and closes it when the screen is destroyed.
+`@defer` block, and the renderer of a report is loaded the same way, which keeps its chart,
+`phx-chart` of `@globalart/phoenix-ui/chart`, out of the first load. The xterm.js packages are
+optional peers of phoenix-ui, so the application that shows a terminal depends on them. A screen
+gives `phx-terminal` a `PhxPipeDuplex` over `KeelPipes.open` with `once`, and closes it when the
+screen is destroyed.
 
 - `phx-terminal` takes a `PhxDuplex`: `input(bytes)`, `resize(cols, rows)`, `output`, a `state`
   signal of `connecting`, `open`, `waiting` and `closed`, `close()` and `retry()`. The transport is

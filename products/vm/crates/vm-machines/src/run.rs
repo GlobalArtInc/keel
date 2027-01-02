@@ -15,11 +15,15 @@ const TEND: &str = "vm.machine.tend";
 pub(crate) const CLASS: &str = "vm";
 const CREATING: &str = "vm.machine.task.create";
 const STARTING: &str = "vm.machine.task.start";
+const SHUTTING_DOWN: &str = "vm.machine.task.shutdown";
+const RESTARTING: &str = "vm.machine.task.restart";
 const STOPPING: &str = "vm.machine.task.stop";
 const DELETING: &str = "vm.machine.task.delete";
-const CARRIED: [OperationKind; 4] = [
+const CARRIED: [OperationKind; 6] = [
     OperationKind::Create,
     OperationKind::Start,
+    OperationKind::Shutdown,
+    OperationKind::Restart,
     OperationKind::Stop,
     OperationKind::Delete,
 ];
@@ -95,6 +99,8 @@ pub(crate) async fn enqueue<P: Send + Sync + 'static>(call: &Call<P>, job: Job<'
         params: json!({ "operation": operation }),
         title: match kind {
             OperationKind::Start => STARTING,
+            OperationKind::Shutdown => SHUTTING_DOWN,
+            OperationKind::Restart => RESTARTING,
             OperationKind::Stop => STOPPING,
             OperationKind::Delete => DELETING,
             _ => CREATING,

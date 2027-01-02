@@ -14,7 +14,7 @@ use crate::run::RUNNING;
 use crate::support::{data, eventually, execute, rows};
 use crate::undo::{held_at, meet_at_the_operation};
 
-const SUSPEND: &str = "keel.account.suspend";
+pub const SUSPEND: &str = "keel.account.suspend";
 const RESUME: &str = "keel.account.resume";
 const DELETE: &str = "keel.account.delete";
 const HELD: &str = "vm.machine.error.held";
@@ -29,7 +29,7 @@ pub fn untold_suspension(account: Id) -> String {
 }
 
 impl Site {
-    async fn switches(&self, function: &str, account: Id) {
+    pub async fn switches(&self, function: &str, account: Id) {
         let params = json!({ "id": account });
         let reply = self.stand.panel.call(Who::Admin, function, params).await;
         assert_eq!(data(&reply)["changed"], json!(true), "{function}");

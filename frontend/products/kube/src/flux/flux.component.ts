@@ -1,8 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { KeelDates, KeelI18n } from '@globalart/keel/client';
+import {
+  PhxStatTilesComponent,
+  type PhxStatNote,
+  type PhxStatTile,
+  type PhxStatTone,
+} from '@globalart/phoenix-ui/stat';
 import { CLUSTER_RIGHTS } from '../rights/rights';
 import { KubeCardComponent } from '../shared/card.component';
-import { KubeCountsComponent, type CountNote, type CountTile } from '../shared/counts.component';
 import { KubeLackingComponent } from '../shared/lacking.component';
 import { OVERVIEW_KEYS, OverviewSource } from '../shared/overview';
 import { KubeOverviewFrameComponent } from '../shared/overview-frame.component';
@@ -11,7 +16,7 @@ import { FLUX_KEYS, FLUX_OVERVIEW, type FluxCount, type FluxNote, type FluxPage 
 import { KubeFluxLatestComponent } from './latest.component';
 import { KubeFluxSuspendedComponent } from './suspended.component';
 
-const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
+const NOTES: readonly (readonly [FluxNote, PhxStatTone])[] = [
   ['failed', 'danger'],
   ['progressing', 'warning'],
   ['suspended', 'muted'],
@@ -21,17 +26,17 @@ const NOTES: readonly (readonly [FluxNote, CountNote['tone']])[] = [
   selector: 'keel-kube-flux',
   imports: [
     KubeCardComponent,
-    KubeCountsComponent,
     KubeFluxFailuresComponent,
     KubeFluxLatestComponent,
     KubeFluxSuspendedComponent,
     KubeLackingComponent,
     KubeOverviewFrameComponent,
+    PhxStatTilesComponent,
   ],
   template: `
     <keel-kube-overview-frame [source]="source" [heading]="t(keys.title)">
       @if (source.content(); as page) {
-        <keel-kube-counts [tiles]="tiles()" (opened)="source.openScreen($event)" />
+        <phx-stat-tiles [tiles]="tiles()" (picked)="source.pickCount($event, page.counts)" />
 
         <keel-kube-card class="failures" [heading]="t(keys.failures)" [note]="source.narrowed()">
           @if (page.failures.length) {
@@ -140,7 +145,7 @@ export class KubeFluxComponent {
   protected readonly keys = FLUX_KEYS;
   protected readonly rightsScreen = CLUSTER_RIGHTS;
 
-  protected readonly tiles = computed<CountTile[]>(() =>
+  protected readonly tiles = computed<PhxStatTile[]>(() =>
     (this.source.content()?.counts ?? []).map((count) => ({
       id: count.kind,
       label: this.kindLabel(count.kind),
@@ -149,7 +154,7 @@ export class KubeFluxComponent {
         total: this.number(count.total),
       }),
       notes: this.notes(count),
-      screen: count.screen !== null && this.source.can(count.screen) ? count.screen : null,
+      href: this.source.screenHref(count.screen),
     })),
   );
   protected readonly lacking = computed(() => {
@@ -185,7 +190,7 @@ export class KubeFluxComponent {
     return this.i18n.has(key) ? this.i18n.t(key) : kind;
   }
 
-  private notes(count: FluxCount): CountNote[] {
+  private notes(count: FluxCount): PhxStatNote[] {
     return NOTES.filter(([id]) => count[id] > 0).map(([id, tone]) => ({
       id,
       tone,

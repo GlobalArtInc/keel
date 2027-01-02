@@ -179,13 +179,15 @@ pub(crate) async fn left<P: Send + Sync + 'static>(
 ) -> Result<()> {
     let tx = call.tx()?;
     let now = call.require::<dyn Clock>()?.now();
-    let machine = machine::ActiveModel {
+    let mut change = machine::ActiveModel {
         id: Set(held(tx, &open).await?.id),
         state: Set(state.as_str().to_owned()),
         ..Default::default()
+    };
+    if state == State::Stopped {
+        change.restart_needed = Set(false);
     }
-    .update(tx)
-    .await?;
+    let machine = change.update(tx).await?;
     let event = (EventKind::Failed, Some(reason));
     noted(tx, &open, &machine, event, now).await?;
     announce(call, &machine)?;

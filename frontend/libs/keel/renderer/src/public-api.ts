@@ -45,7 +45,6 @@ export { KeelPropsComponent } from './object/props.component';
 export type { PropRow } from './object/props.component';
 export { KeelObjectComponent } from './object/object.component';
 export type { ObjectState } from './object/object.component';
-export { KeelReportComponent } from './report/report.component';
 export {
   DEFAULT_KEY,
   KEEL_OPEN_EXTERNAL,
@@ -147,7 +146,7 @@ export {
   matchesAny,
 } from './list/invalidate';
 export { SEARCH_PARAM, scopeOf, searchOf } from './list/scope';
-export { hasAlternatives, linkOf } from './list/links';
+export { hasAlternatives, linkOf, opensElsewhere } from './list/links';
 export { FIXED_ATTRIBUTE, markFixedRows } from './list/fixed';
 export {
   NEUTRAL_SLOT,
