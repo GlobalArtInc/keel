@@ -4,7 +4,7 @@ use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Datelike, Days, Utc};
@@ -21,7 +21,9 @@ use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 use crate::mail::{domain_of_a1, mail};
 use crate::remote::execute;
-use crate::support::{Site, composed, create, data, eventually, rows, run_job, state_becomes};
+use crate::support::{
+    PATIENCE, Site, composed, create, data, eventually, rows, run_job, state_becomes,
+};
 
 const DIRECTORY_VARIABLE: &str = "KEEL_TEST_ACME_URL";
 const MANAGEMENT_VARIABLE: &str = "KEEL_TEST_ACME_MANAGEMENT";
@@ -368,6 +370,63 @@ async fn a_site_gets_a_certificate_over_http01_and_serves_tls() {
     .await
     .expect("the handshakes");
     assert_eq!(served[0], served[1]);
+    harness.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_challenge_file_that_stays_does_not_cost_the_certificate() {
+    let pebble = pebble().await;
+    let site = Site::new();
+    let harness = panel(&site, Some(&pebble)).await;
+    let id = site_for(&harness, false).await;
+    data(
+        &harness
+            .call(
+                Who::A1,
+                "hosting.site.edit",
+                json!({ "id": id, "aliases": [] }),
+            )
+            .await,
+    );
+    let acme = site.path("acme");
+    let held = acme.clone();
+    let holding = std::thread::spawn(move || {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let answers: Vec<PathBuf> = fs::read_dir(&held)
+                .expect("the challenge root")
+                .map(|entry| entry.expect("an entry").path())
+                .filter(|path| {
+                    path.file_name()
+                        .is_some_and(|name| name.to_string_lossy().starts_with("keel-panel-"))
+                })
+                .collect();
+            if let [answer] = answers.as_slice() {
+                fs::remove_file(answer).expect("the answer goes");
+                fs::create_dir_all(answer.join("held")).expect("a folder in its place");
+                return;
+            }
+            assert!(Instant::now() < deadline, "no challenge was answered");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+    let asked = harness
+        .call(
+            Who::A1,
+            "hosting.certificate.request",
+            json!({ "site": id }),
+        )
+        .await;
+    data(&asked);
+    installed_becomes_other_than(&harness, &site, "-").await;
+    holding.join().expect("the answer is held");
+    issuance_ends(&harness).await;
+    assert_eq!(certificate(&harness).await.0, "active");
+    assert_eq!(
+        fs::read_dir(&acme).expect("the challenge root").count(),
+        1,
+        "the file could not be removed"
+    );
     harness.finish().await;
 }
 
