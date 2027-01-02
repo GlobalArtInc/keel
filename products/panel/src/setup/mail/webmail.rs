@@ -60,6 +60,7 @@ const SENDS: &str = "/etc/keel-webmail/sends";
 const READS_ONLY: &str = "/etc/keel-webmail/reads-only";
 const TURNED_OFF: &str = "/etc/keel-webmail/turned-off";
 const WAS_ON: &str = "/etc/keel-webmail/was-on";
+const WAS_SENDING: &str = "/etc/keel-webmail/was-sending";
 
 const PENALTY: &str = "/run/dovecot/anvil-auth-penalty";
 const TMPFILES: &str = "systemd-tmpfiles";
@@ -73,22 +74,39 @@ pub(super) enum Client {
     Wanted(Box<Webmail>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WayOut {
+    Open,
+    TurnedOff,
+    KeptOut,
+}
+
+struct Units {
+    socket: Found,
+    carrier: Found,
+}
+
 pub(super) struct Webmail {
-    sends: bool,
+    way_out: WayOut,
+    units: Option<Units>,
     temporary: Found,
     config: Found,
     unit: Found,
-    way_out: Found,
-    carrier: Found,
     drop_in: Change,
     ready: Found,
 }
 
 impl Client {
-    pub(super) fn of(setup: &Setup<'_>, has_dovecot: bool, sends: bool) -> Result<Self, Fault> {
+    pub(super) fn of(
+        setup: &Setup<'_>,
+        has_dovecot: bool,
+        takes_letters: bool,
+    ) -> Result<Self, Fault> {
         match is_turned_off(setup)? {
             true => Ok(Self::TurnedOff),
-            false => Ok(Self::Wanted(Webmail::of(setup, has_dovecot, sends)?.into())),
+            false => Ok(Self::Wanted(
+                Webmail::of(setup, has_dovecot, takes_letters)?.into(),
+            )),
         }
     }
 
@@ -101,15 +119,26 @@ impl Client {
 }
 
 impl Webmail {
-    fn of(setup: &Setup<'_>, has_dovecot: bool, sends: bool) -> Result<Self, Fault> {
+    fn of(setup: &Setup<'_>, has_dovecot: bool, takes_letters: bool) -> Result<Self, Fault> {
         let is_wide = has_dovecot && is_wide(&limit(setup)?);
+        let way_out = match is_way_out_off(setup)? {
+            true => WayOut::TurnedOff,
+            false if takes_letters => WayOut::Open,
+            false => WayOut::KeptOut,
+        };
+        let units = match setup.is_masked(&WAY_OUT)? {
+            true => None,
+            false => Some(Units {
+                socket: setup.file(WAY_OUT_FILE)?,
+                carrier: setup.file(CARRIER_FILE)?,
+            }),
+        };
         Ok(Self {
-            sends,
+            way_out,
+            units,
             temporary: setup.file(TEMPORARY)?,
             config: setup.file(CONFIG)?,
             unit: setup.file(UNIT_FILE)?,
-            way_out: setup.file(WAY_OUT_FILE)?,
-            carrier: setup.file(CARRIER_FILE)?,
             drop_in: Change {
                 file: WEBMAIL_DROP_IN,
                 found: setup.file(WEBMAIL_DROP_IN)?,
@@ -129,16 +158,17 @@ impl Webmail {
         setup.bring(&UNIT, self.ready.content().is_none())?;
         setup.write(
             &self.config,
-            config_text(self.sends).as_bytes(),
+            config_text(self.sends()).as_bytes(),
             FOR_THE_CLIENT,
             Some(&UNIT),
         )?;
         setup.own_file(CONFIG, FOR_THE_CLIENT)?;
         setup.write(&self.unit, UNIT_TEXT.as_bytes(), PLAIN, Some(&UNIT))?;
         self.make_the_folders_of_the_sockets(setup)?;
-        match self.sends {
-            true => self.lay_the_way_out(setup)?,
-            false => close_the_way_out(setup)?,
+        match self.way_out {
+            WayOut::Open => self.lay_the_way_out(setup)?,
+            WayOut::TurnedOff => self.leave_the_way_out_off(setup)?,
+            WayOut::KeptOut => close_the_way_out(setup)?,
         }
         self.open_dovecot(setup)?;
         if setup.is_stale(&DOVECOT_UNIT)?
@@ -170,10 +200,10 @@ impl Webmail {
     }
 
     pub(super) fn turn_on(self, setup: &mut Setup<'_>) -> Result<(), Fault> {
-        if self.sends {
-            setup.read_units(CARRIER)?;
-            setup.read_units(WAY_OUT.unit)?;
+        if self.sends() {
+            read_the_units(setup)?;
             setup.enable(&WAY_OUT)?;
+            mark(setup, WAS_SENDING)?;
             setup.service(&WAY_OUT)?;
         }
         setup.read_units(UNIT.unit)?;
@@ -185,7 +215,7 @@ impl Webmail {
         } else {
             mark(setup, READY)?;
         }
-        let (left, gone) = match self.sends {
+        let (left, gone) = match self.sends() {
             true => (SENDS, READS_ONLY),
             false => (READS_ONLY, SENDS),
         };
@@ -193,26 +223,52 @@ impl Webmail {
         mark(setup, left)
     }
 
+    fn sends(&self) -> bool {
+        self.way_out == WayOut::Open
+    }
+
     fn is_changed(&self) -> bool {
-        let config = config_text(self.sends);
-        let for_sending = |text: &'static str| self.sends.then_some(text.as_bytes());
+        let config = config_text(self.sends());
+        let is_kept_out = self.way_out == WayOut::KeptOut;
+        let units = self.units.iter().flat_map(Units::with_their_texts);
+        let units = units.map(|(found, text)| (found, (!is_kept_out).then_some(text.as_bytes())));
         [
             (&self.temporary, Some(TEMPORARY_TEXT.as_bytes())),
             (&self.config, Some(config.as_bytes())),
             (&self.unit, Some(UNIT_TEXT.as_bytes())),
-            (&self.way_out, for_sending(WAY_OUT_TEXT)),
-            (&self.carrier, for_sending(CARRIER_TEXT)),
             (&self.drop_in.found, Some(self.drop_in.after.as_slice())),
         ]
         .into_iter()
+        .chain(units)
         .any(|(found, after)| found.content() != after)
     }
 
     fn lay_the_way_out(&self, setup: &mut Setup<'_>) -> Result<(), Fault> {
-        let is_new = self.ready.content().is_none() || self.way_out.content().is_none();
-        setup.bring(&WAY_OUT, is_new)?;
-        for (found, text) in [(&self.carrier, CARRIER_TEXT), (&self.way_out, WAY_OUT_TEXT)] {
-            setup.write(found, text.as_bytes(), PLAIN, Some(&WAY_OUT))?;
+        let units = self.units.as_ref();
+        let has_sent = setup.look(SENDS)?.is_some()
+            && units.is_some_and(|units| units.socket.content().is_some());
+        setup.bring(&WAY_OUT, self.ready.content().is_none() || !has_sent)?;
+        self.write_the_units(setup, Some(&WAY_OUT))
+    }
+
+    fn leave_the_way_out_off(&self, setup: &mut Setup<'_>) -> Result<(), Fault> {
+        setup.say(&format!(
+            "{} is turned off, so nobody sends from the browser; systemctl enable {} and the setup again bring it back",
+            WAY_OUT.unit, WAY_OUT.unit
+        ));
+        mark(setup, WAS_SENDING)?;
+        setup.switch_off(&WAY_OUT)?;
+        self.write_the_units(setup, None)?;
+        read_the_units(setup)
+    }
+
+    fn write_the_units(
+        &self,
+        setup: &mut Setup<'_>,
+        service: Option<&Service>,
+    ) -> Result<(), Fault> {
+        for (found, text) in self.units.iter().flat_map(Units::with_their_texts) {
+            setup.write(found, text.as_bytes(), PLAIN, service)?;
         }
         Ok(())
     }
@@ -253,6 +309,12 @@ impl Webmail {
     }
 }
 
+impl Units {
+    fn with_their_texts(&self) -> [(&Found, &'static str); 2] {
+        [(&self.carrier, CARRIER_TEXT), (&self.socket, WAY_OUT_TEXT)]
+    }
+}
+
 pub(super) fn make_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
     setup.say(&format!(
         "{} is turned off, so the mailboxes are not read in the browser; systemctl enable {} and the setup again bring it back",
@@ -284,6 +346,13 @@ fn is_turned_off(setup: &Setup<'_>) -> Result<bool, Fault> {
     Ok(was_on && !setup.is_enabled(&UNIT)?)
 }
 
+fn is_way_out_off(setup: &Setup<'_>) -> Result<bool, Fault> {
+    if setup.is_masked(&WAY_OUT)? {
+        return Ok(true);
+    }
+    Ok(setup.look(WAS_SENDING)?.is_some() && !setup.is_enabled(&WAY_OUT)?)
+}
+
 fn mark(setup: &mut Setup<'_>, file: &'static str) -> Result<(), Fault> {
     let found = setup.file(file)?;
     setup.write(&found, b"", PLAIN, None).map(drop)
@@ -295,11 +364,19 @@ fn unmark(setup: &mut Setup<'_>, file: &'static str) -> Result<(), Fault> {
 }
 
 fn close_the_way_out(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    if is_way_out_off(setup)? {
+        return setup.switch_off(&WAY_OUT);
+    }
+    unmark(setup, WAS_SENDING)?;
     setup.switch_off(&WAY_OUT)?;
     for file in [WAY_OUT_FILE, CARRIER_FILE] {
         unmark(setup, file)?;
     }
-    for unit in [WAY_OUT.unit, CARRIER] {
+    read_the_units(setup)
+}
+
+fn read_the_units(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    for unit in [CARRIER, WAY_OUT.unit] {
         setup.read_units(unit)?;
     }
     Ok(())

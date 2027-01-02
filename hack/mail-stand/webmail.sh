@@ -408,6 +408,27 @@ turns_the_client_on() {
   systemctl enable "$CLIENT" && set_up && has_no_penalty && is_running "$CLIENT" && has_sending \
     && eventually 15 is_signed_in
 }
+turns_the_way_out_off() {
+  systemctl disable --now "$WAY_OUT.socket" && set_up && only_reads && is_running "$CLIENT" \
+    && [ ! -e "$SUBMIT_SOCKET" ] && [ "$(systemctl is-enabled "$WAY_OUT.socket")" = disabled ] \
+    && ! systemctl is-active "$WAY_OUT.socket" && eventually 15 is_signed_in
+}
+turns_the_way_out_on() {
+  systemctl enable "$WAY_OUT.socket" && set_up && has_sending && eventually 15 is_signed_in \
+    && is_sent_from_the_page box@alpha.test
+}
+sending_turned_off() {
+  must N1 "systemctl disable --now $WAY_OUT.socket and the setup after it" \
+    "the client reads and has no way to send" "it is not so" turns_the_way_out_off || return 1
+  verdict N1 "the row Mail then" "on, nothing to install" "it is not" eventually 90 shows_on
+  verdict N1 "a second setup" "it changes no file, no package and restarts nothing" \
+    "it changes something" changes_nothing
+  verdict N1 "a letter of the page then" "409 with the code no_sending" "it is not" has_no_way_to_send
+  works_from_mail_programs N1
+  must N2 "systemctl enable $WAY_OUT.socket and the setup after it" \
+    "a letter of the page is sent, and it arrives" "it does not" turns_the_way_out_on
+}
+has_no_way_to_send() { writes_at_the_page box@alpha.test && is_not_sent 409 no_sending; }
 turned_off() {
   must O1 "systemctl disable --now $CLIENT and the setup after it" \
     "dovecot has its penalty back, and the client stays off, the socket it sent over too" "it is not so" turns_the_client_off \
@@ -468,6 +489,7 @@ scenario() {
   sent
   followed || return 0
   stopped
+  sending_turned_off || return 0
   turned_off
 }
 

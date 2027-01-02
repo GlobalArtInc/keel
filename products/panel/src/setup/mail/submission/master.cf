@@ -92,4 +92,4 @@ keel-webmail unix -   -       n       -       10      smtpd
   -o { milter_connect_macros = j {daemon_name} {daemon_addr} v _ }
   -o { milter_mail_macros = i {auth_type} {auth_authen} {auth_author} {mail_addr} {mail_host} {mail_mailer} }
   -o cleanup_service_name=keel-submit-cleanup
-  -o milter_macro_daemon_name=keel-submit
+  -o milter_macro_daemon_name=keel-webmail

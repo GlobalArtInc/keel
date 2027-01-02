@@ -284,11 +284,15 @@ pickup    unix  n       -       y       60      1       pickup
                     "i {auth_type} {auth_authen} {auth_author} {mail_addr} {mail_host} {mail_mailer}",
                 ),
                 ("cleanup_service_name", "keel-submit-cleanup"),
-                ("milter_macro_daemon_name", "keel-submit"),
             ] {
                 assert_eq!(service.option(name), Some(value), "{} {name}", service.name);
             }
         }
+        let daemon = |at: usize| services[at].option("milter_macro_daemon_name");
+        assert_eq!(
+            [1, 2, 3].map(daemon),
+            ["keel-submit", "keel-submit", "keel-webmail"].map(Some)
+        );
         let whole = [STOCK, SERVICES, "# of root\n"].concat();
         let left = [STOCK, "# of root\n"].concat();
         assert_eq!(taken_out(whole.as_bytes()), left.as_bytes());
@@ -313,6 +317,7 @@ pickup    unix  n       -       y       60      1       pickup
             ("smtpd_discard_ehlo_keyword_address_maps", Some("")),
             ("smtpd_upstream_proxy_protocol", Some("")),
             ("smtpd_client_connection_count_limit", Some("0")),
+            ("milter_macro_daemon_name", Some("keel-webmail")),
         ];
         for (name, value) in its_own {
             assert_eq!(client.option(name), value, "{name}");

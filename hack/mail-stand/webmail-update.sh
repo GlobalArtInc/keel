@@ -18,7 +18,8 @@ It says that the update alone changes nothing of the mail: /webmail answers 503,
 process and the penalty of dovecot are the ones of before, nothing of the client is there but its unit file,
 and letters arrive, are read and are sent. Once Mail is finished a mailbox is read and
 writes in the browser. A client
-that finds itself under that release again ends and is not started over and over.
+that finds itself under that release again ends and is not started over and over, and the agent of that
+release has no doubt about the signer, for which it would empty the table of who signs.
 EOT
 }
 
@@ -74,6 +75,17 @@ gives_up_on_the_release_before() {
   grep -qx ActiveState=failed work/given-up && grep -qx NRestarts=0 work/given-up \
     && grep -qx ExecMainStatus=2 work/given-up
 }
+leaves_no_doubt_to_the_release_before() {
+  local link=/opt/keel/bin/current now is_fine=0
+  now=$(readlink "$link") || return 1
+  ln -sfn "/opt/keel/versions/$BEFORE/keel" "$link"
+  systemctl restart keel-privileged.service && eventually 30 state_is '.running and .doubt == null' \
+    && [ "$(readlink "/proc/$(systemctl show --value --property MainPID keel-privileged.service)/exe")" \
+      = "/opt/keel/versions/$BEFORE/keel" ] || is_fine=1
+  ln -sfn "$now" "$link"
+  systemctl restart keel-privileged.service && eventually 30 state_is '.doubt == null' \
+    && return "$is_fine"
+}
 is_back() { systemctl start "$CLIENT" && eventually 15 is_signed_in; }
 
 scenario() {
@@ -115,6 +127,9 @@ scenario() {
   works_as_before M3
   verdict B1 "the client under keel $BEFORE again" "it ends and is not started over and over" \
     "it is not so" gives_up_on_the_release_before
+  verdict B1 "the signer as the agent of keel $BEFORE sees it" \
+    "no doubt about it, so that agent keeps the table of who signs" "it doubts" \
+    leaves_no_doubt_to_the_release_before
   verdict B1 "the client once keel $AFTER is back" "it starts, and the session with it" "it does not" \
     is_back
 }

@@ -1303,6 +1303,7 @@ fi
                     "start keel-mail-filter.service",
                     "write /etc/keel-mail-filter/ready",
                     "enable keel-webmail-submit.socket",
+                    "write /etc/keel-webmail/was-sending",
                     "start keel-webmail-submit.socket",
                     "enable keel-webmail.service",
                     "write /etc/keel-webmail/was-on",
@@ -1826,6 +1827,64 @@ start keel-webmail.service
     }
 
     #[test]
+    fn a_way_out_that_was_turned_off_stays_off_and_the_mailboxes_are_only_read() {
+        let (enabled, masked) = (
+            "keel-webmail-submit.socket.enabled",
+            "keel-webmail-submit.socket.masked",
+        );
+        let client = [format!("{WEBMAIL}.enabled"), format!("{WEBMAIL}.active")];
+        for way in ["disabled", "masked"] {
+            let room = Room::with_mail();
+            room.run(APPLY).unwrap();
+            for state in [enabled, WAY_OUT_ON] {
+                room.remove(state);
+            }
+            if way == "masked" {
+                room.put(masked, "");
+                room.remove(WAY_OUT);
+                symlink("/dev/null", room.path(WAY_OUT)).unwrap();
+            }
+            room.put("log", "");
+            let only_reads = || {
+                for gone in [enabled, WAY_OUT_ON, WEBMAIL_SENDS] {
+                    assert!(!room.path(gone).exists(), "{way}: {gone}");
+                }
+                for there in [WEBMAIL_READS, WEBMAIL_READY, SENDS, &client[1]] {
+                    assert!(room.path(there).exists(), "{way}: {there}");
+                }
+                assert!(!room.read(WEBMAIL_CONFIG).contains("smtp_socket"), "{way}");
+                assert_eq!(room.json()["changes"], json!([]), "{way}");
+            };
+            room.run(TURN_ON).unwrap();
+            assert_eq!(room.read("log"), "restart keel-webmail.service\n", "{way}");
+            only_reads();
+
+            for state in &client {
+                room.remove(state);
+            }
+            room.run(APPLY).unwrap();
+            room.put(&client[0], "");
+            room.run(APPLY).unwrap();
+            only_reads();
+
+            if way == "masked" {
+                room.remove(masked);
+                room.remove(WAY_OUT);
+                room.run(TURN_ON).unwrap();
+                only_reads();
+            }
+            room.put(enabled, "");
+            room.run(APPLY).unwrap();
+            for back in [WAY_OUT, WAY_OUT_ON, WEBMAIL_SENDS] {
+                assert!(room.path(back).exists(), "{way}: {back}");
+            }
+            assert!(!room.path(WEBMAIL_READS).exists(), "{way}");
+            assert!(room.read(WEBMAIL_CONFIG).contains("smtp_socket: "), "{way}");
+            assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+        }
+    }
+
+    #[test]
     fn a_release_without_the_client_gives_dovecot_its_penalty_back() {
         let room = Room::with_mail();
         room.run(APPLY).unwrap();
@@ -1942,6 +2001,7 @@ start keel-webmail.service
                     "stop keel-mail-filter.service",
                     "remove /etc/keel-webmail/ready",
                     "write /etc/keel-webmail/config.yaml",
+                    "remove /etc/keel-webmail/was-sending",
                     "disable keel-webmail-submit.socket",
                     "stop keel-webmail-submit.socket",
                     "remove /etc/systemd/system/keel-webmail-submit.socket",
