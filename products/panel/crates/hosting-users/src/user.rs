@@ -82,14 +82,7 @@ pub(crate) fn not_refused() -> Condition {
         .add(Column::OnHost.eq(true))
 }
 
-pub(crate) fn made(row: &Model) -> bool {
-    match row.on_host {
-        Some(made) => made,
-        None => row.state == STATE_ACTIVE || row.state == STATE_SUSPENDED,
-    }
-}
-
-pub(crate) fn sends_drop(row: &Model) -> bool {
+pub(crate) fn may_hold(row: &Model) -> bool {
     match row.on_host {
         Some(made) => made,
         None => row.state != STATE_PENDING,

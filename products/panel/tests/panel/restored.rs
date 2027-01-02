@@ -43,7 +43,7 @@ pub(crate) async fn forget_the_marks_of(harness: &Harness, name: &str) {
     }
 }
 
-async fn started_again(harness: Harness, site: &Site) -> Harness {
+pub(crate) async fn started_again(harness: Harness, site: &Site) -> Harness {
     let database = harness.stop().await;
     composed(site).database(database).boot().await
 }

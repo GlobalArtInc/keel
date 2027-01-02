@@ -516,18 +516,18 @@ async fn a_user_deleted_before_its_lost_outcome_is_retried_leaves_no_account_on_
     let site = Site::new();
     let harness = panel(&site).await;
     let id = left_pending(&harness, "gone").await;
+    site.break_check("getent", true);
+    let asked = site.lookups("hp_gone");
     let deleted = harness
         .call(Who::A1, "hosting.user.delete", json!({ "ids": [id] }))
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
-    assert!(site.passwd_line("hp_gone").is_some());
-    site.break_check("getent", true);
-    let asked = site.lookups("hp_gone");
     eventually("a whole removal of the account fails", async || {
         harness.clock().advance(TimeDelta::minutes(2));
         site.lookups("hp_gone") >= asked + REMOVAL_ATTEMPTS
     })
     .await;
+    assert!(site.passwd_line("hp_gone").is_some());
     site.break_check("getent", false);
     eventually("the account of the deleted user is removed", async || {
         harness.clock().advance(TimeDelta::minutes(2));

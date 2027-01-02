@@ -1343,8 +1343,8 @@ account is, so it keeps the memory and the row goes to `error` with `on_host = t
 not sent again by the loop, its error is written to the row; "Retry" sends it anew. The memory of an
 account the agent made outlives the move to `error`, so "Retry" can still finish the row. When the
 row is deleted, the account made for it is removed once the agent names the same uid, gid and home,
-and any other account is left alone; a removal that fails is repeated with the same pauses and the
-same limit, and the log then names the account and its uid. A restart loses this memory, so the rows
+and any other account is left alone; how a removal is kept until it is done is said in
+"Deleted users" below. A restart loses this memory, so the rows
 it finds `pending` go to `error` as said above. When the panel remembers no such answer and the row
 has no mark `confirmed`, which its creation or the comparison after a restore sets
 ([09-operations.md](09-operations.md)), its deletion first asks `host.user.get` and removes the
@@ -1356,8 +1356,9 @@ removed and the log gives the reason. A lock, an unlock and a shell of a row wit
 same before they are sent, while the row is held. A shell changed while the account is being made is
 applied by the create hook once it has made it. The create hook holds a transaction advisory lock on the name, `hosting_user.name:` and
 the name, from its call to the agent until it records `on_host`, and a removal holds the same lock
-while it looks and while it calls: when another row of that name has made its account by then, the
-removal sends nothing and leaves a warning, and a create that finds its row deleted removes the
+while it looks and while it calls: when another row of that name has an account by then, or may have
+one, the removal sends nothing and leaves a warning. A create looks its row up again under the lock
+and asks for nothing when the row is gone; one whose row is deleted while the agent works removes the
 account only after it has let the lock go. A lock, an unlock and a shell leave by the id of the
 row, each in a short transaction holding the row `FOR SHARE`, and send what the row says at that
 moment: a suspended row is locked, an active one unlocked, and its shell is the one it holds.
@@ -1370,6 +1371,32 @@ The same locks, row holds and `on_host` answers guard a database server reached 
 and its limits are in [05-modules.md](05-modules.md#the-panel-bundle). The agent sends a right as
 `privileges.set` with the three flags of the grant row and the addresses of the login, not as a
 `grant` of everything.
+
+### Deleted users
+
+What the panel has said about a hosting user and the host has not done yet is a debt in the database,
+so neither an agent that does not answer nor a restart of the panel loses it.
+
+**A deletion.** The transaction that deletes the row of a user writes a row of `hosting_user_removal`
+with the name, the home and the uid, the last only when the panel knows it for this host. Nothing is
+written for a user with `on_host = false`. The row goes in the transaction that holds the lock of the
+name, after the agent has removed the account or has said that there is none. While it stands:
+
+- the name is taken. Creating a user of that name is refused with `hosting.user.error.leaving`, looked
+  up once before the host is asked and once more after the insert, which waits for a deletion under way;
+- nothing is sent for the account unless the row is there, looked up under the lock of the name, so a
+  removal that comes late finds nothing to do and never meets the next user of the name;
+- a removal that failed is repeated: first by the hook, then by a loop after 5 seconds and ever more
+  rarely, every five minutes at most, and by the next start of the panel. The account is locked
+  meanwhile, when the host takes the lock. The loop leaves a deletion the hook has not tried yet to
+  the hook for a minute;
+- the problem `hosting.user.removal` names the account and the reason, from the first failure on.
+
+A repeat removes an account only when it has the uid and the home of the row. When the uid is not
+known, as for a user whose create was never answered, and an account stands in the home of the row, or
+in the one the panel gives the name, nothing is locked or removed: the problem
+`hosting.user.removal_unsure` leaves it to an administrator, and the name is free once the host has no
+such account.
 
 ### MariaDB names and the journal
 
@@ -2676,8 +2703,8 @@ the account of the domain by one foreign key, and the table leaves out a row who
 closed user leaves the table before the account of the system is removed, since the next user may get its
 number: `HostingUserWatch` of the `api` of `hosting-users` is called first. While it fails, the account of
 the system stays, locked, and `hosting_user_removal` keeps its name, uid and home, since the row of the
-user is gone by then. The panel tries again after 5 seconds and then ever more rarely, every five minutes
-at most, also after its restart, and removes the account once the table is written, provided that its uid
+user is gone by then. The panel tries again as with every removal ("Deleted users")
+and removes the account once the table is written, provided that its uid
 and home are still the ones kept. Until then the problem `hosting.user.removal` names the account and the
 reason, or `hosting.user.removal_not_locked` when the account could not even be locked. When a user has
 been made under this name since, the account is that user's: it is neither locked nor removed, and the row

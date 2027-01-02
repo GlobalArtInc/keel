@@ -87,8 +87,7 @@ async fn switch(call: &Call<Id>, from: &str, to: &str) -> Result<()> {
 
 async fn remove(call: Call<Id>) -> Result<()> {
     let account = call.params().to_string();
-    let (removed, rows) =
-        drop_rows(call.tx()?, user::Column::AccountId.eq(account.as_str())).await?;
+    let (removed, rows) = drop_rows(&call, user::Column::AccountId.eq(account.as_str())).await?;
     if let Some(task) = call.task() {
         task.log(&format!(
             "removed {removed} hosting user(s) of account {account}"

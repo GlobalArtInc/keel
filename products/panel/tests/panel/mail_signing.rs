@@ -95,7 +95,7 @@ async fn problems(harness: &Harness) -> Vec<Value> {
     problems_of(harness, JOB).await
 }
 
-async fn problems_of(harness: &Harness, id: &str) -> Vec<Value> {
+pub(crate) async fn problems_of(harness: &Harness, id: &str) -> Vec<Value> {
     let mut raised = Vec::new();
     for source in harness.registry().contributions().of::<ProblemSource>() {
         if source.id() == id {
