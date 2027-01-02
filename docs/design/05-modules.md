@@ -1907,7 +1907,9 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - A manifest that fails a check at start is refused, the kernel starts without the plugin and the
   problem `plugin.refused` names it.
 - Storage `plugin.kv.*` with a namespace and a binding to a subject.
-- Manifest sections `settings`, `cron`, `problems` and `widgets`.
+- Manifest sections `settings`, `cron`, `problems` and `widgets`. A widget of a manifest is neither
+  a `chart`, which has no way to name its series there, nor an `offer`, whose buttons open screens of
+  the core.
 - A separate uid, timeouts and a circuit breaker; a crashing daemon plugin does not take the
   kernel down. Run modes are `daemon` and `exec`. The process runs as the operating-system
   account `kp_<id>`, which `plugin.enable` creates through the host agent. An open breaker raises

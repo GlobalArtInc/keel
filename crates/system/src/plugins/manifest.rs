@@ -534,11 +534,16 @@ fn contributions(manifest: &Manifest, own: &BTreeSet<&str>, faults: &mut Vec<Str
         }
     }
     for widget in &manifest.widgets {
-        if widget.kind == WidgetKind::Chart {
-            faults.push(format!(
+        match widget.kind {
+            WidgetKind::Chart => faults.push(format!(
                 "the widget {} is a chart, which a plugin manifest cannot declare because it has no way to name the series",
                 widget.func
-            ));
+            )),
+            WidgetKind::Offer => faults.push(format!(
+                "the widget {} is an offer, which a plugin manifest cannot declare because its buttons open screens of the core",
+                widget.func
+            )),
+            _ => {}
         }
     }
     for node in &manifest.menu {
@@ -901,6 +906,14 @@ mod tests {
         let mut value = manifest();
         value["widgets"][0]["kind"] = json!("props");
         assert_eq!(faults_of(value), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_plugin_widget_may_not_be_an_offer() {
+        refused(
+            |value| value["widgets"][0]["kind"] = json!("offer"),
+            "the widget acme.sync.list is an offer",
+        );
     }
 
     #[test]
