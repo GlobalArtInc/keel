@@ -86,6 +86,27 @@
       "schedule": {
         "type": "string"
       },
+      "every": {
+        "$ref": "#/$defs/HostingScheduleEvery"
+      },
+      "minutes": {
+        "type": "integer",
+        "format": "uint8",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "at": {
+        "type": "string"
+      },
+      "weekday": {
+        "$ref": "#/$defs/HostingScheduleWeekday"
+      },
+      "day": {
+        "type": "integer",
+        "format": "uint8",
+        "minimum": 0,
+        "maximum": 255
+      },
       "timezone": {
         "type": "string"
       },
@@ -123,6 +144,16 @@
         "type": [
           "string",
           "null"
+        ]
+      },
+      "problemWords": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskTitle"
+          },
+          {
+            "type": "null"
+          }
         ]
       },
       "status": {
@@ -173,6 +204,12 @@
       "updatedAt": {
         "type": "string",
         "format": "date-time"
+      },
+      "upcoming": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Notice"
+        }
       }
     },
     "required": [
@@ -183,6 +220,11 @@
       "name",
       "kind",
       "schedule",
+      "every",
+      "minutes",
+      "at",
+      "weekday",
+      "day",
       "timezone",
       "when",
       "runMinutes",
@@ -192,7 +234,132 @@
       "tellAfter",
       "failures",
       "createdAt",
-      "updatedAt"
-    ]
+      "updatedAt",
+      "upcoming"
+    ],
+    "$defs": {
+      "HostingScheduleEvery": {
+        "type": "string",
+        "enum": [
+          "minutes",
+          "hour",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "HostingScheduleWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      },
+      "TaskTitle": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/TitleValue"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "params"
+        ]
+      },
+      "TitleValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer",
+            "format": "int64"
+          }
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      }
+    }
   }
 }

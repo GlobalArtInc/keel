@@ -3,6 +3,8 @@ mod functions;
 mod input;
 mod keeper;
 mod lifecycle;
+mod refusal;
+mod timing;
 mod words;
 
 use keel::prelude::*;
@@ -40,7 +42,10 @@ pub(crate) fn register(r: &mut Registrar) {
         .function(functions::list())
         .function(functions::get())
         .function(functions::users())
+        .function(functions::timezones())
         .function(functions::preview())
+        .function(functions::form())
+        .function(functions::recompute())
         .function(functions::create(Arc::clone(&keeper)))
         .function(functions::edit(Arc::clone(&keeper)))
         .function(functions::delete(Arc::clone(&keeper)))

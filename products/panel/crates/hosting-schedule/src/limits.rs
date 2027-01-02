@@ -13,6 +13,7 @@ const TASKS_MAX: u64 = 65_536;
 const RUN_MAX: u64 = 7 * 24 * 60;
 const AT_ONCE_MAX: u64 = 48;
 const AT_ONCE_BY_THE_CORES: RangeInclusive<usize> = 4..=16;
+pub(crate) const RUN_SECONDS_REFUSAL: &str = "runSeconds is not between 1 and ";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(crate = "keel::sdk::serde", default, deny_unknown_fields)]
@@ -86,7 +87,7 @@ impl Limits {
     pub(crate) fn admits(&self, run_seconds: u64, memory_mb: Option<u64>) -> Result<(), String> {
         let longest = self.run_minutes * 60;
         if !(1..=longest).contains(&run_seconds) {
-            return Err(format!("runSeconds is not between 1 and {longest}"));
+            return Err(format!("{RUN_SECONDS_REFUSAL}{longest}"));
         }
         let memory = MEMORY_LEAST..=self.memory_mb;
         match memory_mb {

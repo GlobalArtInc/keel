@@ -12,8 +12,78 @@
     "title": "Asked",
     "type": "object",
     "properties": {
+      "every": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/HostingScheduleEvery"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "day",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "minutes": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 1,
+        "maximum": 30,
+        "default": 5,
+        "x-ui": {
+          "unlimited": false,
+          "help": "hosting.schedule.hint.minutes"
+        }
+      },
+      "at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 8,
+        "default": "03:00",
+        "x-ui": {
+          "control": "time"
+        }
+      },
+      "weekday": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/HostingScheduleWeekday"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "monday"
+      },
+      "day": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 1,
+        "maximum": 28,
+        "default": 1,
+        "x-ui": {
+          "unlimited": false
+        }
+      },
       "schedule": {
-        "type": "string"
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
+        "x-ui": {
+          "help": "hosting.schedule.hint.schedule"
+        }
       },
       "timezone": {
         "type": [
@@ -23,14 +93,39 @@
         "default": null
       }
     },
-    "required": [
-      "schedule"
-    ]
+    "$defs": {
+      "HostingScheduleEvery": {
+        "type": "string",
+        "enum": [
+          "minutes",
+          "hour",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "HostingScheduleWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      }
+    }
   },
   "result": {
     "title": "Previewed",
     "type": "object",
     "properties": {
+      "schedule": {
+        "type": "string"
+      },
       "when": {
         "type": "string"
       },
@@ -49,6 +144,7 @@
       }
     },
     "required": [
+      "schedule",
       "when",
       "timezone",
       "localTime",

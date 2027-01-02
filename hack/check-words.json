@@ -1,0 +1,161 @@
+{
+ "project": "keel-panel",
+ "branch": "feat/schedule-screens",
+ "keys": [
+  {
+   "key": "hosting.schedule.every",
+   "en": "Repeat",
+   "ru": "Повторять"
+  },
+  {
+   "key": "hosting.schedule.every.minutes",
+   "en": "Every N minutes",
+   "ru": "Каждые N минут"
+  },
+  {
+   "key": "hosting.schedule.every.hour",
+   "en": "Every hour",
+   "ru": "Каждый час"
+  },
+  {
+   "key": "hosting.schedule.every.day",
+   "en": "Every day",
+   "ru": "Каждый день"
+  },
+  {
+   "key": "hosting.schedule.every.week",
+   "en": "Every week",
+   "ru": "Каждую неделю"
+  },
+  {
+   "key": "hosting.schedule.every.month",
+   "en": "Every month",
+   "ru": "Каждый месяц"
+  },
+  {
+   "key": "hosting.schedule.every.own",
+   "en": "Own line",
+   "ru": "Свой вариант"
+  },
+  {
+   "key": "hosting.schedule.minutes",
+   "en": "How many minutes",
+   "ru": "Через сколько минут"
+  },
+  {
+   "key": "hosting.schedule.hint.minutes",
+   "en": "A number that an hour divides by: 1, 5, 10, 15, 30.",
+   "ru": "Число, на которое час делится без остатка: 1, 5, 10, 15, 30."
+  },
+  {
+   "key": "hosting.schedule.at",
+   "en": "Time",
+   "ru": "Время"
+  },
+  {
+   "key": "hosting.schedule.weekday",
+   "en": "Day of the week",
+   "ru": "День недели"
+  },
+  {
+   "key": "hosting.schedule.weekday.monday",
+   "en": "Monday",
+   "ru": "Понедельник"
+  },
+  {
+   "key": "hosting.schedule.weekday.tuesday",
+   "en": "Tuesday",
+   "ru": "Вторник"
+  },
+  {
+   "key": "hosting.schedule.weekday.wednesday",
+   "en": "Wednesday",
+   "ru": "Среда"
+  },
+  {
+   "key": "hosting.schedule.weekday.thursday",
+   "en": "Thursday",
+   "ru": "Четверг"
+  },
+  {
+   "key": "hosting.schedule.weekday.friday",
+   "en": "Friday",
+   "ru": "Пятница"
+  },
+  {
+   "key": "hosting.schedule.weekday.saturday",
+   "en": "Saturday",
+   "ru": "Суббота"
+  },
+  {
+   "key": "hosting.schedule.weekday.sunday",
+   "en": "Sunday",
+   "ru": "Воскресенье"
+  },
+  {
+   "key": "hosting.schedule.day",
+   "en": "Day of the month",
+   "ru": "День месяца"
+  },
+  {
+   "key": "hosting.schedule.error.every_minutes",
+   "en": "An hour does not divide by this number. Use 1, 2, 3, 4, 5, 6, 10, 12, 15, 20 or 30.",
+   "ru": "Час не делится на это число. Возьмите 1, 2, 3, 4, 5, 6, 10, 12, 15, 20 или 30."
+  },
+  {
+   "key": "hosting.schedule.error.time",
+   "en": "Write the time as hours and minutes, such as 03:30",
+   "ru": "Напишите время часами и минутами, например 03:30"
+  },
+  {
+   "key": "hosting.schedule.error.day_of_month",
+   "en": "A day from 1 to {max}. Use your own cron line for later days.",
+   "ru": "День от 1 до {max}. Для более поздних дней впишите свою строку cron."
+  },
+  {
+   "key": "hosting.schedule.refused.run_time",
+   "en": "The server allows at most {max} minutes for a task. Lower the time limit.",
+   "ru": "Сервер разрешает заданию не больше {max} минут. Уменьшите предел времени."
+  },
+  {
+   "key": "hosting.schedule.refused.other",
+   "en": "The server did not take the task: {detail}. Change the task and save it again.",
+   "ru": "Сервер не принял задание: {detail}. Измените задание и сохраните снова."
+  },
+  {
+   "key": "hosting.schedule.upcoming.title",
+   "en": "Next runs",
+   "ru": "Ближайшие запуски"
+  },
+  {
+   "key": "hosting.schedule.upcoming.line",
+   "en": "{when}. Cron line {schedule}. Next: {next}.",
+   "ru": "{when}. Строка cron: {schedule}. Запуски: {next}."
+  },
+  {
+   "key": "hosting.schedule.column.startedAt",
+   "en": "Started",
+   "ru": "Запущено"
+  },
+  {
+   "key": "hosting.schedule.next.none",
+   "en": "Not planned",
+   "ru": "Не назначен"
+  },
+  {
+   "key": "hosting.schedule.list.kept",
+   "en": "{kept} of {limit}",
+   "ru": "{kept} из {limit}"
+  },
+  {
+   "key": "hosting.schedule.list.about",
+   "en": "The panel runs the tasks on behalf of the site user, even when you are signed out.",
+   "ru": "Панель запускает задания от имени пользователя сайта, даже когда вы не вошли."
+  },
+  {
+   "key": "hosting.schedule.list.about_empty",
+   "en": "A task runs a command or opens a site address at the set time: for example, it sends queued mail or updates a catalogue.",
+   "ru": "Задание само запускает команду или открывает адрес сайта в назначенное время: например, рассылает письма из очереди или обновляет каталог."
+  }
+ ]
+}

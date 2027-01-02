@@ -2,20 +2,23 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
-use keel::sdk::chrono_tz::Tz;
+use keel::sdk::chrono_tz::{TZ_VARIANTS, Tz};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel,
     PaginatorTrait, QueryFilter, QueryOrder, Set, Statement,
 };
-use keel::sdk::serde_json;
+use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{LimitSource, Texts};
+use keel::types::{ErrorCode, TaskTitle};
 use keel_hosting_users::api::{HostingUser, HostingUsers};
 
 use super::entity::{run, task};
 use super::input::{self, kind_name, kind_of};
 use super::keeper::Keeper;
 use super::lifecycle::deliver_after_commit;
+use super::refusal;
+use super::timing::{Every, Parts, Timing, Weekday};
 use super::words;
 use super::{LIMIT, MANAGE, READ, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, STATE_SUSPENDED};
 use crate::tasks::{Kind as TaskKind, TASKS_MAX};
@@ -24,8 +27,11 @@ use crate::when::{self, Unfit};
 pub(crate) const LIST: &str = "hosting.schedule.list";
 pub(crate) const RUN_LIST: &str = "hosting.schedule.run.list";
 const GET: &str = "hosting.schedule.get";
+const FORM: &str = "hosting.schedule.form";
 const USERS: &str = "hosting.schedule.users";
 const PREVIEW: &str = "hosting.schedule.preview";
+const RECOMPUTE: &str = "hosting.schedule.recompute";
+const TIMEZONES: &str = "hosting.schedule.timezones";
 const CREATE: &str = "hosting.schedule.create";
 const EDIT: &str = "hosting.schedule.edit";
 const DELETE: &str = "hosting.schedule.delete";
@@ -40,6 +46,12 @@ const TOO_MANY: &str = "hosting.schedule.error.too_many";
 const WAITING: &str = "waiting";
 const OUTCOME_DONE: &str = "done";
 const UPCOMING: usize = 3;
+const UPCOMING_TITLE: &str = "hosting.schedule.upcoming.title";
+const UPCOMING_LINE: &str = "hosting.schedule.upcoming.line";
+const RUN_SHOWN: &str = "%Y-%m-%d %H:%M";
+const KEPT: &str = "hosting.schedule.list.kept";
+const ABOUT: &str = "hosting.schedule.list.about";
+const ABOUT_EMPTY: &str = "hosting.schedule.list.about_empty";
 const SERIALISE_ACCOUNT: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('hosting_schedule:account:' || $1, 0))";
 const OUTCOMES: [(&str, Tone); 9] = [
@@ -104,7 +116,8 @@ struct Changed {
 #[serde(crate = "keel::sdk::serde")]
 #[schemars(crate = "keel::sdk::schemars")]
 struct Asked {
-    schedule: String,
+    #[serde(flatten)]
+    timing: Timing,
     #[serde(default)]
     timezone: Option<String>,
 }
@@ -113,10 +126,38 @@ struct Asked {
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 struct Previewed {
+    schedule: String,
     when: String,
     timezone: String,
     local_time: String,
     next: Vec<DateTime<Utc>>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingScheduleFormChanged")]
+struct FormChanged {
+    values: Map<String, Value>,
+    changed: String,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingScheduleFormAsked")]
+struct Blank {}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Upcoming {
+    upcoming: Vec<Notice>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars", rename = "HostingScheduleFormRecounted")]
+struct Recounted {
+    values: Upcoming,
 }
 
 fn command_kind() -> TaskKind {
@@ -144,6 +185,7 @@ struct TaskCreate {
     #[schemars(length(min = 1, max = input::NAME_MAX))]
     name: String,
     #[serde(default = "command_kind")]
+    #[schemars(extend("x-ui" = json!({ "control": "switcher" })))]
     kind: TaskKind,
     #[serde(default)]
     #[schemars(with = "String", length(max = input::COMMAND_MAX), extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "textarea", "help": "hosting.schedule.hint.command" })))]
@@ -151,10 +193,10 @@ struct TaskCreate {
     #[serde(default)]
     #[schemars(with = "String", length(max = input::COMMAND_MAX), extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "textarea", "help": "hosting.schedule.hint.address" })))]
     address: Option<String>,
-    #[schemars(extend("x-ui" = json!({ "help": "hosting.schedule.hint.schedule" })))]
-    schedule: String,
+    #[serde(flatten)]
+    timing: Timing,
     #[serde(default)]
-    #[schemars(with = "String", extend("x-ui" = json!({ "help": "hosting.schedule.hint.timezone" })))]
+    #[schemars(with = "String", extend("x-keel" = json!({ "options": TIMEZONES }), "x-ui" = json!({ "help": "hosting.schedule.hint.timezone" })))]
     timezone: Option<String>,
     #[serde(default = "run_minutes")]
     #[schemars(range(min = 1, max = input::RUN_MINUTES_MAX), extend("x-ui" = json!({ "help": "hosting.schedule.hint.runMinutes" })))]
@@ -176,7 +218,7 @@ struct TaskEdit {
     #[schemars(with = "String", length(min = 1, max = input::NAME_MAX))]
     name: Option<String>,
     #[serde(default)]
-    #[schemars(with = "TaskKind")]
+    #[schemars(with = "TaskKind", extend("x-ui" = json!({ "control": "switcher" })))]
     kind: Option<TaskKind>,
     #[serde(default)]
     #[schemars(with = "String", length(max = input::COMMAND_MAX), extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "textarea", "help": "hosting.schedule.hint.command" })))]
@@ -184,11 +226,10 @@ struct TaskEdit {
     #[serde(default)]
     #[schemars(with = "String", length(max = input::COMMAND_MAX), extend("x-keel" = json!({ "secret": true }), "x-ui" = json!({ "control": "textarea", "help": "hosting.schedule.hint.address" })))]
     address: Option<String>,
+    #[serde(flatten)]
+    timing: Timing,
     #[serde(default)]
-    #[schemars(with = "String", extend("x-ui" = json!({ "help": "hosting.schedule.hint.schedule" })))]
-    schedule: Option<String>,
-    #[serde(default)]
-    #[schemars(with = "String", extend("x-ui" = json!({ "help": "hosting.schedule.hint.timezone" })))]
+    #[schemars(with = "String", extend("x-keel" = json!({ "options": TIMEZONES }), "x-ui" = json!({ "help": "hosting.schedule.hint.timezone" })))]
     timezone: Option<String>,
     #[serde(default)]
     #[schemars(with = "u32", range(min = 1, max = input::RUN_MINUTES_MAX), extend("x-ui" = json!({ "help": "hosting.schedule.hint.runMinutes" })))]
@@ -220,6 +261,11 @@ struct TaskRow {
     address: Option<String>,
     runs: Option<String>,
     schedule: String,
+    every: Every,
+    minutes: u8,
+    at: String,
+    weekday: Weekday,
+    day: u8,
     timezone: String,
     when: String,
     run_minutes: i64,
@@ -230,6 +276,7 @@ struct TaskRow {
     failures: i32,
     state: Option<String>,
     problem: Option<String>,
+    problem_words: Option<TaskTitle>,
     status: Option<String>,
     started_at: Option<DateTime<Utc>>,
     finished_at: Option<DateTime<Utc>>,
@@ -238,6 +285,8 @@ struct TaskRow {
     succeeded_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    upcoming: Vec<Notice>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -337,7 +386,19 @@ impl Telling {
         } else {
             Some(WAITING.to_owned())
         };
+        let parts = Parts::of(&task.schedule);
+        let (problem, problem_words) = task
+            .error
+            .as_deref()
+            .filter(|_| task.confirmed)
+            .map(refusal::told)
+            .map_or((None, None), |(key, words)| (Some(key), words));
         TaskRow {
+            every: parts.every,
+            minutes: parts.minutes,
+            at: parts.at,
+            weekday: parts.weekday,
+            day: parts.day,
             command: shown(kind == TaskKind::Command),
             address: shown(kind == TaskKind::Address),
             runs: shown(true),
@@ -357,7 +418,8 @@ impl Telling {
             tell_after: task.tell_after,
             failures: task.failures,
             state: task.confirmed.then_some(task.state),
-            problem: task.error.filter(|_| task.confirmed),
+            problem,
+            problem_words,
             status,
             started_at: last.and_then(|run| run.started_at),
             finished_at: last.and_then(|run| run.finished_at),
@@ -366,6 +428,7 @@ impl Telling {
             succeeded_at: None,
             created_at: task.created_at,
             updated_at: task.updated_at,
+            upcoming: Vec::new(),
         }
     }
 }
@@ -452,17 +515,19 @@ impl ListSource for Tasks {
             .filter(task::Column::Confirmed.eq(false))
             .count(call.db())
             .await?;
-        let totals = match scope {
+        let counted = match scope {
             AccountScope::Own(account) => {
                 let kept = scope.apply(task::Entity::find()).count(call.db()).await?;
                 let limit = call
                     .require::<dyn LimitSource>()?
                     .effective(LIMIT, *account, call.db())
                     .await?;
-                json!({ "kept": kept, "limit": limit }).as_object().cloned()
+                Some((kept, limit))
             }
             _ => None,
         };
+        let totals = counted
+            .and_then(|(kept, limit)| json!({ "kept": kept, "limit": limit }).as_object().cloned());
         let say = |key: &str, params: Value| {
             telling
                 .texts
@@ -484,6 +549,11 @@ impl ListSource for Tasks {
                 ),
             )
         });
+        let about = if page.total == 0 { ABOUT_EMPTY } else { ABOUT };
+        let footer = counted
+            .and_then(|(kept, limit)| Some((kept, limit?)))
+            .map(|(kept, limit)| say(KEPT, json!({ "kept": kept, "limit": limit })));
+        let notes = vec![say(about, Value::Null)];
         let data = page
             .data
             .into_iter()
@@ -498,8 +568,8 @@ impl ListSource for Tasks {
             total: page.total,
             totals,
             heading: page.heading,
-            notes: page.notes,
-            footer: page.footer,
+            notes,
+            footer,
             notice,
             columns: page.columns,
         })
@@ -522,7 +592,10 @@ pub(crate) fn list() -> FunctionDef {
             .column(Column::new("runs", ColumnType::Text))
             .column(Column::new("when", ColumnType::Text))
             .column(Column::new("status", ColumnType::Status).map(OUTCOMES))
-            .column(Column::new("next", ColumnType::Datetime))
+            .column(Column::new("startedAt", ColumnType::Datetime).relative())
+            .column(
+                Column::new("next", ColumnType::Datetime).empty_text("hosting.schedule.next.none"),
+            )
             .column(Column::new("user", ColumnType::Text))
             .column(
                 Column::new("state", ColumnType::Status)
@@ -534,7 +607,11 @@ pub(crate) fn list() -> FunctionDef {
                     ])
                     .filter_options([STATE_PENDING, STATE_ACTIVE, STATE_SUSPENDED, STATE_ERROR]),
             )
-            .column(Column::new("problem", ColumnType::Text).message())
+            .column(
+                Column::new("problem", ColumnType::Text)
+                    .message()
+                    .words_from("problemWords"),
+            )
             .column(
                 Column::new("accountId", ColumnType::Text)
                     .level(Level::Reseller)
@@ -638,33 +715,178 @@ pub(crate) fn users() -> FunctionDef {
         })
 }
 
+pub(crate) fn timezones() -> FunctionDef {
+    function::<OptionsQuery, Choices>(TIMEZONES)
+        .kind(Kind::Options)
+        .access(Level::User, READ)
+        .unowned()
+        .handler(|call: Call<OptionsQuery>| async move {
+            let now = call.require::<dyn Clock>()?.now();
+            let query = call.params();
+            let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+            let named = !query.values.is_empty();
+            let wanted = query.search.to_ascii_lowercase();
+            let mut found: Vec<Tz> = TZ_VARIANTS
+                .iter()
+                .copied()
+                .filter(|zone| {
+                    if named {
+                        query.values.iter().any(|value| value == zone.name())
+                    } else {
+                        zone.name().to_ascii_lowercase().contains(&wanted)
+                    }
+                })
+                .collect();
+            if let Some(cursor) = &query.cursor {
+                let after = found
+                    .iter()
+                    .position(|zone| zone.name() == cursor)
+                    .map_or(found.len(), |at| at + 1);
+                found.drain(..after);
+            }
+            let more = !named && found.len() > limit;
+            if more {
+                found.truncate(limit);
+            }
+            Ok(Choices {
+                data: found
+                    .into_iter()
+                    .map(|zone| {
+                        Choice::new(zone.name(), zone.name())
+                            .hint(now.with_timezone(&zone).format("%H:%M").to_string())
+                    })
+                    .collect(),
+                more,
+                total: None,
+            })
+        })
+}
+
 pub(crate) fn preview() -> FunctionDef {
     function::<Asked, Previewed>(PREVIEW)
         .kind(Kind::Get)
         .access(Level::User, READ)
         .unowned()
         .handler(|call: Call<Asked>| async move {
-            let params = call.params();
             let telling = Telling::of(&call)?;
-            let timezone = params
-                .timezone
-                .clone()
-                .unwrap_or_else(|| call.tz().name().to_owned());
-            let schedule = input::schedule(&params.schedule, &timezone, telling.now)?;
-            let zone: Tz = timezone
-                .parse()
-                .map_err(|_| input::unfit(Unfit::Timezone))?;
-            let mut next = Vec::with_capacity(UPCOMING);
-            let mut after = telling.now;
-            for _ in 0..UPCOMING {
-                after = when::next(&schedule, &timezone, after).map_err(input::unfit)?;
-                next.push(after);
-            }
-            Ok(Previewed {
-                when: words::of(telling.texts.as_ref(), &telling.lang, &schedule),
-                local_time: telling.now.with_timezone(&zone).format("%H:%M").to_string(),
-                timezone,
-                next,
+            previewed(&telling, call.params(), call.tz().name())
+        })
+}
+
+fn previewed(telling: &Telling, asked: &Asked, own_timezone: &str) -> Result<Previewed> {
+    let timezone = asked
+        .timezone
+        .clone()
+        .unwrap_or_else(|| own_timezone.to_owned());
+    let expression = asked.timing.expression(None)?;
+    let schedule = input::schedule(&expression, &timezone, telling.now)?;
+    let zone: Tz = timezone
+        .parse()
+        .map_err(|_| input::unfit(Unfit::Timezone))?;
+    let mut next = Vec::with_capacity(UPCOMING);
+    let mut after = telling.now;
+    for _ in 0..UPCOMING {
+        after = when::next(&schedule, &timezone, after).map_err(input::unfit)?;
+        next.push(after);
+    }
+    Ok(Previewed {
+        when: words::of(telling.texts.as_ref(), &telling.lang, &schedule),
+        schedule,
+        local_time: telling.now.with_timezone(&zone).format("%H:%M").to_string(),
+        timezone,
+        next,
+    })
+}
+
+fn asked_of(values: &Map<String, Value>) -> Result<Option<Asked>> {
+    let said: Map<String, Value> = Timing::FIELDS
+        .into_iter()
+        .chain(["timezone"])
+        .filter_map(|name| {
+            let value = values.get(name)?;
+            let is_empty = value.is_null() || value.as_str() == Some("");
+            (!is_empty).then(|| (name.to_owned(), value.clone()))
+        })
+        .collect();
+    let line_is_awaited = !said.contains_key("schedule")
+        && said
+            .get("every")
+            .is_none_or(|every| every.as_str() == Some("own"));
+    if line_is_awaited {
+        return Ok(None);
+    }
+    serde_json::from_value(Value::Object(said))
+        .map(Some)
+        .map_err(|_| KeelError::new(ErrorCode::Validation))
+}
+
+fn upcoming_notice(
+    telling: &Telling,
+    values: &Map<String, Value>,
+    own_timezone: &str,
+) -> Option<Notice> {
+    let previewed = asked_of(values)
+        .and_then(|asked| {
+            asked
+                .map(|asked| previewed(telling, &asked, own_timezone))
+                .transpose()
+        })
+        .transpose()?;
+    let say = |key: &str, params: Value| {
+        telling
+            .texts
+            .text(&telling.lang, key, &params)
+            .unwrap_or_else(|| key.to_owned())
+    };
+    let title = say(UPCOMING_TITLE, Value::Null);
+    Some(match previewed {
+        Ok(previewed) => {
+            let zone: Tz = previewed.timezone.parse().ok()?;
+            let next: Vec<String> = previewed
+                .next
+                .iter()
+                .map(|run| run.with_timezone(&zone).format(RUN_SHOWN).to_string())
+                .collect();
+            let params = json!({
+                "when": previewed.when,
+                "schedule": previewed.schedule,
+                "next": next.join(", "),
+            });
+            Notice::new(title)
+                .tone(NoticeTone::Info)
+                .text(say(UPCOMING_LINE, params))
+        }
+        Err(error) => Notice::new(title)
+            .tone(NoticeTone::Warning)
+            .text(say(error.key(), Value::Object(error.params().clone()))),
+    })
+}
+
+pub(crate) fn form() -> FunctionDef {
+    function::<Blank, Upcoming>(FORM)
+        .kind(Kind::Get)
+        .access(Level::User, READ)
+        .unowned()
+        .handler(|_: Call<Blank>| async move {
+            Ok(Upcoming {
+                upcoming: Vec::new(),
+            })
+        })
+}
+
+pub(crate) fn recompute() -> FunctionDef {
+    function::<FormChanged, Recounted>(RECOMPUTE)
+        .kind(Kind::Action)
+        .mode(Mode::Read)
+        .access(Level::User, READ)
+        .unowned()
+        .handler(|call: Call<FormChanged>| async move {
+            let telling = Telling::of(&call)?;
+            let notice = upcoming_notice(&telling, &call.params().values, call.tz().name());
+            Ok(Recounted {
+                values: Upcoming {
+                    upcoming: notice.into_iter().collect(),
+                },
             })
         })
 }
@@ -674,19 +896,24 @@ pub(crate) fn create(keeper: Arc<Keeper>) -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
         .owned::<task::Entity>()
-        .ui(Form::new("hosting.schedule.create.title")
-            .submit("hosting.schedule.create.submit")
-            .page("what", ["user", "name", "kind", "command", "address"])
-            .field("command")
-            .show_if("kind == 'command'")
-            .required_if("kind == 'command'")
-            .field("address")
-            .show_if("kind == 'address'")
-            .required_if("kind == 'address'")
-            .page("when", ["schedule", "timezone"])
-            .page("limits", ["runMinutes", "tell", "tellAfter"])
-            .field("tellAfter")
-            .show_if("tell"))
+        .ui(Timing::shown(
+            Form::new("hosting.schedule.create.title")
+                .submit("hosting.schedule.create.submit")
+                .read(FORM)
+                .page("what", ["user", "name", "kind", "command", "address"])
+                .field("command")
+                .show_if("kind == 'command'")
+                .required_if("kind == 'command'")
+                .field("address")
+                .show_if("kind == 'address'")
+                .required_if("kind == 'address'")
+                .page("when", Timing::FIELDS.into_iter().chain(["timezone"]))
+                .notes_from("upcoming")
+                .page("limits", ["runMinutes", "tell", "tellAfter"])
+                .field("tellAfter")
+                .show_if("tell"),
+            RECOMPUTE,
+        ))
         .handler(move |call: Call<TaskCreate>| {
             let keeper = Arc::clone(&keeper);
             async move {
@@ -710,7 +937,8 @@ pub(crate) fn create(keeper: Arc<Keeper>) -> FunctionDef {
                     .timezone
                     .clone()
                     .unwrap_or_else(|| call.tz().name().to_owned());
-                let schedule = input::schedule(&params.schedule, &timezone, telling.now)?;
+                let expression = params.timing.expression(None)?;
+                let schedule = input::schedule(&expression, &timezone, telling.now)?;
                 let run_seconds = input::run_minutes(params.run_minutes)?;
                 let tell_after = input::tell_after(params.tell_after)?;
                 let account = call.resolve_account(Some(owner.account)).await?.to_string();
@@ -766,17 +994,21 @@ pub(crate) fn edit(keeper: Arc<Keeper>) -> FunctionDef {
         .kind(Kind::Form)
         .access(Level::User, MANAGE)
         .owned::<task::Entity>()
-        .ui(Form::new("hosting.schedule.edit.title")
-            .read(GET)
-            .page("what", ["name", "kind", "command", "address"])
-            .field("command")
-            .show_if("kind == 'command'")
-            .field("address")
-            .show_if("kind == 'address'")
-            .page("when", ["schedule", "timezone"])
-            .page("limits", ["runMinutes", "tell", "tellAfter"])
-            .field("tellAfter")
-            .show_if("tell"))
+        .ui(Timing::shown(
+            Form::new("hosting.schedule.edit.title")
+                .read(GET)
+                .page("what", ["name", "kind", "command", "address"])
+                .field("command")
+                .show_if("kind == 'command'")
+                .field("address")
+                .show_if("kind == 'address'")
+                .page("when", Timing::FIELDS.into_iter().chain(["timezone"]))
+                .notes_from("upcoming")
+                .page("limits", ["runMinutes", "tell", "tellAfter"])
+                .field("tellAfter")
+                .show_if("tell"),
+            RECOMPUTE,
+        ))
         .handler(move |call: Call<TaskEdit>| {
             let keeper = Arc::clone(&keeper);
             async move {
@@ -804,11 +1036,8 @@ pub(crate) fn edit(keeper: Arc<Keeper>) -> FunctionDef {
                     .timezone
                     .clone()
                     .unwrap_or_else(|| row.timezone.clone());
-                let schedule = input::schedule(
-                    params.schedule.as_deref().unwrap_or(&row.schedule),
-                    &timezone,
-                    telling.now,
-                )?;
+                let expression = params.timing.expression(Some(&row.schedule))?;
+                let schedule = input::schedule(&expression, &timezone, telling.now)?;
                 let name = match &params.name {
                     Some(name) => input::name(name)?,
                     None => row.name.clone(),

@@ -26,7 +26,10 @@
       },
       "kind": {
         "$ref": "#/$defs/Kind",
-        "default": "command"
+        "default": "command",
+        "x-ui": {
+          "control": "switcher"
+        }
       },
       "command": {
         "type": "string",
@@ -52,8 +55,75 @@
           "help": "hosting.schedule.hint.address"
         }
       },
+      "every": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/HostingScheduleEvery"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "day",
+        "x-ui": {
+          "control": "switcher"
+        }
+      },
+      "minutes": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 1,
+        "maximum": 30,
+        "default": 5,
+        "x-ui": {
+          "unlimited": false,
+          "help": "hosting.schedule.hint.minutes"
+        }
+      },
+      "at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 8,
+        "default": "03:00",
+        "x-ui": {
+          "control": "time"
+        }
+      },
+      "weekday": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/HostingScheduleWeekday"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "monday"
+      },
+      "day": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "format": "uint8",
+        "minimum": 1,
+        "maximum": 28,
+        "default": 1,
+        "x-ui": {
+          "unlimited": false
+        }
+      },
       "schedule": {
-        "type": "string",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null,
         "x-ui": {
           "help": "hosting.schedule.hint.schedule"
         }
@@ -61,6 +131,9 @@
       "timezone": {
         "type": "string",
         "default": null,
+        "x-keel": {
+          "options": "hosting.schedule.timezones"
+        },
         "x-ui": {
           "help": "hosting.schedule.hint.timezone"
         }
@@ -92,8 +165,7 @@
     },
     "required": [
       "user",
-      "name",
-      "schedule"
+      "name"
     ],
     "$defs": {
       "Id": {
@@ -108,6 +180,29 @@
           "command",
           "address"
         ]
+      },
+      "HostingScheduleEvery": {
+        "type": "string",
+        "enum": [
+          "minutes",
+          "hour",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "HostingScheduleWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
       }
     }
   },
@@ -118,9 +213,11 @@
       "id": {
         "type": "string"
       },
-      "updatedAt": {
-        "type": "string",
-        "format": "date-time"
+      "upcoming": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Notice"
+        }
       },
       "userId": {
         "type": "string"
@@ -154,6 +251,27 @@
       },
       "schedule": {
         "type": "string"
+      },
+      "every": {
+        "$ref": "#/$defs/HostingScheduleEvery"
+      },
+      "minutes": {
+        "type": "integer",
+        "format": "uint8",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "at": {
+        "type": "string"
+      },
+      "weekday": {
+        "$ref": "#/$defs/HostingScheduleWeekday"
+      },
+      "day": {
+        "type": "integer",
+        "format": "uint8",
+        "minimum": 0,
+        "maximum": 255
       },
       "timezone": {
         "type": "string"
@@ -192,6 +310,16 @@
         "type": [
           "string",
           "null"
+        ]
+      },
+      "problemWords": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TaskTitle"
+          },
+          {
+            "type": "null"
+          }
         ]
       },
       "status": {
@@ -238,6 +366,10 @@
       "createdAt": {
         "type": "string",
         "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
       }
     },
     "required": [
@@ -247,6 +379,11 @@
       "name",
       "kind",
       "schedule",
+      "every",
+      "minutes",
+      "at",
+      "weekday",
+      "day",
       "timezone",
       "when",
       "runMinutes",
@@ -256,11 +393,137 @@
       "tellAfter",
       "failures",
       "createdAt",
-      "updatedAt"
-    ]
+      "updatedAt",
+      "upcoming"
+    ],
+    "$defs": {
+      "HostingScheduleEvery": {
+        "type": "string",
+        "enum": [
+          "minutes",
+          "hour",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "HostingScheduleWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      },
+      "TaskTitle": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/TitleValue"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "params"
+        ]
+      },
+      "TitleValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer",
+            "format": "int64"
+          }
+        ]
+      },
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      }
+    }
   },
   "ui": {
     "title": "hosting.schedule.create.title",
+    "read": "hosting.schedule.form",
     "pages": [
       {
         "id": "what",
@@ -275,9 +538,15 @@
       {
         "id": "when",
         "fields": [
+          "every",
+          "minutes",
+          "at",
+          "weekday",
+          "day",
           "schedule",
           "timezone"
-        ]
+        ],
+        "notes_from": "upcoming"
       },
       {
         "id": "limits",
@@ -303,6 +572,19 @@
           ]
         }
       },
+      "at": {
+        "show_if": {
+          "in": [
+            "every",
+            [
+              "day",
+              "week",
+              "month"
+            ]
+          ]
+        },
+        "recompute": "hosting.schedule.recompute"
+      },
       "command": {
         "show_if": {
           "eq": [
@@ -317,10 +599,58 @@
           ]
         }
       },
+      "day": {
+        "show_if": {
+          "eq": [
+            "every",
+            "month"
+          ]
+        },
+        "recompute": "hosting.schedule.recompute"
+      },
+      "every": {
+        "recompute": "hosting.schedule.recompute"
+      },
+      "minutes": {
+        "show_if": {
+          "eq": [
+            "every",
+            "minutes"
+          ]
+        },
+        "recompute": "hosting.schedule.recompute"
+      },
+      "schedule": {
+        "show_if": {
+          "eq": [
+            "every",
+            "own"
+          ]
+        },
+        "required_if": {
+          "eq": [
+            "every",
+            "own"
+          ]
+        },
+        "recompute": "hosting.schedule.recompute"
+      },
       "tellAfter": {
         "show_if": {
           "truthy": "tell"
         }
+      },
+      "timezone": {
+        "recompute": "hosting.schedule.recompute"
+      },
+      "weekday": {
+        "show_if": {
+          "eq": [
+            "every",
+            "week"
+          ]
+        },
+        "recompute": "hosting.schedule.recompute"
       }
     },
     "submit": "hosting.schedule.create.submit"

@@ -302,7 +302,12 @@ def catalogues(root, projects):
 def rendered(releases):
     files = {}
     unclaimed = set()
+    extra = Path(__file__).with_name("check-words.json")
     for project, release in releases:
+        if extra.is_file() and project["name"] == "keel-panel":
+            for entry in json.loads(extra.read_text(encoding="utf-8"))["keys"]:
+                for lang in LANGUAGES:
+                    release["texts"][lang][entry["key"]] = entry[lang]
         dictionaries, skipped = split(project, release["texts"])
         unclaimed.update(skipped)
         for (directory, lang), keys in dictionaries.items():

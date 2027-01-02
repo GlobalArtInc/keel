@@ -123,6 +123,27 @@
           "schedule": {
             "type": "string"
           },
+          "every": {
+            "$ref": "#/$defs/HostingScheduleEvery"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "at": {
+            "type": "string"
+          },
+          "weekday": {
+            "$ref": "#/$defs/HostingScheduleWeekday"
+          },
+          "day": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
           "timezone": {
             "type": "string"
           },
@@ -160,6 +181,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "problemWords": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/TaskTitle"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "status": {
@@ -210,6 +241,12 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "upcoming": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Notice"
+            }
           }
         },
         "required": [
@@ -220,6 +257,11 @@
           "name",
           "kind",
           "schedule",
+          "every",
+          "minutes",
+          "at",
+          "weekday",
+          "day",
           "timezone",
           "when",
           "runMinutes",
@@ -229,7 +271,60 @@
           "tellAfter",
           "failures",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "upcoming"
+        ]
+      },
+      "HostingScheduleEvery": {
+        "type": "string",
+        "enum": [
+          "minutes",
+          "hour",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
+      "HostingScheduleWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ]
+      },
+      "TaskTitle": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/$defs/TitleValue"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "params"
+        ]
+      },
+      "TitleValue": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer",
+            "format": "int64"
+          }
         ]
       },
       "Notice": {
@@ -397,8 +492,14 @@
         }
       },
       {
+        "key": "startedAt",
+        "type": "datetime",
+        "relative": true
+      },
+      {
         "key": "next",
-        "type": "datetime"
+        "type": "datetime",
+        "empty_text": "hosting.schedule.next.none"
       },
       {
         "key": "user",
@@ -425,7 +526,8 @@
       {
         "key": "problem",
         "type": "text",
-        "message": true
+        "message": true,
+        "words_from": "problemWords"
       },
       {
         "key": "accountId",

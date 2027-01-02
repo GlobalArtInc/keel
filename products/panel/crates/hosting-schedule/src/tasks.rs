@@ -12,6 +12,11 @@ pub(crate) const TASKS_MAX: usize = 100;
 const COMMAND_MAX: usize = 4096;
 const TASK: &str = "keel schedule task 1";
 const LIST: &str = "keel schedule list 1";
+pub(crate) const COMMAND_REFUSAL: &str =
+    "command is over 4096 bytes or holds a control character other than a tab";
+pub(crate) const EMPTY_REFUSAL: &str = "command is empty";
+pub(crate) const ADDRESS_REFUSAL: &str =
+    "command is not an address that starts with http:// or https://";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
@@ -52,16 +57,14 @@ impl Task {
     fn check(&self) -> Result<(), &'static str> {
         let command = self.command.expose();
         if command.len() > COMMAND_MAX || command.contains(is_control) {
-            return Err("command is over 4096 bytes or holds a control character other than a tab");
+            return Err(COMMAND_REFUSAL);
         }
         if self.schedule.len().max(self.timezone.len()) > LINE_MAX {
             return Err("schedule or timezone is over 256 bytes");
         }
         match self.kind {
-            Kind::Command if command.trim().is_empty() => Err("command is empty"),
-            Kind::Address if !is_address(command) => {
-                Err("command is not an address that starts with http:// or https://")
-            }
+            Kind::Command if command.trim().is_empty() => Err(EMPTY_REFUSAL),
+            Kind::Address if !is_address(command) => Err(ADDRESS_REFUSAL),
             _ => Ok(()),
         }
     }

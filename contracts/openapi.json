@@ -40238,7 +40238,10 @@
                   },
                   "kind": {
                     "$ref": "#/components/schemas/Kind",
-                    "default": "command"
+                    "default": "command",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
                   },
                   "command": {
                     "type": "string",
@@ -40264,8 +40267,75 @@
                       "help": "hosting.schedule.hint.address"
                     }
                   },
+                  "every": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HostingScheduleEvery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "day",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "minutes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 30,
+                    "default": 5,
+                    "x-ui": {
+                      "unlimited": false,
+                      "help": "hosting.schedule.hint.minutes"
+                    }
+                  },
+                  "at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 8,
+                    "default": "03:00",
+                    "x-ui": {
+                      "control": "time"
+                    }
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HostingScheduleWeekday"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "monday"
+                  },
+                  "day": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 28,
+                    "default": 1,
+                    "x-ui": {
+                      "unlimited": false
+                    }
+                  },
                   "schedule": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null,
                     "x-ui": {
                       "help": "hosting.schedule.hint.schedule"
                     }
@@ -40273,6 +40343,9 @@
                   "timezone": {
                     "type": "string",
                     "default": null,
+                    "x-keel": {
+                      "options": "hosting.schedule.timezones"
+                    },
                     "x-ui": {
                       "help": "hosting.schedule.hint.timezone"
                     }
@@ -40304,8 +40377,7 @@
                 },
                 "required": [
                   "user",
-                  "name",
-                  "schedule"
+                  "name"
                 ]
               }
             }
@@ -40368,6 +40440,27 @@
                         "schedule": {
                           "type": "string"
                         },
+                        "every": {
+                          "$ref": "#/components/schemas/HostingScheduleEvery"
+                        },
+                        "minutes": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "$ref": "#/components/schemas/HostingScheduleWeekday"
+                        },
+                        "day": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
                         "timezone": {
                           "type": "string"
                         },
@@ -40405,6 +40498,16 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "problemWords": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskTitle"
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "status": {
@@ -40455,6 +40558,12 @@
                         "updatedAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "upcoming": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Notice"
+                          }
                         }
                       },
                       "required": [
@@ -40465,6 +40574,11 @@
                         "name",
                         "kind",
                         "schedule",
+                        "every",
+                        "minutes",
+                        "at",
+                        "weekday",
+                        "day",
                         "timezone",
                         "when",
                         "runMinutes",
@@ -40474,7 +40588,8 @@
                         "tellAfter",
                         "failures",
                         "createdAt",
-                        "updatedAt"
+                        "updatedAt",
+                        "upcoming"
                       ]
                     },
                     "meta": {
@@ -40610,7 +40725,10 @@
                   },
                   "kind": {
                     "$ref": "#/components/schemas/Kind",
-                    "default": null
+                    "default": null,
+                    "x-ui": {
+                      "control": "switcher"
+                    }
                   },
                   "command": {
                     "type": "string",
@@ -40636,8 +40754,74 @@
                       "help": "hosting.schedule.hint.address"
                     }
                   },
+                  "every": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HostingScheduleEvery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "day",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "minutes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 30,
+                    "default": 5,
+                    "x-ui": {
+                      "unlimited": false,
+                      "help": "hosting.schedule.hint.minutes"
+                    }
+                  },
+                  "at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 8,
+                    "default": "03:00",
+                    "x-ui": {
+                      "control": "time"
+                    }
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HostingScheduleWeekday"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "monday"
+                  },
+                  "day": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 28,
+                    "default": 1,
+                    "x-ui": {
+                      "unlimited": false
+                    }
+                  },
                   "schedule": {
-                    "type": "string",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "default": null,
                     "x-ui": {
                       "help": "hosting.schedule.hint.schedule"
@@ -40646,6 +40830,9 @@
                   "timezone": {
                     "type": "string",
                     "default": null,
+                    "x-keel": {
+                      "options": "hosting.schedule.timezones"
+                    },
                     "x-ui": {
                       "help": "hosting.schedule.hint.timezone"
                     }
@@ -40739,6 +40926,27 @@
                         "schedule": {
                           "type": "string"
                         },
+                        "every": {
+                          "$ref": "#/components/schemas/HostingScheduleEvery"
+                        },
+                        "minutes": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "$ref": "#/components/schemas/HostingScheduleWeekday"
+                        },
+                        "day": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
                         "timezone": {
                           "type": "string"
                         },
@@ -40776,6 +40984,16 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "problemWords": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskTitle"
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "status": {
@@ -40826,6 +41044,12 @@
                         "updatedAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "upcoming": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Notice"
+                          }
                         }
                       },
                       "required": [
@@ -40836,6 +41060,11 @@
                         "name",
                         "kind",
                         "schedule",
+                        "every",
+                        "minutes",
+                        "at",
+                        "weekday",
+                        "day",
                         "timezone",
                         "when",
                         "runMinutes",
@@ -40845,7 +41074,78 @@
                         "tellAfter",
                         "failures",
                         "createdAt",
-                        "updatedAt"
+                        "updatedAt",
+                        "upcoming"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.schedule.form": {
+      "post": {
+        "operationId": "hosting.schedule.form",
+        "tags": [
+          "hosting_schedule"
+        ],
+        "x-keel": {
+          "kind": "get",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.schedule.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "HostingScheduleFormAsked",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Upcoming",
+                      "type": "object",
+                      "properties": {
+                        "upcoming": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Notice"
+                          }
+                        }
+                      },
+                      "required": [
+                        "upcoming"
                       ]
                     },
                     "meta": {
@@ -40957,6 +41257,27 @@
                         "schedule": {
                           "type": "string"
                         },
+                        "every": {
+                          "$ref": "#/components/schemas/HostingScheduleEvery"
+                        },
+                        "minutes": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "$ref": "#/components/schemas/HostingScheduleWeekday"
+                        },
+                        "day": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
                         "timezone": {
                           "type": "string"
                         },
@@ -40994,6 +41315,16 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "problemWords": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskTitle"
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "status": {
@@ -41044,6 +41375,12 @@
                         "updatedAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "upcoming": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Notice"
+                          }
                         }
                       },
                       "required": [
@@ -41054,6 +41391,11 @@
                         "name",
                         "kind",
                         "schedule",
+                        "every",
+                        "minutes",
+                        "at",
+                        "weekday",
+                        "day",
                         "timezone",
                         "when",
                         "runMinutes",
@@ -41063,7 +41405,8 @@
                         "tellAfter",
                         "failures",
                         "createdAt",
-                        "updatedAt"
+                        "updatedAt",
+                        "upcoming"
                       ]
                     },
                     "meta": {
@@ -41220,15 +41563,85 @@
           }
         },
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
                 "title": "Asked",
                 "type": "object",
                 "properties": {
+                  "every": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HostingScheduleEvery"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "day",
+                    "x-ui": {
+                      "control": "switcher"
+                    }
+                  },
+                  "minutes": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 30,
+                    "default": 5,
+                    "x-ui": {
+                      "unlimited": false,
+                      "help": "hosting.schedule.hint.minutes"
+                    }
+                  },
+                  "at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 8,
+                    "default": "03:00",
+                    "x-ui": {
+                      "control": "time"
+                    }
+                  },
+                  "weekday": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HostingScheduleWeekday"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": "monday"
+                  },
+                  "day": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "uint8",
+                    "minimum": 1,
+                    "maximum": 28,
+                    "default": 1,
+                    "x-ui": {
+                      "unlimited": false
+                    }
+                  },
                   "schedule": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "default": null,
+                    "x-ui": {
+                      "help": "hosting.schedule.hint.schedule"
+                    }
                   },
                   "timezone": {
                     "type": [
@@ -41237,10 +41650,7 @@
                     ],
                     "default": null
                   }
-                },
-                "required": [
-                  "schedule"
-                ]
+                }
               }
             }
           }
@@ -41260,6 +41670,9 @@
                       "title": "Previewed",
                       "type": "object",
                       "properties": {
+                        "schedule": {
+                          "type": "string"
+                        },
                         "when": {
                           "type": "string"
                         },
@@ -41278,10 +41691,91 @@
                         }
                       },
                       "required": [
+                        "schedule",
                         "when",
                         "timezone",
                         "localTime",
                         "next"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.schedule.recompute": {
+      "post": {
+        "operationId": "hosting.schedule.recompute",
+        "tags": [
+          "hosting_schedule"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.schedule.read"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "HostingScheduleFormChanged",
+                "type": "object",
+                "properties": {
+                  "values": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "changed": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "values",
+                  "changed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "HostingScheduleFormRecounted",
+                      "type": "object",
+                      "properties": {
+                        "values": {
+                          "$ref": "#/components/schemas/Upcoming"
+                        }
+                      },
+                      "required": [
+                        "values"
                       ]
                     },
                     "meta": {
@@ -41671,6 +42165,27 @@
                         "schedule": {
                           "type": "string"
                         },
+                        "every": {
+                          "$ref": "#/components/schemas/HostingScheduleEvery"
+                        },
+                        "minutes": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "$ref": "#/components/schemas/HostingScheduleWeekday"
+                        },
+                        "day": {
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 255
+                        },
                         "timezone": {
                           "type": "string"
                         },
@@ -41708,6 +42223,16 @@
                           "type": [
                             "string",
                             "null"
+                          ]
+                        },
+                        "problemWords": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/TaskTitle"
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "status": {
@@ -41758,6 +42283,12 @@
                         "updatedAt": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "upcoming": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Notice"
+                          }
                         }
                       },
                       "required": [
@@ -41768,6 +42299,11 @@
                         "name",
                         "kind",
                         "schedule",
+                        "every",
+                        "minutes",
+                        "at",
+                        "weekday",
+                        "day",
                         "timezone",
                         "when",
                         "runMinutes",
@@ -41777,7 +42313,118 @@
                         "tellAfter",
                         "failures",
                         "createdAt",
-                        "updatedAt"
+                        "updatedAt",
+                        "upcoming"
+                      ]
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/call/hosting.schedule.timezones": {
+      "post": {
+        "operationId": "hosting.schedule.timezones",
+        "tags": [
+          "hosting_schedule"
+        ],
+        "x-keel": {
+          "kind": "options",
+          "mode": "read",
+          "access": {
+            "level": "user",
+            "permission": "hosting.schedule.read"
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "OptionsQuery",
+                "type": "object",
+                "properties": {
+                  "search": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "default": 20
+                  },
+                  "cursor": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "Choices",
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Choice"
+                          }
+                        },
+                        "more": {
+                          "type": "boolean"
+                        },
+                        "total": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint64",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "more"
                       ]
                     },
                     "meta": {
@@ -88750,6 +89397,17 @@
           "updatedAt"
         ]
       },
+      "HostingScheduleEvery": {
+        "type": "string",
+        "enum": [
+          "minutes",
+          "hour",
+          "day",
+          "week",
+          "month",
+          "own"
+        ]
+      },
       "HostingScheduleRun": {
         "type": "object",
         "properties": {
@@ -88885,6 +89543,27 @@
           "schedule": {
             "type": "string"
           },
+          "every": {
+            "$ref": "#/components/schemas/HostingScheduleEvery"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "at": {
+            "type": "string"
+          },
+          "weekday": {
+            "$ref": "#/components/schemas/HostingScheduleWeekday"
+          },
+          "day": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
           "timezone": {
             "type": "string"
           },
@@ -88922,6 +89601,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "problemWords": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskTitle"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "status": {
@@ -88972,6 +89661,12 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "upcoming": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            }
           }
         },
         "required": [
@@ -88982,6 +89677,11 @@
           "name",
           "kind",
           "schedule",
+          "every",
+          "minutes",
+          "at",
+          "weekday",
+          "day",
           "timezone",
           "when",
           "runMinutes",
@@ -88991,7 +89691,20 @@
           "tellAfter",
           "failures",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "upcoming"
+        ]
+      },
+      "HostingScheduleWeekday": {
+        "type": "string",
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
         ]
       },
       "HostingSite": {
@@ -94323,6 +95036,20 @@
         "enum": [
           "on",
           "off"
+        ]
+      },
+      "Upcoming": {
+        "type": "object",
+        "properties": {
+          "upcoming": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            }
+          }
+        },
+        "required": [
+          "upcoming"
         ]
       },
       "VmAddress": {

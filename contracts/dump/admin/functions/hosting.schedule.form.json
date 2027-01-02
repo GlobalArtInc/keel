@@ -1,0 +1,102 @@
+{
+  "keel": 1,
+  "name": "hosting.schedule.form",
+  "module": "hosting_schedule",
+  "kind": "get",
+  "mode": "read",
+  "access": {
+    "level": "user",
+    "permission": "hosting.schedule.read"
+  },
+  "params": {
+    "title": "HostingScheduleFormAsked",
+    "type": "object"
+  },
+  "result": {
+    "title": "Upcoming",
+    "type": "object",
+    "properties": {
+      "upcoming": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Notice"
+        }
+      }
+    },
+    "required": [
+      "upcoming"
+    ],
+    "$defs": {
+      "Notice": {
+        "type": "object",
+        "properties": {
+          "tone": {
+            "$ref": "#/$defs/NoticeTone"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "command": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NoticeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tone",
+          "title"
+        ]
+      },
+      "NoticeTone": {
+        "type": "string",
+        "enum": [
+          "warning",
+          "info",
+          "danger"
+        ]
+      },
+      "NoticeLink": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "screen": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "action": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "label",
+          "screen"
+        ]
+      }
+    }
+  }
+}

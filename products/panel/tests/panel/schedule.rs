@@ -21,6 +21,10 @@ const SWITCH: &str = "hosting.schedule.switch";
 const DELETE: &str = "hosting.schedule.delete";
 const CONFIRM: &str = "hosting.schedule.confirm";
 const TOLD: &str = "SELECT command || ' ' || state || ' ' || coalesce(error, '') FROM hosting_schedule_task ORDER BY command";
+const TOO_LONG: &str =
+    r#"long error {"key":"hosting.schedule.refused.run_time","params":{"max":10}}"#;
+const TOO_LONG_TWO: &str =
+    r#"two error {"key":"hosting.schedule.refused.run_time","params":{"max":10}}"#;
 const MARKS: &str =
     "SELECT command || ' ' || confirmed::text FROM hosting_schedule_task ORDER BY command";
 
@@ -139,13 +143,14 @@ impl HostExecutor for Agent {
             closed: args["closed"].as_bool().expect("closed or not"),
             tasks: args["tasks"].as_array().expect("the tasks").clone(),
         };
-        let refused = lists
-            .longest
-            .and_then(|longest| kept.over_the_limit(longest, lists.held.get(&account)));
-        if let Some(id) = refused {
+        let refused = lists.longest.and_then(|longest| {
+            let id = kept.over_the_limit(longest, lists.held.get(&account))?;
+            Some((id, longest))
+        });
+        if let Some((id, longest)) = refused {
             return Err(KeelError::validation("host.error.args").param(
                 "detail",
-                format!("the task {id} is refused: over the limit"),
+                format!("the task {id} is refused: runSeconds is not between 1 and {longest}"),
             ));
         }
         lists.written += 1;
@@ -440,11 +445,17 @@ async fn a_task_the_agent_does_not_take_stays_out_and_holds_back_no_other() {
     assert_eq!(agent.commands("hp_alice"), ["one", "two"]);
     assert_eq!(
         rows(&harness, TOLD).await,
-        ["long error over the limit", "one active ", "two active "]
+        [TOO_LONG, "one active ", "two active "]
     );
     let told = list(&harness, Who::A1).await;
     assert_eq!(told["data"][0]["next"], Value::Null);
-    assert_eq!(told["data"][0]["problem"], json!("over the limit"));
+    let refusal = "hosting.schedule.refused.run_time";
+    assert_eq!(told["data"][0]["problem"], json!(refusal));
+    assert_eq!(
+        told["data"][0]["problemWords"],
+        json!({ "key": refusal, "params": { "max": 10 } })
+    );
+    assert_eq!(told["data"][1]["problemWords"], Value::Null);
     assert!(told["data"][1]["next"].is_string(), "{told}");
 
     let reply = harness
@@ -467,12 +478,7 @@ async fn a_task_the_agent_does_not_take_stays_out_and_holds_back_no_other() {
         .await;
     data(&reply);
     eventually("the list closed beside the refused tasks", async || {
-        rows(&harness, TOLD).await
-            == [
-                "long error over the limit",
-                "three suspended ",
-                "two error over the limit",
-            ]
+        rows(&harness, TOLD).await == [TOO_LONG, "three suspended ", TOO_LONG_TWO]
     })
     .await;
     assert_eq!(agent.is_closed("hp_alice"), Some(true));
@@ -483,12 +489,7 @@ async fn a_task_the_agent_does_not_take_stays_out_and_holds_back_no_other() {
         .await;
     data(&reply);
     eventually("the list open again", async || {
-        rows(&harness, TOLD).await
-            == [
-                "long error over the limit",
-                "three active ",
-                "two error over the limit",
-            ]
+        rows(&harness, TOLD).await == [TOO_LONG, "three active ", TOO_LONG_TWO]
     })
     .await;
     assert_eq!(agent.is_closed("hp_alice"), Some(false));
@@ -754,6 +755,92 @@ async fn what_is_wrong_is_told_at_its_field_and_the_limit_of_the_account_holds()
     let error = reply.error().expect("the second task is over the limit");
     assert_eq!(error.code, ErrorCode::LimitExceeded, "{error:?}");
     assert_eq!(error.params["limit"], json!("hosting.schedule.max"));
+}
+
+#[tokio::test]
+async fn a_ready_choice_of_the_form_makes_the_cron_line_and_the_row_reads_it_back() {
+    let site = Site::new();
+    let (harness, agent) = started(&site).await;
+    let alice = user(&harness, Who::A1, "alice").await;
+    let params = json!({
+        "user": alice,
+        "name": "nightly",
+        "command": "date",
+        "every": "day",
+        "at": "03:30",
+        "timezone": "Europe/Budapest",
+    });
+    let reply = harness.call(Who::A1, CREATE, params).await;
+    let id = data(&reply)["id"].as_str().expect("an id").to_owned();
+    state_is(&harness, &id, "active").await;
+    assert_eq!(
+        agent.lists().held["hp_alice"].tasks[0]["schedule"],
+        json!("30 3 * * *")
+    );
+    let row = list(&harness, Who::A1).await["data"][0].clone();
+    assert_eq!(
+        (&row["every"], &row["at"], &row["schedule"]),
+        (&json!("day"), &json!("03:30"), &json!("30 3 * * *"))
+    );
+
+    let change = json!({ "id": id, "every": "week", "at": "08:00", "weekday": "monday" });
+    let reply = harness.call(Who::A1, EDIT, change).await;
+    assert_eq!(data(&reply)["schedule"], json!("0 8 * * 1"));
+    let reply = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "name": "weekly" }))
+        .await;
+    assert_eq!(data(&reply)["schedule"], json!("0 8 * * 1"));
+    let reply = harness
+        .call(Who::A1, EDIT, json!({ "id": id, "at": "09:00" }))
+        .await;
+    refused_at(&reply, "every", "hosting.schedule.error.empty");
+
+    let asked = json!({ "every": "minutes", "minutes": 15, "timezone": "Europe/Budapest" });
+    let reply = harness
+        .call(Who::A1, "hosting.schedule.preview", asked)
+        .await;
+    let told = data(&reply);
+    assert_eq!(told["schedule"], json!("*/15 * * * *"));
+    assert_eq!(told["next"].as_array().map(Vec::len), Some(3));
+
+    for (values, tone, said) in [
+        (
+            json!({ "every": "day", "at": "03:30", "name": "n" }),
+            "info",
+            "30 3 * * *",
+        ),
+        (
+            json!({ "every": "minutes", "minutes": 7 }),
+            "warning",
+            "hour",
+        ),
+    ] {
+        let asked = json!({ "values": values, "changed": "every" });
+        let reply = harness
+            .call(Who::A1, "hosting.schedule.recompute", asked)
+            .await;
+        let note = &data(&reply)["values"]["upcoming"][0];
+        assert_eq!(note["tone"], json!(tone), "{note}");
+        assert!(
+            note["text"]
+                .as_str()
+                .is_some_and(|text| text.contains(said)),
+            "{note}"
+        );
+    }
+    let asked = json!({ "values": { "every": "own", "schedule": "" }, "changed": "every" });
+    let reply = harness
+        .call(Who::A1, "hosting.schedule.recompute", asked)
+        .await;
+    assert_eq!(data(&reply)["values"]["upcoming"], json!([]));
+
+    let asked = json!({ "search": "europe/buda" });
+    let reply = harness
+        .call(Who::A1, "hosting.schedule.timezones", asked)
+        .await;
+    assert_eq!(data(&reply)["data"][0]["value"], json!("Europe/Budapest"));
+    assert_eq!(data(&reply)["data"].as_array().map(Vec::len), Some(1));
+    assert!(list(&harness, Who::A1).await["footer"].is_string());
 }
 
 #[tokio::test]

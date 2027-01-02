@@ -16,6 +16,7 @@ use keel_hosting_users::api::HostingUsers;
 
 use super::entity::task;
 use super::input::task_of;
+use super::refusal;
 use super::{COMPONENT, STATE_ACTIVE, STATE_ERROR, STATE_PENDING, STATE_SUSPENDED};
 use crate::PRODUCT;
 use crate::ops::{ERROR_ARGS, ERROR_CONFLICT, ERROR_NOT_FOUND};
@@ -510,7 +511,7 @@ async fn one_by_one(
                     "the host agent did not take a task"
                 );
                 taken.pop();
-                refused.insert(id.to_string(), reason(id, &error));
+                refused.insert(id.to_string(), refusal::stored(id, &error));
             }
             Err(error) => return Err(error),
         }
@@ -531,17 +532,6 @@ async fn put(host: &Host<'_>, name: &str, over: Option<&str>, list: &List) -> Re
 
 fn print_of(list: &List) -> Option<String> {
     (!list.tasks().is_empty()).then(|| list.fingerprint())
-}
-
-fn reason(id: Id, error: &KeelError) -> String {
-    let lead = format!("the task {id} is refused: ");
-    error
-        .params()
-        .get("detail")
-        .and_then(Value::as_str)
-        .and_then(|detail| detail.strip_prefix(&lead))
-        .unwrap_or(error.key())
-        .to_owned()
 }
 
 fn listed(is_closed: bool, rows: &[task::Model]) -> Result<List> {
