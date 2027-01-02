@@ -2138,7 +2138,7 @@ how many and opens the same list.
 The footer counts all sites the caller sees, whatever the filter: in order are `ok`, `running` and
 `sending`, and the sites in `first` are named apart when there are any. While the rule is off or
 missing and a site without an exception is `off`, an administrator gets a warning that opens
-`hosting.backup.rule.edit`.
+`hosting.backup.rule.edit`. Its title speaks of the schedule as soon as any site has a backup.
 
 An administrator also has a row for every database of another server that has a copy, or that the rule of
 its server lists by name. Its `kind` is `database`, its icon `database`, and it stands by the same states,

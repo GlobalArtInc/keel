@@ -34,6 +34,7 @@ const TOTAL_DATABASES: &str = "hosting.backup.overview.total_databases";
 const TOTAL_DATABASES_FIRST: &str = "hosting.backup.overview.total_databases_first";
 const TOTAL_DATABASES_OFF: &str = "hosting.backup.overview.total_databases_unruled";
 const NOTICE_TITLE: &str = "hosting.backup.overview.notice.title";
+const NOTICE_TITLE_UNRULED: &str = "hosting.backup.overview.notice.title_unruled";
 const NOTICE_TEXT: &str = "hosting.backup.overview.notice.text";
 const NOTICE_OPEN: &str = "hosting.backup.overview.notice.open";
 const NO_SITES_TITLE: &str = "hosting.backup.overview.no_sites.title";
@@ -401,8 +402,13 @@ fn told(voice: &Voice, rows: &[Row]) -> Option<String> {
     Some(voice.say(key, numbers))
 }
 
-fn warning(voice: &Voice) -> Notice {
-    Notice::new(voice.say(NOTICE_TITLE, Value::Null))
+fn warning(voice: &Voice, has_copies: bool) -> Notice {
+    let title = if has_copies {
+        NOTICE_TITLE_UNRULED
+    } else {
+        NOTICE_TITLE
+    };
+    Notice::new(voice.say(title, Value::Null))
         .tone(NoticeTone::Warning)
         .text(voice.say(NOTICE_TEXT, Value::Null))
         .open(voice.say(NOTICE_OPEN, Value::Null), EDIT, [])
@@ -584,6 +590,9 @@ impl ListSource for Overview {
                     && row.state == Standing::Off
                     && !exceptions.contains_key(&row.id)
             });
+        let has_copies = rows
+            .iter()
+            .any(|row| row.kind == Subject::Site && row.copies > 0);
         let looked_for = query.search.to_lowercase();
         rows.retain(|row| {
             wanted.contains(&row.state) && row.domain.to_lowercase().contains(&looked_for)
@@ -609,7 +618,7 @@ impl ListSource for Overview {
         } else if has_nothing {
             page.notice(invitation(&voice))
         } else if is_asleep {
-            page.notice(warning(&voice))
+            page.notice(warning(&voice, has_copies))
         } else {
             page
         })

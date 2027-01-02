@@ -499,6 +499,11 @@ async fn the_overview_is_searched_sorted_and_narrowed_to_what_needs_attention() 
         json!([row["stage"], row["available"], row["sendable"]]),
         json!(["pending", false, false])
     );
+    execute(&harness, "UPDATE hosting_backup_rule SET enabled = false").await;
+    let asleep = seen(&harness, Who::Admin, OVERVIEW, json!({})).await;
+    let opened = &asleep["notice"]["open"]["screen"];
+    assert_eq!(opened, "hosting.backup.rule.edit");
+    assert_ne!(asleep["notice"]["title"], "Sites are not backed up");
     harness.finish().await;
 }
 
