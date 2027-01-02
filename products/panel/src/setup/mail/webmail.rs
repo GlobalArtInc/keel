@@ -245,4 +245,16 @@ mod tests {
         assert!(drop_in(false).contains("/run/keel-mail/imap.sock"));
         assert!(UNIT_TEXT.contains(&format!("ConditionPathExists={CONFIG}\n")));
     }
+
+    #[cfg(feature = "webmail")]
+    #[test]
+    fn the_client_reads_its_configuration_and_listens_where_the_panel_asks() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("config.yaml");
+        std::fs::write(&file, CONFIG_TEXT).unwrap();
+        let config = keel_webmail::Config::load(&file).unwrap();
+        assert_eq!(config.socket, std::path::Path::new(crate::WEBMAIL.socket));
+        assert_eq!(config.base_path.prefix(), crate::WEBMAIL.path);
+        assert_eq!(config.state_dir, std::path::Path::new(OWNER.home));
+    }
 }

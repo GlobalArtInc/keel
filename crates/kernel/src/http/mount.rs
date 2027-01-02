@@ -1,0 +1,792 @@
+use std::io;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, BodyDataStream, Bytes, to_bytes};
+use axum::extract::{Request, State};
+use axum::http::header::{
+    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY, COOKIE, HOST, RETRY_AFTER,
+    SET_COOKIE,
+};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, request, response};
+use axum::response::Response;
+use axum::routing::any;
+use futures::{StreamExt, stream};
+use hyper::body::Incoming;
+use hyper::client::conn::http1::{self, SendRequest};
+use hyper_util::rt::TokioIo;
+use ipnet::IpNet;
+use tokio::net::UnixStream;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+use super::auth::SESSION_COOKIE;
+use super::proxy;
+use super::seats::{Seat, Seats};
+use super::{Readiness, Shared};
+
+const PLACES: usize = 480;
+const PLACES_PER_ADDRESS: usize = 128;
+const METHODS: [Method; 3] = [Method::GET, Method::HEAD, Method::POST];
+const ALLOWED: &str = "GET, HEAD, POST";
+const AGAIN_AFTER: &str = "5";
+const NO_STORE: &str = "no-store";
+const NOTHING: &str = "default-src 'none'";
+const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
+const X_FORWARDED: &str = "x-forwarded-";
+
+// https://www.rfc-editor.org/rfc/rfc9110#section-7.6.1
+const BETWEEN_TWO: [&str; 9] = [
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+const NOT_ASKED: [&str; 7] = [
+    "authorization",
+    "content-length",
+    "cookie",
+    "expect",
+    "forwarded",
+    "host",
+    "x-real-ip",
+];
+const OF_THE_WHOLE_SITE: [&str; 4] = [
+    "alt-svc",
+    "clear-site-data",
+    "service-worker-allowed",
+    "strict-transport-security",
+];
+
+#[derive(Debug)]
+pub struct Mount {
+    pub path: &'static str,
+    pub socket: &'static str,
+    pub cookies: &'static [&'static str],
+    pub body_limit: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Patience {
+    body: Duration,
+    connect: Duration,
+    answer: Duration,
+    silence: Duration,
+}
+
+const PATIENCE: Patience = Patience {
+    body: Duration::from_secs(10),
+    connect: Duration::from_secs(2),
+    answer: Duration::from_secs(35),
+    silence: Duration::from_secs(60),
+};
+
+#[derive(Clone)]
+pub(super) struct Mounted {
+    mount: &'static Mount,
+    trusted: Arc<[IpNet]>,
+    readiness: Arc<Readiness>,
+    seats: Seats,
+    patience: Patience,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Refusal {
+    #[error("the method is not one of GET, HEAD and POST")]
+    Method,
+    #[error("the address or the name the request came to is not known")]
+    Unknown,
+    #[error("the body of the request is over the limit")]
+    TooLarge,
+    #[error("the body of the request did not come in time")]
+    TooSlow,
+    #[error("no place is left")]
+    Full,
+    #[error("the server stops")]
+    Stopping,
+    #[error("the socket does not take the connection: {0}")]
+    Closed(#[source] io::Error),
+    #[error("the socket did not take the connection in time")]
+    Busy,
+    #[error("the answer did not begin in time")]
+    Silent,
+    #[error("the answer is broken: {0}")]
+    Broken(#[source] hyper::Error),
+    #[error("the answer wants another protocol")]
+    Switching,
+}
+
+struct Visitor {
+    address: IpAddr,
+    host: HeaderValue,
+}
+
+struct Line {
+    sender: SendRequest<Body>,
+    task: JoinHandle<()>,
+}
+
+struct Relay {
+    chunks: BodyDataStream,
+    drained: watch::Receiver<bool>,
+    silence: Duration,
+    _line: Line,
+    _seat: Seat,
+}
+
+impl Mounted {
+    pub(super) fn new(mount: &'static Mount, state: &Shared) -> Self {
+        Self {
+            mount,
+            trusted: state.options.trusted_proxies.as_slice().into(),
+            readiness: state.readiness.clone(),
+            seats: Seats::shrinking(PLACES, PLACES_PER_ADDRESS),
+            patience: PATIENCE,
+        }
+    }
+
+    pub(super) fn routes<S: Clone + Send + Sync + 'static>(self) -> Router<S> {
+        let path = self.mount.path;
+        Router::new()
+            .route(path, any(serve))
+            .route(&format!("{path}/"), any(serve))
+            .route(&format!("{path}/{{*rest}}"), any(serve))
+            .with_state(self)
+    }
+
+    async fn answer(&self, request: Request) -> Result<Response, Refusal> {
+        let (head, body) = request.into_parts();
+        if !METHODS.contains(&head.method) {
+            return Err(Refusal::Method);
+        }
+        let visitor = self.visitor(&head)?;
+        let seat = self.seats.seat(visitor.address).ok_or(Refusal::Full)?;
+        let mut drained = self.readiness.drained();
+        let (answer, line) = tokio::select! {
+            biased;
+            () = stopping(&mut drained) => return Err(Refusal::Stopping),
+            answered = self.asked(head, visitor, body) => answered?,
+        };
+        let (head, body) = answer.into_parts();
+        if head.status.is_informational() {
+            return Err(Refusal::Switching);
+        }
+        let relay = Relay {
+            chunks: Body::new(body).into_data_stream(),
+            drained,
+            silence: self.patience.silence,
+            _line: line,
+            _seat: seat,
+        };
+        Ok(self.mount.dressed(&head, relay.into_body()))
+    }
+
+    fn visitor(&self, head: &request::Parts) -> Result<Visitor, Refusal> {
+        let is_trusted = proxy::is_trusted(proxy::peer(&head.extensions), &self.trusted);
+        let is_named_once = head.headers.get_all(HOST).iter().count() < 2;
+        let host = proxy::authority(&head.headers, &head.uri, is_trusted)
+            .filter(|host| is_named_once && proxy::is_authority(host))
+            .and_then(|host| HeaderValue::from_str(host).ok());
+        let address = proxy::address_behind(&head.headers, &head.extensions, &self.trusted);
+        match (address, host) {
+            (Some(address), Some(host)) => Ok(Visitor {
+                address: address.to_canonical(),
+                host,
+            }),
+            _ => Err(Refusal::Unknown),
+        }
+    }
+
+    async fn asked(
+        &self,
+        head: request::Parts,
+        visitor: Visitor,
+        body: Body,
+    ) -> Result<(Response<Incoming>, Line), Refusal> {
+        let body = timeout(self.patience.body, to_bytes(body, self.mount.body_limit))
+            .await
+            .map_err(|_| Refusal::TooSlow)?
+            .map_err(|_| Refusal::TooLarge)?;
+        let request = self.mount.passed_on(&head, visitor, body)?;
+        let connecting = UnixStream::connect(self.mount.socket);
+        let stream = timeout(self.patience.connect, connecting)
+            .await
+            .map_err(|_| Refusal::Busy)?
+            .map_err(Refusal::Closed)?;
+        let mut line = Line::over(stream).await.map_err(Refusal::Broken)?;
+        let answer = timeout(self.patience.answer, line.sender.send_request(request))
+            .await
+            .map_err(|_| Refusal::Silent)?
+            .map_err(Refusal::Broken)?;
+        Ok((answer, line))
+    }
+}
+
+impl Mount {
+    fn passed_on(
+        &self,
+        head: &request::Parts,
+        visitor: Visitor,
+        body: Bytes,
+    ) -> Result<request::Request<Body>, Refusal> {
+        let target = head.uri.path_and_query().ok_or(Refusal::Unknown)?;
+        let mut request = request::Request::new(Body::from(body));
+        *request.method_mut() = head.method.clone();
+        *request.uri_mut() = Uri::from(target.clone());
+        let mut headers = end_to_end(&head.headers, |name, _| {
+            !NOT_ASKED.contains(&name.as_str()) && !name.as_str().starts_with(X_FORWARDED)
+        });
+        headers.insert(HOST, visitor.host);
+        let address = HeaderValue::from_str(&visitor.address.to_string());
+        headers.insert(X_REAL_IP, address.map_err(|_| Refusal::Unknown)?);
+        if let Some(cookies) = self.cookies_in(&head.headers) {
+            headers.insert(COOKIE, cookies);
+        }
+        *request.headers_mut() = headers;
+        Ok(request)
+    }
+
+    fn dressed(&self, head: &response::Parts, body: Body) -> Response {
+        let mut response = Response::new(body);
+        *response.status_mut() = head.status;
+        *response.headers_mut() =
+            end_to_end(&head.headers, |name, value| match *name == SET_COOKIE {
+                true => self.lets(name_of(value.as_bytes())),
+                false => !OF_THE_WHOLE_SITE.contains(&name.as_str()),
+            });
+        response
+    }
+
+    fn cookies_in(&self, headers: &HeaderMap) -> Option<HeaderValue> {
+        let pairs: Vec<&[u8]> = headers
+            .get_all(COOKIE)
+            .iter()
+            .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
+            .map(<[u8]>::trim_ascii)
+            .filter(|pair| self.lets(name_of(pair)))
+            .collect();
+        match pairs.is_empty() {
+            true => None,
+            false => HeaderValue::from_bytes(&pairs.join(b"; ".as_slice())).ok(),
+        }
+    }
+
+    fn lets(&self, cookie: &[u8]) -> bool {
+        cookie != SESSION_COOKIE.as_bytes()
+            && self.cookies.iter().any(|known| known.as_bytes() == cookie)
+    }
+}
+
+impl Refusal {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::Method => StatusCode::METHOD_NOT_ALLOWED,
+            Self::Unknown => StatusCode::BAD_REQUEST,
+            Self::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::TooSlow => StatusCode::REQUEST_TIMEOUT,
+            Self::Full
+            | Self::Stopping
+            | Self::Closed(_)
+            | Self::Busy
+            | Self::Silent
+            | Self::Broken(_)
+            | Self::Switching => StatusCode::SERVICE_UNAVAILABLE,
+        }
+    }
+
+    fn is_of_the_service(&self) -> bool {
+        match self {
+            Self::Closed(error) => error.kind() != io::ErrorKind::NotFound,
+            Self::Busy | Self::Silent | Self::Broken(_) | Self::Switching => true,
+            _ => false,
+        }
+    }
+
+    fn response(&self) -> Response {
+        let mut response = Response::new(Body::empty());
+        let status = self.status();
+        *response.status_mut() = status;
+        let headers = response.headers_mut();
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
+        headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(NOTHING));
+        match status {
+            StatusCode::SERVICE_UNAVAILABLE => {
+                headers.insert(RETRY_AFTER, HeaderValue::from_static(AGAIN_AFTER));
+            }
+            StatusCode::METHOD_NOT_ALLOWED => {
+                headers.insert(ALLOW, HeaderValue::from_static(ALLOWED));
+            }
+            _ => {}
+        }
+        response
+    }
+}
+
+impl Line {
+    async fn over(stream: UnixStream) -> Result<Self, hyper::Error> {
+        let (sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+        let task = tokio::spawn(async move {
+            if let Err(error) = connection.await {
+                tracing::debug!(%error, "a connection to the socket of a mount broke");
+            }
+        });
+        Ok(Self { sender, task })
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Relay {
+    fn into_body(self) -> Body {
+        Body::from_stream(stream::unfold(Some(self), |relay| async move {
+            let mut relay = relay?;
+            match relay.next().await {
+                Ok(chunk) => Some((Ok(chunk?), Some(relay))),
+                Err(error) => Some((Err(error), None)),
+            }
+        }))
+    }
+
+    async fn next(&mut self) -> Result<Option<Bytes>, axum::Error> {
+        let chunk = timeout(self.silence, self.chunks.next());
+        tokio::select! {
+            biased;
+            () = stopping(&mut self.drained) => Err(axum::Error::new(Refusal::Stopping)),
+            chunk = chunk => match chunk {
+                Ok(chunk) => chunk.transpose(),
+                Err(late) => Err(axum::Error::new(late)),
+            },
+        }
+    }
+}
+
+async fn serve(State(mounted): State<Mounted>, request: Request) -> Response {
+    mounted.answer(request).await.unwrap_or_else(|refusal| {
+        let mount = mounted.mount.path;
+        match refusal.is_of_the_service() {
+            true => tracing::warn!(mount, %refusal, "a request to a mount is refused"),
+            false => tracing::debug!(mount, %refusal, "a request to a mount is refused"),
+        }
+        refusal.response()
+    })
+}
+
+async fn stopping(drained: &mut watch::Receiver<bool>) {
+    if drained.wait_for(|is_draining| *is_draining).await.is_err() {
+        tracing::debug!("the kernel is gone, so its mounts stop");
+    }
+}
+
+fn end_to_end(
+    headers: &HeaderMap,
+    passes: impl Fn(&HeaderName, &HeaderValue) -> bool,
+) -> HeaderMap {
+    let named: Vec<String> = headers
+        .get_all(CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|name| name.trim().to_ascii_lowercase())
+        .collect();
+    let mut passed = HeaderMap::new();
+    for (name, value) in headers {
+        let is_between_two = BETWEEN_TWO.contains(&name.as_str())
+            || named.iter().any(|named| named == name.as_str());
+        if !is_between_two && passes(name, value) {
+            passed.append(name.clone(), value.clone());
+        }
+    }
+    passed
+}
+
+fn name_of(cookie: &[u8]) -> &[u8] {
+    let pair = cookie.split(|byte| *byte == b';').next().unwrap_or(cookie);
+    match pair.iter().position(|byte| *byte == b'=') {
+        Some(at) => pair[..at].trim_ascii(),
+        None => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    use axum::extract::ConnectInfo;
+    use tempfile::TempDir;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixListener;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    const LIMIT: usize = 64;
+    const SOON: Duration = Duration::from_millis(200);
+    const LONG: Duration = Duration::from_secs(20);
+    const PEER: [u8; 4] = [203, 0, 113, 7];
+    const WHOLE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    const OPEN: &str = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\ndata:1\r\n";
+    const QUICK: Patience = Patience {
+        body: LONG,
+        connect: LONG,
+        answer: LONG,
+        silence: LONG,
+    };
+
+    struct Stub {
+        listener: Option<UnixListener>,
+        mounted: Mounted,
+        _folder: TempDir,
+    }
+
+    impl Stub {
+        fn new(patience: Patience) -> Self {
+            let folder = tempfile::tempdir().expect("a folder");
+            let socket = folder.path().join("http.sock");
+            let listener = UnixListener::bind(&socket).expect("a socket");
+            let mount = Box::leak(Box::new(Mount {
+                path: "/beside",
+                socket: Box::leak(socket.display().to_string().into_boxed_str()),
+                cookies: &["__Host-beside", SESSION_COOKIE],
+                body_limit: LIMIT,
+            }));
+            Self {
+                listener: Some(listener),
+                mounted: Mounted {
+                    mount,
+                    trusted: [IpNet::from(IpAddr::from([10, 0, 0, 1]))].into(),
+                    readiness: Readiness::new(),
+                    seats: Seats::new(4, 2),
+                    patience,
+                },
+                _folder: folder,
+            }
+        }
+
+        async fn ask(&self, request: Request) -> Response {
+            let router: Router = self.mounted.clone().routes();
+            router.oneshot(request).await.expect("an answer")
+        }
+
+        async fn accept(&self) -> UnixStream {
+            let listener = self.listener.as_ref().expect("a listener");
+            listener.accept().await.expect("a connection").0
+        }
+
+        async fn told(&self, request: Request, answer: &str) -> (Response, String, UnixStream) {
+            let stub = async {
+                let mut stream = self.accept().await;
+                let asked = heard(&mut stream).await;
+                stream.write_all(answer.as_bytes()).await.expect("written");
+                (asked, stream)
+            };
+            let (answer, (asked, stream)) = tokio::join!(self.ask(request), stub);
+            (answer, asked, stream)
+        }
+    }
+
+    async fn heard(stream: &mut UnixStream) -> String {
+        let mut asked = Vec::new();
+        loop {
+            stream.read_buf(&mut asked).await.expect("a request");
+            let text = String::from_utf8_lossy(&asked);
+            let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                continue;
+            };
+            let length = head.lines().find_map(|line| {
+                let (name, value) = line.split_once(": ")?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.parse::<usize>().expect("a length"))
+            });
+            if body.len() >= length.unwrap_or_default() {
+                return text.into_owned();
+            }
+        }
+    }
+
+    fn from(peer: [u8; 4], uri: &str, headers: &[(&str, &str)], body: Body) -> Request {
+        let mut request = Request::builder().uri(uri);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(body).expect("a request");
+        let peer = SocketAddr::from((Ipv4Addr::from(peer), 40000));
+        request.extensions_mut().insert(ConnectInfo(peer));
+        request
+    }
+
+    fn get(uri: &str, headers: &[(&str, &str)]) -> Request {
+        let headers = [&[("host", "panel.example:1500")][..], headers].concat();
+        from(PEER, uri, &headers, Body::empty())
+    }
+
+    fn lines(asked: &str) -> Vec<&str> {
+        let (head, _) = asked.split_once("\r\n\r\n").expect("a head");
+        let mut lines: Vec<&str> = head.lines().collect();
+        lines[1..].sort_unstable();
+        lines
+    }
+
+    async fn whole(answer: Response) -> String {
+        let bytes = to_bytes(answer.into_body(), usize::MAX).await;
+        String::from_utf8_lossy(&bytes.expect("a body")).into_owned()
+    }
+
+    fn is_refused(answer: &Response, status: StatusCode) {
+        assert_eq!(answer.status(), status);
+        let header = |name: &str| answer.headers().get(name).map(|value| value.as_bytes());
+        assert_eq!(header("cache-control"), Some(&b"no-store"[..]));
+        let policy = header("content-security-policy");
+        assert_eq!(policy, Some(&b"default-src 'none'"[..]));
+        let again = (status == StatusCode::SERVICE_UNAVAILABLE).then_some(&b"5"[..]);
+        assert_eq!(header("retry-after"), again);
+    }
+
+    #[tokio::test]
+    async fn a_request_keeps_its_path_and_query_and_loses_what_is_meant_for_the_panel() {
+        let stub = Stub::new(QUICK);
+        let request = get(
+            "https://panel.example:1500/beside/a%2Fb/../c?folder=%D0%AF&x",
+            &[
+                ("accept", "text/html"),
+                ("authorization", "Bearer secret"),
+                ("connection", "keep-alive, X-Once"),
+                ("cookie", "__Host-keel_session=secret; __Host-beside=one"),
+                ("cookie", "__Host-beside-not=two;__Host-beside=three=3"),
+                ("forwarded", "for=192.0.2.1"),
+                ("upgrade", "websocket"),
+                ("x-forwarded-for", "192.0.2.1"),
+                ("x-forwarded-host", "evil.example"),
+                ("x-once", "1"),
+                ("x-real-ip", "192.0.2.1"),
+            ],
+        );
+        let (answer, asked, _stream) = stub.told(request, WHOLE).await;
+        assert_eq!(whole(answer).await, "ok");
+        assert_eq!(
+            lines(&asked),
+            [
+                "GET /beside/a%2Fb/../c?folder=%D0%AF&x HTTP/1.1",
+                "accept: text/html",
+                "cookie: __Host-beside=one; __Host-beside=three=3",
+                "host: panel.example:1500",
+                "x-real-ip: 203.0.113.7",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_trusted_proxy_names_the_visitor_and_the_host_and_nobody_else_does() {
+        let forwarded = [
+            ("host", "inside.example"),
+            ("x-forwarded-for", "198.51.100.9, 192.0.2.1"),
+            ("x-forwarded-host", "panel.example"),
+        ];
+        let stub = Stub::new(QUICK);
+        for (peer, host, address) in [
+            ([10, 0, 0, 1], "panel.example", "192.0.2.1"),
+            (PEER, "inside.example", "203.0.113.7"),
+        ] {
+            let request = from(peer, "/beside/", &forwarded, Body::empty());
+            let (_, asked, _stream) = stub.told(request, WHOLE).await;
+            assert_eq!(
+                lines(&asked)[1..],
+                [format!("host: {host}"), format!("x-real-ip: {address}")]
+            );
+        }
+        let second = from(PEER, "https://panel.example/beside", &[], Body::empty());
+        let (_, asked, _stream) = stub.told(second, WHOLE).await;
+        assert!(asked.contains("host: panel.example\r\n"), "{asked}");
+    }
+
+    #[tokio::test]
+    async fn a_request_without_one_name_or_without_an_address_is_not_passed_on() {
+        let stub = Stub::new(QUICK);
+        let cases: [&[(&str, &str)]; 3] = [
+            &[],
+            &[("host", "a.example"), ("host", "b.example")],
+            &[("host", "user@a.example")],
+        ];
+        for headers in cases {
+            let answer = stub
+                .ask(from(PEER, "/beside", headers, Body::empty()))
+                .await;
+            is_refused(&answer, StatusCode::BAD_REQUEST);
+        }
+        let mut nowhere = get("/beside", &[]);
+        nowhere.extensions_mut().clear();
+        is_refused(&stub.ask(nowhere).await, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn only_reading_and_posting_methods_pass() {
+        let stub = Stub::new(QUICK);
+        for method in [
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+            Method::CONNECT,
+        ] {
+            let mut request = get("/beside/x", &[]);
+            *request.method_mut() = method;
+            let answer = stub.ask(request).await;
+            is_refused(&answer, StatusCode::METHOD_NOT_ALLOWED);
+            assert_eq!(answer.headers()[ALLOW], "GET, HEAD, POST");
+        }
+        let mut request = get("/beside/x", &[]);
+        *request.method_mut() = Method::HEAD;
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n";
+        let (answer, asked, _stream) = stub.told(request, head).await;
+        assert!(asked.starts_with("HEAD /beside/x "), "{asked}");
+        assert_eq!(answer.headers()["content-length"], "9");
+        assert_eq!(whole(answer).await, "");
+    }
+
+    #[tokio::test]
+    async fn an_answer_keeps_its_own_policy_and_cannot_reach_the_rest_of_the_site() {
+        let stub = Stub::new(QUICK);
+        let (answer, ..) = stub
+            .told(
+                get("/beside", &[]),
+                "HTTP/1.1 404 Not Found\r\n\
+                 Alt-Svc: h3=\":443\"\r\n\
+                 Cache-Control: max-age=1\r\n\
+                 Clear-Site-Data: \"cookies\"\r\n\
+                 Connection: X-Once\r\n\
+                 Content-Length: 2\r\n\
+                 Content-Security-Policy: default-src 'self'\r\n\
+                 Service-Worker-Allowed: /\r\n\
+                 Set-Cookie: __Host-beside=one; Path=/; Secure\r\n\
+                 Set-Cookie: __Host-keel_session=two; Path=/; Secure\r\n\
+                 Set-Cookie: =__Host-keel_session=three\r\n\
+                 Set-Cookie: other=four; __Host-beside=five\r\n\
+                 Strict-Transport-Security: max-age=1\r\n\
+                 X-Once: 1\r\n\r\nno",
+            )
+            .await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        let mut headers: Vec<String> = answer
+            .headers()
+            .iter()
+            .map(|(name, value)| format!("{name}: {}", value.to_str().expect("text")))
+            .collect();
+        headers.sort_unstable();
+        assert_eq!(
+            headers,
+            [
+                "cache-control: max-age=1",
+                "content-length: 2",
+                "content-security-policy: default-src 'self'",
+                "set-cookie: __Host-beside=one; Path=/; Secure",
+            ]
+        );
+        assert_eq!(whole(answer).await, "no");
+    }
+
+    #[tokio::test]
+    async fn a_body_goes_through_up_to_its_limit_and_within_its_time() {
+        let stub = Stub::new(Patience {
+            body: SOON,
+            ..QUICK
+        });
+        let post = |body: Body| {
+            let mut request = from(PEER, "/beside/act", &[("host", "a.example")], body);
+            *request.method_mut() = Method::POST;
+            request
+        };
+        let (answer, asked, _stream) = stub.told(post("x".repeat(LIMIT).into()), WHOLE).await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert!(asked.ends_with(&"x".repeat(LIMIT)), "{asked}");
+        let answer = stub.ask(post("x".repeat(LIMIT + 1).into())).await;
+        is_refused(&answer, StatusCode::PAYLOAD_TOO_LARGE);
+        let never = Body::from_stream(stream::pending::<io::Result<Bytes>>());
+        is_refused(&stub.ask(post(never)).await, StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn a_socket_that_does_not_answer_is_a_service_to_ask_again() {
+        let mut stub = Stub::new(Patience {
+            answer: SOON,
+            ..QUICK
+        });
+        let away = StatusCode::SERVICE_UNAVAILABLE;
+        let silent = tokio::join!(stub.ask(get("/beside", &[])), async {
+            let mut stream = stub.accept().await;
+            heard(&mut stream).await;
+            stream
+        });
+        is_refused(&silent.0, away);
+        for broken in [
+            "not http\r\n\r\n",
+            "HTTP/1.1 101 Switching Protocols\r\n\r\n",
+        ] {
+            let (answer, ..) = stub.told(get("/beside", &[]), broken).await;
+            is_refused(&answer, away);
+        }
+        stub.listener = None;
+        is_refused(&stub.ask(get("/beside", &[])).await, away);
+        std::fs::remove_file(stub.mounted.mount.socket).expect("no socket");
+        is_refused(&stub.ask(get("/beside", &[])).await, away);
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_relayed_as_it_comes_and_ends_with_the_browser_the_silence_or_the_stop() {
+        let stub = Stub::new(Patience {
+            silence: SOON,
+            ..QUICK
+        });
+        let (answer, _, mut stream) = stub.told(get("/beside/live", &[]), OPEN).await;
+        let mut chunks = answer.into_body().into_data_stream();
+        let first = chunks.next().await.expect("a chunk").expect("sent");
+        assert_eq!(first, "data:1");
+        stream.write_all(b"6\r\ndata:2\r\n").await.expect("written");
+        let second = chunks.next().await.expect("a chunk").expect("sent");
+        assert_eq!(second, "data:2");
+        drop(chunks);
+        let closed = timeout(LONG, stream.read(&mut [0])).await.expect("in time");
+        assert_eq!(closed.unwrap_or_default(), 0, "the browser is gone");
+
+        let (answer, _, mut stream) = stub.told(get("/beside/live", &[]), OPEN).await;
+        let mut chunks = answer.into_body().into_data_stream();
+        assert!(chunks.next().await.expect("a chunk").is_ok());
+        assert!(chunks.next().await.expect("the silence").is_err());
+        assert!(chunks.next().await.is_none());
+        let closed = timeout(LONG, stream.read(&mut [0])).await.expect("in time");
+        assert_eq!(closed.unwrap_or_default(), 0, "the silence was too long");
+
+        let (answer, _, _stream) = stub.told(get("/beside/live", &[]), OPEN).await;
+        let mut chunks = answer.into_body().into_data_stream();
+        assert!(chunks.next().await.expect("a chunk").is_ok());
+        stub.mounted.readiness.draining();
+        assert!(chunks.next().await.expect("the stop").is_err());
+        let late = stub.ask(get("/beside/live", &[])).await;
+        is_refused(&late, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn an_address_holds_its_places_until_its_answers_end() {
+        let stub = Stub::new(QUICK);
+        let (first, _, _one) = stub.told(get("/beside/live", &[]), OPEN).await;
+        let (_second, _, _two) = stub.told(get("/beside/live", &[]), OPEN).await;
+        let third = stub.ask(get("/beside/live", &[])).await;
+        is_refused(&third, StatusCode::SERVICE_UNAVAILABLE);
+        let host = [("host", "a.example")];
+        let other = from([198, 51, 100, 9], "/beside", &host, Body::empty());
+        let (other, ..) = stub.told(other, WHOLE).await;
+        assert_eq!(other.status(), StatusCode::OK);
+        drop(first);
+        let (again, ..) = stub.told(get("/beside/live", &[]), WHOLE).await;
+        assert_eq!(again.status(), StatusCode::OK);
+    }
+}

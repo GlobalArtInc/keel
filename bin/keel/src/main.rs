@@ -31,6 +31,8 @@ fn main() -> keel::ExitCode {
     let runtime = runtime
         .product(&keel_panel::MANIFEST)
         .command(&keel_panel::COMMAND);
+    #[cfg(feature = "webmail")]
+    let runtime = runtime.mount(&keel_panel::WEBMAIL);
     #[cfg(feature = "containers")]
     let runtime = runtime
         .product(&keel_containers::MANIFEST)

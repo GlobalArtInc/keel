@@ -3190,6 +3190,7 @@ dependencies = [
  "hmac 0.13.0",
  "hostname",
  "httparse",
+ "hyper",
  "hyper-util",
  "ipnet",
  "jsonschema",

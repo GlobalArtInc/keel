@@ -60,6 +60,18 @@ pub(super) fn peer(extensions: &Extensions) -> Option<IpAddr> {
         .map(|ConnectInfo(addr)| addr.ip())
 }
 
+pub(super) fn address_behind(
+    headers: &HeaderMap,
+    extensions: &Extensions,
+    trusted: &[IpNet],
+) -> Option<IpAddr> {
+    let peer = peer(extensions);
+    match is_trusted(peer, trusted) {
+        true => forwarded_for(headers, trusted).or(peer),
+        false => peer,
+    }
+}
+
 pub(super) fn is_trusted(peer: Option<IpAddr>, trusted: &[IpNet]) -> bool {
     peer.is_some_and(|ip| {
         let plain = ip.to_canonical();
@@ -115,7 +127,7 @@ pub(super) fn forwarded_host(headers: &HeaderMap) -> Option<&str> {
     }
 }
 
-fn is_authority(text: &str) -> bool {
+pub(super) fn is_authority(text: &str) -> bool {
     !text.is_empty()
         && !text.contains([',', '/', '@', '?', '#'])
         && !text.contains(char::is_whitespace)

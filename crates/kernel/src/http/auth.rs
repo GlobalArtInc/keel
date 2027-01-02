@@ -316,14 +316,8 @@ pub(super) fn on_behalf(headers: &HeaderMap) -> Option<String> {
 }
 
 pub(super) fn client(headers: &HeaderMap, extensions: &Extensions, trusted: &[IpNet]) -> Client {
-    let peer = proxy::peer(extensions);
-    let ip = if proxy::is_trusted(peer, trusted) {
-        proxy::forwarded_for(headers, trusted).or(peer)
-    } else {
-        peer
-    };
     Client {
-        ip,
+        ip: proxy::address_behind(headers, extensions, trusted),
         user_agent: headers
             .get(USER_AGENT)
             .and_then(|value| value.to_str().ok())
