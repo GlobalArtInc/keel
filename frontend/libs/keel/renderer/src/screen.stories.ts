@@ -1,8 +1,8 @@
 import { KeelCallError, KeelClient } from '@globalart/keel/client';
-import type { CallError, Descriptor, Messages } from '@globalart/keel/meta';
+import type { CallError, Descriptor, LogLine, Messages } from '@globalart/keel/meta';
 import { keelStoryClient, withKeel } from '@globalart/keel/testing';
 import { applicationConfig, moduleMetadata, type Meta, type StoryObj } from '@storybook/angular';
-import { of, throwError } from 'rxjs';
+import { NEVER, concat, from, of, throwError } from 'rxjs';
 import { expect, within } from 'storybook/test';
 import { KeelScreenComponent } from './screen';
 
@@ -50,6 +50,18 @@ function refusing(openable: boolean) {
   ];
 }
 
+const LOG_LINES: LogLine[] = [
+  { at: '2026-12-25T10:00:00Z', level: 'info', text: 'the panel is listening' },
+  { at: '2026-12-25T10:00:02Z', level: 'warn', text: 'the last backup is older than a day' },
+  { at: '2026-12-25T10:00:05Z', level: 'error', text: 'the mail relay refused the connection' },
+];
+
+function following(): KeelClient {
+  const client = keelStoryClient();
+  client.stream = () => concat(from(LOG_LINES), NEVER);
+  return client;
+}
+
 const meta: Meta = {
   title: 'Renderer/Screen',
   decorators: [moduleMetadata({ imports: [KeelScreenComponent] })],
@@ -76,5 +88,16 @@ export const TurnedOffWithoutAccess: Story = {
     const canvas = within(canvasElement);
     await canvas.findByText('Web server is turned off on this server. Ask the administrator.');
     await expect(canvas.queryByRole('button')).not.toBeInTheDocument();
+  },
+};
+
+export const Log: Story = {
+  render: () => ({ template: '<keel-screen func="keel.logs.stream" />' }),
+  decorators: [
+    applicationConfig({ providers: [{ provide: KeelClient, useFactory: following }] }),
+    withKeel(),
+  ],
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText('the mail relay refused the connection');
   },
 };
