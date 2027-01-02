@@ -16,7 +16,7 @@ import {
   type Fetched,
   type SignInMethod,
 } from '@globalart/keel/client';
-import type { Boot, Envelope, ErrorCode, MetaPrincipal } from '@globalart/keel/meta';
+import type { Boot, Envelope, ErrorCode, MetaActor, MetaPrincipal } from '@globalart/keel/meta';
 import { KEEL_OPEN_EXTERNAL, provideKeelViews } from '@globalart/keel/renderer';
 import {
   ATTEMPT_PREFIX,
@@ -67,6 +67,12 @@ const MESSAGES = {
         passkey: 'Use a passkey',
         remember: 'Keep me signed in on this device',
         remember_hint: 'For {days} days after the last visit',
+        switch_title: 'Sign in as {login}?',
+        switch_text: 'You are signed in as {current}. This session will end.',
+        switch_stay: 'Stay',
+        link_dead: 'This link no longer works',
+        signed_in_as: 'You are signed in as {login}.',
+        go_on: 'Continue',
       },
     },
   },
@@ -77,6 +83,7 @@ const MESSAGES = {
         'Too many failed attempts. Try again later or ask an administrator to unlock the login.',
       code: 'The code is wrong',
       key: 'The login key is not valid; it may have been used or expired',
+      key_other: 'You are signed in as somebody else',
       method_unknown: 'The method {method} is not offered',
     },
   },
@@ -114,6 +121,13 @@ function refused(key: string, code: ErrorCode = 'unauthenticated'): Envelope {
   return { ok: false, error: { code, key, requestId: 'req-refused' } };
 }
 
+function keyOther(params: Record<string, unknown>): Envelope {
+  return {
+    ok: false,
+    error: { code: 'conflict', key: 'auth.error.key_other', params, requestId: 'req-other' },
+  };
+}
+
 @Component({ selector: 'keel-test-tag-cloud', template: '<p class="cloud"></p>' })
 class TagCloudComponent {}
 
@@ -143,9 +157,12 @@ class ExpiringClient extends KeelMockClient {
   }
 }
 
-function configure(answers: Record<string, Envelope | Envelope[]>): ExpiringClient {
+function configure(
+  answers: Record<string, Envelope | Envelope[]>,
+  boot: Boot = demoBoot(),
+): ExpiringClient {
   const client = new ExpiringClient({
-    boot: demoBoot(),
+    boot,
     catalogue: { lang: 'en', messages: MESSAGES },
     answers,
   });
@@ -191,6 +208,29 @@ function banner(root: Element): { title: string | null; text: string | null } {
     title: shown?.querySelector('.title')?.textContent?.trim() ?? null,
     text: shown?.querySelector('.text')?.textContent?.trim() ?? null,
   };
+}
+
+const KEY_PAGE = '/login?key=kok_01J9';
+const OTHER = keyOther({ login: 'alice', current: 'owner', holder: 'p-owner' });
+
+function shownStep(root: Element): string | null {
+  return root.querySelector('keel-login')?.getAttribute('data-step') ?? null;
+}
+
+function said(root: Element): (string | null)[] {
+  return ['phx-logon .title', '.about'].map(
+    (selector) => root.querySelector(selector)?.textContent?.trim() ?? null,
+  );
+}
+
+async function choose(harness: RouterTestingHarness, action: string): Promise<void> {
+  const element: HTMLElement = harness.fixture.nativeElement;
+  const button = element.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`);
+  if (button === null) {
+    throw new Error(`no button for ${action}`);
+  }
+  button.click();
+  await settle(harness.fixture);
 }
 
 describe('the login page', () => {
@@ -315,7 +355,10 @@ describe('the login page', () => {
   });
 
   it('a refused key shows why, drops the key from the address and offers the password step', async () => {
-    const client = configure({ 'auth.key.redeem': refused('auth.error.key') });
+    const client = configure(
+      { 'auth.key.redeem': refused('auth.error.key') },
+      { ...demoBoot(), principal: null },
+    );
     const harness = await RouterTestingHarness.create('/login?key=kok_used&returnTo=%2Fx');
     await settle(harness.fixture);
     const element: HTMLElement = harness.fixture.nativeElement;
@@ -326,6 +369,112 @@ describe('the login page', () => {
       title: 'The login key was not accepted',
       text: 'The login key is not valid; it may have been used or expired',
     });
+  });
+
+  it('a key of another person is a question with both names, which keeps the key and takes the focus off the buttons', async () => {
+    const client = configure({ 'auth.key.redeem': OTHER });
+    const harness = await RouterTestingHarness.create(KEY_PAGE);
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(shownStep(element)).toBe('switch');
+    expect(said(element)).toEqual([
+      'Sign in as alice?',
+      'You are signed in as owner. This session will end.',
+    ]);
+    expect(element.querySelector('form')).toBeNull();
+    expect(document.activeElement).toBe(element.querySelector('.asked'));
+    expect(client.callsOf('auth.key.redeem')).toHaveLength(1);
+    expect(TestBed.inject(Router).url).toBe(KEY_PAGE);
+  });
+
+  it('the consent names the person whose session ends, and another person there by then is asked about again', async () => {
+    const client = configure({
+      'auth.key.redeem': [
+        OTHER,
+        keyOther({ login: 'alice', current: 'bob', holder: 'p-bob' }),
+        ok({ redirect: SCREEN, principal: PRINCIPAL, issuedBy: PRINCIPAL.id }),
+      ],
+    });
+    const harness = await RouterTestingHarness.create(KEY_PAGE);
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    await choose(harness, 'switch');
+    expect(shownStep(element)).toBe('switch');
+    expect(said(element)[1]).toBe('You are signed in as bob. This session will end.');
+    expect(document.activeElement).toBe(element.querySelector('.asked'));
+    await choose(harness, 'switch');
+    expect(client.callsOf('auth.key.redeem').map((call) => call.params)).toEqual([
+      { key: 'kok_01J9' },
+      { key: 'kok_01J9', replace: 'p-owner' },
+      { key: 'kok_01J9', replace: 'p-bob' },
+    ]);
+    expect(TestBed.inject(Router).url).toBe(SCREEN);
+  });
+
+  it('staying opens / in place of the key and redeems nothing', async () => {
+    const client = configure({ 'auth.key.redeem': OTHER });
+    const harness = await RouterTestingHarness.create(KEY_PAGE);
+    await settle(harness.fixture);
+    const navigate = jest.spyOn(TestBed.inject(Router), 'navigateByUrl');
+    await choose(harness, 'stay');
+    expect(navigate).toHaveBeenCalledWith('/', { replaceUrl: true });
+    expect(TestBed.inject(Router).url).toBe(SCREEN);
+    expect(client.callsOf('auth.key.redeem')).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'a dead key',
+      refused('auth.error.key'),
+      ['This link no longer works', 'You are signed in as owner.'],
+    ],
+    [
+      'a question without the holder',
+      keyOther({ login: 'alice', current: 'owner' }),
+      ['The login key was not accepted', 'You are signed in as somebody else'],
+    ],
+  ])('%s is refused without the password form to who is signed in', async (_case, answer, text) => {
+    const boot = demoBoot();
+    if (!boot.principal) {
+      throw new Error('the boot fixture is signed in');
+    }
+    const { id, login, level } = boot.principal;
+    const actor: MetaActor = { id, login, level, via: 'su' };
+    configure(
+      { 'auth.key.redeem': answer },
+      { ...boot, principal: { ...boot.principal, login: 'client', actor } },
+    );
+    const harness = await RouterTestingHarness.create(KEY_PAGE);
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(shownStep(element)).toBe('refused');
+    expect(said(element)).toEqual(text);
+    expect(element.querySelector('form')).toBeNull();
+    expect(TestBed.inject(Router).url).toBe('/login');
+    await choose(harness, 'go-on');
+    expect(TestBed.inject(Router).url).toBe(SCREEN);
+  });
+
+  it('a session that ended under the question is worth one more try and then the password step', async () => {
+    const client = configure({
+      'auth.key.redeem': [OTHER, refused('keel.error.unauthenticated')],
+    });
+    const harness = await RouterTestingHarness.create(KEY_PAGE);
+    await settle(harness.fixture);
+    await choose(harness, 'switch');
+    const consent = { key: 'kok_01J9', replace: 'p-owner' };
+    expect(client.callsOf('auth.key.redeem').map((call) => call.params)).toEqual([
+      { key: 'kok_01J9' },
+      consent,
+      consent,
+    ]);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(shownStep(element)).toBe('password');
+    expect(banner(element)).toEqual({
+      title: 'The login key was not accepted',
+      text: 'Sign in to continue',
+    });
+    expect(TestBed.inject(Router).url).toBe('/login');
   });
 
   it('a 401 from any call lands on /login with returnTo set to the screen it came from, except on the login page itself', async () => {

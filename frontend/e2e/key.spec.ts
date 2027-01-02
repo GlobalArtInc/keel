@@ -45,9 +45,9 @@ keelTest(
     await expect(page.locator('phx-user-menu')).toContainText(E2E_LOGINS.user);
 
     await page.goto(issued.data.url);
-    await expect(page.locator('keel-login form[data-step="password"]')).toBeVisible();
-    await expect(page.locator('keel-login').getByRole('alert')).toContainText(
-      'The login key was not accepted',
-    );
+    const refused = page.locator('keel-login[data-step="refused"]');
+    await expect(refused).toBeVisible();
+    await expect(refused.getByRole('status')).toContainText(E2E_LOGINS.user);
+    await expect(page).toHaveURL(/\/login$/);
   },
 );

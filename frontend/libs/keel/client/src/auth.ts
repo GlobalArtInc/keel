@@ -42,6 +42,7 @@ export interface VerifyTotpParams {
 
 export interface RedeemKeyParams {
   key: string;
+  replace?: Id;
 }
 
 export interface SuParams {

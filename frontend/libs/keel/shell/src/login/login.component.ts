@@ -1,17 +1,28 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
+  afterRenderEffect,
   computed,
   inject,
   linkedSignal,
   signal,
   viewChild,
+  type WritableSignal,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { KeelAuth, KeelBoot, KeelI18n, type LoggedIn } from '@globalart/keel/client';
-import type { CallError, Envelope } from '@globalart/keel/meta';
+import {
+  KeelAuth,
+  KeelBoot,
+  KeelI18n,
+  UNAUTHENTICATED_KEY,
+  type LoggedIn,
+  type RedeemKeyParams,
+  type Redeemed,
+} from '@globalart/keel/client';
+import type { BootPrincipal, CallError, Envelope, Id } from '@globalart/keel/meta';
 import { BACK_KEY } from '@globalart/keel/renderer';
 import {
   PhxBannerComponent,
@@ -23,7 +34,7 @@ import {
   PhxPasswordComponent,
   PhxTextButtonComponent,
 } from '@globalart/phoenix-ui';
-import { RESET_PATH, RETURN_TO, returnTarget } from '../guard';
+import { HOME_URL, RESET_PATH, RETURN_TO, returnTarget } from '../guard';
 import { KeelBrandComponent } from '../layout/brand.component';
 import { brandOf, type BrandView } from '../layout/sidebar';
 import { KeelSignInAttempts } from './attempts';
@@ -46,8 +57,30 @@ export const LOGIN_KEY_KEY = 'keel.shell.login.key';
 export const LOGIN_KEY_FAILED_KEY = 'keel.shell.login.key_failed';
 export const LOGIN_FAILED_KEY = 'keel.shell.login.failed';
 export const LOGIN_FORGOT_KEY = 'keel.shell.login.forgot';
+export const LOGIN_SWITCH_TITLE_KEY = 'keel.shell.login.switch_title';
+export const LOGIN_SWITCH_TEXT_KEY = 'keel.shell.login.switch_text';
+export const LOGIN_SWITCH_STAY_KEY = 'keel.shell.login.switch_stay';
+export const LOGIN_LINK_DEAD_KEY = 'keel.shell.login.link_dead';
+export const LOGIN_SIGNED_IN_AS_KEY = 'keel.shell.login.signed_in_as';
+export const LOGIN_GO_ON_KEY = 'keel.shell.login.go_on';
+export const AUTH_KEY_KEY = 'auth.error.key';
+export const AUTH_KEY_OTHER_KEY = 'auth.error.key_other';
 
-export type LoginStep = { kind: 'password' } | { kind: 'code'; challenge: string };
+export interface KeySwitch {
+  kind: 'switch';
+  login: string;
+  current: string;
+  holder: Id;
+}
+
+export interface KeyRefused {
+  kind: 'refused';
+  title: string;
+  message: string;
+}
+
+export type LoginStep =
+  { kind: 'password' } | { kind: 'code'; challenge: string } | KeySwitch | KeyRefused;
 
 export interface LoginNotice {
   title: string | null;
@@ -58,6 +91,22 @@ const PASSWORD_STEP: LoginStep = { kind: 'password' };
 
 export function logonBrand(boot: KeelBoot, i18n: KeelI18n): BrandView {
   return brandOf(boot.brand() ?? { name: BRAND_KEY, hue: 0, chroma: 0 }, (key) => i18n.t(key));
+}
+
+function sessionHolder(principal: BootPrincipal | null): string | null {
+  const actor = principal?.actor;
+  return (actor?.via === 'su' ? actor.login : principal?.login) ?? null;
+}
+
+function switchOf(error: CallError): KeySwitch | null {
+  const params: Record<string, unknown> = error.params ?? {};
+  const { login, current, holder } = params;
+  return error.key === AUTH_KEY_OTHER_KEY &&
+    typeof login === 'string' &&
+    typeof current === 'string' &&
+    typeof holder === 'string'
+    ? { kind: 'switch', login, current, holder }
+    : null;
 }
 
 function required(): FormControl<string> {
@@ -86,6 +135,47 @@ function required(): FormControl<string> {
       <phx-logon [title]="title()">
         @if (redeeming()) {
           <p class="redeeming" role="status">{{ redeemingText() }}</p>
+        } @else if (step().kind === 'switch') {
+          <div #question class="asked" role="group" tabindex="-1" [attr.aria-label]="title()">
+            <p class="about">{{ aboutText() }}</p>
+            <div class="choice">
+              <button
+                phxButton="primary"
+                type="button"
+                class="submit"
+                data-action="switch"
+                [loading]="busy()"
+                (click)="replaceSession()"
+              >
+                {{ submitLabel() }}
+              </button>
+              <button
+                phxButton
+                type="button"
+                class="submit"
+                data-action="stay"
+                [disabled]="busy()"
+                (click)="leave()"
+              >
+                {{ stayLabel() }}
+              </button>
+            </div>
+          </div>
+        } @else if (step().kind === 'refused') {
+          <div class="asked">
+            <p class="about" role="status">{{ aboutText() }}</p>
+            <div class="choice">
+              <button
+                phxButton="primary"
+                type="button"
+                class="submit"
+                data-action="go-on"
+                (click)="leave()"
+              >
+                {{ goOnLabel() }}
+              </button>
+            </div>
+          </div>
         } @else if (step().kind === 'code') {
           <form
             class="form"
@@ -185,7 +275,7 @@ function required(): FormControl<string> {
           >
             {{ backLabel() }}
           </button>
-        } @else if (!redeeming() && !offering()) {
+        } @else if (step().kind === 'password' && !redeeming() && !offering()) {
           <a phxLogonFooter phxTextButton="link" class="forgot" [routerLink]="resetPath">
             {{ forgotLabel() }}
           </a>
@@ -196,6 +286,9 @@ function required(): FormControl<string> {
   styles: `
     :host {
       display: block;
+    }
+    phx-logon {
+      overflow-wrap: anywhere;
     }
     .form {
       --phx-control-height: 38px;
@@ -222,6 +315,25 @@ function required(): FormControl<string> {
       color: var(--phx-ink-muted);
       text-align: center;
     }
+    .asked {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      outline: none;
+    }
+    .about {
+      margin: 0;
+      color: var(--phx-ink-muted);
+      text-align: center;
+      text-wrap: balance;
+    }
+    .choice {
+      --phx-control-height: 38px;
+
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
     .hint {
       font: var(--phx-text-12);
       color: var(--phx-ink-muted);
@@ -243,7 +355,10 @@ export class KeelLoginComponent {
   private readonly held = signal<LoginStep>(
     this.challenge === null ? PASSWORD_STEP : { kind: 'code', challenge: this.challenge },
   );
+  private readonly key = this.route.snapshot.queryParamMap.get(KEY_PARAM) ?? '';
+  private signedIn = sessionHolder(this.boot.principal());
   private readonly ways = viewChild(KeelSignInWaysComponent);
+  private readonly question = viewChild<ElementRef<HTMLElement>>('question');
   private readonly working = signal(false);
   private readonly redeem = signal(false);
   private readonly shown = signal<LoginNotice | null>(null);
@@ -273,7 +388,28 @@ export class KeelLoginComponent {
   readonly remember = computed(() => this.ticked() && this.rememberDays() > 0);
 
   protected readonly brand = computed(() => logonBrand(this.boot, this.i18n));
-  protected readonly title = computed(() => this.i18n.t(LOGIN_TITLE_KEY));
+  protected readonly title = computed(() => {
+    const step = this.step();
+    switch (step.kind) {
+      case 'switch':
+        return this.i18n.t(LOGIN_SWITCH_TITLE_KEY, { login: step.login });
+      case 'refused':
+        return step.title;
+      default:
+        return this.i18n.t(LOGIN_TITLE_KEY);
+    }
+  });
+  protected readonly aboutText = computed(() => {
+    const step = this.step();
+    switch (step.kind) {
+      case 'switch':
+        return this.i18n.t(LOGIN_SWITCH_TEXT_KEY, { current: step.current });
+      case 'refused':
+        return step.message;
+      default:
+        return '';
+    }
+  });
   protected readonly loginLabel = computed(() => this.i18n.t(LOGIN_LOGIN_KEY));
   protected readonly passwordLabel = computed(() => this.i18n.t(LOGIN_PASSWORD_KEY));
   protected readonly rememberLabel = computed(() => this.i18n.t(LOGIN_REMEMBER_KEY));
@@ -287,12 +423,19 @@ export class KeelLoginComponent {
   protected readonly redeemingText = computed(() => this.i18n.t(LOGIN_KEY_KEY));
   protected readonly backLabel = computed(() => this.i18n.t(BACK_KEY));
   protected readonly forgotLabel = computed(() => this.i18n.t(LOGIN_FORGOT_KEY));
+  protected readonly stayLabel = computed(() => this.i18n.t(LOGIN_SWITCH_STAY_KEY));
+  protected readonly goOnLabel = computed(() => this.i18n.t(LOGIN_GO_ON_KEY));
 
   constructor() {
     this.attempts.sweep();
-    const key = this.route.snapshot.queryParamMap.get(KEY_PARAM);
-    if (key !== null && key !== '') {
-      void this.redeemKey(key);
+    afterRenderEffect(() => {
+      const question = this.question()?.nativeElement;
+      if (this.step().kind === 'switch') {
+        question?.focus();
+      }
+    });
+    if (this.key !== '') {
+      void this.redeemKey({ key: this.key }, this.redeem);
     }
   }
 
@@ -343,6 +486,21 @@ export class KeelLoginComponent {
     this.passwordForm.controls.password.reset();
   }
 
+  protected async replaceSession(): Promise<void> {
+    const step = this.step();
+    if (this.busy() || step.kind !== 'switch') {
+      return;
+    }
+    await this.redeemKey({ key: this.key, replace: step.holder }, this.working);
+  }
+
+  protected async leave(): Promise<void> {
+    if (this.busy()) {
+      return;
+    }
+    await this.router.navigateByUrl(HOME_URL, { replaceUrl: true });
+  }
+
   private async perform(call: Promise<Envelope<LoggedIn>>): Promise<void> {
     this.working.set(true);
     this.shown.set(null);
@@ -362,19 +520,28 @@ export class KeelLoginComponent {
     }
   }
 
-  private async redeemKey(key: string): Promise<void> {
-    this.redeem.set(true);
+  private async redeemKey(
+    params: RedeemKeyParams,
+    pending: WritableSignal<boolean>,
+  ): Promise<void> {
+    pending.set(true);
     try {
-      const envelope = await this.auth.redeemKey({ key });
+      const envelope = await this.sendKey(params);
       if (envelope.ok) {
         await this.router.navigateByUrl(envelope.data.redirect);
         return;
       }
-      this.refuse(envelope.error, LOGIN_KEY_FAILED_KEY);
+      const other = switchOf(envelope.error);
+      if (other !== null) {
+        this.ask(other);
+        return;
+      }
+      this.refuseKey(envelope.error);
     } catch {
+      this.held.set(PASSWORD_STEP);
       this.shown.set({ title: null, message: this.i18n.t(LOGIN_KEY_FAILED_KEY) });
     } finally {
-      this.redeem.set(false);
+      pending.set(false);
     }
     await this.router.navigate([], {
       relativeTo: this.route,
@@ -382,6 +549,42 @@ export class KeelLoginComponent {
       queryParamsHandling: 'merge',
       replaceUrl: true,
     });
+  }
+
+  private async sendKey(params: RedeemKeyParams): Promise<Envelope<Redeemed>> {
+    const envelope = await this.auth.redeemKey(params);
+    if (envelope.ok || envelope.error.key !== UNAUTHENTICATED_KEY) {
+      return envelope;
+    }
+    this.signedIn = null;
+    return params.replace === undefined ? envelope : this.auth.redeemKey(params);
+  }
+
+  private ask(other: KeySwitch): void {
+    this.signedIn = other.current;
+    this.held.set(other);
+  }
+
+  private refuseKey(error: CallError): void {
+    const login = this.signedIn;
+    if (login === null) {
+      this.held.set(PASSWORD_STEP);
+      this.refuse(error, LOGIN_KEY_FAILED_KEY);
+      return;
+    }
+    this.held.set(
+      error.key === AUTH_KEY_KEY
+        ? {
+            kind: 'refused',
+            title: this.i18n.t(LOGIN_LINK_DEAD_KEY),
+            message: this.i18n.t(LOGIN_SIGNED_IN_AS_KEY, { login }),
+          }
+        : {
+            kind: 'refused',
+            title: this.i18n.t(LOGIN_KEY_FAILED_KEY),
+            message: refusal(this.i18n, error),
+          },
+    );
   }
 
   private refuse(error: CallError, titleKey?: string): void {
