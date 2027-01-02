@@ -13,6 +13,7 @@ import {
   SAVE_KEY,
   buildForm,
   injectKeelWidgets,
+  toldError,
   unreachable,
   type FormPage,
   type KeelForm,
@@ -263,7 +264,8 @@ export class KeelSettingsValueComponent {
     }
     if (!envelope.ok) {
       if (this.destroyed) {
-        this.toasts.danger(describeError(this.i18n, envelope.error), { title: this.title() });
+        const told = describeError(this.i18n, toldError(envelope.error));
+        this.toasts.danger(told, { title: this.title() });
       }
       return;
     }

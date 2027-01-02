@@ -49,7 +49,15 @@ export {
   recomputeFields,
 } from './recompute';
 export type { RecomputeAnswer, RecomputeRequest } from './recompute';
-export { applyCallError, applyFieldErrors, clearFieldErrors, fieldOf, rootOf } from './errors';
+export {
+  SAVED_BEFORE_KEY,
+  applyCallError,
+  applyFieldErrors,
+  clearFieldErrors,
+  fieldOf,
+  rootOf,
+  toldError,
+} from './errors';
 export type { FieldFallback } from './errors';
 export {
   bodyOf,

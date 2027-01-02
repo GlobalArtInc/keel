@@ -157,6 +157,42 @@ describe('errors', () => {
     expect(fixture.nativeElement.querySelector('phx-banner')).toBeNull();
   });
 
+  it('a refused repeat says that the save went through and keeps the idempotency key', async () => {
+    const client = new KeelMockClient({
+      answers: {
+        'dns.zone.recompute': { ok: true, data: {}, meta: { requestId: 'req-recompute' } },
+        'keel.account.options': {
+          ok: true,
+          data: { data: [], more: false },
+          meta: { requestId: 'req-options' },
+        },
+        'dns.zone.edit': {
+          ok: false,
+          error: { code: 'idempotency_mismatch', key: 'keel.error.idempotency_mismatch' },
+        },
+      },
+    });
+    const form = buildForm(EDIT, {
+      client,
+      values: { name: 'a.org', kind: 'master', ttl: 300 },
+    });
+    await form.submit();
+    form.group.controls['ttl'].setValue(600);
+    await form.submit();
+    expect(form.unmapped()).toEqual([
+      { path: '', code: 'idempotency_mismatch', key: 'keel.form.saved_before' },
+    ]);
+    const [first, second] = client.callsOf('dns.zone.edit');
+    expect(first.options.idempotencyKey).toBeDefined();
+    expect(second.options.idempotencyKey).toBe(first.options.idempotencyKey);
+
+    applyFieldErrors(form, [{ path: '' }], {
+      code: 'idempotency_mismatch',
+      key: 'keel.error.idempotency_mismatch',
+    });
+    expect(form.unmapped()[0].key).toBe('keel.form.saved_before');
+  });
+
   it('an error without fields shows its own message on the banner', async () => {
     const form = buildForm(EDIT, { values: { name: 'a.org', kind: 'master', ttl: 300 } });
     const fixture = await render(form);

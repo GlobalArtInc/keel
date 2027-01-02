@@ -159,6 +159,8 @@ The HTTP and SSE client.
   `Bearer` requests are not checked, so the same client serves both the browser session and
   integration tokens. Writes may carry an `Idempotency-Key`; a retry with the same body is replayed
   with `X-Keel-Idempotent-Replay`, a retry with a different body gets `409 idempotency_mismatch`.
+  A form keeps its key until a call succeeds, so that refusal means the earlier save went through:
+  the form says so and asks to be opened again (`keel.form.saved_before`).
 - Response headers. `X-Keel-Request-Id` is kept for error display and support; `X-Keel-Meta-Version`
   is watched on every response, and a changed value tells the shell that its descriptor cache is
   stale.

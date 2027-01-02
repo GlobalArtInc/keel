@@ -32,6 +32,7 @@ import {
   isEmptyValue,
   markAllTouched,
   newIdempotencyKey,
+  toldError,
   unreachable,
   type FormField,
   type FormPage,
@@ -525,7 +526,7 @@ export class KeelMethodFormComponent {
     this.busy.set(null);
     if (!envelope.ok) {
       if (this.destroyed) {
-        this.toasts.danger(describeError(this.i18n, envelope.error), {
+        this.toasts.danger(describeError(this.i18n, toldError(envelope.error)), {
           title: this.i18n.t(form.title),
         });
       } else {
