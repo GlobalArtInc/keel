@@ -1405,7 +1405,8 @@ left to an administrator at once.
 
 **A suspension and a resumption.** The transaction that changes the state of the rows marks them
 `behind`, and the lock or the unlock that the host took clears the mark in the transaction that holds
-the row. One user the host refuses does not keep the next from its lock. A loop sends what is left
+the row. One user the host refuses does not keep the next from its lock; an agent that does not answer
+ends the round, and the rest waits for the next one. A loop sends what is left
 after 5 seconds and then ever more rarely, every five minutes at most. Until then the list of users and
 `hosting.user.get` say `not_locked` beside `suspended`, or `not_unlocked` beside `active`. An account
 the host does not have counts as done, and a user not compared with the host yet waits for the

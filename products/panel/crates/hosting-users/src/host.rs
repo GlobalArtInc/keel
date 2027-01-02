@@ -546,7 +546,11 @@ impl Effects {
                     error = %error,
                     "the lock or unlock of a hosting user did not reach the host; it is sent again"
                 );
+                let is_away = error.code() == ErrorCode::Unavailable;
                 first.get_or_insert(error);
+                if is_away {
+                    break;
+                }
             }
         }
         first.map_or(Ok(()), Err)
@@ -576,6 +580,9 @@ impl Effects {
         for id in &ids {
             if let Err(error) = self.touch(db, &origin, id, Touch::State).await {
                 left = Some(reason(&error));
+                if error.code() == ErrorCode::Unavailable {
+                    break;
+                }
             }
         }
         Ok(left)
