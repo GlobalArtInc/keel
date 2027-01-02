@@ -18,7 +18,7 @@ use crate::drive::Links;
 use crate::history::{self, Entry, EventKind};
 use crate::inventory::Inventory;
 use crate::machine::{self, ROW};
-use crate::operation::{idle_and_made, row};
+use crate::operation::{self, idle_and_made, row};
 use crate::state::State;
 use crate::view::within_transaction;
 
@@ -226,6 +226,11 @@ pub(crate) fn observe() -> FunctionDef {
         .handler(|call: Call<Sight>| async move { kept(&call).await })
 }
 
+async fn is_asked_to_restart(tx: &Db, machine: &machine::Model) -> Result<bool> {
+    let last = operation::last_ended(tx, &machine.id).await?;
+    Ok(last.is_some_and(|last| last.is_restart_its_guest_missed()))
+}
+
 async fn kept(call: &Call<Sight>) -> Result<()> {
     let Sight {
         machine,
@@ -259,11 +264,16 @@ async fn kept(call: &Call<Sight>) -> Result<()> {
     let is_changed = known.differs_from(seen);
     if is_changed {
         change.state = Set(seen.state().as_str().to_owned());
-        let is_in_doubt = known.was_switched_off(seen) && row.is_meant_to_run();
+        let is_in_doubt = known.was_switched_off(seen)
+            && row.is_meant_to_run()
+            && !is_asked_to_restart(tx, &row).await?;
         change.off_seen_at = Set(is_in_doubt.then_some(now));
     }
     if is_changed && seen.is_running {
         change.started_at = Set(Some(now));
+    }
+    if !seen.is_running {
+        change.restart_needed = Set(false);
     }
     if known.is_past_doubt(seen) {
         change.off_seen_at = Set(None);

@@ -1,0 +1,40 @@
+{
+  "keel": 1,
+  "name": "vm.machine.restart",
+  "module": "vm",
+  "kind": "action",
+  "mode": "write",
+  "access": {
+    "level": "user",
+    "permission": "vm.machine.manage"
+  },
+  "key": "id",
+  "params": {
+    "title": "Restart",
+    "type": "object",
+    "properties": {
+      "id": {
+        "$ref": "#/$defs/Id"
+      },
+      "force": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$defs": {
+      "Id": {
+        "type": "string",
+        "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+        "minLength": 26,
+        "maxLength": 26
+      }
+    }
+  },
+  "result": {
+    "title": "null",
+    "type": "null"
+  }
+}

@@ -12,6 +12,7 @@ use crate::autostart::WORK_AGAIN;
 use crate::create::{Site, error};
 use crate::lifecycle::untold_suspension;
 use crate::run::{BACK, PUT_AGAIN, REFUSED, RUNNING, STOPPED};
+use crate::shutdown::{RESTART, SHUTDOWN};
 use crate::support::{PATIENCE, data, eventually, execute};
 use crate::undo::{LEFT, held_at, held_at_the_facts, meet_at_the_operation};
 
@@ -232,7 +233,7 @@ async fn a_machine_starts_for_those_it_belongs_to_unless_it_is_held_or_was_never
         ..error(&reply).clone()
     };
     for who in [Who::A2, Who::Unrelated] {
-        for function in [START, STOP] {
+        for function in [START, STOP, SHUTDOWN, RESTART] {
             let hidden = refusal(site.asks(who, function, machine).await);
             let missing = refusal(site.asks(who, function, Id::generate()).await);
             assert_eq!(hidden, missing, "{who:?} {function}");
@@ -248,7 +249,9 @@ async fn a_machine_starts_for_those_it_belongs_to_unless_it_is_held_or_was_never
         ),
     ] {
         execute(&site.stand.panel, change).await;
-        site.is_refused(START, machine, key).await;
+        for function in [START, RESTART] {
+            site.is_refused(function, machine, key).await;
+        }
         execute(&site.stand.panel, back).await;
     }
     let untouched = "stopped stopped | create done net - | created";

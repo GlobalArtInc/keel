@@ -20,6 +20,15 @@ pub(crate) const IO: &str = "host.error.io";
 const AUTOSTARTED: &str = "vm.machine.autostarted";
 const ROUNDS: u8 = 3;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
+#[schemars(crate = "keel::sdk::schemars", rename_all = "lowercase")]
+pub(crate) enum Power {
+    On,
+    Off,
+    Unsure,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "lowercase")]
 #[schemars(crate = "keel::sdk::schemars", rename_all = "lowercase")]
@@ -36,9 +45,9 @@ pub(crate) enum Change {
     Refuse {
         error: String,
         detail: Option<String>,
-        #[serde(rename = "isOff")]
-        is_off: bool,
+        power: Power,
     },
+    Asked,
     Banned {
         #[serde(rename = "isOff")]
         is_off: bool,
@@ -118,23 +127,35 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
     if open.is_undone() {
         return changed_back(call, open, change).await;
     }
+    if open.gives_way() && !matches!(change, Change::Done { .. }) {
+        return kept(tx, at(open, Stage::Off)?).await;
+    }
     let is_before_the_power = !open.has_come_to_the_power();
-    let is_on_the_way = matches!(
-        change,
-        Change::Step {
-            step: Stage::Net | Stage::Start
+    let is_on_the_way = match change {
+        Change::Step { step } => {
+            step.is_for_a_running_machine() || matches!(step, Stage::Net | Stage::Start)
         }
-    );
-    if is_before_the_power && is_on_the_way && open.kind()? == OperationKind::Start {
+        _ => false,
+    };
+    let is_raised = matches!(open.kind()?, OperationKind::Start | OperationKind::Restart);
+    if is_before_the_power && is_on_the_way && is_raised {
         let machine = held(tx, &open).await?;
         if let Some(error) = ban(tx, &machine.id).await? {
-            let is_off = machine.state == State::Stopped.as_str();
-            return banned(call, open, &machine, error, is_off).await;
+            let state = match change {
+                Change::Step { step: Stage::Net } if open.is_at(Stage::Shutdown) => State::Stopped,
+                Change::Step {
+                    step: Stage::Shutdown,
+                } if open.power_numbers()?.asked_at.is_some() => State::Unknown,
+                _ => State::from_name(&machine.state)
+                    .filter(|state| matches!(state, State::Running | State::Stopped))
+                    .unwrap_or(State::Unknown),
+            };
+            return banned(call, open, &machine, error, state).await;
         }
     }
     let next = match change {
         Change::Silent { is_silent } => {
-            if !is_before_the_power {
+            if !is_before_the_power || open.is_at_a_running_machine() {
                 silent(call, &open, *is_silent).await?;
             }
             return Ok(direction(&open));
@@ -143,13 +164,21 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
         Change::Refuse {
             error,
             detail,
-            is_off,
-        } => return refused(call, open, error, detail.clone(), *is_off).await,
+            power,
+        } => return refused(call, open, error, detail.clone(), *power).await,
+        Change::Asked if open.is_at(Stage::Shutdown) => {
+            open.asked_at(call.require::<dyn Clock>()?.now())?
+        }
         Change::Banned { is_off } if !is_before_the_power => {
             let machine = held(tx, &open).await?;
             return match ban(tx, &machine.id).await? {
                 Some(error) if !open.is_powering_off() => {
-                    banned(call, open, &machine, error, *is_off).await
+                    let state = if *is_off {
+                        State::Stopped
+                    } else {
+                        State::Unknown
+                    };
+                    banned(call, open, &machine, error, state).await
                 }
                 _ => Ok(direction(&open)),
             };
@@ -160,6 +189,10 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
             return Ok(left.map_or(Verdict::Ended, |_| Verdict::Undo));
         }
         Change::Step { step: Stage::Start } => return started(call, open).await,
+        Change::Step { step: Stage::Net } if open.is_at(Stage::Shutdown) => {
+            went_off(call, &open).await?;
+            at(open, Stage::Net)?
+        }
         Change::Step { step: Stage::Off } if !open.is_powering_off() => {
             if open.kind()? != OperationKind::Stop {
                 return Err(disordered(&open));
@@ -184,7 +217,7 @@ async fn started(call: &Call<OperationChange>, open: row::Model) -> Result<Verdi
     }
     let tx = call.tx()?;
     let machine = held(tx, &open).await?;
-    if machine.is_meant_to_run() {
+    if !open.is_to_be_off(&machine) {
         let directory = call.require::<dyn NodeDirectory>()?;
         let node = directory.node(tx, &machine.node()?).await?;
         let boot = node.and_then(|node| node.boot_id);
@@ -201,7 +234,7 @@ async fn refused(
     open: row::Model,
     error: &str,
     detail: Option<String>,
-    is_off: bool,
+    power: Power,
 ) -> Result<Verdict> {
     let tx = call.tx()?;
     let machine = held(tx, &open).await?;
@@ -209,16 +242,16 @@ async fn refused(
         if open.is_creation() {
             return kept(tx, open.refused(error, detail)).await;
         }
-        if !machine.is_meant_to_run() {
+        if open.is_to_be_off(&machine) {
             return kept(tx, at(open, Stage::Off)?).await;
         }
     }
-    let state = if is_off {
-        State::Stopped
-    } else {
-        State::Unknown
+    let state = match power {
+        Power::Off => State::Stopped,
+        Power::On if open.is_at_a_running_machine() => State::Running,
+        Power::On | Power::Unsure => State::Unknown,
     };
-    if machine.want != DELETED && !open.is_autostart()? {
+    if machine.want != DELETED && !open.leaves_the_want() && !open.is_autostart()? {
         wants(tx, &open.machine_id, State::Stopped.as_str()).await?;
     }
     left(call, open.refused(error, detail), state, error).await?;
@@ -230,7 +263,7 @@ async fn banned(
     open: row::Model,
     machine: &machine::Model,
     error: &str,
-    is_off: bool,
+    state: State,
 ) -> Result<Verdict> {
     let tx = call.tx()?;
     let is_creation = open.is_creation();
@@ -240,14 +273,9 @@ async fn banned(
             wants(tx, &machine.id, State::Stopped.as_str()).await?;
         }
     }
-    if is_creation || !machine.is_meant_to_run() {
+    if is_creation || open.is_to_be_off(machine) {
         return kept(tx, at(open, Stage::Off)?).await;
     }
-    let state = if is_off {
-        State::Stopped
-    } else {
-        State::Unknown
-    };
     left(call, open.refused(error, None), state, error).await?;
     Ok(Verdict::Ended)
 }
@@ -346,6 +374,8 @@ async fn silent(call: &Call<OperationChange>, open: &row::Model, is_silent: bool
         State::Unknown
     } else if open.is_creation() && !open.is_powering_off() {
         State::Creating
+    } else if open.is_at_a_running_machine() {
+        State::Running
     } else {
         return Ok(());
     };
@@ -362,6 +392,19 @@ async fn silent(call: &Call<OperationChange>, open: &row::Model, is_silent: bool
     announce(call, &machine)
 }
 
+async fn went_off(call: &Call<OperationChange>, open: &row::Model) -> Result<()> {
+    let tx = call.tx()?;
+    let machine = machine::ActiveModel {
+        id: Set(held(tx, open).await?.id),
+        state: Set(State::Stopped.as_str().to_owned()),
+        restart_needed: Set(false),
+        ..Default::default()
+    }
+    .update(tx)
+    .await?;
+    announce(call, &machine)
+}
+
 async fn done(
     call: &Call<OperationChange>,
     open: row::Model,
@@ -369,16 +412,25 @@ async fn done(
 ) -> Result<Verdict> {
     let tx = call.tx()?;
     let (carried, event) = match open.stage()? {
+        Some(Stage::Start) if open.is_restart() => (State::Running, Some(EventKind::Restarted)),
         Some(Stage::Start) => (State::Running, Some(EventKind::Started)),
+        Some(Stage::Reboot | Stage::Reset) => (State::Running, Some(EventKind::Restarted)),
+        Some(Stage::Shutdown) if open.is_shutdown() => (State::Stopped, Some(EventKind::Stopped)),
         Some(Stage::Net) if open.is_creation() => (State::Stopped, None),
         Some(Stage::Off) => (State::Stopped, Some(EventKind::Stopped)),
         _ => return Err(disordered(&open)),
     };
     let machine = held(tx, &open).await?;
-    let is_started = carried == State::Running;
-    let is_to_go = machine.want == DELETED && !is_started;
-    let is_wanted = machine.want == carried.as_str() || is_to_go;
-    if !is_started && !is_wanted {
+    let is_running = carried == State::Running;
+    let is_started = open.is_at(Stage::Start);
+    let is_shut_down = open.is_at(Stage::Shutdown);
+    let is_to_go = machine.want == DELETED && !is_running;
+    let is_wanted = if is_running && open.leaves_the_want() {
+        !open.power_off
+    } else {
+        machine.want == carried.as_str() || is_to_go || is_shut_down
+    };
+    if !is_running && !is_wanted {
         return Ok(Verdict::Forward);
     }
     let now = call.require::<dyn Clock>()?.now();
@@ -387,6 +439,13 @@ async fn done(
         state: Set(carried.as_str().to_owned()),
         ..Default::default()
     };
+    if is_shut_down && !is_to_go {
+        change.want = Set(State::Stopped.as_str().to_owned());
+        change.off_seen_at = Set(None);
+    }
+    if !is_running {
+        change.restart_needed = Set(false);
+    }
     if is_started {
         change.started_at = Set(Some(now));
         if let Some(boot) = open.boot() {

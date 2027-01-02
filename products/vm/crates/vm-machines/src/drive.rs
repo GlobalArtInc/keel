@@ -4,6 +4,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use keel::prelude::*;
+use keel::sdk::chrono::TimeDelta;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use keel::sdk::serde::de::DeserializeOwned;
 use keel::sdk::serde_json;
@@ -15,8 +16,9 @@ use keel_system::cron::api::owner;
 use keel_vm_agent::errors::passing;
 use keel_vm_agent::hypervisor::DomainState;
 use keel_vm_agent::names::{
-    DISK_CREATE, DISK_TRASH, HOST_INVENTORY, MACHINE_FORGET, MACHINE_PUT, MACHINE_START,
-    MACHINE_STOP, NET_APPLY, NET_CHECK, NET_DROP, SEED_WRITE,
+    DISK_CREATE, DISK_TRASH, HOST_INVENTORY, MACHINE_FORGET, MACHINE_PUT, MACHINE_REBOOT,
+    MACHINE_RESET, MACHINE_SHUTDOWN, MACHINE_START, MACHINE_STOP, NET_APPLY, NET_CHECK, NET_DROP,
+    SEED_WRITE,
 };
 use keel_vm_agent::ops::disk::{DiskCreateArgs, DiskSource, DiskTrashArgs};
 use keel_vm_agent::ops::host::{HostInventory, InventoryArgs};
@@ -32,11 +34,11 @@ use keel_vm_nodes::api::{NodeDirectory, Nodes, Remote};
 use crate::close::{ORDER, disordered};
 use crate::config::MachineConfig;
 use crate::numbers::{BackNumbers, Numbers, PowerNumbers};
-use crate::operation::{self, OperationKind, Stage, row};
-use crate::power::ban;
-use crate::record::{Answer, CHANGE, Change, IO, OperationChange, Verdict};
+use crate::operation::{self, GUEST_SILENT, OperationKind, Stage, row};
+use crate::power::{OFF, ban};
+use crate::record::{Answer, CHANGE, Change, IO, OperationChange, Power, Verdict};
 use crate::state::State;
-use crate::view::cards;
+use crate::view::{cards, not_found};
 use crate::{disk, machine, secret};
 
 const DETACHED: &str = "vm.machine.error.detached";
@@ -55,6 +57,7 @@ const UNAVAILABLE: &str = "host.error.unavailable";
 const NO_STORAGE: &str = "vm.image.error.storage";
 const UNAVAILABLE_LIMIT: usize = 10;
 const DAMAGED_LIMIT: usize = 2;
+const GUEST_PATIENCE: TimeDelta = TimeDelta::seconds(90);
 const OF_THE_PANEL: &str = "keel.";
 pub(crate) const PAGE: u16 = 200;
 pub(crate) const SECOND: Duration = Duration::from_secs(1);
@@ -117,6 +120,7 @@ struct Drive<'a> {
     machine: Id,
     epoch: i64,
     is_unknown: bool,
+    is_restart: bool,
     watch: Attention<'a>,
 }
 
@@ -227,6 +231,11 @@ impl Links {
         let first = match open.kind()? {
             OperationKind::Create => Stage::Image,
             OperationKind::Start => Stage::Net,
+            OperationKind::Shutdown => Stage::Shutdown,
+            OperationKind::Restart => {
+                let first = open.power_numbers()?.first;
+                first.ok_or_else(|| open.unreadable("numbers"))?
+            }
             OperationKind::Stop => Stage::Off,
             OperationKind::Delete => Stage::Stop,
             _ => return Err(open.unreadable("kind")),
@@ -246,6 +255,7 @@ impl Links {
             machine: own("id", &machine.id)?,
             epoch: machine.epoch,
             is_unknown: machine.state == State::Unknown.as_str(),
+            is_restart: open.is_restart(),
             watch: Attention {
                 db: &self.db,
                 operation,
@@ -301,6 +311,14 @@ impl Links {
                 detail,
             }),
         )
+    }
+
+    async fn is_unknown(&self, machine: &Id) -> Result<bool> {
+        let found = machine::Entity::find_by_id(machine.to_string())
+            .one(&self.db)
+            .await?;
+        let machine = found.ok_or_else(not_found)?;
+        Ok(machine.state == State::Unknown.as_str())
     }
 
     async fn change(&self, operation: Id, request: &str, change: Change) -> Result<Verdict> {
@@ -396,20 +414,30 @@ impl Attention<'_> {
     fn of_the_task(&self) -> Option<TaskStop> {
         self.task.and_then(TaskHandle::stop)
     }
-}
 
-#[async_trait]
-impl Watch for Attention<'_> {
-    async fn stop(&self) -> Result<Option<TaskStop>> {
+    async fn halt(&self) -> Result<Option<Halt>> {
         if let Some(stop) = self.of_the_task() {
-            return Ok(Some(stop));
+            return Ok(Some(Halt::Stopped(stop)));
         }
         if !self.is_ahead || !is_due(&self.looked, SECOND) {
             return Ok(None);
         }
         let open = operation::going(self.db, &self.operation).await?;
-        let is_undone = open.is_none_or(|open| open.is_undone());
-        Ok(is_undone.then_some(TaskStop::Cancelled))
+        Ok(match open {
+            Some(open) if open.gives_way() => Some(Halt::Off),
+            Some(open) if !open.is_undone() => None,
+            _ => Some(Halt::Undone),
+        })
+    }
+}
+
+#[async_trait]
+impl Watch for Attention<'_> {
+    async fn stop(&self) -> Result<Option<TaskStop>> {
+        Ok(self.halt().await?.map(|halt| match halt {
+            Halt::Stopped(stop) => stop,
+            _ => TaskStop::Cancelled,
+        }))
     }
 
     fn patience(&self) -> Option<Duration> {
@@ -440,40 +468,55 @@ impl Drive<'_> {
         let Err(Halt::Refused(error)) = told else {
             return told;
         };
-        let is_off = is_creation || error.key() == NOT_STARTED || self.is_off().await?;
-        let (error, detail) = (named(error.key()), detail_of(&error));
+        let power = if is_creation || error.key() == NOT_STARTED {
+            Power::Off
+        } else {
+            self.power(None).await?
+        };
+        self.refuse(&error, power).await
+    }
+
+    async fn refuse(&self, error: &KeelError, power: Power) -> Step<()> {
+        let (error, detail) = (named(error.key()), detail_of(error));
         let Attention { operation, .. } = self.watch;
         tracing::warn!(%operation, node = %self.node, key = error, detail, "a node refuses what an operation asks of it for a machine");
         self.change(Change::Refuse {
             error,
             detail,
-            is_off,
+            power,
         })
         .await?;
         Err(Halt::Undone)
     }
 
-    async fn is_off(&self) -> Step<bool> {
+    async fn power(&self, mut is_unknown: Option<&mut bool>) -> Step<Power> {
         let mut after = None;
         loop {
             let page = InventoryArgs { after, limit: PAGE };
-            let told = self.ask::<_, HostInventory>(HOST_INVENTORY, &page).await;
+            let doubt = is_unknown.as_deref_mut();
+            let told = self
+                .asked::<_, HostInventory>(HOST_INVENTORY, &page, doubt)
+                .await;
             let HostInventory { machines, next, .. } = match told {
                 Err(Halt::Refused(error)) => {
                     let Self { machine, node, .. } = self;
                     tracing::warn!(%machine, %node, error = %error, "whether a machine runs is not known");
-                    return Ok(false);
+                    return Ok(Power::Unsure);
                 }
                 told => told?,
             };
             if let Some(seen) = machines.iter().find(|seen| seen.id == self.machine) {
-                return Ok(seen.state == DomainState::Stopped);
+                return Ok(match seen.state {
+                    DomainState::Running => Power::On,
+                    DomainState::Stopped => Power::Off,
+                    _ => Power::Unsure,
+                });
             }
             if next.is_none_or(|next| next >= self.machine) {
-                return Ok(true);
+                return Ok(Power::Off);
             }
             if next <= after {
-                return Ok(false);
+                return Ok(Power::Unsure);
             }
             after = next;
         }
@@ -512,8 +555,72 @@ impl Drive<'_> {
                     Stage::Start
                 }
                 (Stage::Start, _) => return self.start(numbers).await,
+                (Stage::Shutdown, _) => {
+                    self.shut_down(numbers).await?;
+                    if !self.is_restart {
+                        return self.done(None).await;
+                    }
+                    Stage::Net
+                }
+                (Stage::Reboot, _) => return self.restart(MACHINE_REBOOT, numbers).await,
+                (Stage::Reset, _) => return self.restart(MACHINE_RESET, numbers).await,
                 _ => return Err(Halt::Undone),
             };
+        }
+    }
+
+    async fn restart(&self, op: &str, numbers: &PowerNumbers) -> Step<()> {
+        let mut is_unknown = self.is_unknown;
+        let args = self.args(numbers.guest);
+        let told = self.asked::<_, ()>(op, &args, Some(&mut is_unknown)).await;
+        let Err(Halt::Refused(error)) = told else {
+            told?;
+            return self.done(None).await;
+        };
+        let power = self.power(None).await?;
+        if power != Power::Off {
+            return self.refuse(&error, power).await;
+        }
+        let detail = detail_of(&error).unwrap_or_else(|| named(error.key()));
+        let error = KeelError::conflict(OFF).param("detail", detail);
+        self.refuse(&error, power).await
+    }
+
+    async fn shut_down(&self, numbers: &PowerNumbers) -> Step<()> {
+        let mut is_unknown = self.is_unknown;
+        if numbers.asked_at.is_none() {
+            let args = self.args(numbers.guest);
+            let told = self.asked::<_, ()>(MACHINE_SHUTDOWN, &args, Some(&mut is_unknown));
+            match told.await {
+                Err(Halt::Refused(error)) => {
+                    return match self.power(None).await? {
+                        Power::Off => Ok(()),
+                        power => self.refuse(&error, power).await,
+                    };
+                }
+                told => told?,
+            }
+            self.change(Change::Asked).await?;
+        }
+        let open = operation::going(&self.links.db, &self.watch.operation).await?;
+        let open = open.ok_or(Halt::Ended)?;
+        let asked_at = open.power_numbers()?.asked_at;
+        let until = asked_at.ok_or_else(|| open.unreadable("numbers"))? + GUEST_PATIENCE;
+        let mut looks = 0;
+        loop {
+            let power = self.power(Some(&mut is_unknown)).await?;
+            if power == Power::Off {
+                return Ok(());
+            }
+            if is_unknown && power == Power::On {
+                is_unknown = false;
+                self.change(Change::Silent { is_silent: false }).await?;
+            }
+            if self.links.clock.now() >= until {
+                return self.refuse(&KeelError::conflict(GUEST_SILENT), power).await;
+            }
+            self.pause(self.links.config.rung(looks)).await?;
+            looks = 1;
         }
     }
 
@@ -670,7 +777,7 @@ impl Drive<'_> {
 
     async fn start(&self, numbers: &PowerNumbers) -> Step<()> {
         let (net, start) = (self.args(numbers.net), self.args(numbers.start));
-        let mut is_unknown = self.is_unknown;
+        let mut is_unknown = self.links.is_unknown(&self.machine).await?;
         let mut tries = Tries::default();
         loop {
             let ruled: Result<()> = self.attended(self.remote.op(NET_APPLY, &net)).await?;
@@ -701,7 +808,7 @@ impl Drive<'_> {
         if ban(&links.db, &machine.to_string()).await?.is_none() {
             return Ok(());
         }
-        let is_off = self.is_off().await?;
+        let is_off = self.power(None).await? == Power::Off;
         self.change(Change::Banned { is_off }).await
     }
 
@@ -790,15 +897,31 @@ impl Drive<'_> {
         A: Serialize + Sync,
         R: DeserializeOwned,
     {
+        self.asked(op, args, None).await
+    }
+
+    async fn asked<A, R>(&self, op: &str, args: &A, mut is_unknown: Option<&mut bool>) -> Step<R>
+    where
+        A: Serialize + Sync,
+        R: DeserializeOwned,
+    {
         let mut tries = Tries {
             is_back: !self.watch.is_ahead,
             ..Tries::default()
         };
         loop {
-            match self.attended(self.remote.op(op, args)).await? {
+            let error = match self.attended(self.remote.op(op, args)).await? {
                 Ok(told) => return Ok(told),
-                Err(error) => tries.bear(error)?,
+                Err(error) => error,
+            };
+            if let Some(is_unknown) = is_unknown.as_deref_mut()
+                && !*is_unknown
+                && is_in_doubt(false, error.key(), true)
+            {
+                *is_unknown = true;
+                self.change(Change::Silent { is_silent: true }).await?;
             }
+            tries.bear(error)?;
             self.pause(tries.rung(&self.links.config)).await?;
         }
     }
@@ -810,8 +933,9 @@ impl Drive<'_> {
 
 impl Heed for Drive<'_> {
     async fn heed(&self) -> Step<()> {
-        match self.watch.stop().await? {
-            Some(_) => Err(self.halted()),
+        match self.watch.halt().await? {
+            Some(Halt::Off) => self.change(Change::Step { step: Stage::Off }).await,
+            Some(halt) => Err(halt),
             None => Ok(()),
         }
     }

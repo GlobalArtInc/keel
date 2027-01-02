@@ -8,16 +8,22 @@ use crate::autostart::ACCOUNT;
 use crate::close::{DELETED, held, poke, wants};
 use crate::machine;
 use crate::numbers::PowerNumbers;
-use crate::operation::{self, Begin, OperationKind, row};
+use crate::operation::{self, Begin, OperationKind, Stage, row};
 use crate::run::{self, Job};
 use crate::state::State;
-use crate::view::{not_found, reached};
+use crate::view::{Words, not_found, reached};
 
 pub(crate) const START: &str = "vm.machine.start";
 pub(crate) const STOP: &str = "vm.machine.stop";
+const SHUTDOWN: &str = "vm.machine.shutdown";
+const RESTART: &str = "vm.machine.restart";
+const PREVIEW: &str = "vm.machine.restart.preview";
+const FORCE: &str = "force";
 pub(crate) const CANNOT_START: &str = "operation || !(state in ['stopped', 'unknown'])";
 pub(crate) const CANNOT_STOP: &str = "operation.willStop || \
     (!operation && (state == 'error' || (state == 'stopped' && !leftOff)))";
+pub(crate) const IS_NOT_UP: &str = "operation || !(state in ['running', 'unknown'])";
+pub(crate) const OFF: &str = "vm.machine.error.off";
 const HELD: &str = "vm.machine.error.held";
 const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
 const IN_SERVICE: &str = "in_service";
@@ -32,6 +38,15 @@ const ROLLBACK: &str = "ROLLBACK TO SAVEPOINT vm_machine_stop";
 #[schemars(crate = "keel::sdk::schemars")]
 pub(crate) struct Pick {
     pub(crate) id: Id,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(crate = "keel::sdk::serde")]
+#[schemars(crate = "keel::sdk::schemars")]
+struct Restart {
+    id: Id,
+    #[serde(default)]
+    force: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -65,6 +80,23 @@ pub(crate) fn stop_action() -> Action {
         .confirm()
 }
 
+pub(crate) fn shutdown_action() -> Action {
+    Action::new("shutdown", ActionRole::Button)
+        .function(SHUTDOWN)
+        .icon("power")
+        .confirm()
+}
+
+pub(crate) fn restart_action() -> Action {
+    Action::new("restart", ActionRole::Button)
+        .function(RESTART)
+        .icon("rotate-cw")
+        .confirm_with(ConfirmDetails {
+            from: Some(PREVIEW.to_owned()),
+            ..ConfirmDetails::default()
+        })
+}
+
 pub(crate) fn start() -> FunctionDef {
     function::<Pick, ()>(START)
         .kind(Kind::Action)
@@ -85,6 +117,35 @@ pub(crate) fn stop() -> FunctionDef {
         .handler(|call: Call<Pick>| async move { stopped(&call).await })
 }
 
+pub(crate) fn shutdown() -> FunctionDef {
+    function::<Pick, ()>(SHUTDOWN)
+        .kind(Kind::Action)
+        .mode(Mode::Write)
+        .access(Level::User, crate::MANAGE)
+        .owned::<machine::Entity>()
+        .key("id")
+        .handler(|call: Call<Pick>| async move { shut_down(&call).await })
+}
+
+pub(crate) fn restart() -> FunctionDef {
+    function::<Restart, ()>(RESTART)
+        .kind(Kind::Action)
+        .mode(Mode::Write)
+        .access(Level::User, crate::MANAGE)
+        .owned::<machine::Entity>()
+        .key("id")
+        .handler(|call: Call<Restart>| async move { restarted(&call).await })
+}
+
+pub(crate) fn preview() -> FunctionDef {
+    function::<Pick, ConfirmPreview>(PREVIEW)
+        .kind(Kind::Get)
+        .access(Level::User, crate::MANAGE)
+        .owned::<machine::Entity>()
+        .key("id")
+        .handler(|call: Call<Pick>| async move { previewed(&call).await })
+}
+
 pub(crate) async fn ban(db: &Db, machine: &str) -> Result<Option<&'static str>> {
     let found = machine::Entity::find_by_id(machine)
         .select_only()
@@ -100,18 +161,26 @@ pub(crate) async fn ban(db: &Db, machine: &str) -> Result<Option<&'static str>> 
     })
 }
 
-async fn started(call: &Call<Pick>) -> Result<()> {
+async fn free<P: Send + Sync>(
+    call: &Call<P>,
+    id: &Id,
+) -> Result<(machine::Model, Option<&'static str>)> {
     let tx = call.tx()?;
-    let seen = reached(call, &call.params().id.to_string()).await?;
+    let seen = reached(call, &id.to_string()).await?;
     let machine = operation::locked(tx, &seen.id).await?;
     let ban = ban(tx, &machine.id).await?;
     if ban == Some(OUT_OF_SERVICE) {
         return Err(KeelError::conflict(OUT_OF_SERVICE));
     }
     operation::refuse_busy(tx, &machine.id).await?;
-    if machine.state == State::Running.as_str() {
-        return Ok(());
-    }
+    Ok((machine, ban))
+}
+
+async fn refuse_to_raise(
+    tx: &Db,
+    machine: &machine::Model,
+    ban: Option<&'static str>,
+) -> Result<()> {
     if let Some(ban) = ban {
         return Err(KeelError::conflict(ban));
     }
@@ -121,7 +190,86 @@ async fn started(call: &Call<Pick>) -> Result<()> {
     if operation::is_never_made(tx, &machine.id).await? {
         return Err(KeelError::conflict(UNMADE));
     }
-    powered(call, &machine, OperationKind::Start, State::Running).await
+    Ok(())
+}
+
+async fn started(call: &Call<Pick>) -> Result<()> {
+    let (machine, ban) = free(call, &call.params().id).await?;
+    if machine.state == State::Running.as_str() {
+        return Ok(());
+    }
+    refuse_to_raise(call.tx()?, &machine, ban).await?;
+    let (kind, want) = (OperationKind::Start, State::Running.as_str());
+    powered(call, &machine, kind, PowerNumbers::fresh(), want).await
+}
+
+async fn restarted(call: &Call<Restart>) -> Result<()> {
+    let Restart { id, force } = call.params();
+    let (machine, ban) = free(call, id).await?;
+    refuse_to_raise(call.tx()?, &machine, ban).await?;
+    let is_up = [State::Running, State::Unknown].map(State::as_str);
+    if !is_up.contains(&machine.state.as_str()) {
+        return Err(KeelError::conflict(OFF));
+    }
+    let first = if *force {
+        Stage::Reset
+    } else if machine.restart_needed {
+        Stage::Shutdown
+    } else {
+        Stage::Reboot
+    };
+    let numbers = PowerNumbers {
+        first: Some(first),
+        ..PowerNumbers::fresh()
+    };
+    let kind = OperationKind::Restart;
+    powered(call, &machine, kind, numbers, &machine.want).await
+}
+
+async fn shut_down(call: &Call<Pick>) -> Result<()> {
+    let tx = call.tx()?;
+    let seen = reached(call, &call.params().id.to_string()).await?;
+    let machine = operation::locked(tx, &seen.id).await?;
+    operation::refuse_busy(tx, &machine.id).await?;
+    if machine.want == DELETED {
+        return Err(KeelError::conflict(HALF_DELETED));
+    }
+    if machine.state == State::Error.as_str() {
+        return Ok(());
+    }
+    let kind = OperationKind::Shutdown;
+    powered(call, &machine, kind, PowerNumbers::fresh(), &machine.want).await
+}
+
+async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
+    let machine = reached(call, &call.params().id.to_string()).await?;
+    let words = Words::of(call)?;
+    let told = |word: &str| words.say(&format!("{RESTART}.{word}"), &json!({}));
+    let (text, at_once) = if machine.restart_needed {
+        ("text_changes", "at_once_changes")
+    } else {
+        ("text", "at_once")
+    };
+    Ok(ConfirmPreview {
+        title: Some(words.say(
+            &format!("{RESTART}.title"),
+            &json!({ "name": machine.name }),
+        )),
+        text: Some(told(text)),
+        option: Some(ConfirmOption {
+            param: FORCE.to_owned(),
+            label: told("force"),
+            hint: Some(told("force_hint")),
+            always: false,
+            content: ConfirmContent {
+                banner: Some(told("force_banner")),
+                banner_status: Some(NoteTone::Warning),
+                text: Some(told(at_once)),
+                ..ConfirmContent::default()
+            },
+        }),
+        ..ConfirmPreview::default()
+    })
 }
 
 async fn stopped(call: &Call<Pick>) -> Result<()> {
@@ -137,7 +285,8 @@ async fn stopped(call: &Call<Pick>) -> Result<()> {
     if machine.state == State::Error.as_str() {
         return Ok(());
     }
-    powered(call, &machine, OperationKind::Stop, State::Stopped).await
+    let (kind, want) = (OperationKind::Stop, State::Stopped.as_str());
+    powered(call, &machine, kind, PowerNumbers::fresh(), want).await
 }
 
 pub(crate) async fn taken(
@@ -184,15 +333,16 @@ pub(crate) async fn sent_off<P: Send + Sync>(
     poke(call, machine)
 }
 
-async fn powered(
-    call: &Call<Pick>,
+async fn powered<P: Send + Sync + 'static>(
+    call: &Call<P>,
     machine: &machine::Model,
     kind: OperationKind,
-    want: State,
+    numbers: PowerNumbers,
+    want: &str,
 ) -> Result<()> {
-    let numbers = serde_json::to_value(PowerNumbers::fresh())?;
+    let numbers = serde_json::to_value(numbers)?;
     let asked_by = Some(&call.principal().id);
-    begun(call, machine, kind, asked_by, numbers, want.as_str()).await
+    begun(call, machine, kind, asked_by, numbers, want).await
 }
 
 pub(crate) async fn begun<P: Send + Sync + 'static>(
