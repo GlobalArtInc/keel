@@ -20,7 +20,6 @@ const CNAME: &str = "CNAME";
 const NS: &str = "NS";
 const TXT: &str = "TXT";
 const ZONE_LIST: &str = "/f/dns.zone.list";
-const PAGE: u32 = 100;
 const WHOLE_PAGE: u32 = 200;
 const ZONE_NAME: &str = "name";
 const SITE_DOMAIN: &str = "domain";
@@ -231,7 +230,7 @@ fn zone_id(page: &Value, zone: &SiteZone) -> Option<String> {
 }
 
 async fn own_zone(invoke: &Invoke<'_>, zone: &SiteZone) -> Result<Option<HeldZone>> {
-    let page = invoke(LIST, json!({ "search": zone.name, "pageSize": PAGE })).await?;
+    let page = zones_named(invoke, &[zone.name.as_str()]).await?;
     Ok(zone_id(&page, zone).map(|id| HeldZone {
         id,
         name: zone.name.clone(),
@@ -267,11 +266,15 @@ fn enclosing(name: &str) -> Vec<&str> {
 }
 
 async fn zones_around(invoke: &Invoke<'_>, name: &str) -> Result<Value> {
+    zones_named(invoke, &enclosing(name)).await
+}
+
+async fn zones_named(invoke: &Invoke<'_>, names: &[&str]) -> Result<Value> {
     invoke(
         LIST,
         json!({
             "pageSize": WHOLE_PAGE,
-            "filters": [{ "key": "name", "value": enclosing(name) }],
+            "filters": [{ "key": "name", "value": names }],
         }),
     )
     .await
@@ -780,6 +783,31 @@ mod tests {
         }
         assert_eq!(standing(&spf, &[]), None);
         assert_eq!(unquoted(r#""a \"b\" \092" "c""#), "a \"b\" \\c");
+    }
+
+    #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]
+    async fn the_zone_of_a_site_is_asked_for_by_its_exact_name() {
+        let account = Id::generate();
+        let invoke = move |func: &str, params: Value| -> BoxFuture<'static, Result<Value>> {
+            assert_eq!(func, LIST);
+            let exact = params["filters"] == json!([{ "key": "name", "value": ["example.org"] }]);
+            let name = if exact && params.get("search").is_none() {
+                "example.org"
+            } else {
+                "a.example.org"
+            };
+            let page = json!({ "data": [
+                { "id": "z", "name": name, "accountId": account.to_string() },
+            ] });
+            Box::pin(async move { Ok(page) })
+        };
+        let site = SiteZone {
+            name: "example.org".to_owned(),
+            account,
+            own_account: false,
+        };
+        let held = own_zone(&invoke, &site).await.expect("an answer");
+        assert_eq!(held.map(|zone| zone.id).as_deref(), Some("z"));
     }
 
     #[keel::sdk::tokio::test(crate = "keel::sdk::tokio")]

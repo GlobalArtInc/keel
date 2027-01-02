@@ -1,6 +1,6 @@
 use keel::prelude::*;
 use keel::sdk::serde_json::Map;
-use keel::types::{Check, ErrorCode, FieldError, quote_text};
+use keel::types::{Check, ErrorCode, FieldError, is_alias_target, quote_text};
 
 use crate::record;
 
@@ -10,6 +10,12 @@ const PATTERN_CODE: &str = "schema.pattern";
 const PATTERN_KEY: &str = "keel.schema.pattern";
 const TOO_LONG_CODE: &str = "schema.maxLength";
 const TOO_LONG_KEY: &str = "keel.schema.maxLength";
+const TOO_HIGH_CODE: &str = "schema.maximum";
+const TOO_HIGH_KEY: &str = "keel.schema.maximum";
+const NOWHERE: &str = ".";
+const APEX: &str = "@";
+const CNAME_APEX: &str = "dns.record.error.cname_apex";
+const CNAME_BESIDE: &str = "dns.record.error.cname_beside";
 pub const VALUE_MAX: usize = 4000;
 const OWNER_MAX: usize = 253;
 const LABEL_MAX: usize = 63;
@@ -71,6 +77,21 @@ impl RecordType {
             RecordType::Cname | RecordType::Mx | RecordType::Ns | RecordType::Srv => Check::Domain,
             RecordType::Txt => Check::Quoted,
             RecordType::Caa => Check::Caa,
+        }
+    }
+
+    pub(crate) const fn form_check(self) -> Option<Check> {
+        match self {
+            RecordType::Cname | RecordType::Mx | RecordType::Srv => None,
+            _ => Some(self.check()),
+        }
+    }
+
+    fn admits(self, value: &str) -> bool {
+        match self {
+            RecordType::Cname => is_alias_target(value),
+            RecordType::Mx | RecordType::Srv if value == NOWHERE => true,
+            _ => self.check().matches(value),
         }
     }
 
@@ -138,6 +159,14 @@ impl Entry {
             .has_priority()
             .then(|| required("priority", priority))
             .transpose()?;
+        if kind == RecordType::Mx && canonical == NOWHERE && priority != Some(0) {
+            return Err(refused(
+                "priority",
+                TOO_HIGH_CODE.to_owned(),
+                TOO_HIGH_KEY.to_owned(),
+                Some(("limit", json!(0))),
+            ));
+        }
         let (weight, port) = if kind.has_target_port() {
             (
                 Some(required("weight", weight)?),
@@ -158,7 +187,7 @@ impl Entry {
 }
 
 fn canonical(kind: RecordType, value: &str) -> Option<String> {
-    if !kind.check().matches(value) {
+    if !kind.admits(value) {
         return None;
     }
     match kind {
@@ -180,7 +209,7 @@ fn required(field: &str, value: Option<u16>) -> Result<i32> {
 }
 
 fn is_owner(name: &str) -> bool {
-    if name == "@" || name == "*" {
+    if name == APEX || name == "*" {
         return true;
     }
     let labels = name.strip_prefix("*.").unwrap_or(name);
@@ -194,6 +223,24 @@ fn is_owner(name: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
         })
+}
+
+pub(crate) fn alone<'a>(
+    kind: RecordType,
+    name: &str,
+    beside: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let key = if kind == RecordType::Cname && name == APEX {
+        CNAME_APEX
+    } else if beside
+        .into_iter()
+        .any(|other| kind == RecordType::Cname || other == RecordType::Cname.as_str())
+    {
+        CNAME_BESIDE
+    } else {
+        return Ok(());
+    };
+    Err(KeelError::validation(key).field("name").param("name", name))
 }
 
 fn refused(path: &str, code: String, key: String, param: Option<(&str, Value)>) -> KeelError {
@@ -213,7 +260,7 @@ pub(crate) fn data(row: &record::Model) -> String {
     let Some(kind) = RecordType::parse(&row.kind) else {
         return row.value.clone();
     };
-    let target = if kind.names_a_host() {
+    let target = if kind.names_a_host() && row.value != NOWHERE {
         format!("{}.", row.value)
     } else {
         row.value.clone()
@@ -332,6 +379,66 @@ mod tests {
             .expect_err("a line break in a TXT value")
             .to_call_error();
         assert_eq!(refused.fields[0].code.as_deref(), Some("check.quoted"));
+    }
+
+    #[test]
+    fn a_target_follows_the_rule_of_its_type() {
+        let entry = |kind, value, priority| {
+            Entry::checked(kind, "x", value, priority, Some(0), Some(0))
+                .map(|entry| entry.value)
+                .map_err(|error| {
+                    let field = error.to_call_error().fields.remove(0);
+                    (field.path, field.code.unwrap_or_default())
+                })
+        };
+        let refused = |path: &str, code: &str| Err((path.to_owned(), code.to_owned()));
+        let dkim = "S1-Example._domainkey.tenant.example";
+        assert_eq!(
+            entry(RecordType::Cname, dkim, None),
+            Ok(dkim.to_ascii_lowercase())
+        );
+        for kind in [RecordType::Mx, RecordType::Srv, RecordType::Ns] {
+            assert_eq!(entry(kind, dkim, Some(0)), refused("value", "check.domain"));
+        }
+        for kind in [RecordType::Mx, RecordType::Srv] {
+            assert_eq!(entry(kind, ".", Some(0)), Ok(".".to_owned()));
+        }
+        assert_eq!(entry(RecordType::Srv, ".", Some(10)), Ok(".".to_owned()));
+        assert_eq!(
+            entry(RecordType::Mx, ".", Some(10)),
+            refused("priority", "schema.maximum")
+        );
+        for kind in [RecordType::Cname, RecordType::Ns] {
+            assert_eq!(entry(kind, ".", None), refused("value", "check.domain"));
+        }
+        assert_eq!(data(&row(RecordType::Mx, ".", Some(0), None, None)), "0 .");
+        assert_eq!(
+            data(&row(RecordType::Srv, ".", Some(0), Some(0), Some(0))),
+            "0 0 0 ."
+        );
+    }
+
+    #[test]
+    fn a_cname_stands_alone_and_below_the_zone_itself() {
+        let key = |kind, name, beside: &[&str]| {
+            alone(kind, name, beside.iter().copied()).map_err(|error| {
+                (
+                    error.field_path().map(str::to_owned),
+                    error.key().to_owned(),
+                )
+            })
+        };
+        let refused = |key: &str| Err((Some("name".to_owned()), key.to_owned()));
+        assert_eq!(key(RecordType::Cname, "www", &[]), Ok(()));
+        assert_eq!(key(RecordType::A, "www", &["A", "TXT"]), Ok(()));
+        assert_eq!(key(RecordType::Cname, "@", &[]), refused(CNAME_APEX));
+        for (kind, beside) in [
+            (RecordType::Cname, "TXT"),
+            (RecordType::Cname, "CNAME"),
+            (RecordType::Txt, "CNAME"),
+        ] {
+            assert_eq!(key(kind, "www", &[beside]), refused(CNAME_BESIDE));
+        }
     }
 
     #[test]

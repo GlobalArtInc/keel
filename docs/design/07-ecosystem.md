@@ -867,7 +867,8 @@ a change of package. The `on_suspend` and `on_resume` of both modules apply the 
 resuming the account keeps the objects of a suspended service off and resuming the service keeps
 those of a suspended account off, and a zone or site created meanwhile starts off. A suspended zone
 leaves the index of `named` while its zone file and include stay, in the backup too, `apply` skips
-it, and switching it on marks it `pending` and applies it again; `dns.zone.list` shows it in the
+it, and switching it on marks it `pending`, puts every zone of the account back into the index as it
+was last published and applies them one by one, each keeping its own error; `dns.zone.list` shows it in the
 column `suspended`. A kind's switch runs after the `svc` call commits, in a transaction of its own
 as the lifecycle handlers do, under the lock per account that the limit hook of `dns.zone.create`
 or `hosting.site.create` takes, reading the account's state and the holds under it, since inside
@@ -1285,11 +1286,17 @@ version without secondary servers:
 zone "a.org" {
     type primary;
     file "/etc/bind/zones/keel-dns-a.org.zone";
+    check-names warn;
     allow-transfer { "keel-secondaries"; };
     notify explicit;
     also-notify { "keel-secondaries"; };
 };
 ```
+
+`check-names warn` lets an address or a mail exchanger stand at a name with an underscore, `my_host A`
+or `gc._msdcs A`, which bind refuses in a primary zone by default; a secondary only warns by default,
+so its replica needs no such line. An apply writes the include before the zone file, so the records are
+checked under the statement of this version.
 
 The index `keel-dns-zones.conf` alone knows the servers, and always defines the list, with no server
 too, before any zone:
@@ -1339,9 +1346,9 @@ zone's include cannot share that name, since a zone name has a dot and an id has
 file of every active server, then the index with the active servers alone, then for every server in
 `removing` removes its key file and deletes its row. It waits for no zone, since no zone names a key.
 It runs after the commit of `create`, `edit`, `rotate` and `delete`, at the start of every run of the
-job below, and before an apply of a zone while a server is active, so the index on disk defines the
-list before any include names it; an apply without an active server skips it and writes the index
-once, with the zone. A settle that fails, a refused check or the host unreachable, leaves the previous
+job below, and before every apply of a zone, so the index on disk defines the list before any include
+names it and holds every served zone before the files of one of them change; an index that is as it
+was costs neither a check nor a reload. A settle that fails, a refused check or the host unreachable, leaves the previous
 files in place and the next run repeats it. A server taken out of the index stops transferring at the
 reload that follows, so a deletion and a server whose link is gone, which the job treats as deleted,
 need no fresh secret: both only set `removing` in their transaction, and the pull refuses the server
@@ -1349,12 +1356,32 @@ at once. A rotation renders the new secret after commit and the secondary takes 
 its waiting question, a second or two later, or at its next sync, within a minute; transfers in
 between fail and are retried while both servers keep answering.
 
+**A zone the check refuses.** `named-checkconf -z` reads every zone of the server, so one refused zone
+refuses the whole list, and no zone may carry the error of another. The check prints
+`_default/<zone>/IN: <reason>` for each zone it could not load and for no other; only such a line, and
+never a warning, blames a zone. When a settle or an apply fails on a served zone that is not the one
+being applied, the files of that zone are written again from the database, which mends a damaged
+file. If the check refuses them too, the zone leaves the index with its own error and history line and
+the rest is published; an `active` zone becomes `pending`, so the job tries it again, and the apply
+after its records are mended puts it back. A zone `named` still answers for is never taken out, and
+neither is any zone while `named` gives no answer: the apply then waits as any failure that is not its
+own does. A refusal that names no zone, such as a second definition of a zone in the configuration of
+the administrator, takes nothing out either.
+
+A `CNAME` stands alone at its name and never at the zone itself, since one that does not keeps the
+whole zone from loading: `dns.record.create`, `dns.record.edit` and the records of a template answer
+`dns.record.error.cname_beside` or `dns.record.error.cname_apex` on the name, a zone created from a
+template stored before this rule answers `dns.zone.error.template`, and the import reports the record
+and carries the rest. Records of an earlier release stay as they are, and the error of their zone
+starts with each such name, since the output of the check is cut at 4 KiB and the line that names the
+record may lie past it.
+
 **Existing zones and the reapply.** `dns_zone.transfer_digest` holds the SHA-256 over the text of
 the two built-in templates `bind/zone.j2` and `bind/zone.conf.j2`, the `RNAME` in effect,
 `dns.zones_dir`, the nameservers in effect in their order, and the line `soa <MNAME>` only when the
 `MNAME` differs from the first nameserver, as the zone was last applied; with none of the three
-settings set every line is what it was before them, so an update reapplies no zone, and a changed
-setting reapplies every active zone through the job below, and `dns_zone.transfer_serial` the serial that apply wrote; a
+settings set every line is what it was before them. A changed setting, and a version that changes the
+text of either template, reapplies every active zone through the job below, and `dns_zone.transfer_serial` the serial that apply wrote; a
 zone is stale when its digest differs from the current one or its `transfer_serial` from its `serial`.
 Keys and addresses are not part of it. Whether the include names the list is the line
 `transfers open` or `transfers closed`, written only when it differs from what the nameservers imply
@@ -1369,9 +1396,11 @@ without a new serial, and gives a stale one the next serial and the state `pendi
 an edit does, until 50 seconds have passed; cron skips a run that would overlap. A failure whose output
 names the zone puts it in `error` with its history line and problem, as an edit does, and the run goes
 on and ends failed. A failure that names no zone, a key file or the index refused or the host
-unreachable, says nothing about the zone: it stays `pending` with a fresh `updated_at`, without
-history or problem, and the run stops at once and ends failed, so the next run starts with other zones
-and comes back to this one after two minutes. The job writes the history line `applied` when the serial
+unreachable, `named` stopped, says nothing about the zone: it stays `pending` with a fresh
+`updated_at`, without history or problem, and the run stops at once and ends failed, so the next run
+starts with other zones and comes back to this one after two minutes. The apply after a create or an
+edit judges a failure the same way, so a zone saved while the host was unreachable waits for the job
+instead of standing in `error`. The job writes the history line `applied` when the serial
 it applied is not one it raised itself, an edit having landed between the two or a pending zone taken
 as it stood. A zone created before the update has no digest, so the first runs reapply every zone once
 and close its transfers; a server added or removed reaches every zone within as many runs as that

@@ -9,7 +9,7 @@ use keel::sdk::sea_orm::{
 use keel::sdk::system::Texts;
 use keel_dns_zones::api::{TYPE_HUES, ZoneHeads, ZoneRef, Zones};
 
-use crate::value::{Entry, RecordType, VALUE_MAX};
+use crate::value::{Entry, RecordType, VALUE_MAX, alone};
 use crate::{LIMIT, record};
 
 const READ: &str = "dns.zone.read";
@@ -41,7 +41,7 @@ fn ttl() -> u32 {
 fn value_attrs() -> Value {
     let cases: keel::sdk::serde_json::Map<String, Value> = RecordType::ALL
         .iter()
-        .map(|kind| (kind.as_str().to_owned(), json!(kind.check().as_str())))
+        .filter_map(|kind| Some((kind.as_str().to_owned(), json!(kind.form_check()?.as_str()))))
         .collect();
     json!({
         "checkBy": { "field": "type", "cases": cases },
@@ -389,6 +389,7 @@ pub(crate) fn create() -> FunctionDef {
                 .change(tx, call.account_scope(), &params.zone, now)
                 .await?;
             call.resolve_account(Some(zone.account)).await?;
+            stands_alone(tx, &zone.id.to_string(), &entry, None).await?;
             let kept = record::Entity::find()
                 .filter(record::Column::ZoneId.eq(zone.id.to_string()))
                 .count(tx)
@@ -444,6 +445,7 @@ pub(crate) fn edit() -> FunctionDef {
             let now = call.require::<dyn Clock>()?.now();
             let current = load(tx, &params.id).await?;
             let zone = change(&call, &current.zone_id, now).await?;
+            stands_alone(tx, &current.zone_id, &entry, Some(&current.id)).await?;
             let row = record::ActiveModel {
                 id: Set(current.id),
                 kind: Set(entry.kind.as_str().to_owned()),
@@ -462,6 +464,19 @@ pub(crate) fn edit() -> FunctionDef {
             publish_after_commit(&call, zone.id)?;
             Ok(row)
         })
+}
+
+async fn stands_alone(db: &Db, zone: &str, entry: &Entry, own: Option<&str>) -> Result<()> {
+    let mut beside = record::Entity::find()
+        .select_only()
+        .column(record::Column::Kind)
+        .filter(record::Column::ZoneId.eq(zone))
+        .filter(record::Column::Name.eq(entry.name.as_str()));
+    if let Some(own) = own {
+        beside = beside.filter(record::Column::Id.ne(own));
+    }
+    let beside: Vec<String> = beside.into_tuple().all(db).await?;
+    alone(entry.kind, &entry.name, beside.iter().map(String::as_str))
 }
 
 pub(crate) fn delete() -> FunctionDef {

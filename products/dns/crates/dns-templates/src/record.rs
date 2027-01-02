@@ -76,6 +76,14 @@ pub(crate) fn checked(records: &[TemplateRecord]) -> Result<()> {
     for (index, record) in records.iter().enumerate() {
         record
             .check()
+            .and_then(|()| {
+                let beside = records
+                    .iter()
+                    .take(index)
+                    .filter(|other| other.name.eq_ignore_ascii_case(&record.name))
+                    .map(|other| other.kind.as_str());
+                api::alone(record.kind, &record.name, beside)
+            })
             .map_err(|error| at(&error.to_call_error(), index, &record.value))?;
     }
     Ok(())
@@ -193,5 +201,30 @@ mod tests {
             .expect_err("a bad owner name")
             .to_call_error();
         assert_eq!(error.fields[0].path, "records[0].name");
+
+        for (records, path, key) in [
+            (
+                [
+                    record(RecordType::A, "www", "{ip}"),
+                    record(RecordType::Cname, "WWW", "{zone}"),
+                ],
+                "records[1].name",
+                "dns.record.error.cname_beside",
+            ),
+            (
+                [
+                    record(RecordType::Cname, "@", "web.example.net"),
+                    record(RecordType::A, "www", "{ip}"),
+                ],
+                "records[0].name",
+                "dns.record.error.cname_apex",
+            ),
+        ] {
+            let error = checked(&records)
+                .expect_err("a CNAME that cannot stand")
+                .to_call_error();
+            assert_eq!(error.fields[0].path, path);
+            assert_eq!(error.fields[0].key.as_deref(), Some(key));
+        }
     }
 }

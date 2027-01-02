@@ -29,7 +29,7 @@ pub use boot::{
     BootWidget, DASHBOARD_REFRESH_DEFAULT, DASHBOARD_REFRESH_MAX, DASHBOARD_REFRESH_MIN,
     DashboardLayout, Platform, StatValue, WidgetKind, WidgetQuery, WidgetSeries,
 };
-pub use check::{Check, quote_text};
+pub use check::{Check, is_alias_target, quote_text};
 pub use decode::without_value;
 pub use descriptor::{
     Access, CheckBy, Control, DESCRIPTOR_VERSION, Descriptor, FileAttrs, IDEMPOTENCY_KEY_MAX_LEN,

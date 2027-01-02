@@ -70,6 +70,9 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
         json!({ "type": "MX", "name": "@", "value": "mail.example.net", "priority": 10 }),
         json!({ "type": "TXT", "name": "@", "value": "\"v=spf1 -all\" \"second part\"" }),
         json!({ "type": "TXT", "name": "mail", "value": format!("v=spf1 \"q\" \\ {}", "a".repeat(300)) }),
+        json!({ "type": "CNAME", "name": "s1._domainkey", "value": "s1-org._domainkey.tenant.example" }),
+        json!({ "type": "MX", "name": "quiet", "value": ".", "priority": 0 }),
+        json!({ "type": "SRV", "name": "_imap._tcp", "value": ".", "priority": 0, "weight": 0, "port": 0 }),
         json!({ "type": "NS", "name": "sub", "value": "ns1.example.net" }),
         json!({ "type": "SRV", "name": "_sip._tcp", "value": "sip.example.net", "priority": 10, "weight": 5, "port": 5060 }),
         json!({ "type": "CAA", "name": "@", "value": "0 issue \"letsencrypt.org\"" }),
@@ -92,6 +95,9 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
         "alias 3600 IN CNAME web.example.net.",
         "@ 3600 IN MX 10 mail.example.net.",
         "@ 3600 IN TXT \"v=spf1 -all\" \"second part\"",
+        "s1._domainkey 3600 IN CNAME s1-org._domainkey.tenant.example.",
+        "quiet 3600 IN MX 0 .",
+        "_imap._tcp 3600 IN SRV 0 0 0 .",
         "sub 3600 IN NS ns1.example.net.",
         "_sip._tcp 3600 IN SRV 10 5 5060 sip.example.net.",
         "@ 3600 IN CAA 0 issue \"letsencrypt.org\"",
@@ -108,7 +114,7 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
             json!({ "scope": { "zone_id": zone }, "pageSize": 50 }),
         )
         .await;
-    assert_eq!(data(&listed)["total"], json!(9));
+    assert_eq!(data(&listed)["total"], json!(12));
     let other = create(&harness, Who::A1, "other.example").await;
     let narrowed = harness
         .call(
@@ -144,7 +150,7 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
             json!({ "scope": { "zone_id": zone }, "pageSize": 50 }),
         )
         .await;
-    assert_eq!(data(&above)["total"], json!(9));
+    assert_eq!(data(&above)["total"], json!(12));
     harness.finish().await;
 }
 
@@ -175,8 +181,7 @@ async fn an_invalid_value_is_refused_on_the_field_before_the_transaction() {
     assert_eq!(
         cases["cases"],
         json!({
-            "A": "ipv4", "AAAA": "ipv6", "CNAME": "domain", "MX": "domain",
-            "TXT": "quoted", "NS": "domain", "SRV": "domain", "CAA": "caa"
+            "A": "ipv4", "AAAA": "ipv6", "TXT": "quoted", "NS": "domain", "CAA": "caa"
         })
     );
 
@@ -258,6 +263,83 @@ async fn an_invalid_value_is_refused_on_the_field_before_the_transaction() {
         rows(&harness, "SELECT type || ' ' || value FROM dns_record").await,
         ["A 192.0.2.1"]
     );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_address_may_stand_at_a_name_with_an_underscore_in_a_zone_of_an_earlier_release() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let zone = create(&harness, Who::A1, "example.org").await;
+    served(&harness, &site, &zone, "example.org").await;
+    let include = fs::read_to_string(site.include("example.org")).expect("the include");
+    fs::write(
+        site.include("example.org"),
+        include.replace("    check-names warn;\n", ""),
+    )
+    .expect("the include of an earlier release");
+
+    record(
+        &harness,
+        Who::A1,
+        json!({ "zone": zone, "type": "A", "name": "my_host", "value": "192.0.2.1" }),
+    )
+    .await;
+    let lines = ["my_host 3600 IN A 192.0.2.1".to_owned()];
+    zone_file_has(&site, "example.org", &lines).await;
+    served(&harness, &site, &zone, "example.org").await;
+    assert_eq!(
+        fs::read_to_string(site.include("example.org")).expect("the include"),
+        include
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_cname_beside_another_record_or_at_the_zone_itself_is_refused_on_its_name() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let zone = create(&harness, Who::A1, "example.org").await;
+    let web = json!({ "zone": zone, "type": "A", "name": "www", "value": "192.0.2.1" });
+    record(&harness, Who::A1, web).await;
+    let alias = json!({ "zone": zone, "type": "CNAME", "name": "docs", "value": "example.net" });
+    let alias = record(&harness, Who::A1, alias).await;
+    for (kind, name, value, key) in [
+        ("CNAME", "@", "example.net", "dns.record.error.cname_apex"),
+        (
+            "CNAME",
+            "WWW",
+            "example.net",
+            "dns.record.error.cname_beside",
+        ),
+        (
+            "CNAME",
+            "docs",
+            "example.net",
+            "dns.record.error.cname_beside",
+        ),
+        ("TXT", "docs", "text", "dns.record.error.cname_beside"),
+    ] {
+        let params = json!({ "zone": zone, "type": kind, "name": name, "value": value });
+        let reply = harness.call(Who::A1, "dns.record.create", params).await;
+        assert_eq!(refusal(&reply), ("name".to_owned(), key.to_owned()));
+    }
+    let edit = async |name: &str| {
+        let params = json!({
+            "id": alias["id"], "type": "CNAME", "name": name, "value": "example.com", "ttl": 300
+        });
+        harness.call(Who::A1, "dns.record.edit", params).await
+    };
+    for (name, key) in [
+        ("@", "dns.record.error.cname_apex"),
+        ("www", "dns.record.error.cname_beside"),
+    ] {
+        assert_eq!(
+            refusal(&edit(name).await),
+            ("name".to_owned(), key.to_owned())
+        );
+    }
+    assert_eq!(data(&edit("docs").await)["value"], json!("example.com"));
     harness.finish().await;
 }
 

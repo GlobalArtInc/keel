@@ -11,7 +11,7 @@ use keel_testkit::{Builder, Harness, Reply, Who, tokio};
 use crate::secondary::{Primary, Remote, carried, count, field_error, plain, problems, secret_of};
 use crate::support::{
     Site, composed, create, data, eventually, follow, job_ends, peered, rows, run_job, serving_as,
-    state_becomes,
+    state_becomes, tick_ends,
 };
 
 pub(crate) const SYNC: &str = "dns.primary.sync";
@@ -868,7 +868,7 @@ async fn two_primary_files_refused_at_once_both_leave_the_index_and_the_rest_app
 }
 
 #[tokio::test]
-async fn an_index_refused_again_without_the_blamed_file_fails_and_blames_no_other_primary() {
+async fn an_index_refused_again_without_the_blamed_file_blames_no_other_primary_and_no_zone() {
     let site = Site::new();
     let harness = peered(composed(&site)).boot().await;
     let blamed = manual_with_replica(&harness, "first").await;
@@ -877,7 +877,19 @@ async fn an_index_refused_again_without_the_blamed_file_fails_and_blames_no_othe
     site.refuse_while_included(&[&path_of(&site, &blamed)]);
     site.refuse_naming_nobody();
     let fresh = create(&harness, Who::A1, "fresh.org").await;
-    state_becomes(&harness, &fresh, "error").await;
+    eventually("the blamed primary in error", async || {
+        primary_column(&harness, &blamed, "error").await == refusal_of(&site, &blamed)
+    })
+    .await;
+    tick_ends(&harness, Outcome::Failed).await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT state || ' ' || (error IS NULL) FROM dns_zone WHERE id = '{fresh}'")
+        )
+        .await,
+        ["pending true"]
+    );
     assert_eq!(
         replicas(&harness).await,
         [

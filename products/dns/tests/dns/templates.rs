@@ -134,6 +134,24 @@ async fn a_zone_created_with_a_template_receives_its_expanded_records() {
             "keel.check.ipv4".to_owned()
         )
     );
+    let crowded = harness
+        .call(
+            Who::A1,
+            "dns.template.create",
+            json!({ "name": "Crowded", "records": [
+                { "type": "CNAME", "name": "www", "value": "{zone}" },
+                { "type": "A", "name": "www", "value": "{ip}" },
+            ] }),
+        )
+        .await;
+    assert_eq!(
+        refused_on(&crowded),
+        (
+            ErrorCode::Validation,
+            "records[1].name".to_owned(),
+            "dns.record.error.cname_beside".to_owned()
+        )
+    );
     let taken = harness
         .call(
             Who::A1,

@@ -8,6 +8,7 @@ mod history;
 mod named;
 mod received;
 mod records;
+mod refused;
 mod replicas;
 mod report;
 mod restore;

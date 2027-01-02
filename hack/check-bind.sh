@@ -95,7 +95,15 @@ ZONES = [
             },
         ],
     ),
-    ("b.org", [{"name": "@", "ttl": 3600, "type": "A", "data": "192.0.2.20"}]),
+    (
+        "b.org",
+        [
+            {"name": "@", "ttl": 3600, "type": "A", "data": "192.0.2.20"},
+            {"name": "my_host", "ttl": 3600, "type": "A", "data": "192.0.2.21"},
+            {"name": "my_host", "ttl": 3600, "type": "AAAA", "data": "2001:db8::21"},
+            {"name": "my_host", "ttl": 3600, "type": "MX", "data": "10 mail.a.org."},
+        ],
+    ),
 ]
 
 

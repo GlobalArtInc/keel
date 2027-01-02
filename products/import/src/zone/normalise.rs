@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
-use keel::types::{Check, quote_text};
+use keel::types::{Check, is_alias_target, quote_text};
 
 use super::master::{self, decode};
 use super::{
@@ -16,6 +16,7 @@ use super::{
 
 const APEX: &str = "@";
 const SOA: &str = "SOA";
+const NOWHERE: &str = ".";
 const CHARACTER_STRING: usize = 255;
 const CAA_TAG: usize = 15;
 const ELLIPSIS: &str = "...";
@@ -568,18 +569,25 @@ fn convert(kind: RecordKind, source: &Source) -> Result<Data, Refusal> {
                 .ok_or(Refusal::Invalid)?
                 .to_string(),
         ),
-        (RecordKind::Cname | RecordKind::Ns, [host]) => {
-            Data::plain(target(host, origin).ok_or(Refusal::Invalid)?)
+        (RecordKind::Cname, [host]) => Data::plain(alias(host, origin).ok_or(Refusal::Invalid)?),
+        (RecordKind::Ns, [host]) => Data::plain(target(host, origin).ok_or(Refusal::Invalid)?),
+        (RecordKind::Mx, [preference, host]) => {
+            let preference = number(preference).ok_or(Refusal::Invalid)?;
+            let host = if preference == 0 {
+                target_or_nowhere(host, origin)
+            } else {
+                target(host, origin)
+            };
+            Data {
+                priority: Some(preference),
+                ..Data::plain(host.ok_or(Refusal::Invalid)?)
+            }
         }
-        (RecordKind::Mx, [preference, host]) => Data {
-            priority: Some(number(preference).ok_or(Refusal::Invalid)?),
-            ..Data::plain(target(host, origin).ok_or(Refusal::Invalid)?)
-        },
         (RecordKind::Srv, [priority, weight, port, host]) => Data {
             priority: Some(number(priority).ok_or(Refusal::Invalid)?),
             weight: Some(number(weight).ok_or(Refusal::Invalid)?),
             port: Some(number(port).ok_or(Refusal::Invalid)?),
-            ..Data::plain(target(host, origin).ok_or(Refusal::Invalid)?)
+            ..Data::plain(target_or_nowhere(host, origin).ok_or(Refusal::Invalid)?)
         },
         (RecordKind::Txt, strings) if !strings.is_empty() => Data::plain(text(strings)?),
         (RecordKind::Caa, [flags, tag, value]) => {
@@ -609,9 +617,23 @@ fn number(token: &Token) -> Option<u16> {
 }
 
 fn target(token: &Token, origin: &Name) -> Option<String> {
+    named(token, origin).filter(|name| Check::Domain.matches(name))
+}
+
+fn alias(token: &Token, origin: &Name) -> Option<String> {
+    named(token, origin).filter(|name| is_alias_target(name))
+}
+
+fn target_or_nowhere(token: &Token, origin: &Name) -> Option<String> {
+    if bare(token) == Some(NOWHERE) {
+        return Some(NOWHERE.to_owned());
+    }
+    target(token, origin)
+}
+
+fn named(token: &Token, origin: &Name) -> Option<String> {
     let name = master::name(token, origin)?;
-    let joined = ascii_labels(&name)?.join(".");
-    Check::Domain.matches(&joined).then_some(joined)
+    Some(ascii_labels(&name)?.join("."))
 }
 
 fn text(strings: &[Token]) -> Result<String, Refusal> {
