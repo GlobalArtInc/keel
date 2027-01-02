@@ -1,0 +1,40 @@
+[Unit]
+Description=keel webmail: shows the mailboxes of this server in the browser
+Documentation=https://github.com/GlobalArtInc/keel
+After=local-fs.target dovecot.service keel.service postgresql.service
+ConditionPathExists=/etc/keel-webmail/config.yaml
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=keel-webmail
+Group=keel-webmail
+ExecStart=/opt/keel/bin/current panel webmail
+WorkingDirectory=/
+Restart=always
+RestartSec=2
+TimeoutStartSec=60
+TimeoutStopSec=30
+UMask=0077
+StateDirectory=keel-webmail
+StateDirectoryMode=0700
+ReadWritePaths=/run/keel-webmail
+InaccessiblePaths=-/etc/keel -/run/keel -/run/postgresql
+InaccessiblePaths=-/var/lib/keel -/var/lib/keel-panel-mail -/var/lib/keel-panel-dkim
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+MemoryMax=256M
+OOMPolicy=continue
+TasksMax=512
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

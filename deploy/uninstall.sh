@@ -24,6 +24,11 @@ MAIL_FILTER_USER=keel-mail-filter
 MAIL_KEYS=/var/lib/keel-panel-dkim
 MASTER_CF=/etc/postfix/master.cf
 MAIL_PROGRAMS_READY=/etc/postfix/keel/submission-ready
+WEBMAIL_UNITS=(keel-webmail.service)
+WEBMAIL_DROP_IN=/etc/dovecot/conf.d/91-keel-panel-webmail.conf
+WEBMAIL_FILES=(/etc/tmpfiles.d/keel-webmail.conf /run/keel-webmail /run/keel-mail /etc/keel-webmail)
+WEBMAIL_LIB=/var/lib/keel-webmail
+WEBMAIL_USER=keel-webmail
 ACCESS_RULES=/etc/ssh/sshd_config.d/keel-panel-access.conf
 ACCESS_RULES_SUMS=(db24e584b48582e81be1b43b1f619f7359023bf86c475905868c13f420cfa5b5)
 ACCESS_LIB=/var/lib/keel-access
@@ -100,6 +105,12 @@ programs read the mailboxes and send nothing any more, since nobody would check 
 From or count their recipients. The packages, rspamd among them, stay, rspamd.service stays masked when
 keel masked it, and the keys in $MAIL_KEYS go with --purge alone.
 
+The client that shows the mailboxes in the browser goes too: $WEBMAIL_DROP_IN
+first, with a restart of dovecot, then ${WEBMAIL_UNITS[*]} and
+${WEBMAIL_FILES[*]}.
+Mail programs read the mailboxes as before. The sessions of the browsers in $WEBMAIL_LIB
+go with --purge alone.
+
 On a server prepared by keel panel setup ssh the rules of sshd in
 $ACCESS_RULES and the groups
 ${ACCESS_GROUPS[*]} stay without --purge: the accounts of the
@@ -112,8 +123,8 @@ not read.
 
 With --purge: also removes $ETC, $LIB, $SOFTWARE, $SCHEDULE, $GUARD_LIB,
 $AGENT, $NODE_STATE, $RUN, $AGENT_RUN, $MAIL_KEYS,
-the journal keel-tasks with the output of the tasks of the accounts,
-the unix users and groups keel and $MAIL_FILTER_USER, and drops the
+$WEBMAIL_LIB, the journal keel-tasks with the output of the tasks of the accounts,
+the unix users and groups keel, $MAIL_FILTER_USER and $WEBMAIL_USER, and drops the
 database keel and the role keel from the Postgres server on $PG_SOCKET_DIR.
 The Postgres server itself is left installed. The backup archives under
 $LIB/backups go with $LIB; take one with "keel backup --with-secret-key"
@@ -266,6 +277,9 @@ confirm() {
   fi
   if names_mail_filter; then
     say "  The mail the programs of this server send is not signed any more."
+  fi
+  if [ -e "$WEBMAIL_DROP_IN" ]; then
+    say "  The mailboxes do not open in the browser any more; dovecot is restarted once."
   fi
   if [ -e "$ACCESS_RULES" ] && [ "$purge" -eq 1 ]; then
     say "  The rules of keel for SSH go: the accounts of the sites log in the way the rest of sshd_config allows, by the keys in their own directories too."
@@ -552,6 +566,48 @@ remove_mail_filter() {
     if [ "$(systemctl is-enabled rspamd.service 2>/dev/null)" = masked ]; then
       say "rspamd.service stays masked; systemctl unmask rspamd.service gives it back"
     fi
+  fi
+}
+
+remove_webmail() {
+  local path unit=${WEBMAIL_UNITS[0]} left=()
+  for path in "$WEBMAIL_DROP_IN" "$UNIT_DIR/$unit" "${WEBMAIL_FILES[@]}"; do
+    if [ -e "$path" ]; then
+      left+=("$path")
+    fi
+  done
+  if [ "${#left[@]}" -eq 0 ]; then
+    return
+  fi
+  begin "removing the mail client of the browser"
+  if [ -e "$WEBMAIL_DROP_IN" ]; then
+    rm -f "$WEBMAIL_DROP_IN"
+    say "removed $WEBMAIL_DROP_IN"
+    if has_systemd && systemctl is-active --quiet dovecot.service && ! systemctl restart dovecot.service; then
+      say "dovecot has not come back after its restart; journalctl -u dovecot.service says why" >&2
+    fi
+  fi
+  stop_unit "$unit"
+  for path in "${left[@]}"; do
+    if [ -e "$path" ]; then
+      rm -rf "$path"
+      say "removed $path"
+    fi
+  done
+  if has_systemd; then
+    systemctl daemon-reload || true
+  fi
+}
+
+remove_webmail_data() {
+  if [ -e "$WEBMAIL_LIB" ]; then
+    begin "removing the sessions of the mail client"
+    rm -rf "$WEBMAIL_LIB"
+    say "removed $WEBMAIL_LIB"
+  fi
+  if getent passwd "$WEBMAIL_USER" >/dev/null; then
+    userdel "$WEBMAIL_USER"
+    say "removed the user $WEBMAIL_USER"
   fi
 }
 
@@ -1056,12 +1112,14 @@ main() {
     remove_container_units
   fi
   remove_mail_filter
+  remove_webmail
   remove_binary
   if [ "$purge" -eq 1 ]; then
     if [ "$is_node" -eq 0 ]; then
       drop_database
     fi
     remove_data
+    remove_webmail_data
     remove_mail_keys
     remove_access
     remove_user
