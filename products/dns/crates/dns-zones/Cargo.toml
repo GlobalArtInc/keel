@@ -22,3 +22,6 @@ proptest = { workspace = true, optional = true }
 rand = { workspace = true }
 sha2 = { workspace = true }
 tracing = { workspace = true }
+
+[dev-dependencies]
+keel-testkit = { workspace = true }

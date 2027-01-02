@@ -272,15 +272,13 @@ impl<P> Call<P> {
 
     pub fn require<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>> {
         self.state.services.get::<T>().ok_or_else(|| {
-            KeelError::internal("keel.error.service_missing")
-                .source(std::io::Error::other(type_name::<T>()))
+            KeelError::internal("keel.error.service_missing").param("service", type_name::<T>())
         })
     }
 
     pub fn config<T: Send + Sync + 'static>(&self) -> Result<Arc<T>> {
         self.state.services.get::<T>().ok_or_else(|| {
-            KeelError::internal("keel.error.config_missing")
-                .source(std::io::Error::other(type_name::<T>()))
+            KeelError::internal("keel.error.config_missing").param("section", type_name::<T>())
         })
     }
 

@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(error.key(), "keel.principal.error.level_unknown");
         assert_eq!(error.params()["level"], "chief");
         assert_eq!(
-            keel_sdk::types::unfilled(
+            keel_testkit::unfilled(
                 include_str!("../../../kernel/i18n/en.json"),
                 error.key(),
                 error.params()

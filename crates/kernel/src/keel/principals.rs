@@ -697,7 +697,7 @@ mod tests {
         let error = vanished("ada");
         assert_eq!(error.params()["login"], "ada");
         assert_eq!(
-            keel_types::unfilled(
+            keel_testkit::unfilled(
                 include_str!("../../i18n/en.json"),
                 error.key(),
                 error.params()

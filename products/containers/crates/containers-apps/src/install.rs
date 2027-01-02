@@ -245,7 +245,7 @@ mod tests {
         let error = broken_app("blog", std::io::Error::other("no such image"));
         assert_eq!(error.params()["app"], "blog");
         assert_eq!(
-            keel::types::unfilled(include_str!("../i18n/en.json"), error.key(), error.params()),
+            keel_testkit::unfilled(include_str!("../i18n/en.json"), error.key(), error.params()),
             Some(Vec::new()),
             "{error:?}"
         );

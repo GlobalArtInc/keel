@@ -13,7 +13,7 @@ use keel::sdk::serde::Deserializer;
 use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, CallerOptions, PeerLinks, SecretCipher, Texts};
 use keel::sdk::tokio;
-use keel::types::ErrorCode;
+use keel::types::{ErrorCode, is_placeholder};
 
 use crate::bind::BindProvider;
 use crate::secondary;
@@ -781,7 +781,7 @@ pub(crate) fn sync(bind: Arc<BindProvider>) -> FunctionDef {
                             call.request_id(),
                         );
                         let link = match call.require::<dyn PeerLinks>() {
-                            Ok(links) => links.link(peer_id(peer)?, call.db()).await?,
+                            Ok(links) => links.link(peer_id(&current.id, peer)?, call.db()).await?,
                             Err(_) => None,
                         };
                         let link = link.ok_or_else(|| {
@@ -874,7 +874,10 @@ pub(crate) fn apply(bind: Arc<BindProvider>) -> FunctionDef {
                 let mut removed = Vec::new();
                 let changed = match params.change {
                     Change::Unlinked => {
-                        let peer = current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        let peer = current
+                            .peer_id
+                            .as_deref()
+                            .ok_or_else(|| not_linked(&current.label))?;
                         let live = match call.require::<dyn PeerLinks>() {
                             Ok(links) => links
                                 .listed(tx)
@@ -901,11 +904,17 @@ pub(crate) fn apply(bind: Arc<BindProvider>) -> FunctionDef {
                         changed
                     }
                     Change::Pulled if current.digest != params.asked => {
-                        current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        current
+                            .peer_id
+                            .as_deref()
+                            .ok_or_else(|| not_linked(&current.label))?;
                         false
                     }
                     Change::Pulled => {
-                        current.peer_id.as_deref().ok_or_else(not_linked)?;
+                        current
+                            .peer_id
+                            .as_deref()
+                            .ok_or_else(|| not_linked(&current.label))?;
                         let answer = sync::accept(
                             params.digest.as_deref(),
                             params.key.as_ref(),
@@ -1136,35 +1145,41 @@ pub(crate) fn error_text(texts: &dyn Texts, lang: &str, error: String, params: V
     let mut params = params;
     if let Some(text) = params
         .as_object()
-        .and_then(|own| refused_text(texts, lang, &error, own))
+        .and_then(|own| relayed(texts, lang, &error, own))
+        .map(|(_, text)| text)
     {
         params[REFUSED_KEY] = Value::String(text);
     }
     texts.text(lang, &error, &params).unwrap_or(error)
 }
 
-pub(crate) fn refused_key<'a>(error: &str, params: &'a Map<String, Value>) -> Option<&'a str> {
-    if error != sync::ERROR_REFUSED {
-        return None;
-    }
-    params
-        .get(REFUSED_KEY)?
-        .as_str()
-        .filter(|key| *key != sync::ERROR_REFUSED)
-}
-
-fn refused_text(
+pub(crate) fn relayed<'a>(
     texts: &dyn Texts,
     lang: &str,
     error: &str,
-    params: &Map<String, Value>,
-) -> Option<String> {
-    let key = refused_key(error, params)?;
-    texts.text(lang, key, &Value::Object(params.clone()))
+    params: &'a Map<String, Value>,
+) -> Option<(&'a str, String)> {
+    if error != sync::ERROR_REFUSED {
+        return None;
+    }
+    let key = params
+        .get(REFUSED_KEY)?
+        .as_str()
+        .filter(|key| *key != sync::ERROR_REFUSED)?;
+    let text = texts.text(lang, key, &Value::Object(params.clone()))?;
+    filled(&text).then_some((key, text))
+}
+
+fn filled(text: &str) -> bool {
+    !text.split('{').skip(1).any(|after| {
+        after
+            .split_once('}')
+            .is_some_and(|(name, _)| is_placeholder(name))
+    })
 }
 
 fn worded(texts: &dyn Texts, lang: &str, error: KeelError) -> KeelError {
-    match refused_text(texts, lang, error.key(), error.params()) {
+    match relayed(texts, lang, error.key(), error.params()).map(|(_, text)| text) {
         Some(text) => error.param(REFUSED_KEY, text),
         None => error,
     }
@@ -1518,9 +1533,8 @@ fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
-fn peer_id(peer: &str) -> Result<Id> {
-    peer.parse()
-        .map_err(|_| KeelError::internal(ERROR_STORED).param("peer", peer))
+fn peer_id(primary: &str, peer: &str) -> Result<Id> {
+    peer.parse().map_err(|_| stored(primary))
 }
 
 fn unresolved(name: &str) -> KeelError {
@@ -1529,8 +1543,8 @@ fn unresolved(name: &str) -> KeelError {
         .param("name", name)
 }
 
-fn not_linked() -> KeelError {
-    KeelError::conflict(ERROR_PEER)
+fn not_linked(label: &str) -> KeelError {
+    KeelError::conflict(ERROR_PEER).param("peer", label)
 }
 
 fn not_found() -> KeelError {
@@ -1598,6 +1612,76 @@ mod tests {
             &"x".repeat(64),
         ] {
             assert!(!is_key_name(bad), "{bad}");
+        }
+    }
+
+    struct Words(&'static [(&'static str, &'static str)]);
+
+    impl Texts for Words {
+        fn text(&self, _: &str, key: &str, params: &Value) -> Option<String> {
+            let (_, text) = self.0.iter().find(|(known, _)| *known == key)?;
+            let params = params.as_object()?;
+            Some(params.iter().fold(
+                (*text).to_owned(),
+                |text, (name, value)| match value.as_str() {
+                    Some(value) => text.replace(&format!("{{{name}}}"), value),
+                    None => text,
+                },
+            ))
+        }
+    }
+
+    #[test]
+    fn a_refusal_of_the_primary_is_worded_only_by_a_known_text_that_is_filled_completely() {
+        let texts = Words(&[
+            (sync::ERROR_REFUSED, "refused: {key}"),
+            ("a.error.scope", "no scope for {function}"),
+            ("a.error.link", "the link {peer} is gone"),
+        ]);
+        for (key, relays, shown) in [
+            (
+                "a.error.scope",
+                true,
+                "refused: no scope for dns.secondary.pull",
+            ),
+            ("a.error.link", false, "refused: a.error.link"),
+            ("a.error.unheard", false, "refused: a.error.unheard"),
+        ] {
+            let params = json!({ "key": key, "function": "dns.secondary.pull" });
+            let refused = || sync::ERROR_REFUSED.to_owned();
+            assert_eq!(
+                error_text(&texts, "en", refused(), params.clone()),
+                shown,
+                "{key}"
+            );
+            let own = params.as_object().expect("an object");
+            assert_eq!(
+                relayed(&texts, "en", sync::ERROR_REFUSED, own).map(|(key, _)| key),
+                relays.then_some(key)
+            );
+            let error = KeelError::peer(sync::ERROR_REFUSED)
+                .param("key", key)
+                .param("function", "dns.secondary.pull");
+            let worded = worded(&texts, "en", error);
+            assert_eq!(
+                worded.params()["key"] == json!(key),
+                !relays,
+                "{:?}",
+                worded.params()
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_that_cannot_be_followed_fills_its_message() {
+        let text = include_str!("../i18n/en.json");
+        let unread = peer_id("01J9Q3W6B1R8N5X2K4T7M0V9Z3", "nobody").expect_err("not an id");
+        for error in [unread, not_linked("edge")] {
+            assert_eq!(
+                keel_testkit::unfilled(text, error.key(), error.params()),
+                Some(Vec::new()),
+                "{error:?}"
+            );
         }
     }
 }

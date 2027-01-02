@@ -13,6 +13,7 @@ pub mod pipe;
 pub mod snapshots;
 pub mod socket;
 pub mod software;
+mod texts;
 
 pub use keel_kernel::backup::{Passphrase, Restore, SEALED_KEY_FILE, SealedKey};
 pub use keel_kernel::http::SESSION_COOKIE;
@@ -34,5 +35,6 @@ pub use nodes::FakeNodes;
 pub use pipe::{PIPE_PROTOCOL, PipeFrame, TestPipe};
 pub use socket::{CtlOutput, SocketTestError, TestSocket};
 pub use software::{SoftwareError, SoftwareHost};
+pub use texts::unfilled;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
