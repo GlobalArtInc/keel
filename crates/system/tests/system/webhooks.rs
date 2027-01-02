@@ -30,6 +30,7 @@ use keel_system::webhooks::{
 };
 use keel_testkit::{ErrorCode, Fixture, Harness, Reply, Who, tokio};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const QUIET: Duration = Duration::from_millis(700);
@@ -235,6 +236,7 @@ enum Answer {
     Status(u16),
     Redirect(String),
     Slow(Duration),
+    Held(Arc<Notify>),
 }
 
 #[derive(Clone)]
@@ -279,6 +281,10 @@ async fn hook(
             hooks.open.fetch_sub(1, Ordering::SeqCst);
             StatusCode::OK.into_response()
         }
+        Some(Answer::Held(release)) => {
+            release.notified().await;
+            StatusCode::OK.into_response()
+        }
         None => StatusCode::OK.into_response(),
     }
 }
@@ -319,6 +325,16 @@ impl Listener {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), answer);
+    }
+
+    fn order(&self) -> Vec<String> {
+        self.hooks
+            .received
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|received| received.hook.clone())
+            .collect()
     }
 
     fn received(&self, name: &str) -> Vec<Received> {
@@ -1011,6 +1027,93 @@ async fn receivers_that_hang_hold_up_neither_another_account_nor_a_link() {
     .await;
     assert_eq!(listener.received("hanging").len(), PLACES - LINK_PLACES);
     assert_eq!(PLACES, 16);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_place_that_frees_goes_to_the_account_with_the_fewest_deliveries_under_way() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    let release = Arc::new(Notify::new());
+    listener.answer("hanging", Answer::Held(release.clone()));
+    listener.answer("new", Answer::Held(Arc::new(Notify::new())));
+    let accounts = &harness.fixtures().accounts;
+    for (who, account) in [
+        (Who::A1, accounts.a1),
+        (Who::A2, accounts.a2),
+        (Who::Reseller, accounts.reseller),
+    ] {
+        place_hanging(&harness, &listener, account).await;
+        save(&harness, who).await;
+    }
+    let places = PLACES - LINK_PLACES;
+    wait_until("the places of the clients are taken", || async {
+        listener.order().len() == places
+    })
+    .await;
+    harness
+        .clock()
+        .advance(keel_sdk::chrono::Duration::seconds(1));
+    for name in ["first", "second"] {
+        place(&harness, accounts.unrelated, name, &listener.url("new")).await;
+    }
+    save(&harness, Who::Unrelated).await;
+    wait_until("the new account waits behind older deliveries", || async {
+        deliveries(&harness).await.len() == 3 * (ACCOUNT_PLACES + 1) + 2
+    })
+    .await;
+    for taken in 1..=2 {
+        release.notify_one();
+        wait_until("the place that freed is taken", || async {
+            listener.order().len() == places + taken
+        })
+        .await;
+    }
+    assert_eq!(listener.order()[places..], ["new", "new"]);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_subscription_moved_to_another_account_takes_the_places_of_that_account() {
+    let harness = boot().await;
+    let listener = Listener::start().await;
+    listener.answer("moved", Answer::Status(500));
+    let accounts = &harness.fixtures().accounts;
+    let url = listener.url("moved");
+    let mut placed = Vec::new();
+    for number in 0..=ACCOUNT_PLACES {
+        let name = format!("moved {number}");
+        placed.push(place(&harness, accounts.a1, &name, &url).await);
+    }
+    save(&harness, Who::A1).await;
+    wait_until("every delivery failed once", || async {
+        let rows = deliveries(&harness).await;
+        let failed = format!(" {STATE_FAILED} 1");
+        rows.len() == placed.len() && rows.iter().all(|row| row.ends_with(&failed))
+    })
+    .await;
+    for subscription in &placed {
+        let moved = json!({
+            "id": subscription["id"],
+            "name": subscription["name"],
+            "url": url,
+            "events": [MASK_NOTES],
+            "account": accounts.a2,
+        });
+        let reply = harness.call(Who::Admin, SUBSCRIPTION_SET, moved).await;
+        assert_eq!(data(&reply)["accountId"], json!(accounts.a2));
+    }
+    listener.answer("moved", Answer::Held(Arc::new(Notify::new())));
+    harness
+        .clock()
+        .advance(keel_sdk::chrono::Duration::from_std(LADDER[0]).expect("a delta"));
+    let sent = placed.len() + ACCOUNT_PLACES;
+    wait_until("the places of the account are taken", || async {
+        listener.order().len() >= sent
+    })
+    .await;
+    tokio::time::sleep(QUIET).await;
+    assert_eq!(listener.order().len(), sent);
     harness.finish().await;
 }
 

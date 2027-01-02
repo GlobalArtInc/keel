@@ -6,7 +6,9 @@ use std::time::Duration;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::sea_query::Expr;
-use keel_sdk::sea_orm::{ColumnTrait, DbBackend, EntityTrait, QueryFilter, Statement};
+use keel_sdk::sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter, Statement,
+};
 use keel_sdk::serde_json;
 use keel_sdk::types::Event;
 use reqwest::header::CONTENT_TYPE;
@@ -50,12 +52,14 @@ pub const ERROR_SEND: &str = "webhook.error.send";
 pub const ERROR_STATUS: &str = "webhook.error.status";
 pub const ERROR_INSTANCE: &str = "webhook.error.instance";
 
-const HEAD: &str = "SELECT d.* FROM webhook_subscription s CROSS JOIN LATERAL (\
+const HEAD: &str = "SELECT d.*, s.account_id AS holder FROM webhook_subscription s \
+     CROSS JOIN LATERAL (SELECT count(*) AS places FROM unnest($5::text[]) AS flight(account) \
+     WHERE flight.account = s.account_id) held CROSS JOIN LATERAL (\
      SELECT q.* FROM webhook_delivery q WHERE q.subscription_id = s.id \
      AND q.state IN ('pending', 'failed') AND q.next_at <= $1 AND q.id <> ALL($2) \
      ORDER BY q.next_at, q.id LIMIT 1) d \
      WHERE s.enabled AND (s.peer_id IS NOT NULL) = $3 AND s.id <> ALL($4) \
-     AND s.account_id <> ALL($5) ORDER BY d.next_at, d.id LIMIT 1";
+     AND held.places < $6 ORDER BY held.places, d.next_at, d.id LIMIT 1";
 
 pub fn next_attempt_at(attempt: i32, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     if attempt >= MAX_ATTEMPTS {
@@ -163,13 +167,13 @@ impl Flights {
 
     async fn fill(&mut self, started: &Arc<Started>) -> Result<()> {
         while self.rows.len() < self.places() {
-            let Some(row) = self.next(started).await? else {
+            let Some((row, account)) = self.next(started).await? else {
                 return Ok(());
             };
             let flight = Flight {
                 delivery: row.id.clone(),
                 subscription: row.subscription_id.clone(),
-                account: row.account_id.clone(),
+                account,
             };
             let started = started.clone();
             let running = self
@@ -180,13 +184,13 @@ impl Flights {
         Ok(())
     }
 
-    async fn next(&self, started: &Started) -> Result<Option<delivery::Model>> {
+    async fn next(&self, started: &Started) -> Result<Option<(delivery::Model, String)>> {
         let now = started.seams.clock.now();
-        let busy: Vec<String> = self
+        let (busy, accounts): (Vec<String>, Vec<String>) = self
             .rows
             .values()
-            .map(|flight| flight.subscription.clone())
-            .collect();
+            .map(|flight| (flight.subscription.clone(), flight.account.clone()))
+            .unzip();
         let head = Statement::from_sql_and_values(
             DbBackend::Postgres,
             HEAD,
@@ -195,24 +199,15 @@ impl Flights {
                 self.withheld.ids(now).into(),
                 (self.lane == Lane::Links).into(),
                 busy.into(),
-                self.full().into(),
+                accounts.into(),
+                (ACCOUNT_PLACES as i64).into(),
             ],
         );
-        Ok(delivery::Entity::find()
-            .from_raw_sql(head)
-            .one(started.db())
-            .await?)
-    }
-
-    fn full(&self) -> Vec<String> {
-        let mut held: HashMap<&str, usize> = HashMap::new();
-        for flight in self.rows.values() {
-            *held.entry(flight.account.as_str()).or_default() += 1;
-        }
-        held.into_iter()
-            .filter(|(_, places)| *places >= ACCOUNT_PLACES)
-            .map(|(account, _)| account.to_owned())
-            .collect()
+        let Some(found) = started.db().query_one(head).await? else {
+            return Ok(None);
+        };
+        let row = delivery::Model::from_query_result(&found, "")?;
+        Ok(Some((row, found.try_get("", "holder")?)))
     }
 
     fn land(&mut self, landed: Result<(task::Id, Result<()>), JoinError>, now: DateTime<Utc>) {

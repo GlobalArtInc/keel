@@ -1789,9 +1789,13 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   subscription as a problem, cleared by a retry that delivers.
 - At most 16 deliveries are under way at once, in two lanes that do not wait for each other: 4
   places for the subscriptions of links and 12 for all others. A subscription has one delivery under
-  way, the first of its due ones by `next_at` and `id`, and an account at most 4, so a receiver that
-  does not answer within the 30 seconds of an attempt holds up its own subscription and never a link
-  or every other account.
+  way, the first of its due ones by `next_at` and `id`, and an account at most 4, counted by the
+  account the subscription lies in when the delivery starts and not by the one it was queued in. A
+  free place goes to the account with the fewest deliveries under way, one with none before all
+  others, and among equal ones to the earliest delivery. So a receiver that does not answer within
+  the 30 seconds of an attempt holds up its own subscription and never a link, and an account with
+  nothing under way is served as soon as a place frees, ahead of every older delivery of the
+  accounts that hold places.
 - An account holds at most 50 subscriptions, those of links aside; creating one more or moving one
   there answers `limit_exceeded` `webhook.error.subscription_limit` to any caller. Only an
   administrator adds more, and only to the root account. An account that already has more keeps them
