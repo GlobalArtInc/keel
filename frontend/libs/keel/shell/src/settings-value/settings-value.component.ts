@@ -269,7 +269,9 @@ export class KeelSettingsValueComponent {
     }
     state.form.group.markAsPristine();
     this.toasts.success(this.i18n.t(DONE_KEY, { action: this.title() }));
-    this.navigation.back();
+    if (!this.destroyed) {
+      this.navigation.back();
+    }
   }
 
   close(): void {

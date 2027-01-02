@@ -247,6 +247,17 @@ describe('the settings value form of the shell', () => {
     });
   });
 
+  it('a save that ends after the form was left goes nowhere and still says it is done', async () => {
+    const fixture = await render({ [SETTINGS_GET]: ok(row()), [SETTINGS_SET]: ok(row()) });
+    const back = jest.spyOn(TestBed.inject(KeelNavigation), 'back').mockImplementation(() => {});
+    const success = jest.spyOn(TestBed.inject(PhxToastService), 'success');
+    fixture.nativeElement.querySelector('button.save').click();
+    fixture.destroy();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(success).toHaveBeenCalledWith(`Setting ${MIN_LENGTH} completed`);
+    expect(back).not.toHaveBeenCalled();
+  });
+
   it('a missing key shows the not-found page without reading a row', async () => {
     const fixture = await render({ [SETTINGS_GET]: ok(row()) }, {});
     const element: HTMLElement = fixture.nativeElement;
