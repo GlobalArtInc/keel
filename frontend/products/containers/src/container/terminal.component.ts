@@ -13,17 +13,17 @@ import { KeelDates, KeelI18n, KeelPipes } from '@globalart/keel/client';
 import type { CallError } from '@globalart/keel/meta';
 import { describeError, injectKeelViewContext } from '@globalart/keel/renderer';
 import {
-  KeelPipeDuplex,
-  KeelTerminalComponent,
-  type KeelTerminalSize,
-} from '@globalart/keel/terminal';
-import {
   PhxBannerComponent,
   PhxButtonComponent,
   PhxPanelComponent,
   PhxSelectComponent,
   type PhxSelectOption,
 } from '@globalart/phoenix-ui';
+import {
+  PhxPipeDuplex,
+  PhxTerminalComponent,
+  type PhxTerminalSize,
+} from '@globalart/phoenix-ui/terminal';
 import { CONTAINER_TERMINAL, KEYS, type TerminalOffer } from './container';
 
 export type ContainerShell = 'auto' | 'sh' | 'bash' | 'ash';
@@ -39,7 +39,7 @@ const OPENED_AT: Intl.DateTimeFormatOptions = {
 @Component({
   selector: 'keel-containers-terminal',
   imports: [
-    KeelTerminalComponent,
+    PhxTerminalComponent,
     PhxBannerComponent,
     PhxButtonComponent,
     PhxPanelComponent,
@@ -83,9 +83,9 @@ const OPENED_AT: Intl.DateTimeFormatOptions = {
           @if (ending(); as ending) {
             <phx-banner class="ending" status="warning" role="status">{{ ending }}</phx-banner>
           }
-          <keel-terminal [duplex]="duplex" [retryText]="t(keys.terminalOpen)">
+          <phx-terminal [duplex]="duplex" [retryText]="t(keys.terminalOpen)">
             {{ t(keys.terminalIdle) }}
-          </keel-terminal>
+          </phx-terminal>
         } @else {
           <p class="idle">{{ t(keys.terminalIdle) }}</p>
         }
@@ -136,7 +136,7 @@ export class ContainersTerminalComponent {
 
   protected readonly keys = KEYS;
 
-  readonly duplex = signal<KeelPipeDuplex | null>(null);
+  readonly duplex = signal<PhxPipeDuplex<CallError> | null>(null);
   readonly used = computed(() => this.duplex() !== null);
   readonly live = computed(() => {
     const duplex = this.duplex();
@@ -190,7 +190,7 @@ export class ContainersTerminalComponent {
     }
     this.refusal.set(null);
     this.duplex.set(
-      new KeelPipeDuplex((size) =>
+      new PhxPipeDuplex((size) =>
         this.pipes.open(CONTAINER_TERMINAL, this.params(size), { once: true }),
       ),
     );
@@ -211,13 +211,13 @@ export class ContainersTerminalComponent {
     return this.i18n.t(key, params);
   }
 
-  private giveUp(duplex: KeelPipeDuplex): void {
+  private giveUp(duplex: PhxPipeDuplex<CallError>): void {
     this.refusal.set(duplex.error());
     this.openedAt.set(null);
     this.duplex.set(null);
   }
 
-  private params(size: KeelTerminalSize): Record<string, unknown> {
+  private params(size: PhxTerminalSize): Record<string, unknown> {
     return {
       id: this.container(),
       shell: this.shell(),

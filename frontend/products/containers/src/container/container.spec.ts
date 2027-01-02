@@ -17,7 +17,6 @@ import {
   KeelNavigation,
   KeelTasks,
 } from '@globalart/keel/renderer';
-import { KEEL_TERMINAL_ENGINE } from '@globalart/keel/terminal';
 import {
   KeelMockClient,
   errorEnvelope,
@@ -26,6 +25,7 @@ import {
   type CannedAnswer,
 } from '@globalart/keel/testing';
 import { PhxConfirmService, PhxToastService, providePhoenixIcons } from '@globalart/phoenix-ui';
+import { PHX_TERMINAL_ENGINE } from '@globalart/phoenix-ui/terminal';
 import { Subject } from 'rxjs';
 import { ContainersAddressComponent } from './address.component';
 import {
@@ -268,7 +268,7 @@ async function renderTerminal(page: ContainerPage = TERMINAL_OFFERED) {
   const confirmDiscard = jest.fn().mockResolvedValue(false);
   TestBed.configureTestingModule({
     providers: [
-      { provide: KEEL_TERMINAL_ENGINE, useValue: () => new Promise<never>(() => undefined) },
+      { provide: PHX_TERMINAL_ENGINE, useValue: () => new Promise<never>(() => undefined) },
       { provide: KEEL_READY_PROBE, useValue: () => Promise.resolve(true) },
       {
         provide: KEEL_WEB_SOCKET,
@@ -1048,12 +1048,12 @@ describe('the page of a container', () => {
     expect(client.callsOf(CONTAINER_TERMINAL).map((call) => call.params)).toEqual([
       { id: HEALTHY.id, shell: 'auto', columns: 80, rows: 24 },
     ]);
-    const terminal = find('keel-terminal');
+    const terminal = find('phx-terminal');
     await openTab(0);
     expect(fixture.componentInstance.unsaved()).toBe(true);
     await openTab(TERMINAL_TAB);
 
-    expect(find('keel-terminal')).toBe(terminal);
+    expect(find('phx-terminal')).toBe(terminal);
     expect(dialled[0].closedWith).toEqual([]);
     fixture.destroy();
     expect(dialled[0].closedWith).toEqual([1000]);
@@ -1081,26 +1081,26 @@ describe('the page of a container', () => {
   ])('keeps an open terminal when %s', async (_, answer) => {
     const { dialled, find, tabs, openSession, reread } = await renderTerminal();
     await openSession();
-    const terminal = find('keel-terminal');
+    const terminal = find('phx-terminal');
 
     await reread(answer);
 
     expect(tabs()).toBe(3);
-    expect(find('keel-terminal')).toBe(terminal);
+    expect(find('phx-terminal')).toBe(terminal);
     expect(dialled[0].closedWith).toEqual([]);
   });
 
   it('offers no actions for a container that is gone and keeps what its terminal said', async () => {
     const { find, offered, fixture, openSession, reread } = await renderTerminal();
     await openSession();
-    find<HTMLButtonElement>('keel-terminal [data-action="close"]')?.click();
+    find<HTMLButtonElement>('phx-terminal [data-action="close"]')?.click();
     await settle(fixture);
-    const terminal = find('keel-terminal');
+    const terminal = find('phx-terminal');
 
     await reread(errorEnvelope({ code: 'not_found', key: 'keel.error.not_found' }));
 
     expect(offered()).toEqual([]);
     expect(find('.removed')?.textContent).toContain('containers.failed.no_container');
-    expect(find('keel-terminal')).toBe(terminal);
+    expect(find('phx-terminal')).toBe(terminal);
   });
 });
