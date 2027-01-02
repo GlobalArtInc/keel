@@ -58,6 +58,7 @@ const FOCUSABLE = [
   ],
   template: `
     <phx-form-sheet
+      #sheet
       [title]="title()"
       [closable]="closable()"
       [canClose]="canClose()"
@@ -108,7 +109,7 @@ const FOCUSABLE = [
               type="button"
               class="cancel"
               [disabled]="form().pending()"
-              (click)="closed.emit()"
+              (click)="sheet.requestClose()"
             >
               {{ cancelLabel() }}
             </button>
