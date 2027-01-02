@@ -38,6 +38,9 @@ const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
 pub(crate) const INCOMPLETE: &str = "hosting.backup.confirm.incomplete";
 const WITHOUT_DATABASES: &str = "hosting.backup.confirm.missing";
 const WITHOUT_MAILBOXES: &str = "hosting.backup.confirm.missing_mailboxes";
+const HOLDS_DATABASES: &str = "hosting.backup.confirm.holds_databases";
+const HOLDS_MAILBOXES: &str = "hosting.backup.confirm.holds_mailboxes";
+const HELD_SHOWN: usize = 10;
 const FROM_HERE: &str = "hosting.backup.confirm.from_here";
 const FROM_STORAGE_MIB: &str = "hosting.backup.confirm.from_storage_mib";
 const FROM_STORAGE_GIB: &str = "hosting.backup.confirm.from_storage_gib";
@@ -312,11 +315,40 @@ fn previewed(
     .collect();
     let banner = (!warned.is_empty()).then(|| warned.join(" "));
     let text: Vec<String> = said.into_iter().map(line).collect();
+    let listed = |names: Vec<&str>| {
+        let (shown, rest) = names.split_at(names.len().min(HELD_SHOWN));
+        let shown = shown.join(", ");
+        if rest.is_empty() {
+            shown
+        } else {
+            line((
+                rebuild::MORE,
+                json!({ "names": shown, "count": rest.len() }),
+            ))
+        }
+    };
+    let databases = row.databases.0.iter().chain(&row.postgres.0);
+    let mut items = vec![parting::dated(&row.domain, row.created_at, tz)];
+    for (key, names) in [
+        (HOLDS_DATABASES, databases.map(String::as_str).collect()),
+        (
+            HOLDS_MAILBOXES,
+            row.mailboxes
+                .0
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        ),
+    ] {
+        if !names.is_empty() {
+            items.push(line((key, json!({ "names": listed(names) }))));
+        }
+    }
     ConfirmPreview {
         banner_status: banner.is_some().then_some(NoteTone::Warning),
         banner,
         text: Some(text.join(" ")),
-        items: vec![parting::dated(&row.domain, row.created_at, tz)],
+        items,
         ..ConfirmPreview::default()
     }
 }
@@ -647,7 +679,14 @@ mod tests {
                 "<{RESTORES}null> <{ADDED_STAY}null> <{FROM_HERE}null>"
             ))
         );
-        assert_eq!(plain.items, ["a.org, 1970-01-01 00:00"]);
+        let date = "a.org, 1970-01-01 00:00".to_owned();
+        let held = |names: &str| format!("<{HOLDS_DATABASES}\"{names}\">");
+        assert_eq!(plain.items, [date.clone(), held("wp")]);
+        assert_eq!(shown(&["shop"], None).items, [date, held("wp, shop")]);
+        let many = shown(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"], None);
+        let more = rebuild::MORE;
+        assert!(many.items[1].contains(more), "{:?}", many.items);
+        assert!(!many.items[1].contains(", j"), "{:?}", many.items);
         assert_eq!((plain.banner, plain.banner_status), (None, None));
         let named = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         let warned = asked(
