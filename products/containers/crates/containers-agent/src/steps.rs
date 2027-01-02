@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use keel_containers_engine::ContainerState;
+use keel_containers_engine::{ContainerState, Engine as Client, Error as EngineError};
 use keel_containers_rules::body;
 use keel_containers_rules::gate::{self, Operation as Wanted};
 use keel_containers_rules::kind::Kind;
@@ -326,6 +326,10 @@ fn broken() -> Refused {
     Refused::new("containers.failed.state").with("message", "the change has lost its containers")
 }
 
+fn previous_runs(name: &str) -> Refused {
+    Refused::new("containers.failed.previous_runs").with("container", name)
+}
+
 impl Server {
     pub fn update_start(&self, request: &UpdateStart) -> Result<Progress, Refused> {
         let (op, given) = (&request.op, Given::default());
@@ -429,7 +433,7 @@ impl Server {
                 operation: op.clone(),
                 next: None,
                 former: None,
-                was_running: container.is_running(),
+                was_running: container.is_alive(),
             });
             let containers = self.store.containers();
             containers.save(&held.guard, entry.number, &record)?;
@@ -775,7 +779,7 @@ impl Server {
                 bound: None,
             }),
             former: None,
-            was_running: container.is_running(),
+            was_running: container.is_alive(),
         });
         let containers = self.store.containers();
         containers.save(&held.guard, entry.number, &record)?;
@@ -838,7 +842,7 @@ impl Server {
                     name: engine_name(&container.seen.name)?,
                     volumes: volumes_of(&self.mounts(inspect)),
                 }),
-                was_running: container.is_running(),
+                was_running: container.is_alive(),
             }),
         };
         let containers = self.store.containers();
@@ -985,6 +989,11 @@ impl Server {
             Step::Check => self.check_new(operation, now),
             Step::UndoStop => self.stop_new(operation, now),
             _ => {
+                match step {
+                    Step::Start => self.stop_returned(operation)?,
+                    Step::Commit => self.stop_former(operation)?,
+                    _ => {}
+                }
                 let held = self.hold().map_err(|refused| match step.is_undoing() {
                     true => refused.passing(),
                     false => refused,
@@ -1091,7 +1100,36 @@ impl Server {
     }
 
     fn stop_replaced(&self, operation: &Operation, now: SystemTime) -> Result<Progress, Refused> {
+        self.put_down(&self.underway(operation)?)?;
+        self.move_on(operation, Step::Rename, now)
+    }
+
+    fn stop_returned(&self, operation: &Operation) -> Result<(), Refused> {
         let underway = self.underway(operation)?;
+        let client = self.connect()?;
+        let new = underway.successor_id()?.ok_or_else(broken)?;
+        match is_alive(&client, &underway.replaced()?.id)? && !is_alive(&client, new)? {
+            true => self.put_down(&underway),
+            false => Ok(()),
+        }
+    }
+
+    fn stop_former(&self, operation: &Operation) -> Result<(), Refused> {
+        let number = operation.container.ok_or_else(broken)?;
+        let record = self.store.containers().get(number)?;
+        let pending = record.and_then(|record| record.pending);
+        let pending = pending.filter(|pending| pending.operation == operation.id);
+        let Some(former) = pending.and_then(|pending| pending.former) else {
+            return Ok(());
+        };
+        let look = self.look()?;
+        match look.find(former.id.as_str()) {
+            Some(container) if container.is_alive() => halt(&look, container),
+            _ => Ok(()),
+        }
+    }
+
+    fn put_down(&self, underway: &Underway) -> Result<(), Refused> {
         let look = self.look()?;
         let replaced = underway.replaced()?;
         let container = look.expect(&replaced.id)?;
@@ -1107,13 +1145,9 @@ impl Server {
             self.ports_pass_on(&look, container, next, former, new)
                 .map_err(|refused| taken_port(&refused).unwrap_or(refused))?;
             self.close_before_the_stop(&look, underway.number)?;
-            let grace = match container.is_running() {
-                true => grace_of(&container.inspect.raw),
-                false => Duration::ZERO,
-            };
-            stop_and_free(&look, &replaced.id, grace)?;
+            halt(&look, container)?;
         }
-        self.move_on(operation, Step::Rename, now)
+        Ok(())
     }
 
     fn close_before_the_stop(&self, look: &Look, number: Number) -> Result<(), Refused> {
@@ -1221,6 +1255,10 @@ impl Server {
         let underway = self.underway(operation)?;
         let look = &held.look;
         let id = underway.successor_id()?.ok_or_else(broken)?;
+        let replaced = underway.replaced()?;
+        if look.find(&replaced.id).is_some_and(Watched::is_alive) {
+            return Err(previous_runs(&replaced.name));
+        }
         self.start_checked(held, look.expect(id)?)?;
         self.go(&held.guard, &operation.id, Step::Check, now)
     }
@@ -1233,6 +1271,10 @@ impl Server {
         if !inspect.typed.state.running && self.is_going_down(client.kind())? {
             let until = seconds(now) + LOOK_AGAIN.as_secs();
             return Ok(Progress::Waiting { until });
+        }
+        let replaced = underway.replaced()?;
+        if is_alive(&client, &replaced.id)? {
+            return Err(previous_runs(&replaced.name));
         }
         let since = SystemTime::UNIX_EPOCH + Duration::from_secs(operation.changed);
         let must_stay = underway.change == Change::Adopt && underway.pending.was_running;
@@ -1280,7 +1322,7 @@ impl Server {
                         self.store.ours().add_volume(&held.guard, volume)?;
                     }
                 }
-                discard(look, &underway.replaced()?.id)?;
+                clear(look, &underway.replaced()?.id)?;
                 None
             }
             Change::Revert => Some(underway.record.current.clone()),
@@ -1473,10 +1515,33 @@ fn grace_of(inspect: &Value) -> Duration {
     Duration::from_secs(seconds.min(MOST_GRACE))
 }
 
+fn is_alive(client: &Client, id: &str) -> Result<bool, Refused> {
+    match client.containers(READING).inspect(id) {
+        Ok(found) => Ok(found.typed.state.running || found.typed.state.paused),
+        Err(EngineError::NotFound { .. }) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn halt(look: &Look, container: &Watched) -> Result<(), Refused> {
+    let id = &container.seen.id;
+    if container.is_paused() {
+        unpause(look, id)?;
+    }
+    let grace = match container.is_alive() {
+        true => grace_of(&container.inspect.raw),
+        false => Duration::ZERO,
+    };
+    stop_and_free(look, id, grace)
+}
+
 fn stop_and_free(look: &Look, id: &str, grace: Duration) -> Result<(), Refused> {
     stop(look, id, grace)?;
-    let left = look.client.containers(READING).inspect(id)?;
-    match is_prepared(look, &left.typed.state) {
+    let left = look.client.containers(READING).inspect(id)?.typed;
+    if left.state.running || left.state.paused {
+        return Err(previous_runs(&left.name));
+    }
+    match is_prepared(look, &left.state) {
         true => Err(Refused::new("containers.failed.engine_broken")
             .with("message", "a stopped container still holds its ports")),
         false => Ok(()),

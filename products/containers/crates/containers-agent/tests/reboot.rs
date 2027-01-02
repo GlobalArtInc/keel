@@ -2,7 +2,9 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use keel_containers_agent::{Create, Machine, Outcome, Paths, Progress, Server, Stop, UpdateStart};
+use keel_containers_agent::{
+    Adopt, Create, Machine, Outcome, Paths, Progress, Server, Step, Stop, UpdateStart,
+};
 use keel_containers_rules::names::{Name, OperationId};
 use keel_containers_rules::policy::Policy;
 use keel_containers_rules::spec::Network;
@@ -171,6 +173,30 @@ fn the_neighbours_are_updated() {
             Progress::Going { .. } | Progress::Waiting { .. } => true,
         });
     }
+}
+
+#[test]
+#[ignore = "needs a foreign container with a volume, see hack/containers-stand/reboot.sh"]
+fn a_foreign_container_is_being_taken_over() {
+    let (name, writer) = (given("KEEL_TEST_NAME"), given("KEEL_TEST_WRITER"));
+    let operation = op(given("KEEL_TEST_OPERATION").parse().unwrap());
+    let spec = json!({
+        "name": name,
+        "image": { "reference": IMAGE, "digest": digest_of(IMAGE) },
+        "command": ["sh", "-c", writer],
+        "volumes": [{ "name": name, "target": "/data" }],
+        "health": {
+            "test": ["CMD", "test", "-e", "/data/ready"],
+            "interval": 1, "timeout": 5, "retries": 3, "start_period": 1200,
+        },
+        "stop_grace_period": 1,
+        "restart": "always",
+    });
+    let id = said(&["inspect", "--format", "{{.Id}}", &name]);
+    let request = json!({ "op": operation, "id": id, "spec": spec });
+    let request: Adopt = serde_json::from_value(request).unwrap();
+    let begun = server().adopt(&request).unwrap();
+    assert_eq!(begun, Progress::Going { step: Step::Check });
 }
 
 #[test]

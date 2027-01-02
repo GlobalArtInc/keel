@@ -17,7 +17,9 @@ the test binary makes six containers: a wanted one with a port on the site addre
 and one on 127.0.0.1, an older one that was given no name in its network, one with a port
 on 127.0.0.1 a person stopped, one with such a port that falls at once, one that ends and one
 that asks the wanted one by its name. Then it updates the wanted and the older one, and both
-answer by their names after that and after the reboot. podman-bind is podman on a server
+answer by their names after that and after the reboot. Last, a container made past Keel with
+restart: always and a volume is taken under management, and the machine is rebooted while the new
+one is checked. podman-bind is podman on a server
 where BIND of Debian took the port 53 of every address before the setup. With podman the
 name server listens on 1003.
 Before the containers are made the file with that port is taken away: while a real name
@@ -33,6 +35,13 @@ the server itself, a process of another user that takes the port of the stopped 
 falling one gets no connection until the rules are deleted, they come back, and a neighbour of
 the server reaches neither port and reaches them without the rules. run.sh then
 reaches the port from outside the machine as the address of the panel.
+Of the container that was being taken under management and of the new one just one is left, and it
+runs. Another such container is taken under management then, and the engine is restarted while the
+new one is checked: Docker starts the previous one again and it gets its place back with its restart
+policy, Podman leaves it stopped and the new one stays. Each of the two writers holds a lock on a
+file in the volume and leaves a mark when the other one has it. After a reboot with Podman the mark
+is only noted: podman-restart.service may start the previous one after the new one has started,
+and the next look of the service, within about 5 seconds, ends that.
 stranger: keel containers address gives the panel another address, so run.sh becomes a stranger.
 leave: the containers and the rules outlive the service, and uninstall.sh stops the
 containers, keeps them and the port of the name server of Podman, and removes the
@@ -67,6 +76,8 @@ HOST_IP=10.77.0.1
 NEIGHBOUR_IP=10.77.0.2
 SQUATTED=([18082]="a person stopped" [18083]="keeps falling")
 squatters=()
+WRITER='exec 9>>/data/lock; flock -n 9 || echo met >>/data/met; exec sleep 9000'
+TAKEN=01jfz3qk5v8n2m4r6t7w9xy
 SITE=$(ip -4 -o route get "$PANEL" | sed -nE 's/.* src ([0-9.]+).*/\1/p')
 case "$engine" in
   podman) unit=keel-podman.service ;;
@@ -219,6 +230,81 @@ names_move() {
     eventually 30 podman_is_new "$earlier"
 }
 
+comes_past_keel() {
+  run_fact "$engine" run --detach --name "$1" --restart always --stop-timeout 1 \
+    --volume "$1:/data" "$IMG_ALPINE" sh -c "$WRITER"
+}
+is_taken_over() {
+  run_fact env "KEEL_TEST_ENGINE=$engine" "KEEL_TEST_POLICY=$1" "KEEL_TEST_NAME=$2" \
+    "KEEL_TEST_OPERATION=$3" "KEEL_TEST_WRITER=$WRITER" \
+    bin/reboot --ignored --nocapture --exact a_foreign_container_is_being_taken_over
+}
+both_of() {
+  local name=$1
+  shift
+  "$engine" ps "$@" --format '{{.Names}}' | grep -E "^$name(-|\$)"
+}
+one_is_left() {
+  local name=$1 new=$1-$TAKEN$2 left
+  "$engine" exec "$new" touch /data/ready || true
+  left=$(both_of "$name" --all) || return 1
+  [ "$(wc -l <<<"$left")" = 1 ] && [ "$(both_of "$name")" = "$left" ]
+}
+new_one_is_left() { [ "$(both_of "$1" --all)" = "$1-$TAKEN$2" ]; }
+never_met() {
+  run_fact "$engine" run --rm --volume "$1:/data" "$IMG_ALPINE" \
+    sh -c '[ -e /data/lock ] && [ ! -e /data/met ]'
+}
+is_as_before() {
+  [ "$(both_of "$1" --all)" = "$1" ] \
+    && [ "$("$engine" inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$1")" = always ]
+}
+
+policy_of() {
+  local shared=refuse
+  if [ "$engine" = docker ]; then
+    shared=accept
+  fi
+  jq -nc --arg engine "$engine" --arg shared "$shared" --arg site "$SITE" --arg panel "$PANEL" \
+    '{engine: $engine, shared_ids: $shared, site_address: $site, panel_addresses: [$panel],
+      site_users: {from: 100000, to: 165535}}'
+}
+
+taken_over_during_the_reboot() {
+  verdict C15 "a container taken under management during the reboot" \
+    "one of the two is left and runs" "both are there, or none runs" \
+    eventually 240 one_is_left heirloom 041
+  if [ "$engine" = docker ]; then
+    verdict C15 "the same container" "the new one stays" "the previous one is back" \
+      new_one_is_left heirloom 041
+    verdict C15 "its volume" "one container wrote there at a time" "two did" never_met heirloom
+  elif never_met heirloom; then
+    ok C15 "its volume" "one container wrote there at a time"
+  else
+    note C15 "its volume" "podman-restart.service started the previous one beside the new one"
+  fi
+}
+
+taken_over_during_a_restart_of_the_engine() {
+  comes_past_keel legacy
+  is_taken_over "$(policy_of)" legacy 040
+  run_fact systemctl restart "$unit"
+  verdict C15 "a container taken under management during a restart of $unit" \
+    "one of the two is left and runs" "both are there, or none runs" \
+    eventually 240 one_is_left legacy 040
+  verdict C15 "its volume" "one container wrote there at a time" "two did" never_met legacy
+  if [ "$engine" = docker ]; then
+    verdict C15 "the previous container Docker started" \
+      "it has its place and its restart policy back" "it has not" \
+      eventually 30 is_as_before legacy
+  else
+    verdict C15 "the new container Podman left running" "it stays" "the previous one is back" \
+      new_one_is_left legacy 040
+  fi
+  verdict C15 "the wanted container after that" "it runs" "it does not run" \
+    eventually 120 runs wanted
+}
+
 neighbour_comes() {
   ip link add veth-h type veth peer name veth-n
   ip netns add nb
@@ -286,14 +372,8 @@ before() {
     test "$again" = "nothing to change"
 
   addresses "$PANEL"
-  local shared=refuse policy
-  if [ "$engine" = docker ]; then
-    shared=accept
-  fi
-  policy=$(jq -nc --arg engine "$engine" --arg shared "$shared" --arg site "$SITE" \
-    --arg panel "$PANEL" \
-    '{engine: $engine, shared_ids: $shared, site_address: $site, panel_addresses: [$panel],
-      site_users: {from: 100000, to: 165535}}')
+  local policy
+  policy=$(policy_of)
   pull "$IMG_ALPINE" "$engine"
   bash checks/90-node-hold.sh "$variant" empty
   names_move "$policy"
@@ -309,6 +389,8 @@ before() {
   names wanted older
   started_at >out/once
   env "KEEL_TEST_POLICY=$policy" bash checks/85-signals.sh "$variant" before
+  comes_past_keel heirloom
+  is_taken_over "$policy" heirloom 041
 }
 
 after() {
@@ -355,6 +437,8 @@ after() {
   run_fact kill "${squatters[@]}"
   neighbour
   bash checks/85-signals.sh "$variant" after
+  taken_over_during_the_reboot
+  taken_over_during_a_restart_of_the_engine
 }
 
 stranger() {

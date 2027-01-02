@@ -169,7 +169,7 @@ impl Server {
         own.extend(next.into_iter().flat_map(|next| held_ports(look, next)));
         self.ports_are_free(new, &own)?;
         let returning: Vec<Taken> = former.iter().map(Taken::from).chain(held).collect();
-        if returning.is_empty() || !old.is_running() {
+        if returning.is_empty() || !old.is_alive() {
             return Ok(());
         }
         let others = self.busy_beside(&own)?.listening;
@@ -249,7 +249,7 @@ impl Server {
 }
 
 pub(crate) fn holds_its_ports(look: &Look, container: &Watched) -> bool {
-    container.is_running() || is_prepared(look, &container.inspect.typed.state)
+    container.is_alive() || is_prepared(look, &container.inspect.typed.state)
 }
 
 pub(crate) fn held_ports(look: &Look, container: &Watched) -> Vec<Taken> {

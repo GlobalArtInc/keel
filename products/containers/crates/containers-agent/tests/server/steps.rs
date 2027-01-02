@@ -903,3 +903,150 @@ fn a_container_that_ran_when_it_was_taken_over_has_to_go_on_running() {
     assert_eq!(refused, "containers.failed.exited");
     assert_eq!(room.fake.world().running(), ["blog"]);
 }
+
+pub(super) const TAKEN: &str = "blog-01jfz3qk5v8n2m4r6t7w9xy001";
+pub(super) const PARKED: &str = "blog-previous-01jfz3qk5v8n2m4r6t7w9xy001";
+
+pub(super) fn take_over(room: &Room) -> ContainerId {
+    let foreign = room.fake.world().put("blog", |inspect| {
+        alone(inspect);
+        inspect["HostConfig"]["RestartPolicy"] = json!({ "Name": "always" });
+        set_running(inspect, true, 0);
+    });
+    let request = json!({ "op": op(1), "id": foreign, "spec": plain("blog") });
+    let begun = room.server().adopt(&asked(request)).unwrap();
+    assert_eq!(begun, Progress::Going { step: Step::Check });
+    assert_eq!(room.fake.world().names(), [TAKEN, PARKED]);
+    assert_eq!(room.fake.world().running(), [TAKEN]);
+    id(&foreign)
+}
+
+pub(super) fn set_state(room: &Room, name: &str, running: bool) {
+    let mut world = room.fake.world();
+    let id = world.id_of(name);
+    set_running(world.containers.get_mut(&id).unwrap(), running, 0);
+}
+
+fn is_back_as_it_was(room: &Room, foreign: &ContainerId) {
+    let world = room.fake.world();
+    assert_eq!(world.names(), ["blog"]);
+    assert_eq!(world.running(), ["blog"]);
+    let host = &world.containers[foreign.as_str()]["HostConfig"];
+    assert_eq!(host["RestartPolicy"]["Name"], "always");
+    drop(world);
+    assert!(room.server().list().unwrap().missing.is_empty());
+}
+
+#[test]
+fn a_previous_container_started_during_the_check_gets_its_place_back() {
+    for new_runs in [true, false] {
+        let room = shop();
+        let foreign = take_over(&room);
+        set_state(&room, TAKEN, new_runs);
+        set_state(&room, PARKED, true);
+        room.fake.calls();
+        let server = room.server();
+        let begun = server.advance(&op(1), SystemTime::now());
+        let step = Step::UndoStop;
+        assert_eq!(begun.as_ref().unwrap(), &Progress::Going { step });
+        let Outcome::Failed(failure) = finish(&server, &op(1), begun).unwrap() else {
+            panic!("two containers ran, and the change is done");
+        };
+        assert_eq!(failure.key(), "containers.failed.previous_runs");
+        assert_eq!(failure.params()["container"], "blog");
+        let stop = format!("POST containers/{foreign}/stop");
+        assert!(!room.fake.calls().contains(&stop));
+        is_back_as_it_was(&room, &foreign);
+    }
+}
+
+#[test]
+fn a_new_container_does_not_start_while_the_previous_one_cannot_be_stopped() {
+    for (is_refused, why) in [
+        (true, "containers.failed.engine_refused"),
+        (false, "containers.failed.previous_runs"),
+    ] {
+        let room = shop();
+        let foreign = take_over(&room);
+        set_state(&room, TAKEN, false);
+        set_state(&room, PARKED, true);
+        {
+            let mut world = room.fake.world();
+            match is_refused {
+                true => world.refusing = Some(("stop", PARKED.to_owned())),
+                false => world.keeps_running = Some(foreign.to_string()),
+            }
+            world.calls.clear();
+        }
+        let server = room.server();
+        server.recover(SystemTime::now()).unwrap();
+        let begun = server.advance(&op(1), SystemTime::now());
+        assert_eq!(failed(finish(&server, &op(1), begun).unwrap()), why);
+        let calls = room.fake.calls();
+        assert!(calls.contains(&format!("POST containers/{foreign}/stop")));
+        assert!(
+            !calls.iter().any(|call| call.ends_with("/start")),
+            "{calls:?}"
+        );
+        is_back_as_it_was(&room, &foreign);
+    }
+}
+
+#[test]
+fn a_container_is_taken_over_only_when_the_previous_one_is_gone() {
+    let room = shop();
+    take_over(&room);
+    room.fake.world().refusing = Some(("remove", PARKED.to_owned()));
+    let server = room.server();
+    let late = SystemTime::now() + Duration::from_secs(120);
+    let step = Step::Commit;
+    assert_eq!(
+        server.advance(&op(1), late).unwrap(),
+        Progress::Going { step }
+    );
+    for comes_back in [false, true] {
+        set_state(&room, PARKED, comes_back);
+        assert_eq!(key(server.advance(&op(1), late)), "failed.engine_refused");
+        let state = server.update_state(&op(1)).unwrap();
+        assert_eq!(state.step.as_deref(), Some("commit"));
+        let why = state.stuck.unwrap();
+        assert_eq!(why.key(), "containers.failed.engine_refused");
+        assert_eq!(room.fake.world().running(), [TAKEN]);
+        assert_eq!(server.unfinished_changes().unwrap(), [op(1)]);
+    }
+    set_state(&room, PARKED, true);
+    room.fake.world().refusing = None;
+    new_id(server.advance(&op(1), late).map(ended).unwrap());
+    assert_eq!(only_running(&room), TAKEN);
+    assert_eq!(room.fake.world().names(), [TAKEN]);
+}
+
+fn ended(progress: Progress) -> Outcome {
+    match progress {
+        Progress::Finished(outcome) => outcome,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_paused_container_is_stopped_before_the_new_one_starts() {
+    let fails = Some(("start", NEW.to_owned()));
+    for (refusing, left) in [(None, NEW), (fails, OLD)] {
+        let room = shop_on_podman();
+        let old = own(&room);
+        {
+            let mut world = room.fake.world();
+            world.refusing = refusing;
+            let state = &mut world.containers.get_mut(old.as_str()).unwrap()["State"];
+            state["Running"] = json!(false);
+            state["Paused"] = json!(true);
+            state["Status"] = json!("paused");
+            world.calls.clear();
+        }
+        update(&room.server(), 2, &old).unwrap();
+        let first = room.fake.calls().into_iter().take(2);
+        let wanted = ["unpause", "stop"].map(|call| format!("POST containers/{old}/{call}"));
+        assert_eq!(first.collect::<Vec<_>>(), wanted);
+        assert_eq!(only_running(&room), left);
+    }
+}

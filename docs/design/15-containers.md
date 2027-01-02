@@ -815,6 +815,24 @@ as after an update.
 container is stopped, renamed and written into the state; the new one is checked; if it does not
 come up, the previous one returns. The previous one is removed only after a successful check.
 
+Two containers must not write to the same data, so the new container never starts while the previous
+one runs. An engine may start a stopped container by itself: Docker does so with `restart: always`
+when its daemon starts, and on Podman `podman-restart.service` does it at a boot. Therefore
+
+- before the new container starts, also after a reboot in the middle, a previous one that runs is
+  stopped again with its usual grace period; when it cannot be stopped, the change goes back;
+- every look at the new container during its check is one at the previous one too. When that one
+  runs, the new one is stopped, the previous one gets its name back and the change fails with
+  `containers.failed.previous_runs`. During the check a look follows another by about 5 seconds, and
+  for that long the two may run together;
+- an `adopt` is done only when the previous container is stopped and removed. While the engine
+  refuses that, the operation stays open at its last step and tells the reason, and the service
+  tries again;
+- Keel does not change the previous container, so after a way back it has the restart policy it had.
+
+A paused previous container counts as one that runs: it is resumed and stopped, and a way back starts
+it.
+
 ## 12. Formats
 
 The address of an engine request is assembled from checked parts with encoding, and the body comes
@@ -2028,6 +2046,7 @@ the setup command with its service, and files with folders are merged.
 | C12 | `create` twice with one `op`, with a lost answer and with the agent killed in the middle | one container |
 | C13 | Podman next to a KeelVM machine on a bridge; then Docker | the network of the machine is intact with Podman; with Docker the outcome is recorded and the problem is visible |
 | C14 | an own container whose processes signal each other, MariaDB, PostgreSQL and Redis, before and after a reboot; from a container a signal to a process of the server and to another container by the number and by the user numbers alone, and to a process of the server by AppArmor alone; on Podman the text of Podman loaded with the service stopped and then under it. The bare engines too: what they do without Keel, and the profile Keel loads without its two rules against the one Podman loads | the signals inside arrive, a stop ends with 143 and not with 137, the databases answer; no such process, not permitted, refused by AppArmor with a line in the journal, and the target lives each time; under the text of Podman the same running container cannot signal, after the start of the service it can; loaded under the running service, it holds for 35 seconds at most for what `exec` starts, and for the whole container after its next start; Docker needs nothing, and the two profiles are the same |
+| C15 | a container made past Keel with `restart: always` and a volume is taken under management; a reboot, and a restart of the engine, while the new one is checked | one of the two is left and runs, and no two wrote to the volume at once. With Docker the previous one comes back after the restart of the engine, with its restart policy. After a reboot with Podman a short meeting of the two is recorded, not refused: `podman-restart.service` may start the previous one later than the service looked |
 
 ## 22. Applications
 

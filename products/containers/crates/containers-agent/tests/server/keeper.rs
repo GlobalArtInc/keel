@@ -18,6 +18,7 @@ use nix::unistd::geteuid;
 use serde_json::{Value, json};
 
 use super::fake::{Cut, DIGESTS, REMAP, set_running};
+use super::steps::{PARKED, TAKEN, set_state, take_over};
 use super::{Room, asked, create, key, op, own, plain, shop, shop_on_podman, spec};
 
 const FIRST: &str = "magazine-01jfz3qk5v8n2m4r6t7w9xy001";
@@ -373,6 +374,33 @@ fn an_update_checked_during_a_reboot_is_started_and_checked_from_the_beginning()
     driver.round();
     let (_, outcome) = step(&room, 2).unwrap();
     assert!(matches!(outcome, Some(Outcome::Done(_))), "{outcome:?}");
+}
+
+#[test]
+fn a_reboot_during_an_adoption_never_leaves_the_two_containers_running_together() {
+    let room = shop();
+    let foreign = take_over(&room);
+    set_state(&room, TAKEN, false);
+    set_state(&room, PARKED, true);
+    room.fake.calls();
+    boot(&room, "two");
+    let time = Time::default();
+    let mut driver = begin(&room, &time).unwrap().driver();
+    let (say, heard) = channel();
+    let fake = room.fake.clone();
+    let look = move || say.send(fake.world().running()).unwrap();
+    room.fake.world().on_call = Some(("/start", Box::new(look)));
+    driver.round();
+    assert!(heard.recv().unwrap().is_empty());
+    let first = room.fake.calls().into_iter().next();
+    assert_eq!(first, Some(format!("POST containers/{foreign}/stop")));
+    assert_eq!(room.fake.world().running(), [TAKEN]);
+    assert_eq!(step(&room, 1).unwrap(), (Some("check".to_owned()), None));
+    time.pass(Duration::from_secs(70));
+    driver.round();
+    let (_, outcome) = step(&room, 1).unwrap();
+    assert!(matches!(outcome, Some(Outcome::Done(_))), "{outcome:?}");
+    assert_eq!(room.fake.world().names(), [TAKEN]);
 }
 
 #[test]
