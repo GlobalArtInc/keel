@@ -304,7 +304,10 @@ impl Refusal {
 
     fn is_of_the_service(&self) -> bool {
         match self {
-            Self::Closed(error) => error.kind() != io::ErrorKind::NotFound,
+            Self::Closed(error) => !matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ),
             Self::Busy | Self::Silent | Self::Broken(_) | Self::Switching => true,
             _ => false,
         }

@@ -1066,7 +1066,8 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
   itself get the whole 128.
 - A socket that is missing, refuses, breaks or is late, and a request without a place, give `503` with
   `Retry-After: 5`. A stop of `keel serve` ends the answers that are still on their way at once.
-- The log names the mount and what went wrong, never a cookie, a query or a body.
+- The log names the mount and what went wrong, never a cookie, a query or a body. A service that does not run
+  is a line at debug level, since its own journal tells more and every request would repeat it.
 
 Sign-in through an outside service and passkeys need the setting `auth.shell_url`: an `https`
 address, the only source of the return address a provider is given and of the relying party of a
