@@ -21,12 +21,14 @@ const CLEANUP: &str = "cleanup";
 const LOCAL_MILTERS: &str = "non_smtpd_milters";
 const DAEMON_NAME: &str = "milter_macro_daemon_name";
 const DAEMON: &str = "keel-local";
-const SUBMIT: &str = "keel-submit";
+const SUBMIT: [&str; 2] = ["keel-submit", "keel-webmail"];
 const SYSLOG_NAME: &str = "syslog_name";
 const INET: &str = "inet";
-const OF_MAIL_PROGRAMS: [(&str, &str); 2] = [
-    ("submissions", "postfix/keel-submissions"),
-    ("submission", "postfix/keel-submission"),
+const UNIX: &str = "unix";
+const OF_MAIL_PROGRAMS: [(&str, &str, &str); 3] = [
+    ("submissions", INET, "postfix/keel-submissions"),
+    ("submission", INET, "postfix/keel-submission"),
+    ("keel-webmail", UNIX, "postfix/keel-webmail"),
 ];
 const HEADER_CHECKS: &str = "header_checks";
 const ORIGIN: &str = "regexp:/etc/keel-mail-filter/origin";
@@ -185,7 +187,8 @@ impl Wiring {
         }
         if let Some(found) = self.another_of_mail_programs() {
             let detail = format!(
-                "{found} names {SUBMIT} as well, which only the services of keel for the letters of mail programs may do, so a letter that came another way could be signed"
+                "{found} names {} as well, which only the services of keel for the letters of mail programs may do, so a letter that came another way could be signed",
+                SUBMIT.join(" or ")
             );
             return Some(Doubt::new(Reason::OtherService, &detail));
         }
@@ -199,14 +202,14 @@ impl Wiring {
     }
 
     fn another_of_mail_programs(&self) -> Option<String> {
-        let names_it = |value: &str| names(value.as_bytes(), SUBMIT);
+        let names_it = |value: &str| SUBMIT.iter().any(|name| names(value.as_bytes(), name));
         if names_it(&self.value(DAEMON_NAME)) {
             return Some(format!("{DAEMON_NAME} of {MAIN_CF}"));
         }
         let is_another = |entry: &&Entry| {
-            let is_ours = OF_MAIL_PROGRAMS.iter().any(|(name, syslog_name)| {
+            let is_ours = OF_MAIL_PROGRAMS.iter().any(|(name, kind, syslog_name)| {
                 entry.name == *name
-                    && entry.kind == INET
+                    && entry.kind == *kind
                     && entry.option(SYSLOG_NAME) == Some(syslog_name)
             });
             !is_ours && entry.options.iter().any(|(_, value)| names_it(value))
@@ -421,6 +424,8 @@ keel-cleanup/unix/non_smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, 
 keel-cleanup/unix/milter_macro_daemon_name = keel-local
 submission/inet/syslog_name = postfix/keel-submission
 submission/inet/milter_macro_daemon_name = keel-submit
+keel-webmail/unix/syslog_name = postfix/keel-webmail
+keel-webmail/unix/milter_macro_daemon_name = keel-webmail
 ";
 
     fn seen(main: &str, services: &str) -> Option<Reason> {
@@ -457,11 +462,27 @@ submission/inet/milter_macro_daemon_name = keel-submit
             ),
             (
                 Reason::OtherService,
+                with("smtp/inet/milter_macro_daemon_name = keel-webmail"),
+            ),
+            (
+                Reason::OtherService,
                 SERVICES.replace("postfix/keel-submission", "postfix/submission"),
             ),
             (
                 Reason::OtherService,
                 SERVICES.replace("submission/inet/", "submission/unix/"),
+            ),
+            (
+                Reason::OtherService,
+                SERVICES.replace("keel-webmail/unix/", "keel-other/unix/"),
+            ),
+            (
+                Reason::OtherService,
+                SERVICES.replace("keel-webmail/unix/", "keel-webmail/inet/"),
+            ),
+            (
+                Reason::OtherService,
+                SERVICES.replace("postfix/keel-webmail", "postfix/webmail"),
             ),
             (Reason::SenderLine, with("pickup/unix/mail_name = a\u{1}b")),
         ] {

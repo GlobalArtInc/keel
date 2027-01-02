@@ -1,0 +1,28 @@
+[Unit]
+Description=keel webmail: passes the letters of the mail client on to postfix
+Documentation=https://github.com/GlobalArtInc/keel
+Requires=keel-webmail-submit.socket
+After=keel-webmail-submit.socket postfix.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=postfix
+Group=postfix
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --connections-max=16 --exit-idle-time=60s /var/spool/postfix/private/keel-webmail
+WorkingDirectory=/
+UMask=0077
+InaccessiblePaths=-/etc/keel -/run/keel -/run/postgresql
+InaccessiblePaths=-/var/lib/keel -/var/lib/keel-panel-mail -/var/lib/keel-panel-dkim -/var/www
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=@system-service
+MemoryMax=32M
+TasksMax=16

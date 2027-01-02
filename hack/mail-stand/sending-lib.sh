@@ -5,6 +5,9 @@ SENDS=/etc/postfix/keel/submission-ready
 OWN_SENDS=/etc/postfix/keel/own-submission
 PAIR=/etc/ssl/keel/keel-panel-mail.pem
 DROP_IN=/etc/dovecot/conf.d/90-keel-panel.conf
+CLIENT_CONFIG=/etc/keel-webmail
+WAY_OUT=keel-webmail-submit
+SUBMIT_SOCKET=/run/keel-mail/submit.sock
 SILENCE=4000
 WATCH=
 SAID=
@@ -54,12 +57,18 @@ was_silent_for_a_restart() {
 
 knows_the_certificate() { openssl x509 -in "$PAIR" -out work/server.crt; }
 
+as_a_program() {
+  case $2 in
+    unix) as_the_client python3 -I -c "$(<client.py)" "$@" ;;
+    *) python3 -I client.py "$@" ;;
+  esac
+}
 send() {
   local way=$1 login=$2 from=$3
   shift 3
   letter "$1" <<<"${HEADERS:-From: $from}"
   SAID=$(STAND_PASSWORD=${PASSWORD:-${PASSWORDS[$login]:-none}} \
-    python3 -I client.py send "$way" "$login" "$from" "$@" <work/letter 2>&1)
+    as_a_program send "$way" "$login" "$from" "$@" <work/letter 2>&1)
   log "+ $way as $login, from <$from> to $1 and $(($# - 1)) more, letter $NUMBER: $SAID"
 }
 sends() { send "$@" && [[ $SAID == 250* ]]; }
@@ -149,12 +158,26 @@ listens_as_told() {
   listeners
   listeners | grep -q ':465$' && listeners | grep -q ':587$'
 }
+has_a_way_out() {
+  rights "$SUBMIT_SOCKET" 'keel-webmail:keel-webmail 600' && is_running "$WAY_OUT.socket" \
+    && grep -xF "smtp_socket: $SUBMIT_SOCKET" "$CLIENT_CONFIG/config.yaml" \
+    && [ -e "$CLIENT_CONFIG/sends" ] && [ ! -e "$CLIENT_CONFIG/reads-only" ]
+}
+has_no_way_out() {
+  local path
+  for path in "$SUBMIT_SOCKET" "$CLIENT_CONFIG/sends" "/etc/systemd/system/$WAY_OUT.socket" \
+    "/etc/systemd/system/$WAY_OUT.service"; do
+    [ ! -e "$path" ] || { echo "$path is there"; return 1; }
+  done
+  ! systemctl is-active "$WAY_OUT.socket" "$WAY_OUT.service" | grep -x active
+}
+only_reads() { [ -e "$CLIENT_CONFIG/reads-only" ] && ! grep -F smtp_socket "$CLIENT_CONFIG/config.yaml"; }
 has_sending() {
-  [ "$(grep -c 'syslog_name=postfix/keel-' "$MASTER_CF")" = 2 ] && listens_as_told \
-    && [ -e "$SENDS" ] && [ ! -e "$OWN_SENDS" ]
+  [ "$(grep -c 'syslog_name=postfix/keel-' "$MASTER_CF")" = 3 ] && listens_as_told \
+    && [ -e "$SENDS" ] && [ ! -e "$OWN_SENDS" ] && has_a_way_out
 }
 has_no_sending() {
-  ! grep -F keel-submit "$MASTER_CF" && [ ! -e "$SENDS" ]
+  ! grep -F keel-submit "$MASTER_CF" && [ ! -e "$SENDS" ] && has_no_way_out
 }
 works_from_mail_programs() {
   local number=$1

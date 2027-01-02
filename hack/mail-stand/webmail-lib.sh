@@ -12,6 +12,10 @@ JAR=work/browser.jar
 BOX=
 ABOUT=
 
+LETTER_OF_THE_PAGE=work/to-send.json
+PIECE=524288
+UPLOAD=
+
 client_process() { systemctl show --value --property MainPID "$CLIENT"; }
 at_the_panel() { curl -sSk --max-time 45 --resolve "$PANEL:127.0.0.1" "$@"; }
 browse() {
@@ -52,6 +56,61 @@ finds() {
 opens() {
   finds "$1" && is_answered 200 letter "/api/m/$BOX/letter?$ABOUT" \
     && is_answered 200 text "/api/m/$BOX/letter/body?$ABOUT"
+}
+
+as_the_client() {
+  nsenter --target "$(client_process)" --mount --net -- \
+    setpriv --reuid keel-webmail --regid keel-webmail --clear-groups -- "$@"
+}
+writes_at_the_page() {
+  local to=$1 files=${2:-[]} number
+  NUMBER=$((NUMBER + 1))
+  SUBJECT="stand letter $NUMBER"
+  STARTED=$SECONDS
+  LETTER=
+  number=$(openssl rand -base64 16 | tr '+/' '-_' | tr -d '=')
+  jq -cn --arg number "$number" --arg to "$to" --arg subject "$SUBJECT" --argjson uploads "$files" \
+    '{number: $number, to: [{address: $to}], subject: $subject, text: "Written at the page.", uploads: $uploads}' \
+    >"$LETTER_OF_THE_PAGE"
+}
+hands_over() {
+  local wanted=$1
+  from_the_page "$wanted" sent "/api/m/$BOX/send" -H 'Content-Type: application/json' \
+    --data-binary "@$LETTER_OF_THE_PAGE"
+}
+is_sent() {
+  local state=sending tries
+  for tries in 1 2 3 4 5 6; do
+    hands_over 200 && state=$(jq -er .state work/sent.body) || return 1
+    echo "$state after $tries tries"
+    [ "$state" = sending ] || break
+  done
+  [ "$state" = sent ]
+}
+is_sent_from_the_page() { writes_at_the_page "$@" && is_sent && eventually "$PROMPT" arrived; }
+is_not_sent() { hands_over "$1" && jq -e --arg code "$2" '.code == $code' work/sent.body; }
+has_a_copy() {
+  is_answered 200 copies "/api/m/$BOX/letters?folder=Sent" \
+    && [ "$(jq --arg subject "$SUBJECT" '[.letters[] | select(.subject == $subject)] | length' \
+      work/copies.body)" = 1 ]
+}
+came_once() {
+  [ "$(grep -rlxF "Subject: $SUBJECT" "$MAIL"/*/Maildir/new "$MAIL"/*/Maildir/cur | wc -l)" = 1 ]
+}
+uploads() {
+  local file=$1 size received=0 before
+  size=$(stat -c %s "$file") || return 1
+  from_the_page 200 upload "/api/m/$BOX/uploads" -H 'Content-Type: application/json' \
+    --data "$(jq -cn --arg name "${file##*/}" --argjson size "$size" \
+      '{name: $name, type: "application/octet-stream", size: $size}')" || return 1
+  UPLOAD=$(jq -er .upload work/upload.body) || return 1
+  while [ "$received" -lt "$size" ]; do
+    before=$received
+    dd "if=$file" of=work/piece "bs=$PIECE" "skip=$((received / PIECE))" count=1 status=none \
+      && from_the_page 200 upload "/api/m/$BOX/uploads/$UPLOAD?from=$received" \
+        -H 'Content-Type: application/octet-stream' --data-binary @work/piece \
+      && received=$(jq -er .received work/upload.body) && [ "$received" -gt "$before" ] || return 1
+  done
 }
 
 is_away() {

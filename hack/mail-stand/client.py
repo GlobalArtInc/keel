@@ -10,6 +10,7 @@ from pathlib import Path
 
 NAME = "mail.stand.test"
 CERTIFICATE = "work/server.crt"
+SUBMIT = "/run/keel-mail/submit.sock"
 ADDRESSES = {"25": "127.0.0.1", "25-outside": "192.0.2.1"}
 NOBODY = "-"
 
@@ -21,7 +22,17 @@ def trusted():
     return context
 
 
+class OverUnix(smtplib.SMTP):
+    def _get_socket(self, host, port, timeout):
+        line = socket.socket(socket.AF_UNIX)
+        line.settimeout(timeout)
+        line.connect(SUBMIT)
+        return line
+
+
 def connected(way):
+    if way == "unix":
+        return OverUnix(NAME, local_hostname="localhost", timeout=60)
     port = int(way.partition("-")[0])
     if port == 465:
         smtp = smtplib.SMTP_SSL(NAME, port, timeout=60, context=trusted())

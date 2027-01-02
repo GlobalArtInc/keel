@@ -316,7 +316,7 @@ fn prepared(setup: &mut Setup<'_>, has_client: bool) -> Result<(), Fault> {
         false => [DROP_IN_TEXT, DOVECOT_PAIR].concat(),
     };
     let client = match has_client {
-        true => Client::of(setup, has_dovecot)?,
+        true => Client::of(setup, has_dovecot, submission.takes_letters())?,
         false => Client::Absent,
     };
     if setup.is_check() {
@@ -1102,6 +1102,10 @@ fi
     const WEBMAIL: &str = "keel-webmail.service";
     const WEBMAIL_CONFIG: &str = "/etc/keel-webmail/config.yaml";
     const WEBMAIL_READY: &str = "/etc/keel-webmail/ready";
+    const WEBMAIL_SENDS: &str = "/etc/keel-webmail/sends";
+    const WEBMAIL_READS: &str = "/etc/keel-webmail/reads-only";
+    const WAY_OUT: &str = "/etc/systemd/system/keel-webmail-submit.socket";
+    const WAY_OUT_ON: &str = "keel-webmail-submit.socket.active";
     const WEBMAIL_TURNED_OFF: &str = "/etc/keel-webmail/turned-off";
     const INSTALLER: &str = include_str!("../../../../deploy/install.sh");
     const TENTH: &str = "/etc/dovecot/conf.d/10-mail.conf";
@@ -1286,6 +1290,8 @@ fi
                     "write /etc/systemd/system/keel-webmail.service",
                     "write /etc/tmpfiles.d/keel-webmail.conf",
                     "make /run/keel-webmail and /run/keel-mail",
+                    "write /etc/systemd/system/keel-webmail-submit.service",
+                    "write /etc/systemd/system/keel-webmail-submit.socket",
                     "write /etc/dovecot/conf.d/91-keel-panel-webmail.conf",
                     "enable dovecot.service",
                     "start dovecot.service",
@@ -1296,10 +1302,14 @@ fi
                     "enable keel-mail-filter.service",
                     "start keel-mail-filter.service",
                     "write /etc/keel-mail-filter/ready",
+                    "enable keel-webmail-submit.socket",
+                    "write /etc/keel-webmail/was-sending",
+                    "start keel-webmail-submit.socket",
                     "enable keel-webmail.service",
                     "write /etc/keel-webmail/was-on",
                     "start keel-webmail.service",
                     "write /etc/keel-webmail/ready",
+                    "write /etc/keel-webmail/sends",
                 ],
                 "refusal": null,
             })
@@ -1321,6 +1331,8 @@ reload postfix.service
 postqueue -f
 enable keel-mail-filter.service
 start keel-mail-filter.service
+enable keel-webmail-submit.socket
+start keel-webmail-submit.socket
 enable keel-webmail.service
 start keel-webmail.service
 ";
@@ -1347,6 +1359,8 @@ start keel-webmail.service
             (WEBMAIL_DROP_IN, 0o644),
             (WEBMAIL_CONFIG, 0o640),
             (WEBMAIL_READY, 0o644),
+            (WEBMAIL_SENDS, 0o644),
+            (WAY_OUT, 0o644),
         ] {
             let found = fs::metadata(room.path(path)).unwrap().mode();
             assert_eq!(found & 0o7777, mode, "{path}");
@@ -1477,7 +1491,7 @@ start keel-webmail.service
         assert!(said.iter().any(|line| line.contains(note)), "{said:?}");
         assert!(room.path("dovecot.service.active").exists());
         let log = room.read("log");
-        let end = "restart dovecot.service\nstart dovecot.service\nsystemd-tmpfiles --create /etc/tmpfiles.d/keel-webmail.conf\nstart dovecot.service\nreload postfix.service\npostqueue -f\nenable keel-mail-filter.service\nstart keel-mail-filter.service\nenable keel-webmail.service\nstart keel-webmail.service\n";
+        let end = "restart dovecot.service\nstart dovecot.service\nsystemd-tmpfiles --create /etc/tmpfiles.d/keel-webmail.conf\nstart dovecot.service\nreload postfix.service\npostqueue -f\nenable keel-mail-filter.service\nstart keel-mail-filter.service\nenable keel-webmail-submit.socket\nstart keel-webmail-submit.socket\nenable keel-webmail.service\nstart keel-webmail.service\n";
         assert!(log.ends_with(end), "{log}");
         assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
     }
@@ -1772,10 +1786,18 @@ start keel-webmail.service
             room.run(TURN_ON).unwrap();
             assert_eq!(
                 room.read("log"),
-                "restart dovecot.service\npostqueue -f\n",
+                "restart dovecot.service\npostqueue -f\ndisable keel-webmail-submit.socket\nstop keel-webmail-submit.socket\n",
                 "{way}"
             );
-            for gone in [WEBMAIL_DROP_IN, WEBMAIL_READY, &enabled, &active] {
+            for gone in [
+                WEBMAIL_DROP_IN,
+                WEBMAIL_READY,
+                WEBMAIL_SENDS,
+                WAY_OUT,
+                WAY_OUT_ON,
+                &enabled,
+                &active,
+            ] {
                 assert!(!room.path(gone).exists(), "{way}: {gone}");
             }
             assert!(room.path(WEBMAIL_TURNED_OFF).exists(), "{way}");
@@ -1789,10 +1811,75 @@ start keel-webmail.service
             }
             room.put(&enabled, "");
             room.run(APPLY).unwrap();
-            for back in [WEBMAIL_DROP_IN, WEBMAIL_READY, &active] {
+            for back in [
+                WEBMAIL_DROP_IN,
+                WEBMAIL_READY,
+                WEBMAIL_SENDS,
+                WAY_OUT,
+                WAY_OUT_ON,
+                &active,
+            ] {
                 assert!(room.path(back).exists(), "{way}: {back}");
             }
             assert!(!room.path(WEBMAIL_TURNED_OFF).exists(), "{way}");
+            assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+        }
+    }
+
+    #[test]
+    fn a_way_out_that_was_turned_off_stays_off_and_the_mailboxes_are_only_read() {
+        let (enabled, masked) = (
+            "keel-webmail-submit.socket.enabled",
+            "keel-webmail-submit.socket.masked",
+        );
+        let client = [format!("{WEBMAIL}.enabled"), format!("{WEBMAIL}.active")];
+        for way in ["disabled", "masked"] {
+            let room = Room::with_mail();
+            room.run(APPLY).unwrap();
+            for state in [enabled, WAY_OUT_ON] {
+                room.remove(state);
+            }
+            if way == "masked" {
+                room.put(masked, "");
+                room.remove(WAY_OUT);
+                symlink("/dev/null", room.path(WAY_OUT)).unwrap();
+            }
+            room.put("log", "");
+            let only_reads = || {
+                for gone in [enabled, WAY_OUT_ON, WEBMAIL_SENDS] {
+                    assert!(!room.path(gone).exists(), "{way}: {gone}");
+                }
+                for there in [WEBMAIL_READS, WEBMAIL_READY, SENDS, &client[1]] {
+                    assert!(room.path(there).exists(), "{way}: {there}");
+                }
+                assert!(!room.read(WEBMAIL_CONFIG).contains("smtp_socket"), "{way}");
+                assert_eq!(room.json()["changes"], json!([]), "{way}");
+            };
+            room.run(TURN_ON).unwrap();
+            assert_eq!(room.read("log"), "restart keel-webmail.service\n", "{way}");
+            only_reads();
+
+            for state in &client {
+                room.remove(state);
+            }
+            room.run(APPLY).unwrap();
+            room.put(&client[0], "");
+            room.run(APPLY).unwrap();
+            only_reads();
+
+            if way == "masked" {
+                room.remove(masked);
+                room.remove(WAY_OUT);
+                room.run(TURN_ON).unwrap();
+                only_reads();
+            }
+            room.put(enabled, "");
+            room.run(APPLY).unwrap();
+            for back in [WAY_OUT, WAY_OUT_ON, WEBMAIL_SENDS] {
+                assert!(room.path(back).exists(), "{way}: {back}");
+            }
+            assert!(!room.path(WEBMAIL_READS).exists(), "{way}");
+            assert!(room.read(WEBMAIL_CONFIG).contains("smtp_socket: "), "{way}");
             assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
         }
     }
@@ -1807,19 +1894,20 @@ start keel-webmail.service
             room.json_by(without)["changes"],
             json!([
                 "remove /etc/keel-webmail/ready",
+                "remove /etc/keel-webmail/sends",
                 "remove /etc/dovecot/conf.d/91-keel-panel-webmail.conf",
                 "restart dovecot.service",
             ])
         );
         room.run_by(without, APPLY).unwrap();
-        for gone in [WEBMAIL_DROP_IN, WEBMAIL_READY] {
+        for gone in [WEBMAIL_DROP_IN, WEBMAIL_READY, WEBMAIL_SENDS] {
             assert!(!room.path(gone).exists(), "{gone}");
         }
         assert_eq!(room.read("log"), "restart dovecot.service\npostqueue -f\n");
         assert_eq!(room.run_by(without, APPLY).unwrap(), ["nothing to change"]);
 
         room.run(APPLY).unwrap();
-        for back in [WEBMAIL_DROP_IN, WEBMAIL_READY] {
+        for back in [WEBMAIL_DROP_IN, WEBMAIL_READY, WEBMAIL_SENDS] {
             assert!(room.path(back).exists(), "{back}");
         }
     }
@@ -1911,8 +1999,19 @@ start keel-webmail.service
                     "reload postfix.service",
                     "disable keel-mail-filter.service",
                     "stop keel-mail-filter.service",
+                    "remove /etc/keel-webmail/ready",
+                    "write /etc/keel-webmail/config.yaml",
+                    "remove /etc/keel-webmail/was-sending",
+                    "disable keel-webmail-submit.socket",
+                    "stop keel-webmail-submit.socket",
+                    "remove /etc/systemd/system/keel-webmail-submit.socket",
+                    "remove /etc/systemd/system/keel-webmail-submit.service",
                     "write /etc/postfix/keel/own-submission",
                     "write /etc/keel-mail-filter/own-filter",
+                    "restart keel-webmail.service",
+                    "write /etc/keel-webmail/ready",
+                    "remove /etc/keel-webmail/sends",
+                    "write /etc/keel-webmail/reads-only",
                 ];
                 assert_eq!(answer["notes"][0]["key"], "own_filter");
                 assert_eq!(answer["refusal"], Value::Null);
@@ -1933,13 +2032,23 @@ start keel-webmail.service
                 );
             }
             assert_eq!(room.read(MASTER_CF), left);
-            let off = "disable keel-mail-filter.service\nstop keel-mail-filter.service\n";
+            let off = "disable keel-mail-filter.service\nstop keel-mail-filter.service\ndisable keel-webmail-submit.socket\nstop keel-webmail-submit.socket\nrestart keel-webmail.service\n";
             let off = if is_filter { off } else { "" };
             assert_eq!(room.read("log"), format!("reload postfix.service\n{off}"));
             assert!(!room.path(READY).exists());
             assert_eq!(room.path(OWN_FILTER).exists(), is_filter);
             assert_eq!(room.path(OWN_SENDS).exists(), is_filter);
             assert_eq!(room.path(SENDS).exists(), !is_filter);
+            for (path, is_there) in [
+                (WEBMAIL_SENDS, !is_filter),
+                (WAY_OUT, !is_filter),
+                (WAY_OUT_ON, !is_filter),
+                (WEBMAIL_READS, is_filter),
+            ] {
+                assert_eq!(room.path(path).exists(), is_there, "{path}");
+            }
+            let sends = room.read(WEBMAIL_CONFIG).contains("smtp_socket: ");
+            assert_eq!(sends, !is_filter);
 
             let before = room.files();
             let again = room.run(APPLY);
@@ -2004,7 +2113,10 @@ start keel-webmail.service
         room.put("postfix.service.active", "");
         room.put("log", "");
         room.run(APPLY).unwrap();
-        assert_eq!(room.read("log"), "reload postfix.service\n");
+        assert_eq!(
+            room.read("log"),
+            "reload postfix.service\ndisable keel-webmail-submit.socket\nstop keel-webmail-submit.socket\nrestart keel-webmail.service\n"
+        );
         assert!(room.path(OWN_FILTER).exists());
     }
 
@@ -2270,9 +2382,9 @@ start keel-webmail.service
         let room = Room::with_mail();
         room.run(APPLY).unwrap();
         let sends = room.read(MASTER_CF);
-        let both: Vec<&str> = SERVICES.split_inclusive("keel-submit\n").collect();
-        let [first, second] = both[..] else {
-            panic!("{both:?}");
+        let all: Vec<&str> = SERVICES.split_inclusive("keel-submit\n").collect();
+        let [first, second, third] = all[..] else {
+            panic!("{all:?}");
         };
         room.put(MASTER_CF, &sends.replace(first, "#submissions inet\n"));
         for (port, is_taken) in [("024B", false), ("01D1", true)] {
@@ -2284,6 +2396,7 @@ start keel-webmail.service
             let wired = room.read(MASTER_CF);
             assert_eq!(wired.contains(first), !is_taken, "{wired}");
             assert_eq!(wired.contains(second), !is_taken, "{wired}");
+            assert_eq!(wired.contains(third), !is_taken, "{wired}");
             assert_eq!(room.path(OWN_SENDS).exists(), is_taken);
             room.put(MASTER_CF, &wired.replace(first, ""));
         }

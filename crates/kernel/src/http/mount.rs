@@ -7,11 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, BodyDataStream, Bytes, to_bytes};
+use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{
-    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST,
-    LOCATION, RETRY_AFTER, SET_COOKIE,
+    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
+    COOKIE, HOST, LOCATION, RETRY_AFTER, SET_COOKIE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, request, response};
 use axum::response::Response;
@@ -35,6 +35,9 @@ use super::{Readiness, Shared};
 
 const PLACES: usize = 480;
 const PLACES_PER_ADDRESS: usize = 128;
+const SMALL: usize = 64 * 1024;
+const LARGE_PLACES: usize = 32;
+const LARGE_PLACES_PER_ADDRESS: usize = 8;
 const METHODS: [Method; 3] = [Method::GET, Method::HEAD, Method::POST];
 const ALLOWED: &str = "GET, HEAD, POST";
 const AGAIN_AFTER: &str = "5";
@@ -100,6 +103,7 @@ pub struct Mount {
 #[derive(Clone, Copy, Debug)]
 struct Patience {
     body: Duration,
+    large_body: Duration,
     connect: Duration,
     answer: Duration,
     silence: Duration,
@@ -107,6 +111,7 @@ struct Patience {
 
 const PATIENCE: Patience = Patience {
     body: Duration::from_secs(10),
+    large_body: Duration::from_secs(30),
     connect: Duration::from_secs(2),
     answer: Duration::from_secs(35),
     silence: Duration::from_secs(60),
@@ -125,7 +130,13 @@ pub(super) struct Mounted {
     trusted: Arc<[IpNet]>,
     readiness: Arc<Readiness>,
     seats: Seats,
+    large: Seats,
     patience: Patience,
+}
+
+struct Held {
+    bytes: Bytes,
+    _place: Arc<Seat>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -195,6 +206,7 @@ impl Mounted {
             trusted: state.options.trusted_proxies.as_slice().into(),
             readiness: state.readiness.clone(),
             seats: Seats::shrinking(PLACES, PLACES_PER_ADDRESS),
+            large: Seats::new(LARGE_PLACES, LARGE_PLACES_PER_ADDRESS),
             patience: PATIENCE,
         }
     }
@@ -271,10 +283,7 @@ impl Mounted {
         visitor: Visitor,
         body: Body,
     ) -> Result<(Response<Incoming>, Line), Refusal> {
-        let body = timeout(self.patience.body, to_bytes(body, self.mount.body_limit))
-            .await
-            .map_err(|_| Refusal::TooSlow)?
-            .map_err(|_| Refusal::TooLarge)?;
+        let (body, _place) = self.taken(&head, &visitor, body).await?;
         let request = self.mount.passed_on(&head, visitor, body)?;
         let stream = timeout(self.patience.connect, self.connected())
             .await
@@ -285,6 +294,29 @@ impl Mounted {
             .map_err(|_| Refusal::Silent)?
             .map_err(Refusal::Broken)?;
         Ok((answer, line))
+    }
+
+    async fn taken(
+        &self,
+        head: &request::Parts,
+        visitor: &Visitor,
+        body: Body,
+    ) -> Result<(Bytes, Option<Arc<Seat>>), Refusal> {
+        let length = length_of(&head.headers);
+        if length.is_some_and(|length| length > self.mount.body_limit) {
+            return Err(Refusal::TooLarge);
+        }
+        let Some(length) = length.filter(|length| *length > SMALL) else {
+            let limit = length.unwrap_or(SMALL).min(self.mount.body_limit);
+            return Ok((read(body, limit, self.patience.body).await?, None));
+        };
+        let place = self.large.seat(visitor.address).ok_or(Refusal::Full)?;
+        let place = Arc::new(place);
+        let bytes = Bytes::from_owner(Held {
+            bytes: read(body, length, self.patience.large_body).await?,
+            _place: place.clone(),
+        });
+        Ok((bytes, Some(place)))
     }
 
     async fn connected(&self) -> Result<UnixStream, Refusal> {
@@ -310,6 +342,12 @@ impl Mounted {
             true => Ok(owner),
             false => Err(Refusal::Unowned(owner)),
         }
+    }
+}
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
     }
 }
 
@@ -510,10 +548,37 @@ async fn serve(State(mounted): State<Mounted>, request: Request) -> Response {
     })
 }
 
+async fn read(body: Body, limit: usize, patience: Duration) -> Result<Bytes, Refusal> {
+    let reading = async {
+        let mut chunks = body.into_data_stream();
+        let mut bytes = Vec::<u8>::new();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|_| Refusal::TooLarge)?;
+            if chunk.len() > limit - bytes.len() {
+                return Err(Refusal::TooLarge);
+            }
+            if bytes.is_empty() {
+                bytes.reserve_exact(limit);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes.into())
+    };
+    timeout(patience, reading)
+        .await
+        .map_err(|_| Refusal::TooSlow)?
+}
+
 async fn stopping(drained: &mut watch::Receiver<bool>) {
     if drained.wait_for(|is_draining| *is_draining).await.is_err() {
         tracing::debug!("the kernel is gone, so its mounts stop");
     }
+}
+
+fn length_of(headers: &HeaderMap) -> Option<usize> {
+    let mut lengths = headers.get_all(CONTENT_LENGTH).iter();
+    let length = lengths.next().filter(|_| lengths.next().is_none());
+    length?.to_str().ok()?.parse().ok()
 }
 
 fn end_to_end(
@@ -565,6 +630,7 @@ fn name_of(cookie: &[u8]) -> &[u8] {
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
 
+    use axum::body::to_bytes;
     use axum::extract::ConnectInfo;
     use tempfile::TempDir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -573,7 +639,7 @@ mod tests {
 
     use super::*;
 
-    const LIMIT: usize = 64;
+    const LIMIT: usize = 512 * 1024;
     const SOON: Duration = Duration::from_millis(200);
     const LONG: Duration = Duration::from_secs(20);
     const PEER: [u8; 4] = [203, 0, 113, 7];
@@ -581,6 +647,7 @@ mod tests {
     const OPEN: &str = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\ndata:1\r\n";
     const QUICK: Patience = Patience {
         body: LONG,
+        large_body: LONG,
         connect: LONG,
         answer: LONG,
         silence: LONG,
@@ -615,6 +682,7 @@ mod tests {
                     trusted: [IpNet::from(IpAddr::from([10, 0, 0, 1]))].into(),
                     readiness: Readiness::new(),
                     seats: Seats::new(4, 2),
+                    large: Seats::new(LARGE_PLACES, LARGE_PLACES_PER_ADDRESS),
                     patience,
                 },
                 _folder: folder,
@@ -676,6 +744,28 @@ mod tests {
     fn get(uri: &str, headers: &[(&str, &str)]) -> Request {
         let headers = [&[("host", "panel.example:1500")][..], headers].concat();
         from(PEER, uri, &headers, Body::empty())
+    }
+
+    fn post(peer: [u8; 4], length: Option<usize>, body: Body) -> Request {
+        let length = length.map(|length| length.to_string());
+        let mut headers = vec![("host", "a.example")];
+        headers.extend(
+            length
+                .iter()
+                .map(|length| ("content-length", length.as_str())),
+        );
+        let mut request = from(peer, "/beside/act", &headers, body);
+        *request.method_mut() = Method::POST;
+        request
+    }
+
+    async fn is_freed(seats: &Seats) {
+        let is_free = async {
+            while seats.seat(PEER.into()).is_none() {
+                tokio::task::yield_now().await;
+            }
+        };
+        timeout(LONG, is_free).await.expect("a free place");
     }
 
     fn lines(asked: &str) -> Vec<&str> {
@@ -992,18 +1082,113 @@ mod tests {
             body: SOON,
             ..QUICK
         });
-        let post = |body: Body| {
-            let mut request = from(PEER, "/beside/act", &[("host", "a.example")], body);
-            *request.method_mut() = Method::POST;
-            request
-        };
-        let (answer, asked, _stream) = stub.told(post("x".repeat(LIMIT).into()), WHOLE).await;
+        let text = |length: usize| Body::from("x".repeat(length));
+        for (told, length) in [
+            (None, SMALL),
+            (Some(SMALL), SMALL),
+            (Some(SMALL + 1), SMALL + 1),
+            (Some(LIMIT), LIMIT),
+        ] {
+            let request = post(PEER, told, text(length));
+            let (answer, asked, _stream) = stub.told(request, WHOLE).await;
+            assert_eq!(answer.status(), StatusCode::OK);
+            let (_, body) = asked.split_once("\r\n\r\n").expect("a body");
+            assert_eq!(body.len(), length);
+        }
+        let never = || Body::from_stream(stream::pending::<io::Result<Bytes>>());
+        for (told, body) in [
+            (None, text(SMALL + 1)),
+            (Some(SMALL + 1), text(SMALL + 2)),
+            (Some(LIMIT + 1), never()),
+        ] {
+            let answer = stub.ask(post(PEER, told, body)).await;
+            is_refused(&answer, StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let late = stub.ask(post(PEER, None, never())).await;
+        is_refused(&late, StatusCode::REQUEST_TIMEOUT);
+        let stub = Stub::new(Patience {
+            large_body: SOON,
+            ..QUICK
+        });
+        let late = stub.ask(post(PEER, Some(LIMIT), never())).await;
+        is_refused(&late, StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn a_body_that_comes_by_the_byte_holds_no_buffer_it_came_in() {
+        struct Buffer {
+            bytes: Vec<u8>,
+            _held: Arc<()>,
+        }
+        impl AsRef<[u8]> for Buffer {
+            fn as_ref(&self) -> &[u8] {
+                &self.bytes
+            }
+        }
+        let held = Arc::new(());
+        let buffers = held.clone();
+        let chunks = stream::iter(0..SMALL).map(move |_| {
+            assert_eq!(Arc::strong_count(&buffers), 2, "an earlier buffer is held");
+            let buffer = Bytes::from_owner(Buffer {
+                bytes: vec![b'x'; 8192],
+                _held: buffers.clone(),
+            });
+            Ok::<_, io::Error>(buffer.slice(..1))
+        });
+        let read = read(Body::from_stream(chunks), SMALL, LONG).await;
+        assert_eq!(read.expect("a body").len(), SMALL);
+        assert_eq!(Arc::strong_count(&held), 1);
+    }
+
+    #[tokio::test]
+    async fn large_bodies_have_places_of_their_own_until_their_answers_begin() {
+        let mut stub = Stub::new(QUICK);
+        stub.mounted.seats = Seats::new(PLACES, PLACES_PER_ADDRESS);
+        let near = |last: usize| [198, 51, 100, u8::try_from(last).expect("a byte")];
+        let large = |from| post(from, Some(SMALL + 1), "x".repeat(SMALL + 1).into());
+        let router: Router = stub.mounted.clone().routes();
+        let mut asked = Vec::new();
+        for number in 0..LARGE_PLACES {
+            let from = near(number / LARGE_PLACES_PER_ADDRESS);
+            let asking = tokio::spawn(router.clone().oneshot(large(from)));
+            let mut stream = stub.accept().await;
+            heard(&mut stream).await;
+            asked.push((asking, stream));
+        }
+        for from in [near(0), PEER] {
+            is_refused(
+                &stub.ask(large(from)).await,
+                StatusCode::SERVICE_UNAVAILABLE,
+            );
+        }
+        let (small, ..) = stub.told(get("/beside", &[]), WHOLE).await;
+        assert_eq!(small.status(), StatusCode::OK);
+
+        let (answered, mut stream) = asked.pop().expect("a request");
+        stream.write_all(OPEN.as_bytes()).await.expect("written");
+        let answer = answered.await.expect("it ends").expect("an answer");
         assert_eq!(answer.status(), StatusCode::OK);
-        assert!(asked.ends_with(&"x".repeat(LIMIT)), "{asked}");
-        let answer = stub.ask(post("x".repeat(LIMIT + 1).into())).await;
-        is_refused(&answer, StatusCode::PAYLOAD_TOO_LARGE);
-        let never = Body::from_stream(stream::pending::<io::Result<Bytes>>());
-        is_refused(&stub.ask(post(never)).await, StatusCode::REQUEST_TIMEOUT);
+        is_freed(&stub.mounted.large).await;
+        let (broken, _stream) = asked.pop().expect("a request");
+        let _again = stub.mounted.large.seat(PEER.into()).expect("its place");
+        broken.abort();
+        is_freed(&stub.mounted.large).await;
+    }
+
+    #[tokio::test]
+    async fn a_large_body_the_service_does_not_read_keeps_its_place() {
+        let mut stub = Stub::new(QUICK);
+        stub.mounted.large = Seats::new(1, 1);
+        let request = post(PEER, Some(LIMIT), "x".repeat(LIMIT).into());
+        let (answer, _stream) = tokio::join!(stub.ask(request), async {
+            let mut stream = stub.accept().await;
+            stream.write_all(OPEN.as_bytes()).await.expect("written");
+            stream
+        });
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert!(stub.mounted.large.seat(PEER.into()).is_none());
+        drop(answer);
+        is_freed(&stub.mounted.large).await;
     }
 
     #[tokio::test]

@@ -291,6 +291,7 @@ prepares them again. The same goes for what `keel vm setup` did with `--product 
 | `keel-link.service` | `keel` | `keel link`, on a node of a cluster alone: the link to its panel; off until `keel agent enroll` |
 | `keel-mail-filter.service` | `keel-mail-filter` | rspamd with the configuration of keel: the signer of the mail the programs of the server send; off until `keel panel setup mail` |
 | `keel-webmail.service` | `keel-webmail` | `keel panel webmail`: shows the mailboxes of the server in the browser, behind `/webmail` of the panel; has no network; off until `keel panel setup mail` |
+| `keel-webmail-submit.socket`, `keel-webmail-submit.service` | `postfix` | `systemd-socket-proxyd`: passes the letters of `keel-webmail` on to postfix; written by `keel panel setup mail` |
 | `keel-vm-guests.service` | root | nothing while the server is up; when it goes down, `keel vm shutdown`, which asks the guests of KeelVM to shut down; off until `keel vm setup` |
 
 After the installer exits, `keel privileged` is the only process of keel running as root, which
@@ -504,7 +505,7 @@ keel does not sign that mail; once the filter is gone, `keel panel setup mail` w
 command refuses, the installation goes on: the mail is received, mail programs may be unable to send, what
 the server sends is unsigned, and the report says so. On a server an earlier release
 prepared the row Mail of the components turns unfinished after an update, and its button does the same.
-The command also turns on `keel-webmail.service`, with which the owner of a mailbox reads it in the browser
+The command also turns on `keel-webmail.service`, with which the owner of a mailbox reads it and writes in the browser
 under `/webmail` of the address of the panel ("The mailboxes in the browser" in the same document).
 `hack/panel-vm.sh install`
 runs the installer on a clean machine and checks every package, unit and root, and that
@@ -1073,7 +1074,7 @@ mail alone is taken out of postfix, together with `keel-mail-filter.service`, `/
 `systemctl unmask rspamd.service` gives it back. `--purge` also removes the keys in
 `/var/lib/keel-panel-dkim` and the user `keel-mail-filter`.
 
-The mail client of the browser goes as well: `keel-webmail.service`, `/etc/keel-webmail`, its line in
+The mail client of the browser goes as well: `keel-webmail.service`, `keel-webmail-submit.socket` and `.service`, `/etc/keel-webmail`, its line in
 `/etc/tmpfiles.d` and `/etc/dovecot/conf.d/91-keel-panel-webmail.conf`, after which dovecot is restarted; the
 letters stay where they are. `--purge` also removes `/var/lib/keel-webmail` and the user `keel-webmail`.
 

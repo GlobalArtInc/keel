@@ -45,16 +45,16 @@ sending installs keel of this tree: who may send from a mail program, over 465 a
 address, and what the setup does beside a submission of somebody else: see sending.sh.
 
 submit installs keel of this tree with the products dns and panel: which letters of a mail program are
-signed, which From is refused, how many recipients an hour a mailbox has, and what happens while the
-signer or dovecot is away: see submit.sh.
+signed, which From is refused, how many recipients an hour a mailbox has, the same for a letter written at
+/webmail, and what happens while the signer or dovecot is away: see submit.sh.
 
 sending-update installs keel $SENDS_NOTHING, a release whose mailboxes only receive, or the one
 \$STAND_BEFORE names, updates it as update does and finishes the row Mail: see sending-update.sh.
 
-webmail installs keel of this tree and reads a mailbox through /webmail of the panel: what reaches the mail
-client and what comes back, what its process may touch, what goes on while it is stopped, and what is there
-after a reboot of the machine: see webmail.sh. Before the reboot a person signs in to it in Chromium, Firefox
-and WebKit of this machine, which needs the dependencies of frontend/, those browsers of playwright and the
+webmail installs keel of this tree, reads a mailbox through /webmail of the panel and sends from there: what
+reaches the mail client and what comes back, who reaches the socket it sends over, what its process may touch, what goes on while it is stopped, and what is there
+after a reboot of the machine: see webmail.sh. Before the reboot a person signs in to it, reads a letter and
+sends one with a file in Chromium, Firefox and WebKit of this machine, which needs the dependencies of frontend/, those browsers of playwright and the
 name mail.stand.test for 127.0.0.1: see frontend/e2e/webmail/client.spec.ts.
 
 webmail-update installs keel $READS_NOTHING, a release whose mailboxes are not read in the browser, or the one
@@ -202,11 +202,11 @@ if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
 fi
 inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
 if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
-  browsers="a person who reads a letter in Chromium, Firefox and WebKit and follows its link"
+  browsers="a person who reads a letter in Chromium, Firefox and WebKit, follows its link and sends one with a file"
   if [ -z "$refused" ]; then
-    ok W5 "$browsers" "sees both, and the policies refuse nothing"
+    ok W5 "$browsers" "it all works, and the policies refuse nothing"
   else
-    fail W5 "$browsers" "does not; see the transcript"
+    fail W5 "$browsers" "it does not; see the transcript"
   fi >>"$OUT/results.txt"
 fi
 if [ -z "$finished" ]; then
