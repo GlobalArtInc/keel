@@ -269,8 +269,11 @@ test('an answer in parts is refused, and where it is not a part holds the panel'
   page,
   browserName,
 }) => {
-  const refused = await page.goto(OF_PARTS);
-  expect(refused?.status()).toBe(503);
+  const refused = await page.request.get(OF_PARTS);
+  expect(refused.status()).toBe(503);
+  await page.goto(OF_PARTS).catch((error: unknown) => {
+    expect(browserName, String(error)).toBe('firefox');
+  });
   expect(await page.evaluate(() => 'hostile' in globalThis)).toBe(false);
   if (browserName === 'webkit') {
     await page.goto(`${UNBOUND}${OF_PARTS}`, { waitUntil: 'commit' });
