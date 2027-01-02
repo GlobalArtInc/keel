@@ -761,7 +761,9 @@ and gets the same answers. What differs is the way, since it has no network:
   and then `keel panel setup mail`. The client then only reads, and mail programs send on. The setup keeps both
   units up to date and does not enable the socket again, which `/etc/keel-webmail/was-sending` tells it, as
   `was-on` does for the client; a masked socket counts as turned off too. `systemctl enable
-  keel-webmail-submit.socket` and the setup after it bring the sending back.
+  keel-webmail-submit.socket` and the setup after it bring the sending back. A masked socket first needs
+  `systemctl unmask keel-webmail-submit.socket` and `keel panel setup mail`, which writes the units anew, and
+  only then the enabling and the setup once more.
 - The client keeps an attached file in `/var/lib/keel-webmail` while the letter is written. It comes in pieces of
   512 KiB, up to 35 000 000 bytes for a letter, which fit into the 50 MB postfix takes. The numbers of sent
   letters stay there for 24 hours, so a request that is repeated sends nothing twice.
