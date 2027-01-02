@@ -1,0 +1,13 @@
+[Unit]
+Description=keel webmail: takes the letters of the mail client
+Documentation=https://github.com/GlobalArtInc/keel
+
+[Socket]
+ListenStream=/run/keel-mail/submit.sock
+SocketUser=keel-webmail
+SocketGroup=keel-webmail
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -11,7 +11,7 @@ pub static WEBMAIL: keel::Mount = keel::Mount {
     path: "/webmail",
     socket: "/run/keel-webmail/http.sock",
     cookies: &["__Host-keel_mail", "__Host-keel_mail_known"],
-    body_limit: 64 * 1024,
+    body_limit: 512 * 1024,
 };
 
 const LOGO: &str = "product.panel.logo";

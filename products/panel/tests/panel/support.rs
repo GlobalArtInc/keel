@@ -173,7 +173,9 @@ impl Site {
         fs::write(postfix.join("submission-ready"), "").expect("the mark of a set up submission");
         let webmail = dir.path().join("system/etc/keel-webmail");
         fs::create_dir_all(&webmail).expect("the directory of the client");
-        fs::write(webmail.join("ready"), "").expect("the mark of a client that is set up");
+        for mark in ["ready", "sends"] {
+            fs::write(webmail.join(mark), "").expect("a mark of a client that is set up");
+        }
         let site = Self { dir };
         fs::write(site.path("passwd"), "root:x:0:0:root:/root:/bin/sh\n").expect("passwd");
         fs::write(site.path("group"), "root:x:0:\n").expect("group");

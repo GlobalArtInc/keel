@@ -81,6 +81,12 @@ const MAIL_MARKS: &[&[&str]] = &[
     ],
     #[cfg(feature = "webmail")]
     &["etc/keel-webmail/ready", "etc/keel-webmail/turned-off"],
+    #[cfg(feature = "webmail")]
+    &[
+        "etc/keel-webmail/sends",
+        "etc/keel-webmail/reads-only",
+        "etc/keel-webmail/turned-off",
+    ],
 ];
 
 #[derive(Default)]

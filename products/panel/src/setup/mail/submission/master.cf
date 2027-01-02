@@ -59,3 +59,37 @@ submission inet n       -       n       -       -       smtpd
   -o { milter_mail_macros = i {auth_type} {auth_authen} {auth_author} {mail_addr} {mail_host} {mail_mailer} }
   -o cleanup_service_name=keel-submit-cleanup
   -o milter_macro_daemon_name=keel-submit
+keel-webmail unix -   -       n       -       10      smtpd
+  -o syslog_name=postfix/keel-webmail
+  -o smtpd_tls_wrappermode=no
+  -o smtpd_tls_security_level=none
+  -o smtpd_tls_auth_only=no
+  -o smtpd_discard_ehlo_keywords=
+  -o smtpd_discard_ehlo_keyword_address_maps=
+  -o smtpd_upstream_proxy_protocol=
+  -o smtpd_client_connection_count_limit=0
+  -o smtpd_sasl_auth_enable=yes
+  -o smtpd_sasl_exceptions_networks=
+  -o smtpd_sasl_type=dovecot
+  -o smtpd_sasl_path=private/keel-auth
+  -o smtpd_sasl_security_options=noanonymous
+  -o smtpd_sasl_tls_security_options=noanonymous
+  -o smtpd_sender_login_maps=texthash:/etc/postfix/keel/keel-panel-senders
+  -o smtpd_null_access_lookup_key=<>
+  -o smtpd_delay_reject=yes
+  -o smtpd_client_restrictions=permit_sasl_authenticated,reject
+  -o smtpd_helo_restrictions=
+  -o smtpd_sender_restrictions=check_sender_access,inline:{<>=REJECT},reject_authenticated_sender_login_mismatch,permit_sasl_authenticated,reject
+  -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
+  -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject
+  -o smtpd_authorized_xclient_hosts=
+  -o smtpd_authorized_xforward_hosts=
+  -o smtpd_command_filter=regexp:/etc/keel-mail-filter/recipients
+  -o { smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=tempfail } }
+  -o smtpd_milter_maps=
+  -o smtpd_proxy_filter=
+  -o receive_override_options=
+  -o { milter_connect_macros = j {daemon_name} {daemon_addr} v _ }
+  -o { milter_mail_macros = i {auth_type} {auth_authen} {auth_author} {mail_addr} {mail_host} {mail_mailer} }
+  -o cleanup_service_name=keel-submit-cleanup
+  -o milter_macro_daemon_name=keel-webmail

@@ -5,7 +5,7 @@ local KEYS = "/var/lib/keel-panel-dkim"
 local SENDERS = "/etc/postfix/keel/keel-panel-senders"
 local LIMITED = "/var/lib/keel-mail-filter/limited"
 local LOCAL = "keel-local"
-local SUBMIT = "keel-submit"
+local SUBMIT = { ["keel-submit"] = true, ["keel-webmail"] = true }
 local PER_HOUR = 200
 local MINUTES = 60
 local HOUR = 3600
@@ -53,7 +53,7 @@ end
 
 local function is_submitted(task)
   local daemon = daemon_of(task)
-  return daemon == SUBMIT or (daemon ~= LOCAL and task:get_user() ~= nil)
+  return SUBMIT[daemon] or (daemon ~= LOCAL and task:get_user() ~= nil)
 end
 
 local function sender_uid(task)

@@ -1663,6 +1663,22 @@ printf '# keel-cleanup was here\n' >>"$mail_dir/master.cf"
 remove_signer_under "$mail_dir"
 check "a second uninstall.sh reloads postfix and then removes them" test "$(signer_left "$mail_dir")" = "none 1 2"
 rm -rf "$mail_dir"
+services_of_keel() {
+  bash -c '
+eval "$(sed "\$d" deploy/uninstall.sh)"
+set -Eeuo pipefail
+postconf() {
+  case "$1 $2" in
+    "-P submissions/inet/syslog_name") echo "$2 = postfix/keel-submissions" ;;
+    "-P submission/inet/syslog_name") echo "$2 = postfix/submission" ;;
+    "-P keel-webmail/unix/syslog_name") echo "$2 = postfix/keel-webmail" ;;
+    "-M keel-submit-cleanup/unix") echo "keel-submit-cleanup unix n - n - 0 cleanup" ;;
+  esac
+}
+mail_programs
+' | tr '\n' ' '
+}
+check "uninstall.sh takes out the services of keel, that of the mail client too, and not that of another program" test "$(services_of_keel)" = "submissions/inet keel-webmail/unix keel-submit-cleanup/unix "
 
 remove_webmail_under() {
   bash -c '
@@ -1688,7 +1704,7 @@ remove_webmail
 for state in active stopped restart-fails bare; do
   web_dir=$(mktemp -d)
   mkdir -p "$web_dir/units" "$web_dir/lib"
-  touch "$web_dir/units/keel-webmail.service" "$web_dir/calls" "$web_dir/$state"
+  touch "$web_dir/units/keel-webmail"{,-submit}.service "$web_dir/units/keel-webmail-submit.socket" "$web_dir/calls" "$web_dir/$state"
   if [ "$state" != bare ]; then
     mkdir "$web_dir/run"
     touch "$web_dir/91.conf" "$web_dir/tmpfiles.conf"
@@ -1699,7 +1715,7 @@ for state in active stopped restart-fails bare; do
     active | restart-fails) turned='restart dovecot.service without run,' ;;
     *) turned='' ;;
   esac
-  check "uninstall.sh closes dovecot to the client before it takes away what the client uses ($state)" test "$(grep -E '^(restart|stop keel)' "$web_dir/calls" | sed 's/ $//' | tr '\n' ',')" = "${turned}stop keel-webmail.service without$([ "$state" = bare ] || echo ' run'),"
+  check "uninstall.sh closes dovecot to the client before it takes away what the client uses ($state)" test "$(grep -E '^(restart|stop keel)' "$web_dir/calls" | sed 's/ $//' | tr '\n' ',')" = "${turned}$(for unit in .service -submit.socket -submit.service; do printf 'stop keel-webmail%s without%s,' "$unit" "$([ "$state" = bare ] || echo ' run')"; done)"
   check "and leaves the sessions alone without --purge ($state)" test "$(cd "$web_dir" && echo units/* run* lib 91* tmpfiles*)" = 'units/* run* lib 91* tmpfiles*'
   check "and says when dovecot has not come back ($state)" test "$(grep -c 'dovecot has not come back' "$web_dir/said")" = "$([ "$state" = restart-fails ] && echo 1 || echo 0)"
   touch "$web_dir/purge"
