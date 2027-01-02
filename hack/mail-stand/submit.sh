@@ -6,7 +6,7 @@ usage() {
 usage: submit.sh
 
 Runs inside the throwaway Debian 13 machine as root. run.sh puts beside it lib.sh, mail.sh,
-sending-lib.sh, client.py and bin/ with the keel binary of this tree and the directory deploy.
+sending-lib.sh, webmail-lib.sh, client.py and bin/ with the keel binary of this tree and the directory deploy.
 
 install.sh installs keel with the products dns and panel. Two accounts own alpha.test and beta.test, each
 with a zone, a hosting user and the mailboxes box and desk, whose aliases are info and sales. client.py
@@ -16,7 +16,8 @@ of the panel.
 It says that a letter over 465 and 587 is signed, from an alias too, that a letter whose From is not one
 address of the mailbox is refused, that a letter with a zero byte is refused, that no setting of main.cf
 takes the signer out of the way, that the 201st recipient of an hour is put off and the panel names the
-mailbox, that another limit is taken over, that letters are put off while the signer is stopped and those
+mailbox, that another limit is taken over, that a letter written at the page of the panel and one over the socket of
+its client are held to the same rules, signed and counted together with those over 587, that letters are put off while the signer is stopped and those
 of a site are not, that an open connection of a suspended account sends nothing more, and that a letter
 which waited for dovecot arrives soon after the next change of a mailbox.
 EOT
@@ -32,6 +33,8 @@ esac
 . ./mail.sh
 # shellcheck source=hack/mail-stand/sending-lib.sh
 . ./sending-lib.sh
+# shellcheck source=hack/mail-stand/webmail-lib.sh
+. ./webmail-lib.sh
 
 person() {
   local user=$1 domain=$2
@@ -228,6 +231,47 @@ limited() {
     eventually 300 sends 587 desk@alpha.test desk@alpha.test box@beta.test
 }
 
+is_signed_from_the_page() {
+  is_sent_from_the_page box@alpha.test && is_signed_by beta.test "$(held_selector beta.test)" \
+    && verifies "$LETTER"
+}
+sends_two_hundred_and_fifty() {
+  local first
+  for first in 1 51 101 151 201; do
+    # shellcheck disable=SC2046
+    sends 587 box@beta.test box@beta.test $(fifty "$first") || return 1
+  done
+}
+sends_the_rest_over_the_socket() {
+  # shellcheck disable=SC2046
+  sends unix box@beta.test box@beta.test $(seq -f 'desk+%g@beta.test' 251 299)
+}
+is_put_off_at_the_page() { writes_at_the_page box@alpha.test && is_not_sent 503 try_later; }
+from_the_browser() {
+  must B1 "box@beta.test at the page of the panel" "signed in" "it is not" \
+    signs_in_the_browser box@beta.test || return 0
+  verdict B1 "a letter it writes there" "signed, and dkimverify takes the signature" "it is not" \
+    is_signed_from_the_page
+  expect_signed_from B2 "a mailbox over the socket of the client" alpha.test \
+    unix box@alpha.test box@alpha.test box@beta.test
+  expect_signed_from B2 "its alias over that socket" alpha.test \
+    unix box@alpha.test info@alpha.test box@beta.test
+  HEADERS='From: desk@alpha.test'
+  expect_refused B3 "From of the neighbour over that socket" \
+    554 unix box@alpha.test box@alpha.test box@beta.test
+  HEADERS='From: box@beta.test'
+  expect_refused B3 "From of another domain over that socket" \
+    554 unix box@alpha.test box@alpha.test box@beta.test
+  HEADERS=
+  must B4 "250 recipients over 587 of the mailbox that wrote to one at the page" "taken" \
+    "they are not" sends_two_hundred_and_fifty || return 0
+  must B4 "49 more over the socket, the 300 of an hour" "taken" "they are not" \
+    sends_the_rest_over_the_socket || return 0
+  expect_refused B5 "the 301st over the socket" 451 unix box@beta.test box@beta.test desk@beta.test
+  expect_refused B5 "the 301st over 587" 451 587 box@beta.test box@beta.test desk@beta.test
+  verdict B5 "the 301st at the page" "503 with the code try_later" "it is not" is_put_off_at_the_page
+}
+
 sends_two_around() {
   local pid status=0
   rm -f work/first work/second
@@ -252,6 +296,8 @@ signer_is_away() {
     454 465 box@alpha.test box@alpha.test box@beta.test
   expect_refused W1 "a new connection to 587 while the signer is stopped" \
     454 587 box@alpha.test box@alpha.test box@beta.test
+  expect_refused W1 "a new connection to the socket of the client while the signer is stopped" \
+    454 unix box@alpha.test box@alpha.test box@beta.test
   mail_of_a
   expect_unsigned W2 "sendmail of a site meanwhile" "$BOUND"
   run_fact systemctl start "$UNIT"
@@ -300,6 +346,7 @@ scenario() {
   zero_bytes
   inherits_nothing_of_main_cf
   limited
+  from_the_browser
   signer_is_away
   suspended
   waited_for_dovecot

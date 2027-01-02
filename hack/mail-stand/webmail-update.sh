@@ -16,7 +16,8 @@ unfinished row Mail of the components is turned on.
 
 It says that the update alone changes nothing of the mail: /webmail answers 503, the configuration, the
 process and the penalty of dovecot are the ones of before, nothing of the client is there but its unit file,
-and letters arrive, are read and are sent. Once Mail is finished a mailbox is read in the browser. A client
+and letters arrive, are read and are sent. Once Mail is finished a mailbox is read and
+writes in the browser. A client
 that finds itself under that release again ends and is not started over and over.
 EOT
 }
@@ -108,6 +109,8 @@ scenario() {
   must W1 "a mailbox made before the update, at the page of the panel" "signed in" "it is not" \
     signs_in_the_browser box@beta.test || return 0
   verdict W1 "/webmail/" "the page, with the policy of the client and that of the panel" "it is not" shows_the_page
+  verdict W1 "a letter written there" "sent, and it arrives" "it does not" \
+    is_sent_from_the_page box@alpha.test
   verdict W1 "the penalty of dovecot" "gone" "it is not" has_no_penalty
   works_as_before M3
   verdict B1 "the client under keel $BEFORE again" "it ends and is not started over and over" \

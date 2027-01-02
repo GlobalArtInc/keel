@@ -17,7 +17,7 @@ an address of somebody else, without an address, with a wrong password, over 587
 on port 25 or without one, that a user of the system is let in nowhere, that nobody sends to another
 server without a login, that an alias taken from a mailbox sends no more, that a suspended account sends
 nothing and sends again once it is resumed, that the services of another program and the certificate
-root gives dovecot are left alone, that a configuration dovecot refuses is put back, that a second
+root gives dovecot are left alone and the client of the browser only reads beside such a service, that a configuration dovecot refuses is put back, that a second
 setup changes nothing, and that nothing of keel listens on 465 and 587 after uninstall.sh.
 EOT
 }
@@ -49,7 +49,7 @@ installed() {
     || return 1
   verdict P3 "the file of the key and the certificate" "root:root 0600" "other rights" \
     rights "$PAIR" 'root:root 600'
-  verdict P4 "the services of the mail programs" "465 and 587 listen" \
+  verdict P4 "the services of the mail programs" "465, 587 and the socket of the mail client listen" \
     "they are not" has_sending
   verdict P4 "the row Mail of the components" "on, nothing to install" "it is not" \
     eventually 60 shows_on
@@ -268,7 +268,7 @@ says_own_submission() {
 leaves_their_service() {
   without_sending "$MASTER_CF" >work/their-master
   set_up && grep -F own_submission work/setup.log && cmp work/their-master "$MASTER_CF" \
-    && has_no_sending && [ -e "$OWN_SENDS" ]
+    && has_no_sending && [ -e "$OWN_SENDS" ] && only_reads
 }
 comes_back() { set_up && has_sending; }
 mail_works_beside() {

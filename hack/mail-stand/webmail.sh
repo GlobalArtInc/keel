@@ -17,7 +17,12 @@ letters over HTTP/1.1 and HTTP/2, that a letter of 1 MiB is cleaned and one that
 that the cookie of the panel and what a browser says about its address stay away from the client, that
 wrong passwords are counted by the address the panel sees, that whoever else listens in place of the client,
 root or the kernel behind a link, is told nothing, that a stream lives longer than a minute and
-tells of a letter at once, and that the process has no network and reads nothing of keel. While the client is
+tells of a letter at once, and that the process has no network and reads nothing of keel.
+
+It also says that a letter written at the page arrives, once for its number, with a copy in Sent, and a file
+of 35 000 000 bytes with it unchanged, that the client alone reaches the socket it sends over and not the
+directory of postfix behind it, that nobody sends from there as somebody else, without a password or from a
+suspended account, and that the page sends on after a restart of postfix and after a reboot. While the client is
 stopped the panel answers 503 for it alone, and once it is turned off dovecot goes on without its file.
 After the reboot the sockets are there and dovecot runs, and uninstall.sh leaves nothing of the client.
 EOT
@@ -39,6 +44,11 @@ esac
 . ./webmail-lib.sh
 
 READER=box@beta.test
+ATTACHED='import email, sys
+from pathlib import Path
+letter = email.message_from_bytes(Path(sys.argv[1]).read_bytes())
+files = [part for part in letter.walk() if part.get_filename() == "sheet.bin"]
+Path(sys.argv[2]).write_bytes(files[0].get_payload(decode=True))'
 LISTENER=
 SINCE=0
 TELL='import socket, sys
@@ -114,7 +124,9 @@ is_shown_as_text() {
 cleans_letters() { ! journalctl -q --no-pager -o cat -u "$CLIENT" | grep -F 'no letter can be cleaned'; }
 memory_of_the_client() {
   awk '/^(RssAnon|VmHWM)/ { printf "%s %d KiB, ", $1, $2 }' "/proc/$(client_process)/status"
-  printf 'the unit %d KiB\n' "$(($(systemctl show --value --property MemoryCurrent "$CLIENT") / 1024))"
+  printf 'the unit %d KiB, its peak %d KiB\n' \
+    "$(($(systemctl show --value --property MemoryCurrent "$CLIENT") / 1024))" \
+    "$(($(systemctl show --value --property MemoryPeak "$CLIENT") / 1024))"
 }
 read_in_the_browser() {
   must W2 "a mailbox at the page" "signed in" "it is not" signs_in_the_browser "$READER" || return 1
@@ -266,10 +278,6 @@ followed() {
   verdict E2 "a letter then" "told within 10 s, and in the list" "it is not" hears_of_a_letter
 }
 
-as_the_client() {
-  nsenter --target "$(client_process)" --mount --net -- \
-    setpriv --reuid keel-webmail --regid keel-webmail --clear-groups -- "$@"
-}
 has_no_network() {
   local links
   links=$(nsenter --target "$(client_process)" --net ip -br link) || return 1
@@ -294,12 +302,90 @@ is_open_to_the_panel_alone() {
     && ! runuser -u keel -- python3 -I -c "$CONNECT" "$MAIL_SOCKET" \
     && runuser -u keel -- python3 -I -c "$CONNECT" "$CLIENT_SOCKET"
 }
+takes_letters_of_the_client_alone() {
+  local user
+  rights "$SUBMIT_SOCKET" 'keel-webmail:keel-webmail 600' || return 1
+  for user in site-a keel vmail; do
+    ! runuser -u "$user" -- python3 -I -c "$CONNECT" "$SUBMIT_SOCKET" || return 1
+  done
+  as_the_client python3 -I -c "$CONNECT" "$SUBMIT_SOCKET"
+}
+has_no_way_into_postfix() {
+  local folder=/var/spool/postfix/private
+  [ -S "$folder/keel-webmail" ] && ! as_the_client ls "$folder" \
+    && ! as_the_client python3 -I -c "$CONNECT" "$folder/keel-webmail"
+}
 confined() {
   verdict C1 "the process of the client" "its network has nothing but a loopback of its own" "it has more" has_no_network
   verdict C1 "the files and sockets of keel and the mailboxes" "closed to the client" "they are not" \
     is_shut_out
   verdict C2 "the two sockets" "only keel reaches the first, and only the client the second" \
     "it is not so" is_open_to_the_panel_alone
+  verdict C3 "the socket it sends over" "only the client reaches it" "it is not so" \
+    takes_letters_of_the_client_alone
+  verdict C3 "/var/spool/postfix/private" "closed to the client" "it is not" has_no_way_into_postfix
+}
+
+is_sent_once() { is_sent && came_once; }
+carries_the_file() {
+  head -c 35000000 /dev/urandom >work/sheet.bin
+  uploads work/sheet.bin || return 1
+  writes_at_the_page box@alpha.test "[\"$UPLOAD\"]" && is_sent && eventually 60 arrived || return 1
+  python3 -I -c "$ATTACHED" "$LETTER" work/came.bin && cmp work/sheet.bin work/came.bin
+}
+takes_no_more_of_it() {
+  from_the_page 410 gone "/api/m/$BOX/uploads/$UPLOAD?from=0" -H 'Content-Type: application/octet-stream' \
+    --data-binary @work/piece
+}
+runs_postfix_as_itself() { pgrep -x smtpd && ! pgrep -u root -x smtpd; }
+switch_account() {
+  ctl "keel.account.$1" "id=${OWNERS[alpha.test]}" | jq -e '.data.changed'
+}
+has_senders() { [ "$(grep -c '@alpha.test ' "$SENDERS")" = "$1" ]; }
+is_suspended() {
+  switch_account suspend && eventually 30 has_senders 0 \
+    && eventually 30 is_refused 553 unix box@alpha.test box@alpha.test desk@beta.test
+}
+is_resumed() {
+  switch_account resume && eventually 30 has_senders 4 \
+    && eventually 30 sends unix box@alpha.test box@alpha.test desk@beta.test
+}
+sends_after_a_restart_of_postfix() {
+  local before
+  before=$(client_process)
+  systemctl restart postfix.service && is_sent_from_the_page box@alpha.test \
+    && [ "$(client_process)" = "$before" ]
+}
+sent() {
+  verdict S1 "a letter of the page to another domain" "sent, and it arrives" "it does not" \
+    is_sent_from_the_page box@alpha.test
+  verdict S1 "the same request again" "sent, and the letter is there once" "it is not so" \
+    is_sent_once
+  verdict S1 "its copy" "one in Sent" "it is not" has_a_copy
+  verdict S2 "a letter with a file of 35 000 000 bytes, uploaded by pieces of 512 KiB" \
+    "the file arrives byte for byte" "it does not" carries_the_file
+  verdict S2 "the upload after that" "gone" "it is not" takes_no_more_of_it
+  note S2 "the memory of the client after that" "$(memory_of_the_client)"
+  rm -f work/sheet.bin work/came.bin
+  expect_sent S3 "a mailbox over the socket of the client" unix box@alpha.test box@alpha.test desk@beta.test
+  verdict S3 "the process of postfix behind it" "not one of root" "it is" runs_postfix_as_itself
+  expect_sent S3 "its alias" unix box@alpha.test info@alpha.test desk@beta.test
+  expect_refused S4 "the address of another mailbox" \
+    553 unix box@alpha.test desk@alpha.test desk@beta.test
+  expect_refused S4 "no address at all" 554 unix box@alpha.test '' desk@beta.test
+  HEADERS='From: desk@alpha.test'
+  expect_refused S4 "From of another mailbox" 554 unix box@alpha.test box@alpha.test desk@beta.test
+  HEADERS=
+  PASSWORD=wrong
+  expect_refused S4 "a wrong password" 535 unix box@alpha.test box@alpha.test desk@beta.test
+  PASSWORD=
+  expect_refused S4 "no login" 554 unix - box@alpha.test desk@beta.test
+  must S5 "the account of alpha.test suspended" "its addresses leave the map" "they stay" \
+    is_suspended || return 0
+  expect_refused S5 "its mailbox over the socket" 553 unix box@alpha.test box@alpha.test desk@beta.test
+  must S5 "the account resumed" "its addresses are back" "they are not" is_resumed || return 0
+  verdict S6 "a letter of the page after systemctl restart postfix" \
+    "it arrives, and the client was not restarted" "it does not" sends_after_a_restart_of_postfix
 }
 
 stopped() {
@@ -315,15 +401,16 @@ stopped() {
 
 turns_the_client_off() {
   systemctl disable --now "$CLIENT" && set_up && [ ! -e "$CLIENT_DROP_IN" ] && has_the_penalty \
-    && [ "$(systemctl is-enabled "$CLIENT")" = disabled ] && ! systemctl is-active "$CLIENT"
+    && [ "$(systemctl is-enabled "$CLIENT")" = disabled ] && ! systemctl is-active "$CLIENT" \
+    && has_no_way_out
 }
 turns_the_client_on() {
-  systemctl enable "$CLIENT" && set_up && has_no_penalty && is_running "$CLIENT" \
+  systemctl enable "$CLIENT" && set_up && has_no_penalty && is_running "$CLIENT" && has_sending \
     && eventually 15 is_signed_in
 }
 turned_off() {
   must O1 "systemctl disable --now $CLIENT and the setup after it" \
-    "dovecot has its penalty back, and the client stays off" "it is not so" turns_the_client_off \
+    "dovecot has its penalty back, and the client stays off, the socket it sent over too" "it is not so" turns_the_client_off \
     || return 1
   verdict O1 "the row Mail then" "on, nothing to install" "it is not" eventually 90 shows_on
   verdict O1 "a second setup" "it changes no file, no package and restarts nothing" \
@@ -340,14 +427,16 @@ knows_the_passwords() {
   # shellcheck source=/dev/null
   . work/passwords && [ -n "${PASSWORDS[$READER]}" ]
 }
-has_the_sockets() { [ -S "$CLIENT_SOCKET" ] && [ -S "$MAIL_SOCKET" ]; }
+has_the_sockets() { [ -S "$CLIENT_SOCKET" ] && [ -S "$MAIL_SOCKET" ] && has_a_way_out; }
 nothing_is_left() {
   local path
   for path in "$CLIENT_DROP_IN" /etc/keel-webmail /etc/tmpfiles.d/keel-webmail.conf \
-    "/etc/systemd/system/$CLIENT" /run/keel-webmail /run/keel-mail /var/lib/keel-webmail; do
+    "/etc/systemd/system/$CLIENT" "/etc/systemd/system/$WAY_OUT.socket" \
+    "/etc/systemd/system/$WAY_OUT.service" /run/keel-webmail /run/keel-mail /var/lib/keel-webmail; do
     [ ! -e "$path" ] || { echo "$path is there"; return 1; }
   done
-  ! getent passwd keel-webmail && ! systemctl is-active "$CLIENT"
+  ! getent passwd keel-webmail && ! systemctl is-active "$CLIENT" && ! grep -F keel- "$MASTER_CF" \
+    && ! systemctl list-units --all --plain --no-legend "$WAY_OUT.*" | grep .
 }
 after_the_reboot() {
   mv out/logs/journal.log out/logs/journal-before.log
@@ -356,9 +445,12 @@ after_the_reboot() {
     || return 0
   verdict R1 "dovecot and the client" "they run" "they do not" \
     systemctl is-active dovecot.service "$CLIENT"
-  verdict R1 "the two sockets" "there" "they are not" eventually 15 has_the_sockets
+  verdict R1 "the three sockets" "there" "they are not" eventually 15 has_the_sockets
   verdict R2 "the session of the browser" "it goes on" "it does not" eventually 30 is_signed_in
   verdict R2 "a mailbox at the page" "signed in" "it is not" signs_in_the_browser "$READER"
+  NUMBER=1000
+  verdict R2 "a letter of the page" "sent, and it arrives" "it does not" \
+    is_sent_from_the_page box@alpha.test
   verdict R2 "the mailbox over IMAP" "it is let in" "it is not" is_let_in "$READER"
   verdict U1 "uninstall.sh --purge" "it ends well" "it does not" \
     bash bin/deploy/uninstall.sh --purge --yes
@@ -373,6 +465,7 @@ scenario() {
   read_in_the_browser || return 0
   kept_apart || return 0
   confined
+  sent
   followed || return 0
   stopped
   turned_off

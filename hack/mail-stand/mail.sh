@@ -331,7 +331,7 @@ without_sending() {
       skips = 1
       next
     }
-    /^(submissions|submission) inet / {
+    /^((submissions|submission) inet|keel-webmail unix) / {
       if (held != "") print held
       held = $0
       next
@@ -347,7 +347,8 @@ snapshot() {
     /etc/postfix/keel /etc/postfix/keel/* "/etc/$FILTER" "/etc/$FILTER"/* \
     "/etc/systemd/system/$UNIT" "$KEYS" "/var/lib/$FILTER" \
     /etc/dovecot/conf.d/91-keel-panel-webmail.conf /etc/keel-webmail /etc/keel-webmail/* \
-    /etc/tmpfiles.d/keel-webmail.conf /etc/systemd/system/keel-webmail.service; do
+    /etc/tmpfiles.d/keel-webmail.conf /etc/systemd/system/keel-webmail.service \
+    /etc/systemd/system/keel-webmail-submit.socket /etc/systemd/system/keel-webmail-submit.service; do
     if [ -f "$file" ]; then
       printf '%s %s\n' "$(stat -c '%n %U:%G %a %i' "$file")" "$(sha256sum <"$file")"
     elif [ -e "$file" ]; then
@@ -358,7 +359,8 @@ snapshot() {
     keel-webmail.service; do
     systemctl show --property Id,MainPID,NRestarts,ExecMainStartTimestampMonotonic "$unit"
   done
-  systemctl is-enabled rspamd.service || true
+  systemctl show --property Id,ActiveState,ActiveEnterTimestampMonotonic keel-webmail-submit.socket
+  systemctl is-enabled rspamd.service keel-webmail-submit.socket || true
   dpkg-query -W -f '${Package} ${db:Status-Status} ${Version}\n' | sort
 }
 is_as_it_was() { diff out/before <(snapshot); }

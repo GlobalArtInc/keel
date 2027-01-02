@@ -18,7 +18,8 @@ It says that letters arrive before the update, after it, while Mail is being fin
 that the panel writes the map of the senders by itself, that the row Mail is unfinished until then, and
 that the mailboxes made before the update send from mail programs after it and their letters are signed,
 that a user of the system, whom that release lets in, is let in nowhere once Mail is finished, that IMAP is
-silent no longer than dovecot restarts meanwhile, that these mailboxes are read in the browser after it, and
+silent no longer than dovecot restarts meanwhile, that these mailboxes are read in the browser after it and
+send signed letters from there, and
 that an update restarts the mail client of the browser and keeps its sessions.
 EOT
 }
@@ -98,7 +99,7 @@ scenario() {
   verdict F1 "IMAP during that task" "silent for $((SILENCE / 1000)) s at most, a restart of dovecot" \
     "silent for longer" was_silent_for_a_restart
   verdict F2 "the row Mail" "on, nothing to install" "it is not" eventually 90 shows_on
-  verdict F2 "the services of the mail programs" "465 and 587 listen" \
+  verdict F2 "the services of the mail programs" "465, 587 and the socket of the mail client listen" \
     "they are not" has_sending
   must F3 "the certificate of the mail" "one file with its key" "it is not" knows_the_certificate \
     || return 0
@@ -123,6 +124,8 @@ scenario() {
   must W1 "a mailbox made before the update, at the page of the panel" "signed in" "it is not" \
     signs_in_the_browser box@beta.test || return 0
   verdict W1 "/webmail/" "the page, with the policy of the client alone" "it is not" shows_the_page
+  is_sent_from_the_page box@alpha.test >>"$STAND_LOG" 2>&1 || true
+  expect_signed W1 "a letter written there" beta.test "$(held_selector beta.test)"
   verdict W2 "an update while the client runs" "it restarts the client too" "it does not" \
     updates_the_client
   verdict W2 "the session of the browser after it" "it goes on" "it does not" eventually 30 is_signed_in
