@@ -115,6 +115,24 @@ async fn the_machines_of_a_node_that_was_started_again_run_again_and_four_at_mos
 }
 
 #[tokio::test]
+async fn a_node_on_its_way_down_starts_nothing_and_its_machines_run_again_after_the_next_boot() {
+    let site = Site::roomy().await;
+    let machine = site.seen_running().await;
+    let node = &site.stand.node;
+    site.node_is_started_again("boot-1");
+    node.facts().change(|facts| facts.stopping = true);
+    for _ in 0..3 {
+        site.stand.runs_for(DOUBT).await;
+        assert_eq!(site.power(machine).await, WANTED);
+    }
+
+    node.facts().change(|facts| facts.stopping = false);
+    site.node_is_started_again("boot-2");
+    site.stand.poll().await;
+    site.comes_to(machine, AGAIN).await;
+}
+
+#[tokio::test]
 async fn starts_without_an_end_hold_the_others_up_for_a_quarter_of_an_hour_until_eight_are_open() {
     let site = Site::roomy().await;
     for number in 0..9 {
