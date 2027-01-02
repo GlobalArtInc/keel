@@ -1,9 +1,6 @@
 name: clean restore stand
 
 on:
-  push:
-    branches:
-      - test/clean-restore
   pull_request:
     paths:
       - 'hack/clean-restore-stand/**'
