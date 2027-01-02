@@ -6,7 +6,7 @@ use ipnet::IpNet;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::sea_orm::sea_query::{Expr, SimpleExpr};
 use keel_sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, Select, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Select, Set,
 };
 use keel_sdk::types::Level;
 use keel_sdk::{Db, Id, KeelError, Principal, Result, Secret};
@@ -185,10 +185,7 @@ pub async fn resolve(
 }
 
 pub async fn hold(db: &Db, id: &str, now: DateTime<Utc>) -> Result<Option<token::Model>> {
-    Ok(live(token::Column::Id.eq(id), now)
-        .lock_shared()
-        .one(db)
-        .await?)
+    Ok(live(token::Column::Id.eq(id), now).one(db).await?)
 }
 
 pub async fn resolve_standing(

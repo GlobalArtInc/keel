@@ -98,7 +98,6 @@ async fn parent<P>(call: &Call<P>) -> Result<Option<token::Model>> {
     let now = call.require::<dyn Clock>()?.now();
     let held = token::Entity::find()
         .filter(token::Column::TokenHash.eq(token))
-        .lock_shared()
         .one(call.tx()?)
         .await?;
     match held {
