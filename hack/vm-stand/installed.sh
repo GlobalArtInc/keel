@@ -95,6 +95,78 @@ phase_screen_gone() {
     "something is left" left_nothing_in_the_panel
 }
 
+keeps_the_settings() { printf '%s\n' "$NETWORK" "$POOL" "$IMAGE" >settings; }
+takes_the_settings() {
+  {
+    read -r NETWORK
+    read -r POOL
+    read -r IMAGE
+  } <settings
+}
+is_made_to_run_on() {
+  takes_the_settings && creates kept 1024 "$1" && runs || return 1
+  keeps_the_console kept
+  lets_us_in && is_set_up && boot_of_the_guest && remembers kept
+}
+writes_down_its_end() {
+  guest "printf '%s\n' '[Service]' Type=oneshot RemainAfterExit=yes ExecStart=/bin/true \
+    'ExecStop=/bin/cp /proc/sys/kernel/random/boot_id /var/lib/stand-ended' \
+    | sudo -n tee /run/systemd/system/stand-ended.service \
+    && sudo -n systemctl daemon-reload && sudo -n systemctl start stand-ended.service"
+}
+went_down_to_the_end() {
+  recalls kept || return 1
+  [ "$(guest cat /var/lib/stand-ended)" = "$BOOTED" ] \
+    && guest sudo -n journalctl --no-pager -o cat -b "${BOOTED//-/}" -n 60 | tee -a "$STAND_LOG" \
+    | grep -F 'Reached target poweroff.target'
+}
+keeps_the_journal_of_the_end() {
+  journalctl --no-pager -o short-precise -b -1 _PID=1 + _SYSTEMD_UNIT=keel-vm-guests.service \
+    + _SYSTEMD_UNIT=libvirtd.service + _SYSTEMD_UNIT=systemd-logind.service \
+    + _SYSTEMD_UNIT=systemd-machined.service | tail -n 600 >out/logs/going-down.log
+}
+line_of() { grep -nF -- "$1" out/logs/going-down.log | tail -n 1 | cut -d: -f1; }
+went_before_the_agent_and_the_panel() {
+  local guests agent panel
+  guests=$(line_of 'Stopped keel-vm-guests.service')
+  agent=$(line_of 'Stopping keel-privileged.service')
+  panel=$(line_of 'Stopping keel.service')
+  log "the guests at line $guests, the agent at $agent, the panel at $panel"
+  [ -n "$guests" ] && [ -n "$agent" ] && [ -n "$panel" ] \
+    && [ "$guests" -lt "$agent" ] && [ "$guests" -lt "$panel" ]
+}
+let_go_of_the_volume_after_them() {
+  local guests volume
+  guests=$(line_of 'Stopped keel-vm-guests.service')
+  volume=$(grep -nF 'Unmounted ' out/logs/going-down.log | grep -F -- "$VOLUME" | tail -n 1 | cut -d: -f1)
+  log "the guests at line $guests, the volume at $volume"
+  ! grep -F 'Failed unmounting' out/logs/going-down.log | grep -F -- "$VOLUME" \
+    && [ -n "$guests" ] && [ -n "$volume" ] && [ "$guests" -lt "$volume" ]
+}
+phase_before_reboot() {
+  verdict R1 "a machine before the server restarts" "it runs, and SSH answers" "it is not so" \
+    is_made_to_run_on "$(of_the_catalogue debian-13-x86_64 .minDiskMib)"
+  verdict R2 "a service in its guest that writes the boot down when it is stopped" "it runs" \
+    "it does not" writes_down_its_end
+  leaves_the_consoles
+}
+phase_after_reboot() {
+  keeps_the_journal_of_the_end
+  verdict R4 "the machine after a reboot of the server, which nobody started" \
+    "running after one start by the panel, the guest has booted anew and SSH answers" \
+    "it is not so" runs_again_by_itself kept
+  verdict R5 "its guest when the server went down" "it was asked and went off by itself" \
+    "its power was cut" went_down_to_the_end
+  verdict R6 "what the panel wants of the machine" "that it runs, as before" "something else" \
+    is_meant_to_be running
+  verdict R7 "the machines when the server went down" "off before the agent and the panel" \
+    "it is not so" went_before_the_agent_and_the_panel
+  verdict R8 "the volume of the storage when the server went down" \
+    "unmounted after the machines were off, at the first try" "it is not so" \
+    let_go_of_the_volume_after_them
+  leaves_the_consoles
+}
+
 phase_install() {
   local least pid
   runs_machines
@@ -140,6 +212,7 @@ phase_install() {
     makes_a_customer_with_one_machine
   verdict E1 "an image of the catalogue, Debian 13" "downloaded and converted" "it is not" \
     brings debian-13-x86_64
+  keeps_the_settings
   least=$(of_the_catalogue debian-13-x86_64 .minDiskMib)
 
   verdict M1 "vm.machine.create" "accepted" "refused" \

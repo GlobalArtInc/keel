@@ -729,6 +729,10 @@ mail and sends it.
 - An update restarts a client that runs ("Updates" below). After a return to a release without the client the
   unit ends with the status 2 and is not started again (`RestartPreventExitStatus=2`), while the mail goes on;
   once a release with the client is back, a reboot or `systemctl start keel-webmail.service` starts it.
+- The return alone leaves the file of dovecot in place, so its penalty stays away and nobody counts the tries.
+  Run `keel panel setup mail` after it: without the client the setup takes the file and the marks away and
+  restarts dovecot. In a later release with the client the row Mail is then unfinished, and its button brings
+  the client back.
 
 How the requests reach it is in "A path of another service" below.
 
@@ -1148,13 +1152,15 @@ path. The kernel therefore sets the bounds, and the service cannot take them awa
   connect-src <own>; frame-src <own>; worker-src 'none'; object-src 'none'; form-action <own>;
   base-uri 'none'; frame-ancestors 'self'`. That of the service stays, and both hold. One that names
   `report-uri` or `report-to` is dropped: a browser posts its report with the session to any path, and no
-  policy forbids it.
+  policy forbids it. The kernel takes no such post for a call either ([10-contracts.md](10-contracts.md)).
 - `Cross-Origin-Opener-Policy: same-origin` and `Permissions-Policy: publickey-credentials-get=(),
   publickey-credentials-create=()` take the place of what the service sent. The first cuts the tie between a
   window of the service and one of the panel, whoever opens the other.
 - A redirect passes only with a single `Location` that is the path of the mount with a `/` at its end, letter
   for letter, since a browser does not compare the path with a policy any more once it was redirected. `304` is
   not one. Any other is a `503`.
+- An answer whose `Content-Type` names `multipart` is a `503`: a browser takes each part for a document with
+  headers of its own, and these bounds would not hold for it.
 - A request with the header `Service-Worker` is a `403` and does not reach the service: a worker would answer
   for pages without these headers.
 - A refusal of the kernel itself carries `default-src 'none'; form-action 'none'; base-uri 'none';

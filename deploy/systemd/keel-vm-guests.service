@@ -1,0 +1,18 @@
+[Unit]
+Description=keel machines: the guests shut down before the server does
+Documentation=https://github.com/GlobalArtInc/keel
+Wants=virt-guest-shutdown.target
+After=virt-guest-shutdown.target libvirtd.socket libvirtd.service dbus.service network.target
+After=keel.service keel-link.service keel-privileged.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+Group=root
+ExecStart=/usr/bin/true
+ExecStop=/opt/keel/bin/current vm shutdown
+TimeoutStopSec=210
+
+[Install]
+WantedBy=multi-user.target

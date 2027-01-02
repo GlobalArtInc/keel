@@ -272,6 +272,10 @@ ssl_server_key_file = /etc/ssl/keel/keel-panel-mail.pem
 ";
 
 pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    prepared(setup, cfg!(feature = "webmail"))
+}
+
+fn prepared(setup: &mut Setup<'_>, has_client: bool) -> Result<(), Fault> {
     if !setup.is_check() {
         signer::give_way(setup)?;
         setup.go_on()?;
@@ -305,13 +309,16 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     let mut wired = submission.wired().to_vec();
     let mut signer = Signer::of(setup, has_postfix, &master, &mut wired)?;
     let drop_in = setup.file(DROP_IN)?;
-    reads_drop_ins(setup, to_come)?;
+    reads_drop_ins(setup, to_come, has_client)?;
     let has_dovecot = !to_come.contains(&DOVECOT);
     let drop_in_text = match has_dovecot && certificate::is_given_to_dovecot(setup)? {
         true => DROP_IN_TEXT.to_owned(),
         false => [DROP_IN_TEXT, DOVECOT_PAIR].concat(),
     };
-    let client = Client::of(setup, has_dovecot, submission.takes_letters())?;
+    let client = match has_client {
+        true => Client::of(setup, has_dovecot, submission.takes_letters())?,
+        false => Client::Absent,
+    };
     if setup.is_check() {
         rehearse(setup, to_come, &drop_in, &drop_in_text)?;
     }
@@ -382,8 +389,10 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         submission.put_back(setup)?;
         return Err(refused);
     }
-    if matches!(client, Client::TurnedOff) {
-        webmail::make_way(setup)?;
+    match client {
+        Client::TurnedOff => webmail::make_way(setup)?,
+        Client::Absent => webmail::withdraw(setup)?,
+        Client::Wanted(_) => {}
     }
     let mut refused = None;
     if let Some(webmail) = client.wanted()
@@ -708,7 +717,7 @@ fn release_of(version: &str) -> Option<(u32, u32)> {
     Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
 }
 
-fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str]) -> Result<(), Fault> {
+fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str], has_client: bool) -> Result<(), Fault> {
     let text = match setup.text(DOVECOT_CONF)? {
         None if to_come.contains(&DOVECOT) => return Ok(()),
         text => text.unwrap_or_default(),
@@ -718,7 +727,7 @@ fn reads_drop_ins(setup: &Setup<'_>, to_come: &[&str]) -> Result<(), Fault> {
         files.any(|(_, file)| file == ALL_DROP_INS || file == ours)
     };
     let [mailboxes, client] = OUR_DROP_INS;
-    match is_read(mailboxes) && (is_read(client) || !cfg!(feature = "webmail")) {
+    match is_read(mailboxes) && (is_read(client) || !has_client) {
         true => Ok(()),
         false => Err(Fault::refused(
             "own_dovecot_conf",
@@ -1117,6 +1126,8 @@ fi
         ..APPLY
     };
 
+    type Steps = fn(&mut Setup<'_>) -> Result<(), Fault>;
+
     struct Room {
         temporary: tempfile::TempDir,
         _alone: MutexGuard<'static, ()>,
@@ -1193,6 +1204,10 @@ fi
         }
 
         fn run(&self, asked: Asked) -> Result<Vec<String>, Fault> {
+            self.run_by(steps, asked)
+        }
+
+        fn run_by(&self, steps: Steps, asked: Asked) -> Result<Vec<String>, Fault> {
             let mut said = Vec::new();
             let mut say = |line: &str| said.push(line.to_owned());
             Setup::new(self.temporary.path(), asked, &mut say).run(steps)?;
@@ -1200,6 +1215,10 @@ fi
         }
 
         fn json(&self) -> Value {
+            self.json_by(steps)
+        }
+
+        fn json_by(&self, steps: Steps) -> Value {
             let before = self.files();
             let mut say = |_: &str| {};
             let mut setup = Setup::new(self.temporary.path(), CHECK, &mut say);
@@ -1803,6 +1822,34 @@ start keel-webmail.service
             }
             assert!(!room.path(WEBMAIL_TURNED_OFF).exists(), "{way}");
             assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+        }
+    }
+
+    #[test]
+    fn a_release_without_the_client_gives_dovecot_its_penalty_back() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        room.put("log", "");
+        let without: Steps = |setup| prepared(setup, false);
+        assert_eq!(
+            room.json_by(without)["changes"],
+            json!([
+                "remove /etc/keel-webmail/ready",
+                "remove /etc/keel-webmail/sends",
+                "remove /etc/dovecot/conf.d/91-keel-panel-webmail.conf",
+                "restart dovecot.service",
+            ])
+        );
+        room.run_by(without, APPLY).unwrap();
+        for gone in [WEBMAIL_DROP_IN, WEBMAIL_READY, WEBMAIL_SENDS] {
+            assert!(!room.path(gone).exists(), "{gone}");
+        }
+        assert_eq!(room.read("log"), "restart dovecot.service\npostqueue -f\n");
+        assert_eq!(room.run_by(without, APPLY).unwrap(), ["nothing to change"]);
+
+        room.run(APPLY).unwrap();
+        for back in [WEBMAIL_DROP_IN, WEBMAIL_READY, WEBMAIL_SENDS] {
+            assert!(room.path(back).exists(), "{back}");
         }
     }
 

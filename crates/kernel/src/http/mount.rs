@@ -10,8 +10,8 @@ use axum::Router;
 use axum::body::{Body, BodyDataStream, Bytes, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{
-    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, COOKIE, HOST,
-    LOCATION, RETRY_AFTER, SET_COOKIE,
+    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
+    COOKIE, HOST, LOCATION, RETRY_AFTER, SET_COOKIE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, request, response};
 use axum::response::Response;
@@ -50,6 +50,7 @@ const ITS_OWN_WINDOWS: &str = "same-origin";
 const NO_KEYS: &str = "publickey-credentials-get=(), publickey-credentials-create=()";
 const SERVICE_WORKER: HeaderName = HeaderName::from_static("service-worker");
 const REPORTING: [&[u8]; 2] = [b"report-uri", b"report-to"];
+const OF_PARTS: &[u8] = b"multipart";
 const X_REAL_IP: HeaderName = HeaderName::from_static("x-real-ip");
 const X_FORWARDED: &str = "x-forwarded-";
 const ROOT: u32 = 0;
@@ -172,6 +173,8 @@ enum Refusal {
     Switching,
     #[error("the answer leads out of the mount")]
     Elsewhere,
+    #[error("the answer comes in parts with headers of their own")]
+    Parts,
 }
 
 struct Visitor {
@@ -240,6 +243,10 @@ impl Mounted {
         }
         if !self.mount.keeps(&head) {
             return Err(Refusal::Elsewhere);
+        }
+        let mut types = head.headers.get_all(CONTENT_TYPE).iter();
+        if types.any(|kind| names(kind, OF_PARTS)) {
+            return Err(Refusal::Parts);
         }
         let relay = Relay {
             chunks: Body::new(body).into_data_stream(),
@@ -397,7 +404,7 @@ impl Mount {
         let mut headers = end_to_end(&head.headers, |name, value| match *name {
             SET_COOKIE => self.lets(name_of(value.as_bytes())),
             LOCATION => self.is_page(value),
-            CONTENT_SECURITY_POLICY => !reports(value),
+            CONTENT_SECURITY_POLICY => !REPORTING.iter().any(|directive| names(value, directive)),
             _ => OF_ONE_ANSWER.contains(&name.as_str()),
         });
         headers.append(CONTENT_SECURITY_POLICY, policy);
@@ -445,7 +452,8 @@ impl Refusal {
             | Self::Silent
             | Self::Broken(_)
             | Self::Switching
-            | Self::Elsewhere => StatusCode::SERVICE_UNAVAILABLE,
+            | Self::Elsewhere
+            | Self::Parts => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 
@@ -461,7 +469,8 @@ impl Refusal {
             | Self::Silent
             | Self::Broken(_)
             | Self::Switching
-            | Self::Elsewhere => true,
+            | Self::Elsewhere
+            | Self::Parts => true,
             _ => false,
         }
     }
@@ -590,13 +599,9 @@ fn is_plain(host: &str) -> bool {
         && port.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn reports(policy: &HeaderValue) -> bool {
-    REPORTING.iter().any(|directive| {
-        policy
-            .as_bytes()
-            .windows(directive.len())
-            .any(|part| part.eq_ignore_ascii_case(directive))
-    })
+fn names(value: &HeaderValue, word: &[u8]) -> bool {
+    let mut parts = value.as_bytes().windows(word.len());
+    parts.any(|part| part.eq_ignore_ascii_case(word))
 }
 
 fn name_of(cookie: &[u8]) -> &[u8] {
@@ -1023,6 +1028,25 @@ mod tests {
                 }
                 false => is_refused(&answer, StatusCode::SERVICE_UNAVAILABLE),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_in_parts_is_refused_whatever_else_it_says() {
+        let stub = Stub::new(QUICK);
+        for (status, types) in [
+            ("200 OK", &["multipart/x-mixed-replace; boundary=a"][..]),
+            ("404 Not Found", &["MultiPart/Mixed"]),
+            ("200 OK", &["text/html", "multipart/x-mixed-replace"]),
+            ("200 OK", &["text/html, multipart/x-mixed-replace"]),
+        ] {
+            let types: String = types
+                .iter()
+                .map(|kind| format!("Content-Type: {kind}\r\n"))
+                .collect();
+            let told = format!("HTTP/1.1 {status}\r\n{types}Content-Length: 0\r\n\r\n");
+            let (answer, ..) = stub.told(get("/beside/parts", &[]), &told).await;
+            is_refused(&answer, StatusCode::SERVICE_UNAVAILABLE);
         }
     }
 

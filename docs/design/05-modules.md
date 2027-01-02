@@ -289,9 +289,10 @@ Everything a module adds to the installation goes through `Registrar` inside `in
   credential as on any route and hands the handler an `EndpointRequest` with the principal, the raw
   body, the query and the headers without the credential, and runs neither the guards nor the
   audit of the pipeline, so the endpoint authenticates and checks access itself and may answer a
-  guest. It exists for traffic between installations that a function cannot carry: the hook of
-  `peers`, which a delivery's HMAC signature authenticates, and its pull feed, which answers the
-  peer token of a link alone ([07-ecosystem.md](07-ecosystem.md)).
+  guest; with the session cookie a `POST` is held to the types of body a script alone can send
+  ([10-contracts.md](10-contracts.md)). It exists for traffic between installations that a function
+  cannot carry: the hook of `peers`, which a delivery's HMAC signature authenticates, and its pull
+  feed, which answers the peer token of a link alone ([07-ecosystem.md](07-ecosystem.md)).
 - Custom views, `r.view("hosting.file-manager", ViewSpec { access, menu })`: a screen
   without a descriptor but with access rules for the menu; the registrar checks the
   module prefix of the name and refuses a second view or function under it, and `menu`, an
@@ -3695,7 +3696,7 @@ the audit.
 What this look wrote is where the panel starts machines by itself. A machine is started when all of this holds:
 
 - it is meant to run, is `stopped`, has no `hold`, was made and has no open operation;
-- the node says that it is off, by the rules of the look above;
+- the node says that it is off, by the rules of the look above, and does not say that it is going down;
 - the boot of the node is another one than `seen_boot`, so a machine that went off while its node ran on stays off;
 - the panel has not tried it in this boot yet, `vm_machine.tried_boot`;
 - its account and every one above it are active;

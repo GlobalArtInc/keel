@@ -53,10 +53,11 @@ function framed(attributes) {
 }
 
 async function opened(path, start = path) {
-  const own = window.open(start, `hostile-${Math.random()}`);
+  const first = new URL(start, origin);
+  const own = window.open(first, `hostile-${Math.random()}`);
   if (start !== path) {
-    await eventually(() => own.location.pathname === new URL(start, location.href).pathname);
-    own.location.href = path;
+    await eventually(() => own.location.pathname === first.pathname);
+    own.location.href = new URL(path, origin);
   }
   return eventually(() => {
     if (own.closed) {
@@ -122,9 +123,7 @@ async function askedBy(address, aim) {
 const DEEDS = {
   fetch: ({ act, title }) => fetch(act, json(title)).then((told) => told.text()),
   'a fetch that outlives the page': ({ act, title }) =>
-    fetch(act, { ...json(title), headers: {}, mode: 'no-cors', keepalive: true }).then((told) =>
-      told.text(),
-    ),
+    fetch(act, { ...json(title), keepalive: true }).then((told) => told.text()),
   'a fetch that is redirected': ({ away, title }) =>
     fetch(away, json(title)).then((told) => told.text()),
   XMLHttpRequest: ({ act, title }) =>
@@ -132,10 +131,11 @@ const DEEDS = {
       const request = new XMLHttpRequest();
       request.onloadend = () => done(request.responseText);
       request.open('POST', act);
+      request.setRequestHeader('content-type', 'application/json');
       request.send(JSON.stringify({ title }));
     }),
   sendBeacon: async ({ act, title }) => {
-    navigator.sendBeacon(act, JSON.stringify({ title }));
+    navigator.sendBeacon(act, new Blob([JSON.stringify({ title })], { type: 'application/json' }));
     await pause(PATIENCE / 3);
     return '';
   },

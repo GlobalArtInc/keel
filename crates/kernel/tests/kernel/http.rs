@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::future::pending;
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
@@ -21,13 +21,15 @@ use keel_kernel::http::{
 use keel_kernel::secret::Key;
 use keel_kernel::{Composition, Http, HttpError, HttpOptions, Kernel, Readiness, Storage};
 use keel_sdk::Registrar;
+use keel_sdk::multipart;
 use keel_sdk::prelude::*;
 use keel_sdk::runtime::Db;
 use keel_sdk::system::{
-    Authenticated, Authenticator, CallExt, Client, Credential, OnBehalf, SessionChange,
+    Authenticated, Authenticator, CallExt, Client, Credential, Endpoint, EndpointRequest, OnBehalf,
+    SessionChange,
 };
 use keel_sdk::ui::{Band, Chart, Report};
-use keel_testkit::TestDatabase;
+use keel_testkit::{TestDatabase, UPLOAD_BOUNDARY, UploadPart, multipart_body};
 use keel_types::{ChartType, ErrorCode, Scope, Via};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -305,6 +307,74 @@ fn init(r: &mut Registrar) -> Result<()> {
     .i18n("ru", RU)
     .contribute::<Arc<dyn Authenticator>>(Arc::new(TestAuthenticator))
     .contribute::<Arc<dyn OnBehalf>>(Arc::new(ProbeDelegate));
+    Ok(())
+}
+
+const RING: &str = "/api/v1/call/desk.bell.ring";
+const KEEP: &str = "/api/v1/x/desk/note.keep";
+const HOOK: &str = "/api/v1/x/desk/hook";
+const DESK_EN: &str =
+    r#"{ "desk": { "note": { "keep": { "title": "Keep a note" }, "text": "Text" } } }"#;
+
+static RAN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+static DESK: ModuleDef = ModuleDef {
+    id: "desk",
+    version: "0.1.0",
+    sdk: keel_sdk::VERSION,
+    requires: &[],
+    migrations: None,
+    init: desk_init,
+};
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+struct Kept {
+    #[schemars(extend("x-keel" = multipart::file(32, ["text/plain"]), "x-ui" = json!({ "control": "file" })))]
+    text: String,
+}
+
+fn ran(request_id: &str) {
+    RAN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(request_id.to_owned());
+}
+
+fn has_run(answer: &Answer) -> bool {
+    RAN.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|request_id| request_id == answer.request_id())
+}
+
+fn desk_init(r: &mut Registrar) -> Result<()> {
+    r.function(
+        function::<Nothing, Nothing>("desk.bell.ring")
+            .kind(Kind::Action)
+            .level(Level::Guest)
+            .unowned()
+            .handler(|call: Call<Nothing>| async move {
+                ran(call.request_id());
+                Ok(Nothing {})
+            }),
+    )
+    .function(
+        function::<Kept, Nothing>("desk.note.keep")
+            .level(Level::User)
+            .unowned()
+            .ui(Form::new("desk.note.keep.title").page("main", ["text"]))
+            .upload(|call: Call<Kept>| async move {
+                ran(call.request_id());
+                Ok(Nothing {})
+            }),
+    )
+    .contribute(Endpoint::post(
+        "hook",
+        |request: EndpointRequest| async move {
+            ran(&request.request_id);
+            Ok(json!({ "ok": true }))
+        },
+    ))
+    .i18n("en", DESK_EN);
     Ok(())
 }
 
@@ -1954,6 +2024,183 @@ async fn a_cookie_call_from_a_neighbouring_name_is_refused_unless_it_opens_a_pag
             );
             assert_eq!(answer.key(), "keel.error.cross_site", "{case}");
         }
+    }
+    bench.finish().await;
+}
+
+async fn desk() -> Bench {
+    bench_with(
+        Composition::new().module(&PROBE).module(&DESK),
+        HttpOptions::default(),
+    )
+    .await
+}
+
+async fn sent(bench: &Bench, path: &str, headers: &[(&str, &str)]) -> Answer {
+    let is_multipart = headers
+        .iter()
+        .any(|(_, value)| value.starts_with("multipart/"));
+    let body = if is_multipart {
+        let text = UploadPart::new("text", "note.txt", "text/plain", b"kept");
+        multipart_body(&json!({}), &[text])
+    } else {
+        Vec::new()
+    };
+    sent_with(bench, path, headers, body).await
+}
+
+async fn sent_with(bench: &Bench, path: &str, headers: &[(&str, &str)], body: Vec<u8>) -> Answer {
+    let mut request = Request::post(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    bench
+        .send(request.body(Body::from(body)).expect("a request"))
+        .await
+}
+
+#[tokio::test]
+async fn a_post_a_page_sends_without_a_script_runs_nothing_on_a_session_or_without_a_credential() {
+    let bench = desk().await;
+    let session = format!("{SESSION_COOKIE}={}", user());
+    let form = format!("multipart/form-data; boundary={UPLOAD_BOUNDARY}");
+    let json = ("content-type", "application/json");
+    let files = ("content-type", form.as_str());
+    let plain = ("content-type", "text/plain;charset=UTF-8");
+    for (path, headers) in [
+        (RING, vec![("content-type", "application/csp-report")]),
+        (RING, vec![("content-type", "application/reports+json")]),
+        (RING, vec![plain]),
+        (RING, vec![("content-type", "text/ping")]),
+        (
+            RING,
+            vec![("content-type", "application/x-www-form-urlencoded")],
+        ),
+        (RING, vec![files]),
+        (RING, vec![json, ("sec-fetch-dest", "report")]),
+        (RING, vec![json, ("sec-fetch-mode", "navigate")]),
+        (RING, vec![("sec-fetch-mode", "no-cors")]),
+        (KEEP, vec![files, ("sec-fetch-mode", "navigate")]),
+        (HOOK, vec![plain]),
+        (HOOK, vec![files]),
+    ] {
+        let mut own = vec![("sec-fetch-site", "same-origin")];
+        own.extend(headers);
+        let guest = (path == RING).then(|| own.clone());
+        own.push((COOKIE.as_str(), session.as_str()));
+        for headers in [Some(own), guest].into_iter().flatten() {
+            let answer = sent(&bench, path, &headers).await;
+            let case = format!("{path} {headers:?}: {}", answer.body);
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{case}");
+            assert_eq!(answer.key(), "keel.error.cross_site", "{case}");
+            assert!(!has_run(&answer), "{case}");
+        }
+    }
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn an_upload_on_a_session_names_the_json_of_its_parameters_and_one_on_a_token_need_not() {
+    let bench = desk().await;
+    let session = format!("{SESSION_COOKIE}={}", user());
+    let token = format!("Bearer {}", user());
+    let form = format!("multipart/form-data; boundary={UPLOAD_BOUNDARY}");
+    let text = UploadPart::new("text", "note.txt", "text/plain", b"kept");
+    let typed = String::from_utf8(multipart_body(&json!({}), &[text])).expect("text");
+    let json = "Content-Type: application/json\r\n";
+    assert!(typed.contains(json));
+    for kind in ["", "Content-Type: text/plain\r\n"] {
+        let body = typed.replacen(json, kind, 1).into_bytes();
+        let files = ("content-type", form.as_str());
+        let cookie = [files, (COOKIE.as_str(), session.as_str())];
+        let refused = sent_with(&bench, KEEP, &cookie, body.clone()).await;
+        let case = format!("{kind:?}: {}", refused.body);
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{case}");
+        assert_eq!(refused.key(), "keel.error.cross_site", "{case}");
+        assert!(!has_run(&refused), "{case}");
+        let bearer = [files, (AUTHORIZATION.as_str(), token.as_str())];
+        let kept = sent_with(&bench, KEEP, &bearer, body).await;
+        assert_eq!(kept.status, StatusCode::OK, "{kind:?}: {}", kept.body);
+        assert!(has_run(&kept), "{kind:?}");
+    }
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn an_empty_token_leaves_a_session_to_its_rules_and_an_unknown_one_never_falls_back_to_it() {
+    let bench = desk().await;
+    let session = format!("{SESSION_COOKIE}={}", user());
+    for (token, kind, status, key) in [
+        ("Bearer ", "text/plain", 403, Some("keel.error.cross_site")),
+        ("Bearer ", "application/json", 200, None),
+        (
+            "Bearer junk",
+            "text/plain",
+            401,
+            Some("keel.error.unauthenticated"),
+        ),
+        (
+            "Bearer junk",
+            "application/json",
+            401,
+            Some("keel.error.unauthenticated"),
+        ),
+    ] {
+        let headers = [
+            (AUTHORIZATION.as_str(), token),
+            (COOKIE.as_str(), session.as_str()),
+            ("content-type", kind),
+        ];
+        let answer = sent(&bench, RING, &headers).await;
+        let case = format!("{token:?} {kind}: {}", answer.body);
+        assert_eq!(answer.status.as_u16(), status, "{case}");
+        assert_eq!(answer.body["error"]["key"].as_str(), key, "{case}");
+        assert_eq!(has_run(&answer), key.is_none(), "{case}");
+    }
+    bench.finish().await;
+}
+
+fn of_the_panel<'a>(own: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut headers = vec![
+        ("sec-fetch-site", "same-origin"),
+        ("sec-fetch-mode", "cors"),
+        ("sec-fetch-dest", "empty"),
+    ];
+    headers.extend_from_slice(own);
+    headers
+}
+
+#[tokio::test]
+async fn a_call_of_the_panel_a_token_and_a_delivery_run_whatever_the_browser_rules_say() {
+    let bench = desk().await;
+    let session = format!("{SESSION_COOKIE}={}", user());
+    let token = format!("Bearer {}", user());
+    let form = format!("multipart/form-data; boundary={UPLOAD_BOUNDARY}");
+    let cookie = (COOKIE.as_str(), session.as_str());
+    let bearer = (AUTHORIZATION.as_str(), token.as_str());
+    let json = ("content-type", "application/json");
+    let files = ("content-type", form.as_str());
+    let encoded = ("content-type", "application/x-www-form-urlencoded");
+    for (path, headers) in [
+        (RING, of_the_panel(&[cookie, json])),
+        (RING, of_the_panel(&[json])),
+        (RING, of_the_panel(&[cookie])),
+        (RING, vec![cookie, json]),
+        (RING, vec![cookie]),
+        (KEEP, of_the_panel(&[cookie, files])),
+        (KEEP, vec![cookie, files]),
+        (RING, vec![bearer, encoded]),
+        (RING, vec![bearer, cookie, encoded]),
+        (RING, vec![bearer, ("content-type", "text/plain")]),
+        (RING, vec![bearer, json, ("sec-fetch-mode", "no-cors")]),
+        (HOOK, vec![encoded]),
+        (HOOK, vec![files]),
+        (HOOK, of_the_panel(&[cookie, json])),
+    ] {
+        let answer = sent(&bench, path, &headers).await;
+        let case = format!("{path} {headers:?}: {}", answer.body);
+        assert_eq!(answer.status, StatusCode::OK, "{case}");
+        assert!(has_run(&answer), "{case}");
     }
     bench.finish().await;
 }

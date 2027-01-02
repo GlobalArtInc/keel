@@ -352,7 +352,7 @@ install_from_request() {
 check "the root runner installs the dry run's $other_channel release $other_version over $version" install_from_request
 check "bin/current points at the installed $other_channel release" test "$(readlink "$tree/opt/bin/current")" = "$tree/opt/versions/$other_version/keel"
 check "the installed version carries its signed manifest" cmp -s "$tree/opt/versions/$other_version/manifest.json" "$out/versions/$other_version/manifest.json"
-check "the unit files were refreshed from the release" test "$(ls "$tree/units" | sort | tr '\n' ' ')" = "keel-containers.service keel-guard.service keel-link.service keel-mail-filter.service keel-podman.service keel-privileged.service keel-update.path keel-update.service keel-webmail.service keel.service "
+check "the unit files were refreshed from the release" test "$(ls "$tree/units" | sort | tr '\n' ' ')" = "keel-containers.service keel-guard.service keel-link.service keel-mail-filter.service keel-podman.service keel-privileged.service keel-update.path keel-update.service keel-vm-guests.service keel-webmail.service keel.service "
 check "systemctl was told to reload, to restart the two units and a running mail client" test "$(cat "$tree/stub/calls")" = "$(printf 'daemon-reload\nrestart keel-privileged.service\nrestart keel.service\ntry-restart keel-webmail.service')"
 
 check "a second dry run of $version refuses to publish over it" fails_with "is published, --replace publishes over it" dry_run --tag "keel-v$version"

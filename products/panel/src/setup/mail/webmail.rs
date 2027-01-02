@@ -86,9 +86,6 @@ pub(super) struct Webmail {
 
 impl Client {
     pub(super) fn of(setup: &Setup<'_>, has_dovecot: bool, sends: bool) -> Result<Self, Fault> {
-        if !cfg!(feature = "webmail") {
-            return Ok(Self::Absent);
-        }
         match is_turned_off(setup)? {
             true => Ok(Self::TurnedOff),
             false => Ok(Self::Wanted(Webmail::of(setup, has_dovecot, sends)?.into())),
@@ -261,6 +258,10 @@ pub(super) fn make_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
         "{} is turned off, so the mailboxes are not read in the browser; systemctl enable {} and the setup again bring it back",
         UNIT.unit, UNIT.unit
     ));
+    withdraw(setup)
+}
+
+pub(super) fn withdraw(setup: &mut Setup<'_>) -> Result<(), Fault> {
     for file in [READY, SENDS, READS_ONLY] {
         unmark(setup, file)?;
     }
