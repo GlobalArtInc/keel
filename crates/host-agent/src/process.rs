@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{self, Cursor, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -319,17 +319,15 @@ fn execute_watched(
         return Err(Fault::Wait(abandoned(child)));
     };
     let group = Pid::from_raw(raw);
-    let passed = take.map_or(Ok(()), |take| match child.stdout.take() {
-        Some(pipe) => pass(pipe, deadline, timeout, take),
-        None => Err(Fault::Wait(io::Error::other(
-            "the process has no output to read",
-        ))),
+    let mut gathered = Gathered::default();
+    let passed = take.map_or(Ok(()), |take| {
+        pass(&mut child, deadline, timeout, take, &mut gathered)
     });
     if passed.is_err() {
         terminate(group, false);
     }
     let (sender, inbox) = mpsc::channel();
-    let pending = match start(child, input, &sender) {
+    gathered.pending = match start(child, input, &sender) {
         Ok(pending) => pending,
         Err(error) => {
             terminate(group, false);
@@ -341,10 +339,6 @@ fn execute_watched(
         reap(&inbox, kill_wait);
         return Err(fault);
     }
-    let mut gathered = Gathered {
-        pending,
-        ..Gathered::default()
-    };
     if let Err(fault) = gather(&inbox, deadline, timeout, &mut gathered, watch) {
         let reaped = gathered.exited_at.is_some();
         terminate(group, reaped);
@@ -372,13 +366,22 @@ fn execute_watched(
 }
 
 fn pass(
-    mut pipe: ChildStdout,
+    child: &mut Child,
     deadline: Instant,
     limit: Duration,
     take: Take<'_>,
+    gathered: &mut Gathered,
 ) -> Result<(), Fault> {
-    ioctl_fionbio(&pipe, true).map_err(|errno| Fault::Wait(errno.into()))?;
+    let lost = |errno: rustix::io::Errno| Fault::Wait(errno.into());
+    let (Some(mut out), Some(errors)) = (child.stdout.take(), child.stderr.as_mut()) else {
+        return Err(Fault::Wait(io::Error::other(
+            "the process has no output to read",
+        )));
+    };
+    ioctl_fionbio(&out, true).map_err(lost)?;
+    ioctl_fionbio(&*errors, true).map_err(lost)?;
     let mut buffer = vec![0; CHUNK];
+    let mut erring = true;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -386,20 +389,38 @@ fn pass(
         }
         let left =
             Timespec::try_from(left).map_err(|error| Fault::Wait(io::Error::other(error)))?;
-        match poll(&mut [PollFd::new(&pipe, PollFlags::IN)], Some(&left)) {
+        let mut watched = vec![PollFd::new(&out, PollFlags::IN)];
+        if erring {
+            watched.push(PollFd::new(&*errors, PollFlags::IN));
+        }
+        match poll(&mut watched, Some(&left)) {
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
-            Err(errno) => return Err(Fault::Wait(errno.into())),
+            Err(errno) => return Err(lost(errno)),
         }
-        match pipe.read(&mut buffer) {
-            Ok(0) => return Ok(()),
-            Ok(read) => take(&buffer[..read]).map_err(Fault::Refused)?,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) => {}
-            Err(error) => return Err(Fault::Wait(error)),
+        if erring && let Some(read) = arrived(errors, &mut buffer)? {
+            erring = read > 0;
+            gathered.absorb(Event::Chunk(Stream::Err, buffer[..read].to_vec()))?;
         }
+        match arrived(&mut out, &mut buffer)? {
+            Some(0) => return ioctl_fionbio(&*errors, false).map_err(lost),
+            Some(read) => take(&buffer[..read]).map_err(Fault::Refused)?,
+            None => {}
+        }
+    }
+}
+
+fn arrived(pipe: &mut impl Read, buffer: &mut [u8]) -> Result<Option<usize>, Fault> {
+    match pipe.read(buffer) {
+        Ok(read) => Ok(Some(read)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(Fault::Wait(error)),
     }
 }
 
@@ -777,6 +798,31 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(20), "{body}");
             assert!(gone(), "{body}");
         }
+
+        write_tool(
+            &tool,
+            "#!/bin/sh\nhead -c 300000 /dev/zero >&2\nprintf part\necho last >&2\nexit 3\n",
+        );
+        let mut got = Vec::new();
+        let output = streamed(&tool, &args, LIMIT, &mut |bytes| {
+            got.extend_from_slice(bytes);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            (got.as_slice(), output.status.code()),
+            (&b"part"[..], Some(3))
+        );
+        assert_eq!(output.stderr.len(), 300_005);
+        assert!(output.stderr.ends_with(b"last\n"));
+
+        write_tool(
+            &tool,
+            "#!/bin/sh\necho $$ > \"$1\"\nexec cat /dev/zero >&2\n",
+        );
+        let flood = streamed(&tool, &args, LIMIT, &mut |_| Ok(())).unwrap_err();
+        assert_eq!(flood.key, ERROR_IO);
+        assert!(gone());
     }
 
     #[test]
