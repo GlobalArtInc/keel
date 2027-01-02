@@ -8,7 +8,7 @@ use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 use crate::bind::BindProvider;
 use crate::secondary::{self, MAX_BEHIND};
-use crate::{FAILED, zone};
+use crate::{FAILED, primary, zone};
 
 pub(crate) const BEHIND_FOR: Duration = Duration::minutes(15);
 pub(crate) const REPLICA_BEHIND: &str = "dns.replica.behind";
@@ -21,6 +21,7 @@ pub(crate) const SECONDARY_UNADDRESSED: &str = "dns.secondary.unaddressed";
 const FAILING_FOR: Duration = Duration::minutes(10);
 const UNSEEN_FOR: Duration = Duration::minutes(10);
 const SHOWN: u8 = 5;
+const LANGUAGE: &str = "en";
 const UNKNOWN: &str = "dns.secondary.error.unknown";
 const BEHIND: &str = "SELECT p.id, coalesce(p.panel, p.label) AS label, count(*) AS count, \
      (array_agg(r.name ORDER BY r.name))[1:$1] AS names \
@@ -78,6 +79,7 @@ pub(crate) fn health(bind: &Arc<BindProvider>) -> [ProblemSource; 6] {
     let unseen_by = Arc::clone(bind);
     let reported_by = Arc::clone(bind);
     let invited_by = Arc::clone(bind);
+    let refused_by = Arc::clone(bind);
     [
         watched(bind, REPLICA_BEHIND, |db, now| async move {
             replicas(&db, REPLICA_BEHIND, BEHIND, Some(now - BEHIND_FOR)).await
@@ -85,8 +87,9 @@ pub(crate) fn health(bind: &Arc<BindProvider>) -> [ProblemSource; 6] {
         watched(bind, REPLICA_CONFLICT, |db, _| async move {
             replicas(&db, REPLICA_CONFLICT, HELD, None).await
         }),
-        watched(bind, PRIMARY_FAILED, |db, now| async move {
-            primaries(&db, now).await
+        watched(bind, PRIMARY_FAILED, move |db, now| {
+            let bind = Arc::clone(&refused_by);
+            async move { primaries(&db, &bind, now).await }
         }),
         watched(bind, SECONDARY_UNSEEN, move |db, now| {
             let bind = Arc::clone(&unseen_by);
@@ -167,7 +170,7 @@ async fn replicas(
     Ok(raises)
 }
 
-async fn primaries(db: &Db, now: DateTime<Utc>) -> Result<Vec<Raise>> {
+async fn primaries(db: &Db, bind: &BindProvider, now: DateTime<Utc>) -> Result<Vec<Raise>> {
     let mut raises = Vec::new();
     for found in db
         .query_all(Statement::from_sql_and_values(
@@ -184,6 +187,9 @@ async fn primaries(db: &Db, now: DateTime<Utc>) -> Result<Vec<Raise>> {
         };
         let label: String = found.try_get("", "label")?;
         let error: String = found.try_get("", "error")?;
+        let error = primary::relayed(bind.texts()?, LANGUAGE, &error, &params)
+            .map(|(key, _)| key.to_owned())
+            .unwrap_or(error);
         params.insert("label".to_owned(), label.into());
         params.insert("error".to_owned(), error.into());
         raises.push(

@@ -16,7 +16,7 @@ use crate::advance::{
     working,
 };
 use crate::entity::{INSTALLING, Options, PREPARE, PUBLISH, REMOVING, SETUP, START, app};
-use crate::install::UNKNOWN_APP;
+use crate::install::broken_app;
 use crate::kept::described;
 use crate::machine::{Machine, Volume, images, volumes};
 use crate::manifest::{App, images_of};
@@ -367,7 +367,7 @@ impl Work<'_> {
             return Err(KeelError::conflict(STOPPED));
         };
         let generic = KeelError::conflict(failed).param("why", why);
-        Err(match not_pulled(self.call, composed).await {
+        Err(match not_pulled(self.call, &row.app, composed).await {
             Ok(Some(image)) => KeelError::conflict(IMAGE_UNAVAILABLE).param("image", image),
             Ok(None) => generic,
             Err(error) => {
@@ -389,9 +389,12 @@ impl Work<'_> {
     }
 }
 
-pub(crate) async fn not_pulled<P>(call: &Call<P>, composed: &str) -> Result<Option<String>> {
-    let wanted =
-        images_of(composed).map_err(|error| KeelError::internal(UNKNOWN_APP).source(error))?;
+pub(crate) async fn not_pulled<P>(
+    call: &Call<P>,
+    app: &str,
+    composed: &str,
+) -> Result<Option<String>> {
+    let wanted = images_of(composed).map_err(|error| broken_app(app, error))?;
     let seen = images(call).await?;
     Ok(wanted.into_iter().find_map(|reference| {
         let (name, digest) = reference.split_once('@')?;

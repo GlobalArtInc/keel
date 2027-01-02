@@ -611,6 +611,16 @@ async fn a_read_call_has_neither_transaction_nor_outbox() {
     );
     let missing = call.require::<dyn Notifier>().err().expect("not provided");
     assert_eq!(missing.key(), "keel.error.service_missing");
+    assert_eq!(
+        missing.params()["service"],
+        std::any::type_name::<dyn Notifier>()
+    );
+    let unconfigured = call.config::<String>().expect_err("not contributed");
+    assert_eq!(unconfigured.key(), "keel.error.config_missing");
+    assert_eq!(
+        unconfigured.params()["section"],
+        std::any::type_name::<String>()
+    );
     drop(call);
     assert!(handle.finish().expect("free").is_none());
     database.drop().await;

@@ -70,19 +70,28 @@ pub fn message(email: &StoredEmail, mail: &Mail<'_>) -> Result<Message> {
         .subject(subject_line(mail.subject))
         .header(ContentType::TEXT_PLAIN)
         .body(mail.body.to_owned())
-        .map_err(|error| KeelError::internal(ERROR_SEND).source(error))
+        .map_err(|error| unsent(KeelError::internal(ERROR_SEND), &email.host, error))
 }
 
 pub async fn send(email: &StoredEmail, password: Option<Secret>, mail: &Mail<'_>) -> Result<()> {
     let transport = transport(email, password)?;
     let message = message(email, mail)?;
-    transport.send(message).await.map_err(|error| {
-        KeelError::unavailable(ERROR_SEND)
-            .param("host", email.host.as_str())
-            .param("reason", error.to_string())
-            .source(error)
-    })?;
+    transport
+        .send(message)
+        .await
+        .map_err(|error| unsent(KeelError::unavailable(ERROR_SEND), &email.host, error))?;
     Ok(())
+}
+
+fn unsent(
+    refusal: KeelError,
+    host: &str,
+    error: impl std::error::Error + Send + Sync + 'static,
+) -> KeelError {
+    refusal
+        .param("host", host)
+        .param("reason", error.to_string())
+        .source(error)
 }
 
 #[cfg(test)]
@@ -142,5 +151,24 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("\r\nBcc:"), "{text}");
+    }
+
+    #[test]
+    fn a_mail_that_was_not_built_names_the_host_and_the_reason() {
+        let error = unsent(
+            KeelError::internal(ERROR_SEND),
+            "mail.example.org",
+            lettre::error::Error::MissingTo,
+        );
+        assert_eq!(error.params()["host"], "mail.example.org");
+        assert_eq!(
+            keel_testkit::unfilled(
+                include_str!("../../../i18n/notify/en.json"),
+                error.key(),
+                error.params()
+            ),
+            Some(Vec::new()),
+            "{error:?}"
+        );
     }
 }

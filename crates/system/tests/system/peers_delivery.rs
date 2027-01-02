@@ -663,7 +663,7 @@ async fn a_delivery_to_a_link_obeys_the_private_targets_guard_at_each_attempt() 
         &format!(
             "SELECT state || ' ' || attempt || ' ' || split_part(last_error, ':', 1) FROM webhook_delivery WHERE event_id = '{second}'"
         ),
-        &["failed 1 webhook.error.url_private".to_owned()],
+        &["failed 1 webhook.error.url_scheme".to_owned()],
     )
     .await;
     assert_eq!(processed(&two.a).await, std::slice::from_ref(&first));

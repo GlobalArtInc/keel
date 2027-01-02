@@ -7,7 +7,10 @@ use reqwest::Url;
 
 pub const ERROR_URL: &str = "webhook.error.url";
 pub const ERROR_URL_PRIVATE: &str = "webhook.error.url_private";
+pub const ERROR_URL_SCHEME: &str = "webhook.error.url_scheme";
+pub const ERROR_URL_IP: &str = "webhook.error.url_ip";
 pub const ERROR_URL_UNRESOLVED: &str = "webhook.error.url_unresolved";
+const NOT_WEB: &str = "not a web address";
 pub const SCHEME_HTTPS: &str = "https";
 pub const SCHEME_HTTP: &str = "http";
 
@@ -62,6 +65,14 @@ impl Refusal {
         }
     }
 
+    pub fn key(&self) -> &'static str {
+        match self {
+            Refusal::Scheme(_) => ERROR_URL_SCHEME,
+            Refusal::IpLiteral(_) => ERROR_URL_IP,
+            Refusal::Private(_) => ERROR_URL_PRIVATE,
+        }
+    }
+
     pub fn detail(&self) -> String {
         match self {
             Refusal::Scheme(scheme) => scheme.clone(),
@@ -72,7 +83,7 @@ impl Refusal {
 
 impl From<Refusal> for KeelError {
     fn from(refusal: Refusal) -> Self {
-        KeelError::validation(ERROR_URL_PRIVATE)
+        KeelError::validation(refusal.key())
             .field("url")
             .param("reason", refusal.reason())
             .param("detail", refusal.detail())
@@ -97,17 +108,18 @@ pub fn is_private(ip: IpAddr) -> bool {
 }
 
 pub fn parse(text: &str) -> Result<Url> {
-    let url = Url::parse(text).map_err(|error| {
-        KeelError::validation(ERROR_URL)
-            .field("url")
-            .param("reason", error.to_string())
-    })?;
+    let url = Url::parse(text).map_err(|error| unfit(text, error.to_string()))?;
     if !matches!(url.scheme(), SCHEME_HTTP | SCHEME_HTTPS) || url.host_str().is_none() {
-        return Err(KeelError::validation(ERROR_URL)
-            .field("url")
-            .param("reason", "not a web address"));
+        return Err(unfit(text, NOT_WEB));
     }
     Ok(url)
+}
+
+fn unfit(text: &str, reason: impl Into<String>) -> KeelError {
+    KeelError::validation(ERROR_URL)
+        .field("url")
+        .param("value", text)
+        .param("reason", reason.into())
 }
 
 fn literal(url: &Url) -> Option<IpAddr> {
@@ -126,7 +138,7 @@ pub async fn check(text: &str, allow_private: bool, resolver: &dyn Resolver) -> 
     let host = url.host_str().unwrap_or_default().to_owned();
     let port = url
         .port_or_known_default()
-        .ok_or_else(|| KeelError::validation(ERROR_URL).field("url"))?;
+        .ok_or_else(|| unfit(text, NOT_WEB))?;
     if let Some(ip) = literal(&url) {
         if !allow_private {
             return Err(Refusal::IpLiteral(ip).into());
@@ -191,9 +203,24 @@ mod tests {
         ]))
     }
 
+    fn told(error: &KeelError) {
+        let text = include_str!("../../i18n/webhooks/en.json");
+        assert_eq!(
+            keel_testkit::unfilled(text, error.key(), error.params()),
+            Some(Vec::new()),
+            "{error:?}"
+        );
+    }
+
     fn refused(error: &KeelError, reason: &str) {
         assert_eq!(error.code(), ErrorCode::Validation);
-        assert_eq!(error.key(), ERROR_URL_PRIVATE);
+        let key = match reason {
+            "scheme" => "webhook.error.url_scheme",
+            "ip_literal" => "webhook.error.url_ip",
+            _ => "webhook.error.url_private",
+        };
+        assert_eq!(error.key(), key);
+        told(error);
         assert_eq!(error.params()["reason"], json!(reason), "{error:?}");
         assert_eq!(error.field_path(), Some("url"));
     }
@@ -299,6 +326,8 @@ mod tests {
             let error = check(broken, true, &loopback).await.unwrap_err();
             assert_eq!(error.key(), ERROR_URL, "{broken}");
             assert_eq!(error.field_path(), Some("url"));
+            assert_eq!(error.params()["value"], broken);
+            told(&error);
         }
         let empty = resolving(&[]);
         let error = check("https://nowhere.example/in", false, &empty)

@@ -24,7 +24,6 @@ const PASSWORD: &str = "correct-horse";
 const START: &str = "auth.provider.start";
 const FINISH: &str = "auth.provider.finish";
 const FLOW: &str = "auth.error.flow";
-const ANSWER: &str = "auth.error.provider_answer";
 const SESSIONS: &str = "SELECT method FROM auth_session WHERE revoked_at IS NULL";
 
 thread_local! {
@@ -232,6 +231,10 @@ fn entered(answer: &Answer) {
     assert!(answer.session_cookie().is_some(), "{}", answer.body);
 }
 
+fn unfit(reason: &str) -> String {
+    format!("auth.error.provider_answer_{reason}")
+}
+
 fn refused(answer: &Answer, status: u16, key: &str) -> Value {
     assert_eq!(answer.status, status, "{}", answer.body);
     let error = answer.json()["error"].clone();
@@ -330,13 +333,13 @@ async fn a_sign_in_begun_with_one_service_takes_no_answer_of_another() {
     refused(&bench.finish(&answer).await, 401, FLOW);
     let answer = bench.begin(&staff).await;
     let foreign = with(&answer, json!({ "iss": "https://evil.example" }));
-    let told = refused(&bench.finish(&foreign).await, 403, ANSWER);
+    let told = refused(&bench.finish(&foreign).await, 403, &unfit("issuer"));
     assert_eq!(told, json!({ "name": "Staff", "reason": "issuer" }));
     let announces = json!({ "authorization_response_iss_parameter_supported": true });
     bench.idp.document(announces);
     let gitlab = bench.method("gitlab", json!({})).await;
     bench.link(&gitlab, Who::A1, SUBJECT).await;
-    let told = refused(&bench.round(&gitlab).await, 403, ANSWER);
+    let told = refused(&bench.round(&gitlab).await, 403, &unfit("issuer"));
     assert_eq!(told, json!({ "name": "GitLab", "reason": "issuer" }));
     assert_eq!(bench.idp.count("/token"), 0);
     let answer = bench.begin(&gitlab).await;
@@ -399,7 +402,7 @@ async fn a_token_that_fails_a_check_opens_no_session_and_names_the_check() {
         if reason == "signature" {
             bench.idp.rotate();
         }
-        let told = refused(&bench.finish(&answer).await, 403, ANSWER);
+        let told = refused(&bench.finish(&answer).await, 403, &unfit(reason));
         assert_eq!(told, json!({ "name": "Staff", "reason": reason }));
     }
     assert!(bench.rows(SESSIONS).await.is_empty());

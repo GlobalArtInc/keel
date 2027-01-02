@@ -335,7 +335,7 @@ pub(crate) fn upload(shared: Shared) -> FunctionDef {
                     dir.write_new(&name, "name", &bytes)
                 })
                 .await
-                .map_err(|error| KeelError::internal(drop::ERROR_IO).source(error))??;
+                .map_err(drop::stopped)??;
                 Ok(Uploaded {
                     name: params.name.clone(),
                     size: written.size,
@@ -359,7 +359,7 @@ pub(crate) fn files(shared: Shared) -> FunctionDef {
                 let dir = dir_of(&shared)?;
                 let listed = keel::sdk::tokio::task::spawn_blocking(move || dir.list())
                     .await
-                    .map_err(|error| KeelError::internal(drop::ERROR_IO).source(error))??;
+                    .map_err(drop::stopped)??;
                 let mut data: Vec<Choice> = listed
                     .into_iter()
                     .filter(|file| {
@@ -867,7 +867,7 @@ pub(crate) fn delete(shared: Shared) -> FunctionDef {
                         Ok(())
                     })
                     .await
-                    .map_err(|error| KeelError::internal(drop::ERROR_IO).source(error))?
+                    .map_err(drop::stopped)?
                 });
                 Ok(Deleted { deleted })
             }

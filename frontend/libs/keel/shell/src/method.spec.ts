@@ -39,7 +39,7 @@ const WORDS = mergeMessages(MESSAGES, {
     'method.kind.oidc': 'OpenID Connect',
     'error.shell_url_https': 'Set the https address first',
     'error.method_exists': '{kind} is already added',
-    'error.issuer': 'The issuer address does not fit ({reason})',
+    'error.issuer_mismatch': 'The issuer names itself by another address',
   },
 });
 
@@ -360,7 +360,7 @@ describe('the sign-in method form of the shell', () => {
         [METHOD_CHECK]: [
           ok({ client: 'unknown', answer: '<b>nope</b>', groups: 'undeclared' }),
           ok({ client: 'accepted', groups: 'declared' }),
-          refused('auth.error.issuer', 'issuer', { reason: 'mismatch' }),
+          refused('auth.error.issuer_mismatch', 'issuer'),
         ],
       },
       { id: FIRST },
@@ -381,7 +381,7 @@ describe('the sign-in method form of the shell', () => {
     await page.click('button.check');
     expect(page.element.querySelector('phx-banner.verdict')).toBeNull();
     expect(page.find('keel-field[data-field="issuer"]').textContent).toContain(
-      'The issuer address does not fit (mismatch)',
+      'The issuer names itself by another address',
     );
     expect(page.client.callsOf(METHOD_UPDATE)).toEqual([]);
     expect(page.leave).not.toHaveBeenCalled();

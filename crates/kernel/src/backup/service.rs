@@ -388,7 +388,7 @@ impl Backups for Handle {
         let path = archive.to_owned();
         let manifest = tokio::task::spawn_blocking(move || archive::read_manifest(&path))
             .await
-            .map_err(|error| KeelError::internal(super::ERROR_FAILED).source(error))??;
+            .map_err(stopped)??;
         Ok(manifest)
     }
 
@@ -417,9 +417,15 @@ impl Backups for Handle {
         let written = written.to_owned();
         let removed = tokio::task::spawn_blocking(move || retention::prune(&backups, &written))
             .await
-            .map_err(|error| KeelError::internal(super::ERROR_FAILED).source(error))??;
+            .map_err(stopped)??;
         Ok(removed)
     }
+}
+
+fn stopped(error: tokio::task::JoinError) -> KeelError {
+    KeelError::internal(super::ERROR_FAILED)
+        .param("reason", "the task stopped before it finished")
+        .source(error)
 }
 
 #[cfg(test)]
@@ -474,5 +480,24 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.key(), super::super::ERROR_ARCHIVE);
+    }
+
+    #[tokio::test]
+    async fn a_task_that_stops_is_a_failed_backup_with_a_reason_and_nothing_of_its_own() {
+        let task = tokio::spawn(async { panic!("/var/lib/keel/secret") });
+        let error = stopped(task.await.unwrap_err());
+        assert_eq!(
+            error.params()["reason"],
+            "the task stopped before it finished"
+        );
+        assert_eq!(
+            keel_testkit::unfilled(
+                include_str!("../../i18n/en.json"),
+                error.key(),
+                error.params()
+            ),
+            Some(Vec::new()),
+            "{error:?}"
+        );
     }
 }

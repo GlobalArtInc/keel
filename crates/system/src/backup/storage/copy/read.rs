@@ -16,7 +16,7 @@ use super::STORED;
 use super::archive::hex;
 use super::entity::{Column, Entity};
 use super::found::{Found, Now};
-use super::service::{ERROR_ROW, Parts};
+use super::service::{Parts, unread_of};
 use crate::backup::storage::given::Reached;
 use crate::backup::storage::reason::Reason;
 use crate::backup::storage::{entity as storage, key, missing, seal, unsealed};
@@ -164,10 +164,7 @@ pub(super) async fn locked(db: &Db, cipher: &dyn SecretCipher, ids: &[Id]) -> Re
             },
         };
         if !is_open || !readable.contains(&storage) {
-            locked.insert(
-                id.parse()
-                    .map_err(|_| KeelError::internal(ERROR_ROW).param("id", id.as_str()))?,
-            );
+            locked.insert(id.parse().map_err(|_| unread_of(&id, "id"))?);
         }
     }
     Ok(locked)

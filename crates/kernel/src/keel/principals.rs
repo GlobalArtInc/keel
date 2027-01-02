@@ -467,7 +467,7 @@ async fn upsert_external(call: &Call<PrincipalUpsert>) -> Result<PrincipalUpsert
     if inserted == 0 {
         let current = by_external(tx, &params.origin, &params.external_id)
             .await?
-            .ok_or_else(|| KeelError::not_found("keel.error.principal_not_found"))?;
+            .ok_or_else(|| vanished(&params.login))?;
         return reconcile(call, &current, account_id).await;
     }
     principal_created(call, id, &params.login, account_id)?;
@@ -641,6 +641,10 @@ async fn load<C: ConnectionTrait>(db: &C, id: &str) -> Result<principal::Model> 
         .ok_or_else(unknown)
 }
 
+fn vanished(login: &str) -> KeelError {
+    KeelError::not_found("keel.error.principal_not_found").param("login", login)
+}
+
 fn unknown() -> KeelError {
     KeelError::not_found("keel.error.not_found")
 }
@@ -681,5 +685,25 @@ fn login_taken(error: DbErr) -> KeelError {
                 .source(error)
         }
         _ => error.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_user_gone_between_two_statements_is_named_by_the_login() {
+        let error = vanished("ada");
+        assert_eq!(error.params()["login"], "ada");
+        assert_eq!(
+            keel_testkit::unfilled(
+                include_str!("../../i18n/en.json"),
+                error.key(),
+                error.params()
+            ),
+            Some(Vec::new()),
+            "{error:?}"
+        );
     }
 }

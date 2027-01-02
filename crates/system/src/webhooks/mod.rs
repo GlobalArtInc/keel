@@ -34,7 +34,7 @@ pub use signature::{
     EVENT_ID_HEADER, HEADER as SIGNATURE_HEADER, Rejection, WINDOW_SECONDS, sign, verify,
 };
 pub use started::PRIVATE_TARGETS_KEY;
-pub use targets::{ERROR_URL_PRIVATE, Resolver};
+pub use targets::{ERROR_URL_IP, ERROR_URL_PRIVATE, ERROR_URL_SCHEME, Resolver};
 
 pub const FUNCTIONS: [&str; 8] = [
     SUBSCRIPTION_LIST,

@@ -32,7 +32,7 @@ pub(crate) fn total(key: &str) -> StatCollector {
         let row = db
             .query_one(Statement::from_string(DbBackend::Postgres, TOTAL))
             .await?
-            .ok_or_else(|| KeelError::internal("hosting.site.error.total"))?;
+            .ok_or_else(|| KeelError::internal("keel.error.internal"))?;
         let sites: i64 = row.try_get_by_index(0)?;
         Ok(sites as f64)
     })

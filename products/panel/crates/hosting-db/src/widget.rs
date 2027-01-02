@@ -71,7 +71,7 @@ pub(crate) fn total() -> StatCollector {
         let row = db
             .query_one(Statement::from_string(DbBackend::Postgres, ALL))
             .await?
-            .ok_or_else(|| KeelError::internal("hosting.database.error.total"))?;
+            .ok_or_else(|| KeelError::internal("keel.error.internal"))?;
         let databases: i64 = row.try_get_by_index(0)?;
         Ok(databases as f64)
     })

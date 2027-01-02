@@ -53,6 +53,15 @@ impl Wrong {
             Wrong::MultiTenant => "multi_tenant",
         }
     }
+
+    pub const fn error_key(self) -> &'static str {
+        match self {
+            Wrong::Url => "auth.error.issuer_url",
+            Wrong::Document => "auth.error.issuer_document",
+            Wrong::Mismatch => "auth.error.issuer_mismatch",
+            Wrong::MultiTenant => "auth.error.issuer_multi_tenant",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -415,6 +424,25 @@ mod tests {
 
     fn oidc(issuer: &str) -> Settings {
         Settings::sample(Kind::Oidc, Some(issuer))
+    }
+
+    #[test]
+    fn every_way_an_issuer_does_not_fit_has_its_own_message() {
+        let text = include_str!("../../../i18n/auth/en.json");
+        for wrong in [
+            Wrong::Url,
+            Wrong::Document,
+            Wrong::Mismatch,
+            Wrong::MultiTenant,
+        ] {
+            let key = wrong.error_key();
+            assert_eq!(key, format!("auth.error.issuer_{}", wrong.as_str()));
+            assert_eq!(
+                keel_testkit::unfilled(text, key, &Default::default()),
+                Some(Vec::new()),
+                "{key}"
+            );
+        }
     }
 
     #[keel_testkit::tokio::test]

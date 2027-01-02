@@ -1569,7 +1569,10 @@ with the module's own error on its field, `dns.primary.error.key_name` or `dns.p
 which the row keeps in `error`. An answer is taken whole or not at all: every name must pass
 the `domain` check in lower case, the key name must match `^keel-[0-9a-z]{26}$`, the algorithm must
 be `hmac-sha256` and the secret base64 of exactly 32 bytes, or the answer is refused with
-`dns.primary.error.answer` naming the value and nothing changes. A pull answering
+`dns.primary.error.answer` naming the value and nothing changes. An answer that is not the envelope
+of the call is kept as `dns.primary.error.unexpected` with the address, the status and the reason. A
+refusal of the primary is kept as `dns.primary.error.refused` with the key it sent, and reads as the
+text of that key. A pull answering
 `dns.secondary.error.pending` is kept as `dns.primary.error.pending`, and `unknown` to a primary that
 never synced as `dns.primary.error.not_added`, so a primary waiting for the adoption, or an older
 primary where the server still has to be created under Existing connection, says so. A new name becomes a replica
