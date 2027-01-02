@@ -34,6 +34,9 @@ const LOAD_LIMIT = 45_000;
 const ROWS_TRIED = 10;
 const WIZARD_STEPS = 8;
 const SAMPLES = 25;
+const LONG_KEY = /(?<![\w@/.-])[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){2,}(?![\w@-]|\.\w)/g;
+const LABEL_KEY = /^[a-z][a-z0-9_]*\.[a-z][A-Za-z0-9_]*$/;
+const NOT_KEYS = /\.(example|test|conf|log|com|hu)$/;
 
 const MAIN = 'phx-layout keel-screen';
 const DIALOG = '[role="alertdialog"], .cdk-overlay-container [role="dialog"]';
@@ -380,8 +383,8 @@ async function measure() {
   const { texts, ...rest } = found;
   const keys = new Set();
   for (const text of texts) {
-    for (const [key] of text.matchAll(/(?<![\w@/.-])[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){2,}(?![\w@-]|\.\w)/g)) {
-      if (namespaces.has(key.split('.')[0]) && !modes.has(key) && !/\.(example|test|conf|log|com|hu)$/.test(key)) {
+    for (const key of [...(text.match(LONG_KEY) ?? []), ...(text.match(LABEL_KEY) ?? [])]) {
+      if (namespaces.has(key.split('.')[0]) && !modes.has(key) && !NOT_KEYS.test(key)) {
         keys.add(key);
       }
     }
@@ -409,7 +412,8 @@ async function shoot(entry, width) {
 
 async function capture(entry) {
   entry.title = await titleNow();
-  await page.mouse.move(0, 0);
+  await page.mouse.move(WIDE.width - 1, WIDE.height - 1);
+  await page.waitForTimeout(AFTER_RESIZE);
   const opened = await page.locator(OVERLAYS).count();
   for (const size of role.sizes) {
     await fit(size);
@@ -648,7 +652,8 @@ async function rowActions(descriptor, actions, rows, params, home) {
     await page.keyboard.press('Escape');
     for (const action of [...left.values()]) {
       const label = labelOf(descriptor, action);
-      if (!offered.includes(label)) {
+      const row = rows[index];
+      if (!offered.includes(label) || (row !== undefined && action.hidden_if && holds(action.hidden_if, row))) {
         continue;
       }
       left.delete(action.id);
