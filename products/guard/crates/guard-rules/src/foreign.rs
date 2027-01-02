@@ -3,11 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::blocks;
 use crate::loaded::{Unreadable, objects};
 use crate::table::TABLE;
 
 const OWN_FAMILY: &str = "inet";
-const OWN_TABLES: [&str; 2] = [TABLE, "keel_containers"];
+const OWN_TABLES: [&str; 3] = [TABLE, blocks::TABLE, "keel_containers"];
 const CLUSTER: &str = "KUBE-";
 const LISTS: [&str; 2] = ["f2b-", "crowdsec"];
 const TUNNEL: &str = "ts-input";

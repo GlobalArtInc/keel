@@ -6,6 +6,11 @@ load their tables into the kernel of a Debian 13 machine. So are the module, the
 panel, the screen "Server → Firewall" and the product bundle, built only with the cargo feature
 `guard`.
 
+The protection from guessing passwords, section 11, has its table, its operations of the agent and its
+commands of root. Its functions of the panel, its screen and the installation of fail2ban from the panel
+are not there yet: until then root installs the packages `fail2ban` and `python3-systemd`, and without
+them turning on is refused.
+
 KeelGuard, product id `guard`, filters what reaches the server itself over TCP and UDP. It is off
 until a person turns it on, and turning the product on does not turn the firewall on.
 
@@ -325,3 +330,90 @@ The stand does not show:
 - `guard.firewall.off_preview` and the screens of the panel, since it speaks to the functions;
 - an arm64 server;
 - a firewall of the hosting company in front of the server.
+
+## 11. Protection from guessing passwords
+
+fail2ban reads the journal and counts refused sign-ins; Keel blocks. Each jail calls
+`keel guard block <service> <address>`, and the address goes to the table `inet keel_guard_blocks`. The
+firewall need not be on for it. Nothing here forwards a ban to a rule of fail2ban itself, so there is one
+place that says who is blocked.
+
+**The lines of the journal are written by the guesser.** What they can do is bounded in this order:
+
+- A jail reads the journal by the fields systemd itself sets: `_SYSTEMD_UNIT` of `ssh.service`,
+  `dovecot.service` or `vsftpd.service`, and for SSH `_UID=0` beside it, since a process of a person can
+  stay in the unit of sshd. The name of the program in a line is not asked: anybody can write it.
+- The filters of mail and FTP are those of Keel and are anchored on what the service writes after the
+  login name. The ones of Debian miss the refusals of dovecot 2.4 and can take an address out of an FTP
+  login name. SSH uses the filter of Debian.
+- The command takes one of three services and one address, nothing else, and never a name or a network.
+- Loopback, the addresses of the server and the allowlist are refused by the command, left out by the jail
+  and accepted by the table before any block. The mail client of the browser signs in from the server
+  itself, so nobody is locked out of the mail by it.
+
+**The table.** Its chain runs just before the one of the firewall. It accepts `lo`, a local source and the
+allowlist, then drops what comes to the ports of a service from an address blocked for that service, open
+connections included, as a guesser can go on in one. A block closes the ports of its service alone: those
+of sshd; 110, 143, 465, 587, 993, 995 and 4190 for mail; the port of vsftpd. Port 25 takes no password and
+stays open, and the ports of the panel and of its nodes are never closed. Over IPv6 the whole /64 is
+blocked. Every element of the table has a timeout of at most the term, so no block outlives it, whatever
+happens to fail2ban. The number of refusals, the moment and the last address stand in the comment of the
+element, as digits.
+
+**The allowlist** holds the address of the administrator who turns the protection on, the networks people
+add and `always_from` of `agent.yaml`. Turning on with an empty one is refused. A network wider than /8 or,
+over IPv6, /32 is refused, and a single IPv6 address stands for its /64. A new network lifts the blocks
+inside it.
+
+**How many attempts.** sshd writes two records for a refused password of a login nobody has, `Invalid user`
+and `Failed password`, and one for a login that exists. The threshold of its jail is therefore twice the
+number of attempts: nobody is blocked before that number, and a guesser of an existing login gets twice as
+many. Refused public keys are not counted (`publickey=ignore` of the filter), as a program offers several
+before it asks for the password. The number in the list is that of the records.
+
+**What is protected** is found on the server and followed by the duty: sshd; dovecot and vsftpd when their
+configuration is the one of Keel and writes refusals to the journal. A service an earlier release set up
+lacks those lines until `keel panel setup mail` or `keel panel setup ftp` runs again, and is named as such
+and not as protected; neither is one with a configuration of root or one that logs elsewhere.
+
+| `lacks` | Meaning |
+|---|---|
+| `setup` | the setup of Keel has to run again |
+| `foreign` | the configuration is not the one of Keel, which leaves it alone |
+| `journal` | the service does not write refusals to the journal |
+
+**Settings of root.** Any `*.local` of `/etc/fail2ban`, any other file in `jail.d` or `fail2ban.d` but
+`defaults-debian.conf`, and any file of the package that `dpkg --verify` finds changed means that somebody
+runs fail2ban already. Turning on is then refused with the names of the files and changes nothing.
+
+**State.** `/var/lib/keel-guard-blocks/state.json` holds the settings, the allowlist and the ports, and is
+written first. Everything else is drawn from it: the table in one transaction with the blocks it had, then
+the files `keel-guard*.conf` in `action.d`, `filter.d` and `jail.d`, then fail2ban reads them. The jail of
+Debian for sshd is off meanwhile. A block takes the lock of the table alone, so fail2ban never waits for a
+change that waits for fail2ban.
+
+After a reboot or `nft flush ruleset` the first block or the duty, every 30 seconds, draws the table again,
+always with the allowlist in the same transaction, and fail2ban repeats the blocks it remembers with the
+time they have left. A fail2ban that does not run is named and not started: `stopped`.
+
+Turning off marks the state first, so a late call of fail2ban blocks nobody, then removes the table and the
+files. fail2ban is stopped and disabled, or goes back to the jails of Debian when it ran before. The duty
+ends a turning off that was cut short, and `uninstall.sh` does the same.
+
+| Operation of the agent | What it does |
+|---|---|
+| `guard.blocks.look`, `.list`, `.allowed` | the state, the blocked addresses, the allowlist |
+| `guard.blocks.on`, `.tune`, `.allow`, `.disallow`, `.unblock` | the changes; only with `firewall: manage` in `agent.yaml` |
+| `guard.blocks.off` | turns off, also with `firewall: watch` |
+
+As root, `keel guard blocks` lists the blocked addresses and `keel guard unblock <service> <address>` lets
+one in again without the panel; fail2ban forgets it as well.
+
+Left out on purpose: fail2ban counts each address by itself, so guesses spread over the addresses of one
+/64 are counted apart. The servers connected to the panel are not in the allowlist: the agent sees who is
+connected to port 1501, not who has proved to be a node, and that port is never closed anyway.
+
+`hack/guard-stand/guesses.sh` proves it on a Debian 13 machine: real guesses over SSH, IMAP, submission and
+FTP from another network namespace, crafted logins, forged lines, `nft flush ruleset`, a reboot, turning
+off and `uninstall.sh`. It does not show an arm64 server, a real mail client of the browser, or how the
+table behaves with tens of thousands of blocks; it holds 65536 for each service and family.

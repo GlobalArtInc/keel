@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::table::{OPENED, OPENED_V6, TABLE, TRIAL, VERSION_CHAIN, VersionId};
 
-const INPUT: &str = "input";
+pub(crate) const INPUT: &str = "input";
 const SCHEMA: u64 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -102,7 +102,7 @@ pub fn read(listing: &str) -> Result<Table, Unreadable> {
     Ok(Table::Loaded { id, phase, opened })
 }
 
-fn elements(set: &Value) -> &[Value] {
+pub(crate) fn elements(set: &Value) -> &[Value] {
     set["elem"].as_array().map_or(&[], Vec::as_slice)
 }
 

@@ -22,6 +22,9 @@ pub(crate) enum Program {
     Systemctl,
     Sshd,
     Loginctl,
+    Fail2banClient,
+    Doveconf,
+    Dpkg,
 }
 
 impl Program {
@@ -31,6 +34,9 @@ impl Program {
             Self::Systemctl => "usr/bin/systemctl",
             Self::Sshd => "usr/sbin/sshd",
             Self::Loginctl => "usr/bin/loginctl",
+            Self::Fail2banClient => "usr/bin/fail2ban-client",
+            Self::Doveconf => "usr/bin/doveconf",
+            Self::Dpkg => "usr/bin/dpkg",
         }
     }
 }

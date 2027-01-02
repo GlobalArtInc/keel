@@ -32,6 +32,7 @@ impl From<&Refused> for Told {
             Refused::LocksOut(losses) => json!({ "losses": losses }),
             Refused::Conflict(conflicts) => json!({ "conflicts": conflicts }),
             Refused::RolledBack(why) => json!({ "why": why }),
+            Refused::BlocksForeign(files) => json!({ "files": files }),
             _ => json!(refused.params()),
         };
         Self::new(refused.key(), params)

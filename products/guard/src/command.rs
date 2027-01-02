@@ -2,12 +2,15 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Write};
+use std::net::IpAddr;
+use std::num::ParseIntError;
 
 use clap::{Parser, Subcommand};
 use keel::setup::{self, Asked};
 use keel::{Command, ExitCode};
-use keel_guard_agent::{Guard, Kept, Look, Machine, Refused, System};
+use keel_guard_agent::{Blocked, Blocks, Guard, Kept, Listed, Look, Machine, Refused, System};
 use keel_guard_firewall::State;
+use keel_guard_rules::blocks::{Block, Service, network_of};
 use keel_guard_rules::foreign::{Conflict, Place};
 use keel_guard_rules::loaded::Table;
 
@@ -50,6 +53,35 @@ enum Action {
         about = "Turn the firewall off without the panel, the agent and the database; the ports it closed are open again"
     )]
     Off,
+    #[command(
+        about = "Block an address from one service of this server; fail2ban calls it, and loopback, the server itself and the allowlist are never blocked"
+    )]
+    Block {
+        #[arg(help = "ssh, mail or ftp")]
+        service: Service,
+        address: IpAddr,
+        #[arg(long, help = "How many refused sign-ins were seen")]
+        failures: Option<u32>,
+        #[arg(long, value_parser = moment, help = "When the block began, in seconds since 1970")]
+        since: Option<u64>,
+    },
+    #[command(about = "Lift the block of an address and let fail2ban forget it")]
+    Unblock {
+        #[arg(help = "ssh, mail or ftp")]
+        service: Service,
+        #[arg(
+            required_unless_present = "expired",
+            help = "An IPv6 address stands for its whole /64"
+        )]
+        address: Option<IpAddr>,
+        #[arg(
+            long,
+            help = "What fail2ban passes when its own ban ends; without an address every block of the service ends"
+        )]
+        expired: bool,
+    },
+    #[command(about = "List the addresses blocked for guessing passwords")]
+    Blocks,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,6 +120,27 @@ fn run(args: &[OsString]) -> ExitCode {
             with_guard(|guard, _| Ok(kept(guard.keep_from_seat(std::process::id(), agrees)?)))
         }
         Action::Off => with_guard(|guard, machine| turned_off(guard.off(), &machine.table())),
+        Action::Block {
+            service,
+            address,
+            failures,
+            since,
+        } => with_blocks(|blocks| {
+            let blocked = blocks.block(service, address, failures, since)?;
+            Ok(vec![blocked_as(blocked, service, address)])
+        }),
+        Action::Unblock {
+            service,
+            address,
+            expired,
+        } => with_blocks(|blocks| {
+            match address {
+                Some(address) if !expired => blocks.unblock(service, network_of(address))?,
+                address => blocks.expired(service, address)?,
+            }
+            Ok(Vec::new())
+        }),
+        Action::Blocks => with_blocks(|blocks| Ok(listed(&blocks.list("", 0, usize::MAX)?))),
     };
     match done {
         Ok(lines) => {
@@ -118,6 +171,49 @@ fn with_guard(
         }
         fault => fault,
     })
+}
+
+fn moment(text: &str) -> Result<u64, ParseIntError> {
+    text.split_once('.')
+        .map_or(text, |(whole, _)| whole)
+        .parse()
+}
+
+fn with_blocks(
+    job: impl FnOnce(&Blocks) -> Result<Vec<String>, Refused>,
+) -> Result<Vec<String>, Fault> {
+    if !rustix::process::geteuid().is_root() {
+        return Err(Fault::NotRoot);
+    }
+    Ok(job(&Blocks::new(Machine::default()))?)
+}
+
+fn blocked_as(blocked: Blocked, service: Service, address: IpAddr) -> String {
+    match blocked {
+        Blocked::Done => format!("{} is blocked from {service}", network_of(address)),
+        Blocked::Own => format!("{address} is an address of this server and is not blocked"),
+        Blocked::Allowed => format!("{address} is in the allowlist and is not blocked"),
+        Blocked::Ended => format!("the term of the block of {address} has passed"),
+    }
+}
+
+fn listed(listed: &Listed) -> Vec<String> {
+    let line = |block: &Block| {
+        let attempts = match block.attempts {
+            Some(attempts) => format!("{attempts} refusals"),
+            None => "refusals unknown".to_owned(),
+        };
+        format!(
+            "{} {} {attempts}, {} seconds left",
+            block.service,
+            block.shown(),
+            block.left
+        )
+    };
+    match listed.rows.as_slice() {
+        [] => vec!["no address is blocked".to_owned()],
+        rows => rows.iter().map(line).collect(),
+    }
 }
 
 fn turned_off(
@@ -272,7 +368,7 @@ mod tests {
             let args: Vec<OsString> = args.iter().map(OsString::from).collect();
             run(&args)
         };
-        for action in ["setup", "status", "keep", "off"] {
+        for action in ["setup", "status", "keep", "off", "blocks"] {
             assert_eq!(code(&[action, "--help"]), ExitCode::SUCCESS, "{action}");
             assert_eq!(code(&[action, "now"]), ExitCode::from(2), "{action}");
         }
@@ -280,9 +376,33 @@ mod tests {
         assert_eq!(code(&["setup", "--json"]), ExitCode::from(2));
         assert_eq!(code(&[]), ExitCode::from(2));
         if !rustix::process::geteuid().is_root() {
-            for action in ["status", "keep", "off"] {
+            for action in ["status", "keep", "off", "blocks"] {
                 assert_eq!(code(&[action]), ExitCode::FAILURE, "{action}");
             }
+        }
+    }
+
+    #[test]
+    fn a_block_takes_a_known_service_and_a_plain_address_alone() {
+        let parsed = |line: &str| Cli::try_parse_from(["guard"].into_iter().chain(line.split(' ')));
+        for line in [
+            "block ssh 192.0.2.1 --failures 5 --since 1767380000.123",
+            "block mail 2001:db8::1",
+            "unblock ftp 192.0.2.1 --expired",
+            "unblock ftp --expired",
+        ] {
+            assert!(parsed(line).is_ok(), "{line}");
+        }
+        for line in [
+            "block telnet 192.0.2.1",
+            "block ssh",
+            "block ssh 192.0.2.1;reboot",
+            "block ssh 192.0.2.0/24",
+            "block ssh example.com",
+            "block ssh 192.0.2.1 --failures -1",
+            "unblock ssh",
+        ] {
+            assert!(parsed(line).is_err(), "{line}");
         }
     }
 

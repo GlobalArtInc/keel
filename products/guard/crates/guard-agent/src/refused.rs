@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU16;
 
+use ipnet::IpNet;
 use keel_guard_rules::foreign::Conflict;
 use keel_guard_rules::refusal::Refusal;
 use keel_guard_rules::rules::Protocol;
@@ -56,6 +57,20 @@ pub enum Refused {
     Disk(String),
     #[error("the kernel does not take the rules: {0}")]
     NotLoaded(String),
+    #[error("the protection from guessing is off")]
+    BlocksOff,
+    #[error("fail2ban is not installed on this server")]
+    BlocksAbsent,
+    #[error("no service of this server can be protected from guessing")]
+    BlocksNothing,
+    #[error("the address of the administrator is not known, and no other address is never blocked")]
+    BlocksNoEntry,
+    #[error("fail2ban has settings of its own on this server: {}", .0.join(", "))]
+    BlocksForeign(Vec<String>),
+    #[error("{0} is named in the policy of the agent, which root alone changes")]
+    BlocksFixed(IpNet),
+    #[error("fail2ban does not work: {0}")]
+    BlocksStopped(String),
 }
 
 impl Refused {
@@ -82,6 +97,13 @@ impl Refused {
             Self::Broken(_) => "guard.refused.broken",
             Self::Disk(_) => "guard.refused.disk",
             Self::NotLoaded(_) => "guard.refused.not_loaded",
+            Self::BlocksOff => "guard.refused.blocks_off",
+            Self::BlocksAbsent => "guard.refused.blocks_absent",
+            Self::BlocksNothing => "guard.refused.blocks_nothing",
+            Self::BlocksNoEntry => "guard.refused.blocks_no_entry",
+            Self::BlocksForeign(_) => "guard.refused.blocks_foreign",
+            Self::BlocksFixed(_) => "guard.refused.blocks_fixed",
+            Self::BlocksStopped(_) => "guard.refused.blocks_stopped",
         }
     }
 
@@ -104,7 +126,10 @@ impl Refused {
             | Self::Unknown(reason)
             | Self::Broken(reason)
             | Self::Disk(reason)
-            | Self::NotLoaded(reason) => vec![("reason", reason.clone())],
+            | Self::NotLoaded(reason)
+            | Self::BlocksStopped(reason) => vec![("reason", reason.clone())],
+            Self::BlocksForeign(files) => vec![("files", files.join(", "))],
+            Self::BlocksFixed(network) => vec![("network", network.to_string())],
             Self::Rules(refusal) => vec![("reason", refusal.to_string())],
             Self::RolledBack(_)
             | Self::Busy
@@ -116,7 +141,11 @@ impl Refused {
             | Self::SshUnknown
             | Self::NoEntry
             | Self::NotEntered
-            | Self::NotAgreed => Vec::new(),
+            | Self::NotAgreed
+            | Self::BlocksOff
+            | Self::BlocksAbsent
+            | Self::BlocksNothing
+            | Self::BlocksNoEntry => Vec::new(),
         };
         list.into_iter().collect()
     }

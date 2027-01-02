@@ -271,7 +271,7 @@ mod privileged {
         let operations = 1
             + if cfg!(feature = "panel") { 9 } else { 0 }
             + if cfg!(feature = "containers") { 38 } else { 0 }
-            + if cfg!(feature = "guard") { 5 } else { 0 }
+            + if cfg!(feature = "guard") { 14 } else { 0 }
             + if cfg!(feature = "vm") { 30 } else { 0 }
             + if cfg!(feature = "access") { 7 } else { 0 };
         assert!(

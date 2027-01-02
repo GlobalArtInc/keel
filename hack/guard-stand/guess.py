@@ -95,7 +95,7 @@ def ftp(server, login):
     return None
 
 
-def ssh(server, login, source):
+def ssh(server, login, source, keys=0):
     with tempfile.TemporaryDirectory() as folder:
         askpass = Path(folder, "askpass")
         askpass.write_text(f"#!/bin/sh\necho {wrong()}\n")
@@ -104,11 +104,16 @@ def ssh(server, login, source):
         for option in (
             "StrictHostKeyChecking=no",
             "UserKnownHostsFile=/dev/null",
-            "PubkeyAuthentication=no",
+            f"PubkeyAuthentication={'yes' if keys else 'no'}",
+            "IdentitiesOnly=yes",
             "NumberOfPasswordPrompts=1",
             "ConnectTimeout=20",
         ):
             command += ["-o", option]
+        for number in range(keys):
+            key = str(Path(folder, f"key{number}"))
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
+            command += ["-i", key]
         environment = os.environ | {"SSH_ASKPASS": str(askpass), "SSH_ASKPASS_REQUIRE": "force"}
         done = subprocess.run(
             [*command, server, "true"],
@@ -134,6 +139,7 @@ def main():
         "submission": submission,
         "ftp": ftp,
         "ssh": lambda server, login: ssh(server, login, source),
+        "ssh-keys": lambda server, login: ssh(server, login, source, 3),
     }
     until = time.monotonic() + float(seconds)
     while time.monotonic() < until:

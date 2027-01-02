@@ -30,8 +30,8 @@ const OLD_FILTER: &str = "filter";
 const EPHEMERAL: &str = "proc/sys/net/ipv4/ip_local_port_range";
 const UFW: &str = "etc/ufw/ufw.conf";
 const PANEL_CONFIG: &str = "etc/keel/config.yaml";
-const FTP_CONFIG: &str = "etc/vsftpd.conf";
-const NOTHING: &str = "Error: No such file or directory";
+pub(crate) const FTP_CONFIG: &str = "etc/vsftpd.conf";
+pub(crate) const NOTHING: &str = "Error: No such file or directory";
 const PANEL: &str = "keel.service";
 const SSH_SERVICE: &str = "ssh.service";
 const SSH_SOCKET: &str = "ssh.socket";
@@ -45,8 +45,8 @@ type Ports = BTreeSet<NonZeroU16>;
 
 #[derive(Clone, Debug)]
 pub struct Machine {
-    base: PathBuf,
-    programs: Programs,
+    pub(crate) base: PathBuf,
+    pub(crate) programs: Programs,
 }
 
 #[derive(Deserialize)]
@@ -74,7 +74,7 @@ impl Machine {
         }
     }
 
-    fn read(&self, path: &str) -> Result<Option<String>, String> {
+    pub(crate) fn read(&self, path: &str) -> Result<Option<String>, String> {
         match fs::read_to_string(self.base.join(path)) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -82,11 +82,11 @@ impl Machine {
         }
     }
 
-    fn nft(&self, args: &[&str], input: &str) -> Result<String, String> {
+    pub(crate) fn nft(&self, args: &[&str], input: &str) -> Result<String, String> {
         self.programs.run(Program::Nft, args, input)?.whole()
     }
 
-    fn unit_says(&self, question: &str, unit: &str) -> Result<String, String> {
+    pub(crate) fn unit_says(&self, question: &str, unit: &str) -> Result<String, String> {
         let answer = self
             .programs
             .run(Program::Systemctl, &[question, unit], "")?;
@@ -399,7 +399,7 @@ impl System for Machine {
     }
 }
 
-fn interfaces() -> Result<Vec<Interface>, String> {
+pub(crate) fn interfaces() -> Result<Vec<Interface>, String> {
     let found = getifaddrs().map_err(|error| format!("getifaddrs: {error}"))?;
     found
         .filter_map(|one| {

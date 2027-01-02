@@ -1,3 +1,5 @@
+mod blocks;
+
 use std::collections::BTreeSet;
 use std::fs::{self, Permissions};
 use std::io::ErrorKind;

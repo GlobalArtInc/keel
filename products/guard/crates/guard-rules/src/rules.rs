@@ -218,7 +218,7 @@ fn check_networks(networks: &BTreeSet<IpNet>) -> Result<(), Refusal> {
     }
 }
 
-fn is_mapped(network: &IpNet) -> bool {
+pub(crate) fn is_mapped(network: &IpNet) -> bool {
     match network {
         IpNet::V4(_) => false,
         IpNet::V6(network) => {

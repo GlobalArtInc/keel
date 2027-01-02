@@ -1100,6 +1100,11 @@ the versions of the rules stay in `/var/lib/keel-guard`, but nothing loads them:
 starts with the firewall off, and it is turned on in the panel, with its trial. `--purge` removes them.
 The script warns when `nft` fails or does not answer. The package `nftables` stays.
 
+The protection from guessing passwords goes with both as well: its files in `/etc/fail2ban`, its state in
+`/var/lib/keel-guard-blocks` and the nftables table `keel_guard_blocks`, so every address it blocked is let
+in again. fail2ban stays installed. It is stopped and disabled when the protection started it, and reads the
+settings of Debian again when it ran before.
+
 The machines of KeelVM run on after both, and `keel-vm-guests.service` is removed: nobody asks their guests to shut
 down any more when the server does, so turn them off first or run `systemctl enable --now libvirt-guests` afterwards.
 

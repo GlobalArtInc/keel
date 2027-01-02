@@ -230,7 +230,7 @@ fn input(id: &VersionId, trial: &str) -> String {
     )
 }
 
-fn chain(name: &str, lines: &[String]) -> String {
+pub(crate) fn chain(name: &str, lines: &[String]) -> String {
     let mut text = format!("    chain {name} {{\n");
     for line in lines {
         let _ = writeln!(text, "        {line}");
@@ -301,7 +301,7 @@ fn sources(who: Who<'_>) -> Vec<String> {
         .collect()
 }
 
-fn widest(networks: &BTreeSet<IpNet>) -> Vec<IpNet> {
+pub(crate) fn widest(networks: &BTreeSet<IpNet>) -> Vec<IpNet> {
     let mut sorted: Vec<IpNet> = networks.iter().map(IpNet::trunc).collect();
     sorted.sort_unstable_by_key(|network| (network.network(), network.prefix_len()));
     let mut kept: Vec<IpNet> = Vec::with_capacity(sorted.len());
@@ -333,7 +333,7 @@ fn written((from, to): (u16, u16)) -> String {
     }
 }
 
-fn set_of(elements: impl IntoIterator<Item = impl ToString>) -> String {
+pub(crate) fn set_of(elements: impl IntoIterator<Item = impl ToString>) -> String {
     let elements: Vec<_> = elements
         .into_iter()
         .map(|element| element.to_string())

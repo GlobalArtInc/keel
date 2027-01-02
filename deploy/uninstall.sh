@@ -46,6 +46,10 @@ GUARD_UNITS=(keel-guard.service)
 GUARD_TABLE=keel_guard
 GUARD_LIB=/var/lib/keel-guard
 GUARD_LINKS=(current next asked)
+GUARD_BLOCKS_TABLE=keel_guard_blocks
+GUARD_BLOCKS_LIB=/var/lib/keel-guard-blocks
+GUARD_BLOCKS_RULES=/etc/fail2ban
+GUARD_BLOCKS_FILES=(jail.d/keel-guard.conf action.d/keel-guard.conf filter.d/keel-guard-mail.conf filter.d/keel-guard-ftp.conf)
 SOCKETS=("$RUN/agent.sock" "$RUN/core.sock")
 JOBS='keel-job-*.service'
 JOBS_DROP_IN_DIR=/run/systemd/system/keel-job-.service.d
@@ -99,6 +103,10 @@ The firewall of keel is turned off with and without --purge: ${GUARD_UNITS[*]}
 and the nftables table $GUARD_TABLE go, and the ports it closed are open again.
 Without --purge the versions of its rules stay in $GUARD_LIB, and none
 of them is in force any more: keel installed again starts with the firewall off.
+
+The protection from guessing passwords goes with and without --purge: its files in $GUARD_BLOCKS_RULES,
+the nftables table $GUARD_BLOCKS_TABLE and $GUARD_BLOCKS_LIB. Every address it
+blocked is let in again. fail2ban stays installed; it runs on when it ran before the protection.
 
 On a server with the mail of the panel it takes the signer, the services on the
 ports 465 and 587 and that of the mail client out of /etc/postfix/master.cf, reloads
@@ -207,12 +215,12 @@ has_containers_setup() {
 }
 
 guard_table() {
-  local tables
+  local tables name=${1:-$GUARD_TABLE}
   if ! command -v nft >/dev/null 2>&1; then
     say missing
   elif ! tables=$(nft list tables inet); then
     say unknown
-  elif grep -qxF "table inet $GUARD_TABLE" <<<"$tables"; then
+  elif grep -qxF "table inet $name" <<<"$tables"; then
     say loaded
   else
     say absent
@@ -227,6 +235,15 @@ has_guard() {
     fi
   done
   [ "$(guard_table 2>/dev/null)" = loaded ]
+}
+
+has_guard_blocks() {
+  local file
+  [ ! -e "$GUARD_BLOCKS_LIB" ] || return 0
+  for file in "${GUARD_BLOCKS_FILES[@]}"; do
+    [ ! -e "$GUARD_BLOCKS_RULES/$file" ] || return 0
+  done
+  [ "$(guard_table "$GUARD_BLOCKS_TABLE" 2>/dev/null)" = loaded ]
 }
 
 find_node() {
@@ -277,6 +294,9 @@ confirm() {
   fi
   if has_guard; then
     say "  The firewall of keel is turned off: the ports it closed are open again."
+  fi
+  if has_guard_blocks; then
+    say "  The protection from guessing passwords is turned off: every address it blocked is let in again."
   fi
   if names_mail_filter; then
     say "  The mail the programs of this server send is not signed any more."
@@ -968,6 +988,45 @@ remove_guard_setup() {
   esac
 }
 
+watches_guesses() { has_systemd && systemctl is-active --quiet fail2ban.service; }
+
+remove_guard_blocks() {
+  local file ran_before=0
+  has_guard_blocks || return 0
+  step="turning the protection from guessing off"
+  begin "$step"
+  if grep -qF '"was_running":true' "$GUARD_BLOCKS_LIB/state.json" 2>/dev/null; then
+    ran_before=1
+  fi
+  if watches_guesses && ! fail2ban-client unban --all >/dev/null; then
+    say "fail2ban does not forget what it has blocked"
+  fi
+  rm -rf "${GUARD_BLOCKS_LIB:?}"
+  for file in "${GUARD_BLOCKS_FILES[@]}"; do
+    rm -f "$GUARD_BLOCKS_RULES/$file"
+  done
+  say "removed the files of keel in $GUARD_BLOCKS_RULES and $GUARD_BLOCKS_LIB"
+  if [ "$ran_before" -eq 1 ]; then
+    if watches_guesses && ! fail2ban-client reload --restart --all >/dev/null; then
+      say "warning: fail2ban does not read its settings again; run systemctl restart fail2ban" >&2
+    fi
+  elif has_systemd && systemctl cat fail2ban.service >/dev/null 2>&1; then
+    systemctl disable --now fail2ban.service || say "warning: fail2ban.service does not stop" >&2
+  fi
+  case $(guard_table "$GUARD_BLOCKS_TABLE") in
+    loaded)
+      if nft delete table inet "$GUARD_BLOCKS_TABLE"; then
+        say "removed the nftables table $GUARD_BLOCKS_TABLE"
+      else
+        say "warning: nft did not remove the table $GUARD_BLOCKS_TABLE; its blocks end by themselves" >&2
+      fi
+      ;;
+    unknown | missing)
+      say "warning: it is not known whether the table $GUARD_BLOCKS_TABLE is in the kernel; its blocks end by themselves" >&2
+      ;;
+  esac
+}
+
 report_guard() {
   local line
   if [ ${#guard_leftovers[@]} -gt 0 ]; then
@@ -1117,6 +1176,7 @@ main() {
   fi
   remove_service
   remove_guard_setup
+  remove_guard_blocks
   if [ "$had_containers" -eq 1 ]; then
     remove_containers_setup
   else

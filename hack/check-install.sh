@@ -1546,6 +1546,46 @@ check "uninstall.sh --purge removes the key of a node" test ! -e "$node_dir/stat
 check "uninstall.sh names the paths install.sh --node makes" test "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/install.sh)" = "$(grep -cxE 'NODE_STATE=/var/lib/keel-link|NODE_DROP_IN=\$NODE_DROP_IN_DIR/keel-node\.conf' deploy/uninstall.sh)"
 rm -rf "$node_dir"
 
+blocks_under() {
+  rm -f "$1/calls"
+  bash -c '
+eval "$(sed "\$d" deploy/uninstall.sh)"
+set -Eeuo pipefail
+dir=$1
+GUARD_BLOCKS_LIB=$dir/blocks
+GUARD_BLOCKS_RULES=$dir/fail2ban
+has_systemd() { return 0; }
+systemctl() { echo "systemctl $*" >>"$dir/calls"; }
+fail2ban-client() { echo "fail2ban-client $*" >>"$dir/calls"; }
+nft() {
+  echo "nft $*" >>"$dir/calls"
+  [ "$1" != list ] || cat "$dir/tables"
+}
+remove_guard_blocks
+' bash "$1" >"$1/out" 2>&1
+}
+blocks_dir=$(mktemp -d)
+protected() {
+  mkdir -p "$blocks_dir/blocks" "$blocks_dir/fail2ban/"{jail.d,action.d,filter.d}
+  echo "{\"format\":1,\"is_on\":true,\"was_running\":$1}" >"$blocks_dir/blocks/state.json"
+  touch "$blocks_dir/fail2ban/jail.d/"{keel-guard,defaults-debian}.conf "$blocks_dir/fail2ban/action.d/keel-guard.conf" \
+    "$blocks_dir/fail2ban/filter.d/keel-guard-"{mail,ftp}.conf
+  printf 'table inet %s\n' keel_guard keel_guard_blocks >"$blocks_dir/tables"
+}
+blocks_calls() { grep -vE '^(nft list|systemctl (is-active|cat))' "$blocks_dir/calls" | tr '\n' '|'; }
+protected false
+check "uninstall.sh turns the protection from guessing off" blocks_under "$blocks_dir"
+check "uninstall.sh leaves the jails of Debian and no file of the protection" test "$(cd "$blocks_dir" && find blocks fail2ban -type f 2>/dev/null)" = fail2ban/jail.d/defaults-debian.conf
+check "uninstall.sh stops a fail2ban the protection started and removes its table" test "$(blocks_calls)" = "fail2ban-client unban --all|systemctl disable --now fail2ban.service|nft delete table inet keel_guard_blocks|"
+protected true
+check "uninstall.sh turns off a protection over a fail2ban that ran before" blocks_under "$blocks_dir"
+check "uninstall.sh lets a fail2ban run on that ran before the protection" test "$(blocks_calls)" = "fail2ban-client unban --all|fail2ban-client reload --restart --all|nft delete table inet keel_guard_blocks|"
+echo 'table inet keel_guard' >"$blocks_dir/tables"
+check "uninstall.sh runs where no protection is on" blocks_under "$blocks_dir"
+check "uninstall.sh does not touch fail2ban where no protection is on" test -z "$(blocks_calls)"
+check "uninstall.sh names the files the protection writes" test "$(grep -ohE '"keel-guard(-mail|-ftp)?\.conf"' products/guard/crates/guard-rules/src/jails.rs | LC_ALL=C sort -u | tr -d '"\n')" = "keel-guard-ftp.confkeel-guard-mail.confkeel-guard.conf"
+rm -rf "$blocks_dir"
+
 run_uninstall() {
   local dir=$1
   shift
@@ -1564,7 +1604,7 @@ TASK_LOGS=("$dir/logs/"*.keel-tasks)
 id() { echo 0; }
 nft() { return 1; }
 has_containers_setup() { return 1; }
-for call in remove_service remove_guard_setup remove_container_units drop_database remove_user; do
+for call in remove_service remove_guard_setup remove_guard_blocks remove_container_units drop_database remove_user; do
   eval "$call() { echo call $call; }"
 done
 main "$@"

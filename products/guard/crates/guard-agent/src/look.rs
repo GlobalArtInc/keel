@@ -167,7 +167,7 @@ fn services(facts: &Facts) -> Vec<ServicePorts> {
     Service::EVERY.into_iter().flat_map(ports_of).collect()
 }
 
-fn way_in(way: Option<Way>) -> WayIn {
+pub(crate) fn way_in(way: Option<Way>) -> WayIn {
     match way {
         Some(Way::Direct { entry, .. }) => WayIn::Direct {
             address: entry.address,

@@ -1,3 +1,4 @@
+mod blocks;
 mod duty;
 mod ops;
 mod panel;
@@ -8,7 +9,7 @@ mod told;
 mod world;
 
 use keel::prelude::*;
-use keel_guard_agent::{Guard, Machine};
+use keel_guard_agent::{Blocks, Guard, Machine};
 use keel_host::api::HostExecutor;
 
 use duty::Watch;
@@ -34,6 +35,11 @@ fn init(r: &mut Registrar) -> Result<()> {
     for op in ops::all(guards, &watch) {
         r.contribute(op);
     }
+    let protection = || Blocks::new(Machine::default());
+    let guesses = Arc::default();
+    for op in blocks::all(protection, &guesses) {
+        r.contribute(op);
+    }
     r.i18n("en", include_str!("../i18n/en.json"))
         .i18n("ru", include_str!("../i18n/ru.json"));
     panel::register(r);
@@ -41,6 +47,7 @@ fn init(r: &mut Registrar) -> Result<()> {
     let started = Arc::clone(&eye);
     r.require::<dyn HostExecutor>()
         .contribute(duty::tend(guards, watch))
+        .contribute(blocks::tend(protection, guesses))
         .contribute(problems::source(eye))
         .start(move |ctx| async move { started.attach(&ctx) });
     Ok(())

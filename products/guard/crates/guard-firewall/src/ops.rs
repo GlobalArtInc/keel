@@ -31,7 +31,7 @@ pub(crate) const BAD_ANSWER: &str = "guard.refused.answer";
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", transparent)]
-struct Given<T>(T);
+pub(crate) struct Given<T>(pub(crate) T);
 
 impl<T> JsonSchema for Given<T> {
     fn schema_name() -> Cow<'static, str> {
@@ -45,9 +45,9 @@ impl<T> JsonSchema for Given<T> {
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
-struct Asked {
+pub(crate) struct Asked {
     #[serde(default)]
-    arrival: Option<Arrival>,
+    pub(crate) arrival: Option<Arrival>,
 }
 
 #[derive(Deserialize)]
@@ -71,7 +71,7 @@ struct One {
 
 #[derive(Deserialize)]
 #[serde(crate = "keel::sdk::serde", deny_unknown_fields)]
-struct Nothing {}
+pub(crate) struct Nothing {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "snake_case")]
@@ -175,7 +175,7 @@ pub(crate) fn all<S: System + 'static>(
     .collect()
 }
 
-fn step<A: DeserializeOwned + 'static>(
+pub(crate) fn step<A: DeserializeOwned + 'static>(
     name: &str,
     object: &'static str,
     admits: fn(&dyn AgentScope) -> Result<Policy, AgentOpError>,
@@ -188,11 +188,11 @@ fn step<A: DeserializeOwned + 'static>(
     )
 }
 
-fn read(scope: &dyn AgentScope) -> Result<Policy, AgentOpError> {
+pub(crate) fn read(scope: &dyn AgentScope) -> Result<Policy, AgentOpError> {
     Policy::parse(scope.policy()).map_err(|error| Told::from(&error).into())
 }
 
-fn manages(scope: &dyn AgentScope) -> Result<Policy, AgentOpError> {
+pub(crate) fn manages(scope: &dyn AgentScope) -> Result<Policy, AgentOpError> {
     let policy = read(scope)?;
     match policy.firewall {
         Firewall::Manage => Ok(policy),
@@ -200,15 +200,15 @@ fn manages(scope: &dyn AgentScope) -> Result<Policy, AgentOpError> {
     }
 }
 
-fn told(refused: &Refused) -> AgentOpError {
+pub(crate) fn told(refused: &Refused) -> AgentOpError {
     Told::from(refused).into()
 }
 
-fn done(ended: Result<impl Serialize, Refused>) -> Result<Value, AgentOpError> {
+pub(crate) fn done(ended: Result<impl Serialize, Refused>) -> Result<Value, AgentOpError> {
     answer(&ended.map_err(|refused| told(&refused))?)
 }
 
-fn answer(answer: &impl Serialize) -> Result<Value, AgentOpError> {
+pub(crate) fn answer(answer: &impl Serialize) -> Result<Value, AgentOpError> {
     serde_json::to_value(answer).map_err(|error| AgentOpError::new(BAD_ANSWER, error.to_string()))
 }
 
