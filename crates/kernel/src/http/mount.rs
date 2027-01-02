@@ -630,6 +630,7 @@ fn name_of(cookie: &[u8]) -> &[u8] {
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
 
+    use axum::body::to_bytes;
     use axum::extract::ConnectInfo;
     use tempfile::TempDir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
