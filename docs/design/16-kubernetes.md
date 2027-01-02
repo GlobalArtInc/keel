@@ -626,6 +626,10 @@ change: the panel opens one `kube.workload.log` per pod and merges the lines by 
 named after its pod. The first lines come as one batch that waits for every pod to answer, but no
 longer than 2 s; later batches come every 250 ms, and the order between batches is not repaired. A pod
 that stays silent stays in the log: when the server closes its quiet stream, the panel opens it again.
+A stream that breaks after it has brought a new line or has stood for 5 s is opened again as soon as
+the right has been asked again, and the log says that it is reconnecting only when the new stream fails
+or, in a log with lines, brings nothing for 3 s; streams that keep breaking sooner than 5 s are opened
+with a growing pause. The log of a container does the same.
 A pod whose container restarted, or that was made again under the same name, is connected again too,
 while the ended container of a Job or an init container is not. At most 20 pods are followed at once,
 4 when the panel is served over HTTP/1.1, and `tail` is lowered so that together they bring about 1500

@@ -1,7 +1,14 @@
 import type { LogLine } from '@globalart/keel/meta';
 import type { PhxLogLine } from '@globalart/phoenix-ui/log';
 import { BehaviorSubject, Subject, type Subscription } from 'rxjs';
-import { RECONNECT_MIN_MS, followLog, type LogPhase } from './workload/follow-log';
+import {
+  RECONNECT_MAX_MS,
+  RECONNECT_MIN_MS,
+  SETTLED_MS,
+  SILENCE_MS,
+  followLog,
+  type LogPhase,
+} from './workload/follow-log';
 import { podLabels } from './workload/format';
 import {
   BATCH_MS,
@@ -217,6 +224,160 @@ describe('a quiet stream of a pod', () => {
     expect(since).toEqual([null, '2026-12-25T17:00:01.000Z']);
     expect(phases).toEqual(['live']);
     expect(lines).toEqual(['one']);
+    subscription.unsubscribe();
+  });
+});
+
+function told(second: number, text: string): LogLine {
+  return { at: `2026-12-25T17:00:0${second}Z`, level: 'info', text };
+}
+
+function follow(allowed = true) {
+  const opened: Subject<LogLine>[] = [];
+  const phases: LogPhase[] = [];
+  const lines: string[] = [];
+  followLog(
+    { previous: false, until: null },
+    {
+      retried: new Subject<void>(),
+      open: () => {
+        opened.push(new Subject<LogLine>());
+        return opened[opened.length - 1];
+      },
+      allowed: () => Promise.resolve(allowed),
+      refusal: () => false,
+      phase: (phase) => phases.push(phase),
+      note: () => undefined,
+    },
+  ).subscribe((line) => lines.push(line.text));
+  const say = (second: number, text: string) => opened[opened.length - 1].next(told(second, text));
+  const drop = async () => {
+    opened[opened.length - 1].error(new Error('closed'));
+    await jest.advanceTimersByTimeAsync(0);
+  };
+  return { opened, phases, lines, say, drop };
+}
+
+describe('a broken stream of a pod', () => {
+  beforeEach(() => jest.useFakeTimers());
+
+  afterEach(() => jest.useRealTimers());
+
+  it('comes back at once after it was live, in the same phase and without lines twice', async () => {
+    const { opened, phases, lines, say, drop } = follow();
+
+    say(1, 'one');
+    await drop();
+    say(1, 'one');
+    await jest.advanceTimersByTimeAsync(SETTLED_MS);
+    await drop();
+    say(1, 'one');
+    say(2, 'two');
+    await jest.advanceTimersByTimeAsync(SILENCE_MS);
+
+    expect(opened).toHaveLength(3);
+    expect(phases).toEqual(['live']);
+    expect(lines).toEqual(['one', 'two']);
+  });
+
+  it('is waiting when the new stream fails too', async () => {
+    const { phases, say, drop } = follow();
+
+    say(1, 'one');
+    await drop();
+    expect(phases).toEqual(['live']);
+    await drop();
+
+    expect(phases).toEqual(['live', 'waiting']);
+  });
+
+  it('is waiting when the new stream does not answer in time', async () => {
+    const { phases, say, drop } = follow();
+
+    say(1, 'one');
+    await drop();
+    await jest.advanceTimersByTimeAsync(SILENCE_MS - 1);
+    expect(phases).toEqual(['live']);
+    await jest.advanceTimersByTimeAsync(1);
+
+    expect(phases).toEqual(['live', 'waiting']);
+  });
+
+  it('is refused and not opened again without the right', async () => {
+    const { opened, phases, say, drop } = follow(false);
+
+    say(1, 'one');
+    await drop();
+    await jest.advanceTimersByTimeAsync(RECONNECT_MAX_MS);
+
+    expect(opened).toHaveLength(1);
+    expect(phases).toEqual(['live', 'refused']);
+  });
+
+  it('is opened with a growing pause when it keeps breaking soon', async () => {
+    const { opened, say, drop } = follow();
+
+    say(1, 'one');
+    await drop();
+    expect(opened).toHaveLength(2);
+    say(2, 'two');
+    await drop();
+    expect(opened).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+    expect(opened).toHaveLength(3);
+    say(3, 'three');
+    await drop();
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+    expect(opened).toHaveLength(3);
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+
+    expect(opened).toHaveLength(4);
+  });
+
+  it('comes back without a change of the merged log', async () => {
+    const feeds = new Map<string, Subject<LogLine>>();
+    const states: MergedState[] = [];
+    const batches: string[][] = [];
+    const interrupted = jest.fn();
+    const say = (pod: string, second: number, text: string) =>
+      feeds.get(pod)?.next(told(second, text));
+    const subscription = mergeLogs(
+      new BehaviorSubject<readonly string[]>(['shop-api-a1', 'shop-api-b2']),
+      (pod) => (report) =>
+        followLog(
+          { previous: false, until: null },
+          {
+            retried: new Subject<void>(),
+            open: () => {
+              const stream = new Subject<LogLine>();
+              feeds.set(pod, stream);
+              return stream;
+            },
+            allowed: () => Promise.resolve(true),
+            refusal: () => false,
+            phase: (phase) => report.phase(phase),
+            note: (text) => report.note(text),
+          },
+        ),
+      { limit: STREAMS_MAX, state: (state) => states.push(state), interrupted },
+    ).subscribe((batch) => batches.push(batch.map((line) => `${line.source} ${line.text}`)));
+
+    say('shop-api-a1', 1, 'one');
+    say('shop-api-b2', 2, 'two');
+    await jest.advanceTimersByTimeAsync(FIRST_MAX_MS);
+    feeds.get('shop-api-a1')?.error(new Error('closed'));
+    await jest.advanceTimersByTimeAsync(0);
+    say('shop-api-a1', 1, 'one');
+    say('shop-api-a1', 4, 'four');
+    say('shop-api-b2', 3, 'three');
+    await jest.advanceTimersByTimeAsync(BATCH_MS);
+
+    expect(batches).toEqual([
+      ['a1 one', 'b2 two'],
+      ['b2 three', 'a1 four'],
+    ]);
+    expect(states).toEqual([{ phase: 'live', note: null }]);
+    expect(interrupted).not.toHaveBeenCalled();
     subscription.unsubscribe();
   });
 });
