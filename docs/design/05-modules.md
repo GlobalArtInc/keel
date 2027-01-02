@@ -3794,7 +3794,8 @@ above a lowered limit may still do what takes no more of it. The root account ha
 limits cannot be set. A deleted machine is not counted; `Quota::trash_allows` keeps what its disks still
 take, `vm_trash`, within another `vm.disk` of the account, a budget of its own that is not added to the disks of the
 machines that are there. `Quota::left`, which the form of a new machine shows, goes by the same check: while the trash is
-above `vm.disk` nothing of the disk space is free, and `until` says when the nearest disk goes.
+above `vm.disk` nothing of the disk space is free, and `until` says when the nearest disk goes. It is left out when the
+machines that are there take the whole limit themselves, since waiting does not help then.
 
 `operation::begin` locks the row of the machine and refuses a second operation with the kind of the one
 that runs; the index `vm_operation_open` keeps the same rule in the database. A MAC address is unique

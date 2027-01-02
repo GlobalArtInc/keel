@@ -625,6 +625,18 @@ async fn deleted_disks_stay_within_the_disk_limit_until_their_time_is_up() {
         until: Some(near),
     };
     assert_eq!(left().await, none);
+    let full = Machine {
+        disks_mib: &[89],
+        ..Machine::default()
+    };
+    machine(&harness, accounts.a1, full).await;
+    assert_eq!(
+        left().await,
+        Left {
+            until: None,
+            ..none
+        }
+    );
     limit(&harness, accounts.a1, DISK, 100 * MIB).await;
     let refused = quota.trash_allows(&tx, &accounts.a1, 11).await.unwrap_err();
     assert_eq!(refused.code(), ErrorCode::Conflict);

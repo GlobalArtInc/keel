@@ -162,7 +162,7 @@ impl Quota {
                 let held = overfull.as_ref().filter(|_| measure.limit == DISK);
                 let left = held.map_or(left, |held| Left {
                     free: 0,
-                    until: held.until,
+                    until: held.until.filter(|_| left.free > 0),
                     ..left
                 });
                 (measure.word, left)
