@@ -712,6 +712,15 @@ async fn a_restore_names_the_databases_of_the_backup_the_user_has_no_working_one
         state_is(&harness, "hosting_database", &database, "active").await;
     }
     let backup = backed_up(&harness, &site_id).await;
+    let pick = json!({ "id": backup["id"] });
+    let asked = async || {
+        let reply = harness
+            .call(Who::A1, "hosting.backup.preview", pick.clone())
+            .await;
+        data(&reply).clone()
+    };
+    let whole = asked().await;
+    assert_eq!(whole.get("banner"), None, "{whole}");
     for change in [
         "UPDATE hosting_database SET state = 'error' WHERE name = 'hp_shop_failed'",
         "DELETE FROM hosting_database WHERE name = 'hp_shop_gone'",
@@ -721,12 +730,15 @@ async fn a_restore_names_the_databases_of_the_backup_the_user_has_no_working_one
     let awaited = "INSERT INTO hosting_backup_rebuild (id, account_id, user_id, site_id, name, state, created_at, updated_at) SELECT id, account_id, user_id, id, domain, 'failed', now(), now() FROM hosting_site";
     execute(&harness, awaited).await;
 
+    let warned = asked().await;
+    assert_eq!(warned["banner_status"], "warning", "{warned}");
+    let banner = warned["banner"].as_str().expect("a banner");
+    let words: Vec<&str> = banner
+        .split(|symbol: char| !symbol.is_ascii_alphanumeric() && symbol != '_')
+        .collect();
+
     let reply = harness
-        .call(
-            Who::A1,
-            "hosting.backup.restore",
-            json!({ "id": backup["id"] }),
-        )
+        .call(Who::A1, "hosting.backup.restore", pick.clone())
         .await;
     let restored = finished(&harness, &reply).await;
     assert_eq!(restored["databases"], json!([DATABASE]), "{restored}");
@@ -745,6 +757,7 @@ async fn a_restore_names_the_databases_of_the_backup_the_user_has_no_working_one
     ] {
         let line = format!("skipped the database {name}: ");
         assert_eq!(log.contains(&line), is_named, "{name}: {log}");
+        assert_eq!(words.contains(&name), is_named, "{name}: {banner}");
     }
     harness.finish().await;
 }
