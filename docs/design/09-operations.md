@@ -749,8 +749,10 @@ read `X-Keel-Origin` there, and a letter of a program of the server is judged as
   count, and it starts from zero when the signer is restarted. That gives somebody with a stolen password at
   most another 200 recipients and needs no database beside the mail.
 - rspamd passes over a recipient it cannot read, which postfix would take and the count would miss. So
-  `smtpd_command_filter` of both services refuses such a `RCPT TO` with `501 5.1.3`, by the table
-  `/etc/keel-mail-filter/recipients`.
+  `smtpd_command_filter` of both services lets through only an address both read, by the table
+  `/etc/keel-mail-filter/recipients`. An address without angle brackets, as old scanners send it, gets them
+  there. Any other form, an address with an IP number in square brackets among them, is refused with
+  `501 5.1.3`.
 - A letter without a `From` from the server itself gets one from postfix, the address of the envelope, which
   is checked already. From anywhere else it is refused like a letter with a wrong one.
 - Here the signer is not optional: without it nobody checks `From` and nobody counts

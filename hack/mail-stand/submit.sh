@@ -143,7 +143,10 @@ says_of_a_recipient() {
 counts_every_recipient() {
   local line
   says_of_a_recipient 'TO:<box@alpha.test>' 250 || return 1
-  for line in 'TO:<box..x@alpha.test>' 'TO:<box @alpha.test>' 'TO:<box@alpha.test'; do
+  says_of_a_recipient 'TO:box@alpha.test' 250 && says_of_a_recipient 'TO: box+a@alpha.test ' 250 \
+    || return 1
+  for line in 'TO:<box..x@alpha.test>' 'TO:<box @alpha.test>' 'TO:<box@alpha.test' \
+    'TO:<box@[127.0.0.1]>' 'TO:box@[0127.0.0.1]' 'TO:box@alpha.test,desk@alpha.test'; do
     says_of_a_recipient "$line" 501 || return 1
   done
 }
