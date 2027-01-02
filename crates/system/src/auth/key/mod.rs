@@ -7,7 +7,7 @@ use keel_sdk::system::PrincipalSource;
 use keel_sdk::types::Level;
 use keel_sdk::{Db, Id, KeelError, Result, Secret};
 
-use super::entity::{login_key, token};
+use super::entity::login_key;
 use super::password::{hex, random_bytes};
 use super::retire::{Lineage, parsed};
 use super::{session, token as tokens};
@@ -43,8 +43,7 @@ pub fn is_local_path(redirect: &str) -> bool {
 pub struct Issue<'a> {
     pub principal: Id,
     pub issued_by: Id,
-    pub link: Option<Id>,
-    pub parent: Option<token::Model>,
+    pub lineage: Lineage,
     pub redirect: &'a str,
     pub ttl: u32,
 }
@@ -52,7 +51,7 @@ pub struct Issue<'a> {
 pub async fn issue(db: &Db, issue: Issue<'_>, now: DateTime<Utc>) -> Result<Secret> {
     let key = generate()?;
     let latest = now + Duration::seconds(i64::from(issue.ttl));
-    let until = issue.parent.as_ref().and_then(|row| row.expires_at);
+    let until = issue.lineage.until;
     login_key::ActiveModel {
         key_hash: Set(hash(key.expose())),
         principal_id: Set(issue.principal.to_string()),
@@ -61,8 +60,8 @@ pub async fn issue(db: &Db, issue: Issue<'_>, now: DateTime<Utc>) -> Result<Secr
         expires_at: Set(until.map_or(latest, |until| until.min(latest))),
         used_at: Set(None),
         created_at: Set(now),
-        link_principal_id: Set(issue.link.map(|link| link.to_string())),
-        parent_token_id: Set(issue.parent.map(|row| row.id)),
+        link_principal_id: Set(issue.lineage.link.map(|link| link.to_string())),
+        parent_token_id: Set(issue.lineage.token),
     }
     .insert(db)
     .await?;

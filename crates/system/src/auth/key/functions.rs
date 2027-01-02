@@ -4,7 +4,7 @@ use keel_sdk::types::{MetaPrincipal, Via};
 
 use super::super::functions::{below_caller, http_client, login_principal, open_session};
 use super::super::mail::{SETTING_SHELL_URL, shell_base};
-use super::super::retire::{lineage, parent};
+use super::super::retire::{Lineage, inherited, lineage};
 use super::{
     Issue as Row, MAX_TTL_SECONDS, hash, is_local_path, issue as issue_row, issued_by,
     issuer_level, principal_id, redeem as redeem_row, url_of,
@@ -171,15 +171,13 @@ pub fn issue() -> FunctionDef {
                 return Err(KeelError::validation("auth.error.redirect").field("redirect"));
             }
             let now = call.require::<dyn Clock>()?.now();
-            let link = lineage(&call).await?;
-            let parent = parent(&call).await?;
+            let lineage = inherited(&call).await?;
             let key = issue_row(
                 call.tx()?,
                 Row {
                     principal: target,
                     issued_by: call.principal().id,
-                    link,
-                    parent,
+                    lineage,
                     redirect: &params.redirect,
                     ttl: params.ttl,
                 },
@@ -220,14 +218,16 @@ pub fn handover() -> FunctionDef {
                 return Err(KeelError::validation("auth.error.redirect").field("redirect"));
             }
             let now = call.require::<dyn Clock>()?.now();
-            let link = lineage(&call).await?;
+            let lineage = Lineage {
+                link: lineage(&call).await?,
+                ..Lineage::default()
+            };
             let key = issue_row(
                 call.tx()?,
                 Row {
                     principal: customer.id,
                     issued_by: peer.id,
-                    link,
-                    parent: None,
+                    lineage,
                     redirect: &params.redirect,
                     ttl: params.ttl,
                 },

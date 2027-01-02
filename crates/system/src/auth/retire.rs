@@ -13,7 +13,7 @@ use super::entity::{
 };
 use super::password::hold as hold_password;
 use super::session::REASON_REVOKED;
-use super::token::resolve as live_token;
+use super::token::{hold as hold_token, resolve as live_token};
 
 const MINT: &str = "SELECT pg_advisory_xact_lock_shared(hashtextextended('auth_link:' || $1, 0))";
 const RETIRE: &str = "SELECT pg_advisory_xact_lock(hashtextextended('auth_link:' || $1, 0))";
@@ -91,7 +91,7 @@ pub struct Origin {
     pub parent: Option<token::Model>,
 }
 
-pub async fn parent<P>(call: &Call<P>) -> Result<Option<token::Model>> {
+async fn parent<P>(call: &Call<P>) -> Result<Option<token::Model>> {
     let Some(token) = call.client().and_then(|client| client.token.as_deref()) else {
         return Ok(None);
     };
@@ -134,6 +134,37 @@ pub async fn origin<P>(call: &Call<P>) -> Result<Origin> {
             parent: Some(row),
         },
         None => Origin::default(),
+    })
+}
+
+pub async fn inherited<P>(call: &Call<P>) -> Result<Lineage> {
+    let link = lineage(call).await?;
+    let Some(id_hash) = call.client().and_then(|client| client.session.as_deref()) else {
+        let parent = parent(call).await?;
+        return Ok(Lineage {
+            link,
+            until: parent.as_ref().and_then(|row| row.expires_at),
+            token: parent.map(|row| row.id),
+        });
+    };
+    let tx = call.tx()?;
+    let opened = session::Entity::find_by_id(id_hash)
+        .one(tx)
+        .await?
+        .filter(|row| row.revoked_at.is_none())
+        .ok_or_else(gone)?;
+    let Some(token) = opened.parent_token_id else {
+        return Ok(Lineage {
+            link,
+            ..Lineage::default()
+        });
+    };
+    let now = call.require::<dyn Clock>()?.now();
+    hold_token(tx, &token, now).await?.ok_or_else(gone)?;
+    Ok(Lineage {
+        link,
+        token: Some(token),
+        until: Some(opened.absolute_until),
     })
 }
 

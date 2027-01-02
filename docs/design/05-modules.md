@@ -1241,7 +1241,9 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   or expired meanwhile, or one `auth` does not know outside a peer link, answers `401`. A row
   without `parent_token_id` was issued by no token, or before the column existed, and ends on its
   own alone. So does a token created in the session a login key opened: it is the work of the person
-  who entered, not of the token that issued the key.
+  who entered, not of the token that issued the key. A login key issued in that session, which opens
+  the session of another login, does name the token: `auth.key.issue` copies `parent_token_id` of the
+  session, holds that token `FOR SHARE` as well and ends the key no later than the session.
 - Sessions can be listed and revoked, `auth.session.list` and `auth.session.revoke`, each
   principal its own below `reseller`; revoking a session takes its `su` child. The daily job
   `auth.session.prune`, at 02:30, deletes a session 90 days after it ended, revoked or timed out, and
@@ -1432,11 +1434,12 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   auth.key.redeem` that answers `{ redirect, principal, issuedBy }`; the key dies on first use and
   is refused once the login that issued it is gone, the socket owner excepted. A key issued by an
   API token expires no later than the token and is refused once the token is revoked or expired, and
-  the session it opens ends no later than the token and with its revocation. `ipAllow` of the token
-  does not pass to the key, which the browser of another person redeems, and a token that person
-  makes in the session is their own and names no `parent_token_id`, as it names no link. Over the
-  live session of another person the redeem answers `409 auth.error.key_other` and spends nothing
-  until `replace` names that person ([07-ecosystem.md](07-ecosystem.md)).
+  the session it opens ends no later than the token and with its revocation; a key issued in that
+  session is bound to the token in the same way. `ipAllow` of the token does not pass to the key,
+  which the browser of another person redeems, and a token that person makes in the session is their
+  own and names no `parent_token_id`, as it names no link. Over the live session of another person
+  the redeem answers `409 auth.error.key_other` and spends nothing until `replace` names that person
+  ([07-ecosystem.md](07-ecosystem.md)).
   `externalId` is accepted only from a caller that arrived through a peer link, and through a link
   the target must be a principal of the peer's origin. `auth.key.handover { ttl, redirect }`, at
   the `user` level, issues the key for the caller itself and answers a call on behalf of a customer
