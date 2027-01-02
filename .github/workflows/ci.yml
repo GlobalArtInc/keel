@@ -495,6 +495,73 @@ jobs:
         if: always()
         run: df -h /
 
+  webmail:
+    name: a hostile mail client beside the panel
+    needs: [scope, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.scope.outputs.browser == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Wait for the test services
+        uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+
+      - name: Set up the frontend toolchain
+        uses: ./.github/actions/frontend-setup
+
+      - name: Install the frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch the binary
+        uses: actions/download-artifact@v4
+        with:
+          name: keel-debug
+          path: target/debug
+
+      - name: Make the binary executable
+        run: chmod +x target/debug/keel
+
+      - name: Install chromium, firefox and webkit
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: No page of the client reaches the panel
+        run: hack/webmail-e2e.sh target/debug/keel
+
+      - name: Keep the traces of a failed browser suite
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webmail-test-results
+          path: frontend/e2e/test-results
+          if-no-files-found: ignore
+
   browser:
     name: browser suites against the binary
     needs: [scope, build]
@@ -1303,7 +1370,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [scope, lint, test, build, binary, conformance, browser, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, agent-jobs, schedule-stand, access-stand, guard-rules, frontend-tests, frontend, storybook, rehearsal]
+    needs: [scope, lint, test, build, binary, conformance, browser, webmail, bundles, system, import-reader, age, kube-client, containers-engine, storage, containers-agent, agent-jobs, schedule-stand, access-stand, guard-rules, frontend-tests, frontend, storybook, rehearsal]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
@@ -1320,6 +1387,7 @@ jobs:
                 "binary": $scope.binary,
                 "conformance": $scope.binary,
                 "browser": $scope.browser,
+                "webmail": $scope.browser,
                 "bundles": $scope.bundles,
                 "system": $scope.system,
                 "import-reader": $scope.import_reader,
