@@ -4,7 +4,8 @@ use keel::sdk::sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder, Set, Statement,
 };
 use keel::sdk::serde_json;
-use keel::types::ErrorCode;
+use keel::sdk::system::AccountSource;
+use keel::types::{AccountState, ErrorCode};
 use keel_hosting_users::api::HostNaming;
 use keel_hosting_web::api::site_choices;
 
@@ -183,7 +184,8 @@ pub(crate) fn create(ftp: Arc<Ftp>) -> FunctionDef {
                     .account_id
                     .parse()
                     .map_err(|_| KeelError::internal(SITE_ROW).param("site", site.id.as_str()))?;
-                let owner = call.resolve_account(Some(owner)).await?.to_string();
+                let account = call.resolve_account(Some(owner)).await?;
+                let owner = account.to_string();
                 let tx = call.tx()?;
                 serialise(tx, SERIALISE_ACCOUNT, &owner).await?;
                 let kept = kept(tx, &owner).await?;
@@ -191,6 +193,9 @@ pub(crate) fn create(ftp: Arc<Ftp>) -> FunctionDef {
                 refuse_taken(tx, &login).await?;
                 let password_hash = names::hash(&params.password).await?;
                 let now = call.require::<dyn Clock>()?.now();
+                let accounts = call.require::<dyn AccountSource>()?;
+                let held = accounts.held_by_id(account, tx).await?;
+                let is_active = held.is_some_and(|held| held.state == AccountState::Active);
                 let row = account::ActiveModel {
                     id: Set(Id::generate().to_string()),
                     account_id: Set(owner),
@@ -199,7 +204,7 @@ pub(crate) fn create(ftp: Arc<Ftp>) -> FunctionDef {
                     login: Set(login),
                     password_hash: Set(password_hash),
                     directory: Set(directory),
-                    suspended: Set(false),
+                    suspended: Set(!is_active),
                     state: Set(STATE_PENDING.to_owned()),
                     error: Set(None),
                     created_at: Set(now),
