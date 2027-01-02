@@ -45,6 +45,7 @@ INSTALLS=keel.component.setup
 PROGRAMS=(nginx php-fpm vsftpd postfix dovecot-core bind9)
 TASK=
 ANSWER=
+TASK_ANSWER=
 PANEL_BEFORE=
 
 must() {
@@ -120,17 +121,18 @@ turns_off() {
   jq -e '.data.changed' <<<"$answer" && eventually 60 row_is "$1" '.state == "off"'
 }
 task_is_over() {
-  case $(ctl task.get "id=$TASK" | jq -r '.data.state') in
+  local state
+  TASK_ANSWER=$(ctl task.get "id=$TASK") || return 1
+  state=$(jq -r '.data.state' <<<"$TASK_ANSWER")
+  case $state in
     done|failed|cancelled) ;;
     *) return 1 ;;
   esac
 }
 task_ends() {
-  local told
   eventually 900 task_is_over || true
-  told=$(ctl task.get "id=$TASK") || true
-  log "task.get: $told"
-  [ "$(jq -r '.data.state' <<<"$told")" = "$1" ]
+  log "task.get: $TASK_ANSWER"
+  [ "$(jq -r '.data.state' <<<"$TASK_ANSWER")" = "$1" ]
 }
 turns_on() { turn_on "$1" && task_ends "done"; }
 
