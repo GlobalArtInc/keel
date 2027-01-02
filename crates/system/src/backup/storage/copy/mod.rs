@@ -29,6 +29,7 @@ use tokio::time::timeout;
 
 use super::shelf::Shelf;
 use super::uses::StorageUse;
+use crate::backup::unfinished;
 use crate::cron::api::CronJob;
 
 pub(in crate::backup) use archive::hex;
@@ -79,7 +80,10 @@ pub(super) fn register(r: &mut Registrar) {
             run.invoke(PASS, json!({ "daily": true })).await.map(drop)
         }))
         .contribute(problems::source())
-        .start(|ctx| async move { service::filled(&ctx) })
+        .start(|ctx| async move {
+            unfinished::attached(&ctx)?;
+            service::filled(&ctx)
+        })
         .ready(|ctx| async move { pass::resumed(&ctx).await });
 }
 

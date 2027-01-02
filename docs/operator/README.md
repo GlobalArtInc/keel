@@ -1123,8 +1123,11 @@ runuser -u keel -- keel ctl backup.list
   A copy you stop yourself is no problem.
 - **A copy back.** The screen Panel backups downloads, restores and deletes the copies, also those that are only
   in a storage. A restore fetches such a copy to this server first and needs twice its size and 1 GiB more
-  free on the disk. It takes effect at the next start of the service. A deletion takes the copy from
-  this server and from the storage.
+  free on the disk. It takes effect at the next start of the service. When it fails there, it is not
+  tried again: the panel starts, and its dashboard and the notifications of the administrators name the
+  reason and say which database serves, the previous one or that of the copy. In the second case files
+  of the copy are missing; remove the reason and start the restore again. `journalctl -u keel` holds the
+  whole error. A deletion takes the copy from this server and from the storage.
 - The schedule never sends or removes archives you make yourself. An archive that waits for its restore
   at the next start is not removed either, and cannot be deleted.
 

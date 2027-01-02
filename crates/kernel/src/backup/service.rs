@@ -9,6 +9,7 @@ use keel_sdk::runtime::{Contributions, Services};
 use keel_sdk::sea_orm::DatabaseConnection;
 use keel_sdk::system::{
     BackupCreated, BackupManifest, BackupModule, BackupPlan, BackupProduct, Backups,
+    UnfinishedRestore,
 };
 use keel_sdk::{BackupSource, KeelError, Result as SdkResult};
 use keel_types::Id;
@@ -19,6 +20,7 @@ use super::files::PRIVATE_MODE;
 use super::prechange::{self, PreChange};
 use super::restore::Request;
 use super::seal::{Passphrase, SealedKey};
+use super::unfinished::Unfinished;
 use super::{
     BackupError, ERROR_NOT_STARTED, archive, dump, files, manifest, retention, seal, sources,
 };
@@ -412,6 +414,11 @@ impl Backups for Handle {
     async fn pending_restore(&self) -> SdkResult<Option<PathBuf>> {
         let (site, _) = self.attached()?;
         Ok(Request::pending(site.data_dir())?.map(|request| request.archive))
+    }
+
+    async fn unfinished_restore(&self) -> SdkResult<Option<UnfinishedRestore>> {
+        let (site, db) = self.attached()?;
+        Ok(Unfinished::told(site.data_dir(), db).await?)
     }
 
     async fn prune_dumps(&self, written: &Path) -> SdkResult<Vec<String>> {

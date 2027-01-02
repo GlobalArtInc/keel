@@ -725,6 +725,24 @@ impl fmt::Debug for BackupPlan {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RestoreFault {
+    Archive,
+    Database { step: String, code: Option<String> },
+    File { path: String, failure: String },
+    Source { name: String },
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnfinishedRestore {
+    pub archive: PathBuf,
+    pub at: DateTime<Utc>,
+    pub is_database_new: bool,
+    pub fault: Option<RestoreFault>,
+}
+
 #[async_trait]
 pub trait Backups: Send + Sync {
     fn directory(&self) -> PathBuf;
@@ -734,6 +752,7 @@ pub trait Backups: Send + Sync {
     fn admits(&self, manifest: &BackupManifest) -> Result<()>;
     async fn request_restore(&self, archive: &Path, requested_by: &str) -> Result<PathBuf>;
     async fn pending_restore(&self) -> Result<Option<PathBuf>>;
+    async fn unfinished_restore(&self) -> Result<Option<UnfinishedRestore>>;
     async fn prune_dumps(&self, written: &Path) -> Result<Vec<String>>;
 }
 

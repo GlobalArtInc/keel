@@ -214,7 +214,7 @@ async fn events(harness: &Harness, kind: &str) -> Vec<String> {
         .await
 }
 
-async fn messages(harness: &Harness, who: Who) -> Vec<String> {
+pub(crate) async fn messages(harness: &Harness, who: Who) -> Vec<String> {
     harness
         .database()
         .rows(&format!(
@@ -231,7 +231,7 @@ async fn open_problems(harness: &Harness) -> Vec<String> {
         .await
 }
 
-async fn boot_of(harness: &Harness, who: Who) -> Value {
+pub(crate) async fn boot_of(harness: &Harness, who: Who) -> Value {
     let http = harness.http().await;
     let answer = http.get(who, "/api/v1/boot").await;
     assert_eq!(answer.status, 200, "{}", answer.body);
@@ -240,7 +240,7 @@ async fn boot_of(harness: &Harness, who: Who) -> Value {
     boot
 }
 
-async fn run_poll(harness: &Harness) {
+pub(crate) async fn run_poll(harness: &Harness) {
     let scheduler = scheduler(harness);
     wait_until("the leader takes the lock", || {
         let scheduler = scheduler.clone();
