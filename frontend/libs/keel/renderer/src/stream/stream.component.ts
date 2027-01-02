@@ -5,11 +5,10 @@ import {
   PhxBadgeComponent,
   PhxBannerComponent,
   PhxButtonComponent,
-  PhxLogViewComponent,
   PhxPageHeaderComponent,
   PhxPanelComponent,
-  type PhxLogLine,
 } from '@globalart/phoenix-ui';
+import { PhxLogViewComponent, type PhxLogLine } from '@globalart/phoenix-ui/log';
 import { EMPTY, Observable, catchError, tap } from 'rxjs';
 import {
   STREAM_ENDED_KEY,
