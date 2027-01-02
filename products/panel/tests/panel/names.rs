@@ -457,18 +457,22 @@ async fn an_old_prefixed_user_keeps_working_under_bare_names_and_its_site_runs_i
     )
     .await;
     state_of(&harness, "hosting_database", &database, "active").await;
+    let dropped = harness
+        .call(
+            Who::A1,
+            "hosting.database.delete",
+            json!({ "ids": [database] }),
+        )
+        .await;
+    assert_eq!(data(&dropped)["deleted"], json!(1));
+    gone_from(&harness, "hosting_database", &database).await;
 
-    for (function, id) in [
-        ("hosting.ftp.delete", &ftp),
-        ("hosting.site.delete", &web),
-        ("hosting.database.delete", &database),
-    ] {
+    for (function, id) in [("hosting.ftp.delete", &ftp), ("hosting.site.delete", &web)] {
         let reply = harness
             .call(Who::A1, function, json!({ "ids": [id] }))
             .await;
         assert_eq!(data(&reply)["deleted"], json!(1), "{function}");
     }
-    gone_from(&harness, "hosting_database", &database).await;
     let deleted = harness
         .call(Who::A1, "hosting.user.delete", json!({ "ids": [old] }))
         .await;
