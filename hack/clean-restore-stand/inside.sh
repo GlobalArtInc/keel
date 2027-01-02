@@ -43,6 +43,8 @@ KEEL=/opt/keel/bin/current
 PANEL=https://127.0.0.1:1500
 STORAGE=http://10.0.2.2:9000
 PG_PORT=5433
+PG_SOCKET=/run/keel-panel-pg
+PG_OWNER=keel-panel-pg
 SITES=(shop.test blog.test)
 TASK=
 TASK_STATE=
@@ -139,20 +141,16 @@ maria_dump() {
 }
 
 pg_of() {
-  (cd /tmp && runuser -u postgres -- "$@")
-}
-
-pg_socket() {
-  dirname "$(find /run -name ".s.PGSQL.$PG_PORT" | head -n 1)"
+  (cd /tmp && runuser -u "$PG_OWNER" -- "$@")
 }
 
 pg_dumped() {
-  pg_of pg_dump -h "$(pg_socket)" -p "$PG_PORT" --no-owner --no-privileges "$1" \
+  pg_of pg_dump -h "$PG_SOCKET" -p "$PG_PORT" --no-owner --no-privileges "$1" \
     | grep -vE '^(--|\\restrict|\\unrestrict|$)'
 }
 
 pg_owners() {
-  pg_of psql -h "$(pg_socket)" -p "$PG_PORT" -d "$1" -AtXc \
+  pg_of psql -h "$PG_SOCKET" -p "$PG_PORT" -d "$1" -AtXc \
     "SELECT tablename || ' ' || tableowner FROM pg_tables WHERE schemaname = 'public' ORDER BY 1"
 }
 
@@ -546,10 +544,10 @@ delete_postgresql_rows() {
     | jq -r --arg name "${SHOP_USER}_pg" '.data.data[] | select(.name == $name) | .id')
   login=$(ctl hosting.database.user.list pageSize=100 \
     | jq -r --arg name "${SHOP_USER}_pg" '.data.data[] | select(.name == $name) | .id')
-  call hosting.database.user.delete "ids=[\"$login\"]" \
-    && eventually 120 gone_from hosting.database.user.list "$login" \
-    && call hosting.database.delete "ids=[\"$database\"]" \
-    && eventually 120 gone_from hosting.database.list "$database"
+  call hosting.database.delete "ids=[\"$database\"]" \
+    && eventually 120 gone_from hosting.database.list "$database" \
+    && call hosting.database.user.delete "ids=[\"$login\"]" \
+    && eventually 120 gone_from hosting.database.user.list "$login"
 }
 
 users_are_back() {
@@ -587,7 +585,7 @@ phase_restore() {
   wait_task
   note P3 "the first install of PostgreSQL" \
     "task $TASK_STATE: $(jq -c '.data.error' <<<"$ANSWER" | tr '|' ' ' | cut -c1-300)"
-  must P3 "the former PostgreSQL user and database deleted in the panel" delete_postgresql_rows || return
+  must P3 "the former PostgreSQL database and user deleted in the panel" delete_postgresql_rows || return
   must P3 "PostgreSQL installed once more" postgresql_is_installed || return
   PG_SERVER=$(postgresql_server)
   must P4 "the PostgreSQL database and its user made under the same names" \
