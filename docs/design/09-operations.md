@@ -718,6 +718,11 @@ mail and sends it.
   of the components is unfinished, as after an update from a release without the client or from one whose client
   only read, and its button runs the setup. Until then nothing of the mail has changed: dovecot runs as before,
   and without the client with its penalty, while `/webmail` answers `503`.
+- A person who opens `/webmail` then, or while the client is stopped, reads in English or Russian that mail in
+  the browser is not turned on or does not answer, that an administrator turns it on under Installation,
+  Components, Mail server, Turn on, and that for mail already turned on, which has no such button, the
+  administrator looks at the `keel-webmail` service. The two pages are `products/panel/src/webmail/off.*.html` and quote the captions of that row
+  by hand, so a change of a caption changes them too.
 - While the client is stopped, `/webmail` answers `503`, and the panel, IMAP and the sending go on. To turn it
   off for good, run `systemctl disable --now keel-webmail.service` and then `keel panel setup mail`. The setup
   takes the file of dovecot away, restarts dovecot, which brings its penalty back, and leaves
@@ -1107,8 +1112,9 @@ WebSocket passes over either, over HTTP/2 as an extended `CONNECT` ("Byte stream
 
 **A path of another service.** `Runtime::mount(&'static Mount)` gives a path of the installation to a service
 that listens on a unix socket of the same host. `Mount` names the `path`, the `socket`, the `cookies` that
-belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` is the only one, for
-`/webmail`. The shell never answers under such a path, whether the service runs or not.
+belong to the service, the `body_limit` of a request and the `off_pages` the kernel shows while the service is
+off. `keel_panel::WEBMAIL` is the only one, for `/webmail`. The shell never answers under such a path, whether
+the service runs or not.
 
 - The path and the query go on as they came. `GET`, `HEAD` and `POST` pass, anything else is a `405`.
 - The service gets one `Host` and one `X-Real-IP`. Both follow the rules above, so behind a trusted proxy they
@@ -1151,6 +1157,11 @@ belong to the service and the `body_limit` of a request. `keel_panel::WEBMAIL` i
   which take none of the 480 places.
 - A socket that is missing, refuses, breaks or is late, and a request without a place, give `503` with
   `Retry-After: 5`. A stop of `keel serve` ends the answers that are still on their way at once.
+- That `503` has no body, as every other refusal, with one exception: a browser that opens the path or anything
+  below it, which is a `GET` or a `HEAD` with `text/html` in `Accept`, while the socket or its directory is missing
+  or nobody listens on it, gets a page of `off_pages`. It is the one in the first language of `Accept-Language`,
+  else the first of the list. The kernel takes the page as it is and knows nothing of what it says; the page
+  comes with the policy of a refusal (`default-src 'none'`, `sandbox`), so it has neither styles nor scripts.
 - The log names the mount and what went wrong, never a cookie, a query or a body. A service that does not run
   is a line at debug level, since its own journal tells more and every request would repeat it.
 

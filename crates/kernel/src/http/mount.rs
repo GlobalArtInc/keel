@@ -10,8 +10,8 @@ use axum::Router;
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{Request, State};
 use axum::http::header::{
-    ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
-    COOKIE, HOST, LOCATION, RETRY_AFTER, SET_COOKIE,
+    ACCEPT, ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, LOCATION, RETRY_AFTER, SET_COOKIE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, request, response};
 use axum::response::Response;
@@ -42,6 +42,8 @@ const METHODS: [Method; 3] = [Method::GET, Method::HEAD, Method::POST];
 const ALLOWED: &str = "GET, HEAD, POST";
 const AGAIN_AFTER: &str = "5";
 const NO_STORE: &str = "no-store";
+const HTML: &[u8] = b"text/html";
+const PAGE: &str = "text/html; charset=utf-8";
 const NOTHING: &str = "default-src 'none'; form-action 'none'; base-uri 'none'; \
     frame-ancestors 'none'; sandbox";
 const OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
@@ -98,6 +100,13 @@ pub struct Mount {
     pub socket: &'static str,
     pub cookies: &'static [&'static str],
     pub body_limit: usize,
+    pub off_pages: &'static [OffPage],
+}
+
+#[derive(Debug)]
+pub struct OffPage {
+    pub language: &'static str,
+    pub html: &'static str,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -376,6 +385,29 @@ impl Mount {
         Ok(request)
     }
 
+    fn off_page(&self, request: &Request) -> Option<&'static str> {
+        let headers = request.headers();
+        let is_opened = [Method::GET, Method::HEAD].contains(request.method())
+            && headers
+                .get_all(ACCEPT)
+                .iter()
+                .any(|kinds| names(kinds, HTML));
+        if !is_opened {
+            return None;
+        }
+        let language = headers
+            .get(ACCEPT_LANGUAGE)
+            .and_then(|languages| languages.to_str().ok())
+            .and_then(|languages| languages.split([',', ';', '-']).next())
+            .unwrap_or_default()
+            .trim();
+        self.off_pages
+            .iter()
+            .find(|page| page.language.eq_ignore_ascii_case(language))
+            .or(self.off_pages.first())
+            .map(|page| page.html)
+    }
+
     fn policy(&self, host: &str) -> Result<HeaderValue, Refusal> {
         let own = format!("https://{host}{}/", self.path);
         let policy = format!(
@@ -459,10 +491,7 @@ impl Refusal {
 
     fn is_of_the_service(&self) -> bool {
         match self {
-            Self::Closed(error) => !matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ),
+            Self::Closed(_) => !self.is_off(),
             Self::Busy
             | Self::Unowned(_)
             | Self::Foreign { .. }
@@ -475,13 +504,27 @@ impl Refusal {
         }
     }
 
-    fn response(&self) -> Response {
-        let mut response = Response::new(Body::empty());
+    fn is_off(&self) -> bool {
+        matches!(
+            self,
+            Self::Closed(error) if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            )
+        )
+    }
+
+    fn response(&self, off_page: Option<&'static str>) -> Response {
+        let page = off_page.filter(|_| self.is_off());
+        let mut response = Response::new(page.map_or_else(Body::empty, Body::from));
         let status = self.status();
         *response.status_mut() = status;
         let headers = response.headers_mut();
         headers.insert(CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
         headers.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(NOTHING));
+        if page.is_some() {
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static(PAGE));
+        }
         match status {
             StatusCode::SERVICE_UNAVAILABLE => {
                 headers.insert(RETRY_AFTER, HeaderValue::from_static(AGAIN_AFTER));
@@ -538,13 +581,14 @@ impl Relay {
 }
 
 async fn serve(State(mounted): State<Mounted>, request: Request) -> Response {
+    let off_page = mounted.mount.off_page(&request);
     mounted.answer(request).await.unwrap_or_else(|refusal| {
         let mount = mounted.mount.path;
         match refusal.is_of_the_service() {
             true => tracing::warn!(mount, %refusal, "a request to a mount is refused"),
             false => tracing::debug!(mount, %refusal, "a request to a mount is refused"),
         }
-        refusal.response()
+        refusal.response(off_page)
     })
 }
 
@@ -630,7 +674,7 @@ fn name_of(cookie: &[u8]) -> &[u8] {
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
 
-    use axum::body::to_bytes;
+    use axum::body::{HttpBody, to_bytes};
     use axum::extract::ConnectInfo;
     use tempfile::TempDir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -643,6 +687,9 @@ mod tests {
     const SOON: Duration = Duration::from_millis(200);
     const LONG: Duration = Duration::from_secs(20);
     const PEER: [u8; 4] = [203, 0, 113, 7];
+    const OPENED: [(&str, &str); 1] = [("accept", "text/html,application/xml;q=0.9,*/*;q=0.8")];
+    const OFF: &str = "<p>The service is off.</p>";
+    const AUS: &str = "<p>Der Dienst ist aus.</p>";
     const WHOLE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
     const OPEN: &str = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\ndata:1\r\n";
     const QUICK: Patience = Patience {
@@ -673,6 +720,16 @@ mod tests {
                 socket: Box::leak(socket.display().to_string().into_boxed_str()),
                 cookies: &["__Host-beside", SESSION_COOKIE],
                 body_limit: LIMIT,
+                off_pages: &[
+                    OffPage {
+                        language: "en",
+                        html: OFF,
+                    },
+                    OffPage {
+                        language: "de",
+                        html: AUS,
+                    },
+                ],
             }));
             Self {
                 listener: Some(listener),
@@ -803,6 +860,12 @@ mod tests {
     }
 
     fn is_refused(answer: &Response, status: StatusCode) {
+        is_bare(answer, status);
+        assert_eq!(answer.headers().get(CONTENT_TYPE), None);
+        assert_eq!(answer.body().size_hint().exact(), Some(0));
+    }
+
+    fn is_bare(answer: &Response, status: StatusCode) {
         assert_eq!(answer.status(), status);
         let header = |name: &str| answer.headers().get(name).map(|value| value.as_bytes());
         assert_eq!(header("cache-control"), Some(&b"no-store"[..]));
@@ -1193,12 +1256,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_socket_that_does_not_answer_is_a_service_to_ask_again() {
-        let mut stub = Stub::new(Patience {
+        let stub = Stub::new(Patience {
             answer: SOON,
             ..QUICK
         });
         let away = StatusCode::SERVICE_UNAVAILABLE;
-        let silent = tokio::join!(stub.ask(get("/beside", &[])), async {
+        let silent = tokio::join!(stub.ask(get("/beside", &OPENED)), async {
             let mut stream = stub.accept().await;
             heard(&mut stream).await;
             stream
@@ -1208,20 +1271,73 @@ mod tests {
             "not http\r\n\r\n",
             "HTTP/1.1 101 Switching Protocols\r\n\r\n",
         ] {
-            let (answer, ..) = stub.told(get("/beside", &[]), broken).await;
+            let (answer, ..) = stub.told(get("/beside", &OPENED), broken).await;
             is_refused(&answer, away);
         }
+    }
+
+    #[tokio::test]
+    async fn a_service_that_is_off_has_a_page_for_whoever_opens_it_and_nothing_for_the_rest() {
+        let mut stub = Stub::new(QUICK);
+        let away = StatusCode::SERVICE_UNAVAILABLE;
+        let socket = Path::new(stub.mounted.mount.socket);
         stub.listener = None;
-        is_refused(&stub.ask(get("/beside", &[])).await, away);
-        std::fs::remove_file(stub.mounted.mount.socket).expect("no socket");
-        is_refused(&stub.ask(get("/beside", &[])).await, away);
+        for missing in ["a listener", "the socket", "its directory"] {
+            match missing {
+                "the socket" => std::fs::remove_file(socket).expect("no socket"),
+                "its directory" => {
+                    std::fs::remove_dir(socket.parent().expect("a directory")).expect("none");
+                }
+                _ => {}
+            }
+            for path in ["/beside", "/beside/", "/beside/letters/7"] {
+                let answer = stub.ask(get(path, &OPENED)).await;
+                is_bare(&answer, away);
+                assert_eq!(answer.headers()[CONTENT_TYPE], "text/html; charset=utf-8");
+                assert_eq!(whole(answer).await, OFF, "{path} without {missing}");
+            }
+            let mut posted = get("/beside", &OPENED);
+            *posted.method_mut() = Method::POST;
+            for request in [
+                posted,
+                get("/beside/api/me", &[]),
+                get("/beside/api/me", &[("accept", "application/json, */*")]),
+            ] {
+                is_refused(&stub.ask(request).await, away);
+            }
+        }
+
+        let mut request = get("/beside", &OPENED);
+        *request.method_mut() = Method::HEAD;
+        let answer = stub.ask(request).await;
+        is_bare(&answer, away);
+        assert_eq!(answer.headers()[CONTENT_LENGTH], OFF.len().to_string());
+        assert_eq!(whole(answer).await, "");
+    }
+
+    #[tokio::test]
+    async fn the_page_of_a_service_that_is_off_is_in_the_first_language_of_the_browser() {
+        let mut stub = Stub::new(QUICK);
+        stub.listener = None;
+        for (languages, page) in [
+            ("de", AUS),
+            ("DE-at,en;q=0.5", AUS),
+            ("en-US,de;q=0.9", OFF),
+            ("den", OFF),
+            ("fr", OFF),
+            ("", OFF),
+        ] {
+            let headers = [&OPENED[..], &[("accept-language", languages)]].concat();
+            let answer = stub.ask(get("/beside", &headers)).await;
+            assert_eq!(whole(answer).await, page, "{languages:?}");
+        }
     }
 
     #[tokio::test]
     async fn whoever_listens_in_place_of_the_service_is_told_nothing() {
         let mut stub = Stub::new(QUICK);
         stub.mounted.identity.service = |_| geteuid().as_raw() + 1;
-        let (answer, heard) = tokio::join!(stub.ask(get("/beside", &[])), async {
+        let (answer, heard) = tokio::join!(stub.ask(get("/beside", &OPENED)), async {
             let mut stream = stub.accept().await;
             let mut heard = Vec::new();
             stream.read_to_end(&mut heard).await.expect("the end");
@@ -1244,7 +1360,7 @@ mod tests {
         for identity in [of_root, of_the_panel] {
             let mut stub = Stub::new(QUICK);
             stub.mounted.identity = identity;
-            let refused = stub.ask(get("/beside", &[])).await;
+            let refused = stub.ask(get("/beside", &OPENED)).await;
             is_refused(&refused, StatusCode::SERVICE_UNAVAILABLE);
             assert!(timeout(SOON, stub.accept()).await.is_err());
         }
