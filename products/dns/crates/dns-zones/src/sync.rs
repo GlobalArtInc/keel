@@ -554,7 +554,8 @@ pub(crate) fn mapped(base: &str, error: Error) -> KeelError {
         Error::Refused(refusal) => KeelError::peer(ERROR_REFUSED)
             .param("url", base)
             .param("status", refusal.status)
-            .param("key", plain_key(refusal.key())),
+            .param("key", plain_key(refusal.key()))
+            .param("function", PULL),
         Error::Transport { reason, .. } => unreachable(base, &reason),
         Error::Answer { status, reason, .. } => KeelError::peer(ERROR_UNEXPECTED)
             .param("url", base)

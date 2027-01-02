@@ -291,7 +291,7 @@ impl<'a> Wanted<'a> {
     fn fault(&self, fault: Fault) -> KeelError {
         match fault {
             Fault::Unreachable => Trouble::Unreachable.error(self.label()),
-            Fault::Wrong(wrong) => KeelError::validation("auth.error.issuer")
+            Fault::Wrong(wrong) => KeelError::validation(wrong.error_key())
                 .field(match self.kind {
                     ServiceKind::Microsoft => "tenant",
                     _ => "issuer",

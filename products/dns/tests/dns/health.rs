@@ -175,6 +175,47 @@ async fn a_primary_failing_for_ten_minutes_raises_a_problem() {
     run_poll(secondary).await;
     assert_eq!(open(secondary, PRIMARY_FAILED).await, Vec::<Value>::new());
 
+    let link = copy.remote.link.clone();
+    let scopes = format!("SELECT inbound_scopes_json::text FROM peer_product WHERE id = '{link}'");
+    let granted = one(&copy.primary.harness, &scopes).await;
+    rows(
+        &copy.primary.harness,
+        &format!(
+            "UPDATE peer_product SET inbound_scopes_json = \
+             '{{\"functions\": [\"dns.zone.list\"], \"level\": \"admin\"}}'::jsonb \
+             WHERE id = '{link}' RETURNING id"
+        ),
+    )
+    .await;
+    secondary.clock().advance(Duration::minutes(11));
+    assert_eq!(job_ends(secondary, SYNC).await, Outcome::Failed);
+    run_poll(secondary).await;
+    let refusal = open(secondary, PRIMARY_FAILED).await;
+    assert_eq!(refusal.len(), 1, "{refusal:?}");
+    assert_eq!(refusal[0][2]["error"], json!("keel.error.token_scope"));
+    assert_eq!(refusal[0][2]["function"], json!("dns.secondary.pull"));
+    let reply = secondary
+        .call(Who::Admin, "dns.primary.sync", json!({ "id": copy.source }))
+        .await;
+    let error = reply.error().unwrap_or_else(|| panic!("{reply:?}"));
+    assert_eq!(error.key, "dns.primary.error.refused", "{reply:?}");
+    assert_eq!(
+        error.params["key"],
+        json!("The token is not scoped to dns.secondary.pull"),
+        "{reply:?}"
+    );
+    rows(
+        &copy.primary.harness,
+        &format!(
+            "UPDATE peer_product SET inbound_scopes_json = '{granted}'::jsonb \
+             WHERE id = '{link}' RETURNING id"
+        ),
+    )
+    .await;
+    copy.sync().await;
+    run_poll(secondary).await;
+    assert_eq!(open(secondary, PRIMARY_FAILED).await, Vec::<Value>::new());
+
     data(
         &copy
             .primary

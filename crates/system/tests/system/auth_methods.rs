@@ -631,7 +631,7 @@ async fn an_unfit_issuer_and_a_taken_service_name_or_id_are_told_apart() {
     let stand = Stand::open().await;
     let issuer = async |params: Value, field: &str, reason: &str| {
         let reply = stand.call("create", params).await;
-        let told = blamed(&reply, field, "auth.error.issuer");
+        let told = blamed(&reply, field, &format!("auth.error.issuer_{reason}"));
         assert_eq!(told, json!({ "reason": reason }));
     };
     let ldap = stand.staff(json!({ "issuer": "ldap://id.example.org" }));
@@ -779,7 +779,7 @@ async fn a_stored_secret_is_sent_only_to_the_address_of_its_row() {
     let told = blamed(
         &stand.call("check", kept).await,
         "issuer",
-        "auth.error.issuer",
+        "auth.error.issuer_mismatch",
     );
     assert_eq!(told, json!({ "reason": "mismatch" }));
     assert_eq!(stand.idp.count("/token"), exchanges);

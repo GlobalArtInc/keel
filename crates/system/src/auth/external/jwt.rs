@@ -45,6 +45,20 @@ impl Reason {
             Reason::Subject => "subject",
         }
     }
+
+    pub const fn error_key(self) -> &'static str {
+        match self {
+            Reason::Format => "auth.error.provider_answer_format",
+            Reason::Algorithm => "auth.error.provider_answer_algorithm",
+            Reason::Key => "auth.error.provider_answer_key",
+            Reason::Signature => "auth.error.provider_answer_signature",
+            Reason::Issuer => "auth.error.provider_answer_issuer",
+            Reason::Audience => "auth.error.provider_answer_audience",
+            Reason::Expired => "auth.error.provider_answer_expired",
+            Reason::Nonce => "auth.error.provider_answer_nonce",
+            Reason::Subject => "auth.error.provider_answer_subject",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

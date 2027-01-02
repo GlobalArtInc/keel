@@ -73,7 +73,7 @@ impl Trouble {
             Trouble::Unreachable => KeelError::unavailable("auth.error.provider_unreachable"),
             Trouble::Refused => KeelError::forbidden("auth.error.provider_refused"),
             Trouble::Answer(reason) => {
-                KeelError::forbidden("auth.error.provider_answer").param("reason", reason.as_str())
+                KeelError::forbidden(reason.error_key()).param("reason", reason.as_str())
             }
             Trouble::GroupUnknown => KeelError::forbidden("auth.error.group_unknown"),
         };
@@ -996,11 +996,36 @@ mod tests {
     }
 
     #[test]
+    fn every_answer_that_does_not_pass_has_its_own_message_and_fills_it() {
+        let text = include_str!("../../../i18n/auth/en.json");
+        for reason in [
+            Reason::Format,
+            Reason::Algorithm,
+            Reason::Key,
+            Reason::Signature,
+            Reason::Issuer,
+            Reason::Audience,
+            Reason::Expired,
+            Reason::Nonce,
+            Reason::Subject,
+        ] {
+            let error = Trouble::Answer(reason).error("Staff");
+            let key = format!("auth.error.provider_answer_{}", reason.as_str());
+            assert_eq!(error.key(), key);
+            let missing = keel_sdk::types::unfilled(text, &key, error.params());
+            assert!(
+                missing.is_none_or(|missing| missing.is_empty()),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_trouble_is_a_known_error_that_names_the_service() {
         for (trouble, status, key) in [
             (Trouble::Unreachable, 503, "provider_unreachable"),
             (Trouble::Refused, 403, "provider_refused"),
-            (Trouble::Answer(Reason::Nonce), 403, "provider_answer"),
+            (Trouble::Answer(Reason::Nonce), 403, "provider_answer_nonce"),
             (Trouble::GroupUnknown, 403, "group_unknown"),
         ] {
             let error = trouble.error("Staff");

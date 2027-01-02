@@ -10,8 +10,9 @@ use keel::sdk::sea_orm::{
     QueryOrder, Set, SqlErr, Statement,
 };
 use keel::sdk::serde::Deserializer;
+use keel::sdk::serde_json::{self, Map};
 use keel::sdk::system::{Caller, CallerOptions, PeerLinks, SecretCipher, Texts};
-use keel::sdk::{serde_json, tokio};
+use keel::sdk::tokio;
 use keel::types::ErrorCode;
 
 use crate::bind::BindProvider;
@@ -794,7 +795,8 @@ pub(crate) fn sync(bind: Arc<BindProvider>) -> FunctionDef {
                 };
                 bind.settle_replicas_for(call.db(), call.principal(), call.request_id(), now, &[])
                     .await?;
-                synced?;
+                let texts = call.require::<dyn Texts>()?;
+                synced.map_err(|error| worded(texts.as_ref(), &call.principal().lang, error))?;
                 let row = row::Entity::find_by_id(id.as_str())
                     .one(call.db())
                     .await?
@@ -1132,14 +1134,40 @@ pub(crate) async fn included(db: &Db, also: &[&str]) -> Result<Vec<String>> {
 
 pub(crate) fn error_text(texts: &dyn Texts, lang: &str, error: String, params: Value) -> String {
     let mut params = params;
-    if error == sync::ERROR_REFUSED
-        && let Some(Value::String(key)) = params.get(REFUSED_KEY)
-        && key != sync::ERROR_REFUSED
-        && let Some(text) = texts.text(lang, key, &json!({}))
+    if let Some(text) = params
+        .as_object()
+        .and_then(|own| refused_text(texts, lang, &error, own))
     {
         params[REFUSED_KEY] = Value::String(text);
     }
     texts.text(lang, &error, &params).unwrap_or(error)
+}
+
+pub(crate) fn refused_key<'a>(error: &str, params: &'a Map<String, Value>) -> Option<&'a str> {
+    if error != sync::ERROR_REFUSED {
+        return None;
+    }
+    params
+        .get(REFUSED_KEY)?
+        .as_str()
+        .filter(|key| *key != sync::ERROR_REFUSED)
+}
+
+fn refused_text(
+    texts: &dyn Texts,
+    lang: &str,
+    error: &str,
+    params: &Map<String, Value>,
+) -> Option<String> {
+    let key = refused_key(error, params)?;
+    texts.text(lang, key, &Value::Object(params.clone()))
+}
+
+fn worded(texts: &dyn Texts, lang: &str, error: KeelError) -> KeelError {
+    match refused_text(texts, lang, error.key(), error.params()) {
+        Some(text) => error.param(REFUSED_KEY, text),
+        None => error,
+    }
 }
 
 pub(crate) fn file_of(id: &str) -> String {

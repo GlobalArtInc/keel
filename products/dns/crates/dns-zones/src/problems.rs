@@ -8,7 +8,7 @@ use keel_system::notify::api::{ProblemSource, Raise, Severity};
 
 use crate::bind::BindProvider;
 use crate::secondary::{self, MAX_BEHIND};
-use crate::{FAILED, zone};
+use crate::{FAILED, primary, zone};
 
 pub(crate) const BEHIND_FOR: Duration = Duration::minutes(15);
 pub(crate) const REPLICA_BEHIND: &str = "dns.replica.behind";
@@ -184,6 +184,9 @@ async fn primaries(db: &Db, now: DateTime<Utc>) -> Result<Vec<Raise>> {
         };
         let label: String = found.try_get("", "label")?;
         let error: String = found.try_get("", "error")?;
+        let error = primary::refused_key(&error, &params)
+            .map(str::to_owned)
+            .unwrap_or(error);
         params.insert("label".to_owned(), label.into());
         params.insert("error".to_owned(), error.into());
         raises.push(

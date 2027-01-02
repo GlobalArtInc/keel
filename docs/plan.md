@@ -4188,8 +4188,8 @@ process-level provider. A subscriber chooses the target, so the module guards th
 network: the `SettingDef` `webhook.private_targets` (`bool`, `Level::Admin`, default `false`) the
 module contributes and reads through `SettingsSource`, the default standing in a composition without
 `settings`, governs private targets — while it is `false`, `webhook.subscription.set` refuses on
-`url` with `422 webhook.error.url_private` a scheme other than `https`, a host that is an IP
-literal, and a host that resolves through `tokio::net::lookup_host` to a loopback, link-local,
+`url` with `422` a scheme other than `https` (`webhook.error.url_scheme`), a host that is an IP
+literal (`webhook.error.url_ip`), and, with `webhook.error.url_private`, a host that resolves through `tokio::net::lookup_host` to a loopback, link-local,
 private (RFC 1918), unique-local or unspecified address, an admin's subscription checked the same
 way; the sender resolves the host through `tokio::net::lookup_host` again at send time, applies the
 same rule to every answered address, marks the attempt failed with `webhook.error.url_private` when

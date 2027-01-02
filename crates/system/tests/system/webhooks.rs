@@ -20,11 +20,11 @@ use keel_sdk::system::SecretCipher;
 use keel_sdk::types::Event;
 use keel_system::webhooks::{
     CURSOR, DEAD_LETTER, DELIVERY_LIST, DELIVERY_RETRY, ERROR_MASK, ERROR_NOT_RETRYABLE,
-    ERROR_SECRET_SHORT, ERROR_URL_PRIVATE, EVENT_ID_HEADER, FUNCTIONS, LADDER, MAX_ATTEMPTS,
-    MENU_PATH, MODULE, PRIVATE_TARGETS_KEY, Resolver, SECRET_GENERATED_BYTES, SECRET_MIN_BYTES,
-    SIGNATURE_HEADER, STATE_DEAD, STATE_DELIVERED, STATE_FAILED, STATE_PENDING,
-    SUBSCRIPTION_DELETE, SUBSCRIPTION_GET, SUBSCRIPTION_LIST, SUBSCRIPTION_SET,
-    SUBSCRIPTION_TOGGLE, base64url, drop_account, verify,
+    ERROR_SECRET_SHORT, ERROR_URL_IP, ERROR_URL_PRIVATE, ERROR_URL_SCHEME, EVENT_ID_HEADER,
+    FUNCTIONS, LADDER, MAX_ATTEMPTS, MENU_PATH, MODULE, PRIVATE_TARGETS_KEY, Resolver,
+    SECRET_GENERATED_BYTES, SECRET_MIN_BYTES, SIGNATURE_HEADER, STATE_DEAD, STATE_DELIVERED,
+    STATE_FAILED, STATE_PENDING, SUBSCRIPTION_DELETE, SUBSCRIPTION_GET, SUBSCRIPTION_LIST,
+    SUBSCRIPTION_SET, SUBSCRIPTION_TOGGLE, base64url, drop_account, verify,
 };
 use keel_testkit::{Fixture, Harness, Reply, Who, tokio};
 use tokio::net::TcpListener;
@@ -1312,13 +1312,21 @@ async fn a_private_or_plain_url_is_refused_on_url_unless_webhook_private_targets
     answer(&harness, "private.test", &["10.0.0.5"]);
     answer(&harness, "mixed.test", &[PUBLIC, "192.168.1.9"]);
     answer(&harness, "public.test", &[PUBLIC]);
-    for (url, reason) in [
-        ("http://hooks.example/in", "scheme"),
-        ("https://127.0.0.1/in", "ip_literal"),
-        ("https://[::1]/in", "ip_literal"),
-        ("https://8.8.8.8/in", "ip_literal"),
-        ("https://private.test/in", "private_address"),
-        ("https://mixed.test/in", "private_address"),
+    for (url, key, reason) in [
+        ("http://hooks.example/in", ERROR_URL_SCHEME, "scheme"),
+        ("https://127.0.0.1/in", ERROR_URL_IP, "ip_literal"),
+        ("https://[::1]/in", ERROR_URL_IP, "ip_literal"),
+        ("https://8.8.8.8/in", ERROR_URL_IP, "ip_literal"),
+        (
+            "https://private.test/in",
+            ERROR_URL_PRIVATE,
+            "private_address",
+        ),
+        (
+            "https://mixed.test/in",
+            ERROR_URL_PRIVATE,
+            "private_address",
+        ),
     ] {
         for who in [Who::A1, Who::Admin] {
             let reply = harness
@@ -1328,7 +1336,7 @@ async fn a_private_or_plain_url_is_refused_on_url_unless_webhook_private_targets
                     json!({ "name": "refused", "url": url, "events": [MASK_NOTES] }),
                 )
                 .await;
-            let params = refused_on(&reply, "url", ERROR_URL_PRIVATE);
+            let params = refused_on(&reply, "url", key);
             assert_eq!(params["reason"], json!(reason), "{who} {url}");
         }
     }
