@@ -135,6 +135,14 @@ went_before_the_agent_and_the_panel() {
   [ -n "$guests" ] && [ -n "$agent" ] && [ -n "$panel" ] \
     && [ "$guests" -lt "$agent" ] && [ "$guests" -lt "$panel" ]
 }
+let_go_of_the_volume_after_them() {
+  local guests volume
+  guests=$(line_of 'Stopped keel-vm-guests.service')
+  volume=$(grep -nF 'Unmounted ' out/logs/going-down.log | grep -F -- "$VOLUME" | tail -n 1 | cut -d: -f1)
+  log "the guests at line $guests, the volume at $volume"
+  ! grep -F 'Failed unmounting' out/logs/going-down.log | grep -F -- "$VOLUME" \
+    && [ -n "$guests" ] && [ -n "$volume" ] && [ "$guests" -lt "$volume" ]
+}
 phase_before_reboot() {
   verdict R1 "a machine before the server restarts" "it runs, and SSH answers" "it is not so" \
     is_made_to_run_on "$(of_the_catalogue debian-13-x86_64 .minDiskMib)"
@@ -153,6 +161,9 @@ phase_after_reboot() {
     is_meant_to_be running
   verdict R7 "the machines when the server went down" "off before the agent and the panel" \
     "it is not so" went_before_the_agent_and_the_panel
+  verdict R8 "the volume of the storage when the server went down" \
+    "unmounted after the machines were off, at the first try" "it is not so" \
+    let_go_of_the_volume_after_them
   leaves_the_consoles
 }
 

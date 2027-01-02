@@ -1154,8 +1154,8 @@ setup that stopped leaves behind:
 
 - nothing but the panel, when it refused before its first change, as it does beside an older libvirt;
 - otherwise what it did until then: `keel-vm.sources` and the pin `keel-vm` in `/etc/apt`, the packages of
-  libvirt and QEMU and their hold, `libvirt-guests` switched off, `keel-vm-guests.service`, prepared storages, the section `vm` in
-  `agent.yaml` and the file as it was before. The same command goes on from there.
+  libvirt and QEMU and their hold, `libvirt-guests` switched off, `keel-vm-guests.service` with
+  its drop-in, prepared storages, the section `vm` in `agent.yaml` and the file as it was before. The same command goes on from there.
 
 ```
 keel vm setup --check                                    # says what would be done and changes nothing
@@ -1174,6 +1174,9 @@ keel vm setup --bridge br0:untagged:120,200-299          # names a bridge and th
 - Proxmox VE is refused, although it is a Debian 13: it keeps machines and packages of its own.
 - When the server goes down or restarts, `keel-vm-guests.service` asks the guests of KeelVM to shut down and waits for
   them, 3 minutes at most. `journalctl -b -1 -u keel-vm-guests` names those that did not.
+  After a `systemctl stop keel-vm-guests` by hand the unit is inactive and asks nobody when the server goes down: run
+  `systemctl start keel-vm-guests`. On a server prepared by an older version run `keel vm setup` again after the
+  update, which does not turn the unit on by itself, and again when you add a storage to `agent.yaml` by hand.
 - Machines libvirt keeps for somebody else are not touched. The command then also leaves `libvirt-guests`,
   the autostart and `apt-mark hold` alone and says so.
 - A libvirt older than 12.8.0 is not upgraded; the command stops before it changes anything and prints the

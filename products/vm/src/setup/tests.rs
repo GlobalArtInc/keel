@@ -185,6 +185,10 @@ impl Room {
             .collect();
         self.put("system/packages", &packages);
         self.put(UNIT, UNIT_TEXT);
+        self.put(
+            DROP_IN,
+            "[Unit]\nWantsMountsFor=\"{base}/var/lib/keel-vm/local\"\n",
+        );
         for unit in [GUESTS, FROM_THE_NETWORK[0], ASKS_THE_GUESTS] {
             self.put(&format!("system/on/{unit}"), "");
             self.put(&format!("system/up/{unit}"), "");
@@ -367,6 +371,9 @@ fn a_check_tells_the_whole_way_and_changes_nothing_and_neither_does_a_repeat() {
     ];
     assert_eq!(room.log(), log);
     assert_eq!(room.read(UNIT), UNIT_TEXT);
+    let volume = format!("[Unit]\nWantsMountsFor=\"{}\"\n", storage.display());
+    assert_eq!(room.read(DROP_IN), volume);
+    assert_eq!((mode(DROP_INS), mode(DROP_IN)), (0o755, 0o644));
 
     let ready = room.tree("");
     assert_eq!(room.run(), ["nothing to change"]);
@@ -543,6 +550,7 @@ fn libvirt_leaves_the_own_machines_to_the_panel_and_a_running_one_is_not_stopped
 fn the_unit_that_asks_the_guests_is_put_right_beside_machines_of_others_too() {
     for (path, log) in [
         (UNIT.to_owned(), vec![RELOAD]),
+        (DROP_IN.to_owned(), vec![RELOAD]),
         (format!("system/on/{ASKS_THE_GUESTS}"), vec![RELOAD, ENABLE]),
         (format!("system/up/{ASKS_THE_GUESTS}"), vec![RELOAD, ENABLE]),
     ] {
@@ -550,13 +558,28 @@ fn the_unit_that_asks_the_guests_is_put_right_beside_machines_of_others_too() {
         room.installed();
         room.machine(DomainState::Running);
         room.run();
+        let volumes = room.read(DROP_IN);
         fs::remove_file(room.path("log")).unwrap();
         fs::remove_file(room.path(&path)).unwrap();
         room.run();
         assert_eq!(room.log(), log, "{path}");
+        assert_eq!(room.read(DROP_IN), volumes);
         assert_eq!(room.read(UNIT), UNIT_TEXT);
         assert_eq!(room.run().last().unwrap(), "nothing to change");
     }
+}
+
+#[test]
+fn a_directory_is_named_to_systemd_as_it_is_or_not_at_all() {
+    let text = |path: &str| {
+        let policy = NodePolicy::read(&json!({ STORAGES: { "local": path } })).unwrap();
+        before_the_volumes(&policy)
+    };
+    assert_eq!(
+        text("/srv/a 100%\"b\\c").unwrap(),
+        "[Unit]\nWantsMountsFor=\"/srv/a 100%%\"'\"'\"b\\c\"\n"
+    );
+    text("/srv/a\nRequires=b").unwrap_err();
 }
 
 #[test]

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
-use keel::agent::{self, Policy as HostPolicy};
+use keel::agent::{self, Policy as HostPolicy, journal};
 use keel::sdk::serde_json::{Value, json};
 use keel::setup::{Asked, Fault};
 use keel::{Command, ExitCode};
@@ -130,14 +130,30 @@ fn shut_down() -> Result<(), Fault> {
     if !rustix::process::geteuid().is_root() {
         return Err(Fault::NotRoot);
     }
-    let host = HostPolicy::load(Path::new(agent::POLICY))
-        .map_err(|error| Fault::refused("policy", error.to_string()))?;
-    let section = host.class(OWN, OWN).cloned().unwrap_or_else(|| json!({}));
-    let policy =
-        NodePolicy::read(&section).map_err(|error| Fault::refused("section", error.detail()))?;
+    if let Err(error) = journal::init() {
+        eprintln!("warning: {error}");
+    }
+    let policy = policy_or_its_defaults(Path::new(agent::POLICY))?;
     let mut say = |line: &str| println!("{line}");
     going_down::shut_down(&Parts::of_host(), &policy, Patience::OF_A_SERVER, &mut say)
         .map_err(|error| Fault::refused("machines_left", error.detail()))
+}
+
+fn policy_or_its_defaults(path: &Path) -> Result<NodePolicy, Fault> {
+    let nothing = json!({});
+    let read = HostPolicy::load(path)
+        .map_err(|error| error.to_string())
+        .and_then(|host| {
+            NodePolicy::read(host.class(OWN, OWN).unwrap_or(&nothing))
+                .map_err(|error| error.detail().to_owned())
+        });
+    read.or_else(|reason| {
+        eprintln!(
+            "warning: {} is not read, the machines are looked for where they are by default: {reason}",
+            path.display()
+        );
+        NodePolicy::read(&nothing).map_err(|error| Fault::refused("section", error.detail()))
+    })
 }
 
 fn storage(text: &str) -> Result<(String, PathBuf), String> {
@@ -217,6 +233,25 @@ mod tests {
         parsed("vm setup --source --check --json").unwrap();
         parsed("vm setup --json").unwrap_err();
         parsed("vm setup --source --bridge br0:untagged").unwrap_err();
+    }
+
+    #[test]
+    fn a_policy_that_cannot_be_read_leaves_the_defaults() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("agent.yaml");
+        let with = |section: &str| {
+            format!("policy:\n  products:\n    vm: {{ classes: {{ vm: {section} }} }}\n")
+        };
+        let of = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            policy_or_its_defaults(&path).unwrap()
+        };
+        let defaults = policy_or_its_defaults(&path).unwrap();
+        assert_eq!(defaults, NodePolicy::read(&json!({})).unwrap());
+        assert_eq!(of("policy: ["), defaults);
+        assert_eq!(of(&with("{ state: srv/vm }")), defaults);
+        let state = of(&with("{ state: /srv/vm }")).state;
+        assert_eq!(state, Path::new("/srv/vm"));
     }
 
     #[test]

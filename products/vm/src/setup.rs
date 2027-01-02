@@ -48,6 +48,8 @@ const GUESTS: &str = "libvirt-guests.service";
 const ASKS_THE_GUESTS: &str = "keel-vm-guests.service";
 const UNIT: &str = "/etc/systemd/system/keel-vm-guests.service";
 const UNIT_TEXT: &str = include_str!("../../../deploy/systemd/keel-vm-guests.service");
+const DROP_INS: &str = "/etc/systemd/system/keel-vm-guests.service.d";
+const DROP_IN: &str = "/etc/systemd/system/keel-vm-guests.service.d/keel-vm-storages.conf";
 const FROM_THE_NETWORK: [&str; 2] = ["libvirtd-tcp.socket", "libvirtd-tls.socket"];
 const KEPT: &str = "/etc/keel/agent.yaml.before-vm";
 const OS_RELEASE: &str = "/etc/os-release";
@@ -80,6 +82,10 @@ const PRIVATE: Rights = Rights {
 };
 const PUBLIC: Rights = Rights {
     mode: 0o644,
+    ..PRIVATE
+};
+const OPEN: Rights = Rights {
+    mode: 0o755,
     ..PRIVATE
 };
 const PASSED_THROUGH: Rights = Rights {
@@ -271,7 +277,7 @@ impl Work<'_> {
             setup.plan(&format!("turn {GUESTS} off"));
             setup.plan("hold the packages of libvirt and QEMU");
         }
-        asks_the_guests(setup)?;
+        asks_the_guests(setup, &after)?;
         self.prepared(setup, &after)?;
         if text != before {
             let kept = setup.file(KEPT)?;
@@ -723,9 +729,13 @@ fn restarted(setup: &Setup<'_>) -> Result<(), Fault> {
     restart()
 }
 
-fn asks_the_guests(setup: &mut Setup<'_>) -> Result<(), Fault> {
+fn asks_the_guests(setup: &mut Setup<'_>, policy: &NodePolicy) -> Result<(), Fault> {
+    let volumes = before_the_volumes(policy)?;
     let unit = setup.file(UNIT)?;
-    let is_written = setup.write(&unit, UNIT_TEXT.as_bytes(), PUBLIC, None)?;
+    let mut is_written = setup.write(&unit, UNIT_TEXT.as_bytes(), PUBLIC, None)?;
+    setup.folder(DROP_INS, OPEN)?;
+    let drop_in = setup.file(DROP_IN)?;
+    is_written |= setup.write(&drop_in, volumes.as_bytes(), PUBLIC, None)?;
     let is_ready =
         is_on(setup, "is-enabled", ASKS_THE_GUESTS)? && is_on(setup, "is-active", ASKS_THE_GUESTS)?;
     let is_turned_on = !is_ready && setup.plan(&format!("turn {ASKS_THE_GUESTS} on"));
@@ -737,6 +747,22 @@ fn asks_the_guests(setup: &mut Setup<'_>) -> Result<(), Fault> {
         setup.done(SYSTEMCTL, &args, FOR_A_PROGRAM)?;
     }
     Ok(())
+}
+
+fn before_the_volumes(policy: &NodePolicy) -> Result<String, Fault> {
+    let mut text = "[Unit]\n".to_owned();
+    for (name, path) in &policy.storages {
+        let path = path
+            .to_str()
+            .filter(|path| !path.contains(char::is_control));
+        let path = path.ok_or_else(|| {
+            let detail = format!("the directory of the storage {name} cannot be named in a unit");
+            Fault::refused("storage", detail)
+        })?;
+        let path = path.replace('%', "%%").replace('"', "\"'\"'\"");
+        text += &format!("WantsMountsFor=\"{path}\"\n");
+    }
+    Ok(text)
 }
 
 fn is_on(setup: &Setup<'_>, question: &str, unit: &str) -> Result<bool, Fault> {
