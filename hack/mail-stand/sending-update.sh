@@ -42,17 +42,6 @@ fi
 # shellcheck source=hack/mail-stand/webmail-lib.sh
 . ./webmail-lib.sh
 
-SILENCE=4000
-WATCH=
-
-expect_delivered() {
-  mail_of_a
-  if delivered "$PROMPT"; then
-    ok "$1" "$2" "delivered in $SPENT s"
-  else
-    fail "$1" "$2" "not delivered in $PROMPT s"
-  fi
-}
 publishes_what_the_panel_made() {
   local domain file selector
   run_fact apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends \
@@ -70,17 +59,6 @@ publishes_what_the_panel_made() {
 has_both_keys() { compgen -G "$KEYS/alpha.test_*.key" && compgen -G "$KEYS/beta.test_*.key"; }
 only_receives() { has_no_sending && [ -z "$(listeners)" ]; }
 has_all_senders() { [ "$(wc -l <"$SENDERS")" = 8 ]; }
-watches_imap() {
-  touch work/watching
-  python3 -I client.py silence work/watching >work/silence 2>>"$STAND_LOG" &
-  WATCH=$!
-}
-was_silent_for_a_restart() {
-  rm -f work/watching
-  wait "$WATCH" || return 1
-  echo "IMAP was silent for $(cat work/silence) ms at most"
-  [ "$(cat work/silence)" -le "$SILENCE" ]
-}
 has_another_process() {
   local now
   now=$(client_process)

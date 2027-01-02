@@ -15,10 +15,11 @@ read through /webmail of the panel as a browser does.
 It says that the page comes with its own policy and its program, that a mailbox signs in and reads its
 letters over HTTP/1.1 and HTTP/2, that a letter of 1 MiB is cleaned and one that unfolds is shown as text,
 that the cookie of the panel and what a browser says about its address stay away from the client, that
-wrong passwords are counted by the address the panel sees, that a stream lives longer than a minute and
+wrong passwords are counted by the address the panel sees, that whoever else listens in place of the client,
+root or the kernel behind a link, is told nothing, that a stream lives longer than a minute and
 tells of a letter at once, and that the process has no network and reads nothing of keel. While the client is
-stopped the panel answers 503 for it alone. After the reboot the sockets are there and dovecot runs, and
-uninstall.sh leaves nothing of the client.
+stopped the panel answers 503 for it alone, and once it is turned off dovecot goes on without its file.
+After the reboot the sockets are there and dovecot runs, and uninstall.sh leaves nothing of the client.
 EOT
 }
 
@@ -40,6 +41,13 @@ esac
 READER=box@beta.test
 LISTENER=
 SINCE=0
+TELL='import socket, sys
+line = socket.socket(socket.AF_UNIX)
+line.settimeout(30)
+line.connect(sys.argv[1])
+line.sendall(sys.stdin.buffer.read())
+line.shutdown(socket.SHUT_WR)
+print(line.makefile().read())'
 
 remembers() { (umask 077 && declare -p PASSWORDS | sed 's/^declare -A/declare -gA/' >work/passwords); }
 installed() {
@@ -125,12 +133,40 @@ read_in_the_browser() {
   note W4 "the memory of the client after that" "$(memory_of_the_client)"
 }
 
+takes_the_socket_away() {
+  systemctl stop "$CLIENT" || return 1
+  systemctl stop stand-stub.service || true
+  rm -f "$CLIENT_SOCKET"
+}
 puts_a_stub() {
   : >work/asked
-  systemctl stop "$CLIENT" && rm -f "$CLIENT_SOCKET" || return 1
-  systemd-run --quiet --unit=stand-stub \
-    /usr/bin/python3 -I "$PWD/stub.py" "$CLIENT_SOCKET" "$PWD/work/asked" \
+  takes_the_socket_away && systemd-run --quiet --collect --unit=stand-stub \
+    /usr/bin/python3 -I "$PWD/stub.py" "$CLIENT_SOCKET" "$PWD/work/asked" "$1" \
     && eventually 10 test -S "$CLIENT_SOCKET"
+}
+tells_root_nothing() {
+  puts_a_stub root && is_away && [ ! -s work/asked ] \
+    && journalctl -q --no-pager -o cat -u keel.service | grep -F 'uid 0 listens on the socket'
+}
+accounts() { ctl keel.account.list | jq -er '.data.data | length'; }
+has_an_account_more() { [ "$(accounts)" = $(($1 + 1)) ]; }
+writes_an_order() {
+  echo '{"func":"keel.account.create","params":{"kind":"user"}}' >work/order
+  { printf 'POST /webmail/x HTTP/1.1\r\nhost: %s\r\n\r\n' "$PANEL" && cat work/order; } >work/request
+}
+is_an_order() {
+  local before
+  writes_an_order && before=$(accounts) || return 1
+  runuser -u keel -- python3 -I -c "$TELL" /run/keel/core.sock <work/request \
+    && has_an_account_more "$before"
+}
+orders_nothing_through() {
+  local before status
+  before=$(accounts) && takes_the_socket_away \
+    && runuser -u keel-webmail -- ln -s "$1" "$CLIENT_SOCKET" || return 1
+  status=$(browse ordered /x --data-binary @work/order)
+  echo "$status, with $before accounts before and $(accounts) after"
+  [ "$status" = 503 ] && [ "$(accounts)" = "$before" ]
 }
 asks_twice() {
   local way
@@ -151,8 +187,7 @@ keeps_to_the_panel() {
     && told_twice 'x-real-ip: 127.0.0.1' && told_twice 'cookie: __Host-keel_mail=own'
 }
 gives_the_socket_back() {
-  systemctl stop stand-stub.service && rm -f "$CLIENT_SOCKET" && systemctl start "$CLIENT" \
-    && eventually 15 is_signed_in
+  takes_the_socket_away && systemctl start "$CLIENT" && eventually 15 is_signed_in
 }
 guess() {
   local address=$1 number=$2
@@ -178,14 +213,22 @@ counts_by_the_true_address() {
     && [ "$(guess 127.0.0.10 22)" = 401 ]
 }
 kept_apart() {
-  must A1 "another service on the socket of the client" "it listens" "it does not" puts_a_stub \
-    || return 1
+  must A1 "a stub of the user of the client on its socket" "it listens" "it does not" \
+    puts_a_stub keel-webmail || return 1
   verdict A1 "a request with the cookie and a token of the panel and a false address" \
     "the client gets its own cookie, the true address and nothing of the rest" "it gets more" \
     keeps_to_the_panel
-  must A1 "the client after that" "it is back, and the session with it" "it is not" \
+  verdict A2 "the same stub run by root" "503, and it is told nothing" "it is asked" \
+    tells_root_nothing
+  verdict A3 "a request with a command of the panel in it, given to the socket of the kernel by the user keel" \
+    "the command is run, by the owner" "it is not" is_an_order
+  verdict A3 "the same request to /webmail, with a link to that socket in place of the client" \
+    "503, and nothing is run" "it is not so" orders_nothing_through /run/keel/core.sock
+  verdict A3 "the same with a link to the socket of the agent" "503, and nothing is run" \
+    "it is not so" orders_nothing_through /run/keel/agent.sock
+  must A3 "the client after that" "it is back, and the session with it" "it is not" \
     gives_the_socket_back || return 1
-  verdict A2 "20 wrong passwords of one address that names another each time" \
+  verdict A4 "20 wrong passwords of one address that names another each time" \
     "the next one has to wait, and that of another address does not" "it is not so" \
     counts_by_the_true_address
 }
@@ -258,11 +301,6 @@ confined() {
     "it is not so" is_open_to_the_panel_alone
 }
 
-is_away() {
-  is_answered 503 away /api/me && [ "$(header_of away retry-after)" = 5 ] \
-    && [ "$(header_of away cache-control)" = no-store ] \
-    && [ "$(header_of away content-security-policy)" = "default-src 'none'" ]
-}
 stopped() {
   must D1 "systemctl stop $CLIENT" "it stops" "it does not" systemctl stop "$CLIENT" || return 1
   verdict D1 "the stream of the browser" "over" "it is not" eventually 5 is_over
@@ -272,6 +310,29 @@ stopped() {
   works_from_mail_programs D1
   must D2 "systemctl start $CLIENT" "it starts" "it does not" systemctl start "$CLIENT" || return 1
   verdict D2 "the session of the browser" "it goes on" "it does not" eventually 15 is_signed_in
+}
+
+turns_the_client_off() {
+  systemctl disable --now "$CLIENT" && set_up && [ ! -e "$CLIENT_DROP_IN" ] && has_the_penalty \
+    && [ "$(systemctl is-enabled "$CLIENT")" = disabled ] && ! systemctl is-active "$CLIENT"
+}
+turns_the_client_on() {
+  systemctl enable "$CLIENT" && set_up && has_no_penalty && is_running "$CLIENT" \
+    && eventually 15 is_signed_in
+}
+turned_off() {
+  must O1 "systemctl disable --now $CLIENT and the setup after it" \
+    "dovecot has its penalty back, and the client stays off" "it is not so" turns_the_client_off \
+    || return 1
+  verdict O1 "the row Mail then" "on, nothing to install" "it is not" eventually 90 shows_on
+  verdict O1 "a second setup" "it changes no file, no package and restarts nothing" \
+    "it changes something" changes_nothing
+  verdict O1 "/webmail then" "503" "it is not" is_away
+  verdict O1 "the mailbox over IMAP" "it is read" "it is not" reads_mail "$READER"
+  must O2 "systemctl enable $CLIENT and the setup after it" \
+    "it runs, the session of the browser goes on, and the penalty is gone" "it is not so" \
+    turns_the_client_on || return 1
+  verdict O2 "the row Mail then" "on, nothing to install" "it is not" eventually 90 shows_on
 }
 
 knows_the_passwords() {
@@ -313,6 +374,7 @@ scenario() {
   confined
   followed || return 0
   stopped
+  turned_off
 }
 
 if [ -n "$AFTER_REBOOT" ]; then

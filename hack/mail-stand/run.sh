@@ -11,6 +11,7 @@ CHANNEL_WAIT=${STAND_CHANNEL_WAIT:-300}
 ROOT=../..
 SIGNS_NOTHING=0.8.0-rc.75
 SENDS_NOTHING=0.8.0-rc.90
+READS_NOTHING=0.8.0-rc.97
 BEFORE=
 SCENARIO=
 KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/agent.yaml
@@ -18,7 +19,7 @@ KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/ag
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | webmail | --fetch>
+usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | webmail | webmail-update | --fetch>
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
 the mail that the programs of a server send, as the product panel sets it up.
@@ -51,6 +52,10 @@ webmail installs keel of this tree and reads a mailbox through /webmail of the p
 client and what comes back, what its process may touch, what goes on while it is stopped, and what is there
 after a reboot of the machine: see webmail.sh.
 
+webmail-update installs keel $READS_NOTHING, a release whose mailboxes are not read in the browser, or the one
+\$STAND_BEFORE names, updates it as update does, says that the update alone changes nothing of the mail and
+finishes the row Mail: see webmail-update.sh.
+
 It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the products dns and
 panel and with webmail, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
 version that names it) and release.pub, the key the channel is signed with. Output goes to
@@ -61,12 +66,13 @@ EOF
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
-  fresh|panel|update|sending|submit|sending-update|webmail) SCENARIO=$1 ;;
+  fresh|panel|update|sending|submit|sending-update|webmail|webmail-update) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
 esac
 case $SCENARIO in
   update) BEFORE=${STAND_BEFORE:-$SIGNS_NOTHING} ;;
   sending-update) BEFORE=${STAND_BEFORE:-$SENDS_NOTHING} ;;
+  webmail-update) BEFORE=${STAND_BEFORE:-$READS_NOTHING} ;;
 esac
 for file in "${KEEL_FILES[@]}"; do
   [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"

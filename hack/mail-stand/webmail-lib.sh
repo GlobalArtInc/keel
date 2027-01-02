@@ -5,6 +5,7 @@ CLIENT=keel-webmail.service
 CLIENT_SOCKET=/run/keel-webmail/http.sock
 MAIL_SOCKET=/run/keel-mail/imap.sock
 CLIENT_DROP_IN=/etc/dovecot/conf.d/91-keel-panel-webmail.conf
+PENALTY=/run/dovecot/anvil-auth-penalty
 JAR=work/browser.jar
 BOX=
 ABOUT=
@@ -50,6 +51,14 @@ opens() {
   finds "$1" && is_answered 200 letter "/api/m/$BOX/letter?$ABOUT" \
     && is_answered 200 text "/api/m/$BOX/letter/body?$ABOUT"
 }
+
+is_away() {
+  is_answered 503 away /api/me && [ "$(header_of away retry-after)" = 5 ] \
+    && [ "$(header_of away cache-control)" = no-store ] \
+    && [ "$(header_of away content-security-policy)" = "default-src 'none'" ]
+}
+has_the_penalty() { python3 -I -c "$CONNECT" "$PENALTY"; }
+has_no_penalty() { ! has_the_penalty && [ ! -e "$PENALTY" ]; }
 
 leads_to_the_page() {
   is_answered 307 way '' && [ "$(header_of way location)" = /webmail/ ]

@@ -3,6 +3,8 @@ name: mail stand
 on:
   pull_request:
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'hack/mail-stand/**'
       - 'hack/containers-stand/lib.sh'
       - 'hack/release.py'
@@ -18,8 +20,12 @@ on:
       - 'crates/host-agent/src/policy.rs'
       - 'crates/host-agent/src/software/**'
       - 'crates/kernel/src/backup/**'
+      - 'crates/kernel/src/http/mod.rs'
       - 'crates/kernel/src/http/mount.rs'
+      - 'crates/kernel/src/http/proxy.rs'
+      - 'crates/kernel/src/http/seats.rs'
       - 'crates/kernel/src/keel/components/**'
+      - 'products/panel/src/lib.rs'
       - 'products/panel/src/setup/**'
       - 'products/panel/crates/hosting-mail/migrations/**'
       - 'products/panel/crates/hosting-mail/src/**'
@@ -71,6 +77,16 @@ jobs:
         with:
           shared-key: test
 
+      - name: Give it a version above the release this tree grew from
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          case $version in
+            *-*) above=$version.stand ;;
+            *) above=${version%.*}.$((${version##*.} + 1))-stand ;;
+          esac
+          sed -i "s/^version = \"$version\"\$/version = \"$above\"/" Cargo.toml
+          grep -x "version = \"$above\"" Cargo.toml
+
       - name: Build keel with demo, dns, panel and webmail, without its frontend
         run: |
           mkdir -p frontend/dist/shell "$STAND_KEEL/bin/deploy"
@@ -118,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, panel, update, sending, submit, sending-update, webmail]
+        scenario: [fresh, panel, update, sending, submit, sending-update, webmail, webmail-update]
 
     env:
       STAND_CACHE: ${{ github.workspace }}/.image-cache
