@@ -35,6 +35,10 @@ fn table(site: &Site) -> String {
     fs::read_to_string(keys(site).join("signers")).unwrap_or_default()
 }
 
+fn signed_by(domain: &str, selector: &str) -> String {
+    format!("0:{domain} {selector}\nbox:{domain} {selector}\n")
+}
+
 fn key_files(site: &Site) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(keys(site))
         .expect("the folder of the keys")
@@ -169,11 +173,11 @@ async fn every_mail_domain_gets_a_key_and_its_record_once_and_signs_for_its_own_
     let uid = format!("SELECT uid::text FROM hosting_user WHERE id = '{user}'");
     let uid = rows(&harness, &uid).await.concat();
     let own = |uid: &str| format!("{uid}:one.example {selector}\n");
-    let other = format!("0:two.example {second}\n");
+    let other = format!("0:two.example {second}\nbox:two.example {second}\n");
     let seeded = (FIRST_UID + 5).to_string();
     assert_eq!(
         table(&site),
-        format!("{}{}{}{other}", own("0"), own(&uid), own(&seeded))
+        [own("0"), own(&uid), own(&seeded), own("box"), other.clone()].concat()
     );
     let listed = harness.call(Who::A1, DOMAIN_LIST, json!({})).await;
     assert_eq!(data(&listed)["data"][0]["signing"], "signing");
@@ -185,7 +189,7 @@ async fn every_mail_domain_gets_a_key_and_its_record_once_and_signs_for_its_own_
         .await;
     data(&closed);
     eventually("the closed user leaves the table", async || {
-        table(&site) == format!("{}{}{other}", own("0"), own(&seeded))
+        table(&site) == [own("0"), own(&seeded), own("box"), other.clone()].concat()
     })
     .await;
     eventually("the unix account goes", async || {
@@ -218,7 +222,7 @@ async fn every_mail_domain_gets_a_key_and_its_record_once_and_signs_for_its_own_
     assert_eq!(waits[0]["params"]["name"], "hp_seeded");
     shut(0o750).expect("the folder takes a table again");
     run_job(&harness, JOB).await;
-    assert_eq!(table(&site), format!("{}{other}", own("0")));
+    assert_eq!(table(&site), format!("{}{}{other}", own("0"), own("box")));
     eventually("the account goes once the table is written", async || {
         site.calls()
             .iter()
@@ -265,7 +269,7 @@ async fn a_domain_or_an_account_that_goes_takes_its_key_its_record_and_its_rows_
     let [selector, ..] = key_of(&harness, &kept).await;
     run_job(&harness, JOB).await;
     signs(&harness).await;
-    assert_eq!(table(&site).lines().count(), 3);
+    assert_eq!(table(&site).lines().count(), 6);
     assert_eq!(rows(&harness, RECORDS).await.len(), 3);
 
     let deleted = harness
@@ -276,7 +280,7 @@ async fn a_domain_or_an_account_that_goes_takes_its_key_its_record_and_its_rows_
         key_files(&site).len() == 2
     })
     .await;
-    assert_eq!(table(&site).lines().count(), 2);
+    assert_eq!(table(&site).lines().count(), 4);
     assert_eq!(rows(&harness, RECORDS).await.len(), 2);
 
     assert_eq!(account_deleted(&harness).await, TaskState::Done);
@@ -284,7 +288,7 @@ async fn a_domain_or_an_account_that_goes_takes_its_key_its_record_and_its_rows_
         key_files(&site) == [format!("kept.example_{selector}.key")]
     })
     .await;
-    assert_eq!(table(&site), format!("0:kept.example {selector}\n"));
+    assert_eq!(table(&site), signed_by("kept.example", &selector));
     harness.finish().await;
 }
 
@@ -304,7 +308,8 @@ async fn the_next_owner_of_a_uid_never_signs_for_the_domain_of_the_last_one() {
     };
     let uid = uid_of(&user).await;
     let row = |uid: &str| format!("{uid}:one.example {selector}\n");
-    let old = format!("{}{}", row("0"), row(&uid));
+    let old = [row("0"), row(&uid), row("box")].concat();
+    let left = format!("{}{}", row("0"), row("box"));
     assert_eq!(table(&site), old);
 
     for (function, id) in [(DOMAIN_DELETE, &domain), ("hosting.user.delete", &user)] {
@@ -323,7 +328,7 @@ async fn the_next_owner_of_a_uid_never_signs_for_the_domain_of_the_last_one() {
     let next = create(&harness, Who::A2, "bob").await;
     state_becomes(&harness, &next, "active").await;
     assert_eq!(uid_of(&next).await, uid);
-    assert_eq!(table(&site), row("0"));
+    assert_eq!(table(&site), left);
 
     left_behind();
     let gone = harness
@@ -334,7 +339,7 @@ async fn the_next_owner_of_a_uid_never_signs_for_the_domain_of_the_last_one() {
         site.passwd_line("hp_bob").is_none()
     })
     .await;
-    assert_eq!(table(&site), row("0"));
+    assert_eq!(table(&site), left);
     harness.finish().await;
 }
 
@@ -346,7 +351,7 @@ async fn a_key_the_server_lost_comes_back_from_its_sealed_copy_or_is_replaced_an
     let domain = domain_of(&harness, Who::A1, "one.example").await;
     let before = key_of(&harness, &domain).await;
     signs(&harness).await;
-    let signed = format!("0:one.example {}\n", before[0]);
+    let signed = signed_by("one.example", &before[0]);
     assert_eq!(table(&site), signed);
     let file = keys(&site).join(format!("one.example_{}.key", before[0]));
     let held = fs::read(&file).expect("the key of the domain");
@@ -373,7 +378,7 @@ async fn a_key_the_server_lost_comes_back_from_its_sealed_copy_or_is_replaced_an
     let lost = json!({ "key": "hosting.mail.key.lost", "params": { "domain": "one.example" } });
     assert_eq!(problems(&harness).await, [lost]);
     signs(&harness).await;
-    assert_eq!(table(&site), format!("0:one.example {}\n", after[0]));
+    assert_eq!(table(&site), signed_by("one.example", &after[0]));
     assert_eq!(problems(&harness).await, [Value::Null; 0]);
     harness.finish().await;
 }
@@ -447,7 +452,7 @@ async fn a_removal_that_waits_never_locks_a_user_made_again_in_its_place() {
     let domain = domain_of(&harness, Who::A1, "one.example").await;
     let [selector, ..] = key_of(&harness, &domain).await;
     signs(&harness).await;
-    assert_eq!(table(&site), format!("0:one.example {selector}\n"));
+    assert_eq!(table(&site), signed_by("one.example", &selector));
 
     let shut = |mode| fs::set_permissions(keys(&site), fs::Permissions::from_mode(mode));
     shut(0o550).expect("the folder takes no new table");
@@ -491,5 +496,49 @@ async fn a_removal_that_waits_never_locks_a_user_made_again_in_its_place() {
     )
     .await;
     shut(0o750).expect("the folder takes a table again");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_limit_of_an_hour_reaches_the_server_and_a_mailbox_over_it_is_a_problem() {
+    let site = Site::new();
+    site.set_up_signer();
+    let harness = mail(&site, with_dns(&site)).boot().await;
+    let domain = domain_of(&harness, Who::A1, "one.example").await;
+    let made = harness
+        .call(
+            Who::A1,
+            "hosting.mail.mailbox.create",
+            json!({ "domain": domain, "local": "box", "password": "correct horse battery" }),
+        )
+        .await;
+    data(&made);
+    let set = harness
+        .call(
+            Who::Admin,
+            "settings.set",
+            json!({ "key": "hosting.mail.hourly_limit", "value": 30 }),
+        )
+        .await;
+    data(&set);
+    run_job(&harness, JOB).await;
+    let limits = fs::read_to_string(keys(&site).join("limits")).expect("the limit is told");
+    assert_eq!(limits, "hour 30\n");
+    assert_eq!(problems(&harness).await, [Value::Null; 0]);
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a time after 1970")
+        .as_secs();
+    let folder = site.path("system/var/lib/keel-mail-filter");
+    fs::create_dir_all(&folder).expect("the folder of the filter");
+    let said = format!("{now} box@one.example\n{now} nobody@one.example\n");
+    fs::write(folder.join("limited"), said).expect("what the filter says");
+    run_job(&harness, JOB).await;
+    let limited = json!({
+        "key": "hosting.mail.mailbox.limited",
+        "params": { "mailbox": "box@one.example", "limit": 30 }
+    });
+    assert_eq!(problems(&harness).await, [limited]);
     harness.finish().await;
 }

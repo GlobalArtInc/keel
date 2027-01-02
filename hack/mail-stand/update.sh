@@ -60,7 +60,8 @@ has_only_the_mark() {
   [ "$(ls -A "/etc/$FILTER")" = own-filter ] && rights "$OWN_MARK" 'root:root 644' \
     && ! systemctl is-active "$UNIT" && ! systemctl is-enabled "$UNIT" \
     && [ ! -e "$SEAL" ] && [ ! -e "$KEYS" ] && ! getent passwd "$FILTER" \
-    && cmp work/agent.yaml "$POLICY" && cmp work/master.cf <(without_sending "$MASTER_CF")
+    && cmp work/agent.yaml "$POLICY" && cmp work/master.cf "$MASTER_CF" \
+    && [ -e /etc/postfix/keel/own-submission ] && ! ss -Hlnt | grep -E ':(465|587) '
 }
 checks_as_filtered() {
   local id row
@@ -72,7 +73,7 @@ checks_as_filtered() {
 }
 is_refused_without_the_class() {
   ask hosting.mail.sign.state '{}' && refused_as host.error.policy \
-    && ask hosting.mail.sign.set '{"signers": []}' && refused_as host.error.policy
+    && ask hosting.mail.sign.set '{"signers": [], "hourlyLimit": 200}' && refused_as host.error.policy
 }
 tells_the_agent() {
   "$@" >"$POLICY.new" && chown --reference="$POLICY" "$POLICY.new" \
@@ -80,7 +81,7 @@ tells_the_agent() {
     && systemctl restart keel-privileged.service && eventually 30 ask hosting.mail.sign.state '{}'
 }
 says_nobody_signs() {
-  local rows='{"signers": [{"domain": "alpha.test", "selector": "one", "uids": [0]}]}'
+  local rows='{"signers": [{"domain": "alpha.test", "selector": "one", "uids": [0]}], "hourlyLimit": 200}'
   state_is '.doubt.reason == "own_filter" and .keys == []' \
     && ask hosting.mail.sign.set "$rows" \
     && jq -e '.ok and .data.doubt.reason == "own_filter" and (.data.skipped | length) == 1' <<<"$ANSWER" \

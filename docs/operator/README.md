@@ -162,8 +162,10 @@ installed the programs; after the command on a server where the product is on al
 `keel panel setup mail` installs Postfix and Dovecot when they are missing and points them at the
 mailboxes of the panel. When another mail server is installed, or `/etc/postfix/main.cf` already serves
 virtual mailboxes of its own, the command refuses before anything changes and says what to do. When the mail
-of the programs of the server goes through a filter of the server, the command leaves that as it is, and the
-panel does not sign that mail; after you have removed the filter, run `keel panel setup mail` again.
+of the programs of the server goes through a filter of the server, the command leaves that as it is and says so
+(`own_filter`). The panel does not sign that mail, and mail programs cannot send through this server: keel
+opens neither 465 nor 587, because it could not check who writes from which address. Reading over IMAP works.
+After you have removed the filter, run `keel panel setup mail` again.
 
 People read and send the mail of a mailbox in any mail program, on a phone or a computer. Enter:
 
@@ -179,9 +181,23 @@ the program asks once whether to trust it. When you give dovecot a certificate o
 `keel panel setup mail` after that, and IMAP uses yours; 465 and 587 keep the one of keel. A mailbox sends from its own address and its aliases, in letters
 of up to 50 MB; a mailbox of a suspended account sends nothing. Only mailboxes sign in: the users of the
 system, `root` among them, cannot read or send mail here with their passwords. Open the ports 465, 587 and 993 in the
-firewall of the provider when there is one. These letters are not signed with DKIM yet. After an update from an
-older version, Mail server is shown as unfinished under "Components"; finish it there. When the server
-already has a submission of its own, the command leaves it alone and says so (`own_submission`).
+firewall of the provider when there is one. After an update from an older version, Mail server is shown as
+unfinished under "Components"; finish it there. When the server already has a submission of its own, the
+command leaves it alone and says so (`own_submission`).
+
+These letters are signed with the DKIM key of their domain, as the letters of the sites are, once the domain
+signs. When a mail program shows an error, this is what it means:
+
+| The server says | What to do |
+|---|---|
+| `554`, "The letter must have one From with one address ..." | The sender in the mail program is not an address of this mailbox. Enter the address of the mailbox, or add the other one to it as an alias |
+| `451`, "This mailbox has reached its limit of 200 recipients an hour ..." | Wait and send again: the limit frees up over the hour. A letter to more recipients than the limit never leaves, so split it |
+| `454` or `451`, "Try again later" without a limit | The mail filter of the server does not answer: `systemctl status keel-mail-filter` |
+
+One mailbox sends to 200 recipients an hour, so that a stolen password does not put the server on a block
+list. Change the number with `hosting.mail.hourly_limit` in the settings; it is one for all mailboxes and is
+in force within a few minutes. When a mailbox reaches it, the panel shows a problem with its address. If
+nobody there has sent that many letters, change the password of the mailbox.
 
 `keel panel setup ftp` installs vsftpd when it is missing and points it at the FTP accounts of the
 panel; the `/etc/vsftpd.conf` of the package is kept as `/etc/vsftpd.conf.orig`. A running vsftpd with

@@ -17,8 +17,8 @@ an address of somebody else, without an address, with a wrong password, over 587
 on port 25 or without one, that a user of the system is let in nowhere, that nobody sends to another
 server without a login, that an alias taken from a mailbox sends no more, that a suspended account sends
 nothing and sends again once it is resumed, that the services of another program and the certificate
-root gives dovecot are left alone, that a configuration dovecot refuses is put back, and that a second
-setup changes nothing.
+root gives dovecot are left alone, that a configuration dovecot refuses is put back, that a second
+setup changes nothing, and that nothing of keel listens on 465 and 587 after uninstall.sh.
 EOT
 }
 
@@ -129,23 +129,26 @@ has_another_server() {
   install -d -o nobody -g nogroup -m 0700 "$FAR_LETTERS"
   systemd-run --quiet --unit=stand-far /usr/sbin/ip netns exec far \
     /usr/sbin/smtp-sink -u nobody -d "$FAR_LETTERS/letter." "$FAR:25" 16
-  eventually 30 bash -c "exec 3<>/dev/tcp/$FAR/25"
+  eventually 30 bash -c "exec 3<>/dev/tcp/$FAR/25" \
+    && postconf -e "transport_maps = inline:{far.test=smtp:[$FAR]}" && systemctl reload postfix.service
 }
 reached_the_other_server() { grep -rlwF "Subject: $SUBJECT" "$FAR_LETTERS" | grep .; }
 sends_out() {
-  sends "$1" box@alpha.test box@alpha.test "someone@[$FAR]" && eventually 60 reached_the_other_server \
+  sends "$1" box@alpha.test box@alpha.test someone@far.test && eventually 60 reached_the_other_server \
     && grep -E '^X-Mail-Args:.*<box@alpha\.test>' "$(reached_the_other_server)"
 }
 beyond_the_server() {
   must R1 "another mail server on $FAR" "it listens" "it does not" has_another_server || return 0
   expect_refused R2 "a letter for it over 25 from outside" \
-    454 25-outside - box@alpha.test "someone@[$FAR]"
+    454 25-outside - box@alpha.test someone@far.test
   expect_refused R2 "a letter for it over 465 without a login" \
-    554 465 - box@alpha.test "someone@[$FAR]"
+    554 465 - box@alpha.test someone@far.test
   expect_refused R2 "a letter for it over 587 without a login" \
-    554 587 - box@alpha.test "someone@[$FAR]"
+    554 587 - box@alpha.test someone@far.test
   verdict R3 "a letter of a mailbox for it over 465" "it reaches that server" "it does not" sends_out 465
   verdict R3 "a letter of a mailbox for it over 587" "it reaches that server" "it does not" sends_out 587
+  postconf -X transport_maps
+  systemctl reload postfix.service
 }
 
 aliases_become() {
@@ -341,9 +344,17 @@ refused() {
   verdict B3 "another setup" "it changes nothing" "it changes something" changes_nothing
 }
 
-keeps_sending() {
+sends_no_more() { has_no_sending && eventually 30 listens_no_more; }
+after_the_end_of_keel() {
   verdict U1 "uninstall.sh" "it ends well" "it does not" bash bin/deploy/uninstall.sh --yes
-  works_from_mail_programs U1
+  verdict U1 "the services of keel on 465 and 587 after that" "gone, and nobody listens there" \
+    "they are not" sends_no_more
+  if smtp_from root box@beta.test box@alpha.test <<<'From: box@beta.test' && delivered "$PROMPT"; then
+    ok U1 "a letter that comes over port 25 after that" "delivered in $SPENT s"
+  else
+    fail U1 "a letter that comes over port 25 after that" "not delivered in $PROMPT s"
+  fi
+  verdict U1 "IMAP after that" "it opens the mailbox" "it does not" reads_mail box@beta.test
 }
 
 scenario() {
@@ -358,7 +369,7 @@ scenario() {
   beside_another_submission
   beside_another_program
   refused
-  keeps_sending
+  after_the_end_of_keel
 }
 
 host_name

@@ -4,6 +4,8 @@ import os
 import smtplib
 import ssl
 import sys
+import time
+from pathlib import Path
 
 NAME = "mail.stand.test"
 CERTIFICATE = "work/server.crt"
@@ -21,11 +23,14 @@ def trusted():
 def connected(way):
     port = int(way.partition("-")[0])
     if port == 465:
-        return smtplib.SMTP_SSL(NAME, port, timeout=60, context=trusted())
-    smtp = smtplib.SMTP(ADDRESSES.get(way, NAME), port, timeout=60)
+        smtp = smtplib.SMTP_SSL(NAME, port, timeout=60, context=trusted())
+    else:
+        smtp = smtplib.SMTP(ADDRESSES.get(way, NAME), port, timeout=60)
     if way == "587":
         smtp.starttls(context=trusted())
-    smtp.ehlo()
+    code, said = smtp.ehlo()
+    if code != 250:
+        raise smtplib.SMTPHeloError(code, said)
     return smtp
 
 
@@ -45,19 +50,58 @@ def sign_in(smtp, way, login):
         raise smtplib.SMTPAuthenticationError(code, said)
 
 
-def send(way, login, sender, recipient):
+def answer(work):
     try:
+        refused = work()
+    except smtplib.SMTPRecipientsRefused as error:
+        refused = error.recipients
+    except smtplib.SMTPResponseException as error:
+        said = error.smtp_error
+        return f"{error.smtp_code} {said.decode() if isinstance(said, bytes) else said}"
+    for code, said in refused.values():
+        return f"{code} {said.decode()}"
+    return "250 sent"
+
+
+def send(way, login, sender, *recipients):
+    def work():
         with connected(way) as smtp:
             if login != NOBODY:
                 sign_in(smtp, way, login)
-            smtp.sendmail(sender, [recipient], sys.stdin.buffer.read())
-    except smtplib.SMTPRecipientsRefused as refused:
-        code, said = refused.recipients[recipient]
-        return f"{code} {said.decode()}"
-    except smtplib.SMTPResponseException as refused:
-        said = refused.smtp_error
-        return f"{refused.smtp_code} {said.decode() if isinstance(said, bytes) else said}"
-    return "250 sent"
+            return smtp.sendmail(sender, recipients, sys.stdin.buffer.read())
+
+    return answer(work)
+
+
+def spoilt(way, login, to):
+    letter = sys.stdin.buffer.read().replace(b"%00", b"\0")
+
+    def work():
+        with connected(way) as smtp:
+            sign_in(smtp, way, login)
+            return smtp.sendmail(login, [to], letter)
+
+    return answer(work)
+
+
+def recipient(way, login, line):
+    with connected(way) as smtp:
+        sign_in(smtp, way, login)
+        smtp.mail(login)
+        code, said = smtp.docmd("RCPT", line)
+    return f"{code} {said.decode()}"
+
+
+def twice(way, login, to, first, second):
+    letter = sys.stdin.buffer.read()
+    with connected(way) as smtp:
+        sign_in(smtp, way, login)
+        print(answer(lambda: smtp.sendmail(login, [to], letter)), flush=True)
+        Path(first).touch()
+        until = time.monotonic() + 200
+        while not Path(second).exists() and time.monotonic() < until:
+            time.sleep(0.2)
+        return answer(lambda: smtp.sendmail(login, [to], letter))
 
 
 def folders(login):
@@ -79,7 +123,15 @@ def enter(login):
 
 def main():
     verb, *args = sys.argv[1:]
-    print({"send": send, "folders": folders, "enter": enter}[verb](*args))
+    verbs = {
+        "send": send,
+        "recipient": recipient,
+        "spoilt": spoilt,
+        "twice": twice,
+        "folders": folders,
+        "enter": enter,
+    }
+    print(verbs[verb](*args))
 
 
 main()

@@ -18,18 +18,24 @@ const SOCKETS: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
 const LISTENS: &str = "0A";
 
 pub(super) struct Submission {
+    services: &'static str,
     wired: Vec<u8>,
-    other: Option<String>,
+    is_kept_out: bool,
     ready: Found,
     is_unmarked: bool,
 }
 
 impl Submission {
-    pub(super) fn of(setup: &mut Setup<'_>, master: Option<&[u8]>) -> Result<Self, Fault> {
+    pub(super) fn of(
+        setup: &mut Setup<'_>,
+        master: Option<&[u8]>,
+        filter: Option<&str>,
+    ) -> Result<Self, Fault> {
         let before = master.unwrap_or_default();
         let entries = entries_of(before);
         let ours: Vec<&Entry> = entries.iter().filter(|entry| is_ours(entry)).collect();
         let other = match entries.iter().find(|entry| is_another(entry)) {
+            _ if filter.is_some() => None,
             Some(entry) => Some(format!(
                 "{MASTER_CF} has the service {}/{} of this server",
                 entry.name, entry.kind
@@ -37,6 +43,14 @@ impl Submission {
             None => port_taken(setup, &ours)?
                 .map(|port| format!("a program of this server listens on the port {port}")),
         };
+        if let Some(filter) = filter {
+            setup.note(
+                "own_filter",
+                &format!(
+                    "{filter}. That mail goes on as root has set it, and keel does not sign it. Keel runs no filter of its own beside that one, so nobody would check the From of the letters of mail programs or count their recipients: keel takes none on the ports 465 and 587, and its mailboxes cannot send with their password. The rest of the mail works. If nothing needs that setting, remove it and run keel panel setup mail again"
+                ),
+            );
+        }
         if let Some(other) = &other {
             setup.note(
                 "own_submission",
@@ -45,15 +59,14 @@ impl Submission {
                 ),
             );
         }
-        let text = match other {
-            Some(_) => "",
-            None => SERVICES,
-        };
+        let is_kept_out = filter.is_some() || other.is_some();
+        let services = if is_kept_out { "" } else { SERVICES };
         Ok(Self {
-            wired: edited(before, placing(before, &ours, text)),
-            other,
+            services,
+            wired: edited(before, placing(before, &ours, services)),
+            is_kept_out,
             ready: setup.file(READY)?,
-            is_unmarked: false,
+            is_unmarked: setup.is_check() && filter.is_some(),
         })
     }
 
@@ -66,7 +79,7 @@ impl Submission {
         if senders.content().is_none() {
             setup.write(&senders, b"", PLAIN, None)?;
         }
-        if is_changed {
+        if is_changed && !self.is_unmarked {
             setup.remove(&self.ready)?;
             self.is_unmarked = self.ready.content().is_some();
         }
@@ -74,12 +87,12 @@ impl Submission {
     }
 
     pub(super) fn accepted(&self, setup: &Setup<'_>) -> Result<(), Fault> {
-        if self.other.is_some() {
+        if self.is_kept_out {
             return Ok(());
         }
         let read = setup.ask(POSTCONF, &["-xP"], FOR_A_QUESTION)?.whole()?.out;
         let read: Vec<&str> = read.lines().map(str::trim).collect();
-        let entries = entries_of(SERVICES.as_bytes());
+        let entries = entries_of(self.services.as_bytes());
         let is_read = entries.iter().all(|entry| {
             entry.options.iter().all(|(name, value)| {
                 let line = format!("{}/{}/{name} = {value}", entry.name, entry.kind);
@@ -105,9 +118,9 @@ impl Submission {
     }
 
     pub(super) fn finish(self, setup: &mut Setup<'_>) -> Result<(), Fault> {
-        let (left, gone) = match self.other {
-            Some(_) => (OWN, READY),
-            None => (READY, OWN),
+        let (left, gone) = match self.is_kept_out {
+            true => (OWN, READY),
+            false => (READY, OWN),
         };
         if !(gone == READY && self.is_unmarked) {
             let gone = setup.file(gone)?;
@@ -124,6 +137,12 @@ impl Submission {
 fn mark(setup: &mut Setup<'_>, file: &'static str) -> Result<(), Fault> {
     let found = setup.file(file)?;
     setup.write(&found, b"", PLAIN, None).map(drop)
+}
+
+pub(super) fn taken_out(master: &[u8]) -> Vec<u8> {
+    let entries = entries_of(master);
+    let ours: Vec<&Entry> = entries.iter().filter(|entry| is_ours(entry)).collect();
+    edited(master, placing(master, &ours, ""))
 }
 
 fn is_ours(entry: &Entry) -> bool {
@@ -202,8 +221,16 @@ pickup    unix  n       -       y       60      1       pickup
     fn only_a_login_on_a_service_of_its_own_may_send() {
         let services = entries_of(SERVICES.as_bytes());
         let names: Vec<&str> = services.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, ["submissions", "submission"]);
-        for service in &services {
+        assert_eq!(names, ["keel-submit-cleanup", "submissions", "submission"]);
+        assert_eq!(
+            services[0].options,
+            [
+                ("message_reject_characters", "\\0"),
+                ("cleanup_replace_stray_cr_lf", "yes"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        );
+        for service in &services[1..] {
             for (name, value) in [
                 ("smtpd_sasl_auth_enable", "yes"),
                 (
@@ -228,13 +255,34 @@ pickup    unix  n       -       y       60      1       pickup
                 ),
                 ("smtpd_authorized_xclient_hosts", ""),
                 ("smtpd_authorized_xforward_hosts", ""),
+                (
+                    "smtpd_command_filter",
+                    "regexp:/etc/keel-mail-filter/recipients",
+                ),
+                (
+                    "smtpd_milters",
+                    "{ unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=tempfail }",
+                ),
+                ("smtpd_milter_maps", ""),
+                ("smtpd_proxy_filter", ""),
+                ("receive_override_options", ""),
+                ("milter_connect_macros", "j {daemon_name} {daemon_addr} v _"),
+                (
+                    "milter_mail_macros",
+                    "i {auth_type} {auth_authen} {auth_author} {mail_addr} {mail_host} {mail_mailer}",
+                ),
+                ("cleanup_service_name", "keel-submit-cleanup"),
                 ("milter_macro_daemon_name", "keel-submit"),
             ] {
                 assert_eq!(service.option(name), Some(value), "{} {name}", service.name);
             }
         }
+        let whole = [STOCK, SERVICES, "# of root\n"].concat();
+        let left = [STOCK, "# of root\n"].concat();
+        assert_eq!(taken_out(whole.as_bytes()), left.as_bytes());
+        assert_eq!(taken_out(STOCK.as_bytes()), STOCK.as_bytes());
         let level = |at: usize| services[at].option("smtpd_tls_security_level");
-        assert_eq!([0, 1].map(level), [Some("encrypt"); 2]);
+        assert_eq!([1, 2].map(level), [Some("encrypt"); 2]);
     }
 
     #[test]

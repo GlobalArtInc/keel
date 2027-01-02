@@ -16,8 +16,8 @@ Mail of the components is turned on.
 
 It says that letters arrive before the update, after it, while Mail is being finished and after that,
 that the panel writes the map of the senders by itself, that the row Mail is unfinished until then, and
-that the mailboxes made before the update send from mail programs after it, and that a user of the system,
-whom that release lets in, is let in nowhere once Mail is finished.
+that the mailboxes made before the update send from mail programs after it and their letters are signed,
+and that a user of the system, whom that release lets in, is let in nowhere once Mail is finished.
 EOT
 }
 
@@ -46,6 +46,21 @@ expect_delivered() {
     fail "$1" "$2" "not delivered in $PROMPT s"
   fi
 }
+publishes_what_the_panel_made() {
+  local domain file selector
+  run_fact apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends \
+    bind9 bind9-dnsutils python3-dkim openssl || return 1
+  for domain in alpha.test beta.test; do
+    printf 'zone "%s" { type master; file "/etc/bind/db.%s"; };\n' "$domain" "$domain" \
+      >>/etc/bind/named.conf.local
+  done
+  file=$(compgen -G "$KEYS/alpha.test_*.key") || return 1
+  selector=${file##*_}
+  rm -f /etc/resolv.conf
+  printf 'nameserver 127.0.0.1\n' >/etc/resolv.conf
+  publish alpha.test "${selector%.key}"
+}
+has_both_keys() { compgen -G "$KEYS/alpha.test_*.key" && compgen -G "$KEYS/beta.test_*.key"; }
 only_receives() { has_no_sending && [ -z "$(listeners)" ]; }
 has_all_senders() { [ "$(wc -l <"$SENDERS")" = 8 ]; }
 
@@ -78,6 +93,17 @@ scenario() {
   must F3 "the certificate of the mail" "one file with its key" "it is not" knows_the_certificate \
     || return 0
   works_from_mail_programs F3
+  must G1 "the keys of the domains made before the update" "made by the panel within 5 minutes" \
+    "they are not" eventually 300 has_both_keys || return 0
+  must G1 "their records in a BIND of root" "placed" "they are not" publishes_what_the_panel_made \
+    || return 0
+  must G2 "the same domains" "in the signing table within 7 minutes" "they are not" \
+    eventually 420 both_sign || return 0
+  eventually 30 sends 465 box@alpha.test box@alpha.test box@beta.test && sleep 6
+  expect_signed_from G3 "a letter of a mailbox over 465" alpha.test \
+    465 box@alpha.test box@alpha.test box@beta.test
+  expect_signed_from G3 "a letter of its alias over 587" alpha.test \
+    587 box@alpha.test info@alpha.test box@beta.test
   expect_refused F4 "the address of another mailbox" \
     553 587 box@alpha.test desk@alpha.test box@beta.test
   expect_kept_out F4

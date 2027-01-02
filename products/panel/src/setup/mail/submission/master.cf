@@ -1,3 +1,6 @@
+keel-submit-cleanup unix n -   n       -       0       cleanup
+  -o message_reject_characters=\0
+  -o cleanup_replace_stray_cr_lf=yes
 submissions inet n       -       n       -       -       smtpd
   -o syslog_name=postfix/keel-submissions
   -o smtpd_tls_wrappermode=yes
@@ -18,6 +21,14 @@ submissions inet n       -       n       -       -       smtpd
   -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject
   -o smtpd_authorized_xclient_hosts=
   -o smtpd_authorized_xforward_hosts=
+  -o smtpd_command_filter=regexp:/etc/keel-mail-filter/recipients
+  -o { smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=tempfail } }
+  -o smtpd_milter_maps=
+  -o smtpd_proxy_filter=
+  -o receive_override_options=
+  -o { milter_connect_macros = j {daemon_name} {daemon_addr} v _ }
+  -o { milter_mail_macros = i {auth_type} {auth_authen} {auth_author} {mail_addr} {mail_host} {mail_mailer} }
+  -o cleanup_service_name=keel-submit-cleanup
   -o milter_macro_daemon_name=keel-submit
 submission inet n       -       n       -       -       smtpd
   -o syslog_name=postfix/keel-submission
@@ -39,4 +50,12 @@ submission inet n       -       n       -       -       smtpd
   -o smtpd_recipient_restrictions=permit_sasl_authenticated,reject
   -o smtpd_authorized_xclient_hosts=
   -o smtpd_authorized_xforward_hosts=
+  -o smtpd_command_filter=regexp:/etc/keel-mail-filter/recipients
+  -o { smtpd_milters = { unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=tempfail } }
+  -o smtpd_milter_maps=
+  -o smtpd_proxy_filter=
+  -o receive_override_options=
+  -o { milter_connect_macros = j {daemon_name} {daemon_addr} v _ }
+  -o { milter_mail_macros = i {auth_type} {auth_authen} {auth_author} {mail_addr} {mail_host} {mail_mailer} }
+  -o cleanup_service_name=keel-submit-cleanup
   -o milter_macro_daemon_name=keel-submit

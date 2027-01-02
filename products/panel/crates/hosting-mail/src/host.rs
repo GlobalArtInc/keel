@@ -2,21 +2,27 @@ use std::collections::BTreeSet;
 use std::io;
 use std::mem;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex as StdMutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
-use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
-use keel::sdk::system::Components;
+use keel::sdk::sea_orm::{
+    ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+};
+use keel::sdk::system::{Components, account_itself_in_service};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::Mutex;
+use keel::sdk::tokio::task::JoinHandle;
+use keel::sdk::tokio::time::{Instant, sleep_until};
 use keel::types::ErrorCode;
 use keel_host::api::{Attributes, Dest, Host, HostExecutor, Origin};
 
 use crate::component::{COMPONENT, PACKAGES};
 use crate::config::MailConfig;
+use crate::ops::{QUEUE_RETRY, Retried};
+use crate::signing::is_not_set_up;
 use crate::{PRODUCT, STATE_ACTIVE, STATE_ERROR, domain, mailbox};
 
 pub(crate) const MAP_TEMPLATE: &str = "panel/postfix-map.j2";
@@ -51,6 +57,9 @@ const MAILDIR: &str = "Maildir/";
 const HOST_POLICY: &str = "host.error.policy";
 const DETACHED: &str = "hosting.mail.error.detached";
 const BACKUP_FAILED: &str = "hosting.mail.error.backup";
+const ACCOUNT_OF_MAILBOX: &str = "hosting_mailbox.account_id";
+const RELOADS_IN: Duration = Duration::from_secs(1);
+const BETWEEN_RETRIES: Duration = Duration::from_mins(1);
 const AGAIN: Duration = Duration::from_secs(2);
 const AGAIN_MAX: Duration = Duration::from_secs(3600);
 
@@ -120,6 +129,7 @@ impl Rebuild {
 struct Standing {
     maps: Maps,
     marked: bool,
+    reloaded: bool,
     texts: Option<[String; 4]>,
 }
 
@@ -155,8 +165,62 @@ impl Standing {
 }
 
 #[derive(Default)]
+struct Asked {
+    last: Option<Instant>,
+    tried: Option<Instant>,
+    task: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Retries(StdMutex<Asked>);
+
+impl Retries {
+    fn asked(&self) -> MutexGuard<'_, Asked> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ask<Attempt, Done>(self: &Arc<Self>, attempt: Attempt)
+    where
+        Attempt: Fn() -> Done + Send + Sync + 'static,
+        Done: Future<Output = ()> + Send,
+    {
+        let mut asked = self.asked();
+        asked.last = Some(Instant::now());
+        if asked.task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return;
+        }
+        let retries = Arc::clone(self);
+        asked.task = Some(tokio::spawn(async move {
+            while let Some(at) = retries.next_try() {
+                sleep_until(at).await;
+                retries.begin();
+                attempt().await;
+                retries.asked().tried = Some(Instant::now());
+            }
+        }));
+    }
+
+    fn next_try(&self) -> Option<Instant> {
+        let mut asked = self.asked();
+        if asked.last.is_none() {
+            asked.task = None;
+            return None;
+        }
+        let soonest = Instant::now() + RELOADS_IN;
+        let after_the_last = asked.tried.map(|tried| tried + BETWEEN_RETRIES);
+        Some(after_the_last.map_or(soonest, |at| at.max(soonest)))
+    }
+
+    fn begin(&self) {
+        let mut asked = self.asked();
+        asked.last = asked.last.filter(|last| last.elapsed() < RELOADS_IN);
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Mail {
     turn: Mutex<Standing>,
+    retries: Arc<Retries>,
     attached: OnceLock<Attached>,
 }
 
@@ -190,6 +254,7 @@ impl Mail {
             Rebuild::UnlessBuilt,
         )
         .await;
+        self.after_a_reload(attached, &mut standing);
         match &outcome {
             Ok(rendered) => activate(db, attached.clock.now(), rendered).await?,
             Err(error) => refuse(db, attached.clock.now(), &changed, &detail(error)).await?,
@@ -263,9 +328,18 @@ impl Mail {
         } else {
             Rebuild::IfStale
         };
-        let rendered = render(&host, db, &attached.config, &mut standing, rebuild).await?;
-        activate(db, attached.clock.now(), &rendered).await?;
+        let rendered = render(&host, db, &attached.config, &mut standing, rebuild).await;
+        self.after_a_reload(attached, &mut standing);
+        activate(db, attached.clock.now(), &rendered?).await?;
         Ok(true)
+    }
+
+    fn after_a_reload(&self, attached: &Attached, standing: &mut Standing) {
+        if !mem::take(&mut standing.reloaded) {
+            return;
+        }
+        let executor = Arc::clone(&attached.host);
+        self.retries.ask(move || retry(Arc::clone(&executor)));
     }
 
     pub(crate) async fn archive(&self, dir: &BackupDir) -> Result<()> {
@@ -364,10 +438,14 @@ async fn render(
         .order_by_asc(domain::Column::Name)
         .all(db)
         .await?;
-    let mailboxes = mailbox::Entity::find()
+    let mut mailboxes = mailbox::Entity::find()
         .order_by_asc(mailbox::Column::Address)
         .all(db)
         .await?;
+    let held = held(db).await?;
+    for row in &mut mailboxes {
+        row.suspended |= held.contains(&row.id);
+    }
     let entries = [
         domain_entries(&domains),
         mailbox_entries(&mailboxes),
@@ -386,6 +464,7 @@ async fn render(
         .reload(DOVECOT)
         .apply()
         .await;
+    standing.reloaded |= matches!(passwords, Ok(true));
     if let (Err(_), Err(error)) = (&mapped, &passwords) {
         tracing::warn!(
             error = %error,
@@ -412,6 +491,18 @@ async fn render(
             })
             .collect(),
     })
+}
+
+async fn held(db: &Db) -> Result<BTreeSet<String>> {
+    let is_open = account_itself_in_service(ACCOUNT_OF_MAILBOX);
+    let held = mailbox::Entity::find()
+        .select_only()
+        .column(mailbox::Column::Id)
+        .filter(Expr::cust(format!("NOT {is_open}")))
+        .into_tuple::<String>()
+        .all(db)
+        .await?;
+    Ok(held.into_iter().collect())
 }
 
 async fn map(
@@ -585,6 +676,21 @@ pub(crate) fn detail(error: &KeelError) -> String {
         .map_or_else(|| error.key().to_owned(), str::to_owned)
 }
 
+async fn retry(executor: Arc<dyn HostExecutor>) {
+    let request = Id::generate().to_string();
+    let host = executor.on(Origin::installation(PRODUCT, &request));
+    let why = match host.op::<_, Retried>(QUEUE_RETRY, &json!({})).await {
+        Ok(Retried { retried: true }) => return,
+        Ok(Retried { retried: false }) => "dovecot takes no letters".to_owned(),
+        Err(error) if is_not_set_up(&error) => return,
+        Err(error) => detail(&error),
+    };
+    tracing::warn!(
+        why,
+        "a letter that came while dovecot was reloaded waits some minutes for the next try of postfix"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,5 +770,24 @@ mod tests {
         assert!(account.password.starts_with("{ARGON2ID}$argon2id$"));
         assert_eq!(account.home, "/var/lib/keel-panel-mail/keel-panel-01J9");
         assert_eq!(account.extra, "userdb_quota_storage_size=512M nologin=y");
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio", start_paused = true)]
+    async fn the_queue_is_tried_once_a_minute_and_no_reload_goes_without_a_try() {
+        let start = Instant::now();
+        let (retries, tries) = (Arc::new(Retries::default()), Arc::new(StdMutex::default()));
+        for at in [0, 500, 3_000, 30_000, 62_500, 300_000] {
+            sleep_until(start + Duration::from_millis(at)).await;
+            let tries: Arc<StdMutex<Vec<u128>>> = Arc::clone(&tries);
+            retries.ask(move || {
+                let tries = Arc::clone(&tries);
+                async move {
+                    tries.lock().unwrap().push(start.elapsed().as_millis());
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            });
+        }
+        tokio::time::sleep(Duration::from_hours(1)).await;
+        assert_eq!(*tries.lock().unwrap(), [1_000, 62_000, 123_000, 301_000]);
     }
 }

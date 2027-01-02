@@ -1,0 +1,4 @@
+if /^[[:space:]]*RCPT/
+/^RCPT[[:space:]]+TO:[[:space:]]*([^][:space:][:cntrl:]"(),.:;<>@\\[]+(\.[^][:space:][:cntrl:]"(),.:;<>@\\[]+)*@[^[:punct:][:space:][:cntrl:]]+([_-]+[^[:punct:][:space:][:cntrl:]]+)*(\.[^[:punct:][:space:][:cntrl:]]+([_-]+[^[:punct:][:space:][:cntrl:]]+)*)*)([[:space:]].*)?$/ RCPT TO:<$1>$6
+!/^RCPT[[:space:]]+TO:[[:space:]]*<[^][:space:][:cntrl:]"(),.:;<>@\\[]+(\.[^][:space:][:cntrl:]"(),.:;<>@\\[]+)*@[^[:punct:][:space:][:cntrl:]]+([_-]+[^[:punct:][:space:][:cntrl:]]+)*(\.[^[:punct:][:space:][:cntrl:]]+([_-]+[^[:punct:][:space:][:cntrl:]]+)*)*>([[:space:]]|$)/ RCPT TO:<>
+endif

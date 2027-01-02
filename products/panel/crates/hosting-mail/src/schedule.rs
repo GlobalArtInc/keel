@@ -15,7 +15,7 @@ use crate::component::COMPONENT;
 use crate::key::{self, STATE_NEW, STATE_RETIRED, STATE_SIGNING};
 use crate::lookup_dns::Resolver;
 use crate::signing::Signing;
-use crate::{domain, domains, records};
+use crate::{domain, domains, mailbox, records};
 
 const JOB: &str = "hosting.mail.sign";
 const EVERY_MINUTE: &str = "* * * * *";
@@ -26,6 +26,8 @@ const PROBLEMS: &str = "hosting.mail.sign";
 const LOST: &str = "hosting.mail.key.lost";
 const FAILED: &str = "hosting.mail.sign.failed";
 const LEFT_OUT: &str = "hosting.mail.sign.left_out";
+const LIMITED: &str = "hosting.mail.mailbox.limited";
+const INTERNAL: &str = "keel.error.internal";
 const SERVER: &str = "server";
 const LOOKS_FOR: Duration = Duration::from_secs(30);
 
@@ -197,6 +199,7 @@ pub(crate) fn problems(signing: Arc<Signing>) -> ProblemSource {
                         .params(json!({ "detail": detail }))?,
                 );
             }
+            raises.extend(limited(&db, &signing, seen.limited()).await?);
             let count = seen.unsigned();
             if count > 0 {
                 raises.push(
@@ -207,6 +210,29 @@ pub(crate) fn problems(signing: Arc<Signing>) -> ProblemSource {
             Ok(raises)
         }
     })
+}
+
+async fn limited(db: &Db, signing: &Signing, mailboxes: &[String]) -> Result<Vec<Raise>> {
+    if mailboxes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let limit = signing.hourly_limit(db).await?;
+    let rows = mailbox::Entity::find()
+        .filter(mailbox::Column::Address.is_in(mailboxes))
+        .order_by_asc(mailbox::Column::Id)
+        .all(db)
+        .await?;
+    rows.into_iter()
+        .map(|row| {
+            let account: Id = row
+                .account_id
+                .parse()
+                .map_err(|_| KeelError::internal(INTERNAL))?;
+            Ok(Raise::new(LIMITED, &row.id, Severity::Warning)
+                .params(json!({ "mailbox": row.address, "limit": limit }))?
+                .account(account))
+        })
+        .collect()
 }
 
 async fn lost(db: &Db) -> Result<Vec<Raise>> {

@@ -1391,6 +1391,7 @@ mod tests {
                 selector: "s1".to_owned(),
                 public_key: Some("QUJD".to_owned()),
             }],
+            limited: Vec::new(),
             doubt: None,
         };
         let but = |change: fn(&mut State)| {

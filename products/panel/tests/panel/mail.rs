@@ -428,6 +428,41 @@ async fn a_suspended_mailbox_takes_no_login_when_postfix_does_not_read_its_maps(
 }
 
 #[tokio::test]
+async fn a_mailbox_of_a_suspended_account_is_shut_whatever_its_own_row_says() {
+    let site = Site::new();
+    let harness = mail(&site, composed(&site)).boot().await;
+    let domain = domain_of_a1(&harness, "example.org").await;
+    let held = mailbox(&harness, &domain, "box").await;
+    state_is(&harness, "hosting_mailbox", &held, "active").await;
+    account(&harness, "suspend").await;
+    eventually("the mailbox of the account is shut", async || {
+        passwd_file(&site).contains("nologin=y")
+    })
+    .await;
+
+    let forgotten = "UPDATE hosting_mailbox SET suspended = false RETURNING id";
+    assert_eq!(rows(&harness, forgotten).await, [held]);
+    let other = harness.fixtures().accounts.a2;
+    let params = json!({ "name": "other.example", "account": other });
+    let other = created(&harness, Who::Admin, DOMAIN_CREATE, params).await;
+    let params = json!({ "domain": other, "local": "desk", "password": PASSWORD });
+    let other = created(&harness, Who::A2, MAILBOX_CREATE, params).await;
+    state_is(&harness, "hosting_mailbox", &other, "active").await;
+    let senders = map(&site, "senders");
+    assert!(senders.contains("desk@other.example"), "{senders}");
+    assert!(!senders.contains("box@example.org"), "{senders}");
+    assert!(passwd_file(&site).contains("nologin=y"));
+
+    account(&harness, "resume").await;
+    eventually("the mailbox is open again", async || {
+        !passwd_file(&site).contains("nologin=y")
+            && map(&site, "senders").contains("box@example.org")
+    })
+    .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_policy_of_the_zone_is_left_alone_and_a_lost_record_is_published_again() {
     let site = Site::new();
     let harness = mail(&site, with_dns(&site)).boot().await;

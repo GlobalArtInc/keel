@@ -6,6 +6,7 @@ OWN_SENDS=/etc/postfix/keel/own-submission
 PAIR=/etc/ssl/keel/keel-panel-mail.pem
 DROP_IN=/etc/dovecot/conf.d/90-keel-panel.conf
 SAID=
+HEADERS=
 declare -A OWNERS PASSWORDS
 
 mailbox_of() {
@@ -26,11 +27,12 @@ boxes_with_aliases() {
 knows_the_certificate() { openssl x509 -in "$PAIR" -out work/server.crt; }
 
 send() {
-  local way=$1 login=$2 from=$3 to=$4
-  letter "$to" <<<"From: $from"
+  local way=$1 login=$2 from=$3
+  shift 3
+  letter "$1" <<<"${HEADERS:-From: $from}"
   SAID=$(STAND_PASSWORD=${PASSWORD:-${PASSWORDS[$login]:-none}} \
-    python3 -I client.py send "$way" "$login" "$from" "$to" <work/letter 2>&1)
-  log "+ $way as $login, from <$from> to $to, letter $NUMBER: $SAID"
+    python3 -I client.py send "$way" "$login" "$from" "$@" <work/letter 2>&1)
+  log "+ $way as $login, from <$from> to $1 and $(($# - 1)) more, letter $NUMBER: $SAID"
 }
 sends() { send "$@" && [[ $SAID == 250* ]]; }
 is_refused() {
@@ -58,6 +60,18 @@ expect_refused() {
     fail "$number" "$what" "not refused with $1: ${SAID##*$'\n'}"
   fi
 }
+
+expect_signed_from() {
+  local number=$1 what=$2 domain=$3
+  shift 3
+  if sends "$@"; then
+    expect_signed "$number" "$what" "$domain" "$(held_selector "$domain")"
+  else
+    fail "$number" "$what" "refused: ${SAID##*$'\n'}"
+  fi
+}
+held_selector() { awk -v row="box:$1" '$1 == row { print $2 }' "$TABLE"; }
+both_sign() { [ -n "$(held_selector alpha.test)" ] && [ -n "$(held_selector beta.test)" ]; }
 
 reads_mail() {
   local login=$1

@@ -18,7 +18,7 @@ KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/ag
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh <fresh | panel | update | sending | sending-update | --fetch>
+usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | --fetch>
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
 the mail that the programs of a server send, as the product panel sets it up.
@@ -40,6 +40,10 @@ gets them from itself; its installer verifies the signature and the checksum as 
 sending installs keel of this tree: who may send from a mail program, over 465 and 587, and from which
 address, and what the setup does beside a submission of somebody else: see sending.sh.
 
+submit installs keel of this tree with the products dns and panel: which letters of a mail program are
+signed, which From is refused, how many recipients an hour a mailbox has, and what happens while the
+signer or dovecot is away: see submit.sh.
+
 sending-update installs keel $SENDS_NOTHING, a release whose mailboxes only receive, or the one
 \$STAND_BEFORE names, updates it as update does and finishes the row Mail: see sending-update.sh.
 
@@ -53,7 +57,7 @@ EOF
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
-  fresh|panel|update|sending|sending-update) SCENARIO=$1 ;;
+  fresh|panel|update|sending|submit|sending-update) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
 esac
 case $SCENARIO in

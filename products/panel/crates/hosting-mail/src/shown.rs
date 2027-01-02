@@ -340,6 +340,7 @@ mod tests {
             listening,
             hostname: None,
             keys: Vec::new(),
+            limited: Vec::new(),
             doubt,
         };
         let unread = Doubt {

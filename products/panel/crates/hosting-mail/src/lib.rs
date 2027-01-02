@@ -18,6 +18,7 @@ mod ops;
 mod records;
 mod schedule;
 mod seal;
+mod sending;
 mod shown;
 mod signing;
 pub mod wiring;
@@ -25,6 +26,7 @@ pub mod wiring;
 use keel::prelude::*;
 use keel::sdk::ServerAddresses;
 use keel::sdk::limit::Unit;
+use keel::sdk::schemars::json_schema;
 use keel::sdk::system::{Components, ContextExt};
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostingUserWatch, HostingUsers};
@@ -34,6 +36,7 @@ use component::Survey;
 use config::{MailConfig, SECTION};
 use host::{DOVECOT_CHECK, MAP_TEMPLATE, Mail, PASSWD_TEMPLATE, POSTFIX_CHECK};
 use lookup::Lookup;
+use sending::{PER_HOUR, PER_HOUR_MAX};
 use signing::Signing;
 
 const PRODUCT: &str = "panel";
@@ -41,6 +44,7 @@ const READ: &str = "hosting.mail.read";
 const MANAGE: &str = "hosting.mail.manage";
 const DOMAIN_LIMIT: &str = "hosting.mail.domain.max";
 const MAILBOX_LIMIT: &str = "hosting.mail.mailbox.max";
+const HOURLY_LIMIT: &str = "hosting.mail.hourly_limit";
 const DOMAIN_LIMIT_DEFAULT: u64 = 10;
 const MAILBOX_LIMIT_DEFAULT: u64 = 50;
 const BACKUP: &str = "hosting_mail.maildirs";
@@ -84,6 +88,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .require::<dyn DnsProvider>()
         .require::<dyn ServerAddresses>()
         .require::<dyn HostingUsers>()
+        .require::<dyn SettingsSource>()
         .provide::<dyn api::Mailboxes>(Arc::new(Lookup))
         .function(domains::list(Arc::clone(&signing), Arc::clone(&survey)))
         .function(domains::create(Arc::clone(&mail), Arc::clone(&signing)))
@@ -129,6 +134,13 @@ fn init(r: &mut Registrar) -> Result<()> {
             LimitDef::new(MAILBOX_LIMIT, Unit::Count)
                 .default(MAILBOX_LIMIT_DEFAULT)
                 .unlimited(true),
+        )
+        .contribute(
+            SettingDef::new(
+                HOURLY_LIMIT,
+                json_schema!({ "type": "integer", "minimum": 1, "maximum": PER_HOUR_MAX }),
+            )
+            .default(PER_HOUR),
         )
         .contribute(component::definition())
         .contribute(limit::domain_usage())

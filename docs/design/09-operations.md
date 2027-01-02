@@ -639,8 +639,8 @@ them and not in `main.cf`, and neither lets a client speak for another with `XCL
   sets `skip = never` turns it on again.
 - The map is not asked about a letter without a sender, so these services refuse the empty address. A
   receipt some mail programs send without one is refused with it.
-- The address of the envelope is checked and the header `From` is not yet, and the letters are not signed
-  yet: the signer knows the programs of the server alone.
+- Postfix checks the address of the envelope, and the signer checks the header `From`, signs the letter and
+  counts its recipients ("The letters of mail programs" below).
 - `/etc/ssl/keel/keel-panel-mail.pem`, `0600` of root, holds a key and its certificate for `myhostname`.
   The setup makes a self-signed pair when the file is missing. Both services and dovecot read it. The setup
   asks `doveconf` what certificate dovecot would have without `90-keel-panel.conf`. When that is another
@@ -656,13 +656,18 @@ the setup adds none, takes out those of keel and says so with the key `own_submi
 has it in `notes`. That is no refusal: the rest of the mail works and is finished. Postfix ends when it
 cannot take a port of `master.cf`, so the ports are looked at before the file is written.
 
+Beside a filter of the server ("The signer" below) it does the same with the key `own_filter`. keel runs no
+signer there, so nobody would check `From` or count the recipients, and such a door stays shut. When root adds
+the filter later, the next run takes the services out before anything else. They come back with the first run
+after the filter is gone.
+
 The setup leaves a mark in `/etc/postfix/keel`: `submission-ready` when the services are there, or
-`own-submission`. It removes the first before it changes anything they need and writes either one once postfix
+`own-submission` when keel adds none, for either reason. It removes the first before it changes anything they need and writes either one once postfix
 has been reloaded. While there is neither, as after an update from a release without these services, the
 panel shows the mail as unfinished and its button runs the setup. A letter that comes in the second in which
 the setup restarts dovecot is put off by postfix, for about five minutes by itself, so the setup has postfix
-try its queue again at once. `uninstall.sh` leaves the services in
-place with the rest of the mail.
+try its queue again at once. `uninstall.sh` takes the services out together with the signer, since nobody
+would check their letters after that; letters still arrive, and IMAP goes on.
 
 #### The signer
 
@@ -716,8 +721,63 @@ stopped, and its configuration is not touched.
 - `/etc/keel/agent.yaml` gets the class `mail_signing` of the product `panel` when it does not have it
   ([06-host.md](06-host.md)); then `keel-privileged.service` is restarted.
 
+##### The letters of mail programs
+
+The services `submissions` and `submission` ask the same signer over the same socket and call themselves
+`keel-submit`. `sign.lua` goes by the name of the service and by the user who has signed in; it does not
+read `X-Keel-Origin` there, and a letter of a program of the server is judged as before.
+
+- A letter needs exactly one header `From` with one address, and `keel-panel-senders` has to name the mailbox
+  that signed in for that very address: the mailbox itself or an alias, also with a tag after a `+`. A
+  neighbour in the same domain is somebody else. `Sender` and `Resent-From` may be left out; when one is
+  there, it is held to the same rule. Any other letter is refused with `554 5.7.1` and the text
+  "The letter must have one From with one address, and that address must belong to the mailbox that has
+  signed in, as must those of Sender and Resent-From". The code is the one rspamd gives every refusal. The
+  signer reads the map again within about five seconds, so a mailbox that was suspended sends no more on a
+  connection it has open either.
+- `sign.lua` reads these headers itself and takes only what every mail program reads the same way: the
+  address alone, or words and quoted strings of RFC 5322 before one address in angle brackets. Comments,
+  lists, groups, quoted or literal addresses, control characters, broken UTF-8, more than 2000 bytes, and an
+  escape in a quoted name that also holds `<`, `>` or `@` are refused. rspamd, which drops comments in a way
+  of its own, has to find the same address in `From`. Otherwise the signer would check one address and the
+  reader would see another.
+- A letter that passes is signed with the key of its domain when `signers` has the row `box:<domain>`. While
+  the domain has no key that signs, the letter leaves unsigned, as one of a site does.
+- A mailbox sends to `hosting.mail.hourly_limit` recipients an hour, 200 by default and 1 to 100 000. Every
+  recipient of a letter counts, in an hour that slides by the minute, so a full limit frees up bit by bit and
+  not at once. A letter that does not fit is put off with `451 4.7.1` and "This mailbox has reached its limit
+  of 200 recipients an hour, try again later", and does not count. The mail program shows that text. The
+  signer then writes the mailbox into `/var/lib/keel-mail-filter/limited`, and the panel raises the problem
+  `hosting.mail.mailbox.limited` within about a minute; it goes away an hour after the last such letter.
+- The count is in the memory of the signer. One process does all the work (`count = 1`), so there is one
+  count, and it starts from zero when the signer is restarted. That gives somebody with a stolen password at
+  most another 200 recipients and needs no database beside the mail.
+- rspamd passes over a recipient it cannot read, which postfix would take and the count would miss. So
+  `smtpd_command_filter` of both services lets through only an address both read, by the table
+  `/etc/keel-mail-filter/recipients`. An address without angle brackets, as old scanners send it, gets them
+  there. Any other form, an address with an IP number in square brackets among them, is refused with
+  `501 5.1.3`.
+- A letter without a `From` from the server itself gets one from postfix, the address of the envelope, which
+  is checked already. From anywhere else it is refused like a letter with a wrong one.
+- Postfix hands a header to the signer only up to its first zero byte and keeps the rest in the letter. So
+  both services use a cleanup service of their own, `keel-submit-cleanup`, which refuses a letter with a zero
+  byte anywhere in it (`message_reject_characters`). It also turns a lone carriage return into a space
+  (`cleanup_replace_stray_cr_lf`), whatever `main.cf` says, or the signer would check a header only up to it.
+- The services write out every setting of `main.cf` that would lead a letter past the signer or hide from it
+  who has signed in: `receive_override_options`, `smtpd_milter_maps` and `smtpd_proxy_filter` are empty, and
+  `milter_connect_macros` and `milter_mail_macros` are those of Postfix. A filter root has for port 25 in
+  `smtpd_milters` or `smtpd_proxy_filter` does not see these letters.
+- Here the signer is not optional: without it nobody checks `From` and nobody counts
+  (`default_action=tempfail`). While it is stopped, both services answer a login with
+  `454 4.3.0 Try again later` and a letter on a connection that is open already with `451 4.7.1`, and the mail
+  program keeps the letter.
+  The mail of the programs of the server goes on without a signature, as told above.
+
+Beside a filter of the server keel runs no signer, and there are no such services ("Sending from mail
+programs" above).
+
 Dovecot and postfix are started and reloaded before the signer, so a signer that does not start leaves
-the mail working. The last thing the setup writes is a mark of root, and before it changes a file of the
+the mail of the programs of the server working. The last thing the setup writes is a mark of root, and before it changes a file of the
 signer or takes the signer out of `master.cf` it removes the one that no longer holds. `own-filter` goes as
 soon as a run finds no filter, also when that run then refuses, so the panel does not show such a mail as
 finished. There is one of two:
