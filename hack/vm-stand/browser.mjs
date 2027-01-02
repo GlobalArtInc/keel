@@ -156,19 +156,12 @@ async function speaksRussian() {
 }
 
 async function openTheList() {
-  const item = page
-    .locator('phx-sidebar-item[data-func="vm.machine.list"] a')
-    .filter({ visible: true });
-  const area = page
+  await page
     .locator('keel-areas a[data-area]')
     .filter({ hasText: word('vm.node.menu.machines') })
-    .filter({ visible: true });
-  await item.or(area).first().waitFor();
-  if ((await item.count()) === 0) {
-    await area.first().click();
-  }
-  await item.first().click();
+    .click();
   await page.waitForURL((url) => url.pathname === '/f/vm.machine.list');
+  await page.mouse.move(VIEW.width / 2, VIEW.height / 2);
   await page.locator('[data-action="create"]').filter({ visible: true }).first().waitFor();
 }
 
@@ -194,7 +187,10 @@ async function ticked(box, what) {
 async function filled() {
   const form = page.locator('vm-machine-new');
   const image = form.locator('[data-field="image"] phx-radio').filter({ hasText: 'Debian' });
-  await image.click();
+  await image.locator('.image__title').click();
+  if (!(await image.locator('input[type="radio"]').isChecked())) {
+    throw new Error('the click on the card of Debian does not choose it');
+  }
   await form.locator('[data-field="name"] input').fill(NAME);
   for (const [field, value] of Object.entries(SIZE)) {
     const input = form.locator(`[data-field="${field}"] input`);
