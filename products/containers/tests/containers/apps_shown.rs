@@ -11,6 +11,10 @@ use crate::support::{Answer, rows, running};
 use crate::{data, run};
 
 const CATALOG: &str = "containers.app.catalog";
+const PANEL_CATALOG: &str = "hosting.app.catalog";
+const SHARED: [&str; 7] = [
+    "id", "name", "category", "version", "website", "license", "disk",
+];
 const REMOVE: &str = "containers.app.remove";
 const ORDERED: &str = "SELECT options ->> 'ordered' FROM containers_app";
 
@@ -43,6 +47,44 @@ impl Stand {
         let sql = format!("UPDATE containers_app SET {assignment}");
         run(self.harness.db(), &sql).await;
     }
+}
+
+fn common(apps: &Value, limit: impl Fn(&Value) -> u64) -> Vec<Value> {
+    let apps = apps.as_array().expect("the applications");
+    let mut told: Vec<Value> = apps
+        .iter()
+        .map(|app| {
+            let mut kept = json!({
+                "memory": {
+                    "least": app["memory"]["least"],
+                    "advised": app["memory"]["advised"],
+                    "limit": limit(app),
+                },
+            });
+            for name in SHARED {
+                kept[name] = app[name].clone();
+            }
+            kept
+        })
+        .collect();
+    told.sort_by_key(|app| app["id"].to_string());
+    told
+}
+
+#[tokio::test]
+async fn the_panel_lists_the_applications_as_the_catalogue_of_the_containers_tells_them() {
+    let stand = Stand::new().await;
+    let offered = data(&stand.harness, CATALOG, json!({})).await;
+    let listed = data(&stand.harness, PANEL_CATALOG, json!({})).await;
+    let told = common(&offered, |app| {
+        let limits = app["limits"].as_array().expect("the limits");
+        limits.iter().filter_map(|one| one["memory"].as_u64()).sum()
+    });
+    let shown = common(&listed["apps"], |app| {
+        app["memory"]["limit"].as_u64().expect("the limit")
+    });
+    assert_eq!(shown, told);
+    stand.harness.finish().await;
 }
 
 #[tokio::test]
