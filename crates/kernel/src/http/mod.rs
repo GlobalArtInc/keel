@@ -297,7 +297,7 @@ impl Http {
             .route(MCP_PATH, any(mcp::serve))
             .nest(API_PREFIX, api)
             .fallback(fallback);
-        let mounts = self.state.options.mounts.iter();
+        let mounts = self.state.options.mounts.iter().copied();
         mounts
             .fold(router, |router, mount| {
                 router.merge(Mounted::new(mount, &self.state).routes())

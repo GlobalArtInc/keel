@@ -104,7 +104,7 @@ enum Refusal {
     Method,
     #[error("the address or the name the request came to is not known")]
     Unknown,
-    #[error("the body of the request is over the limit")]
+    #[error("the body of the request is over the limit or broke off")]
     TooLarge,
     #[error("the body of the request did not come in time")]
     TooSlow,
