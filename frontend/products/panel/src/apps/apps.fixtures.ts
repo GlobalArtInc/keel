@@ -162,8 +162,8 @@ export const APP_OFFERS: AppOffer[] = [
     license: 'GPL-2.0-or-later',
     memory: { least: 1536, advised: 2048 },
     limits: [
-      { service: 'web', memory: 768 },
       { service: 'db', memory: 512 },
+      { service: 'web', memory: 768 },
     ],
     disk: 2048,
     fields: FIELDS,
@@ -180,10 +180,10 @@ export const APP_OFFERS: AppOffer[] = [
     license: 'AGPL-3.0-or-later',
     memory: { least: 2800, advised: 3800 },
     limits: [
-      { service: 'web', memory: 1024 },
       { service: 'cron', memory: 512 },
-      { service: 'db', memory: 896 },
-      { service: 'redis', memory: 256 },
+      { service: 'db', memory: 512 },
+      { service: 'redis', memory: 128 },
+      { service: 'web', memory: 1536 },
     ],
     disk: 4096,
     fields: FIELDS.slice(1),
