@@ -411,15 +411,14 @@ impl<'a> Scope<'a> {
         let name = self.name(value)?;
         let mut block = Block::default();
         if self.bare() {
-            block
-                .refuse(
-                    &self.journal.not_owned(DATABASE, name, ""),
-                    NOT_OURS,
-                    &self.not_ours(&format!("the database {name}")),
-                )
-                .then(self.journal.revoke_on_drop(&escaped(name)));
+            block.refuse(
+                &self.journal.not_owned(DATABASE, name, ""),
+                NOT_OURS,
+                &self.not_ours(&format!("the database {name}")),
+            );
         }
         block
+            .then(self.journal.take_rights(&escaped(name), None))
             .then(format!("DROP DATABASE IF EXISTS {};", identifier(name)))
             .then(format!("DROP USER IF EXISTS {};", loader::definer(name)))
             .then(self.journal.release(DATABASE, name, None));
@@ -562,15 +561,31 @@ impl<'a> Scope<'a> {
     fn revoke(&self, user: &str, database: &str) -> Result<Value, Failure> {
         let name = self.name(user)?;
         let db = self.name(database)?;
-        let scope = identifier(&escaped(db));
-        let login = account(name, HOST);
-        let grant = format!("GRANT SELECT ON {scope}.* TO {login};");
-        let revoke = format!("REVOKE ALL PRIVILEGES ON {scope}.* FROM {login};");
+        let scope = escaped(db);
         if !self.bare() {
-            return run(self.call, &format!("{grant}\n{revoke}"), None);
+            let on = identifier(&scope);
+            let login = account(name, HOST);
+            return run(
+                self.call,
+                &format!(
+                    "GRANT SELECT ON {on}.* TO {login};\nREVOKE ALL PRIVILEGES ON {on}.* FROM {login};"
+                ),
+                None,
+            );
         }
-        let mut block = self.on_pair(name, db);
-        block.then(grant).then(revoke);
+        let mut block = Block::default();
+        block
+            .refuse(
+                &self.journal.not_owned(DATABASE, db, ""),
+                NOT_OURS,
+                &self.not_ours(&format!("the database {db}")),
+            )
+            .refuse(
+                &self.journal.login_not_owned(name),
+                NOT_OURS,
+                &self.not_ours(&format!("the login {name}")),
+            )
+            .then(self.journal.take_rights(&scope, Some(name)));
         self.apply(&block, None)
     }
 
@@ -1535,7 +1550,7 @@ mod tests {
                 ),
                 (
                     json!({ "statement": "database.drop", "database": "hp_a_wp" }),
-                    "DROP DATABASE IF EXISTS `hp_a_wp`;\nDROP USER IF EXISTS 'keel.definer.hp_a_wp'@'localhost';",
+                    "FOR r IN (SELECT o.`name` AS `u`, o.`host` AS `h` FROM `keel_agent`.`owned` o WHERE o.`kind` = 'user' AND o.`product` = 'panel') DO\nIF EXISTS (SELECT 1 FROM `mysql`.`db` x WHERE x.`User` = r.`u` AND x.`Host` = r.`h` AND x.`Db` = 'hp\\\\_a\\\\_wp') THEN\nEXECUTE IMMEDIATE CONCAT('GRANT SELECT ON `hp\\\\_a\\\\_wp`.* TO ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEXECUTE IMMEDIATE CONCAT('REVOKE GRANT OPTION ON `hp\\\\_a\\\\_wp`.* FROM ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEXECUTE IMMEDIATE CONCAT('REVOKE ALL PRIVILEGES ON `hp\\\\_a\\\\_wp`.* FROM ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEND IF;\nEND FOR;\nDROP DATABASE IF EXISTS `hp_a_wp`;\nDROP USER IF EXISTS 'keel.definer.hp_a_wp'@'localhost';",
                     "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'hp_a_wp';",
                 ),
             ] {
@@ -1654,8 +1669,13 @@ mod tests {
             )
             .unwrap();
             exec(call, statement(json!({ "statement": "user.create", "user": "alice", "password": "pw", "hosts": ["localhost", "%"] }))).unwrap();
+            exec(
+                call,
+                statement(json!({ "statement": "revoke", "user": "alice", "database": "shop" })),
+            )
+            .unwrap();
             let calls = client.calls();
-            assert_eq!(calls.len(), 4);
+            assert_eq!(calls.len(), 5);
             let drop = block_of(&calls[0]);
             let check = drop.find("IF NOT EXISTS (SELECT 1 FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'shop' AND `host` = '' AND `product` = 'panel') THEN SIGNAL SQLSTATE 'KA001'").unwrap();
             assert!(check < drop.find("DROP DATABASE IF EXISTS `shop`;").unwrap());
@@ -1685,6 +1705,18 @@ mod tests {
             assert!(
                 user.find("SIGNAL SQLSTATE 'KA002'").unwrap() < user.find("CREATE USER").unwrap()
             );
+            let revoke = block_of(&calls[4]);
+            let action = revoke
+                .find("FROM `keel_agent`.`owned` o WHERE o.`kind` = 'user' AND o.`product` = 'panel' AND o.`name` = 'alice') DO")
+                .unwrap();
+            for check in [
+                "`kind` = 'database' AND `name` = 'shop' AND `host` = '' AND `product` = 'panel') THEN SIGNAL SQLSTATE 'KA001'",
+                "`kind` = 'user' AND `name` = 'alice' AND `product` = 'panel') THEN SIGNAL SQLSTATE 'KA001'",
+            ] {
+                assert!(revoke.find(check).unwrap() < action, "{check}");
+            }
+            assert!(revoke.contains("REVOKE ALL PRIVILEGES ON `shop`.* FROM "));
+            assert!(!revoke.contains("localhost"));
         });
     }
 

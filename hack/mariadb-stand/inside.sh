@@ -421,10 +421,10 @@ live_dumps() {
 live_logins() {
   local said
   said=$(KEEL_TEST_MARIADB=/usr/bin bin/host-agent-tests \
-    a_live_login_ --ignored 2>&1) || true
+    a_live_login_ --ignored --test-threads=1 2>&1) || true
   printf '%s\n' "$said" >"$OUT/logs/live-logins.log"
-  expect "the test did not pass, see live-logins.log" grep -qF 'test result: ok. 1 passed' <<<"$said"
-  report 18 "the test a_live_login_comes_back_with_its_former_password against this server"
+  expect "the tests did not pass, see live-logins.log" grep -qF 'test result: ok. 2 passed' <<<"$said"
+  report 18 "the tests a_live_login_* against this server"
 }
 
 mariadb_packages() {

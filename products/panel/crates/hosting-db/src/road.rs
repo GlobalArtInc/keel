@@ -278,11 +278,18 @@ impl Road {
         match &self.way {
             Way::Agent { .. } => {
                 for user in grantees {
-                    self.run(&Statement::Revoke {
+                    let revoke = Statement::Revoke {
                         user,
                         database: name,
-                    })
-                    .await?;
+                    };
+                    if let Err(failure) = self.run(&revoke).await {
+                        tracing::warn!(
+                            login = user.as_str(),
+                            database = name,
+                            error = failure.key(),
+                            "a right on a database being dropped was not taken back first"
+                        );
+                    }
                 }
                 self.run(&Statement::DatabaseDrop { database: name }).await
             }

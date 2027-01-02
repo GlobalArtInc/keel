@@ -60,6 +60,13 @@ fn journaled(statement: &str, journal: &str) -> Vec<String> {
         .collect()
 }
 
+fn rights_taken(scope: &str) -> String {
+    let account = "QUOTE(r.`u`), '@', QUOTE(r.`h`)";
+    format!(
+        "FOR r IN (SELECT o.`name` AS `u`, o.`host` AS `h` FROM `keel_agent`.`owned` o WHERE o.`kind` = 'user' AND o.`product` = 'panel') DO\nIF EXISTS (SELECT 1 FROM `mysql`.`db` x WHERE x.`User` = r.`u` AND x.`Host` = r.`h` AND x.`Db` = '{scope}') THEN\nEXECUTE IMMEDIATE CONCAT('GRANT SELECT ON `{scope}`.* TO ', {account});\nEXECUTE IMMEDIATE CONCAT('REVOKE GRANT OPTION ON `{scope}`.* FROM ', {account});\nEXECUTE IMMEDIATE CONCAT('REVOKE ALL PRIVILEGES ON `{scope}`.* FROM ', {account});\nEND IF;\nEND FOR;"
+    )
+}
+
 const EVERY_RIGHT: &str = "SELECT, SHOW VIEW, INSERT, UPDATE, DELETE, LOCK TABLES, CREATE TEMPORARY TABLES, EXECUTE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER";
 
 fn privileges(user: &str, database: &str, scope: &str, granted: Option<&str>) -> Vec<String> {
@@ -354,11 +361,57 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
             "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_blog`.* FROM 'hp_alice_app'@'localhost';",
         ]),
         journaled(
-            "DROP DATABASE IF EXISTS `hp_alice_blog`;\nDROP USER IF EXISTS 'keel.definer.hp_alice_blog'@'localhost';",
+            &format!(
+                "{}\nDROP DATABASE IF EXISTS `hp_alice_blog`;\nDROP USER IF EXISTS 'keel.definer.hp_alice_blog'@'localhost';",
+                rights_taken("hp\\\\_alice\\\\_blog")
+            ),
             "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'hp_alice_blog';",
         ),
     ]);
     sent(&site, &expected).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_right_that_was_not_taken_back_first_does_not_keep_its_database() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let shop = created(
+        &harness,
+        Who::A1,
+        "hosting.database.create",
+        json!({ "name": "hp_alice_shop" }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &shop, "active").await;
+    let app = created(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "hp_alice_app", "password": PASSWORD, "databases": [shop] }),
+    )
+    .await;
+    state_of(&harness, "hosting_database_user", &app, "active").await;
+    eventually("the login reaches the database", async || {
+        rows(&harness, "SELECT state FROM hosting_database_grant").await == ["active"]
+    })
+    .await;
+
+    site.refuse_mariadb_once("ERROR 1205 (HY000) at line 3: Lock wait timeout exceeded");
+    let deleted = harness
+        .call(Who::A1, "hosting.database.delete", json!({ "ids": [shop] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    let sent = |line: &str| statements(&site).iter().any(|call| call == line);
+    eventually("the database is dropped all the same", async || {
+        sent("DROP DATABASE IF EXISTS `hp_alice_shop`;")
+    })
+    .await;
+    assert!(sent(
+        "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_shop`.* FROM 'hp_alice_app'@'localhost';"
+    ));
     harness.finish().await;
 }
 

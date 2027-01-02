@@ -259,11 +259,22 @@ impl<'a> Journal<'a> {
         )
     }
 
-    pub(super) fn revoke_on_drop(&self, scope: &str) -> String {
+    pub(super) fn login_not_owned(&self, name: &str) -> String {
+        format!(
+            "NOT EXISTS (SELECT 1 FROM {OWNED} WHERE `kind` = '{USER}' AND `name` = {} AND `product` = {})",
+            literal(name),
+            literal(self.product)
+        )
+    }
+
+    pub(super) fn take_rights(&self, scope: &str, login: Option<&str>) -> String {
         let on = identifier(scope);
         let account = "QUOTE(r.`u`), '@', QUOTE(r.`h`)";
+        let only = login
+            .map(|name| format!(" AND o.`name` = {}", literal(name)))
+            .unwrap_or_default();
         format!(
-            "FOR r IN (SELECT o.`name` AS `u`, o.`host` AS `h` FROM {OWNED} o WHERE o.`kind` = '{USER}' AND o.`product` = {product}) DO\nIF EXISTS (SELECT 1 FROM `mysql`.`db` x WHERE x.`User` = r.`u` AND x.`Host` = r.`h` AND x.`Db` = {db}) THEN\nEXECUTE IMMEDIATE CONCAT({grant}, {account});\nEXECUTE IMMEDIATE CONCAT({option}, {account});\nEXECUTE IMMEDIATE CONCAT({all}, {account});\nEND IF;\nEND FOR;",
+            "FOR r IN (SELECT o.`name` AS `u`, o.`host` AS `h` FROM {OWNED} o WHERE o.`kind` = '{USER}' AND o.`product` = {product}{only}) DO\nIF EXISTS (SELECT 1 FROM `mysql`.`db` x WHERE x.`User` = r.`u` AND x.`Host` = r.`h` AND x.`Db` = {db}) THEN\nEXECUTE IMMEDIATE CONCAT({grant}, {account});\nEXECUTE IMMEDIATE CONCAT({option}, {account});\nEXECUTE IMMEDIATE CONCAT({all}, {account});\nEND IF;\nEND FOR;",
             product = literal(self.product),
             db = literal(scope),
             grant = literal(&format!("GRANT SELECT ON {on}.* TO ")),
