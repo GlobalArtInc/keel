@@ -13,7 +13,7 @@ use crate::history::EventKind;
 use crate::operation::{self, DONE, OperationKind, Stage, row};
 use crate::power::ban;
 use crate::state::State;
-use crate::{machine, secret};
+use crate::{machine, secret, trash};
 
 pub(crate) const CHANGE: &str = "vm.machine.operation.change";
 pub(crate) const IO: &str = "host.error.io";
@@ -259,11 +259,18 @@ async fn changed_back(
 ) -> Result<Verdict> {
     match change {
         Change::Step { step } if step.is_way_back() => {
-            let next = open.stage()?.and_then(Stage::next_back);
+            let stage = open.stage()?;
+            let next = stage.and_then(Stage::next_back);
             if ![open.way_back()?, next].contains(&Some(*step)) {
                 return Err(disordered(&open));
             }
-            return kept(call.tx()?, at(open, *step)?).await;
+            let tx = call.tx()?;
+            let is_in_the_trash = stage == Some(Stage::Trash) && *step == Stage::Forget;
+            if is_in_the_trash && open.is_deletion() {
+                let now = call.require::<dyn Clock>()?.now();
+                trash::put(tx, &open.machine_id, now).await?;
+            }
+            return kept(tx, at(open, *step)?).await;
         }
         Change::Undone => undone(call, open).await?,
         Change::Unsure { detail } => unsure(call, open, detail.clone()).await?,

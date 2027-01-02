@@ -3595,7 +3595,14 @@ sent, since the panel may be wrong about what the machine does, and a node that 
 has confirmed all four the machine counts in the limits and its addresses stay as they are, however long the node is
 silent and however often the panel is stopped. Then one transaction gives the machine its `deleted_at` and the state
 `stopped`, deletes its disks, its cards with their addresses and its secrets, lets the addresses rest, writes `deleted`
-to the history and ends the operation as `done`. The disks lie in the trash of the node for a day.
+to the history and ends the operation as `done`.
+
+The disks lie in the trash of the node for a day, and the panel counts them for as long. The transaction that takes the
+deletion from `trash` to `forget`, so once the node has confirmed the move, writes every disk to `vm_trash` under the
+number of the disk, with the account and an `until` a day ahead. A disk that is there already is left as it is, so
+neither a repeated step nor another deletion counts it twice or longer. It counts with its full size, `size_mib`, since
+the node does not tell what a disk takes. Nothing of this refuses a deletion: a trash above `vm.disk` refuses only the
+next creation, `vm.disk.error.trash` with the time the nearest disk goes.
 
 Before the call the panel asks `vm.machine.delete.preview`, which words the confirmation: the disk and that it is erased
 in a day, the addresses, and the place in the limits that is freed once the node has confirmed, left out for a machine of

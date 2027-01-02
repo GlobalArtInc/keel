@@ -115,7 +115,11 @@ impl Site {
     }
 
     pub async fn nothing_is_left(&self, machines: usize) {
-        assert_eq!(self.row(LEFT).await, format!("0 0 0 0 {machines}"));
+        self.only_the_trash_is_left(machines, 0).await;
+    }
+
+    pub async fn only_the_trash_is_left(&self, machines: usize, disks: usize) {
+        assert_eq!(self.row(LEFT).await, format!("0 0 0 {disks} {machines}"));
     }
 
     pub async fn reasons(&self, who: Who, machine: Id) -> [Value; 2] {
