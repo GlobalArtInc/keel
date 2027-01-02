@@ -790,8 +790,8 @@ put back the files and the databases before it by then.
 
 A dump or a restore of a database takes as long as the limits `mariadb` and `mariadb-dump` of the
 section `timeouts` in `/etc/keel/agent.yaml` allow, an hour each as shipped; PostgreSQL uses
-`mariadb-dump` for both, and so do packing and unpacking the archive of a site. The panel waits for
-the answer. Raise `mariadb-dump` when a large site or database fails with a timeout.
+`mariadb-dump` for both, and so does packing the archive of a site. Unpacking one gets four times as long,
+at most 24 hours. The panel waits for the answer. Raise `mariadb-dump` when a large site or database fails with a timeout.
 
 Backups and restores of all sites run one after another. So that one of them does not hold the others
 back, a PostgreSQL database gets 15 minutes and a second for every 2 MiB of its size, at most the

@@ -1716,8 +1716,10 @@ dump whose bytes differ from its digest, `unpack` refuses an archive without its
 other bytes before anything of the home changes and extracts from a root-only copy made while
 hashing, so keel cannot rewrite the archive between the check and the extraction. The archive
 belongs to the admitted uid with mode `0600` inside a root that stays root's with `0711`, for
-which `AgentScope` carries `caller_uid`. Packing and unpacking end at the limit `mariadb-dump` like
-the dump of a database, and an archive given up at it leaves no file. `pack` keeps 1 GiB of the disk of
+which `AgentScope` carries `caller_uid`. Packing ends at the limit `mariadb-dump` like
+the dump of a database, and an archive given up at it leaves no file. Unpacking copies and hashes the
+archive before it lays out the files, so it gets four times that limit, at most 24 hours: what was packed
+in time also comes back. `pack` keeps 1 GiB of the disk of
 the archives free like `unpack` below: it looks before the first byte and after every 64 MiB, and ends with
 `host.error.no_space` and without a file, so a large site cannot fill the disk. `pack` refuses a home without
 the document root with `hosting.backup.error.no_root` and leaves no file either, since an archive of

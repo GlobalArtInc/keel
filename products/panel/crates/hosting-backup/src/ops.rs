@@ -51,6 +51,8 @@ const ERROR_TIMEOUT: &str = "host.error.timeout";
 const ERROR_NO_SPACE: &str = "host.error.no_space";
 const LIMIT: &str = "mariadb-dump";
 const ANSWER_LIMIT: Duration = Duration::from_secs(24 * 60 * 60 + 30 * 60);
+const UNPACK_TIMES: u32 = 4;
+const UNPACK_MAX: Duration = Duration::from_secs(24 * 60 * 60);
 const LIMITS: Limits = Limits {
     room: ROOM,
     names: NAMES_LIMIT,
@@ -295,7 +297,7 @@ fn pack_within(
             "outside goes with an archive to unpack, and a pack makes a new one",
         ));
     }
-    let resolved = resolve(scope, &args)?;
+    let resolved = resolve(scope, &args, scope.timeout(LIMIT))?;
     let copies = copies(&args.postgres)?;
     let temporary = resolved
         .archive
@@ -468,7 +470,7 @@ fn unpack_within(
 ) -> Result<Contents, AgentOpError> {
     let room = limits.room;
     let claim = args.outside.as_ref().map(claimed).transpose()?;
-    let resolved = resolve(scope, &args)?;
+    let resolved = resolve(scope, &args, time_to_unpack(scope.timeout(LIMIT)))?;
     let (archive, is_foreign) = match &claim {
         Some(claim) => (returned(scope, &args.archive)?, !is_own(scope, claim)?),
         None => (resolved.archive.clone(), false),
@@ -489,6 +491,10 @@ fn unpack_within(
     }
     .map_err(|error| failed(&archive, &error))?;
     read(copy, &resolved, limits, is_foreign).map_err(|error| failed(&archive, &error))
+}
+
+fn time_to_unpack(time_to_pack: Duration) -> Duration {
+    time_to_pack.saturating_mul(UNPACK_TIMES).min(UNPACK_MAX)
 }
 
 fn claimed(outside: &Outside) -> Result<Claim, AgentOpError> {
@@ -768,7 +774,11 @@ fn root<'s>(scope: &'s dyn AgentScope, key: &str) -> Result<&'s str, AgentOpErro
         })
 }
 
-fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, AgentOpError> {
+fn resolve(
+    scope: &dyn AgentScope,
+    args: &SiteArchive,
+    time: Duration,
+) -> Result<Resolved, AgentOpError> {
     let relative = PathBuf::from(&args.root);
     if args.root.is_empty() || args.root.len() > NAME_MAX || tree::names(&relative).is_err() {
         return Err(AgentOpError::new(
@@ -819,7 +829,7 @@ fn resolve(scope: &dyn AgentScope, args: &SiteArchive) -> Result<Resolved, Agent
         postgres,
         maildirs,
         owner: scope.caller_uid(),
-        deadline: Instant::now() + scope.timeout(LIMIT),
+        deadline: Instant::now() + time,
     })
 }
 
@@ -873,7 +883,7 @@ fn failed(path: &Path, error: &io::Error) -> AgentOpError {
         return AgentOpError::new(
             ERROR_TIMEOUT,
             format!(
-                "{} was not finished within the limit {LIMIT} of the agent",
+                "{} was not finished within the time the limit {LIMIT} of the agent gives it",
                 path.display()
             ),
         );
@@ -1260,7 +1270,7 @@ mod tests {
             ..ROOM
         };
         let limits = Limits { room, ..LIMITS };
-        let resolved = resolve(&scope, &args).unwrap();
+        let resolved = resolve(&scope, &args, ANSWER_LIMIT).unwrap();
         let refused = unpack_within(&scope, args, limits).unwrap_err();
         assert_eq!(refused.key(), ERROR_NO_SPACE, "{}", refused.detail());
         unchanged(&scope, "a full disk");
@@ -1398,7 +1408,7 @@ mod tests {
         assert!(pack(&scope, args()).unwrap().bytes < SIZE / 16);
         fs::remove_file(&holes).unwrap();
 
-        let resolved = resolve(&scope, &unsized_args()).unwrap();
+        let resolved = resolve(&scope, &unsized_args(), ANSWER_LIMIT).unwrap();
         let packed = || tree::open_file(&resolved.archive).unwrap();
         let room = Room {
             spare: u64::MAX,
@@ -1611,6 +1621,20 @@ mod tests {
         for op in [pack_op(), unpack_op()] {
             assert!(op.answer_limit() > Some(longest), "{op:?}");
         }
+    }
+
+    #[test]
+    fn a_site_gets_four_times_as_long_to_come_back_as_to_be_packed_and_at_most_a_day() {
+        let hours = |hours: u64| Duration::from_secs(hours * 60 * 60);
+        for (packed, unpacked) in [(0, 0), (1, 4), (5, 20), (24, 24)] {
+            assert_eq!(time_to_unpack(hours(packed)), hours(unpacked), "{packed}");
+        }
+        assert!(UNPACK_MAX < ANSWER_LIMIT);
+        let scope = Scope::new();
+        let asked = Instant::now();
+        let time = time_to_unpack(scope.timeout(LIMIT));
+        let resolved = resolve(&scope, &args(), time).unwrap();
+        assert!(resolved.deadline >= asked + hours(4));
     }
 
     #[test]
