@@ -9,7 +9,7 @@ import type { Envelope } from '@globalart/keel/meta';
 import { KeelNavigation, KeelScreenComponent } from '@globalart/keel/renderer';
 import { KeelMockClient, fixturesOf, readDump } from '@globalart/keel/testing';
 import { PhxModalService, providePhoenixIcons } from '@globalart/phoenix-ui';
-import { NEVER, Subject, type Observable } from 'rxjs';
+import { NEVER, Subject, map, type Observable } from 'rxjs';
 import {
   NO_ADDRESS,
   addressOptions,
@@ -20,6 +20,8 @@ import {
   type MachineDraft,
 } from './machine-new';
 import { MachineNewComponent } from './machine-new.component';
+
+type BootAnswer = ReturnType<KeelMockClient['boot']> extends Observable<infer A> ? A : never;
 
 const DUMP = resolve(__dirname, '../../../../../contracts/dump');
 const CREATE = 'vm.machine.create';
@@ -87,6 +89,19 @@ function holdCreation(held: Observable<Envelope>) {
       .spyOn(client, 'call')
       .mockImplementation(((...args: Parameters<typeof call>) =>
         args[0] === CREATE ? held : call(...args)) as typeof call);
+  };
+}
+
+function inZone(tz: string) {
+  return (client: KeelMockClient): void => {
+    const boot = client.boot.bind(client);
+    const moved = map((answer: BootAnswer) => {
+      const person = answer?.body.principal;
+      return answer && person
+        ? { ...answer, body: { ...answer.body, principal: { ...person, tz } } }
+        : answer;
+    });
+    jest.spyOn(client, 'boot').mockImplementation(() => boot().pipe(moved));
   };
 }
 
@@ -332,14 +347,17 @@ describe('the screen of a new machine', () => {
     expect(page.client.callsOf(CREATE)).toEqual([]);
   });
 
-  it('says when the place of the deleted disks is freed', async () => {
+  it('says in the time zone of the person when the place of the deleted disks is freed', async () => {
     const until = '2027-01-03T10:00:00Z';
     const limits = { disk: { max: 20480, free: 0, until } };
-    const page = await render(ok({ id: MACHINE, login: 'debian' }), undefined, [
+    const timeZone = 'Pacific/Kiritimati';
+    const page = await render(ok({ id: MACHINE, login: 'debian' }), inZone(timeZone), [
       ok({ ...FILLED, limits }),
     ]);
     const format: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' };
-    const told = new Intl.DateTimeFormat('en', format).format(new Date(until));
+    const at = new Date(until);
+    const told = new Intl.DateTimeFormat('en', { ...format, timeZone }).format(at);
+    expect(told).not.toBe(new Intl.DateTimeFormat('en', format).format(at));
     const said = page.i18n.t('vm.disk.error.trash', { max: 20480, until: told });
     expect(page.find('[data-field="diskGib"]')?.textContent).toContain(said);
     await page.type('name', 'web-02');

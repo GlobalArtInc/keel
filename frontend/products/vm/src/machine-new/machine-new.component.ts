@@ -8,7 +8,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, type AbstractControl } from '@angular/forms';
-import { KeelI18n, keyedOptions } from '@globalart/keel/client';
+import { KeelDates, KeelI18n, keyedOptions } from '@globalart/keel/client';
 import {
   KeelFindingsComponent,
   RECOMPUTE_DEBOUNCE_MS,
@@ -196,6 +196,7 @@ function described(descriptor: Descriptor | undefined): Descriptor {
 export class MachineNewComponent {
   private readonly context = injectKeelViewContext();
   private readonly i18n = inject(KeelI18n);
+  private readonly dates = inject(KeelDates);
   private readonly toasts = inject(PhxToastService);
   private readonly modals = inject(PhxModalService);
   private readonly navigation = inject(KeelNavigation);
@@ -757,12 +758,6 @@ export class MachineNewComponent {
     return this.i18n.t('vm.machine.unit.gib', { number: this.number(gib) });
   }
 
-  private moment(at: string): string {
-    const lang = this.i18n.lang() ?? undefined;
-    const format: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' };
-    return new Intl.DateTimeFormat(lang, format).format(new Date(at));
-  }
-
   private freeHint(id: string, sized: boolean): string | null {
     const limit = this.answer().limits[id];
     if (limit === undefined) {
@@ -785,7 +780,7 @@ export class MachineNewComponent {
     }
     const until = params['until'];
     if (finding.key === DISKS_IN_THE_TRASH && typeof until === 'string') {
-      return this.i18n.t(DISKS_IN_THE_TRASH, { ...params, until: this.moment(until) });
+      return this.i18n.t(DISKS_IN_THE_TRASH, { ...params, until: this.dates.format(until) });
     }
     const { max, free } = params;
     const sized: Record<string, string> = {
