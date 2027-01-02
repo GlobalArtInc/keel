@@ -7,6 +7,7 @@ use crate::close::DELETED;
 use crate::numbers::BackNumbers;
 use crate::operation::{self, OperationKind};
 use crate::power::{Pick, begun};
+use crate::protect::refusal;
 use crate::view::{Words, cards, reached};
 use crate::{disk, machine};
 
@@ -50,6 +51,9 @@ async fn deleted(call: &Call<Pick>) -> Result<()> {
     let seen = reached(call, &call.params().id.to_string()).await?;
     let machine = operation::locked(tx, &seen.id).await?;
     operation::refuse_busy(tx, &machine.id).await?;
+    if let Some(refusal) = refusal(&machine) {
+        return Err(refusal);
+    }
     gone(call, &machine, Some(&call.principal().id)).await
 }
 
@@ -67,6 +71,17 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
     let machine = reached(call, &call.params().id.to_string()).await?;
     let db = call.db();
     let words = Words::of(call)?;
+    let title = words.say(&format!("{DELETE}.title"), &json!({ "name": machine.name }));
+    if let Some(refusal) = refusal(&machine) {
+        let params = Value::Object(refusal.params().clone());
+        return Ok(ConfirmPreview {
+            title: Some(title),
+            banner: Some(words.say(refusal.key(), &params)),
+            banner_status: Some(NoteTone::Warning),
+            refused: true,
+            ..ConfirmPreview::default()
+        });
+    }
     let mut items = Vec::new();
     let disks = disk::Entity::find()
         .filter(disk::Column::MachineId.eq(machine.id.as_str()))
@@ -96,7 +111,7 @@ async fn previewed(call: &Call<Pick>) -> Result<ConfirmPreview> {
         items.push(freed_limits(call, &words, &machine.account_id).await?);
     }
     Ok(ConfirmPreview {
-        title: Some(words.say(&format!("{DELETE}.title"), &json!({ "name": machine.name }))),
+        title: Some(title),
         banner: Some(words.say(&format!("{DELETE}.banner"), &json!({}))),
         banner_status: Some(NoteTone::Warning),
         items,

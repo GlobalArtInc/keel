@@ -20,7 +20,7 @@ pub const START: &str = "vm.machine.start";
 pub const STOP: &str = "vm.machine.stop";
 pub const LIST: &str = "vm.machine.list";
 const HELD: &str = "vm.machine.error.held";
-const HOLD: &str = "UPDATE vm_machine SET hold = TRUE";
+pub const HOLD: &str = "UPDATE vm_machine SET hold = TRUE";
 const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
 const UNMADE: &str = "vm.machine.error.unmade";
 const STARTING: &str = "vm.machine.error.busy.start";

@@ -186,6 +186,13 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [

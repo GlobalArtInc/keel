@@ -185,7 +185,7 @@ asks_twice() {
   local way
   for way in --http1.1 --http2; do
     at_the_panel --fail "$way" -H 'Authorization: Bearer stand-secret' \
-      -H 'Cookie: __Host-keel_session=stand-secret; __Host-keel_mail=own; other=stand-secret' \
+      -H 'Cookie: __Host-Http-keel_session=stand-secret; __Host-keel_mail=own; other=stand-secret' \
       -H 'X-Real-IP: 198.51.100.1' -H 'X-Forwarded-For: 198.51.100.1' \
       -H 'X-Forwarded-Host: evil.example' -H 'Forwarded: for=198.51.100.1;host=evil.example' \
       "https://$PANEL/webmail/stub/a%2Fb?folder=a%2Fb" || return 1

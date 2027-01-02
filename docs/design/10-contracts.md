@@ -314,7 +314,7 @@ One shape for every transport: HTTP, the local socket, plugins and peers. `GET` 
 
 ```http
 POST /api/v1/call/dns.zone.edit
-Authorization: Bearer kat_01J9…          (or Cookie: __Host-keel_session=ks_…)
+Authorization: Bearer kat_01J9…          (or Cookie: __Host-Http-keel_session=ks_…)
 Idempotency-Key: bill-order-9912-open
 { "id": "01J9Q3W6B1R8N5X2K4T7M0V9Z3", "ttl": 300 }
 
@@ -407,7 +407,7 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
 
 ### Authentication and CSRF
 
-- Browser sessions use the cookie `__Host-keel_session`, one for the installation, carrying an
+- Browser sessions use the cookie `__Host-Http-keel_session`, one for the installation, carrying an
   opaque `ks_` token; API tokens are `kat_` Bearer tokens, peer tokens `kpt_`, one-time login keys
   `kok_`, and the `kmt_` token of an assistant opens `/mcp` alone ([03-access.md](03-access.md)).
 - Signing in through an outside service or with a passkey adds no route and no cookie. The
@@ -420,7 +420,7 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   padding. A `401` whose key is not `keel.error.unauthenticated`, such as `auth.error.flow`, is the
   refusal of that call and not the end of a session.
 - Every API request that does not carry a Bearer token is checked by `Sec-Fetch-Site` /
-  `Origin`: a request with `__Host-keel_session`, and a request with no credential at all, even
+  `Origin`: a request with `__Host-Http-keel_session`, and a request with no credential at all, even
   when it carries other cookies; a Bearer request is not checked. The check reaches requests
   without a credential because a guest form such as `auth.login` plants the session cookie, so a
   cross-site post to it is refused exactly like a cookie call. A request is refused as
@@ -455,7 +455,7 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   `Sec-Fetch-*`, for a browser that does not send them. A `POST` to an `Endpoint` with neither a
   token nor the session cookie is not held to this rule: it acts for nobody, and the service that
   delivers it chooses the type.
-- A WebSocket handshake with `__Host-keel_session` must name its `Origin`: `GET /api/v1/pipe`
+- A WebSocket handshake with `__Host-Http-keel_session` must name its `Origin`: `GET /api/v1/pipe`
   answers one without it, or with one that is not text, `403 keel.error.cross_site`, although any
   other request is admitted without it. The cookie is `SameSite=Lax`, so a browser keeps it back
   from a WebSocket that a page of another site opens, but not from one that a page of another
@@ -464,8 +464,18 @@ Where each code originates in the pipeline is tabulated in [02-functions.md](02-
   `Sec-Fetch-Site: same-site`, but a browser may leave the second out of a WebSocket handshake,
   while it always names the origin in one. So a handshake that names none comes from no browser and
   is refused. A Bearer handshake needs no `Origin`: no page can make a browser send that header.
-- The `__Host-` prefix requires TLS, so the installation listens only on TLS from the first start
-  ([09-operations.md](09-operations.md)).
+- The `__Host-Http-` prefix requires TLS, so the installation listens only on TLS from the first
+  start ([09-operations.md](09-operations.md)).
+- A browser that knows the `__Host-Http-` prefix, Chrome from 140 and Firefox from 143, takes a
+  cookie of that name only from a `Set-Cookie` with `HttpOnly`, so no script of a page can set the
+  session cookie, whether the browser holds one or not. A browser that does not know it applies the
+  rules of the `__Host-` the name begins with: `Secure`, `Path=/` and no `Domain`, but not the
+  refusal of a cookie set by a script, which is what remains open there.
+- The former name of the cookie, `__Host-keel_session`, is not read: a request that brings it alone
+  is a guest's. Every route of `/api/v1` but `/api/v1/instance` answers a request that brought it
+  with a `Set-Cookie` that clears it, beside the session cookie the same answer may set or clear.
+  Everyone signs in once after the update that changes the name, and again after a return to a
+  version before it, which does not read the current name.
 - A peer token granted `onBehalf` may carry `X-Keel-On-Behalf-Of: origin=<name>:<instance>;
   external_id=<id>`, the name a lowercase ASCII letter followed by up to 63 lowercase letters,
   digits and `_`, the instance a canonical ULID and the external id 1 to 256 visible ASCII
@@ -694,8 +704,11 @@ credentials, query or fragment, kept as the URL parser normalises it, so `HTTPS:
   key's lock until the first attempt commits and is then answered from the idempotency store.
 - `Credential::token`, `peer` and `session` take a `kat_`, `kpt_` or `ks_` value of visible
   characters without `"`, `,`, `;` and `\`; the first two travel as `Bearer`, the session as the
-  cookie `__Host-keel_session`, which the cross-site check admits since the client sends neither
-  `Origin` nor `Sec-Fetch-Site`, and the session a login sets is read into `Answer::session`.
+  cookie `__Host-Http-keel_session`, which the cross-site check admits since the client sends
+  neither `Origin` nor `Sec-Fetch-Site`, and the session a login sets is read into
+  `Answer::session`. The client may meet an installation older than itself, so it sends the session
+  under the former name `__Host-keel_session` as well and reads the one a login sets under either
+  name, the current one first; each installation reads the name it knows.
   `OnBehalf::new(origin, external_id)` admits exactly the grammar by which the installation reads
   `X-Keel-On-Behalf-Of`, so a header it would refuse is refused before it is sent; it is set on a
   client or on one call, and the handshake and the feed go without it. A key is 1 to 255 printable

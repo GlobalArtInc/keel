@@ -104,16 +104,25 @@ fn allowed<P>(call: &Call<P>) -> Select<machine::Entity> {
 }
 
 pub(crate) async fn reached<P: Send + Sync>(call: &Call<P>, id: &str) -> Result<machine::Model> {
-    let select = allowed(call).filter(machine::Column::Id.eq(id));
-    let machine = select.one(call.db()).await?.ok_or_else(not_found)?;
-    let is_open = is_admin(call)
-        || machine.deleted_at.is_none()
-        || operation::is_never_made(call.db(), &machine.id).await?;
-    if is_open {
+    let machine = known(call, id).await?;
+    if machine.deleted_at.is_none() || operation::is_never_made(call.db(), &machine.id).await? {
         Ok(machine)
     } else {
         Err(not_found())
     }
+}
+
+pub(crate) async fn remembered<P: Send + Sync>(call: &Call<P>, id: &str) -> Result<machine::Model> {
+    if is_admin(call) {
+        known(call, id).await
+    } else {
+        reached(call, id).await
+    }
+}
+
+async fn known<P: Send + Sync>(call: &Call<P>, id: &str) -> Result<machine::Model> {
+    let select = allowed(call).filter(machine::Column::Id.eq(id));
+    select.one(call.db()).await?.ok_or_else(not_found)
 }
 
 pub(crate) async fn cards(db: &Db, machines: &[&str]) -> Result<HashMap<String, Vec<Card>>> {

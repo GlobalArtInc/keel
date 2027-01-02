@@ -8,7 +8,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, type AbstractControl } from '@angular/forms';
-import { KeelI18n, keyedOptions } from '@globalart/keel/client';
+import { KeelDates, KeelI18n, keyedOptions } from '@globalart/keel/client';
 import {
   KeelFindingsComponent,
   RECOMPUTE_DEBOUNCE_MS,
@@ -124,6 +124,7 @@ type Texts = Partial<Record<MachineField, string>>;
 const NOTHING_PLACED: Placed = { fields: {}, unplaced: [] };
 
 const GIB_PER_TIB = 1024;
+const DISKS_IN_THE_TRASH = 'vm.disk.error.trash';
 const NOTHING_ANSWERED: FormAnswer = { options: {}, limits: {}, pools: [] };
 
 const TRIGGERS: readonly (readonly [MachineField, string])[] = [
@@ -195,6 +196,7 @@ function described(descriptor: Descriptor | undefined): Descriptor {
 export class MachineNewComponent {
   private readonly context = injectKeelViewContext();
   private readonly i18n = inject(KeelI18n);
+  private readonly dates = inject(KeelDates);
   private readonly toasts = inject(PhxToastService);
   private readonly modals = inject(PhxModalService);
   private readonly navigation = inject(KeelNavigation);
@@ -279,8 +281,10 @@ export class MachineNewComponent {
     const over = (name: MachineField, id: string, asked: number | null, unit: number): void => {
       const limit = limits[id];
       if (limit !== undefined && asked !== null && asked * unit > limit.free) {
-        const key = `vm.machine.error.limit.${id}`;
-        found[name] = { path: name, key, params: { max: limit.max, free: limit.free } };
+        const { max, free, until } = limit;
+        found[name] = until
+          ? { path: name, key: DISKS_IN_THE_TRASH, params: { max, until } }
+          : { path: name, key: `vm.machine.error.limit.${id}`, params: { max, free } };
       }
     };
     over('vcpu', 'vcpu', draft.vcpu, 1);
@@ -773,6 +777,10 @@ export class MachineNewComponent {
       if (image !== null) {
         return this.i18n.t('vm.machine.new.error.minDisk', { image, size });
       }
+    }
+    const until = params['until'];
+    if (finding.key === DISKS_IN_THE_TRASH && typeof until === 'string') {
+      return this.i18n.t(DISKS_IN_THE_TRASH, { ...params, until: this.dates.format(until) });
     }
     const { max, free } = params;
     const sized: Record<string, string> = {

@@ -9,7 +9,8 @@ use keel_vm_agent::testing::{Break, HypervisorCall};
 use crate::advance::calls;
 use crate::autostart::AGAIN;
 use crate::create::Site;
-use crate::power::{START, STOP};
+use crate::lifecycle::{SUSPEND, untold_suspension};
+use crate::power::{HOLD, START, STOP};
 use crate::run::times_called;
 use crate::seal::TERM;
 use crate::support::execute;
@@ -17,6 +18,7 @@ use crate::undo::held_at;
 
 const OBSERVE: &str = "vm.machine.observe";
 const PAGE: usize = 200;
+const AGAIN_AFTER: i64 = 15 * 60;
 pub const ON: &str = "running running | create done start - | created,started";
 pub const OFF: &str = "stopped stopped | create done start - | created,started,stopped";
 pub const WANTED: &str = "stopped running | create done start - | created,started,stopped";
@@ -134,20 +136,77 @@ async fn a_machine_whose_state_is_not_known_gets_the_one_the_node_sees() {
 }
 
 #[tokio::test]
-async fn a_machine_that_is_held_or_was_unknown_runs_and_is_meant_to_be_what_it_was() {
-    for change in ["hold = true", "state = 'unknown'"] {
-        let site = Site::at_work().await;
+async fn a_machine_that_was_unknown_runs_and_is_meant_to_be_what_it_was() {
+    let site = Site::at_work().await;
+    let machine = site.seen_running().await;
+    site.goes_off(machine, DomainReason::Guest);
+    site.is_seen_off_for_long().await;
+    assert_eq!(site.power(machine).await, OFF);
+    let unknown = "UPDATE vm_machine SET state = 'unknown'";
+    execute(&site.stand.panel, unknown).await;
+    site.is_started_by_hand(machine);
+    site.stand.looked().await;
+    let on = "running stopped | create done start - | created,started,stopped,started";
+    assert_eq!(site.power(machine).await, on);
+}
+
+#[tokio::test]
+async fn a_machine_that_may_not_run_and_runs_is_powered_off_however_it_came_to_that() {
+    let ends = |kinds: &str| {
+        format!("stopped stopped | create done start -, stop done off - | {kinds},stopped")
+    };
+    for is_above in [None, Some(false), Some(true)] {
+        let site = Site::roomy().await;
         let machine = site.seen_running().await;
-        site.goes_off(machine, DomainReason::Guest);
-        site.is_seen_off_for_long().await;
-        assert_eq!(site.power(machine).await, OFF);
-        let update = format!("UPDATE vm_machine SET {change}");
-        execute(&site.stand.panel, &update).await;
-        site.is_started_by_hand(machine);
+        let panel = &site.stand.panel;
+        let accounts = &panel.fixtures().accounts;
+        let ban = match is_above {
+            None => HOLD.to_owned(),
+            Some(true) => untold_suspension(accounts.reseller),
+            Some(false) => untold_suspension(accounts.a1),
+        };
+        execute(panel, &ban).await;
         site.stand.looked().await;
-        let on = "running stopped | create done start - | created,started,stopped,started";
-        assert_eq!(site.power(machine).await, on, "{change}");
+        site.comes_to(machine, &ends("created,started")).await;
+        assert!(!site.is_on(machine), "{is_above:?}");
+        assert_eq!(site.row(LAST).await, "stopped t f t");
     }
+
+    let site = Site::roomy().await;
+    let machine = site.seen_running().await;
+    site.goes_off(machine, DomainReason::Guest);
+    site.is_seen_off_for_long().await;
+    execute(&site.stand.panel, HOLD).await;
+    site.is_started_by_hand(machine);
+    site.stand.looked().await;
+    site.comes_to(machine, &ends("created,started,stopped,started"))
+        .await;
+    assert!(!site.is_on(machine));
+}
+
+#[tokio::test]
+async fn a_node_that_does_not_power_a_suspended_machine_off_is_told_again_after_a_while() {
+    let site = Site::roomy().await;
+    let machine = site.seen_running().await;
+    let node = &site.stand.node;
+    let refused = HypervisorError::Refused("the power stays on".to_owned());
+    let hypervisor = node.hypervisor();
+    hypervisor.fail_next(HypervisorCall::Destroy, refused, Break::Before);
+    let account = site.stand.panel.fixtures().accounts.a1;
+    site.switches(SUSPEND, account).await;
+    let ended = "create done start -, stop failed off host.error.io";
+    let told = "created,started,suspended,failed";
+    let unsure = format!("unknown stopped | {ended} | {told}");
+    site.comes_to(machine, &unsure).await;
+
+    site.stand.looked().await;
+    site.stand.runs_for(AGAIN_AFTER - 1).await;
+    let on = format!("running stopped | {ended} | {told},started");
+    assert_eq!(site.power(machine).await, on);
+    site.stand.runs_for(1).await;
+    let off = format!("stopped stopped | {ended}, stop done off - | {told},started,stopped");
+    site.comes_to(machine, &off).await;
+    assert!(!site.is_on(machine));
 }
 
 #[tokio::test]

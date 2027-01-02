@@ -29,12 +29,12 @@ impl Site {
         machine
     }
 
-    fn is_offered_to_stop(&self, screen: &str, shown: &Value) -> bool {
+    pub fn is_offered(&self, action: &str, screen: &str, shown: &Value) -> bool {
         let registry = self.stand.panel.registry();
         let screen = registry.function(screen).expect("a screen").descriptor();
         let actions = &screen.ui.as_ref().expect("the look of the screen").actions;
-        let stop = actions.iter().find(|action| action.id == "stop");
-        let hidden_if = stop.and_then(|stop| stop.hidden_if.as_ref());
+        let action = actions.iter().find(|offered| offered.id == action);
+        let hidden_if = action.and_then(|action| action.hidden_if.as_ref());
         let seen = Context {
             fields: shown.as_object().expect("an object").clone(),
             ..Context::default()
@@ -49,7 +49,7 @@ impl Site {
         let card = self.card(Who::A1, machine).await;
         let [in_the_list, on_the_card] = [(LIST, row), (GET, &card)].map(|(screen, shown)| {
             assert_eq!(shown["leftOff"], left_off, "{screen}");
-            self.is_offered_to_stop(screen, shown)
+            self.is_offered("stop", screen, shown)
         });
         assert_eq!(in_the_list, on_the_card);
         on_the_card
@@ -83,10 +83,10 @@ async fn the_machines_of_a_node_that_was_started_again_run_again_and_four_at_mos
     site.comes_to(off, stays_off).await;
     let held = site.runs("held").await;
     let hold = format!("UPDATE vm_machine SET hold = true WHERE id = '{held}'");
-    execute(&site.stand.panel, &hold).await;
     site.stand.looked().await;
 
     site.without_work().await;
+    execute(&site.stand.panel, &hold).await;
     site.node_is_started_again("boot-1");
     for _ in 0..2 {
         site.stand.looked().await;

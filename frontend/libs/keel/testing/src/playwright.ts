@@ -24,7 +24,7 @@ export const LOGIN_PATH = '/login';
 export const LOGOUT_PATH = '/logout';
 export const SETUP_PATH = '/setup';
 export const API_PREFIX = '/api/v1';
-export const SESSION_COOKIE = '__Host-keel_session';
+export const SESSION_COOKIE = '__Host-Http-keel_session';
 export const AUTH_LOGIN = 'auth.login';
 export const AUTH_LOGOUT = 'auth.logout';
 

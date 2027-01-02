@@ -151,6 +151,9 @@
                 "type": "null"
               }
             ]
+          },
+          "ownerGone": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -159,7 +162,8 @@
           "state",
           "vcpu",
           "memory",
-          "disk"
+          "disk",
+          "ownerGone"
         ]
       },
       "VmMachineState": {
@@ -362,7 +366,14 @@
           }
         },
         "sortable": true,
-        "primary": true
+        "primary": true,
+        "links": [
+          {
+            "when": {
+              "truthy": "ownerGone"
+            }
+          }
+        ]
       },
       {
         "key": "state",
@@ -456,6 +467,9 @@
         "hidden_if": {
           "or": [
             {
+              "truthy": "ownerGone"
+            },
+            {
               "truthy": "operation"
             },
             {
@@ -483,6 +497,9 @@
         "confirm": true,
         "hidden_if": {
           "or": [
+            {
+              "truthy": "ownerGone"
+            },
             {
               "truthy": "operation"
             },
@@ -514,6 +531,9 @@
         "hidden_if": {
           "or": [
             {
+              "truthy": "ownerGone"
+            },
+            {
               "truthy": "operation"
             },
             {
@@ -541,6 +561,9 @@
         "confirm": true,
         "hidden_if": {
           "or": [
+            {
+              "truthy": "ownerGone"
+            },
             {
               "truthy": "operation.willStop"
             },
@@ -595,7 +618,14 @@
           "from": "vm.machine.delete.preview"
         },
         "hidden_if": {
-          "truthy": "operation"
+          "or": [
+            {
+              "truthy": "ownerGone"
+            },
+            {
+              "truthy": "operation"
+            }
+          ]
         }
       }
     ],
@@ -612,7 +642,8 @@
       "action": "create"
     },
     "invalidate_on": [
-      "vm.machine.*"
+      "vm.machine.*",
+      "keel.account.deleted"
     ]
   }
 }

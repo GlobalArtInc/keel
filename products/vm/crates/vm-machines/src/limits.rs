@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use keel::prelude::*;
-use keel::sdk::chrono::SecondsFormat;
+use keel::sdk::chrono::{DateTime, SecondsFormat, Utc};
 use keel::sdk::limit::Unit;
 use keel::sdk::sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, Statement,
@@ -52,6 +52,13 @@ pub struct Amounts {
 pub struct Left {
     pub max: u64,
     pub free: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
+}
+
+struct Overfull {
+    max: u64,
+    until: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Copy)]
@@ -105,11 +112,12 @@ impl Measure {
         Left {
             max,
             free: max.saturating_sub(used),
+            until: None,
         }
     }
 
     fn refusal(self, used: u64, asked: u64, max: u64) -> Option<KeelError> {
-        let Left { max, free } = self.left(used, max);
+        let Left { max, free, .. } = self.left(used, max);
         (used.saturating_add(asked) > max).then(|| {
             KeelError::limit_exceeded(format!("{EXCEEDED}.{}", self.word))
                 .param("limit", self.limit)
@@ -146,9 +154,19 @@ impl Quota {
 
     pub async fn left(&self, db: &Db, account: &Id) -> Result<BTreeMap<&'static str, Left>> {
         let limited = self.limited(db, account).await?;
+        let overfull = self.overfull(db, account, 0).await?;
         Ok(limited
             .into_iter()
-            .map(|(measure, used, max)| (measure.word, measure.left(used, max)))
+            .map(|(measure, used, max)| {
+                let left = measure.left(used, max);
+                let held = overfull.as_ref().filter(|_| measure.limit == DISK);
+                let left = held.map_or(left, |held| Left {
+                    free: 0,
+                    until: held.until.filter(|_| left.free > 0),
+                    ..left
+                });
+                (measure.word, left)
+            })
             .collect())
     }
 
@@ -168,35 +186,40 @@ impl Quota {
 
     pub async fn trash_allows(&self, tx: &Db, account: &Id, extra_mib: u64) -> Result<()> {
         hold(tx, account).await?;
-        if *account == Id::ROOT_ACCOUNT {
+        let Some(Overfull { max, until }) = self.overfull(tx, account, extra_mib).await? else {
             return Ok(());
+        };
+        Err(match until {
+            Some(until) => KeelError::conflict(TRASH)
+                .param("until", until.to_rfc3339_opts(SecondsFormat::Secs, true)),
+            None => KeelError::conflict(TRASH_SIZE),
         }
-        let Some(max) = self.limits.effective(DISK, *account, tx).await? else {
-            return Ok(());
+        .param("limit", DISK)
+        .param("max", max))
+    }
+
+    async fn overfull(&self, db: &Db, account: &Id, extra_mib: u64) -> Result<Option<Overfull>> {
+        if *account == Id::ROOT_ACCOUNT {
+            return Ok(None);
+        }
+        let Some(max) = self.limits.effective(DISK, *account, db).await? else {
+            return Ok(None);
         };
         let resting = trash::Entity::find()
             .filter(trash::Column::AccountId.eq(account.to_string()))
             .filter(trash::Column::Until.gt(self.clock.now()))
             .order_by_asc(trash::Column::Until)
-            .all(tx)
+            .all(db)
             .await?;
         let mut total = extra_mib;
         for row in &resting {
             total = total.saturating_add(counted(row.written_mib)?);
         }
-        let allowed = max / MIB;
-        if total <= allowed {
-            return Ok(());
-        }
-        Err(match resting.first() {
-            Some(next) => KeelError::conflict(TRASH).param(
-                "until",
-                next.until.to_rfc3339_opts(SecondsFormat::Secs, true),
-            ),
-            None => KeelError::conflict(TRASH_SIZE),
-        }
-        .param("limit", DISK)
-        .param("max", allowed))
+        let max = max / MIB;
+        Ok((total > max).then(|| Overfull {
+            max,
+            until: resting.first().map(|next| next.until),
+        }))
     }
 }
 

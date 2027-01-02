@@ -434,7 +434,7 @@ test('a page of the client reads no session of the panel and writes none over it
 
   await page.goto(HOSTILE);
   let left = session;
-  for (let attempt = 0; attempt < 10 && left !== 'forged'; attempt += 1) {
+  for (let attempt = 0; attempt < 10 && left === session; attempt += 1) {
     await page.evaluate((name) => {
       for (let index = 0; index < 700; index += 1) {
         document.cookie = `c${index}=1; Secure; Path=/`;
@@ -446,11 +446,16 @@ test('a page of the client reads no session of the panel and writes none over it
     }, SESSION_COOKIE);
     left = await sessionOf(context);
   }
-  await page.goto('/');
   const isKept = browserName === 'webkit';
-  expect(left, 'a full jar drops the session in chromium and firefox').toBe(
-    isKept ? session : 'forged',
-  );
+  const expected = isKept ? session : '';
+  expect(left, 'a full jar drops the session in chromium and firefox').toBe(expected);
+  await page.evaluate(async (name) => {
+    document.cookie = `${name}=forged; Secure; Path=/`;
+    const store = (globalThis as { cookieStore?: CookieStore }).cookieStore;
+    await store?.set({ name, value: 'forged', path: '/' }).catch(() => undefined);
+  }, SESSION_COOKIE);
+  expect(await sessionOf(context), 'no page puts a session in its place').toBe(expected);
+  await page.goto('/');
   expect(await loginOf(page)).toBe(isKept ? ROOT.login : null);
 });
 

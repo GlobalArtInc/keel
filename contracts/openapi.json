@@ -78934,6 +78934,77 @@
         }
       }
     },
+    "/api/v1/call/vm.machine.protect": {
+      "post": {
+        "operationId": "vm.machine.protect",
+        "tags": [
+          "vm"
+        ],
+        "x-keel": {
+          "kind": "action",
+          "mode": "write",
+          "access": {
+            "level": "user",
+            "permission": "vm.machine.manage"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Protect",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/Id"
+                  },
+                  "to": {
+                    "$ref": "#/components/schemas/VmMachineProtection"
+                  }
+                },
+                "required": [
+                  "id",
+                  "to"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The call completed; data is shaped by the result schema of the function.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "data": {
+                      "title": "null",
+                      "type": "null"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/Meta"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/v1/call/vm.machine.restart": {
       "post": {
         "operationId": "vm.machine.restart",
@@ -94353,6 +94424,13 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         },
         "required": [
@@ -94560,6 +94638,13 @@
           "meantToRun"
         ]
       },
+      "VmMachineProtection": {
+        "type": "string",
+        "enum": [
+          "on",
+          "off"
+        ]
+      },
       "VmMachineRow": {
         "type": "object",
         "properties": {
@@ -94633,6 +94718,9 @@
                 "type": "null"
               }
             ]
+          },
+          "ownerGone": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -94641,7 +94729,8 @@
           "state",
           "vcpu",
           "memory",
-          "disk"
+          "disk",
+          "ownerGone"
         ]
       },
       "VmMachineSource": {
@@ -95980,7 +96069,7 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "__Host-keel_session"
+        "name": "__Host-Http-keel_session"
       }
     }
   }

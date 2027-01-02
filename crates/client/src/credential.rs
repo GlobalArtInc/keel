@@ -6,7 +6,8 @@ use keel_types::{EXTERNAL_MAX_LEN, IDEMPOTENCY_KEY_MAX_LEN, Id};
 
 use crate::error::Error;
 use crate::{
-    IDEMPOTENCY_KEY, ON_BEHALF_OF, PEER_PREFIX, SESSION_COOKIE, SESSION_PREFIX, TOKEN_PREFIX,
+    FORMER_SESSION_COOKIE, IDEMPOTENCY_KEY, ON_BEHALF_OF, PEER_PREFIX, SESSION_COOKIE,
+    SESSION_PREFIX, TOKEN_PREFIX,
 };
 
 const ORIGIN_NAME_MAX_LEN: usize = 64;
@@ -64,7 +65,10 @@ impl Credential {
         let (name, value) = match &self.0 {
             Kind::Guest => return Ok(()),
             Kind::Token(token) | Kind::Peer(token) => (AUTHORIZATION, format!("Bearer {token}")),
-            Kind::Session(session) => (COOKIE, format!("{SESSION_COOKIE}={session}")),
+            Kind::Session(session) => (
+                COOKIE,
+                format!("{SESSION_COOKIE}={session}; {FORMER_SESSION_COOKIE}={session}"),
+            ),
         };
         let mut value = HeaderValue::from_str(&value)
             .map_err(|_| Error::invalid("the credential is not a header value"))?;
@@ -204,14 +208,18 @@ mod tests {
     }
 
     #[test]
-    fn a_credential_carries_its_prefix_and_goes_as_bearer_or_session_cookie() {
+    fn a_credential_carries_its_prefix_and_goes_as_bearer_or_under_both_cookie_names() {
         let token = Credential::token("kat_0a1b").unwrap();
         let peer = Credential::peer("kpt_0a1b").unwrap();
         let session = Credential::session("ks_0a1b").unwrap();
         for (credential, header, value) in [
             (&token, AUTHORIZATION, "Bearer kat_0a1b"),
             (&peer, AUTHORIZATION, "Bearer kpt_0a1b"),
-            (&session, COOKIE, "__Host-keel_session=ks_0a1b"),
+            (
+                &session,
+                COOKIE,
+                "__Host-Http-keel_session=ks_0a1b; __Host-keel_session=ks_0a1b",
+            ),
         ] {
             let mut headers = HeaderMap::new();
             credential.apply(&mut headers).unwrap();

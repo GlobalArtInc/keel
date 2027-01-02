@@ -6,7 +6,7 @@ use keel::sdk::system::{LimitSource, SecretCipher};
 use keel::types::{CallError, ErrorCode};
 use keel_testkit::{Fixture, Harness, Reply, Who, tokio};
 use keel_vm_machines::history::{Entry, EventKind, record};
-use keel_vm_machines::limits::{Amounts, DISK, IPV4, MACHINES, MEMORY, Quota, VCPU};
+use keel_vm_machines::limits::{Amounts, DISK, IPV4, Left, MACHINES, MEMORY, Quota, VCPU};
 use keel_vm_machines::operation::{Begin, OperationKind, begin};
 use keel_vm_machines::secret;
 
@@ -519,9 +519,10 @@ async fn a_deleted_machine_frees_the_limits_and_its_mac_and_keeps_its_name_and_h
     machine(&harness, account, Machine::default()).await;
     execute(&harness, same_mac).await;
     assert_eq!(listed(&harness, Who::Admin, json!({})).await.len(), 1);
-    let card = harness.call(Who::Admin, GET, json!({ "id": id })).await;
-    assert_eq!(data(&card)["name"], json!("web"));
-    assert!(!data(&card)["deletedAt"].is_null());
+    for who in [Who::A1, Who::Reseller, Who::Admin] {
+        let card = harness.call(who, GET, json!({ "id": id })).await;
+        assert_eq!(refusal(&card).code, ErrorCode::NotFound, "{who:?}");
+    }
     let history = events(&harness, Who::Admin, &id.to_string()).await;
     assert_eq!(data(&history)["heading"], json!("web"));
     assert_eq!(data(&history)["data"][0]["kind"], json!("created"));
@@ -607,6 +608,36 @@ async fn deleted_disks_stay_within_the_disk_limit_until_their_time_is_up() {
         .trash_allows(&tx, &accounts.a1, 10)
         .await
         .expect("exactly up to the limit");
+    let left = async || {
+        let left = quota.left(&tx, &accounts.a1).await.expect("what is left");
+        left["disk"]
+    };
+    let free = Left {
+        max: 100,
+        free: 100,
+        until: None,
+    };
+    assert_eq!(left().await, free);
+    limit(&harness, accounts.a1, DISK, 89 * MIB).await;
+    let none = Left {
+        max: 89,
+        free: 0,
+        until: Some(near),
+    };
+    assert_eq!(left().await, none);
+    let full = Machine {
+        disks_mib: &[89],
+        ..Machine::default()
+    };
+    machine(&harness, accounts.a1, full).await;
+    assert_eq!(
+        left().await,
+        Left {
+            until: None,
+            ..none
+        }
+    );
+    limit(&harness, accounts.a1, DISK, 100 * MIB).await;
     let refused = quota.trash_allows(&tx, &accounts.a1, 11).await.unwrap_err();
     assert_eq!(refused.code(), ErrorCode::Conflict);
     assert_eq!(refused.key(), "vm.disk.error.trash");

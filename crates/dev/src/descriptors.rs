@@ -15,7 +15,7 @@ use similar::TextDiff;
 use crate::i18n::{self, Catalogue, Projects};
 
 pub const API_PREFIX: &str = "/api/v1";
-pub const SESSION_COOKIE: &str = "__Host-keel_session";
+pub const SESSION_COOKIE: &str = "__Host-Http-keel_session";
 pub const BOOT_FILE: &str = "boot.json";
 pub const PRODUCTS_FILE: &str = "products.json";
 pub const I18N_DIR: &str = "i18n";
@@ -729,8 +729,8 @@ mod tests {
     use super::*;
     use crate::i18n::Project;
 
-    const ADMIN_COOKIE: &str = "__Host-keel_session=ks_admin";
-    const USER_COOKIE: &str = "__Host-keel_session=ks_user";
+    const ADMIN_COOKIE: &str = "__Host-Http-keel_session=ks_admin";
+    const USER_COOKIE: &str = "__Host-Http-keel_session=ks_user";
 
     #[derive(Default)]
     struct Site {

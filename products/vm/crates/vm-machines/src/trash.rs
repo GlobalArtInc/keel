@@ -11,6 +11,11 @@ const PUT: &str = "\
     FROM vm_disk disk JOIN vm_machine machine ON machine.id = disk.machine_id \
     WHERE machine.id = $1 \
     ON CONFLICT (id) DO NOTHING";
+const SWEEP: &str = "\
+    DELETE FROM vm_trash WHERE id IN ( \
+        SELECT trash.id FROM vm_trash trash \
+        WHERE trash.until <= $1 AND NOT EXISTS (SELECT 1 FROM vm_disk disk WHERE disk.id = trash.id) \
+        FOR UPDATE OF trash SKIP LOCKED)";
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "vm_trash")]
@@ -31,6 +36,12 @@ pub enum Relation {}
 impl ActiveModelBehavior for ActiveModel {}
 
 pub(crate) async fn put(tx: &Db, machine: &str, now: DateTime<Utc>) -> Result<()> {
+    tx.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        SWEEP,
+        [now.into()],
+    ))
+    .await?;
     tx.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
         PUT,

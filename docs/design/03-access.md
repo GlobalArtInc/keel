@@ -243,7 +243,7 @@ The envelope of every call reports the pair in `meta.principal`:
 
 ```
 POST /api/v1/call/dns.zone.edit
-Authorization: Bearer kat_01J9…          (or Cookie: __Host-keel_session=ks_…)
+Authorization: Bearer kat_01J9…          (or Cookie: __Host-Http-keel_session=ks_…)
 Idempotency-Key: bill-order-9912-open
 { "id": "01J9Q3W6B1R8N5X2K4T7M0V9Z3", "ttl": 300 }
 

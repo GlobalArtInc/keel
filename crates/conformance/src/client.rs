@@ -452,26 +452,29 @@ mod tests {
         let lax = answer(
             &[(
                 "set-cookie",
-                "__Host-keel_session=ks_secret; Path=/; Secure",
+                "__Host-Http-keel_session=ks_secret; Path=/; Secure",
             )],
             "",
         );
         let line = lax.session_cookie().unwrap_err().0;
         assert!(
-            line.contains("__Host-keel_session=***; Path=/; Secure"),
+            line.contains("__Host-Http-keel_session=***; Path=/; Secure"),
             "{line}"
         );
         assert!(!line.contains("ks_secret"), "{line}");
         let kept = answer(
-            &[("set-cookie", "__Host-keel_session=ks_secret; Path=/")],
+            &[("set-cookie", "__Host-Http-keel_session=ks_secret; Path=/")],
             "",
         );
         let line = kept.clears_session().unwrap_err().0;
-        assert!(line.ends_with("__Host-keel_session=***; Path=/"), "{line}");
+        assert!(
+            line.ends_with("__Host-Http-keel_session=***; Path=/"),
+            "{line}"
+        );
         assert!(!line.contains("ks_secret"), "{line}");
         assert_eq!(
-            masked("__Host-keel_session=; Path=/; Max-Age=0"),
-            "__Host-keel_session=; Path=/; Max-Age=0"
+            masked("__Host-Http-keel_session=; Path=/; Max-Age=0"),
+            "__Host-Http-keel_session=; Path=/; Max-Age=0"
         );
 
         let minted = r#"{"ok":true,"data":{"token":"kat_secret"},"meta":{"requestId":"r"}}"#;
@@ -491,22 +494,22 @@ mod tests {
         let set = answer(
             &[(
                 "set-cookie",
-                "__Host-keel_session=ks_abc; Path=/; Secure; HttpOnly; SameSite=Lax",
+                "__Host-Http-keel_session=ks_abc; Path=/; Secure; HttpOnly; SameSite=Lax",
             )],
             "",
         );
         assert_eq!(
             set.session_cookie().unwrap(),
-            "__Host-keel_session=ks_abc".to_owned()
+            "__Host-Http-keel_session=ks_abc".to_owned()
         );
         assert_eq!(
             set.session_change(),
-            Some(Some("__Host-keel_session=ks_abc".to_owned()))
+            Some(Some("__Host-Http-keel_session=ks_abc".to_owned()))
         );
         let cleared = answer(
             &[(
                 "set-cookie",
-                "__Host-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+                "__Host-Http-keel_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
             )],
             "",
         );
@@ -514,7 +517,10 @@ mod tests {
         assert!(cleared.clears_session().is_ok());
         assert!(cleared.session_cookie().is_err());
         let lax = answer(
-            &[("set-cookie", "__Host-keel_session=ks_abc; Path=/; Secure")],
+            &[(
+                "set-cookie",
+                "__Host-Http-keel_session=ks_abc; Path=/; Secure",
+            )],
             "",
         );
         assert!(lax.session_cookie().is_err());

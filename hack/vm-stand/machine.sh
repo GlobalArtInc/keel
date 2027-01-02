@@ -268,8 +268,14 @@ is_deleted_while_it_runs() {
   may_create 0 && runs && has_its_rules && has_a_disk || return 1
   call vm.machine.delete "id=$MACHINE"
 }
+is_not_found() {
+  local answer
+  answer=$(as_keel ctl vm.machine.get "id=$1" --out json 2>&1) || true
+  log "vm.machine.get: $answer"
+  jq -e '.error.code == "not_found"' <<<"$answer" >/dev/null
+}
 is_deleted() {
-  is_taken_back && [ "$(count_of vm_operation \
+  eventually 180 is_not_found "$MACHINE" && [ "$(count_of vm_operation \
     "machine_id = '$MACHINE' AND kind = 'delete' AND state = 'done' AND step = 'drop'")" = 1 ]
 }
 its_disk_is_in_the_trash() { find "$VOLUME/trash" -ipath "*$MACHINE*" -name '*.qcow2' | grep .; }
