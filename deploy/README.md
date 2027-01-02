@@ -1083,18 +1083,22 @@ letters stay where they are. `--purge` also removes `/var/lib/keel-webmail` and 
 
 After `keel panel setup ssh` the rules in `/etc/ssh/sshd_config.d/keel-panel-access.conf` and the groups
 `keel-panel-clients` and `keel-panel-shell` stay without `--purge`: with the rules gone the accounts of the
-sites could log in by the keys in their own directories again. `--purge` removes them with
-`/var/lib/keel-access/keys`, warns of that, and makes sshd read its files again the way the setup does, when
+sites could log in by the keys in their own directories again. The keys in `/var/lib/keel-access/keys` stay in
+force as well, and the script says so. `--purge` removes these keys first and ends the sessions of their accounts,
+then it unmounts the homes under `/var/lib/keel-access/roots` and takes away the limits of the sessions. After that
+it removes the rules and the groups, warns of that, and makes sshd read its files again the way the setup does, when
 `sshd -t` passes and the files name every address sshd listens on; if it does not run afterwards, it is started
 again. Before that it says what the files give root, for the changes of an administrator that sshd has not read
 yet take effect too. When the files do not name an address, when `ss` is not there to show the addresses, or when
-root runs the script over SSH and the files keep root out or may do so, sshd is left alone and the script says what
+root runs the script over SSH and the files keep root out, may do so or leave root neither a key nor a password
+they take, sshd is left alone and the script says what
 to do. The accounts of the sites log in by the general rules at once all the same, since the groups the rules name
 are gone; sshd forgets the rules when it reads its files the next time. A file of rules somebody has changed is
 moved to `keel-panel-access.changed` beside it, or to that name with a number when it is taken, where sshd does not
 read it, and sshd is left alone too: the lines of somebody else hold until it reads its files, and may be what lets
 root in. A directory of
-`/var/lib/keel-access/roots` is removed only when it is empty, since the files of a site may be mounted there.
+`/var/lib/keel-access/roots` is removed level by level and only when it is empty, since the files of a site may be
+mounted there.
 
 The firewall of keel is turned off by both: the agent is stopped first, as it puts the rules back every
 fifteen seconds, then `keel-guard.service`, the links in `/var/lib/keel-guard` that say which rules are in

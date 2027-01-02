@@ -1090,7 +1090,8 @@ byte of the file and leaves the file as it was in `/etc/keel/agent.yaml.before-m
 [the tasks by the clock](#the-tasks-by-the-clock) and does everything else as before. No release ships the
 class `access` of `panel` either, `{ shell: allow | refuse }`: `keel panel setup ssh` adds it with `allow` and
 leaves the file as it was in `agent.yaml.before-ssh`. With `refuse` that command leaves no account of the
-sites a shell. An `agent.yaml` without the class works as before.
+sites a shell, and neither does [the agent](#the-keys-of-the-accounts-for-ssh). An `agent.yaml` without the
+class works as before.
 
 | Key | Meaning |
 |-----|---------|
@@ -2904,6 +2905,75 @@ the same slice. So that this step always finds a free process, the slice has roo
 | `run_minutes` | 360 | the longest a run may take, at most 7 days |
 | `account_memory_mb` | 1024 | memory of all runs of an account together, not below `memory_mb` |
 | `account_tasks` | 100 | processes of all runs of an account together, not below `tasks` |
+
+### The keys of the accounts for SSH
+
+`hosting-access` lets a hosting account in over SSH by keys the panel hands over, and by nothing else. The
+rules of sshd are those of `keel panel setup ssh` ([09-operations.md](09-operations.md)): the accounts are
+members of `keel-panel-clients`, sshd takes their keys from `/var/lib/keel-access/keys/<name>` alone, and an
+account without a shell is shut into `/var/lib/keel-access/roots/<name>` with `internal-sftp`. The operations
+are of the class `access` of `panel` and take an account the way `host.user.*` does: by name, inside
+`uid_range`, with a home under a home root.
+
+| Operation | Takes | Gives |
+|---|---|---|
+| `hosting.access.put` | `account`, `over`, `closed`, `shell`, `keys` (`id`, `key`): everything about one account | `fingerprint` of the keys it wrote, `null` without keys |
+| `hosting.access.look` | `after`, a name; `account`, a name to ask sshd about | `server`: whether the rules are `ours`, `changed` or `absent`, the addresses sshd listens on, the fingerprints of its keys; `accounts` in the order of their names, each with `uid`, `fingerprint`, `opens`, `ending`, its `keys` (`id`, `fingerprint`), `mounted`, `inShellGroup`; `login` of the asked account; `next`; `round`, what the last round of the duty found wrong |
+
+What the agent cannot find out it gives as `null` with the reason in the field beside it, and never as a good
+answer. `login` is `open`, or `closedBy`, the lines of `sshd -T -C` that shut the account out, or `unknown`.
+
+**A key** is a type, its base64 and an optional comment: `ssh-ed25519`, `ecdsa-sha2-nistp256`, `-384` and
+`-521`, `ssh-rsa` from 2048 bits, and the two `sk-` types. The agent takes the inside of the key apart and
+writes the line anew, `restrict ssh-ed25519 AAAA… keel:<id>`, with `restrict,pty` for a shell, so neither an
+option nor a comment of a person reaches the file. At most 100 keys of one account. The file is of root with
+the group of the account and `0640`: sshd reads it as the account, which does not change it. Its first line
+says for which uid it is, what it opens, and whether sessions are still to be ended.
+
+**The order.** `put` and the round of the duty work on one account at a time, `put` holds the lock of the host
+too ([above](#locks-and-the-answer-limit)). What becomes narrower goes first and waits for no check of sshd:
+the file of the keys, then the sessions, the mount, the group `keel-panel-shell`. What becomes wider goes the
+other way, and the file of the keys comes last: the group, the directory, the mount, `sshd -T -C` for this
+account, the keys. A call that is cut short leaves the account closed, and a repeat ends it. `over` is the
+fingerprint the panel has seen, and `put` refuses to replace other keys with `host.error.conflict`; a call with
+`closed` or without keys takes everything away whatever is there. No key is put in while the file of the rules
+is not ours or sshd gives the account another value than the rules do.
+
+**The sessions.** A key that goes ends every session of the account, also those opened by another key: sshd does
+not tell which key opened which. These are the processes of sshd of the account, everything in its
+`user-<uid>.slice` or in the service of sshd, and the monitors of root that sshd runs for it. A pool of PHP, a
+task by the clock or anything else of the account goes on. When they do not end within five seconds, the call
+fails and the file keeps saying that they are to be ended.
+
+**The directory of an account without a shell** is `roots/<name>` with the path of the home inside, all of it
+of root, and the home mounted there with `nosuid,nodev` in the mount namespace of the server. Without the mount
+sshd shows an empty directory nobody writes to. The agent takes such a directory away with `umount` and then
+`rmdir`, one level after another, and has nothing there that removes files: what it did not make stays, and the
+call fails.
+
+**An account with a shell** has no such directory. Its sessions share the limits of
+`/etc/systemd/system/user-<uid>.slice.d/keel.conf`, which `pam_systemd` of the package `libpam-systemd` puts
+them under; the accounts of the administrators have none of this.
+
+| Key of `access` | Default | Meaning |
+|---|---|---|
+| `shell` | | `allow` or `refuse`, whether an account may have a shell over SSH at all |
+| `session_memory_mb` | 1024 | memory of all sessions of an account together, from 64 |
+| `session_tasks` | 100 | processes of all sessions of an account together, from 16 |
+
+**The duty** `hosting.access.tend` goes its round once a minute and when the agent starts. It mounts the homes
+again after a restart of the server, ends what was left half done, takes away what belongs to an account that is
+gone or whose number has another owner, and takes the shells back when the class says `refuse`. It also takes a
+hosting account made after the setup into `keel-panel-clients` and ends the sessions it has opened before that;
+an account that belongs to a group of administrators or may use `sudo` is refused and named in `round`. It does
+not repair the file of the rules, it names it.
+
+**An account that goes.** `hosting-access` contributes an `AgentLeaving` ([above](#leaving-accounts)) that works
+without the class `access` too. It takes away by the name what lies there: the keys, the sessions, the mount and
+the directory, the limits, the group and the mark in `/var/lib/systemd/linger`. The same runs before a new
+account of that name is made, so it gets no key of the one before.
+
+`hack/access-stand/run.sh keys` proves this against the sshd and the systemd of Debian 12 and 13.
 
 ### PostgreSQL for clients
 

@@ -975,8 +975,12 @@ with a `Match` for each group. Nobody else's login may change, and this is what 
    And root comes last. A setup that runs in a session of root over SSH, by `loginuid` and `SSH_CONNECTION`, is
    refused when the files keep root out of the connection of that session, by `permitrootlogin no` or by
    `AllowUsers`, `DenyUsers`, `AllowGroups` or `DenyGroups`: sshd may not have read that since it let root in, and
-   then nobody could come back the same way. A pattern of a host the setup cannot tell counts as against root. An
-   administrator who means it logs in as another user and runs the setup with `sudo`.
+   then nobody could come back the same way. A pattern of a host the setup cannot tell counts as against root. The
+   groups of root are those `id` names, so a directory outside `/etc/group` counts too, and when `id` does not
+   answer the lists of groups count as against root. The setup is refused as well when the files let root in and
+   leave no way to come: a password is refused or root has none, and no file of `AuthorizedKeysFile` holds a key
+   of root without a forced command. An administrator who means it logs in as another user and runs the setup
+   with `sudo`.
 2. The groups, their members and the directories `/var/lib/keel-access`, `keys` and `roots` are made; sshd
    does not know of them yet.
 3. The file is put in place, and `sshd -t` and the questions of step 1 are asked once more, of the files
@@ -1010,14 +1014,17 @@ sshd treats somebody else, or sshd does not accept them, they are taken away and
 could not read its files without them safely, by the addresses or by root of step 1, they stay for now, and the
 same refusal says why. The file is of keel to the last byte: with a line of somebody else in it the setup
 refuses and leaves it, and with another owner or mode it goes back to root and `0644`. A release that words the
-rules differently names the old text in `EARLIER_TEXTS` of `setup/ssh.rs`, or the setup would take the file of
+rules differently names the old text in `EARLIER_TEXTS` of `hosting-access/src/rules.rs`, or the setup would take the file of
 the release before it for a changed one. `deploy/uninstall.sh` knows the file by its sum, and
 `ACCESS_RULES_SUMS` there gets the sum of the new text and keeps the old ones.
 
 An account of the sites with a shell is not decided about without an answer: `--keep-shell all`, `none` or
 the names, which join those that have kept theirs already. The command names who gets, keeps and loses a
 shell. A setup that ended remembers the answer, and the next one asks only about an account that came after
-it. Such an account is not in the group until the command runs again.
+it. An account of the panel made after the setup joins `keel-panel-clients` by the duty of the agent within a
+minute, or at once with its first key, and the sessions it has opened before end
+([06-host.md](06-host.md#the-keys-of-the-accounts-for-ssh)). One the agent does not take for an account of the
+panel joins when the command runs again.
 
 A person may have got a number of `uid_range` before keel came. An account there that belongs to a group of
 administrators, that has a shell and a home the panel does not give, or of which `sudo -l -U` says anything
@@ -1026,7 +1033,7 @@ but that it may not run sudo, stops the setup.
 | Refusal | When |
 |---------|------|
 | `not_debian`, `not_a_folder`, `not_plain`, `policy`, `policy_layout` | as above, for the files of this setup |
-| `no_uid_range`, `section` | `agent.yaml` names no `uid_range`; its class `access` is not `{ shell: allow }` or `{ shell: refuse }` |
+| `no_uid_range`, `section` | `agent.yaml` names no `uid_range`; its class `access` has no `shell: allow` or `shell: refuse`, or a limit of the sessions that is out of range |
 | `shells_undecided`, `shell_refused`, `unknown_accounts` | accounts of the sites have a shell and there is no answer; the answer leaves a shell while the class says `refuse`; it names somebody who is not such an account |
 | `administrator_in_range`, `foreign_member` | an account of the sites may be a person who administers the server, see above; somebody else belongs to a group of keel |
 | `odd_name` | an account sshd would have to be asked about has a comma, a space or a leading dash in its name |
@@ -1034,7 +1041,7 @@ but that it may not run sudo, stops the setup.
 | `ssh_stopped` | neither `ssh.service` nor `ssh.socket` runs, and the setup does not start what root has stopped; or sshd runs and `ssh.service` does not know of it, and then the refusal warns against a start |
 | `ssh_ports` | sshd would not listen everywhere it does now after it has read its files, or `ss` does not show where it listens or is not there; before a restart also: an address of the files is held by another program or is not of this server. The refusal names the address and what to do |
 | `ssh_silent` | sshd greets nowhere before the setup, or is silent at an address where it greeted before it was made to read its files; the refusal says whether it does without the rules |
-| `ssh_root` | the setup runs in a session of root over SSH, and the files keep root out of it, or may do so, and sshd would read that now. The refusal names the lines |
+| `ssh_root` | the setup runs in a session of root over SSH, and the files keep root out of it, or may do so, or root has neither a key nor a password they take, and sshd would read that now. The refusal names the lines |
 | `own_drop_in` | the file of the rules has other content than keel gave it |
 | `sshd_options`, `sshd_unread` | the command line of `ssh.service`, or a variable it takes from `Environment` or `EnvironmentFile`, has `-f`, `-o` or `-p`; an `Include` or a `Match` is worded so that the setup cannot tell what it takes. The refusal names the line |
 | `no_include` | `sshd_config` does not include `sshd_config.d/*.conf` outside every `Match` |
@@ -1042,7 +1049,10 @@ but that it may not run sudo, stops the setup.
 | `ssh_closed` | `AllowUsers`, `AllowGroups`, `DenyUsers` or `DenyGroups` keeps out every account of the sites, or a `Match` before the file of keel gives one of them another value. The setup leaves these lines to root and names the first one |
 | `ssh_changes_others` | the file of keel would change what sshd says about somebody else |
 
-`hack/access-stand/run.sh ssh` proves this against the sshd of Debian 12 and 13.
+`hack/access-stand/run.sh ssh` proves this against the sshd of Debian 12 and 13, and `run.sh keys` the keys.
+
+The homes the agent mounts under `/var/lib/keel-access/roots` are the same files once more. A program that
+copies the whole server takes them twice unless it stays on one file system or leaves that directory out.
 
 ## TLS
 
