@@ -725,10 +725,18 @@ read `X-Keel-Origin` there, and a letter of a program of the server is judged as
 
 - A letter needs exactly one header `From` with one address, and `keel-panel-senders` has to name the mailbox
   that signed in for that very address: the mailbox itself or an alias, also with a tag after a `+`. A
-  neighbour in the same domain is somebody else. Any other letter is refused with `554 5.7.1` and the text
+  neighbour in the same domain is somebody else. `Sender` and `Resent-From` may be left out; when one is
+  there, it is held to the same rule. Any other letter is refused with `554 5.7.1` and the text
   "The letter must have one From with one address, and that address must belong to the mailbox that has
-  signed in". The code is the one rspamd gives every refusal. The signer reads the map again within about
-  five seconds, so a mailbox that was suspended sends no more on a connection it has open either.
+  signed in, as must those of Sender and Resent-From". The code is the one rspamd gives every refusal. The
+  signer reads the map again within about five seconds, so a mailbox that was suspended sends no more on a
+  connection it has open either.
+- `sign.lua` reads these headers itself and takes only what every mail program reads the same way: the
+  address alone, or words and quoted strings of RFC 5322 before one address in angle brackets. Comments,
+  lists, groups, quoted or literal addresses, control characters, broken UTF-8, more than 2000 bytes, and an
+  escape in a quoted name that also holds `<`, `>` or `@` are refused. rspamd, which drops comments in a way
+  of its own, has to find the same address in `From`. Otherwise the signer would check one address and the
+  reader would see another.
 - A letter that passes is signed with the key of its domain when `signers` has the row `box:<domain>`. While
   the domain has no key that signs, the letter leaves unsigned, as one of a site does.
 - A mailbox sends to `hosting.mail.hourly_limit` recipients an hour, 200 by default and 1 to 100 000. Every

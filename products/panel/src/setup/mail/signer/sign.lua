@@ -10,8 +10,13 @@ local PER_HOUR = 200
 local MINUTES = 60
 local HOUR = 3600
 
+local LONGEST = 2000
+local AUTHORS = { ["from"] = true, ["sender"] = true, ["resent-from"] = true }
+local ATOM = "^[%w!#$%%&'*+/=?^_`{|}~.\128-\255-]+(.*)$"
+local ADDRESS = "^([%w!#$%%&'*+/=?^_`{|}~.-]+)@([%w.-]+)$"
+
 local NOT_YOURS = "The letter must have one From with one address, and that address "
-  .. "must belong to the mailbox that has signed in"
+  .. "must belong to the mailbox that has signed in, as must those of Sender and Resent-From"
 local TOO_MANY = "This mailbox has reached its limit of %d recipients an hour, try again later"
 local UNCHECKED = "The mail filter of this server cannot check the letter now, try again later"
 
@@ -79,14 +84,75 @@ local function from_domain(task)
   return address and domain_of(address)
 end
 
-local function names_from_once(task)
-  local found = 0
-  for line in tostring(task:get_raw_headers()):gmatch("[^\r\n]+") do
-    if line:lower():match("^from%s*:") then
-      found = found + 1
+local function authors_of(task)
+  local raw = tostring(task:get_raw_headers()):gsub("\r\n", "\n"):gsub("\r", "\n")
+  local found, last = {}, nil
+  for line in (raw .. "\n"):gmatch("([^\n]*)\n") do
+    if line:match("^[ \t]") then
+      if last and #last[#last] <= LONGEST then
+        last[#last] = last[#last] .. line
+      end
+    else
+      local name, value = line:match("^([^%s:]*)%s*:(.*)$")
+      name = name and name:lower()
+      last = nil
+      if name and AUTHORS[name] then
+        found[name] = found[name] or {}
+        last = found[name]
+        last[#last + 1] = value
+      end
     end
   end
-  return found == 1
+  return found
+end
+
+local function address_in(text)
+  local user, domain = text:match(ADDRESS)
+  if not user or ("." .. user .. "."):find("..", 1, true)
+    or ("." .. domain .. "."):find("..", 1, true) then
+    return nil
+  end
+  return { user = user:lower(), domain = domain:lower() }
+end
+
+local function after_the_quotes(text)
+  local at, is_escaped = 2, false
+  while true do
+    local found = text:find('["\\]', at)
+    if not found then
+      return nil
+    end
+    if text:sub(found, found) == '"' then
+      local hides_an_address = is_escaped and text:sub(2, found - 1):find("[<>@]")
+      return not hides_an_address and text:sub(found + 1) or nil
+    end
+    at, is_escaped = found + 2, true
+  end
+end
+
+local function after_the_name(text)
+  while text and text ~= "" and text:sub(1, 1) ~= "<" do
+    if text:sub(1, 1) == '"' then
+      text = after_the_quotes(text)
+    else
+      text = text:match(ATOM)
+    end
+    text = text and text:match("^ *(.*)$")
+  end
+  return text
+end
+
+local function mailbox_in(value)
+  if #value > LONGEST then
+    return nil
+  end
+  local text = value:gsub("\t", " "):match("^ *(.-) *$")
+  if text:find("%c") or not util.is_valid_utf8(text) then
+    return nil
+  end
+  local rest = after_the_name(text)
+  local inside = rest and rest:match("^<([^<>]*)>$")
+  return address_in(inside or text)
 end
 
 local function login_of(task)
@@ -105,10 +171,23 @@ end
 
 local function submitted_domain(task)
   local login = login_of(task)
-  local address = login and names_from_once(task) and only_from(task)
-  local domain = address and domain_of(address)
-  if domain and owner_of(address.user:lower(), domain) == login then
-    return domain
+  local authors = login and authors_of(task)
+  if not authors or not authors["from"] then
+    return nil
+  end
+  local author
+  for name, values in pairs(authors) do
+    local found = #values == 1 and mailbox_in(values[1])
+    if not found or owner_of(found.user, found.domain) ~= login then
+      return nil
+    end
+    if name == "from" then
+      author = found
+    end
+  end
+  local seen = only_from(task)
+  if seen and seen.user:lower() == author.user and domain_of(seen) == author.domain then
+    return author.domain
   end
 end
 

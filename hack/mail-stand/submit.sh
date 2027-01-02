@@ -69,9 +69,13 @@ signed() {
   expect_signed_from S2 "its alias over 587" alpha.test 587 box@alpha.test info@alpha.test box@beta.test
   expect_signed_from S2 "a mailbox of the other domain" beta.test \
     587 desk@beta.test sales@beta.test box@alpha.test
-  HEADERS='From: "box@beta.test" <Info@ALPHA.test>'
-  expect_signed_from S3 "a From with a name and capital letters" alpha.test \
-    587 box@alpha.test box@alpha.test box@beta.test
+  for HEADERS in 'From: "box@beta.test" <Info@ALPHA.test>' 'From: <box@alpha.test>' \
+    'From: J. R. Box <box+news@alpha.test>' 'From: "Box, the \"first\" (one)" <box@alpha.test>' \
+    'From: =?UTF-8?B?0J/QtdGC0YDQvtCyLCDQmNCy0LDQvQ==?= <box@alpha.test>' \
+    $'From: Ящик\n <box@alpha.test>'; do
+    expect_signed_from S3 "a letter with ${HEADERS//$'\n'/}" alpha.test \
+      587 box@alpha.test box@alpha.test box@beta.test
+  done
   HEADERS=
 }
 
@@ -96,6 +100,7 @@ from_another_machine() {
   run_fact systemctl reload postfix.service
 }
 refuses_the_rest() {
+  local name
   expect_wrong_from F1 "From of the neighbour in the domain" 'From: desk@alpha.test'
   expect_wrong_from F1 "From of the alias of the neighbour" 'From: sales@alpha.test'
   expect_wrong_from F2 "From of another domain of the server" 'From: box@beta.test'
@@ -104,12 +109,27 @@ refuses_the_rest() {
   expect_wrong_from F3 "two From, the other one with a space before the colon" \
     $'From: box@alpha.test\nFrom : box@beta.test'
   expect_wrong_from F3 "two addresses in one From" 'From: box@alpha.test, desk@alpha.test'
+  expect_wrong_from F3 "a From that hides its address from the signer behind comments" \
+    'From: ()"((x)" <desk@alpha.test> (" "" <box@alpha.test>)'
+  expect_wrong_from F3 "the own address with a comment behind it" 'From: box@alpha.test (desk)'
+  expect_wrong_from F3 "another address behind an escaped quote" \
+    'From: "x\" <desk@alpha.test>, \"" <box@alpha.test>'
+  expect_wrong_from F3 "another address on a folded line" $'From: box@alpha.test\n <desk@alpha.test>'
   expect_wrong_from F4 "an empty From" 'From:'
   verdict F4 "no From, from this machine" "postfix writes the address of the envelope, checked already" \
     "it does not" gets_the_own_from
   from_another_machine
   expect_wrong_from F5 "From of another domain with X-Keel-Origin of root" \
     $'X-Keel-Origin: 0\nFrom: box@beta.test'
+  for name in Sender Resent-From; do
+    expect_wrong_from F7 "$name of the neighbour" $'From: box@alpha.test\n'"$name: desk@alpha.test"
+    expect_wrong_from F7 "two $name" \
+      $'From: box@alpha.test\n'"$name: box@alpha.test"$'\n'"$name: box@alpha.test"
+    HEADERS=$'From: box@alpha.test\n'"$name: \"Box\" <info@alpha.test>"
+    expect_signed_from F7 "$name of the own alias" alpha.test \
+      465 box@alpha.test box@alpha.test box@beta.test
+  done
+  HEADERS=
   expect_signed_from F6 "the mailbox after all that" alpha.test \
     465 box@alpha.test box@alpha.test box@beta.test
 }
