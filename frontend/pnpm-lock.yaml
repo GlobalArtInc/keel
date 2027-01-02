@@ -62,8 +62,8 @@ importers:
         specifier: ^5.2.0
         version: 5.3.0
       '@globalart/phoenix-ui':
-        specifier: 0.11.1
-        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
+        specifier: 0.11.2
+        version: 0.11.2(f3b07536e6b8ea530444586d622fa4a6)
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -209,8 +209,8 @@ importers:
         specifier: ~21.2.28
         version: 21.2.28(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(@angular/platform-browser@21.2.28(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1)))(rxjs@7.8.2)
       '@globalart/phoenix-ui':
-        specifier: 0.11.1
-        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
+        specifier: 0.11.2
+        version: 0.11.2(f3b07536e6b8ea530444586d622fa4a6)
       '@playwright/test':
         specifier: ^1.62.0
         version: 1.63.0
@@ -260,8 +260,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.11.1
-        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
+        specifier: 0.11.2
+        version: 0.11.2(f3b07536e6b8ea530444586d622fa4a6)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -296,8 +296,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.11.1
-        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
+        specifier: 0.11.2
+        version: 0.11.2(f3b07536e6b8ea530444586d622fa4a6)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -332,8 +332,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.11.1
-        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
+        specifier: 0.11.2
+        version: 0.11.2(f3b07536e6b8ea530444586d622fa4a6)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -356,8 +356,8 @@ importers:
         specifier: workspace:^
         version: link:../../libs/keel
       '@globalart/phoenix-ui':
-        specifier: 0.11.1
-        version: 0.11.1(f3b07536e6b8ea530444586d622fa4a6)
+        specifier: 0.11.2
+        version: 0.11.2(f3b07536e6b8ea530444586d622fa4a6)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
@@ -1778,8 +1778,8 @@ packages:
     resolution: {integrity: sha512-GmzA9ckNokPypTg10pgpeHNQe7ph+iIKKmhKu3Ob9ANkswreCx7R3cKmY781K8QK3AqVL3xVh9A42JvIAbkkSA==}
     engines: {node: ^20.17.0 || >=22.9.0}
 
-  '@globalart/phoenix-ui@0.11.1':
-    resolution: {integrity: sha512-CPhNS4i7YOeP6LwZr/R7GKE9w+s9BYQk7RiDTet311etYzp2s4axpepwBd2F5w0AGBAwcJn42kxnse4JCk121A==}
+  '@globalart/phoenix-ui@0.11.2':
+    resolution: {integrity: sha512-0ETyoH97Wk0Ck4mXH99GZiZPGYpJfg5Wciek+4nmdzRuxm3wh4QrYz2AlHwmDnNPN/mtgRHqGLgLGDT0Uw0dzw==}
     peerDependencies:
       '@angular/cdk': ~21.2.14
       '@angular/common': ~21.2.28
@@ -9678,7 +9678,7 @@ snapshots:
 
   '@gar/promise-retry@1.0.3': {}
 
-  '@globalart/phoenix-ui@0.11.1(f3b07536e6b8ea530444586d622fa4a6)':
+  '@globalart/phoenix-ui@0.11.2(f3b07536e6b8ea530444586d622fa4a6)':
     dependencies:
       '@angular/cdk': 21.2.14(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(@angular/platform-browser@21.2.28(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1)))(rxjs@7.8.2)
       '@angular/common': 21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2)(zone.js@0.15.1))(rxjs@7.8.2)

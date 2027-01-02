@@ -1,6 +1,6 @@
 {
   "name": "@globalart/keel-vm",
-  "version": "0.8.0-rc.97",
+  "version": "0.8.0-rc.98",
   "private": true,
   "description": "The KeelVM product package: the vm product id, its brand, its menu group icon and the screen of a new machine for the shell",
   "repository": {
@@ -14,7 +14,7 @@
     "@angular/core": "^21.2.0",
     "@angular/forms": "^21.2.0",
     "@globalart/keel": "workspace:^",
-    "@globalart/phoenix-ui": "0.11.1",
+    "@globalart/phoenix-ui": "0.11.2",
     "rxjs": "^7.8.0"
   },
   "dependencies": {

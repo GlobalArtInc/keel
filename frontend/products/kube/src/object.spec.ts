@@ -17,7 +17,6 @@ import {
   KeelNavigation,
   KeelTasks,
 } from '@globalart/keel/renderer';
-import { KEEL_TERMINAL_ENGINE } from '@globalart/keel/terminal';
 import { KeelMockClient, errorEnvelope } from '@globalart/keel/testing';
 import {
   PhxConfirmService,
@@ -25,6 +24,7 @@ import {
   providePhoenixIcons,
   type PhxConfirmRef,
 } from '@globalart/phoenix-ui';
+import { PHX_TERMINAL_ENGINE } from '@globalart/phoenix-ui/terminal';
 import { Subject } from 'rxjs';
 import {
   KIND_LISTS,
@@ -145,7 +145,7 @@ async function render(
     providers: [
       providePhoenixIcons(),
       provideRouter([]),
-      { provide: KEEL_TERMINAL_ENGINE, useValue: () => new Promise<never>(() => undefined) },
+      { provide: PHX_TERMINAL_ENGINE, useValue: () => new Promise<never>(() => undefined) },
       { provide: KEEL_READY_PROBE, useValue: () => Promise.resolve(true) },
       {
         provide: KEEL_WEB_SOCKET,
@@ -1049,11 +1049,11 @@ describe('the page of an object', () => {
     expect(client.callsOf(POD_TERMINAL).map((call) => call.params)).toEqual([
       { id: POD.object, container: 'checkout', shell: 'auto', columns: 80, rows: 24 },
     ]);
-    const terminal = find('keel-terminal');
+    const terminal = find('phx-terminal');
     await openTab(0);
     expect(screen.unsaved()).toBe(true);
     await openTab(TERMINAL_TAB);
-    expect(find('keel-terminal')).toBe(terminal);
+    expect(find('phx-terminal')).toBe(terminal);
     expect(dialled[0].closedWith).toEqual([]);
 
     fixture.destroy();
@@ -1071,7 +1071,7 @@ describe('the page of an object', () => {
     await settle(fixture);
 
     expect(text('.failure')).toContain(key);
-    expect(find('keel-terminal')).toBeNull();
+    expect(find('phx-terminal')).toBeNull();
     expect(find('button.open-terminal')).not.toBeNull();
     expect(screen.unsaved()).toBe(false);
     expect(client.callsOf(POD_TERMINAL)).toHaveLength(1);
@@ -1087,7 +1087,7 @@ describe('the page of an object', () => {
     dialled[0].drop(1000, 'done');
     await settle(fixture);
 
-    const again = 'keel-terminal [data-action="retry"]';
+    const again = 'phx-terminal [data-action="retry"]';
     expect(text(again)).toBe('kube.object.view.terminal.open');
     const tab: KubePodTerminalComponent = fixture.debugElement.query(
       By.directive(KubePodTerminalComponent),
@@ -1116,7 +1116,7 @@ describe('the page of an object', () => {
     await settle(fixture);
 
     expect(text('.ending')).toBe(line);
-    expect(find('keel-terminal')).not.toBeNull();
+    expect(find('phx-terminal')).not.toBeNull();
   });
 
   it('asks before the header leaves a page with an open terminal', async () => {

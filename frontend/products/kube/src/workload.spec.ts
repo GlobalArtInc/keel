@@ -584,20 +584,28 @@ describe('the page of a workload', () => {
     jest.useFakeTimers();
 
     client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    const phase = () => {
+      fixture.detectChanges();
+      return fixture.nativeElement
+        .querySelector('phx-log-view [data-phase]')
+        ?.getAttribute('data-phase');
+    };
     client.feed(WORKLOAD_LOG).error(new Error('closed'));
-    fixture.detectChanges();
-    expect(
-      fixture.nativeElement.querySelector('phx-log-view [data-phase]')?.getAttribute('data-phase'),
-    ).toBe('waiting');
-    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(phase()).toBe('live');
     expect(client.streams).toHaveLength(2);
     expect(client.streams[1].params).toMatchObject({ since: '2026-12-25T17:00:00.000Z' });
 
     client.feed(WORKLOAD_LOG).error(new Error('closed'));
-    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
-    expect(client.streams).toHaveLength(2);
+    expect(phase()).toBe('waiting');
     await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
     expect(client.streams).toHaveLength(3);
+
+    client.feed(WORKLOAD_LOG).error(new Error('closed'));
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+    expect(client.streams).toHaveLength(3);
+    await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
+    expect(client.streams).toHaveLength(4);
     jest.useRealTimers();
   });
 

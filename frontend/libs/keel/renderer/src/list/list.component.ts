@@ -88,6 +88,7 @@ import {
   type PhxSortField,
   type PhxStatusValue,
   PhxAgeComponent,
+  phxServiceColumnsWidth,
 } from '@globalart/phoenix-ui';
 import {
   EMPTY,
@@ -123,11 +124,9 @@ import {
 } from '../action/runner';
 import { KeelAside, type KeelAsideRows } from '../aside/aside';
 import {
-  ACTIONS_WIDTH,
   MOBILE_QUERY,
   MOMENT_FORMAT,
   NO_STATUS,
-  SELECT_WIDTH,
   columnsOf,
   emptyWordOf,
   alsoHidden,
@@ -270,7 +269,6 @@ export type CompactRows =
 
 const COMPACT_LOADING: CompactRows = { phase: 'loading' };
 const COMPACT_ACTION_KEY = '__action';
-const TABLE_ACTIONS_WIDTH = 100;
 const COMPACT_ACTION_WIDTH = 120;
 const REFRESH_ITEM = 'refresh';
 const COPY_LINK_ITEM = 'copy-link';
@@ -1597,15 +1595,15 @@ export class KeelListComponent {
     },
     { equal: sameKeys },
   );
-  private readonly serviceWidth = computed(
-    () =>
-      (this.selectable() ? SELECT_WIDTH : 0) +
-      (this.compact() === null
-        ? TABLE_ACTIONS_WIDTH
-        : this.compactAction() === null
-          ? ACTIONS_WIDTH
-          : COMPACT_ACTION_WIDTH),
-  );
+  private readonly serviceWidth = computed(() => {
+    const selectable = this.selectable();
+    if (this.compact() === null) {
+      return phxServiceColumnsWidth({ actions: 'pair', selectable });
+    }
+    return this.compactAction() === null
+      ? phxServiceColumnsWidth({ actions: 'one', selectable })
+      : phxServiceColumnsWidth({ selectable }) + COMPACT_ACTION_WIDTH;
+  });
   readonly fitHidden = computed(
     () => {
       if (this.narrow()) {

@@ -299,7 +299,7 @@ const WARNED: readonly string[] = ['violates', 'failed', 'restarting'];
     }
     @media (min-width: 641px) {
       keel-containers-terminal {
-        --keel-terminal-height: clamp(260px, calc(100dvh - 560px), 430px);
+        --phx-terminal-height: clamp(260px, calc(100dvh - 560px), 430px);
       }
     }
   `,
