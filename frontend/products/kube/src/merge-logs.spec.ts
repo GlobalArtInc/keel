@@ -1,5 +1,5 @@
-import type { KeelLogLine } from '@globalart/keel/log';
 import type { LogLine } from '@globalart/keel/meta';
+import type { PhxLogLine } from '@globalart/phoenix-ui/log';
 import { BehaviorSubject, Subject, type Subscription } from 'rxjs';
 import { RECONNECT_MIN_MS, followLog, type LogPhase } from './workload/follow-log';
 import { podLabels } from './workload/format';
@@ -19,11 +19,11 @@ import {
 interface Pod {
   name: string;
   report: MergedReport;
-  lines: Subject<KeelLogLine>;
+  lines: Subject<PhxLogLine>;
 }
 
-function at(second: number, text: string): KeelLogLine {
-  return { time: `2026-12-25T17:00:0${second}Z`, text };
+function at(second: number, text: string): PhxLogLine {
+  return { at: `2026-12-25T17:00:0${second}Z`, text };
 }
 
 function merge(names: string[], limit = STREAMS_MAX) {
@@ -35,7 +35,7 @@ function merge(names: string[], limit = STREAMS_MAX) {
   const subscription: Subscription = mergeLogs(
     pods,
     (name) => (report) => {
-      const lines = new Subject<KeelLogLine>();
+      const lines = new Subject<PhxLogLine>();
       opened.push({ name, report, lines });
       report.phase('live');
       return lines;
@@ -62,7 +62,7 @@ describe('the merged log of pods', () => {
     const { pod, batches } = merge(['shop-api-a1', 'shop-api-b2']);
 
     pod('shop-api-a1').lines.next(at(3, 'third'));
-    pod('shop-api-a1').lines.next({ time: null, text: 'its tail' });
+    pod('shop-api-a1').lines.next({ at: null, text: 'its tail' });
     jest.advanceTimersByTime(QUIET_MS - 1);
     pod('shop-api-b2').lines.next(at(1, 'first'));
     pod('shop-api-b2').lines.next(at(3, 'same moment'));

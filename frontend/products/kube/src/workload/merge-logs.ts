@@ -1,4 +1,4 @@
-import type { KeelLogLine } from '@globalart/keel/log';
+import type { PhxLogLine } from '@globalart/phoenix-ui/log';
 import { Observable, Subscription } from 'rxjs';
 import type { LogPhase } from './follow-log';
 import { podLabels } from './format';
@@ -19,7 +19,7 @@ export interface MergedReport {
   note(text: string | null): void;
 }
 
-export type MergedFeed = (report: MergedReport) => Observable<KeelLogLine>;
+export type MergedFeed = (report: MergedReport) => Observable<PhxLogLine>;
 
 export interface MergedState {
   phase: LogPhase;
@@ -44,7 +44,7 @@ interface Followed {
 
 interface Held {
   at: number;
-  line: KeelLogLine;
+  line: PhxLogLine;
 }
 
 type Timer = ReturnType<typeof setTimeout> | undefined;
@@ -76,8 +76,8 @@ export function mergeLogs(
   pods$: Observable<readonly string[]>,
   open: (pod: string, streams: number) => MergedFeed,
   host: MergeHost,
-): Observable<readonly KeelLogLine[]> {
-  return new Observable<readonly KeelLogLine[]>((subscriber) => {
+): Observable<readonly PhxLogLine[]> {
+  return new Observable<readonly PhxLogLine[]>((subscriber) => {
     const followed = new Map<string, Followed>();
     const names = new Set<string>();
     let listed: readonly string[] = [];
@@ -113,9 +113,9 @@ export function mergeLogs(
       }
     };
 
-    const take = (stream: Followed, line: KeelLogLine): void => {
-      if (line.time) {
-        stream.time = new Date(line.time).getTime() || stream.time;
+    const take = (stream: Followed, line: PhxLogLine): void => {
+      if (line.at) {
+        stream.time = new Date(line.at).getTime() || stream.time;
       }
       held.push({ at: stream.time, line });
       stream.answered = true;

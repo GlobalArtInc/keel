@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { TestBed, fakeAsync, tick, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Router, provideRouter } from '@angular/router';
-import { KeelClient, KeelEvents, KeelI18n, type CallOptions } from '@globalart/keel/client';
+import {
+  KeelClient,
+  KeelDates,
+  KeelEvents,
+  KeelI18n,
+  type CallOptions,
+} from '@globalart/keel/client';
 import type {
   CallError,
   Descriptor,
@@ -580,7 +587,7 @@ describe('the page of a workload', () => {
     client.feed(WORKLOAD_LOG).error(new Error('closed'));
     fixture.detectChanges();
     expect(
-      fixture.nativeElement.querySelector('keel-log [data-phase]')?.getAttribute('data-phase'),
+      fixture.nativeElement.querySelector('phx-log-view [data-phase]')?.getAttribute('data-phase'),
     ).toBe('waiting');
     await jest.advanceTimersByTimeAsync(RECONNECT_MIN_MS);
     expect(client.streams).toHaveLength(2);
@@ -625,6 +632,28 @@ describe('the page of a workload', () => {
     jest.useRealTimers();
   });
 
+  it('draws the log in the time zone of the person and reads a chosen period', async () => {
+    const { client, screen, fixture, find } = await render(ONE_POD);
+    jest.spyOn(TestBed.inject(KeelDates), 'zone').mockReturnValue('Asia/Tokyo');
+    screen.selectTab(2);
+    await settle(fixture);
+    const drawn = async () => {
+      await new Promise((done) => setTimeout(done, 50));
+      await settle(fixture);
+    };
+
+    client.feed(WORKLOAD_LOG).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    await drawn();
+    expect(find('phx-log-view .log__time')?.textContent).toBe('02:00:00');
+
+    fixture.debugElement
+      .query(By.css('phx-select.log__period'))
+      .triggerEventHandler('change', 'hour');
+    await drawn();
+    expect(client.streams).toHaveLength(2);
+    expect(client.streams[1].params).toMatchObject({ since: expect.any(String) });
+  });
+
   it('draws a line of the cluster as text', async () => {
     const { client, screen, fixture, element } = await render(ONE_POD);
     screen.selectTab(2);
@@ -636,8 +665,8 @@ describe('the page of a workload', () => {
     await new Promise((done) => setTimeout(done, 50));
     await settle(fixture);
 
-    expect(element.querySelector('keel-log img')).toBeNull();
-    expect(element.querySelector('keel-log .text')?.textContent).toContain('<img src=x');
+    expect(element.querySelector('phx-log-view img')).toBeNull();
+    expect(element.querySelector('phx-log-view .log__text')?.textContent).toContain('<img src=x');
   });
 
   it('follows every pod from the start and keeps that choice when one is left', async () => {

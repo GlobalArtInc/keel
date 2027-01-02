@@ -6,6 +6,7 @@ import {
   KEEL_READY_PROBE,
   KEEL_WEB_SOCKET,
   KeelClient,
+  KeelDates,
   KeelEvents,
   KeelRestart,
 } from '@globalart/keel/client';
@@ -253,8 +254,8 @@ async function openLog(first: ContainerPage = HEALTHY, later: ContainerPage[] = 
   const page = await render(first, true, later);
   page.fixture.componentInstance.selectTab(1);
   await settle(page.fixture);
-  const rows = () => [...page.element.querySelectorAll('keel-log .row')];
-  const phase = () => page.find('keel-log [data-phase]')?.getAttribute('data-phase');
+  const rows = () => [...page.element.querySelectorAll('phx-log-view .log__row')];
+  const phase = () => page.find('phx-log-view [data-phase]')?.getAttribute('data-phase');
   const drawn = async () => {
     await new Promise((done) => setTimeout(done, 50));
     await settle(page.fixture);
@@ -443,10 +444,10 @@ describe('the page of a container', () => {
     client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:01Z', level: 'error', text: 'boom' });
     await drawn();
     expect(rows()).toHaveLength(2);
-    expect(rows()[0].classList).not.toContain('row_error');
-    expect(rows()[1].classList).toContain('row_error');
+    expect(rows()[0].classList).not.toContain('log__row_error');
+    expect(rows()[1].classList).toContain('log__row_error');
 
-    find('keel-log [data-action="pause"]')?.click();
+    find('phx-log-view [data-action="pause"]')?.click();
     client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:02Z', level: 'info', text: 'two' });
     await drawn();
     expect(rows()).toHaveLength(2);
@@ -480,7 +481,7 @@ describe('the page of a container', () => {
     fixture.detectChanges();
 
     expect(phase()).toBe('ended');
-    expect(find('keel-log [data-action="retry"]')).toBeNull();
+    expect(find('phx-log-view [data-action="retry"]')).toBeNull();
     expect(client.streams).toHaveLength(1);
   });
 
@@ -488,7 +489,7 @@ describe('the page of a container', () => {
     const { client, find, phase, drawn } = await openLog();
     client.feed(CONTAINER_LOGS).complete();
     await drawn();
-    find('keel-log [data-action="retry"]')?.click();
+    find('phx-log-view [data-action="retry"]')?.click();
     await drawn();
 
     expect(client.streams).toHaveLength(2);
@@ -503,7 +504,7 @@ describe('the page of a container', () => {
     ]);
     client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
     await drawn();
-    find('keel-log [data-action="pause"]')?.click();
+    find('phx-log-view [data-action="pause"]')?.click();
     client.feed(CONTAINER_LOGS).complete();
     fixture.componentInstance.refresh();
     await drawn();
@@ -521,7 +522,7 @@ describe('the page of a container', () => {
     await drawn();
     expect(rows()).toHaveLength(1);
 
-    find('keel-log [data-action="pause"]')?.click();
+    find('phx-log-view [data-action="pause"]')?.click();
     await drawn();
     expect(rows()).toHaveLength(2);
   });
@@ -554,15 +555,37 @@ describe('the page of a container', () => {
     const { client, find, drawn } = await openLog();
     client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
     await drawn();
-    expect(find('keel-log .levels')).toBeNull();
+    expect(find('phx-log-view .log__levels')).toBeNull();
 
     client.feed(CONTAINER_LOGS).next({ at: '2026-12-25T17:00:01Z', level: 'error', text: 'boom' });
     await drawn();
-    const choices = [...(find('keel-log .levels')?.querySelectorAll('[role="radio"]') ?? [])];
-    expect(choices.map((choice) => choice.textContent?.trim())).toEqual([
-      'keel.log.level.all',
-      'keel.log.level.error',
-    ]);
+    const choices = [
+      ...(find('phx-log-view .log__levels')?.querySelectorAll('[role="radio"]') ?? []),
+    ];
+    expect(choices.map((choice) => choice.textContent?.trim())).toEqual(['All levels', 'Errors']);
+  });
+
+  it('draws the log in the time zone of the person and reads a chosen period', async () => {
+    const page = await render(HEALTHY);
+    jest.spyOn(TestBed.inject(KeelDates), 'zone').mockReturnValue('Asia/Tokyo');
+    page.fixture.componentInstance.selectTab(1);
+    await settle(page.fixture);
+    const drawn = async () => {
+      await new Promise((done) => setTimeout(done, 50));
+      await settle(page.fixture);
+    };
+
+    page.client
+      .feed(CONTAINER_LOGS)
+      .next({ at: '2026-12-25T17:00:00Z', level: 'info', text: 'one' });
+    await drawn();
+    expect(page.find('phx-log-view .log__time')?.textContent).toBe('02:00:00');
+
+    page.fixture.debugElement
+      .query(By.css('phx-select.log__period'))
+      .triggerEventHandler('change', 'hour');
+    await drawn();
+    expect(page.client.streams[1].params).toEqual({ id: HEALTHY.id, since: expect.any(String) });
   });
 
   it('keeps the card of addresses as it was without the function of publications', async () => {
