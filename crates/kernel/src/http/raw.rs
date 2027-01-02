@@ -13,7 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures::StreamExt;
 use keel_sdk::multipart::{PARAMS_LIMIT, PARAMS_PART};
-use keel_sdk::system::{Endpoint, EndpointMethod, EndpointRequest};
+use keel_sdk::system::{Credential, Endpoint, EndpointMethod, EndpointRequest};
 use keel_sdk::{Download, KeelError};
 use keel_types::{ErrorCode, FieldError, FileAttrs, Kind, Level};
 use serde_json::{Map, Value};
@@ -29,6 +29,7 @@ use crate::dispatcher::{Plan, RAW_PREFIX, file_encoding, file_too_large, file_ty
 use crate::registry::Function;
 
 const NO_STORE: &str = "no-store";
+const JSON: &str = "application/json";
 const OCTET_STREAM: &str = "application/octet-stream";
 pub(super) const MULTIPART: &str = "multipart/form-data";
 
@@ -336,19 +337,16 @@ async fn multipart(request: Request, function: &Function) -> Result<Value, KeelE
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .eq_ignore_ascii_case(MULTIPART)
-        });
+        .is_some_and(|value| is_of(value, MULTIPART));
     if !is_multipart {
         return Err(
             KeelError::validation(BODY_NOT_MULTIPART_KEY).param("function", function.name())
         );
     }
+    let by_token = matches!(
+        auth::credential(request.headers()),
+        Some(Credential::Bearer(_))
+    );
     let (parts, body) = request.into_parts();
     let bytes = collect(body, limit).await?;
     let request = Request::from_parts(parts, Body::from(bytes));
@@ -364,6 +362,9 @@ async fn multipart(request: Request, function: &Function) -> Result<Value, KeelE
         }
         seen_parts.push(name.clone());
         if name == PARAMS_PART {
+            if !by_token && field.content_type().is_none_or(|kind| !is_of(kind, JSON)) {
+                return Err(KeelError::forbidden("keel.error.cross_site"));
+            }
             let bytes = read_part(field, PARAMS_LIMIT as u64)
                 .await?
                 .ok_or_else(|| {
@@ -399,6 +400,13 @@ async fn multipart(request: Request, function: &Function) -> Result<Value, KeelE
         params.insert(name, Value::String(value));
     }
     Ok(Value::Object(params))
+}
+
+fn is_of(value: &str, kind: &str) -> bool {
+    value
+        .split(';')
+        .next()
+        .is_some_and(|essence| essence.trim().eq_ignore_ascii_case(kind))
 }
 
 async fn collect(body: Body, limit: u64) -> Result<Vec<u8>, KeelError> {

@@ -2046,6 +2046,10 @@ async fn sent(bench: &Bench, path: &str, headers: &[(&str, &str)]) -> Answer {
     } else {
         Vec::new()
     };
+    sent_with(bench, path, headers, body).await
+}
+
+async fn sent_with(bench: &Bench, path: &str, headers: &[(&str, &str)], body: Vec<u8>) -> Answer {
     let mut request = Request::post(path);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -2067,6 +2071,7 @@ async fn a_post_a_page_sends_without_a_script_runs_nothing_on_a_session_or_witho
         (RING, vec![("content-type", "application/csp-report")]),
         (RING, vec![("content-type", "application/reports+json")]),
         (RING, vec![plain]),
+        (RING, vec![("content-type", "text/ping")]),
         (
             RING,
             vec![("content-type", "application/x-www-form-urlencoded")],
@@ -2090,6 +2095,67 @@ async fn a_post_a_page_sends_without_a_script_runs_nothing_on_a_session_or_witho
             assert_eq!(answer.key(), "keel.error.cross_site", "{case}");
             assert!(!has_run(&answer), "{case}");
         }
+    }
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn an_upload_on_a_session_names_the_json_of_its_parameters_and_one_on_a_token_need_not() {
+    let bench = desk().await;
+    let session = format!("{SESSION_COOKIE}={}", user());
+    let token = format!("Bearer {}", user());
+    let form = format!("multipart/form-data; boundary={UPLOAD_BOUNDARY}");
+    let text = UploadPart::new("text", "note.txt", "text/plain", b"kept");
+    let typed = String::from_utf8(multipart_body(&json!({}), &[text])).expect("text");
+    let json = "Content-Type: application/json\r\n";
+    assert!(typed.contains(json));
+    for kind in ["", "Content-Type: text/plain\r\n"] {
+        let body = typed.replacen(json, kind, 1).into_bytes();
+        let files = ("content-type", form.as_str());
+        let cookie = [files, (COOKIE.as_str(), session.as_str())];
+        let refused = sent_with(&bench, KEEP, &cookie, body.clone()).await;
+        let case = format!("{kind:?}: {}", refused.body);
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{case}");
+        assert_eq!(refused.key(), "keel.error.cross_site", "{case}");
+        assert!(!has_run(&refused), "{case}");
+        let bearer = [files, (AUTHORIZATION.as_str(), token.as_str())];
+        let kept = sent_with(&bench, KEEP, &bearer, body).await;
+        assert_eq!(kept.status, StatusCode::OK, "{kind:?}: {}", kept.body);
+        assert!(has_run(&kept), "{kind:?}");
+    }
+    bench.finish().await;
+}
+
+#[tokio::test]
+async fn an_empty_token_leaves_a_session_to_its_rules_and_an_unknown_one_never_falls_back_to_it() {
+    let bench = desk().await;
+    let session = format!("{SESSION_COOKIE}={}", user());
+    for (token, kind, status, key) in [
+        ("Bearer ", "text/plain", 403, Some("keel.error.cross_site")),
+        ("Bearer ", "application/json", 200, None),
+        (
+            "Bearer junk",
+            "text/plain",
+            401,
+            Some("keel.error.unauthenticated"),
+        ),
+        (
+            "Bearer junk",
+            "application/json",
+            401,
+            Some("keel.error.unauthenticated"),
+        ),
+    ] {
+        let headers = [
+            (AUTHORIZATION.as_str(), token),
+            (COOKIE.as_str(), session.as_str()),
+            ("content-type", kind),
+        ];
+        let answer = sent(&bench, RING, &headers).await;
+        let case = format!("{token:?} {kind}: {}", answer.body);
+        assert_eq!(answer.status.as_u16(), status, "{case}");
+        assert_eq!(answer.body["error"]["key"].as_str(), key, "{case}");
+        assert_eq!(has_run(&answer), key.is_none(), "{case}");
     }
     bench.finish().await;
 }

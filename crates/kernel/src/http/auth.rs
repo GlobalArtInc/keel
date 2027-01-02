@@ -77,10 +77,11 @@ const NAVIGATE: &str = "navigate";
 const NO_CORS: &str = "no-cors";
 const DOCUMENT: &str = "document";
 const REPORT: &str = "report";
-const UNSCRIPTED_TYPES: [&str; 4] = [
+const UNSCRIPTED_TYPES: [&str; 5] = [
     "application/csp-report",
     "application/reports+json",
     "application/x-www-form-urlencoded",
+    "text/ping",
     "text/plain",
 ];
 const BEARER: &str = "bearer ";
