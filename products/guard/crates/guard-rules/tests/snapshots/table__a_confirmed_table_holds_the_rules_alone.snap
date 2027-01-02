@@ -45,6 +45,7 @@ table inet keel_guard {
         ip6 saddr { ::/1, 8000::/1 } tcp dport { 8082, 8084-8086 } accept
         ip saddr { 192.0.2.20/32 } tcp dport { 8083 } accept
         ip6 saddr { 2001:db8::20/128 } tcp dport { 8083 } accept
+        tcp dport { 1501 } accept
         drop
     }
 }
