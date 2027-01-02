@@ -7,7 +7,7 @@ use keel::sdk::system::PrincipalSource;
 
 use crate::listing::NODE_OPTIONS;
 use crate::machine;
-use crate::view::{About, Words, is_admin, not_found, reached, within_transaction};
+use crate::view::{About, Words, is_admin, not_found, remembered, within_transaction};
 
 pub(crate) const EVENTS: &str = "vm.machine.events";
 pub(crate) const MACHINE_SCOPE: &str = "machine_id";
@@ -185,7 +185,7 @@ impl ListSource for Events {
     async fn fetch(&self, call: &Call<ListQuery>, spec: &ListSpec) -> Result<Page<EventRow>> {
         let asked = call.params().scope.get(MACHINE_SCOPE);
         let machine = asked.and_then(Value::as_str).ok_or_else(not_found)?;
-        let machine = reached(call, machine).await?;
+        let machine = remembered(call, machine).await?;
         let select = call
             .account_scope()
             .apply(row::Entity::find())

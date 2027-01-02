@@ -519,9 +519,10 @@ async fn a_deleted_machine_frees_the_limits_and_its_mac_and_keeps_its_name_and_h
     machine(&harness, account, Machine::default()).await;
     execute(&harness, same_mac).await;
     assert_eq!(listed(&harness, Who::Admin, json!({})).await.len(), 1);
-    let card = harness.call(Who::Admin, GET, json!({ "id": id })).await;
-    assert_eq!(data(&card)["name"], json!("web"));
-    assert!(!data(&card)["deletedAt"].is_null());
+    for who in [Who::A1, Who::Reseller, Who::Admin] {
+        let card = harness.call(who, GET, json!({ "id": id })).await;
+        assert_eq!(refusal(&card).code, ErrorCode::NotFound, "{who:?}");
+    }
     let history = events(&harness, Who::Admin, &id.to_string()).await;
     assert_eq!(data(&history)["heading"], json!("web"));
     assert_eq!(data(&history)["data"][0]["kind"], json!("created"));

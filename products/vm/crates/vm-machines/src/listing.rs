@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use keel::prelude::*;
 use keel::sdk::escape_like;
@@ -26,6 +26,7 @@ use crate::{disk, interface, interface_address, machine, power};
 pub(crate) const LIST: &str = "vm.machine.list";
 pub(crate) const NODE_OPTIONS: &str = "vm.machine.node.options";
 const OPTIONS: &str = "vm.machine.options";
+pub(crate) const ACCOUNT_DELETED: &str = "keel.account.deleted";
 const ACCOUNTS: &str = "keel.account.options";
 const CLUSTER_COLUMN: &str = "vm.machine.column.cluster";
 const FOOTER: &str = "vm.machine.text.total";
@@ -44,6 +45,8 @@ const SHOWN: &str =
     r#"CASE WHEN "vm_machine"."hold" THEN 'suspended' ELSE "vm_machine"."state" END"#;
 const DISKS: &str = r#"(SELECT COALESCE(SUM("vm_disk"."size_mib"), 0) FROM "vm_disk"
     WHERE "vm_disk"."machine_id" = "vm_machine"."id")"#;
+const HAS_NO_OWNER: &str = r#"NOT EXISTS (SELECT 1 FROM "keel_account" "own"
+    WHERE "own"."id" = "vm_machine"."account_id")"#;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(crate = "keel::sdk::serde", rename_all = "camelCase")]
@@ -66,6 +69,7 @@ struct MachineRow {
     account_id: Option<String>,
     operation: Option<Going>,
     left_off: Option<LeftOff>,
+    owner_gone: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -226,6 +230,19 @@ async fn disks(db: &Db, machines: &[&str]) -> Result<HashMap<String, i64>> {
         .collect())
 }
 
+async fn without_an_owner(db: &Db, machines: &[&str]) -> Result<HashSet<String>> {
+    Ok(machine::Entity::find()
+        .select_only()
+        .column(machine::Column::Id)
+        .filter(machine::Column::Id.is_in(machines.iter().copied()))
+        .filter(Expr::cust(HAS_NO_OWNER))
+        .into_tuple::<String>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
 fn told(open: &row::Model) -> Result<Going> {
     Ok(Going {
         kind: open.kind()?,
@@ -256,6 +273,7 @@ async fn page(call: &Call<ListQuery>) -> Result<Page<MachineRow>> {
     let disks = disks(db, &ids).await?;
     let cards = cards(db, &ids).await?;
     let going = operation::open_of(db, &ids).await?;
+    let ownerless = without_an_owner(db, &ids).await?;
     let systems = systems(call, &machines).await?;
     let clusters: HashMap<String, String> = if is_admin(call) || machines.is_empty() {
         HashMap::new()
@@ -293,6 +311,7 @@ async fn page(call: &Call<ListQuery>) -> Result<Page<MachineRow>> {
                 account_id: (level >= Level::Reseller).then(|| machine.account_id.clone()),
                 operation: open.map(told).transpose()?,
                 left_off: LeftOff::of(machine, open),
+                owner_gone: ownerless.contains(&machine.id),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -338,6 +357,7 @@ pub(crate) fn list() -> FunctionDef {
             .column(
                 Column::new(NAME, ColumnType::Link)
                     .to(GET, [("id", "$id")])
+                    .plain_if("ownerGone")
                     .sortable()
                     .primary(),
             )
@@ -409,11 +429,11 @@ pub(crate) fn list() -> FunctionDef {
             .action(
                 delete_action()
                     .params([("id", "$id")])
-                    .hidden_if(CANNOT_DELETE),
+                    .hidden_if(&format!("ownerGone || {CANNOT_DELETE}")),
             )
             .row_actions(["start", "restart", "shutdown", "stop", "history", "delete"])
             .empty("vm.machine.empty", Some("create"))
-            .invalidate_on(["vm.machine.*"]))
+            .invalidate_on(["vm.machine.*", ACCOUNT_DELETED]))
         .default_sort(NAME, SortDir::Asc)
         .handler(|call: Call<ListQuery>| async move { page(&call).await })
 }

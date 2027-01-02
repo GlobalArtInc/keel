@@ -469,7 +469,8 @@
       }
     ],
     "invalidate_on": [
-      "vm.machine.*"
+      "vm.machine.*",
+      "keel.account.deleted"
     ],
     "after": {
       "function": "vm.machine.list"

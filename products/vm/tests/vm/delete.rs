@@ -124,7 +124,12 @@ async fn a_machine_on_or_off_is_deleted_and_leaves_the_node_and_the_limits_free(
         for op in BACK {
             assert_eq!(calls(node, op), gone + 1, "{op}");
         }
-        for (who, function) in [(Who::A1, GET), (Who::A1, DELETE), (Who::Admin, DELETE)] {
+        for (who, function) in [
+            (Who::A1, GET),
+            (Who::A1, DELETE),
+            (Who::Admin, GET),
+            (Who::Admin, DELETE),
+        ] {
             let reply = site.asks(who, function, machine).await;
             assert_eq!(error(&reply).code, ErrorCode::NotFound, "{function}");
         }

@@ -10,7 +10,7 @@ use keel_vm_nodes::api::NodeDirectory;
 
 use crate::close::CANCEL;
 use crate::delete::{CANNOT_DELETE, delete_action};
-use crate::listing::LIST;
+use crate::listing::{ACCOUNT_DELETED, LIST};
 use crate::operation::{self, OperationKind, Stage};
 use crate::power::{CANNOT_START, CANNOT_STOP, IS_NOT_UP, LeftOff};
 use crate::protect::{CANNOT_PROTECT, CANNOT_UNPROTECT, protect_action, unprotect_action};
@@ -282,7 +282,7 @@ pub(crate) fn get() -> FunctionDef {
         .owned::<machine::Entity>()
         .key("id")
         .ui(ObjectScreen::new("vm.machine.get.title")
-            .invalidate_on(["vm.machine.*"])
+            .invalidate_on(["vm.machine.*", ACCOUNT_DELETED])
             .after(LIST)
             .action(
                 power::start_action()

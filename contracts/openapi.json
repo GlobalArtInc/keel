@@ -94711,6 +94711,9 @@
                 "type": "null"
               }
             ]
+          },
+          "ownerGone": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -94719,7 +94722,8 @@
           "state",
           "vcpu",
           "memory",
-          "disk"
+          "disk",
+          "ownerGone"
         ]
       },
       "VmMachineSource": {

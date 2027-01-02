@@ -12,7 +12,7 @@ use crate::create::{Site, error};
 use crate::power::{LIST, START, STOP};
 use crate::run::RUNNING;
 use crate::support::{data, eventually, execute, rows};
-use crate::undo::{held_at, meet_at_the_operation};
+use crate::undo::{GET, held_at, meet_at_the_operation};
 
 pub const SUSPEND: &str = "keel.account.suspend";
 const RESUME: &str = "keel.account.resume";
@@ -172,6 +172,9 @@ async fn an_account_goes_while_the_node_is_silent_and_its_machines_go_when_the_n
     assert_eq!(site.row(ADDRESSES).await, "bound,reserved");
     let list = site.stand.panel.call(Who::Admin, LIST, json!({})).await;
     let listed = data(&list)["data"].as_array().expect("machines");
+    assert!(listed.iter().all(|row| row["ownerGone"] == json!(true)));
+    let card = site.asks(Who::Admin, GET, machine).await;
+    assert_eq!(error(&card).code, ErrorCode::NotFound);
     let listed: BTreeSet<&str> = listed
         .iter()
         .filter_map(|row| row["name"].as_str())

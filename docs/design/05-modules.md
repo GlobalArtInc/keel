@@ -3602,7 +3602,9 @@ node refused to take a creation back. Only a `delete` the node refuses is not fo
 The account goes right after it, and its limits with it. The machines keep its number until the node confirms, as in
 any deletion, and so do their addresses; an administrator finds them in the list meanwhile. The card of such a machine
 and another `vm.machine.delete` of it answer `keel.error.not_found`, since the kernel lets nobody reach a row by its
-number once its account is gone, so what the node refuses for good stays in `error` with its address.
+number once its account is gone, so what the node refuses for good stays in `error` with its address. The row of such a
+machine has `ownerGone`: its name is no link and it offers no deletion, only the history. The list and the card are read
+again on `keel.account.deleted`, so a card that is open at that moment goes to the list.
 
 A start and a stop never go back: a machine that exists keeps its disk, its card and its addresses whatever the node says.
 A refusal of the node ends the operation as `failed` with the reason in the history, and the machine is then meant to be off, unless
@@ -3641,8 +3643,10 @@ in a day, the addresses, and the place in the limits that is freed once the node
 the root account, which has no limits. The person types the name of the machine, in the list and on the card.
 
 The card follows `vm.machine.*`, so it shows every change of the state without being reloaded; the steps inside one
-operation emit no event and are seen at its end. It declares the list as `ui.after`: whoever no longer finds the machine
-once it is deleted, a client or a reseller, is taken there, while an administrator keeps the card with `deletedAt`.
+operation emit no event and are seen at its end. It declares the list as `ui.after`: a deleted machine is not found any
+more, by an administrator either, and whoever has its card open is taken there. Only a creation that failed or was
+cancelled keeps its card, which says why. The history of a deleted machine is still told to an administrator who asks
+for it by the number of the machine.
 
 A step the node refuses for good ends the deletion as `failed`, and the machine is in `error` with all it holds, the
 limits and the addresses too. The reason is `vm.machine.error.still_on` when the machine may run, and the refusal of the
