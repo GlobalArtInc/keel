@@ -61,8 +61,6 @@ export const CELL_EDIT_TYPES: readonly ColumnType[] = ['status', 'number', 'text
 
 export const PRIMARY_MIN_WIDTH = 220;
 export const WRAPPED_MIN_WIDTH = 360;
-export const SELECT_WIDTH = 46;
-export const ACTIONS_WIDTH = 56;
 export const MOBILE_QUERY = '(max-width: 640px)';
 export const TEXT_MIN_WIDTH = 120;
 export const TEXT_MAX_NEED = 480;
