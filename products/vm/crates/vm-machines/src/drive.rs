@@ -34,11 +34,11 @@ use keel_vm_nodes::api::{NodeDirectory, Nodes, Remote};
 use crate::close::{ORDER, disordered};
 use crate::config::MachineConfig;
 use crate::numbers::{BackNumbers, Numbers, PowerNumbers};
-use crate::operation::{self, OperationKind, Stage, row};
+use crate::operation::{self, GUEST_SILENT, OperationKind, Stage, row};
 use crate::power::{OFF, ban};
 use crate::record::{Answer, CHANGE, Change, IO, OperationChange, Power, Verdict};
 use crate::state::State;
-use crate::view::cards;
+use crate::view::{cards, not_found};
 use crate::{disk, machine, secret};
 
 const DETACHED: &str = "vm.machine.error.detached";
@@ -54,7 +54,6 @@ const NOT_STARTED: &str = "vm.machine.error.refused";
 const EXISTS: &str = "host.error.exists";
 const NOT_FOUND: &str = "host.error.not_found";
 const UNAVAILABLE: &str = "host.error.unavailable";
-const GUEST_SILENT: &str = "vm.machine.error.guest_silent";
 const NO_STORAGE: &str = "vm.image.error.storage";
 const UNAVAILABLE_LIMIT: usize = 10;
 const DAMAGED_LIMIT: usize = 2;
@@ -312,6 +311,14 @@ impl Links {
                 detail,
             }),
         )
+    }
+
+    async fn is_unknown(&self, machine: &Id) -> Result<bool> {
+        let found = machine::Entity::find_by_id(machine.to_string())
+            .one(&self.db)
+            .await?;
+        let machine = found.ok_or_else(not_found)?;
+        Ok(machine.state == State::Unknown.as_str())
     }
 
     async fn change(&self, operation: Id, request: &str, change: Change) -> Result<Verdict> {
@@ -770,7 +777,7 @@ impl Drive<'_> {
 
     async fn start(&self, numbers: &PowerNumbers) -> Step<()> {
         let (net, start) = (self.args(numbers.net), self.args(numbers.start));
-        let mut is_unknown = self.is_unknown;
+        let mut is_unknown = self.links.is_unknown(&self.machine).await?;
         let mut tries = Tries::default();
         loop {
             let ruled: Result<()> = self.attended(self.remote.op(NET_APPLY, &net)).await?;

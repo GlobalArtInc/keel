@@ -12,6 +12,7 @@ use keel_vm_agent::testing::{Break, FakeHypervisor, HypervisorCall};
 use crate::advance::calls;
 use crate::autostart::WORK_AGAIN;
 use crate::create::Site;
+use crate::lifecycle::{SUSPEND, untold_suspension};
 use crate::observe::{DOUBT, ON};
 use crate::power::{START, STOP};
 use crate::support::{data, eventually, execute};
@@ -22,6 +23,7 @@ const PREVIEW: &str = "vm.machine.restart.preview";
 const GUEST_SILENT: &str = "vm.machine.error.guest_silent";
 const OFF: &str = "vm.machine.error.off";
 const HELD: &str = "vm.machine.error.held";
+const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
 const HOLD: &str = "UPDATE vm_machine SET hold = TRUE";
 const OTHER_SIZE: &str = "UPDATE vm_machine SET restart_needed = TRUE";
 const NEEDS_IT: &str = "SELECT restart_needed::text FROM vm_machine";
@@ -120,6 +122,31 @@ async fn a_guest_that_does_not_answer_in_time_keeps_its_power_and_what_its_machi
 }
 
 #[tokio::test]
+async fn a_guest_that_goes_off_too_late_for_its_restart_leaves_a_machine_that_is_meant_to_run() {
+    for (function, kind, want) in [
+        (SHUTDOWN, "shutdown", "stopped"),
+        (RESTART, "restart", "running"),
+    ] {
+        let site = Site::roomy().await;
+        let machine = site.runs_in_state(OTHER_SIZE).await;
+        site.waits_for_the_guest(function, machine).await;
+        let clock = site.stand.panel.clock();
+        clock.advance(TimeDelta::seconds(PATIENCE));
+        let operations =
+            format!("create done start -, {kind} failed shutdown {GUEST_SILENT} | created,started");
+        site.comes_to(machine, &format!("running running | {operations},failed"))
+            .await;
+
+        site.goes_off(machine, DomainReason::Guest);
+        site.stand.looked().await;
+        assert_eq!(site.row(NEEDS_IT).await, "false");
+        site.stand.runs_for(DOUBT).await;
+        let off = format!("stopped {want} | {operations},failed,stopped");
+        assert_eq!(site.power(machine).await, off);
+    }
+}
+
+#[tokio::test]
 async fn a_node_silent_past_the_time_of_the_guest_is_waited_for_and_then_believed() {
     for is_off in [true, false] {
         let site = Site::roomy().await;
@@ -161,6 +188,65 @@ async fn a_stop_while_the_guest_is_waited_for_takes_the_power_at_once() {
         assert!(!site.is_on(machine));
         assert_eq!(site.told_about_the_power(), [1, 0, 0, 1, 1]);
     }
+}
+
+#[tokio::test]
+async fn a_suspension_while_the_guest_is_waited_for_takes_the_power_at_once() {
+    for (function, kind) in [(SHUTDOWN, "shutdown"), (RESTART, "restart")] {
+        let site = Site::roomy().await;
+        let machine = site.runs_in_state(OTHER_SIZE).await;
+        site.waits_for_the_guest(function, machine).await;
+        let account = site.stand.panel.fixtures().accounts.a1;
+        site.switches(SUSPEND, account).await;
+        let off = format!(
+            "stopped stopped | create done start -, {kind} done off - | \
+             created,started,suspended,stopped"
+        );
+        site.comes_to(machine, &off).await;
+        assert!(!site.is_on(machine));
+        assert_eq!(site.told_about_the_power(), [1, 0, 0, 1, 1]);
+    }
+}
+
+#[tokio::test]
+async fn a_restart_banned_while_the_guest_is_waited_for_does_not_start_a_machine_that_went_off() {
+    for is_held in [true, false] {
+        let site = Site::roomy().await;
+        let machine = site.runs_in_state(OTHER_SIZE).await;
+        site.waits_for_the_guest(RESTART, machine).await;
+        let account = site.stand.panel.fixtures().accounts.a1;
+        let (ban, key) = if is_held {
+            (HOLD.to_owned(), HELD)
+        } else {
+            (untold_suspension(account), OUT_OF_SERVICE)
+        };
+        execute(&site.stand.panel, &ban).await;
+        site.goes_off(machine, DomainReason::Guest);
+        let off = format!(
+            "stopped running | create done start -, restart failed shutdown {key} | \
+             created,started,failed"
+        );
+        site.comes_to(machine, &off).await;
+        assert_eq!(site.row(NEEDS_IT).await, "false");
+        assert_eq!(site.told_about_the_power(), [1, 0, 0, 0, 1]);
+    }
+}
+
+#[tokio::test]
+async fn a_restart_banned_after_its_guest_was_asked_does_not_say_whether_the_machine_runs() {
+    let site = Site::roomy().await.made_slow().await;
+    let machine = site.runs_in_state(OTHER_SIZE).await;
+    site.waits_for_the_guest(RESTART, machine).await;
+    execute(&site.stand.panel, HOLD).await;
+
+    let site = site.restarted().await;
+    let doubted = format!(
+        "unknown running | create done start -, restart failed shutdown {HELD} | \
+         created,started,failed"
+    );
+    site.comes_to(machine, &doubted).await;
+    assert_eq!(site.row(NEEDS_IT).await, "true");
+    assert_eq!(site.told_about_the_power(), [1, 0, 0, 0, 1]);
 }
 
 #[tokio::test]
@@ -215,6 +301,25 @@ async fn a_restart_that_is_needed_shuts_the_machine_down_and_starts_it_as_it_is_
         assert_eq!(site.told(machine).await, "running,stopped,running");
         assert_eq!(site.row(NEEDS_IT).await, "false");
     }
+}
+
+#[tokio::test]
+async fn a_start_without_an_answer_after_the_guest_went_off_puts_the_machine_in_doubt_again() {
+    let site = Site::roomy().await;
+    let doubted = "UPDATE vm_machine SET state = 'unknown', restart_needed = TRUE";
+    let machine = site.runs_in_state(doubted).await;
+    site.waits_for_the_guest(RESTART, machine).await;
+    let waits = "running running | create done start -, restart running shutdown - | \
+                 created,started";
+    site.comes_to(machine, waits).await;
+    site.stand.node.break_at(MACHINE_START, 1, Break::After);
+    site.goes_off(machine, DomainReason::Guest);
+    let on = "running running | create done start -, restart done start - | \
+              created,started,restarted";
+    site.comes_to(machine, on).await;
+    let told = "running,running,stopped,unknown,running";
+    assert_eq!(site.told(machine).await, told);
+    assert_eq!(site.starts(machine), 2);
 }
 
 #[tokio::test]

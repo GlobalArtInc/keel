@@ -141,9 +141,15 @@ async fn changed(call: &Call<OperationChange>) -> Result<Verdict> {
     if is_before_the_power && is_on_the_way && is_raised {
         let machine = held(tx, &open).await?;
         if let Some(error) = ban(tx, &machine.id).await? {
-            let state = State::from_name(&machine.state)
-                .filter(|state| matches!(state, State::Running | State::Stopped))
-                .unwrap_or(State::Unknown);
+            let state = match change {
+                Change::Step { step: Stage::Net } if open.is_at(Stage::Shutdown) => State::Stopped,
+                Change::Step {
+                    step: Stage::Shutdown,
+                } if open.power_numbers()?.asked_at.is_some() => State::Unknown,
+                _ => State::from_name(&machine.state)
+                    .filter(|state| matches!(state, State::Running | State::Stopped))
+                    .unwrap_or(State::Unknown),
+            };
             return banned(call, open, &machine, error, state).await;
         }
     }

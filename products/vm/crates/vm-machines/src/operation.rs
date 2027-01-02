@@ -17,6 +17,7 @@ use crate::view::{not_found, within_transaction};
 const BUSY: &str = "vm.machine.error.busy";
 pub(crate) const KIND: &str = "vm.machine.error.operation";
 pub(crate) const ROW: &str = "vm.machine.error.operation_row";
+pub(crate) const GUEST_SILENT: &str = "vm.machine.error.guest_silent";
 const RUNNING: &str = "running";
 pub(crate) const DONE: &str = "done";
 pub(crate) const FAILED: &str = "failed";
@@ -251,6 +252,10 @@ impl row::Model {
 
     pub(crate) fn is_restart(&self) -> bool {
         self.kind == OperationKind::Restart.as_str()
+    }
+
+    pub(crate) fn is_restart_its_guest_missed(&self) -> bool {
+        self.is_restart() && self.state == FAILED && self.error.as_deref() == Some(GUEST_SILENT)
     }
 
     pub(crate) fn leaves_the_want(&self) -> bool {

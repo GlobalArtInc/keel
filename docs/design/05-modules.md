@@ -3554,10 +3554,10 @@ The next look of the task, within a second while the node answers, then turns to
 - A restart has one of three ways, chosen when it is asked for. Usually it is the step `reboot`, `vm.machine.reboot`,
   which is done when the node has passed the request on: whether the guest follows it is not waited for. With
   `restartNeeded` it is `shutdown`, as above, then `net` and `start`, since only a start describes the machine to the
-  node anew; `restartNeeded` is taken back when the machine is off. With `force` it is the step `reset`,
-  `vm.machine.reset`, which asks nobody and leaves `restartNeeded` as it is. `want` stays what it was, also when the
-  start after the shutdown is refused. The history says `restarted`; only a restart that started the machine writes
-  `started_at` anew.
+  node anew; `restartNeeded` is taken back when the machine is off, also when it is a look at the node that finds it
+  so. With `force` it is the step `reset`, `vm.machine.reset`, which asks nobody and leaves `restartNeeded` as it is.
+  `want` stays what it was, also when the start after the shutdown is refused. The history says `restarted`; only a
+  restart that started the machine writes `started_at` anew.
 
 An answer that is lost makes the machine `unknown`, and the call is repeated by its number, so what the node has
 finished is not done again. A reboot or a reset whose end the node itself does not know may happen twice. The looks at
@@ -3568,11 +3568,13 @@ A start that waited in the queue or after a failure looks again at what may have
 locks of the operation and of the machine the steps `net` and `start` ask whether the machine has `hold`,
 `vm.machine.error.held`, and whether its account and every one above it are active,
 `vm.machine.error.out_of_service`. A start that may not go on ends as `failed` with that reason before the node is told
-to start anything, and the machine stays as it was. The same is asked right before every call of `vm.machine.start`,
-once the rules of the network stand. By then an earlier call may have reached the node, so the machine is `stopped` when
-`vm.host.inventory` shows it off or not at all and `unknown` otherwise. `want` stays as it is, and when it says by then
-that the machine is to be off, `off` follows instead of the refusal. A creation is asked only there, and it does not fail:
-the machine is whole by then, so `want` becomes `stopped` unless it is `deleted`, and `off` follows.
+to start anything, and the machine stays as it was. A restart whose guest went off before that leaves it `stopped`, and
+one that a new task finds waiting for its guest leaves it `unknown` until the next look. The same is asked right before
+every call of `vm.machine.start`, once the rules of the network stand. By then an earlier call may have reached the
+node, so the machine is `stopped` when `vm.host.inventory` shows it off or not at all and `unknown` otherwise. `want`
+stays as it is, and when it says by then that the machine is to be off, `off` follows instead of the refusal. A creation
+is asked only there, and it does not fail: the machine is whole by then, so `want` becomes `stopped` unless it is
+`deleted`, and `off` follows.
 
 A suspended account takes the power from its machines and from those of every account below it. The `on_suspend` of the
 module goes over them by id in one transaction, each under the locks a stop takes: it writes `hold` and `want`,
@@ -3670,9 +3672,11 @@ look at least two minutes later still sees the machine off and the node in the s
 boot in which it last knew the machine to run, `vm_machine.seen_boot`: a look that sees it run writes it, and so does
 the end of a start, with the boot the node had when the start was about to be sent. When the node was started again or
 does not say which boot it has, and when the reason is any other, a failure, a saved machine, one that libvirt ended
-itself or one it knows nothing about, `want` stays: the machine is off and is still meant to run. The other is a machine
-that was `stopped` and runs: it was started past the panel, and `want` is `running`, unless the machine has `hold`. One
-that was `unknown` and runs keeps its `want`, which is the last thing the customer asked for.
+itself or one it knows nothing about, `want` stays: the machine is off and is still meant to run. It stays as well when
+the last operation of the machine is a restart that ended with `vm.machine.error.guest_silent`: the guest was asked to go
+off for that restart and may do so later than it was waited for. The other is a machine that was `stopped` and runs: it
+was started past the panel, and `want` is `running`, unless the machine has `hold`. One that was `unknown` and runs keeps
+its `want`, which is the last thing the customer asked for.
 
 A node with many machines may need longer than two minutes to end them before it starts again. While its answer says
 that it is going down, `stopping`, the look changes no `want` and clears `off_seen_at`, also the one of a machine that
