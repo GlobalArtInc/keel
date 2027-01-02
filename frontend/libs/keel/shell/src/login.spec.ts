@@ -29,7 +29,7 @@ import {
   type SignInAttempt,
 } from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
-import { map, throwError, type Observable } from 'rxjs';
+import { map, mergeMap, throwError, timer, type Observable } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const TAG_CLOUD = 'note.tag.list';
@@ -128,6 +128,10 @@ function keyOther(params: Record<string, unknown>): Envelope {
     ok: false,
     error: { code: 'conflict', key: 'auth.error.key_other', params, requestId: 'req-other' },
   };
+}
+
+function offline(): Observable<never> {
+  return timer(0).pipe(mergeMap(() => throwError(() => new Error('offline'))));
 }
 
 @Component({ selector: 'keel-test-tag-cloud', template: '<p class="cloud"></p>' })
@@ -474,7 +478,7 @@ describe('the login page', () => {
     await settle(harness.fixture);
     const element: HTMLElement = harness.fixture.nativeElement;
     const call = jest.spyOn(client, 'call');
-    call.mockReturnValueOnce(throwError(() => new Error('offline')));
+    call.mockReturnValueOnce(offline());
     choice(element, 'switch').focus();
     await choose(harness, 'switch');
     expect(shownStep(element)).toBe('switch');
@@ -502,7 +506,7 @@ describe('the login page', () => {
 
   it('a key without an answer shows who is signed in the failure and keeps the key for a reload', async () => {
     const client = configure({});
-    jest.spyOn(client, 'call').mockReturnValueOnce(throwError(() => new Error('offline')));
+    jest.spyOn(client, 'call').mockReturnValueOnce(offline());
     const harness = await RouterTestingHarness.create(KEY_PAGE);
     await settle(harness.fixture);
     const element: HTMLElement = harness.fixture.nativeElement;
