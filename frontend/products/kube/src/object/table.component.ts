@@ -60,12 +60,14 @@ import type { Opening } from './object';
     @if (details().length) {
       <dl class="facts">
         @for (detail of details(); track detail.id) {
-          <dt>{{ detail.label }}</dt>
-          <dd [attr.data-detail]="detail.id">
-            <span [attr.tabindex]="detail.hint ? 0 : null" [phxTooltip]="detail.hint ?? ''">
-              {{ detail.text }}
-            </span>
-          </dd>
+          <div>
+            <dt>{{ detail.label }}</dt>
+            <dd [attr.data-detail]="detail.id">
+              <span [attr.tabindex]="detail.hint ? 0 : null" [phxTooltip]="detail.hint ?? ''">
+                {{ detail.text }}
+              </span>
+            </dd>
+          </div>
         }
       </dl>
     }
@@ -94,6 +96,7 @@ import type { Opening } from './object';
     .facts {
       font: var(--phx-text-14);
       overflow-wrap: anywhere;
+      padding-top: 12px;
       border-top: 1px solid var(--phx-line);
     }
     .whole {

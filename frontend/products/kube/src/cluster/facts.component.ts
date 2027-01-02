@@ -8,19 +8,21 @@ import { factRows } from './format';
   template: `
     <dl class="facts">
       @for (row of rows(); track row.id) {
-        <dt>{{ row.label }}</dt>
-        <dd [attr.data-row]="row.id">
-          @for (line of row.lines; track $index) {
-            <span [class.state]="$first && row.tone" [attr.data-tone]="$first ? row.tone : null">
-              {{ line }}
-            </span>
-          }
-          @if (row.denied && access()) {
-            <button type="button" class="link change-access" (click)="accessOpened.emit()">
-              {{ changeLabel() }}
-            </button>
-          }
-        </dd>
+        <div>
+          <dt>{{ row.label }}</dt>
+          <dd [attr.data-row]="row.id">
+            @for (line of row.lines; track $index) {
+              <span [class.state]="$first && row.tone" [attr.data-tone]="$first ? row.tone : null">
+                {{ line }}
+              </span>
+            }
+            @if (row.denied && access()) {
+              <button type="button" class="link change-access" (click)="accessOpened.emit()">
+                {{ changeLabel() }}
+              </button>
+            }
+          </dd>
+        </div>
       }
     </dl>
   `,

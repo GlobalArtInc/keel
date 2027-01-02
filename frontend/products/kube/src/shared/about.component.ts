@@ -14,19 +14,21 @@ import { KubeCardComponent } from './card.component';
       <keel-kube-card data-section="facts" [heading]="t(keys.about)" [bare]="!titled()">
         <dl class="facts">
           @for (line of lines(); track line.id) {
-            <dt>{{ line.label }}</dt>
-            <dd [attr.data-row]="line.id">
-              @if (line.open; as open) {
-                <button type="button" class="link" (click)="opened.emit(open)">
-                  {{ line.text }}
-                </button>
-              } @else {
-                <span [class.mono]="line.mono">{{ line.text }}</span>
-              }
-              @if (line.missing; as why) {
-                <keel-kube-unavailable [why]="why" />
-              }
-            </dd>
+            <div>
+              <dt>{{ line.label }}</dt>
+              <dd [attr.data-row]="line.id">
+                @if (line.open; as open) {
+                  <button type="button" class="link" (click)="opened.emit(open)">
+                    {{ line.text }}
+                  </button>
+                } @else {
+                  <span [class.mono]="line.mono">{{ line.text }}</span>
+                }
+                @if (line.missing; as why) {
+                  <keel-kube-unavailable [why]="why" />
+                }
+              </dd>
+            </div>
           }
         </dl>
       </keel-kube-card>
@@ -42,8 +44,10 @@ import { KubeCardComponent } from './card.component';
         } @else {
           <dl class="facts">
             @for (label of labels(); track $index) {
-              <dt>{{ label.name }}</dt>
-              <dd>{{ label.value }}</dd>
+              <div>
+                <dt>{{ label.name }}</dt>
+                <dd>{{ label.value }}</dd>
+              </div>
             }
           </dl>
         }

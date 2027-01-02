@@ -9,33 +9,43 @@ import { CHART_KEYS, homeLink, publishedText, type ChartPage } from './chart';
   imports: [PhxIconComponent],
   template: `
     <dl class="facts">
-      <dt>{{ t(keys.repository) }}</dt>
-      <dd data-row="repository">
-        @if (linked()) {
-          <button type="button" class="link" (click)="opened.emit()">
-            {{ page().repository.name }}
-          </button>
-        } @else {
-          <span>{{ page().repository.name }}</span>
-        }
-      </dd>
-      <dt>{{ t(keys.newestVersion) }}</dt>
-      <dd data-row="newest">{{ newest() }}</dd>
-      <dt>{{ t(keys.appVersion) }}</dt>
-      <dd data-row="appVersion">{{ page().chart.appVersion ?? empty }}</dd>
-      <dt>{{ t(keys.kubeVersion) }}</dt>
-      <dd data-row="kubeVersion">{{ page().chart.kubeVersion ?? empty }}</dd>
-      <dt>{{ t(keys.home) }}</dt>
-      <dd data-row="home">
-        @if (home(); as link) {
-          <a class="link home" target="_blank" rel="noopener noreferrer" [href]="link.href">
-            {{ link.host }}
-            <phx-icon name="external-link" aria-hidden="true" />
-          </a>
-        } @else {
-          <span>{{ empty }}</span>
-        }
-      </dd>
+      <div>
+        <dt>{{ t(keys.repository) }}</dt>
+        <dd data-row="repository">
+          @if (linked()) {
+            <button type="button" class="link" (click)="opened.emit()">
+              {{ page().repository.name }}
+            </button>
+          } @else {
+            <span>{{ page().repository.name }}</span>
+          }
+        </dd>
+      </div>
+      <div>
+        <dt>{{ t(keys.newestVersion) }}</dt>
+        <dd data-row="newest">{{ newest() }}</dd>
+      </div>
+      <div>
+        <dt>{{ t(keys.appVersion) }}</dt>
+        <dd data-row="appVersion">{{ page().chart.appVersion ?? empty }}</dd>
+      </div>
+      <div>
+        <dt>{{ t(keys.kubeVersion) }}</dt>
+        <dd data-row="kubeVersion">{{ page().chart.kubeVersion ?? empty }}</dd>
+      </div>
+      <div>
+        <dt>{{ t(keys.home) }}</dt>
+        <dd data-row="home">
+          @if (home(); as link) {
+            <a class="link home" target="_blank" rel="noopener noreferrer" [href]="link.href">
+              {{ link.host }}
+              <phx-icon name="external-link" aria-hidden="true" />
+            </a>
+          } @else {
+            <span>{{ empty }}</span>
+          }
+        </dd>
+      </div>
     </dl>
   `,
   styles: `

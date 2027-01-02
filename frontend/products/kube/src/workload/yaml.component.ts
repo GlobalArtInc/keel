@@ -13,6 +13,7 @@ import {
   PhxPanelComponent,
 } from '@globalart/phoenix-ui';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
+import { injectAside } from '../shared/aside';
 import { KubeCardComponent } from '../shared/card.component';
 import { riskText } from '../shared/risks';
 import { moment } from './format';
@@ -196,7 +197,7 @@ const EDITOR_HEIGHT = 520;
         }
       </div>
     } @else {
-      <phx-panel>
+      <phx-panel [plain]="beside">
         @if (store.failure(); as error) {
           <phx-error [text]="describe(error)" [retryLabel]="t(retry)" (retry)="store.load()" />
         } @else {
@@ -217,6 +218,7 @@ export class KubeYamlComponent {
   readonly manager = input<YamlManager | null>(null);
   readonly locked = input(false);
 
+  protected readonly beside = injectAside() !== null;
   protected readonly keys = YAML_KEYS;
   protected readonly retry = RETRY_KEY;
   protected readonly lostKey = LOST_ERROR;

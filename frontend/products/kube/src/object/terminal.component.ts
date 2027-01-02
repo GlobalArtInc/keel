@@ -26,6 +26,7 @@ import {
   PhxSelectComponent,
   type PhxSelectOption,
 } from '@globalart/phoenix-ui';
+import { injectAside } from '../shared/aside';
 import { TIME } from '../shared/time';
 import { mainContainer } from '../workload/format';
 import {
@@ -61,7 +62,7 @@ function reachable(containers: readonly ObjectContainer[]): ObjectContainer[] {
   template: `
     @if (duplex() === null && !offer().allowed) {
       @if (offer().reason; as reason) {
-        <phx-panel>
+        <phx-panel [plain]="beside">
           <p class="refused">{{ t(reason) }}</p>
           @if (reason === switchedOff && editable()) {
             <button
@@ -78,7 +79,7 @@ function reachable(containers: readonly ObjectContainer[]): ObjectContainer[] {
       }
     } @else {
       <phx-banner class="audit" status="info">{{ audit() }}</phx-banner>
-      <phx-panel>
+      <phx-panel [plain]="beside">
         <div class="picks">
           @if (containerOptions().length > 1) {
             <phx-select
@@ -175,6 +176,7 @@ export class KubePodTerminalComponent {
   private readonly pipes = inject(KeelPipes);
   private readonly principal = injectKeelViewContext().principal;
 
+  protected readonly beside = injectAside() !== null;
   protected readonly keys = TERMINAL_KEYS;
   protected readonly editClusterKey = OBJECT_KEYS.editCluster;
   protected readonly switchedOff = TERMINAL_OFF_REASON;

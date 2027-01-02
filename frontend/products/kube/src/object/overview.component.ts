@@ -39,7 +39,7 @@ const EVENTFUL_KINDS: readonly string[] = ['Pod', 'Service'];
     <div class="columns">
       @if (empty()) {
         <div class="column">
-          <phx-panel>
+          <phx-panel [plain]="beside">
             <p class="empty">{{ t(keys.empty) }}</p>
           </phx-panel>
         </div>

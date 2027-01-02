@@ -474,6 +474,19 @@ of a chart the same way and hands it the cluster and the namespaces of the menu,
 are chosen; without a cluster the page has no card of the releases. The repositories have no
 `detail`, because a row leads to a form.
 
+The pages of a workload, of an object, of a Secret and of a chart share one head. Beside a list the
+panel names the kind, the namespace and the cluster above it; the head itself holds the name, the
+state and the manager as chips, and one row of buttons that folds into a menu what does not fit. A
+page in a tab of its own is the same with a line of its place under the name. The tabs count the
+pods and the earlier versions of a workload and the events of an object.
+
+The overview of a workload has two columns once it is 960 px wide and one below that: on the left
+what is wrong, the pods and the events, on the right the settings and the manager. The number of
+pods is set in the head of the table of pods; `Set` shows only for a changed number that fits. A pod
+is measured against the sum of the memory limits of the workload, and only when every container has
+one; the bar warns from 80 % and alarms from 95 %. A narrow table puts the node and the age under the
+name and leaves out CPU, and the narrowest one leaves out the bar and the restarts.
+
 A section of several kinds shows the kinds that were read and says of each other one why it is not
 shown, one line for all the kinds with the same reason; it is closed only when every kind is
 refused. When nothing was found without a search and filters, these lines too stand in place of the
@@ -1022,7 +1035,9 @@ check. Keel reads them from the `Kustomization` or `HelmRelease` of Flux and its
 the `Application` of Argo CD. None of them is asked for in a namespace that is not read: the name
 comes from the labels of the workload, the address and the version stay empty, and the page says
 why. The `view` and `work` roles contain the rights for this reading. Where the CRD or the right is
-missing, the block is not shown.
+missing, the block holds no rows of the source. On the page of a workload the block also says that the
+manager undoes changes made in Keel, and no banner above the tabs repeats it; the page of another
+object says so in a banner on its overview.
 
 ## 8. Helm
 

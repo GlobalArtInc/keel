@@ -31,6 +31,7 @@ import {
 import {
   PhxBannerComponent,
   PhxButtonComponent,
+  PhxChipComponent,
   PhxIconButtonComponent,
   PhxPageHeaderComponent,
   PhxConfirmService,
@@ -38,12 +39,15 @@ import {
   PhxTabComponent,
   PhxTabGroupComponent,
   type PhxTabGroupAppearance,
+  PhxToolbarButtonComponent,
+  PhxToolbarComponent,
   PhxTooltipDirective,
   type PhxIconName,
 } from '@globalart/phoenix-ui';
 import { CLUSTER_EDIT } from '../cluster/cluster';
 import { injectAside, injectAsideAbout } from '../shared/aside';
 import { callErrorOf } from '../shared/call';
+import { chipColor, managerBadge, type StateChip } from '../shared/chip';
 import { KubeEventsPanelComponent } from '../shared/events-panel.component';
 import { keptPage, lostRefusal } from '../shared/held';
 import { KubeNoticesComponent } from '../shared/notices.component';
@@ -120,11 +124,14 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
     KubeYamlComponent,
     PhxBannerComponent,
     PhxButtonComponent,
+    PhxChipComponent,
     PhxIconButtonComponent,
     PhxPageHeaderComponent,
     PhxPanelComponent,
     PhxTabComponent,
     PhxTabGroupComponent,
+    PhxToolbarButtonComponent,
+    PhxToolbarComponent,
     PhxTooltipDirective,
   ],
   providers: [
@@ -163,7 +170,11 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
           (selectedIndexChange)="selectTab($event)"
         >
           @for (entry of tabs(); track entry.id) {
-            <phx-tab [label]="t(entry.label)" [icon]="entry.icon">
+            <phx-tab
+              [label]="t(entry.label)"
+              [icon]="aside === null ? entry.icon : null"
+              [badge]="entry.id === 'events' ? page.eventsTotal || null : null"
+            >
               @if (entry.id === 'terminal') {
                 @if (terminalVisited()) {
                   <div class="page">
@@ -196,39 +207,57 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       @if (page(); as page) {
         <phx-page-header
           [compact]="aside === null"
+          [plain]="aside !== null"
           [title]="page.name"
           [leading]="aside === null ? 'close' : null"
           [tabbed]="tabbed()"
           (leadingClick)="leave()"
         >
-          <span phxTitleSuffix class="place">{{ place() }}</span>
           @if (status(); as status) {
-            <span
-              phxActions
+            <phx-chip
+              phxTitleSuffix
+              rounded
+              dot
               class="ready"
+              [color]="chipColor(status.tone)"
               [attr.data-tone]="status.tone"
               [attr.tabindex]="page.status?.code ? 0 : null"
               [phxTooltip]="page.status?.code ?? ''"
             >
               {{ status.text }}
-            </span>
+            </phx-chip>
+          }
+          @if (managedBy(); as managedBy) {
+            <phx-chip
+              phxTitleSuffix
+              rounded
+              icon="git-branch"
+              class="manager"
+              tabindex="0"
+              [phxTooltip]="managedBy.title"
+            >
+              {{ managedBy.name }}
+            </phx-chip>
           }
           @if (restarts(); as text) {
-            <span phxActions class="age restarts">{{ text }}</span>
+            <span phxTitleSuffix class="age restarts">{{ text }}</span>
           }
           @if (unmanaged(); as text) {
-            <span phxActions class="age managed-missing">{{ text }}</span>
+            <span phxTitleSuffix class="age managed-missing">{{ text }}</span>
           }
           @if (age(); as age) {
-            <span phxActions class="age">{{ age }}</span>
+            <span phxTitleSuffix class="age">{{ age }}</span>
           }
-          @if (tools() !== null || removable()) {
-            <div phxToolbar class="buttons" [class.editing]="tools() === 'yaml'">
+          @if (aside === null) {
+            <span phxTitleSuffix class="place">{{ place() }}</span>
+          }
+          @if (tools() !== null) {
+            <phx-toolbar phxToolbar>
               @if (tools() === 'yaml') {
                 @if (page.actions.edit.allowed) {
                   <button
-                    phxButton="primary"
-                    type="button"
+                    phxToolbarButton
+                    primary
                     icon="circle-check"
                     class="check-change"
                     [loading]="yaml.checking()"
@@ -238,8 +267,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                     {{ t(yamlKeys.check) }}
                   </button>
                   <button
-                    phxButton
-                    type="button"
+                    phxToolbarButton
                     icon="undo-2"
                     class="discard"
                     [disabled]="!yaml.dirty() || yaml.applying()"
@@ -249,8 +277,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                   </button>
                 }
                 <button
-                  phxButton
-                  type="button"
+                  phxToolbarButton
                   icon="copy"
                   class="copy-yaml"
                   [disabled]="yaml.opened() === null"
@@ -260,42 +287,37 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 </button>
               }
               @if (tools() === 'edit') {
-                <button
-                  phxButton="primary"
-                  type="button"
-                  icon="pencil"
-                  class="edit-yaml"
-                  (click)="edit()"
-                >
+                <button phxToolbarButton primary icon="pencil" class="edit-yaml" (click)="edit()">
                   {{ t(yamlKeys.edit) }}
                 </button>
               }
-              @if (removable()) {
-                @if (aside === null) {
-                  <button
-                    phxButton
-                    type="button"
-                    icon="trash-2"
-                    class="delete"
-                    [loading]="sending()"
-                    (click)="remove()"
-                  >
-                    {{ t(deleteLabel) }}
-                  </button>
-                } @else {
-                  <button
-                    phxIconButton="tonal"
-                    type="button"
-                    icon="trash-2"
-                    class="delete"
-                    [label]="t(deleteLabel)"
-                    [title]="t(deleteLabel)"
-                    [loading]="sending()"
-                    (click)="remove()"
-                  ></button>
-                }
-              }
-            </div>
+            </phx-toolbar>
+          }
+          @if (removable() && aside === null) {
+            <button
+              phxToolbar
+              phxButton
+              type="button"
+              icon="trash-2"
+              class="delete"
+              [loading]="sending()"
+              (click)="remove()"
+            >
+              {{ t(deleteLabel) }}
+            </button>
+          }
+          @if (removable() && aside !== null) {
+            <button
+              phxToolbar
+              phxIconButton="tonal"
+              type="button"
+              icon="trash-2"
+              class="delete"
+              [label]="t(deleteLabel)"
+              [title]="t(deleteLabel)"
+              [loading]="sending()"
+              (click)="remove()"
+            ></button>
           }
         </phx-page-header>
       }
@@ -320,7 +342,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
           (retried)="load()"
         />
         @if (managedText(); as text) {
-          @if (current() !== 'yaml' || !page.actions.edit.allowed) {
+          @if (current() === 'overview') {
             <phx-banner class="managed" status="warning">{{ text }}</phx-banner>
           }
         }
@@ -358,7 +380,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 />
               } @else {
                 @if (page.actions.yaml.reason; as reason) {
-                  <phx-panel
+                  <phx-panel [plain]="aside !== null"
                     ><p class="closed">{{ t(reason) }}</p></phx-panel
                   >
                 }
@@ -385,7 +407,7 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
                 />
               } @else {
                 @if (page.actions.logs.reason; as reason) {
-                  <phx-panel
+                  <phx-panel [plain]="aside !== null"
                     ><p class="closed">{{ t(reason) }}</p></phx-panel
                   >
                 }
@@ -396,19 +418,20 @@ function sameChoice(one: LogChoice | null, other: LogChoice | null): boolean {
       }
     </ng-template>
   `,
-  styleUrls: [
-    '../shared/page.css',
-    '../shared/header.css',
-    '../shared/aside.css',
-    '../shared/tabs.css',
-  ],
+  styleUrls: ['../shared/page.css', '../shared/header.css', '../shared/tabs.css'],
   styles: `
     phx-tab-group {
       flex: 0 0 auto;
     }
-    .ready {
-      white-space: normal;
-      overflow-wrap: anywhere;
+    :host(.beside) {
+      gap: 16px;
+      overflow: visible;
+    }
+    :host(.beside) phx-tab-group {
+      --phx-tabs-bleed: 1rem;
+    }
+    :host(.beside) .page {
+      padding-top: 16px;
     }
     @media (min-width: 641px) {
       keel-kube-pod-terminal {
@@ -460,12 +483,13 @@ export class KubeObjectComponent {
   );
 
   protected readonly keys = OBJECT_KEYS;
+  protected readonly chipColor = chipColor;
   protected readonly yamlKeys = YAML_KEYS;
   protected readonly editScreen = CLUSTER_EDIT;
   protected readonly deleteLabel = 'kube.object.action.delete';
   protected readonly logSource = podLog(this.pick.id);
   protected readonly podId = this.pick.id;
-  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'inline';
+  protected readonly appearance: PhxTabGroupAppearance = this.aside === null ? 'header' : 'flush';
   protected readonly tabbed = computed(() => this.aside === null && this.page()?.refusal === null);
 
   private readonly translate = (key: string, params?: Record<string, unknown>): string =>
@@ -492,7 +516,7 @@ export class KubeObjectComponent {
     const page = this.page();
     return page === null ? '' : placeText(page);
   });
-  protected readonly status = computed(() => {
+  protected readonly status = computed<StateChip | null>(() => {
     const page = this.page();
     const status = page?.status;
     const unread = page === null ? null : missingPart(page, 'status');
@@ -525,13 +549,17 @@ export class KubeObjectComponent {
     const managed = this.page()?.managed;
     return managed ? { tool: managed.by, path: null } : null;
   });
+  protected readonly managedBy = computed(() => {
+    const managed = this.page()?.managed;
+    return managed ? managerBadge(managed.by, this.translate) : null;
+  });
   protected readonly managedText = computed(() => {
     const page = this.page();
-    if (!page?.managed) {
+    const managedBy = this.managedBy();
+    if (!page || managedBy === null) {
       return null;
     }
-    const manager = this.i18n.t(`kube.workload.manager.${page.managed.by}`);
-    const title = this.i18n.t(KEYS.manages, { manager, name: page.name });
+    const title = this.i18n.t(KEYS.manages, { manager: managedBy.name, name: page.name });
     return `${title} ${this.i18n.t(KEYS.undoes)}`;
   });
   protected readonly actionNotes = computed(() => {
@@ -622,7 +650,10 @@ export class KubeObjectComponent {
         this.asked.set(true);
       }
     });
-    injectAsideAbout(this.page);
+    injectAsideAbout(() => {
+      const page = this.page();
+      return page === null ? null : { ...page, cluster: page.cluster.name };
+    });
     injectTabName(OBJECT_GET, () => {
       const page = this.page();
       return page === null

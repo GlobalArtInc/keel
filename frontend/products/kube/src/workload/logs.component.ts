@@ -26,6 +26,7 @@ import {
   type PhxSelectOption,
 } from '@globalart/phoenix-ui';
 import { Subject, firstValueFrom, map, startWith, type Observable } from 'rxjs';
+import { injectAside } from '../shared/aside';
 import { followLog, type LogPhase } from './follow-log';
 import { mainContainer } from './format';
 import { mergeLogs, streamLimit, tailOf, type MergedFeed } from './merge-logs';
@@ -77,7 +78,7 @@ function boundsOf(period: KeelLogPeriod): Bounds {
     PhxSelectComponent,
   ],
   template: `
-    <phx-panel>
+    <phx-panel [plain]="beside">
       @if (choice(); as choice) {
         @if (
           choice.pod === null ||
@@ -202,6 +203,7 @@ export class KubeLogsComponent {
   private readonly limit = streamLimit();
   private readonly listed = new Subject<void>();
 
+  protected readonly beside = injectAside() !== null;
   protected readonly keys = KEYS;
   protected readonly height = HEIGHT;
   protected readonly allPods = ALL_PODS;
