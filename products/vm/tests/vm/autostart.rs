@@ -55,7 +55,7 @@ impl Site {
         on_the_card
     }
 
-    fn node_is_started_again(&self, boot: &str) {
+    pub fn node_is_started_again(&self, boot: &str) {
         let node = &self.stand.node;
         node.facts()
             .change(|facts| facts.boot_id = Some(boot.to_owned()));

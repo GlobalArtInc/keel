@@ -3073,7 +3073,7 @@ The probe tells the panel that VLAN, and the screens of the node and of the netw
 | Operation | What it answers |
 |-----------|-----------------|
 | `vm.host.probe` | the boot id, the kernel, the architecture, the threads that are online, the memory, whether `/dev/kvm` is there, whether AppArmor is on in the kernel and whether libvirt keeps the machines apart with it or with SELinux (`confined`), the versions of libvirt and QEMU or the key of the error they answered with, the limits, and each storage and bridge of the policy as it was found |
-| `vm.host.inventory` | the machines libvirt or the agent knows, 1 to 200 a page in the order of their ids: whether libvirt has it (`defined`), state, its reason, autostart, whether the description could be read (`described`), the MACs of the interfaces, the addresses, the ownership, the epoch, the revision, the `set` and the `making` of its record, and as `strange` what lies in its folders and [has no record](14-backups.md#sets-of-files) |
+| `vm.host.inventory` | the boot id, whether the node is going down (`stopping`), and the machines libvirt or the agent knows, 1 to 200 a page in the order of their ids: whether libvirt has it (`defined`), state, its reason, autostart, whether the description could be read (`described`), the MACs of the interfaces, the addresses, the ownership, the epoch, the revision, the `set` and the `making` of its record, and as `strange` what lies in its folders and [has no record](14-backups.md#sets-of-files) |
 | `vm.machine.put` | writes the record of a machine: epoch, revision and description. Answers with what was kept. `vm.machine.error.files` when there is no record and the files in the storages [do not tell their set](14-backups.md#sets-of-files), or when a storage names a set the record has never run with |
 | `vm.machine.quarantine` | takes the right to start the machine away and leaves it as it is, running or not. A machine without a record is `host.error.not_found`, and its epoch is used up all the same |
 | `vm.machine.start` | starts a machine that is off: describes it to libvirt anew and answers with the exact `machineType`. A machine that has a process already is a success, paused or not. `vm.machine.error.set` while [another set of files](14-backups.md#sets-of-files) is being made for it |
@@ -3128,6 +3128,14 @@ would read as a node without machines. A machine that is gone before it is descr
 libvirt does not describe, or describes in a way the agent cannot read, is listed without MACs and
 its `described` is `false`. A page ends after 3 seconds with what it has, one machine at least, and
 `next` says where to go on.
+
+Every page says as `stopping` whether the node is on its way down, for a power-off or for a reboot. It is
+what systemd says of itself: `systemctl is-system-running` answers `stopping` from the moment
+`shutdown.target` is queued, before the first service or machine is ended, and until the kernel stops,
+whoever asked for it. A planned shutdown whose time has not come is not one yet. The agent asks after it has
+looked at the machines of the page, so a machine the shutdown ended never stands beside `stopping: false` for
+that reason. When systemd does not answer before the page has to leave, or says a word the agent does not know,
+`stopping` is `false`, the journal says why, and the page is as good as any other.
 
 A machine with a record that libvirt does not have is listed with `defined: false` and `stopped`: it
 was put and not described yet, or somebody removed the description. `ownership` is `owned`,

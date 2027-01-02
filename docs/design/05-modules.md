@@ -3650,6 +3650,12 @@ itself or one it knows nothing about, `want` stays: the machine is off and is st
 that was `stopped` and runs: it was started past the panel, and `want` is `running`, unless the machine has `hold`. One
 that was `unknown` and runs keeps its `want`, which is the last thing the customer asked for.
 
+A node with many machines may need longer than two minutes to end them before it starts again. While its answer says
+that it is going down, `stopping`, the look changes no `want` and clears `off_seen_at`, also the one of a machine that
+went off shortly before: its two minutes do not go on later. The state is written as ever, so after the start the
+machines are off, meant to run and started again as below. An agent from before this field does not say so, and its node
+is taken for one that stays up.
+
 For this look the answer counts only as a whole. When a page does not come, or carries another boot than the poll did, it
 changes no machine, and the next look tries again. For every machine with news the internal function `vm.machine.observe` locks the row of the
 machine and reads it again: the epoch, the state, the kept boot and the number of its operations have to be those the
