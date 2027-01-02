@@ -47,6 +47,7 @@ struct Known {
 struct Seen {
     is_running: bool,
     is_deliberate: bool,
+    is_node_stopping: bool,
     boot: Option<String>,
 }
 
@@ -72,8 +73,16 @@ impl Seen {
         is_ours.then(|| Self {
             is_running,
             is_deliberate: matches!(machine.reason, DomainReason::Guest | DomainReason::Host),
+            is_node_stopping: false,
             boot: boot.map(str::to_owned),
         })
+    }
+
+    fn on_a_node(self, is_node_stopping: bool) -> Self {
+        Self {
+            is_node_stopping,
+            ..self
+        }
     }
 
     const fn state(&self) -> State {
@@ -106,7 +115,14 @@ impl Known {
     fn is_news(&self, seen: &Seen, at: DateTime<Utc>) -> bool {
         let runs_in_another_boot =
             seen.is_running && seen.boot.is_some() && !self.is_of_the_boot(seen);
-        self.differs_from(seen) || runs_in_another_boot || self.stays_off(seen, at)
+        self.differs_from(seen)
+            || runs_in_another_boot
+            || self.stays_off(seen, at)
+            || self.is_past_doubt(seen)
+    }
+
+    fn is_past_doubt(&self, seen: &Seen) -> bool {
+        seen.is_node_stopping && self.off_seen_at.is_some()
     }
 
     fn was_switched_on(&self, seen: &Seen) -> bool {
@@ -117,12 +133,17 @@ impl Known {
         self.differs_from(seen)
             && !seen.is_running
             && seen.is_deliberate
+            && !seen.is_node_stopping
             && self.is_of_the_boot(seen)
     }
 
     fn stays_off(&self, seen: &Seen, at: DateTime<Utc>) -> bool {
         let is_sure = self.off_seen_at.is_some_and(|off| at - off >= SURE_AFTER);
-        is_sure && !self.differs_from(seen) && !seen.is_running && self.is_of_the_boot(seen)
+        is_sure
+            && !self.differs_from(seen)
+            && !seen.is_running
+            && !seen.is_node_stopping
+            && self.is_of_the_boot(seen)
     }
 }
 
@@ -167,14 +188,15 @@ pub(crate) async fn look(
     let Some(last) = ids.iter().copied().max() else {
         return Ok(());
     };
-    let Some(machines) = inventory.machines(last, boot).await? else {
+    let Some(told) = inventory.machines(last, boot).await? else {
         return Ok(());
     };
     for (machine, known) in ids.into_iter().zip(known) {
-        let Some(told) = machines.get(&machine) else {
+        let Some(seen) = told.machines.get(&machine) else {
             continue;
         };
-        let seen = Seen::of(told, known.epoch, boot);
+        let seen = Seen::of(seen, known.epoch, boot);
+        let seen = seen.map(|seen| seen.on_a_node(told.is_node_stopping));
         let Some(seen) = seen.filter(|seen| known.is_news(seen, *at)) else {
             continue;
         };
@@ -243,11 +265,14 @@ async fn kept(call: &Call<Sight>) -> Result<()> {
     if is_changed && seen.is_running {
         change.started_at = Set(Some(now));
     }
+    if known.is_past_doubt(seen) {
+        change.off_seen_at = Set(None);
+    }
     if known.stays_off(seen, *at) {
         change.want = Set(State::Stopped.as_str().to_owned());
         change.off_seen_at = Set(None);
     }
-    if known.was_switched_on(seen) && !row.hold {
+    if known.was_switched_on(seen) && !row.hold && !seen.is_node_stopping {
         change.want = Set(State::Running.as_str().to_owned());
     }
     let row = change.update(tx).await?;
@@ -399,6 +424,28 @@ mod tests {
             let known = known(state, seen_boot);
             let case = format!("{known:?} {seen:?}");
             assert_eq!(known.was_switched_off(&seen), is_in_doubt, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_node_that_goes_down_puts_no_machine_in_doubt_and_ends_the_doubt_there_was() {
+        let off = DateTime::UNIX_EPOCH;
+        let late = off + SURE_AFTER;
+        let machine = told(DomainState::Stopped);
+        let seen = Seen::of(&machine, 7, Some(BOOT)).expect("a machine that is off");
+        let ran = known(State::Running, Some(BOOT));
+        let doubted = Known {
+            off_seen_at: Some(off),
+            ..known(State::Stopped, Some(BOOT))
+        };
+        for is_node_stopping in [false, true] {
+            let seen = seen.clone().on_a_node(is_node_stopping);
+            assert_eq!(ran.was_switched_off(&seen), !is_node_stopping);
+            assert_eq!(doubted.stays_off(&seen, late), !is_node_stopping);
+            assert_eq!(doubted.is_past_doubt(&seen), is_node_stopping);
+            assert_eq!(doubted.is_news(&seen, off), is_node_stopping);
+            let settled = known(State::Stopped, Some(BOOT));
+            assert!(!settled.is_news(&seen, late));
         }
     }
 

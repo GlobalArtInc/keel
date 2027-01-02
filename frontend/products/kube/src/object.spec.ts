@@ -921,7 +921,7 @@ describe('the page of an object', () => {
     const { find, text, fixture } = await render(page, {}, '/', null, undefined, aside);
 
     expect(find('[data-section="facts"] h2')).toBeNull();
-    expect(text('[data-section="containers"] .head .note')).toBe('kube.object.view.readyOf');
+    expect(text('[data-section="containers"] .header .note')).toBe('kube.object.view.readyOf');
     expect(text('[data-section="labels"] li')).toBe('app=checkout');
     expect(text('[data-section="events"] .more')).toBe('kube.object.view.allEvents');
     expect(find('[data-section="events"] .more')?.getAttribute('aria-label')).toBe(

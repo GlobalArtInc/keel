@@ -3595,7 +3595,14 @@ sent, since the panel may be wrong about what the machine does, and a node that 
 has confirmed all four the machine counts in the limits and its addresses stay as they are, however long the node is
 silent and however often the panel is stopped. Then one transaction gives the machine its `deleted_at` and the state
 `stopped`, deletes its disks, its cards with their addresses and its secrets, lets the addresses rest, writes `deleted`
-to the history and ends the operation as `done`. The disks lie in the trash of the node for a day.
+to the history and ends the operation as `done`.
+
+The disks lie in the trash of the node for a day, and the panel counts them for as long. The transaction that takes the
+deletion from `trash` to `forget`, so once the node has confirmed the move, writes every disk to `vm_trash` under the
+number of the disk, with the account and an `until` a day ahead. A disk that is there already is left as it is, so
+neither a repeated step nor another deletion counts it twice or longer. It counts with its full size, `size_mib`, since
+the node does not tell what a disk takes. Nothing of this refuses a deletion: a trash above `vm.disk` refuses only the
+next creation, `vm.disk.error.trash` with the time the nearest disk goes.
 
 Before the call the panel asks `vm.machine.delete.preview`, which words the confirmation: the disk and that it is erased
 in a day, the addresses, and the place in the limits that is freed once the node has confirmed, left out for a machine of
@@ -3642,6 +3649,12 @@ does not say which boot it has, and when the reason is any other, a failure, a s
 itself or one it knows nothing about, `want` stays: the machine is off and is still meant to run. The other is a machine
 that was `stopped` and runs: it was started past the panel, and `want` is `running`, unless the machine has `hold`. One
 that was `unknown` and runs keeps its `want`, which is the last thing the customer asked for.
+
+A node with many machines may need longer than two minutes to end them before it starts again. While its answer says
+that it is going down, `stopping`, the look changes no `want` and clears `off_seen_at`, also the one of a machine that
+went off shortly before: its two minutes do not go on later. The state is written as ever, so after the start the
+machines are off, meant to run and started again as below. An agent from before this field does not say so, and its node
+is taken for one that stays up.
 
 For this look the answer counts only as a whole. When a page does not come, or carries another boot than the poll did, it
 changes no machine, and the next look tries again. For every machine with news the internal function `vm.machine.observe` locks the row of the

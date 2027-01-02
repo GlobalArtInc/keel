@@ -121,13 +121,13 @@ pub(crate) async fn look(
     let Some(last) = raises.iter().map(|raise| raise.machine).max() else {
         return Ok(());
     };
-    let Some(machines) = inventory.machines(last, Some(boot)).await? else {
+    let Some(told) = inventory.machines(last, Some(boot)).await? else {
         return Ok(());
     };
     for raise in raises {
         let Raise { machine, epoch, .. } = raise;
-        let told = machines.get(&machine);
-        let is_left_off = told.is_some_and(|told| is_off(told, epoch));
+        let seen = told.machines.get(&machine);
+        let is_left_off = seen.is_some_and(|seen| is_off(seen, epoch));
         if !is_left_off {
             continue;
         }

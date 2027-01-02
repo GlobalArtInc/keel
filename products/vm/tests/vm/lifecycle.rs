@@ -189,7 +189,7 @@ async fn an_account_goes_while_the_node_is_silent_and_its_machines_go_when_the_n
     for gone in [machine, half] {
         site.is_off_the_node(gone);
     }
-    site.nothing_is_left(2).await;
+    site.only_the_trash_is_left(2, 1).await;
 }
 
 #[tokio::test]
@@ -255,7 +255,7 @@ async fn a_machine_that_is_busy_when_its_account_is_deleted_ends_that_first_and_
         assert_eq!(site.row(ADDRESSES).await, "resting");
         assert_eq!(site.row(SECRETS).await, "0");
         site.is_off_the_node(machine);
-        site.nothing_is_left(1).await;
+        site.only_the_trash_is_left(1, 1).await;
     }
 }
 
@@ -293,7 +293,7 @@ async fn a_creation_the_node_does_not_take_back_is_followed_by_one_deletion_and_
         if refusals == 3 {
             assert_eq!(site.row(ADDRESSES).await, "resting");
             site.is_off_the_node(machine);
-            site.nothing_is_left(1).await;
+            site.only_the_trash_is_left(1, 1).await;
         }
     }
 
@@ -318,7 +318,7 @@ async fn a_creation_the_node_does_not_take_back_is_followed_by_one_deletion_and_
     site.comes_to(machine, end).await;
     assert_eq!(site.row(ADDRESSES).await, "resting");
     site.is_off_the_node(machine);
-    site.nothing_is_left(1).await;
+    site.only_the_trash_is_left(1, 1).await;
 }
 
 #[tokio::test]
@@ -353,7 +353,7 @@ async fn a_machine_whose_account_goes_right_before_its_first_start_is_whole_and_
         if function == DELETE {
             site.has_no_account().await;
             site.is_off_the_node(machine);
-            site.nothing_is_left(1).await;
+            site.only_the_trash_is_left(1, 1).await;
         }
     }
 

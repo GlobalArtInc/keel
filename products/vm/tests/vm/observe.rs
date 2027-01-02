@@ -163,6 +163,54 @@ async fn a_machine_that_went_off_on_a_node_that_does_not_tell_its_boot_is_still_
 }
 
 #[tokio::test]
+async fn machines_a_node_switches_off_on_its_way_down_are_meant_to_run_and_run_again_after_it() {
+    let site = Site::roomy().await;
+    let before = site.seen_running().await;
+    let after = site.machine("mail", json!({})).await;
+    site.comes_to(after, ON).await;
+    site.stand.looked().await;
+    let node = &site.stand.node;
+    site.goes_off(before, DomainReason::Guest);
+    site.stand.looked().await;
+    site.stand.runs_for(DOUBT - 1).await;
+
+    node.facts().change(|facts| facts.stopping = true);
+    site.goes_off(after, DomainReason::Host);
+    for _ in 0..3 {
+        site.stand.runs_for(DOUBT).await;
+        for machine in [before, after] {
+            assert_eq!(site.power(machine).await, WANTED);
+        }
+    }
+
+    node.facts().change(|facts| facts.stopping = false);
+    site.stand.runs_for(DOUBT).await;
+    for machine in [before, after] {
+        assert_eq!(site.power(machine).await, WANTED);
+    }
+    site.node_is_started_again("after-the-stop");
+    site.stand.poll().await;
+    for machine in [before, after] {
+        site.comes_to(machine, AGAIN).await;
+    }
+}
+
+#[tokio::test]
+async fn a_machine_started_past_the_panel_on_a_node_that_goes_down_is_meant_to_be_what_it_was() {
+    let site = Site::at_work().await;
+    let machine = site.seen_running().await;
+    site.goes_off(machine, DomainReason::Guest);
+    site.is_seen_off_for_long().await;
+    assert_eq!(site.power(machine).await, OFF);
+    let node = &site.stand.node;
+    node.facts().change(|facts| facts.stopping = true);
+    site.is_started_by_hand(machine);
+    site.stand.looked().await;
+    let on = "running stopped | create done start - | created,started,stopped,started";
+    assert_eq!(site.power(machine).await, on);
+}
+
+#[tokio::test]
 async fn a_machine_that_went_off_without_somebody_doing_it_is_still_meant_to_run() {
     for reason in [DomainReason::Unknown, DomainReason::Failed] {
         let site = Site::at_work().await;

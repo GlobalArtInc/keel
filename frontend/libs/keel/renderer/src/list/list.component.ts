@@ -87,6 +87,7 @@ import {
   type PhxSort,
   type PhxSortField,
   type PhxStatusValue,
+  PhxAgeComponent,
 } from '@globalart/phoenix-ui';
 import {
   EMPTY,
@@ -200,7 +201,6 @@ import {
   isNested,
   nests,
 } from './dressed';
-import { KeelAgeComponent } from './age.component';
 import { RemoteLabels, answersOf, remoteColumnsOf, valuesOf, type LabelAnswers } from './labels';
 import { KeelListNoticeComponent } from './notice.component';
 import { type ColumnPref, KeelColumnOrders, reordered } from './order';
@@ -221,7 +221,7 @@ import {
   type KeelRowItem,
 } from './slots';
 import { pillsOf, type PinnedPill } from './pinned';
-import { dateOf, isRelative, relativeClock, relativeText } from './relative';
+import { ageFormatOf, dateOf, isRelative } from './relative';
 import { offeredFilter, scopeOf, searchOf } from './scope';
 import { tagSlotOf, tagTextOf, tagTokensCss, TAG_HEIGHT, TAG_MIN_WIDTH } from './tag';
 import { grownTexts, roomyColumns, sizedColumns, textsOf, type CellTexts } from './widths';
@@ -296,11 +296,6 @@ const OPEN_WINDOWS =
 const OUT_OF_REACH = '[hidden], [inert]';
 const LIST_TABLE = 'phx-data-table [role="table"]';
 
-export interface Moment {
-  age: string;
-  full: string;
-}
-
 export interface BesideTag {
   key: string;
   label: string;
@@ -336,7 +331,6 @@ function selectingClick(event: Event): MouseEvent | null {
     PhxIconButtonComponent,
     PhxIconComponent,
     PhxListTableComponent,
-    KeelAgeComponent,
     KeelCompactTableComponent,
     KeelListNoticeComponent,
     PhxSearchbarComponent,
@@ -348,6 +342,7 @@ function selectingClick(event: Event): MouseEvent | null {
     PhxToolbarButtonComponent,
     PhxToolbarDividerComponent,
     KeelMethodIconComponent,
+    PhxAgeComponent,
   ],
   template: `
     @if (compact() !== null) {
@@ -829,8 +824,16 @@ function selectingClick(event: Event): MouseEvent | null {
           }
           @for (column of relativeColumns(); track column.key) {
             <ng-template [phxTableCell]="column.key" let-value>
-              @if (momentOf(value); as moment) {
-                <keel-age class="plain" [age]="moment.age" [full]="moment.full" />
+              @if (momentOf(value) !== null) {
+                <phx-age
+                  class="plain"
+                  [value]="momentOf(value)"
+                  [format]="ageFormat()"
+                  [fullFormat]="momentFormat()"
+                  [locale]="ageLocale()"
+                />
+              } @else if (unreadOf(value); as unread) {
+                <span class="plain" [attr.title]="unread">{{ unread }}</span>
               } @else if (emptyOf(column.key, value)) {
                 <span class="empty">{{ emptyOf(column.key, value) }}</span>
               } @else {
@@ -1858,21 +1861,12 @@ export class KeelListComponent {
       (column) => isRelative(column) && !hasAlternatives(column),
     ),
   );
-  private readonly ageShown = computed(() => {
-    const hidden = this.shownHidden() ?? [];
-    return (
-      this.compact() === null &&
-      !this.tableGone() &&
-      this.relativeColumns().some((column) => !hidden.includes(column.key))
-    );
-  });
-  private readonly now = relativeClock(this.ageShown);
-  private readonly momentFormat = computed(() =>
-    dateFormatter(this.dates.locale(), {
-      ...MOMENT_FORMAT,
-      timeZone: usableZone(this.dates.zone()),
-    }),
-  );
+  protected readonly ageLocale = computed(() => this.dates.locale());
+  protected readonly ageFormat = computed(() => ageFormatOf(this.dates.locale()));
+  protected readonly momentFormat = computed<Intl.DateTimeFormatOptions>(() => ({
+    ...MOMENT_FORMAT,
+    timeZone: usableZone(this.dates.zone()),
+  }));
   private readonly worded = computed(() => {
     const answers = this.answers();
     return namedColumns(this.columns(), this.tableFilters(), (key, value) => {
@@ -2422,18 +2416,12 @@ export class KeelListComponent {
     return remoteOf(column) === null ? text : this.rawOf(row, column.key);
   }
 
-  protected momentOf(value: unknown): Moment | null {
-    if (isBlankCell(value)) {
-      return null;
-    }
-    const date = dateOf(value);
-    if (date === null) {
-      return { age: String(value), full: String(value) };
-    }
-    return {
-      age: relativeText(this.now(), date.getTime(), this.dates.locale()),
-      full: this.momentFormat().format(date),
-    };
+  protected momentOf(value: unknown): number | null {
+    return dateOf(value)?.getTime() ?? null;
+  }
+
+  protected unreadOf(value: unknown): string | null {
+    return isBlankCell(value) ? null : String(value);
   }
 
   protected filterValueOf(key: string): string | string[] | null {

@@ -70,7 +70,12 @@ th {
   font: var(--phx-text-12);
   color: var(--phx-ink-muted);
 }
+phx-checkbox {
+  align-self: flex-start;
+}
+
 .more {
+  margin: 0;
   color: var(--phx-ink-muted);
 }
 dl {

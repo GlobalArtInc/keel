@@ -670,9 +670,9 @@ page's footer aggregate.
 A `datetime` column that is `relative` is told as an age (`now`, `4 hr. ago`, `3 days ago`, by
 `Intl.RelativeTimeFormat` in the language of the page) in the full list and in the card of the home
 screen alike, the full moment being the title of the cell and the text a screen reader reads.
-Sorting, filtering and the export keep the moment. The age is renewed every 30 seconds by one timer
-of the list, which asks the server for nothing and does not run while no such column is shown. The
-age is counted from the clock of the browser, and a moment ahead of that clock shows `now`. The
+Sorting, filtering and the export keep the moment. The age is drawn by `phx-age` and renewed every
+30 seconds by its one timer of the application, which asks the server for nothing and does not run
+while no age is shown. The age is counted from the clock of the browser, and a moment ahead of that clock shows `now`. The
 width of the column is measured by an age, not by the full moment. A column with `links` keeps the
 cell of its links.
 
@@ -811,8 +811,7 @@ its series function; Apply refetches the report and the charts follow the new an
 applied parameters are not written to the route. The home screen is a page titled Home with a settings menu, a row of tiles
 (`/boot.shortcuts`), a row of `stat` tiles and a grid of cards in two columns, one on a narrow
 screen. A `stat` tile shows its number with the unit (`keel.shell.home.unit.<unit>`), its note
-and a sparkline the shell draws as a small SVG of its own from the points of `stats.series`, since `phx-chart`
-has axes and grid lines and no sparkline form; a missing series leaves the number alone and the
+and a `phx-sparkline` of the points of `stats.series`; a missing series leaves the number alone and the
 sparkline goes on a narrow screen. On a tile that is short of width the sparkline shrinks first, so the
 words beside the number are not broken inside. A card is a `phx-widget-card` with a `phx-skeleton` of its final
 height while it loads and its own error with a retry when its call fails, so one card never takes

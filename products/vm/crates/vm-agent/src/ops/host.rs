@@ -20,6 +20,7 @@ pub(crate) const ANSWER: Duration = Duration::from_secs(5);
 pub(crate) const CONFINEMENT: Duration = Duration::from_millis(900);
 const PAGE_LIMIT: u16 = 200;
 const PAGE_TIME: Duration = Duration::from_secs(3);
+const TOLD_AFTER: Duration = Duration::from_millis(4700);
 const NAME_LIMIT: usize = 256;
 const ADDRESSES_LIMIT: usize = 32;
 const STRANGE_LIMIT: usize = 16;
@@ -92,6 +93,8 @@ pub struct InventoryArgs {
 #[schemars(crate = "keel::sdk::schemars", rename_all = "camelCase")]
 pub struct HostInventory {
     pub boot_id: Option<String>,
+    #[serde(default)]
+    pub stopping: bool,
     pub machines: Vec<MachineSeen>,
     pub next: Option<Id>,
 }
@@ -254,8 +257,10 @@ fn inventory(
             break;
         }
     }
+    let left = TOLD_AFTER.saturating_sub(begun.elapsed());
     Ok(HostInventory {
         boot_id: parts.facts.boot_id(),
+        stopping: parts.facts.stopping(left),
         machines,
         next,
     })
@@ -449,7 +454,9 @@ mod tests {
     use crate::names::{MACHINE_PUT, MACHINE_QUARANTINE};
     use crate::ops::machine;
     use crate::scope::{Scope, spec};
-    use crate::testing::{Break, FakeHypervisor, FakeVolumes, HypervisorCall, new_directory};
+    use crate::testing::{
+        Break, FakeFacts, FakeHypervisor, FakeVolumes, HypervisorCall, new_directory,
+    };
 
     const ARP: &str = "\
 IP address       HW type     Flags       HW address            Mask     Device
@@ -645,6 +652,33 @@ IP address       HW type     Flags       HW address            Mask     Device
             assert_eq!(refused.key(), "host.error.args", "{limit}");
             assert!(refused.detail().contains("limit"), "{refused}");
         }
+    }
+
+    #[test]
+    fn an_inventory_says_that_the_node_goes_down_and_one_of_an_older_agent_says_nothing_of_it() {
+        let host = Host::new();
+        let facts = FakeFacts::default();
+        let parts = Parts {
+            facts: Arc::new(facts.clone()),
+            ..host.parts()
+        };
+        let told = || {
+            let args = InventoryArgs {
+                after: None,
+                limit: 1,
+            };
+            inventory(&parts, &host.scope(), args, PAGE_TIME).unwrap()
+        };
+        assert!(!told().stopping);
+        facts.change(|facts| facts.stopping = true);
+        assert!(told().stopping);
+        let mut older = serde_json::to_value(told()).unwrap();
+        assert_eq!(
+            older.as_object_mut().unwrap().remove("stopping"),
+            Some(json!(true))
+        );
+        let older: HostInventory = serde_json::from_value(older).unwrap();
+        assert!(!older.stopping);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::held;
 use crate::facts::{BridgeFacts, Facts, Insiders, MemoryFacts, StorageFacts};
@@ -9,6 +10,7 @@ use crate::facts::{BridgeFacts, Facts, Insiders, MemoryFacts, StorageFacts};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeFacts {
     pub boot_id: Option<String>,
+    pub stopping: bool,
     pub kernel: Option<String>,
     pub arch: String,
     pub threads: u32,
@@ -33,6 +35,7 @@ impl Default for NodeFacts {
         };
         Self {
             boot_id: Some("2f1f9b1e-6c3a-4d57-9a55-0d5c1f0a7e01".to_owned()),
+            stopping: false,
             kernel: Some("6.12.0".to_owned()),
             arch: "x86_64".to_owned(),
             threads: 16,
@@ -65,6 +68,10 @@ impl FakeFacts {
 impl Facts for FakeFacts {
     fn boot_id(&self) -> Option<String> {
         held(&self.0).boot_id.clone()
+    }
+
+    fn stopping(&self, _: Duration) -> bool {
+        held(&self.0).stopping
     }
 
     fn kernel(&self) -> Option<String> {

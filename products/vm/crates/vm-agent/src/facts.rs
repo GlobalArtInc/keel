@@ -5,9 +5,13 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use keel::prelude::AgentOpError;
 use rustix::fs::{Mode, OFlags};
 
+use crate::errors::IO;
+use crate::programs;
 use crate::seen::mac;
 
 const FILE_LIMIT: u64 = 1024 * 1024;
@@ -30,9 +34,13 @@ const GROUPS: &str = "etc/group";
 const ACCOUNTS: &str = "etc/passwd";
 const OF_LIBVIRT: &str = "libvirt";
 const OF_ROOT: &str = "0";
+const SYSTEMD: &str = "systemctl";
+const STATE_OF_THE_SYSTEM: &str = "is-system-running";
 
 pub trait Facts: Send + Sync {
     fn boot_id(&self) -> Option<String>;
+
+    fn stopping(&self, limit: Duration) -> bool;
 
     fn kernel(&self) -> Option<String>;
 
@@ -112,6 +120,18 @@ impl LinuxFacts {
 impl Facts for LinuxFacts {
     fn boot_id(&self) -> Option<String> {
         self.line(BOOT_ID)
+    }
+
+    fn stopping(&self, limit: Duration) -> bool {
+        let told = programs::run(SYSTEMD, &[STATE_OF_THE_SYSTEM], "", limit);
+        let stopping = told.and_then(|ended| {
+            let state = String::from_utf8_lossy(&ended.stdout);
+            stopping(&state).ok_or_else(|| AgentOpError::new(IO, ended.complaint()))
+        });
+        stopping.unwrap_or_else(|error| {
+            tracing::warn!(%error, "whether the node is going down is not known, and it is taken for one that stays up");
+            false
+        })
     }
 
     fn kernel(&self) -> Option<String> {
@@ -211,6 +231,14 @@ impl Facts for LinuxFacts {
                 .then_some(text)
         };
         insiders(&whole(GROUPS)?, &whole(ACCOUNTS)?)
+    }
+}
+
+fn stopping(state: &str) -> Option<bool> {
+    match state.trim() {
+        "stopping" => Some(true),
+        "initializing" | "starting" | "running" | "degraded" | "maintenance" => Some(false),
+        _ => None,
     }
 }
 
@@ -385,6 +413,22 @@ mod tests {
             put(GROUPS, unknown);
             assert_eq!(facts.insiders(), None);
         }
+    }
+
+    #[test]
+    fn a_node_goes_down_when_systemd_says_so_and_a_word_it_does_not_have_says_nothing() {
+        for (state, expected) in [
+            ("stopping\n", Some(true)),
+            ("running\n", Some(false)),
+            ("degraded\n", Some(false)),
+            ("starting\n", Some(false)),
+            ("unknown\n", None),
+            ("offline\n", None),
+            ("", None),
+        ] {
+            assert_eq!(stopping(state), expected, "{state:?}");
+        }
+        assert!(!LinuxFacts::new("/").stopping(Duration::ZERO));
     }
 
     #[test]

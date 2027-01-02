@@ -1,5 +1,16 @@
+use keel::prelude::{Db, Result};
+use keel::sdk::chrono::{DateTime, TimeDelta, Utc};
 use keel::sdk::sea_orm;
 use keel::sdk::sea_orm::entity::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+const KEPT_FOR: TimeDelta = TimeDelta::days(1);
+const PUT: &str = "\
+    INSERT INTO vm_trash (id, machine_id, account_id, node_id, storage_id, written_mib, until) \
+    SELECT disk.id, machine.id, machine.account_id, machine.node_id, disk.storage_id, disk.size_mib, $2 \
+    FROM vm_disk disk JOIN vm_machine machine ON machine.id = disk.machine_id \
+    WHERE machine.id = $1 \
+    ON CONFLICT (id) DO NOTHING";
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "vm_trash")]
@@ -18,3 +29,13 @@ pub struct Model {
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
+
+pub(crate) async fn put(tx: &Db, machine: &str, now: DateTime<Utc>) -> Result<()> {
+    tx.execute(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        PUT,
+        [machine.into(), (now + KEPT_FOR).into()],
+    ))
+    .await?;
+    Ok(())
+}

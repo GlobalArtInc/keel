@@ -23,6 +23,11 @@ const SHOWN = 4;
       <p class="none">{{ t(keys.noEvents) }}</p>
     }
   `,
+  styles: `
+    p {
+      margin: 0;
+    }
+  `,
   styleUrl: '../shared/table.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
