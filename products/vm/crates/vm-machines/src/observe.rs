@@ -7,18 +7,21 @@ use keel::sdk::sea_orm::{
     Set,
 };
 use keel::sdk::serde_json;
-use keel::sdk::system::CallerOptions;
+use keel::sdk::system::{CallerOptions, account_in_service};
 use keel_system::cron::api::owner;
 use keel_vm_agent::hypervisor::{DomainReason, DomainState};
 use keel_vm_agent::ops::host::MachineSeen;
 use keel_vm_nodes::api::Polled;
 
+use crate::autostart::ACCOUNT;
 use crate::close::{DELETED, announce};
 use crate::drive::Links;
 use crate::history::{self, Entry, EventKind};
 use crate::inventory::Inventory;
 use crate::machine::{self, ROW};
-use crate::operation::{self, idle_and_made, row};
+use crate::numbers::PowerNumbers;
+use crate::operation::{self, FAILED, OperationKind, idle_and_made, row};
+use crate::power::begun;
 use crate::state::State;
 use crate::view::within_transaction;
 
@@ -26,7 +29,10 @@ const OBSERVE: &str = "vm.machine.observe";
 const SEEN_RUNNING: &str = "vm.machine.seen.running";
 const SEEN_STOPPED: &str = "vm.machine.seen.stopped";
 const OPERATIONS: &str = "operations";
+const IS_BANNED: &str = "is_banned";
+const REFUSED_AT: &str = "refused_at";
 const SURE_AFTER: TimeDelta = TimeDelta::minutes(2);
+const STOPPED_AGAIN_AFTER: TimeDelta = TimeDelta::minutes(15);
 const OBSERVED: [State; 3] = [State::Running, State::Stopped, State::Unknown];
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema, FromQueryResult)]
@@ -39,6 +45,8 @@ struct Known {
     seen_boot: Option<String>,
     off_seen_at: Option<DateTime<Utc>>,
     operations: i64,
+    is_banned: bool,
+    refused_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -119,6 +127,13 @@ impl Known {
             || runs_in_another_boot
             || self.stays_off(seen, at)
             || self.is_past_doubt(seen)
+            || self.is_to_go_off(seen, at)
+    }
+
+    fn is_to_go_off(&self, seen: &Seen, at: DateTime<Utc>) -> bool {
+        let refused_at = self.refused_at;
+        let is_due = refused_at.is_none_or(|refused| at - refused >= STOPPED_AGAIN_AFTER);
+        self.is_banned && seen.is_running && !seen.is_node_stopping && is_due
     }
 
     fn is_past_doubt(&self, seen: &Seen) -> bool {
@@ -157,9 +172,19 @@ fn observed(node: &Id) -> Select<machine::Entity> {
     let operations = Query::select()
         .expr(Func::count(Expr::col((row::Entity, row::Column::Id))))
         .from(row::Entity)
-        .and_where(of_the_machine)
+        .and_where(of_the_machine.clone())
         .to_owned()
         .into_sub_query_statement();
+    let refused_at = Query::select()
+        .expr(Func::max(Expr::col((row::Entity, row::Column::EndedAt))))
+        .from(row::Entity)
+        .and_where(of_the_machine)
+        .and_where(row::Column::Kind.eq(OperationKind::Stop.as_str()))
+        .and_where(row::Column::State.eq(FAILED))
+        .to_owned()
+        .into_sub_query_statement();
+    let in_service = Expr::cust(account_in_service(ACCOUNT));
+    let is_banned = machine::Column::Hold.eq(true).or(in_service.not());
     machine::Entity::find()
         .select_only()
         .columns([
@@ -170,6 +195,8 @@ fn observed(node: &Id) -> Select<machine::Entity> {
             machine::Column::OffSeenAt,
         ])
         .expr_as(SimpleExpr::SubQuery(None, Box::new(operations)), OPERATIONS)
+        .expr_as(SimpleExpr::SubQuery(None, Box::new(refused_at)), REFUSED_AT)
+        .expr_as(is_banned, IS_BANNED)
         .filter(idle_and_made())
         .filter(machine::Column::NodeId.eq(node.to_string()))
         .filter(machine::Column::Want.ne(DELETED))
@@ -282,13 +309,28 @@ async fn kept(call: &Call<Sight>) -> Result<()> {
         change.want = Set(State::Stopped.as_str().to_owned());
         change.off_seen_at = Set(None);
     }
-    if known.was_switched_on(seen) && !row.hold && !seen.is_node_stopping {
+    if known.was_switched_on(seen) && !known.is_banned && !seen.is_node_stopping {
         change.want = Set(State::Running.as_str().to_owned());
     }
     let row = change.update(tx).await?;
-    if !is_changed {
+    if is_changed {
+        written_down(call, &row, seen, now).await?;
+    }
+    if !known.is_to_go_off(seen, *at) {
         return Ok(());
     }
+    let numbers = serde_json::to_value(PowerNumbers::fresh())?;
+    let (kind, want) = (OperationKind::Stop, State::Stopped.as_str());
+    begun(call, &row, kind, None, numbers, want).await
+}
+
+async fn written_down(
+    call: &Call<Sight>,
+    row: &machine::Model,
+    seen: &Seen,
+    at: DateTime<Utc>,
+) -> Result<()> {
+    let Sight { machine, node, .. } = call.params();
     let (kind, reason) = if seen.is_running {
         (EventKind::Started, SEEN_RUNNING)
     } else {
@@ -301,10 +343,10 @@ async fn kept(call: &Call<Sight>) -> Result<()> {
         operation: None,
         principal: None,
         node: Some(node),
-        at: now,
+        at,
     };
-    history::record(tx, entry).await?;
-    announce(call, &row)
+    history::record(call.tx()?, entry).await?;
+    announce(call, row)
 }
 
 #[cfg(test)]
@@ -343,6 +385,8 @@ mod tests {
             seen_boot: seen_boot.map(str::to_owned),
             off_seen_at: None,
             operations: 1,
+            is_banned: false,
+            refused_at: None,
         }
     }
 
@@ -474,6 +518,31 @@ mod tests {
             let known = known(state, seen_boot);
             let told = known.is_news(&seen, DateTime::UNIX_EPOCH);
             assert_eq!(told, is_news, "{known:?} {seen:?}");
+        }
+    }
+
+    #[test]
+    fn a_banned_machine_that_runs_is_to_go_off_again_a_quarter_of_an_hour_after_a_refusal() {
+        let refused = DateTime::UNIX_EPOCH;
+        for (is_banned, state, is_node_stopping, passed, is_to_go_off) in [
+            (true, DomainState::Running, false, None, true),
+            (true, DomainState::Running, false, Some(899), false),
+            (true, DomainState::Running, false, Some(900), true),
+            (true, DomainState::Running, true, None, false),
+            (true, DomainState::Stopped, false, None, false),
+            (false, DomainState::Running, false, None, false),
+        ] {
+            let seen = Seen::of(&told(state), 7, Some(BOOT)).expect("a machine that is on or off");
+            let seen = seen.on_a_node(is_node_stopping);
+            let known = Known {
+                is_banned,
+                refused_at: passed.map(|_| refused),
+                ..known(seen.state(), Some(BOOT))
+            };
+            let at = refused + TimeDelta::seconds(passed.unwrap_or_default());
+            let case = format!("{passed:?} {known:?} {seen:?}");
+            assert_eq!(known.is_to_go_off(&seen, at), is_to_go_off, "{case}");
+            assert_eq!(known.is_news(&seen, at), is_to_go_off, "{case}");
         }
     }
 

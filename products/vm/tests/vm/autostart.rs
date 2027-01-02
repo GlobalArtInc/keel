@@ -83,10 +83,10 @@ async fn the_machines_of_a_node_that_was_started_again_run_again_and_four_at_mos
     site.comes_to(off, stays_off).await;
     let held = site.runs("held").await;
     let hold = format!("UPDATE vm_machine SET hold = true WHERE id = '{held}'");
-    execute(&site.stand.panel, &hold).await;
     site.stand.looked().await;
 
     site.without_work().await;
+    execute(&site.stand.panel, &hold).await;
     site.node_is_started_again("boot-1");
     for _ in 0..2 {
         site.stand.looked().await;

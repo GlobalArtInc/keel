@@ -3665,7 +3665,7 @@ not deleted or meant to be, and asks nothing when there are none:
 | it runs | `stopped` or `unknown` | `running`, and `started_at` is now |
 | it is paused or on its way down, its state is not known, it is not described, has another epoch or is not there | any | nothing |
 
-This look sends nothing to the node. What a machine is meant to be changes in two cases. One is a machine that went off
+What a machine is meant to be changes in two cases. One is a machine that went off
 for the reason `guest` or `host`, switched off from inside or by somebody on the node, while its node has not been
 started again since the panel last knew the machine to run. A node that goes down to start again powers its machines off
 with the same reasons, so the first look only notes the time, `vm_machine.off_seen_at`, and `want` is `stopped` when a
@@ -3676,8 +3676,15 @@ does not say which boot it has, and when the reason is any other, a failure, a s
 itself or one it knows nothing about, `want` stays: the machine is off and is still meant to run. It stays as well when
 the last operation of the machine is a restart that ended with `vm.machine.error.guest_silent`: the guest was asked to go
 off for that restart and may do so later than it was waited for. The other is a machine that was `stopped` and runs: it
-was started past the panel, and `want` is `running`, unless the machine has `hold`. One that was `unknown` and runs keeps
-its `want`, which is the last thing the customer asked for.
+was started past the panel, and `want` is `running`, unless the machine may not run, as told next. One that was `unknown`
+and runs keeps its `want`, which is the last thing the customer asked for.
+
+The look itself sends nothing to the node, but it does not leave a machine on that may not run: one with `hold`, or one
+whose account or an account above it is not active. Such a machine is found running after the panel fell in the middle
+of a suspension, after the node refused to power it off, or when somebody started it on the node. The look opens an
+ordinary operation `stop` without a principal, whatever the state to the panel was, and `want` is `stopped`. After a
+`stop` the node refused it waits 15 minutes before the next one, so a node that keeps refusing does not fill the
+history. Nothing is opened while the node goes down, since that ends its machines anyway.
 
 A node with many machines may need longer than two minutes to end them before it starts again. While its answer says
 that it is going down, `stopping`, the look changes no `want` and clears `off_seen_at`, also the one of a machine that
