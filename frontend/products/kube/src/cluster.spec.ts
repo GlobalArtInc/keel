@@ -8,13 +8,13 @@ import type { Descriptor, Envelope, Event as KeelEvent, Messages } from '@global
 import { KEEL_VIEW_CONTEXT, KeelNavigation, KeelTasks } from '@globalart/keel/renderer';
 import { KeelMockClient, mergeMessages } from '@globalart/keel/testing';
 import {
-  PhxChartComponent,
   PhxConfirmService,
   PhxToastService,
   providePhoenixIcons,
   type PhxConfirmOptions,
   type PhxConfirmRef,
 } from '@globalart/phoenix-ui';
+import { PhxChartComponent } from '@globalart/phoenix-ui/chart';
 import { Subject, type Observable } from 'rxjs';
 import {
   CLUSTER_DELETE,
