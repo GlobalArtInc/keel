@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
 use chrono::{DateTime, Utc};
-use keel_kernel::dispatcher::{CallerHandle, LiveBus, SchemaError};
+use keel_kernel::dispatcher::{LiveBus, SchemaError};
 use keel_kernel::http::TLS_SHUTDOWN_GRACE;
 use keel_kernel::instance::InstanceKey;
 use keel_kernel::loader::BootError;
@@ -20,7 +20,7 @@ use keel_types::{AssistantRight, AssistantScope, Id, Level, Principal, Scope, Vi
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::sync::{OnceCell, Semaphore, broadcast};
+use tokio::sync::{Semaphore, broadcast};
 
 use crate::agent::{self, InProcessAgent, Prepared};
 use crate::auth;
@@ -51,7 +51,6 @@ const UNMARKED: &str = "SELECT 'task ' || function AS line FROM task_job \
     ORDER BY line";
 
 static BOOTS: Semaphore = Semaphore::const_new(BOOTS_AT_ONCE);
-static NOBODY: OnceCell<Dispatcher> = OnceCell::const_new();
 
 #[derive(Default)]
 pub struct Builder {
@@ -372,22 +371,6 @@ impl Builder {
     }
 }
 
-async fn nobody() -> Result<Dispatcher, Error> {
-    let empty = Composition::new()
-        .resolve()
-        .map_err(BootError::from)?
-        .init()
-        .map_err(BootError::from)?
-        .freeze()
-        .map_err(BootError::from)?
-        .start(DatabaseConnection::Disconnected)
-        .await
-        .map_err(BootError::from)?;
-    let dispatcher = Dispatcher::new(empty.registry().clone(), DatabaseConnection::Disconnected)?;
-    empty.stop().await?;
-    Ok(dispatcher)
-}
-
 async fn stop_quietly(kernel: Kernel) {
     if let Err(error) = kernel.stop().await {
         tracing::warn!(error = %error, "stopping the kernel after a failed boot");
@@ -639,7 +622,6 @@ impl Harness {
         } = self;
         readiness.draining();
         dispatcher.drain(TLS_SHUTDOWN_GRACE).await;
-        let caller = dispatcher.registry().services().get::<CallerHandle>();
         let kernel = kernel.into_inner().unwrap_or_else(PoisonError::into_inner);
         let mut first: Option<Error> = None;
         if let Err(error) = kernel.stop().await {
@@ -647,14 +629,6 @@ impl Harness {
         }
         dispatcher.close(TLS_SHUTDOWN_GRACE).await;
         drop(dispatcher);
-        if let Some(caller) = caller {
-            match NOBODY.get_or_try_init(nobody).await {
-                Ok(nobody) => caller.fill(nobody.clone()),
-                Err(error) => {
-                    first.get_or_insert(error);
-                }
-            }
-        }
         if let Err(error) = storage.close().await {
             first.get_or_insert(error.into());
         }

@@ -1,7 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 use chrono::{DateTime, Utc};
 use keel_sdk::async_trait::async_trait;
@@ -57,7 +57,7 @@ pub struct Site {
     config_file: PathBuf,
     clock: Arc<dyn Clock>,
     contributions: Arc<Contributions>,
-    services: Arc<Services>,
+    services: Weak<Services>,
 }
 
 impl Site {
@@ -96,7 +96,7 @@ impl Site {
             config_file: graph.sections().file().to_owned(),
             clock: graph.clock().clone(),
             contributions: registry.contributions().clone(),
-            services: registry.services().clone(),
+            services: Arc::downgrade(registry.services()),
         }
     }
 
@@ -110,10 +110,6 @@ impl Site {
 
     pub fn contributions(&self) -> &Arc<Contributions> {
         &self.contributions
-    }
-
-    pub fn services(&self) -> &Arc<Services> {
-        &self.services
     }
 
     pub fn now(&self) -> DateTime<Utc> {
@@ -180,6 +176,7 @@ impl Site {
         passphrase: Option<&Passphrase>,
         customer_data: bool,
     ) -> Result<Created, BackupError> {
+        let services = self.services.upgrade().ok_or(BackupError::Stopped)?;
         let at = self.clock.now();
         let dumped = dump::write(db, &staging.join(archive::DB_DIR)).await?;
         let config = match self.config_file.parent() {
@@ -220,7 +217,7 @@ impl Site {
         data.sort();
         let written = sources::write_all(
             &self.contributions,
-            &self.services,
+            &services,
             db,
             &staging.join(archive::SOURCES_DIR),
             &self.data_dir,

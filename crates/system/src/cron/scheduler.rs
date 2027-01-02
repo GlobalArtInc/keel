@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use keel_sdk::chrono::{DateTime, Utc};
@@ -33,7 +33,7 @@ pub(super) struct Job {
 
 #[derive(Default)]
 pub(super) struct Core {
-    started: OnceLock<Arc<Started>>,
+    started: Mutex<Option<Arc<Started>>>,
 }
 
 pub(super) struct Started {
@@ -87,16 +87,31 @@ impl Core {
             leading: AtomicBool::new(false),
             settled: Notify::new(),
         });
-        if self.started.set(started.clone()).is_err() {
+        let mut held = self.started.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.is_some() {
             tracing::warn!("the cron scheduler was started twice; the first start stays");
+        } else {
+            *held = Some(started.clone());
         }
+        drop(held);
         Ok(started)
     }
 
-    pub fn started(&self) -> Result<&Arc<Started>> {
+    pub fn started(&self) -> Result<Arc<Started>> {
         self.started
-            .get()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
             .ok_or_else(|| KeelError::unavailable(ERROR_NOT_RUNNING))
+    }
+
+    pub fn release(&self) {
+        let released = self
+            .started
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(released);
     }
 }
 

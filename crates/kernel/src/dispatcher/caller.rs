@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use keel_sdk::KeelError;
 use keel_sdk::async_trait::async_trait;
@@ -8,13 +8,13 @@ use keel_sdk::system::{Caller, CallerOptions};
 use keel_types::{Envelope, Principal, Via};
 use serde_json::Value;
 
-use super::{CallOptions, Dispatcher};
+use super::{CallOptions, Dispatcher, Inner};
 use crate::grants;
 use crate::registry::Registry;
 
 #[derive(Default)]
 pub struct CallerHandle {
-    dispatcher: Mutex<Option<Dispatcher>>,
+    dispatcher: Mutex<Weak<Inner>>,
 }
 
 impl CallerHandle {
@@ -22,25 +22,23 @@ impl CallerHandle {
         Self::default()
     }
 
-    pub fn fill(&self, dispatcher: Dispatcher) {
+    pub fn fill(&self, dispatcher: &Dispatcher) {
         *self
             .dispatcher
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(dispatcher);
+            .unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&dispatcher.inner);
     }
 
     pub fn is_filled(&self) -> bool {
-        self.dispatcher
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+        self.dispatcher().is_some()
     }
 
     pub(crate) fn dispatcher(&self) -> Option<Dispatcher> {
         self.dispatcher
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .upgrade()
+            .map(|inner| Dispatcher { inner })
     }
 
     pub(crate) fn registry(&self) -> Option<Arc<Registry>> {

@@ -102,6 +102,8 @@ pub enum BackupError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("the kernel this backup belongs to is gone")]
+    Stopped,
 }
 
 fn carried(known: &[String]) -> String {

@@ -161,7 +161,7 @@ impl Runtime {
             let sources = restore
                 .sources(
                     site.contributions(),
-                    site.services(),
+                    frozen.registry().services(),
                     storage.db(),
                     &config.data_dir,
                 )
