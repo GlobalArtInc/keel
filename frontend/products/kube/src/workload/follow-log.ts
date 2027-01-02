@@ -1,5 +1,5 @@
-import type { KeelLogLine } from '@globalart/keel/log';
 import type { LogLine } from '@globalart/keel/meta';
+import type { PhxLogLine } from '@globalart/phoenix-ui/log';
 import { Observable, type Subscription } from 'rxjs';
 
 export const RECONNECT_MIN_MS = 1000;
@@ -26,8 +26,8 @@ export interface LogFeed {
 export function followLog(
   { previous, until, patient }: LogAsked,
   feed: LogFeed,
-): Observable<KeelLogLine> {
-  return new Observable<KeelLogLine>((subscriber) => {
+): Observable<PhxLogLine> {
+  return new Observable<PhxLogLine>((subscriber) => {
     const end = until === null ? null : Date.parse(until);
     const seen = new Set<string>();
     let last: number | null = null;
@@ -75,7 +75,7 @@ export function followLog(
             hushed = true;
             return;
           }
-          const told = { time: line.at ?? null, text: line.text };
+          const told = { at: line.at ?? null, text: line.text };
           if (line.level !== 'info') {
             if (line.level === 'error') {
               broken = true;

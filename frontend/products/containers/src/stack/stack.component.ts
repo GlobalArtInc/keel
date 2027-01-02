@@ -13,7 +13,6 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { KeelClient, KeelDates, KeelEvents, KeelI18n } from '@globalart/keel/client';
-import { KeelDiffComponent } from '@globalart/keel/diff';
 import type { CallError, ConfirmPreview } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
@@ -44,6 +43,7 @@ import {
   type PhxSelectOption,
   type PhxSwitcherOption,
 } from '@globalart/phoenix-ui';
+import { PhxDiffComponent } from '@globalart/phoenix-ui/diff';
 import { PhxCodeEditorComponent } from '@globalart/phoenix-ui/code';
 import { answerOf } from '../container-create/create';
 import { StackAddressesComponent } from './addresses.component';
@@ -136,7 +136,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
   imports: [
     NgTemplateOutlet,
     ReactiveFormsModule,
-    KeelDiffComponent,
+    PhxDiffComponent,
     PhxBannerComponent,
     PhxButtonComponent,
     PhxCodeEditorComponent,
@@ -423,7 +423,7 @@ function paramOf(params: Record<string, unknown>, name: string): string | null {
                 />
               }
               @if (switchable() && mode() === 'changes') {
-                <keel-diff
+                <phx-diff
                   [before]="detail()?.appliedFile ?? ''"
                   [after]="form.draft().file"
                   mode="changes"

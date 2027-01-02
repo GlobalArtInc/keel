@@ -312,7 +312,11 @@ function nestedDepth(): number {
             <keel-report [descriptor]="descriptor()" [params]="typedParams()" />
           }
           @case ('stream') {
-            <keel-stream [descriptor]="descriptor()" [params]="typedParams()" />
+            @defer (on immediate) {
+              <keel-stream [descriptor]="descriptor()" [params]="typedParams()" />
+            } @placeholder {
+              <phx-panel [title]="heading()" />
+            }
           }
           @case ('action') {
             <keel-action
@@ -530,7 +534,7 @@ export class KeelScreenComponent {
   protected readonly unselectedText = computed(() => this.i18n.t(NOTHING_SELECTED_KEY));
   protected readonly backLabel = computed(() => this.i18n.t(BACK_KEY));
 
-  private readonly heading = computed(() => {
+  protected readonly heading = computed(() => {
     const state = this.state();
     const descriptor = 'descriptor' in state ? state.descriptor : null;
     const own = descriptor?.ui?.title ?? ('view' in state ? state.view.title : undefined) ?? null;

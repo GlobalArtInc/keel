@@ -22,7 +22,6 @@ const MESSAGES = {
   keel: {
     logs: { stream: { title: 'Log' } },
     stream: {
-      live: 'Live',
       ended: 'The stream has ended.',
       failed: 'The stream could not be opened or was interrupted.',
       reconnect: 'Reconnect',
@@ -85,7 +84,10 @@ describe('keel-stream', () => {
     expect(host?.getAttribute('data-phase')).toBe('live');
     expect(client.streams).toEqual([{ func: STREAM, params: {} }]);
     expect(element.querySelector('phx-page-header')?.textContent).toContain('Log');
-    expect(element.querySelector('phx-badge')?.textContent?.trim()).toBe('Live');
+    expect(element.querySelector('phx-badge')).toBeNull();
+    expect(element.querySelector('phx-log-view [data-phase]')?.getAttribute('data-phase')).toBe(
+      'live',
+    );
     expect(element.querySelector('phx-log-view [role="region"]')?.getAttribute('aria-label')).toBe(
       'Log',
     );
