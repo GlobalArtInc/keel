@@ -199,7 +199,12 @@ static PROGRAMS: [Program; 13] = [
         id: "dovecot",
         title: "Dovecot",
         release: "2.4",
-        packages: &["dovecot-core", "dovecot-imapd", "dovecot-lmtpd"],
+        packages: &[
+            "dovecot-core",
+            "dovecot-imapd",
+            "dovecot-lmtpd",
+            "dovecot-flatcurve",
+        ],
         versioned_by: "dovecot-core",
         services: &["dovecot"],
         kind: Kind::Packages,
@@ -217,6 +222,7 @@ static PROGRAMS: [Program; 13] = [
             "dovecot-core",
             "dovecot-imapd",
             "dovecot-lmtpd",
+            "dovecot-flatcurve",
             "rspamd",
         ],
         versioned_by: "postfix",
@@ -889,6 +895,7 @@ mod tests {
             "dovecot-core",
             "dovecot-imapd",
             "dovecot-lmtpd",
+            "dovecot-flatcurve",
             "",
         ]
         .join("\tii \t3.10.4\n");

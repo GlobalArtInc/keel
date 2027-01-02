@@ -550,7 +550,7 @@ steps, the bounds and the keys of a refusal are those of `containers`. `mail` is
 |---|---|---|---|---|
 | `bind` | `bind9`, `bind9-utils`, `bind9-dnsutils` | `keel dns setup --turn-on --check --json` | | `keel dns setup --turn-on` |
 | `vsftpd` | `vsftpd`, `libpam-pwdfile` | `keel panel setup ftp --turn-on --check --json` | | `keel panel setup ftp --turn-on` |
-| `mail` | `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`, `rspamd` | `keel panel setup mail --turn-on --check --json` | `keel panel setup mail --before-packages` | `keel panel setup mail --turn-on` |
+| `mail` | `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`, `dovecot-flatcurve`, `rspamd` | `keel panel setup mail --turn-on --check --json` | `keel panel setup mail --before-packages` | `keel panel setup mail --turn-on` |
 | `web` | `nginx`, `php-fpm` and `php-` with `curl`, `gd`, `intl`, `mbstring`, `mysql`, `xml`, `zip` | `keel panel setup web --turn-on --check --json` | | `keel panel setup web --turn-on` |
 | `ssh` | `openssh-server` | `keel panel setup ssh --check --json` | | `keel panel setup ssh` |
 

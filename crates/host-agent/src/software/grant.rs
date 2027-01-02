@@ -397,11 +397,11 @@ mod tests {
         assert_eq!(grant.program(program("nginx").unwrap()), None);
         assert_eq!(
             grant.program(program("dovecot").unwrap()).unwrap().add,
-            ["dovecot-imapd", "dovecot-lmtpd"]
+            ["dovecot-imapd", "dovecot-lmtpd", "dovecot-flatcurve"]
         );
         assert_eq!(
             grant.program(program("mail").unwrap()).unwrap().to_string(),
-            "packages.allow lacks postfix, dovecot-imapd, dovecot-lmtpd, rspamd"
+            "packages.allow lacks postfix, dovecot-imapd, dovecot-lmtpd, dovecot-flatcurve, rspamd"
         );
     }
 

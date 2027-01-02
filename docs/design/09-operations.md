@@ -570,8 +570,8 @@ reloads it. BIND counts as prepared in the lists of the panel when the index is 
 | `zones_refused` | it refuses the configuration with the index and one more zone behind it: a zone of the index is served already, or the configuration keeps its zones in views |
 | `masked` | `named.service` has to start and is masked |
 
-`keel panel setup mail` installs `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd` and
-`rspamd`. After `apt-get update` and before the packages it looks once more at the version of dovecot
+`keel panel setup mail` installs `postfix`, `dovecot-core`, `dovecot-imapd`, `dovecot-lmtpd`,
+`dovecot-flatcurve` and `rspamd`. After `apt-get update` and before the packages it looks once more at the version of dovecot
 on offer, masks `rspamd.service` when rspamd is not installed, and answers the questions of postfix:
 `Internet Site` with the name of `/etc/mailname`, or else of the host; where a `main.cf` was left by a
 postfix that was removed, `No configuration`, which leaves that file as it is. Then it adds the system
@@ -700,6 +700,14 @@ mail and sends it.
   `keel panel webmail clean-letter`, with a limit of its own on memory and time, so a letter that breaks the
   cleaner costs that letter and not the service. `OOMPolicy=continue` keeps the unit when the kernel kills such
   a process.
+- A search by sender, recipient, subject or date reads what dovecot keeps of every letter anyway. A search by
+  the text of letters needs the index of `dovecot-flatcurve`, which `90-keel-panel.conf` turns on with
+  `fts_autoindex = no`: nothing is indexed at delivery, dovecot indexes a folder at the first search by text in
+  it and what has arrived since at the next one, and it finds words by their beginning and not by a part in the
+  middle. The same file adds `X-TEXT-INDEX` to what IMAP says it can, which is how the client knows that it
+  may search by text; on a server whose setup has not run since, the client answers that it cannot. The index
+  of a folder is the directory `fts-flatcurve` among its letters under `/var/lib/keel-panel-mail`: it goes with
+  the mailbox, and the copy of the mailboxes takes it too.
 - `/etc/dovecot/conf.d/91-keel-panel-webmail.conf` adds the socket to `imap-login`. Every visitor comes to dovecot
   from the same place, so the file also closes the penalty of dovecot, with which an address waits longer after
   every wrong password, up to 15 seconds: one visitor would bring it on all. It raises

@@ -534,6 +534,7 @@ fn a_whole_mail_is_partial_until_its_setup_has_left_a_mark_of_each_part() {
         "dovecot-core",
         "dovecot-imapd",
         "dovecot-lmtpd",
+        "dovecot-flatcurve",
         "",
     ]
     .join("\tii \t3.10.5\n");

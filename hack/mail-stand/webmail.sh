@@ -24,6 +24,8 @@ of 35 000 000 bytes with it unchanged, that the client alone reaches the socket 
 directory of postfix behind it, that nobody sends from there as somebody else, without a password or from a
 suspended account, and that the page sends on after a restart of postfix and after a reboot. While the client is
 stopped the panel answers 503 for it alone, and once it is turned off dovecot goes on without its file.
+A letter is not indexed for a search by its text before the first such search, which finds a word by its
+beginning, е and ё alike and no part in the middle, and the index goes with the mailbox.
 After the reboot the sockets are there and dovecot runs, and uninstall.sh leaves nothing of the client.
 EOT
 }
@@ -44,6 +46,7 @@ esac
 . ./webmail-lib.sh
 
 READER=box@beta.test
+SOUGHT=seek@beta.test
 ATTACHED='import email, sys
 from pathlib import Path
 letter = email.message_from_bytes(Path(sys.argv[1]).read_bytes())
@@ -452,6 +455,52 @@ turned_off() {
   verdict O2 "the row Mail then" "on, nothing to install" "it is not" eventually 90 shows_on
 }
 
+domain_id() {
+  ctl hosting.mail.domain.list | jq -er --arg name "$1" '.data.data[] | select(.name == $name) | .id'
+}
+makes_a_mailbox_to_search() { mailbox_of beta.test "$(domain_id beta.test)" seek sought; }
+puts_a_russian_letter() {
+  printf '%s\n' 'From: Boris <boris@example.org>' 'Subject: minutes' 'MIME-Version: 1.0' \
+    'Content-Type: text/plain; charset=utf-8' 'Content-Transfer-Encoding: 8bit' '' \
+    'Протокол собрания: ёлка поставлена.' | doveadm save -u "$SOUGHT" -m INBOX
+}
+home_of_the_sought() { doveadm user -f home "$SOUGHT"; }
+has_no_index() {
+  local home found
+  home=$(home_of_the_sought) && [ -d "$home" ] && found=$(find "$home" -type d -name fts-flatcurve) \
+    && [ -z "$found" ]
+}
+has_an_index() {
+  local home
+  home=$(home_of_the_sought) && find "$home" -type d -name fts-flatcurve | grep .
+}
+finds_by_text() {
+  local said
+  said=$(STAND_PASSWORD=${PASSWORDS[$SOUGHT]} python3 -I client.py search "$SOUGHT" "$1") || return 1
+  echo "$1: $said"
+  [ "$said" = "found $2" ]
+}
+takes_the_index_with_it() {
+  local home id
+  home=$(home_of_the_sought) && [ -d "$home" ] || return 1
+  id=$(ctl hosting.mail.mailbox.list \
+    | jq -er --arg address "$SOUGHT" '.data.data[] | select(.address == $address) | .id') || return 1
+  ctl hosting.mail.mailbox.delete "ids=[\"$id\"]" | jq -e '.data.deleted == 1' \
+    && eventually 60 test ! -e "$home"
+}
+searched() {
+  must T1 "a mailbox with a letter in Russian" "made" "it is not" makes_a_mailbox_to_search || return 1
+  must T1 "the letter" "saved" "it is not" puts_a_russian_letter || return 1
+  verdict T1 "the mailbox before a search" "its letters are not indexed" "they are" has_no_index
+  verdict T1 "a search over IMAP for a word of the text, in capitals" "the letter is found" "it is not" \
+    finds_by_text ПРОТОКОЛ 1
+  verdict T1 "the index of the text" "built by that search" "it is not there" has_an_index
+  verdict T2 "the beginning of a word" "found" "it is not" finds_by_text собра 1
+  verdict T2 "a word with the other of the two letters е and ё" "found" "it is not" finds_by_text елка 1
+  verdict T2 "a part in the middle of a word" "not found" "it is" finds_by_text обрани 0
+  verdict T3 "the mailbox deleted" "its index goes with it" "it stays" takes_the_index_with_it
+}
+
 knows_the_passwords() {
   # shellcheck source=/dev/null
   . work/passwords && [ -n "${PASSWORDS[$READER]}" ]
@@ -499,6 +548,7 @@ scenario() {
   stopped
   sending_turned_off || return 0
   turned_off
+  searched
 }
 
 if [ -n "$AFTER_REBOOT" ]; then
