@@ -1,5 +1,5 @@
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -42,6 +42,40 @@ pub async fn assistant_enabled(settings: Option<&dyn SettingsSource>, db: &Db) -
         .resolve(ASSISTANT_ENABLED, Id::ROOT_ACCOUNT, db)
         .await?;
     Ok(value == Some(Value::Bool(true)))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelAddress(pub &'static str);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnNames(BTreeSet<String>);
+
+impl FromIterator<String> for OwnNames {
+    fn from_iter<I: IntoIterator<Item = String>>(names: I) -> Self {
+        Self(names.into_iter().collect())
+    }
+}
+
+impl OwnNames {
+    pub fn holds(&self, name: &str) -> bool {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        self.0
+            .iter()
+            .any(|own| *own == name || is_under(own, &name) || is_under(&name, own))
+    }
+}
+
+fn is_under(wildcard: &str, name: &str) -> bool {
+    wildcard
+        .strip_prefix("*.")
+        .zip(name.split_once('.'))
+        .is_some_and(|(parent, (_, rest))| parent == rest)
+}
+
+#[async_trait]
+pub trait PanelNames: Send + Sync {
+    async fn own(&self, db: &Db) -> Result<OwnNames>;
+    fn named_by(&self, setting: &str, value: &Value) -> Result<Option<OwnNames>>;
 }
 
 #[derive(Clone, Debug)]
@@ -1124,6 +1158,27 @@ pub trait NodeLinks: Send + Sync {
 mod tests {
     use super::*;
     use crate::call::CallBuilder;
+
+    #[test]
+    fn an_own_name_is_held_in_any_case_with_a_final_dot_and_under_a_wildcard() {
+        let own: OwnNames = ["panel.example", "*.cloud.example"]
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        for (name, held) in [
+            ("panel.example", true),
+            ("PANEL.Example.", true),
+            ("a.cloud.example", true),
+            ("*.example", true),
+            ("cloud.example", false),
+            ("a.b.cloud.example", false),
+            ("www.panel.example", false),
+            ("example", false),
+        ] {
+            assert_eq!(own.holds(name), held, "{name}");
+        }
+        assert!(!OwnNames::default().holds("panel.example"));
+    }
 
     #[tokio::test]
     async fn an_endpoint_request_reads_headers_regardless_of_case_and_repeated_query_values() {

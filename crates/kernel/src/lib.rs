@@ -29,6 +29,7 @@ mod home;
 mod kv;
 mod menu;
 mod meta;
+mod names;
 mod product_setup;
 mod texts;
 

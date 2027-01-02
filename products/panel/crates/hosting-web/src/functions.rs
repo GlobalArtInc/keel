@@ -19,7 +19,7 @@ use crate::host::{Effects, Files, Gone, Turn};
 use crate::names::{self, ALIASES_MAX, PHP_PATTERN, ROOT_MAX, ROOT_PATTERN};
 use crate::record::{self, Record};
 use crate::target::{self, TARGET_MAX};
-use crate::{lifecycle, site};
+use crate::{lifecycle, own, site};
 
 pub(crate) const READ: &str = "hosting.site.read";
 pub(crate) const MANAGE: &str = "hosting.site.manage";
@@ -340,8 +340,7 @@ pub(crate) async fn place<P: Send + Sync>(
 ) -> Result<site::Model> {
     let tx = call.tx()?;
     let account = new.account;
-    refuse_taken(tx, None, &new.domain, &new.aliases).await?;
-    refuse_foreign(call, account, Some(&new.domain), &new.aliases).await?;
+    admit(call, account, None, &new.domain, &new.aliases).await?;
     let accounts = call.require::<dyn AccountSource>()?;
     let suspended = lifecycle::off(tx, accounts.as_ref(), tx, account).await?;
     let now = call.require::<dyn Clock>()?.now();
@@ -483,11 +482,10 @@ pub(crate) fn edit(turn: Turn) -> FunctionDef {
                     .map(|php| names::php(php.as_deref()))
                     .transpose()?;
                 if let Some(aliases) = &aliases {
-                    refuse_taken(tx, Some(&current.id), &current.domain, aliases).await?;
                     let account: Id = current.account_id.parse().map_err(|_| {
                         KeelError::internal(SITE_ID).param("site", current.id.as_str())
                     })?;
-                    refuse_foreign(&call, account, None, aliases).await?;
+                    admit(&call, account, Some(&current), &current.domain, aliases).await?;
                 }
                 let now = call.require::<dyn Clock>()?.now();
                 let row = site::ActiveModel {
@@ -527,20 +525,39 @@ fn files_of(before: &site::Model, root: &str) -> Files {
     }
 }
 
+async fn admit<P: Send + Sync>(
+    call: &Call<P>,
+    account: Id,
+    current: Option<&site::Model>,
+    domain: &str,
+    aliases: &[String],
+) -> Result<()> {
+    let tx = call.tx()?;
+    lock_names(tx).await?;
+    refuse_taken(tx, current.map(|row| row.id.as_str()), domain, aliases).await?;
+    let asked: Vec<(&'static str, &str)> = current
+        .is_none()
+        .then_some(("domain", domain))
+        .into_iter()
+        .chain(aliases.iter().map(|alias| ("aliases", alias.as_str())))
+        .collect();
+    let mut added = asked.clone();
+    if let Some(row) = current {
+        added.retain(|(_, name)| !row.aliases.0.iter().any(|alias| alias == name));
+    }
+    own::refuse(call, account, &added).await?;
+    refuse_foreign(call, account, &asked).await
+}
+
 async fn refuse_foreign<P: Send + Sync>(
     call: &Call<P>,
     account: Id,
-    domain: Option<&str>,
-    aliases: &[String],
+    asked: &[(&'static str, &str)],
 ) -> Result<()> {
     let dns = call.require::<dyn DnsProvider>()?;
     let invoke = |func: &str, params: Value| call.invoke(func, params);
     let own_account = account == call.principal().account_id;
-    let named = domain
-        .map(|domain| ("domain", domain))
-        .into_iter()
-        .chain(aliases.iter().map(|alias| ("aliases", alias.as_str())));
-    for (field, name) in named {
+    for (field, name) in asked.iter().copied() {
         let zone = SiteZone {
             name: name.to_owned(),
             account,
@@ -704,14 +721,18 @@ pub(crate) fn ready(owner: HostingUser) -> Result<HostingUser> {
     Ok(owner)
 }
 
+pub(crate) async fn lock_names<C: ConnectionTrait>(tx: &C) -> Result<()> {
+    tx.execute(Statement::from_string(DbBackend::Postgres, SERIALISE))
+        .await?;
+    Ok(())
+}
+
 async fn refuse_taken<C: ConnectionTrait>(
     db: &C,
     except: Option<&str>,
     domain: &str,
     aliases: &[String],
 ) -> Result<()> {
-    db.execute(Statement::from_string(DbBackend::Postgres, SERIALISE))
-        .await?;
     let mut names = vec![domain.to_owned()];
     names.extend(aliases.iter().cloned());
     let Some(name) = held(db, except, &names).await? else {

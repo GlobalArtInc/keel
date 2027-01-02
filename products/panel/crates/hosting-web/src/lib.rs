@@ -10,6 +10,7 @@ mod links;
 mod modules;
 mod names;
 mod overrides;
+mod own;
 mod page;
 mod problems;
 mod publish;
@@ -24,7 +25,7 @@ mod widget;
 use keel::prelude::*;
 use keel::sdk::ServerAddresses;
 use keel::sdk::limit::Unit;
-use keel::sdk::system::{AccountSource, Caller, PermissionCatalogue, TaskRunner};
+use keel::sdk::system::{AccountSource, Caller, PanelNames, PermissionCatalogue, TaskRunner};
 use keel_host::api::HostExecutor;
 use keel_hosting_users::api::{HostingHomes, HostingUsers};
 
@@ -43,7 +44,9 @@ pub static MODULE: ModuleDef = ModuleDef {
     id: "hosting_site",
     version: env!("CARGO_PKG_VERSION"),
     sdk: VERSION,
-    requires: &["host", "hosting", "cron", "notify", "stats", "task"],
+    requires: &[
+        "host", "hosting", "cron", "notify", "settings", "stats", "task",
+    ],
     migrations: Some(&MIGRATIONS),
     init,
 };
@@ -59,12 +62,14 @@ fn init(r: &mut Registrar) -> Result<()> {
     let catching_up = Arc::clone(&renderer);
     let emptying = Arc::clone(&renderer);
     let linked = Arc::clone(&renderer);
+    let named = Arc::clone(&renderer);
     r.require::<dyn HostExecutor>()
         .require::<dyn HostingUsers>()
         .require::<dyn HostingHomes>()
         .require::<dyn AccountSource>()
         .require::<dyn ServerAddresses>()
         .require::<dyn Caller>()
+        .require::<dyn PanelNames>()
         .require::<dyn PermissionCatalogue>()
         .require::<dyn TaskRunner>()
         .require::<dyn api::DnsProvider>()
@@ -112,6 +117,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .section(MenuSection::new("panel/web", "hosting.site.menu.web", "globe").order(10))
         .within("hosting.site.create", limit::enforce)
         .within("hosting.user.delete", limit::refuse_busy_users)
+        .within(own::SET, own::refuse_address)
         .contribute(
             LimitDef::new(LIMIT, Unit::Count)
                 .default(LIMIT_DEFAULT)
@@ -128,6 +134,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .contribute(problems::source(Arc::clone(&turn)))
         .contribute(problems::stuck())
         .contribute(problems::links(linked))
+        .contribute(own::problem(named))
         .contribute(lifecycle::contribution(turn, emptying))
         .contribute(
             ConfigTemplate::new(

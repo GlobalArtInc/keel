@@ -127,7 +127,9 @@ impl Runtime {
             },
         );
         let served = http.clone().bind_tls(config.listen, &tls).await?;
-        let booted = self.boot(config, storage, &enabled, &instance, &http).await;
+        let booted = self
+            .boot(config, storage, &enabled, &instance, &http, &tls)
+            .await;
         match booted {
             Ok((kernel, dispatcher, socket)) => {
                 readiness.migrated();
@@ -176,8 +178,9 @@ impl Runtime {
         enabled: &[String],
         instance: &Instance,
         http: &Http,
+        tls: &TlsMaterial,
     ) -> Result<(Kernel, Arc<Dispatcher>, Serving), Error> {
-        let composition = self
+        let mut composition = self
             .composition(enabled)?
             .key(instance.key().clone())
             .instance(instance.id())
@@ -185,6 +188,13 @@ impl Runtime {
             .sections(Sections::new(&config.file, config.sections.clone()))
             .data_dir(config.data_dir.clone())
             .trusted_proxies(config.trusted_proxies.clone());
+        match tls.names() {
+            Ok(names) => composition = composition.certificate_names(names),
+            Err(error) => tracing::error!(
+                error = %error,
+                "the names of the certificate of the panel are not known, so no name can be told apart from them"
+            ),
+        }
         let kernel = Kernel::boot(composition, storage).await?;
         if let Some(handle) = kernel.registry().services().get::<doctor::Handle>()
             && !handle.attach(Arc::new(Doctor::new(

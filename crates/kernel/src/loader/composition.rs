@@ -29,6 +29,7 @@ pub struct Composition {
     sections: Sections,
     data_dir: PathBuf,
     trusted_proxies: Vec<IpNet>,
+    certificate_names: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -44,6 +45,7 @@ pub struct Graph {
     sections: Sections,
     data_dir: PathBuf,
     trusted_proxies: Vec<IpNet>,
+    certificate_names: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +154,7 @@ impl Default for Composition {
             sections: Sections::default(),
             data_dir: PathBuf::from(crate::config::DATA_DIR),
             trusted_proxies: Vec::new(),
+            certificate_names: None,
         }
     }
 }
@@ -222,6 +225,11 @@ impl Composition {
 
     pub fn trusted_proxies(mut self, proxies: Vec<IpNet>) -> Self {
         self.trusted_proxies = proxies;
+        self
+    }
+
+    pub fn certificate_names(mut self, names: Vec<String>) -> Self {
+        self.certificate_names = Some(names);
         self
     }
 
@@ -367,6 +375,7 @@ impl Composition {
                 sections: self.sections,
                 data_dir: self.data_dir,
                 trusted_proxies: self.trusted_proxies,
+                certificate_names: self.certificate_names,
             })
         } else {
             Err(CompositionError { problems })
@@ -554,6 +563,10 @@ impl Graph {
 
     pub fn trusted_proxies(&self) -> &[IpNet] {
         &self.trusted_proxies
+    }
+
+    pub(super) fn certificate_names(&self) -> Option<&Vec<String>> {
+        self.certificate_names.as_ref()
     }
 }
 

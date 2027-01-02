@@ -33,6 +33,7 @@ mod mail_signing;
 mod menu;
 mod names;
 mod open_neighbour;
+mod own_names;
 mod php;
 mod provision;
 mod publish;

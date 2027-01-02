@@ -1946,7 +1946,9 @@ it like those of a `barred` one.
   back to an older copy.
 - A site is `barred` when `hurdles` of `hosting-users` finds that its user cannot be made: the name or the
   home is taken on the host, or the account is suspended. It is `barred` too when no copy is left or none
-  opens, also when it has no row because it never had a copy.
+  opens, also when it has no row because it never had a copy, and when `Sites::own_named` finds it at a
+  name of the panel itself ([05-modules.md](05-modules.md)); the databases of its user then come with the
+  other sites.
 - It is `short` when `Sites::php_lacking` finds no FPM service of its PHP version, when its copy is
   incomplete, or when a PostgreSQL database of the copy has no working database or no cluster here.
 

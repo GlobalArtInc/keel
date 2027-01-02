@@ -7,7 +7,7 @@ use std::time::Duration;
 use keel::prelude::*;
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
-use keel::sdk::system::{Caller, CallerOptions, ContextExt};
+use keel::sdk::system::{Caller, CallerOptions, ContextExt, PanelNames};
 use keel::sdk::tokio;
 use keel::sdk::tokio::sync::{Mutex, MutexGuard, Notify};
 use keel::types::ErrorCode;
@@ -23,7 +23,7 @@ use crate::api::{
 use crate::links::Looks;
 use crate::problems::{Outdated, Watch, Watched};
 use crate::target::Target;
-use crate::{PRODUCT, functions, names, overrides, page, site};
+use crate::{PRODUCT, functions, names, overrides, own, page, site};
 
 pub(crate) const SERVER_TEMPLATE: &str = "panel/nginx-site.conf.j2";
 pub(crate) const POOL_TEMPLATE: &str = "panel/php-fpm-pool.conf.j2";
@@ -145,6 +145,7 @@ pub(crate) struct Effects {
     clock: Arc<dyn Clock>,
     certificates: Option<Arc<dyn SiteCertificates>>,
     caller: Arc<dyn Caller>,
+    panel: Arc<dyn PanelNames>,
     turn: Turn,
 }
 
@@ -157,6 +158,7 @@ impl Effects {
             clock: call.require::<dyn Clock>()?,
             certificates: call.require::<dyn SiteCertificates>().ok(),
             caller: call.require::<dyn Caller>()?,
+            panel: call.require::<dyn PanelNames>()?,
             turn: Arc::clone(turn),
         })
     }
@@ -169,6 +171,7 @@ impl Effects {
             clock: ctx.require::<dyn Clock>()?,
             certificates: ctx.require::<dyn SiteCertificates>().ok(),
             caller: ctx.require::<dyn Caller>()?,
+            panel: ctx.require::<dyn PanelNames>()?,
             turn: Arc::clone(turn),
         })
     }
@@ -480,6 +483,10 @@ impl Effects {
 
     pub(crate) fn links(&self) -> &Watched {
         &self.turn.links
+    }
+
+    pub(crate) fn panel(&self) -> &dyn PanelNames {
+        self.panel.as_ref()
     }
 
     async fn left_behind(&self, host: &Host<'_>, db: &Db, row: &site::Model, error: &KeelError) {
@@ -1045,6 +1052,10 @@ impl Sites for Renderer {
         functions::held(db, None, names).await
     }
 
+    async fn own_named(&self, db: &Db, sites: &[String]) -> Result<BTreeMap<String, String>> {
+        own::among(self.attached()?.panel(), db, sites).await
+    }
+
     async fn forwarding(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>> {
         Ok(site::Entity::find()
             .select_only()
@@ -1297,7 +1308,7 @@ fn refuses(error: &KeelError) -> bool {
     REFUSALS.contains(&error.key())
 }
 
-fn detail(error: &KeelError) -> String {
+pub(crate) fn detail(error: &KeelError) -> String {
     error
         .params()
         .get("detail")

@@ -169,6 +169,7 @@ pub trait Sites: Send + Sync {
     async fn standing_in(&self, db: &Db, scope: &AccountScope) -> Result<Vec<StandingSite>>;
     async fn of_users(&self, db: &Db, users: &[Id]) -> Result<Vec<HousedSite>>;
     async fn taken(&self, db: &Db, names: &[String]) -> Result<Option<String>>;
+    async fn own_named(&self, db: &Db, sites: &[String]) -> Result<BTreeMap<String, String>>;
     async fn forwarding(&self, db: &Db, sites: &[String]) -> Result<BTreeSet<String>>;
     async fn php_lacking(
         &self,

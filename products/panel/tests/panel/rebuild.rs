@@ -379,6 +379,33 @@ async fn the_copies_from_before_a_partial_return_stay_uncounted_until_an_adminis
 }
 
 #[tokio::test]
+async fn a_site_at_a_name_of_the_panel_does_not_come_back_and_the_others_do() {
+    let site = Site::new();
+    let harness = started(&site).await;
+    let (shop, _) = hosted(&harness, &site).await;
+    let old = neighbour(&harness, "old.example.org").await;
+    for id in [&old, &shop] {
+        taken(&harness, id).await;
+    }
+    execute(&harness, LOST).await;
+    lose(&site, "shop");
+    run_job(&harness, SCHEDULED_JOB).await;
+    let both = ["old.example.org ready []", "shop.example.org ready []"];
+    assert_eq!(planned(&harness).await, both);
+
+    let named = "INSERT INTO settings_value (scope_id, key, value, updated_at, updated_by) SELECT id, 'auth.shell_url', '\"https://old.example.org\"', now(), 'test' FROM keel_account WHERE kind = 'system'";
+    execute(&harness, named).await;
+    assert_eq!(
+        planned(&harness).await,
+        [
+            "old.example.org barred null own_name{\"domain\":\"old.example.org\"}",
+            "shop.example.org ready []"
+        ]
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_database_comes_back_once_and_only_from_the_newest_copy_that_has_it() {
     let site = Site::new();
     let harness = started(&site).await;

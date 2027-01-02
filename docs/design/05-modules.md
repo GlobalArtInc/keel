@@ -926,7 +926,8 @@ example SSO in place of `auth`, or a different `notify` for billing.
 Hooks needed only by system modules — `Authenticator` with `Client`, `Authenticated` and
 `SessionChange`, `OnBehalf`, `PeerReach`, `PeerLinks` with `PeerLink`, `PrincipalSource`,
 `AccountSource`, `LimitSource`, `SecretCipher`, `SecondFactorSource`,
-`PreferenceSource`, `LanguageSource`, `Texts`, `PermissionSource` with `PermissionCatalogue`,
+`PreferenceSource`, `LanguageSource`, `Texts`, `PanelNames` with `OwnNames` and `PanelAddress`,
+`PermissionSource` with `PermissionCatalogue`,
 `ManifestSource` with `ManifestPatch`, `ContextExt`, `AuditSink` with `AuditEvent`, `TaskRunner`
 with `TaskSpec` and `TaskSink`, `Caller` with `CallerOptions`, `LiveEvents` with `Frame`,
 `AdvisoryLock` with `LockGuard`, `ProblemCounter`, `OutboxSubscriber`, `EventRelay`, `Endpoint`
@@ -979,6 +980,10 @@ check of `resolve_account`);
 `LimitSource { effective, store }`, the effective limit of an account and the write of its own row
 of `keel_limit` the service kinds make, refused for an undeclared key and for `null` where the
 definition admits no unlimited; `InstanceInfo`, the handshake the kernel folds at freeze;
+`PanelNames { own, named_by }`, the names the panel itself is opened by: the host name of the server
+with the full names `/etc/hosts` and `/etc/resolv.conf` give it, the names in the certificate of the
+panel, and the host of every setting a module contributes as a `PanelAddress`, as `auth` does with
+`auth.shell_url`; a name that cannot be told is an error and never a shorter list;
 `SecretCipher { seal, open }` over the data key the kernel opens from `keel_kv.secret_key`, whose
 sealed form is the same JSON text as the wrapped key, so a `TEXT` column holds nothing the key does
 not unlock and a composition without a key provides no cipher and refuses a write that carries
@@ -2431,7 +2436,7 @@ the user" of its list calls `auth.su`, and a composition without `auth` does not
 | Crate | Module | What it keeps |
 |-------|--------|---------------|
 | `hosting-users` | `hosting` | `hosting_user`: a hosting user is the operating-system account inside the uid range with its home, named as typed under the agent's `names: bare` and `hp_<name>` otherwise ([06-host.md](06-host.md)), with the login that signs it in (`principal_id`, set to null when the login is deleted), a full name and a comment; `HostNaming` in its `api` tells the other modules which, and `HostingHomes` makes a directory in a home for them (see below); `hosting.user.provision`, the form "New user" (see below); the edit form changes the full name, the comment, the address, the password, the shell (an administrator only), the limits and two grants, and gives a row without a login one, new or the account's own user-level owner; `hosting.user.repair`, "Retry" of a row in `error` or left `pending` (see below); `confirmed`, a column the restore of the panel forgets, so that the users are compared with the host at the next start ([09-operations.md](09-operations.md)); `hosting_user_removal`, the accounts of deleted users that wait for their removal, with the problems `hosting.user.removal`, `.removal_not_locked` and `.removal_restored` ([06-host.md](06-host.md#what-the-panel-signs)), so it requires `notify`; `hosting.user.close`, "Delete" of a user together with its account (see below); the limit `hosting.users`; the row action "Sign in as the user" (`auth.su`, first in the row, shown by the row flag `canEnter`); the file manager's `hosting.file.*` |
-| `hosting-web` | `hosting_site` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problems `hosting.site.outdated`, `hosting.site.stuck`, `hosting.site.link`, `hosting.site.link_foreign` and `hosting.site.link_unseen` ([06-host.md](06-host.md)); `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; a site that forwards to an application, by the internal `hosting.site.publish`, `.retarget` and `.unpublish` (see below); the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats`; the modules of PHP, `hosting.site.php.*` (see below), which makes it require `task` |
+| `hosting-web` | `hosting_site` | `hosting_site`: a site of a hosting user with its domain, aliases, document root inside the home and PHP version, rendered as an nginx server block and a php-fpm pool, and the key of a zone the neighbour refused after commit in `zone_error`; the document root and the first page of a new site (see below); the limit `hosting.site.max`; the problems `hosting.site.outdated`, `hosting.site.stuck`, `hosting.site.link`, `hosting.site.link_foreign` and `hosting.site.link_unseen` ([06-host.md](06-host.md)) and `hosting.site.own_name` (see below), which makes it require `settings`; `DnsProvider`, `Sites` and `SiteCertificates` in its `api`; the configuration editor's `hosting.site.config.get` and `.set`; `hosting.site.open_zone` behind the row action "Open in KeelDNS"; a site that forwards to an application, by the internal `hosting.site.publish`, `.retarget` and `.unpublish` (see below); the service kind `hosting.sites` with `hosting_site_service` and the hourly collector `hosting.site.count`, which makes it require `stats`; the modules of PHP, `hosting.site.php.*` (see below), which makes it require `task` |
 | `hosting-ssl` | `hosting_certificate` | one certificate per site, issued over ACME HTTP-01 or uploaded, renewed thirty days before expiry, the problem `hosting.certificate.expiring` fourteen days before; after a restore one whose files the host lacks is ordered again or asks for a new upload ([06-host.md](06-host.md)) |
 | `hosting-db` | `hosting_database` | databases, users and grants per account on the local MariaDB and on the database servers, owned by the hosting user of the field `owner`, named freely under bare names and `<hosting user>_<suffix>` on a strict host; the database servers of `hosting_database_server`, the local one reached through the agent and the remote ones through `DbClient`, which makes it require `dbclient` and `notify`; the limits `hosting.database.max` and `hosting.database.user.max`; the backup source `hosting_database.dumps`; the problem `hosting.database.server.down`; taking over databases already on a server and releasing them; the hourly job `hosting_database.sizes`, which makes it require `cron`; `RemotePostgres` of its `api`, the PostgreSQL servers of the network and their databases for the copies `hosting-backup` makes |
 | `hosting-mail` | `hosting_mail` | mail domains and mailboxes of one system user `vmail`, rendered into the postfix maps and the dovecot passwd-file, and with them the map of who sends from which address ([09-operations.md](09-operations.md), "Sending from mail programs"); MX, SPF and DMARC through `DnsProvider::place`, listed by `hosting.mail.record.list`, published again by `hosting.mail.record.publish` and checked against DNS by `hosting.mail.domain.check` ([07-ecosystem.md](07-ecosystem.md)); the DKIM keys of the domains in `hosting_mail_key`, the job and the problem source `hosting.mail.sign` ([06-host.md](06-host.md#what-the-panel-signs)); the backup source `hosting_mail.maildirs` |
@@ -2471,6 +2476,19 @@ the site `active` even if its root is still missing.
 
 A site restored from a backup gets the files of the archive over the page: an `index.html` of the
 archive replaces it, and the page stays when the archive has none.
+
+**The names of the panel.** The names the panel is opened by are reserved: a site of a client or a
+reseller gets none of them. They come from `PanelNames` and are compared in lower case, without a final
+dot and in punycode; a wildcard in the certificate of the panel holds every name it covers.
+`hosting-web` checks in one place, under the lock of the site names, so the wizard,
+`hosting.site.publish`, an import and the aliases an edit adds all pass it: `hosting.site.error.own_name`
+names the name, and `hosting.site.error.own_names_unknown` refuses while the names cannot be told. Only a
+site of the root account may have such a name, whoever makes it. The other way round, `settings.set`
+refuses to move the panel to a name a site of a client holds, with that site in
+`hosting.site.error.panel_address_held`, and a value no host can be read from, with
+`hosting.site.error.panel_address`. A site that is there already is not taken down: the problem
+`hosting.site.own_name`, critical and for the admins alone, names it until it gives the name up. The
+restore of a server leaves such a site out and brings the others back ([06-host.md](06-host.md)).
 
 **A site that forwards.** A row of `hosting_site` with `target`, `http://<address>:<port>`, passes the
 requests of its domain to an application instead of serving its root and running PHP; `origin`, such

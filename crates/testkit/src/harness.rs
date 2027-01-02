@@ -67,6 +67,7 @@ pub struct Builder {
     instance: Option<Id>,
     enabled: Option<Vec<String>>,
     trusted_proxies: Vec<String>,
+    certificate_names: Vec<String>,
 }
 
 pub enum AttachedDatabase {
@@ -213,6 +214,11 @@ impl Builder {
         self
     }
 
+    pub fn certificate_names(mut self, names: &[&str]) -> Self {
+        self.certificate_names = names.iter().map(|name| (*name).to_owned()).collect();
+        self
+    }
+
     pub fn database(mut self, database: impl Into<AttachedDatabase>) -> Self {
         self.database = Some(database.into());
         self
@@ -293,6 +299,7 @@ impl Builder {
             .instance_key(instance_key.clone())
             .data_dir(data_dir.path())
             .trusted_proxies(networks(&self.trusted_proxies))
+            .certificate_names(self.certificate_names)
             .module(&auth::MODULE);
         for module in self.modules {
             if self.nodes.is_none() || module.id != LINKS {

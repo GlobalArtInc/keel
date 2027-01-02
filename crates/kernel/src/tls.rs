@@ -12,6 +12,8 @@ use rustls::ServerConfig;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use sha2::{Digest, Sha256};
+use x509_parser::extensions::GeneralName;
+use x509_parser::prelude::{FromDer, X509Certificate};
 
 use crate::config::{FILE_NAME, Tls};
 
@@ -350,9 +352,43 @@ impl TlsMaterial {
         &self.cert_pem
     }
 
-    #[cfg(test)]
     fn certificate_der(&self) -> &[u8] {
         self.certs.first().map(AsRef::as_ref).unwrap_or_default()
+    }
+
+    pub fn names(&self) -> Result<Vec<String>, TlsError> {
+        let broken = |reason: String| TlsError::Parse {
+            path: self.source.as_ref().map_or_else(
+                || PathBuf::from(CERT_FILE),
+                |source| source.cert_path().into(),
+            ),
+            what: "certificate",
+            reason,
+        };
+        let (_, certificate) = X509Certificate::from_der(self.certificate_der())
+            .map_err(|error| broken(error.to_string()))?;
+        let mut names: Vec<String> = certificate
+            .subject()
+            .iter_common_name()
+            .filter_map(|name| name.as_str().ok())
+            .map(str::to_owned)
+            .collect();
+        let alternative = certificate
+            .subject_alternative_name()
+            .map_err(|error| broken(error.to_string()))?;
+        if let Some(extension) = alternative {
+            names.extend(
+                extension
+                    .value
+                    .general_names
+                    .iter()
+                    .filter_map(|name| match name {
+                        GeneralName::DNSName(name) => Some((*name).to_owned()),
+                        _ => None,
+                    }),
+            );
+        }
+        Ok(names)
     }
 
     pub fn fingerprint(&self) -> String {
@@ -521,6 +557,19 @@ mod tests {
         typed.add("good.example.");
         assert_eq!(typed.iter().collect::<Vec<_>>(), ["192.0.2.7"]);
         TlsMaterial::generate(&odd).expect("a pair without the odd host name");
+    }
+
+    #[test]
+    fn the_names_of_a_certificate_are_told_without_its_addresses() {
+        let mut names = Names::default();
+        names.add("panel.example");
+        names.add("www.panel.example");
+        names.add("10.20.30.40");
+        let material = TlsMaterial::generate(&names).expect("a pair");
+        assert_eq!(
+            material.names().expect("the names"),
+            ["panel.example", "panel.example", "www.panel.example"]
+        );
     }
 
     #[test]

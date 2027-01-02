@@ -26,6 +26,7 @@ const PLAN: &str = "hosting.backup.rebuild.plan";
 pub(super) const TAKEN: &str = "hosting.backup.rebuild.reason.taken";
 const HOME: &str = "hosting.backup.rebuild.reason.home";
 const SUSPENDED: &str = "hosting.backup.rebuild.reason.suspended";
+const OWN_NAME: &str = "hosting.backup.rebuild.reason.own_name";
 const HELD: &str = "hosting.backup.rebuild.reason.held";
 pub(super) const NONE: &str = "hosting.backup.rebuild.reason.none";
 pub(super) const SEALED: &str = "hosting.backup.rebuild.reason.sealed";
@@ -451,6 +452,7 @@ pub(super) async fn plan<P>(
     let users: Vec<Id> = users.into_iter().collect();
     let hurdles = hurdles(call, &users).await?;
     let ids: Vec<String> = planned.iter().filter_map(|one| one.site.clone()).collect();
+    let own_named = sites.own_named(db, &ids).await?;
     let mut shelves = Shelves::of(call, &ids).await?;
     let mut found: BTreeMap<usize, Found> = BTreeMap::new();
     for (index, one) in planned.iter_mut().enumerate() {
@@ -464,6 +466,10 @@ pub(super) async fn plan<P>(
         let Some(site) = &one.site else {
             continue;
         };
+        if let Some(name) = own_named.get(site) {
+            one.bar(Reason::new(OWN_NAME, json!({ "domain": name })));
+            continue;
+        }
         match shelves.newest(site).await {
             Ok(copy) => {
                 found.insert(index, copy);

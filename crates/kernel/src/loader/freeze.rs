@@ -9,7 +9,8 @@ use keel_sdk::runtime::{
 use keel_sdk::system::{
     AccountSource, AdvisoryLock, Backups, Caller, Components, EventRelay, Extension, Extensions,
     ExternalHook, Installation, LanguageSource, LimitSource, LiveEvents, OutboxSubscriber,
-    ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher, TaskGate, TaskRunner, Texts,
+    PanelAddress, PanelNames, ParamMasker, PermissionCatalogue, PrincipalSource, SecretCipher,
+    TaskGate, TaskRunner, Texts,
 };
 use keel_sdk::ui::SELECTED_TOKEN;
 use keel_sdk::{
@@ -52,6 +53,7 @@ use crate::menu::{
     BRANCH_DEPTH, ENTRY_DEPTH, PLATFORM_GROUPS, SECTION_DEPTH, depth_of, group_of,
     has_empty_segment, is_under, label_of, parent_of,
 };
+use crate::names::KnownNames;
 use crate::product_setup::Steps;
 use crate::products::Composed;
 use crate::registry::{Function, Group, Hook, ModuleInfo, Registry, View};
@@ -1464,13 +1466,23 @@ impl Freezer {
         services.provide(Arc::new(SetupHandle::new()));
         services.provide(Arc::new(Steps::default()));
         services.provide(Arc::new(Extensions::new(self.extensions.clone())));
-        if !self
+        let settings = self
             .services
-            .contains(&ServiceKey::of::<dyn SettingsSource>())
-        {
-            services
-                .provide::<dyn SettingsSource>(Arc::new(DefaultSettings::new(&self.contributions)));
-        }
+            .get::<dyn SettingsSource>()
+            .unwrap_or_else(|| {
+                let defaults: Arc<dyn SettingsSource> =
+                    Arc::new(DefaultSettings::new(&self.contributions));
+                services.provide::<dyn SettingsSource>(defaults.clone());
+                defaults
+            });
+        services.provide::<dyn PanelNames>(Arc::new(KnownNames::new(
+            graph.certificate_names().cloned(),
+            self.contributions
+                .of::<PanelAddress>()
+                .map(|address| address.0)
+                .collect(),
+            settings,
+        )));
         self.provide(PLATFORM, services);
     }
 

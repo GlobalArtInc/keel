@@ -31,8 +31,8 @@ use std::sync::{Arc, OnceLock};
 use keel_sdk::prelude::*;
 use keel_sdk::schemars::{json_schema, schema_for};
 use keel_sdk::system::{
-    AddressSource, Authenticator, Caller, PasswordStore, PermissionCatalogue, PermissionSource,
-    PrincipalSource, SecondFactorSource, SecretCipher, SignInReach, Texts,
+    AddressSource, Authenticator, Caller, PanelAddress, PasswordStore, PermissionCatalogue,
+    PermissionSource, PrincipalSource, SecondFactorSource, SecretCipher, SignInReach, Texts,
 };
 
 use api::{Lockout, LoginMethod, RateLimit};
@@ -183,6 +183,7 @@ fn init(r: &mut Registrar) -> Result<()> {
                 .on_delete(lifecycle::forget),
         )
         .contribute(PrincipalLifecycle::new().on_delete(lifecycle::forget_principals))
+        .contribute(PanelAddress(mail::SETTING_SHELL_URL))
         .guard(ip_rules.clone())
         .guard(rate_limit)
         .function(functions::password_set(passwords.clone(), lockout.clone()))
