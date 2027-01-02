@@ -56,7 +56,7 @@ pub(crate) fn host_of(value: &str) -> Result<String> {
         return Ok(ip.to_string());
     }
     let lower = value.to_ascii_lowercase();
-    if name::host_name(&lower) {
+    if name::labels(&lower) {
         Ok(lower)
     } else {
         Err(error::failure(

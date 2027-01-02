@@ -350,19 +350,19 @@ struct Lost {
 
 #[derive(Serialize)]
 #[serde(crate = "keel::sdk::serde")]
-struct Forgotten {
-    id: String,
-    name: String,
-    databases: Vec<String>,
-    logins: Vec<String>,
-    rights: Vec<ForgottenRight>,
+pub(crate) struct Forgotten {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) databases: Vec<String>,
+    pub(crate) logins: Vec<String>,
+    pub(crate) rights: Vec<ForgottenRight>,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(crate = "keel::sdk::serde")]
-struct ForgottenRight {
-    login: String,
-    database: String,
+pub(crate) struct ForgottenRight {
+    pub(crate) login: String,
+    pub(crate) database: String,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -1042,7 +1042,7 @@ pub(crate) fn forget() -> FunctionDef {
             }
             let forgotten = forget_rows(tx, &leaving).await?;
             let deleted = erase(tx, &rows).await?;
-            tell(&call, forgotten)?;
+            tell(&call, FORGET, forgotten)?;
             Ok(deleted)
         })
 }
@@ -1238,7 +1238,7 @@ async fn forget_rows(tx: &Db, servers: &[&server::Model]) -> Result<Vec<Forgotte
     Ok(forgotten)
 }
 
-fn tell<P>(call: &Call<P>, forgotten: Vec<Forgotten>) -> Result<()> {
+pub(crate) fn tell<P>(call: &Call<P>, function: &str, forgotten: Vec<Forgotten>) -> Result<()> {
     if forgotten.is_empty() {
         return Ok(());
     }
@@ -1248,7 +1248,8 @@ fn tell<P>(call: &Call<P>, forgotten: Vec<Forgotten>) -> Result<()> {
             tracing::warn!(
                 error = absent.key(),
                 forgotten = %json!(forgotten),
-                "a deleted server took its rows with it and there is no audit to name them"
+                function,
+                "what an administrator forgot left the panel and there is no audit to name it"
             );
             return Ok(());
         }
@@ -1258,7 +1259,7 @@ fn tell<P>(call: &Call<P>, forgotten: Vec<Forgotten>) -> Result<()> {
         .into_iter()
         .map(|forgotten| AuditEvent {
             request_id: call.request_id().to_owned(),
-            function: FORGET.to_owned(),
+            function: function.to_owned(),
             module: crate::MODULE.id.to_owned(),
             mode: call.mode(),
             principal: call.principal().clone(),

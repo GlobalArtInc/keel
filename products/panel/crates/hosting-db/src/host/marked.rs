@@ -5,7 +5,8 @@ use keel::sdk::sea_orm::{
 };
 
 use super::{Effects, begin, commit, finish, granted};
-use crate::{database, limit, login};
+use crate::road::HOST_POLICY;
+use crate::{database, databases, limit, login};
 
 fn database_dropping() -> Condition {
     database::Column::State
@@ -19,6 +20,20 @@ fn login_dropping() -> Condition {
         .eq(login::STATE_PENDING)
         .and(login::Column::Error.eq(database::DROPPING))
         .into_condition()
+}
+
+fn never_ours(name: &str, on_host: Option<bool>, dropped: Result<()>) -> Result<()> {
+    match dropped {
+        Err(refused) if on_host.is_none() && refused.key() == HOST_POLICY => {
+            tracing::info!(
+                name,
+                detail = ?refused.params().get("detail"),
+                "the agent made nothing of this name and the panel never saw it made; its row goes and the server is left as it is"
+            );
+            Ok(())
+        }
+        dropped => dropped,
+    }
 }
 
 impl Effects {
@@ -66,9 +81,15 @@ impl Effects {
         if !database::dropping(&row) {
             return commit(tx).await;
         }
+        let grantees = if row.on_host.is_some() {
+            databases::grantees(&tx, &row.id).await?
+        } else {
+            Vec::new()
+        };
         let dropped = road
-            .drop_database(&row.name, row.owner_role.as_deref(), &[])
+            .drop_database(&row.name, row.owner_role.as_deref(), &grantees)
             .await;
+        let dropped = never_ours(&row.name, row.on_host, dropped);
         match &dropped {
             Ok(()) => {
                 database::Entity::delete_many()
@@ -96,7 +117,6 @@ impl Effects {
             .col_expr(database::Column::State, Expr::value(database::STATE_ERROR))
             .col_expr(database::Column::Error, Expr::value(error.key()))
             .col_expr(database::Column::Detail, Expr::value(detail))
-            .col_expr(database::Column::OnHost, Expr::value(Some(true)))
             .col_expr(database::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(database::Column::Id.eq(id))
             .filter(database_dropping())
@@ -163,6 +183,7 @@ impl Effects {
                 .collect()
         };
         let dropped = road.drop_login(&row.name, &databases).await;
+        let dropped = never_ours(&row.name, row.on_host, dropped);
         match &dropped {
             Ok(()) => {
                 login::Entity::delete_many()
@@ -190,7 +211,6 @@ impl Effects {
             .col_expr(login::Column::State, Expr::value(login::STATE_ERROR))
             .col_expr(login::Column::Error, Expr::value(error.key()))
             .col_expr(login::Column::Detail, Expr::value(detail))
-            .col_expr(login::Column::OnHost, Expr::value(Some(true)))
             .col_expr(login::Column::UpdatedAt, Expr::value(self.clock.now()))
             .filter(login::Column::Id.eq(id))
             .filter(login_dropping())

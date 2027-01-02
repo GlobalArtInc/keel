@@ -1283,7 +1283,7 @@ a name is, so `hosting-db` never sends a right by a name it read earlier. Right 
 database user `FOR SHARE` in a short transaction of its own, checks that both are still there,
 of one account and usable, sends the statement and commits. A row that is gone is skipped: the
 deletion of a database user drops it with its rights, and the agent revokes what the logins of
-the journal hold on a database before it drops it under bare names. The deletions take these rows
+the journal hold on a database before it drops it. The deletions take these rows
 `FOR UPDATE`, so a name is not freed while a right on it is on its way, and the transaction lasts
 no longer than one call of the agent, which `timeout_seconds` of the host client bounds. A new
 password goes the same way under the row of the database user alone, and so do `user.lock`
@@ -1291,9 +1291,10 @@ and `user.unlock` under its name and then its row: a suspension or a resumption 
 rows to the hook, which sends `user.unlock` when the account is in service while it holds the row
 and `user.lock` otherwise, so a lock that reaches the agent after a resumption leaves the login
 open. That row is held `FOR NO KEY UPDATE`, since the answer also takes its mark `behind`.
-On a strict host the agent revokes nothing when it drops a database, so a right a database user
-got while it was still being made can outlive a database deleted at that moment until the database
-user itself is deleted. A drop by name never removes what another row made under that name since:
+The deletion of a database sends a `revoke` for every database user of its rows first. One that fails is
+written to the log and does not keep the database: `database.drop` takes back what the logins of the
+journal still hold at every address, so a login has no right left on a database that is gone. A drop
+by name never removes what another row made under that name since:
 the create hook holds a transaction-level advisory lock on the name, `hosting_database.database:`
 or `hosting_database.user:` followed by the name, from its call to the agent until it writes
 `on_host`, and the drop holds the same lock while it looks for a row of that name and sends the
@@ -1393,8 +1394,8 @@ again from what it holds then.
 
 A strict section sends every statement it sent before unchanged. `database.create`,
 `database.drop`, `user.create` and `user.drop` also write or delete their row inside the same
-compound statement, so a later switch to `names: bare` loses nothing; the other statements do not
-touch the journal. `privileges.set` and the lists read the journal in both modes, and a strict
+compound statement, so a later switch to `names: bare` loses nothing. `database.drop`,
+`privileges.set` and the lists read the journal in both modes, and a strict
 section takes the address `localhost` alone. A section switched back from `names: bare` to strict
 acts on `'<name>'@'localhost'` alone again; its other addresses stay in the journal and in
 `user.list` for the administrator.
@@ -1413,10 +1414,12 @@ keeps the grants of a database after `DROP DATABASE` and finds database privileg
 client host, not by account, so such a row would hand the new object to someone else. Every other
 statement needs the rows of the same product: the database for `database.drop`, `grant`,
 `revoke`, `privileges.set`, `dump` and `import`, the login for `user.*`, `grant`, `revoke` and
-`privileges.set`. `grant` and `revoke` act on `'<name>'@'localhost'` as before and need that row;
+`privileges.set`. `grant` acts on `'<name>'@'localhost'` as before and needs that row, while `revoke`
+takes the rights at every address the journal holds for the login;
 `grant` and `privileges.set` also refuse a login whose user name has an account or privileges at an
 address the journal does not hold for the product. A name the journal does not hold answers
-`host.error.policy` whatever it is.
+`host.error.policy` whatever it is, save in `database.drop` and `user.drop`: a name that neither a row
+of any product nor the server has answers `host.error.not_found`, as there is nothing left to drop.
 
 The check and the action are one compound statement, `BEGIN NOT ATOMIC ... END`, in one run of the
 client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`), `'KA002'`
@@ -1424,7 +1427,8 @@ client: a failed check raises `SQLSTATE 'KA001'` (`host.error.policy`), `'KA002'
 which ends the statement before anything changes, even under `--force`, and the answer carries the
 reason without the script the client echoes on a failure. A statement over every address of a login
 reads the addresses first, and its block checks that the journal still holds exactly those before it
-acts. `dump` writes into the root `dumps` alone and `import` reads
+acts; `revoke` and `database.drop` read them from the journal inside their block. `dump` writes into
+the root `dumps` alone and `import` reads
 from it alone. Both check in one run and start `mariadb-dump` or the client in the next, after they
 gave the lock of the host back. Every other statement runs under that lock to its end, and
 `database.create`, `database.drop`, `dump` and `import` of one database wait for each other besides,

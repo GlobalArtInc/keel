@@ -18,7 +18,7 @@ use keel_hosting_users::api::HostingUser;
 use crate::choices::{self, RECOMPUTE, SCOPE_SERVER};
 use crate::database::DROPPING;
 use crate::databases::{
-    Batch, Deleted, MANAGE, NOT_ADMIN, OPTIONS, READ, SERVERS, USERS, networked, taken_or,
+    Batch, Deleted, MANAGE, NOT_ADMIN, OPTIONS, READ, SERVERS, USERS, taken_or,
 };
 use crate::grant::{ALL, completed};
 use crate::host::{CHANGE_OWNED, Change, Effects, Errand, Named, PASSWORD_AGAIN};
@@ -191,6 +191,7 @@ struct LoginRow {
     databases: Vec<String>,
     count: u64,
     addresses: Option<String>,
+    can_forget: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
 }
@@ -292,6 +293,7 @@ impl ListSource for Listing {
                         count: held.names.len() as u64,
                         databases: held.names,
                         addresses: (!row.hosts.is_empty()).then(|| row.hosts.join(", ")),
+                        can_forget: admin && login::forgettable(&row),
                         detail: row
                             .detail
                             .clone()
@@ -595,6 +597,7 @@ impl Fresh {
             uncompared: Set(false),
             kept_method: Set(None),
             kept_secret_enc: Set(None),
+            leaving: Set(false),
             created_at: Set(now),
             updated_at: Set(now),
         }
@@ -835,6 +838,13 @@ pub(crate) fn repair() -> FunctionDef {
             if current.state != login::STATE_ERROR {
                 return Err(KeelError::conflict(NOT_FAILED).param("name", current.name.as_str()));
             }
+            if current.leaving {
+                let now = call.require::<dyn Clock>()?.now();
+                let dropped =
+                    drop_rows(tx, login::Column::Id.eq(current.id.as_str()), Some(now)).await?;
+                drop_after_commit(&call, dropped)?;
+                return lock(tx, &current.id).await;
+            }
             let effects = Effects::of(&call)?;
             let id = current.id.clone();
             if current.on_host != Some(true) {
@@ -1031,7 +1041,6 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
         .lock_exclusive()
         .all(db)
         .await?;
-    let network = networked(db, rows.iter().map(|row| row.server_id.clone())).await?;
     let mut dropped = Dropped {
         deleted: 0,
         named: Vec::new(),
@@ -1051,7 +1060,7 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             }
             continue;
         }
-        if marking.is_some() && network.contains(&row.server_id) {
+        if marking.is_some() {
             dropped.marked.push(row.id);
             continue;
         }
@@ -1091,7 +1100,8 @@ pub(crate) async fn drop_rows<C: ConnectionTrait>(
             .col_expr(login::Column::State, Expr::value(login::STATE_PENDING))
             .col_expr(login::Column::Error, Expr::value(database::DROPPING))
             .col_expr(login::Column::Detail, Expr::value(Option::<String>::None))
-            .col_expr(login::Column::OnHost, Expr::value(Some(true)))
+            .col_expr(login::Column::OnHost, Expr::cust(database::STILL_MADE))
+            .col_expr(login::Column::Leaving, Expr::value(true))
             .col_expr(login::Column::UpdatedAt, Expr::value(now))
             .filter(login::Column::Id.is_in(dropped.marked.iter().cloned()))
             .exec(db)

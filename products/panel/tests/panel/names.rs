@@ -8,6 +8,9 @@ use keel::types::{ErrorCode, TaskState};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Reply, Who, tokio};
 
+use crate::db_drops::gone_from;
+use crate::db_remote::answered;
+use crate::remote::execute;
 use crate::support::{
     FIRST_UID, PATIENCE, PHP, Site, composed, composed_bare, composed_bare_as_self, create, data,
     eventually, rows, seed_user, state_becomes,
@@ -454,12 +457,17 @@ async fn an_old_prefixed_user_keeps_working_under_bare_names_and_its_site_runs_i
     )
     .await;
     state_of(&harness, "hosting_database", &database, "active").await;
+    let dropped = harness
+        .call(
+            Who::A1,
+            "hosting.database.delete",
+            json!({ "ids": [database] }),
+        )
+        .await;
+    assert_eq!(data(&dropped)["deleted"], json!(1));
+    gone_from(&harness, "hosting_database", &database).await;
 
-    for (function, id) in [
-        ("hosting.ftp.delete", &ftp),
-        ("hosting.site.delete", &web),
-        ("hosting.database.delete", &database),
-    ] {
+    for (function, id) in [("hosting.ftp.delete", &ftp), ("hosting.site.delete", &web)] {
         let reply = harness
             .call(Who::A1, function, json!({ "ids": [id] }))
             .await;
@@ -623,16 +631,16 @@ async fn a_login_made_while_its_database_changes_hands_gets_no_right_on_the_new_
         )
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
-    let second = made(
-        &harness,
-        Who::A2,
-        "hosting.database.create",
-        json!({ "name": "shared", "owner": bob }),
-    )
-    .await;
+    let shared = json!({ "name": "shared", "owner": bob });
+    let early = harness
+        .call(Who::A2, "hosting.database.create", shared.clone())
+        .await;
+    refused(&early, "name", "hosting.database.error.exists");
     site.release("mariadb");
 
     state_of(&harness, "hosting_database_user", &login, "active").await;
+    gone_from(&harness, "hosting_database", &first).await;
+    let second = made(&harness, Who::A2, "hosting.database.create", shared).await;
     state_of(&harness, "hosting_database", &second, "active").await;
 
     let mut mine = Vec::new();
@@ -667,6 +675,8 @@ async fn a_login_made_while_its_database_changes_hands_gets_no_right_on_the_new_
         )
         .await;
     assert_eq!(data(&deleted)["deleted"], json!(1));
+    site.release("mariadb");
+    gone_from(&harness, "hosting_database", &again).await;
     let theirs = made(
         &harness,
         Who::A2,
@@ -674,7 +684,6 @@ async fn a_login_made_while_its_database_changes_hands_gets_no_right_on_the_new_
         json!({ "name": "again", "owner": bob }),
     )
     .await;
-    site.release("mariadb");
     state_of(&harness, "hosting_database", &theirs, "active").await;
     data(
         &harness
@@ -723,7 +732,6 @@ async fn the_drop_of_a_row_never_made_spares_the_database_another_account_made_u
     );
     let shop = seed_user(&harness, &site, a1, "shop", FIRST_UID, "shop").await;
     let bob = seed_user(&harness, &site, a2, "bob", FIRST_UID + 1, "bob").await;
-    let mut mine = Vec::new();
     for name in ["alpha", "zulu"] {
         let id = made(
             &harness,
@@ -733,7 +741,6 @@ async fn the_drop_of_a_row_never_made_spares_the_database_another_account_made_u
         )
         .await;
         state_of(&harness, "hosting_database", &id, "active").await;
-        mine.push(id);
     }
     let never = Id::generate().to_string();
     harness
@@ -745,13 +752,12 @@ async fn the_drop_of_a_row_never_made_spares_the_database_another_account_made_u
         ))
         .await
         .expect("a row whose create got no answer");
-    mine.push(never);
 
     site.hold("mariadb");
     let deleted = harness
-        .call(Who::A1, "hosting.database.delete", json!({ "ids": mine }))
+        .call(Who::Reseller, "keel.account.delete", json!({ "id": a1 }))
         .await;
-    assert_eq!(data(&deleted)["deleted"], json!(3));
+    data(&deleted);
     eventually("the agent drops alpha", async || site.held("mariadb")).await;
     let theirs = made(
         &harness,
@@ -781,6 +787,63 @@ async fn the_drop_of_a_row_never_made_spares_the_database_another_account_made_u
         .collect();
     assert!(dropped.is_empty(), "{dropped:#?}");
     harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_name_the_agent_never_made_keeps_the_row_only_when_the_panel_saw_it_made() {
+    const FOREIGN: &str = "ERROR 1644 (KA001) at line 7: the name orphan is not one the agent made for the product panel";
+    const ABSENT: &str = "ERROR 1644 (KA003) at line 7: the name orphan is not on the server";
+    for bare in [true, false] {
+        let site = Site::new();
+        let builder = if bare {
+            composed_bare(&site)
+        } else {
+            composed(&site)
+        };
+        let harness = builder.boot().await;
+        let a1 = harness.fixtures().accounts.a1;
+        let shop = seed_user(&harness, &site, a1, "shop", FIRST_UID, "shop").await;
+        for (table, function) in [
+            ("hosting_database", "hosting.database.delete"),
+            ("hosting_database_user", "hosting.database.user.delete"),
+        ] {
+            let seed = async |on_host: &str| {
+                let id = Id::generate().to_string();
+                execute(
+                    &harness,
+                    &format!("INSERT INTO {table} (id, account_id, user_id, name, state, error, on_host, created_at, updated_at) VALUES ('{id}', '{a1}', '{shop}', 'orphan', 'error', 'host.error.timeout', {on_host}, now(), now())"),
+                )
+                .await;
+                id
+            };
+            let delete = async |id: &str, answer: &str| {
+                if bare {
+                    site.refuse_mariadb_once(answer);
+                }
+                let deleted = harness
+                    .call(Who::A1, function, json!({ "ids": [id] }))
+                    .await;
+                assert_eq!(data(&deleted)["deleted"], json!(1), "{table}");
+            };
+            let never = seed("NULL").await;
+            delete(&never, FOREIGN).await;
+            gone_from(&harness, table, &never).await;
+
+            let once = seed("true").await;
+            delete(&once, FOREIGN).await;
+            answered(&harness, table, &once, "error host.error.policy true").await;
+            if bare {
+                delete(&once, ABSENT).await;
+                gone_from(&harness, table, &once).await;
+            }
+        }
+        assert!(
+            bare || site.calls().iter().all(|call| !call.contains("orphan")),
+            "{:#?}",
+            site.calls()
+        );
+        harness.finish().await;
+    }
 }
 
 async fn seed_unmade(

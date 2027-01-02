@@ -293,7 +293,12 @@ mod tests {
             .expect("hosts"),
             ["10.0.0.1", "localhost"]
         );
-        assert!(checked_hosts(vec!["a b".into()]).is_err());
+        for wrong in ["a b", "10.0.0.256"] {
+            let refused =
+                checked_hosts(vec!["localhost".into(), wrong.into()]).expect_err("not an address");
+            assert_eq!(refused.key(), HOST, "{wrong}");
+            assert_eq!(refused.to_call_error().fields[0].path, "hosts", "{wrong}");
+        }
         assert!(checked_hosts(vec!["h".into(); HOSTS_MAX + 1]).is_err());
     }
 }

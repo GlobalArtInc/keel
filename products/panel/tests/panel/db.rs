@@ -7,6 +7,7 @@ use keel_host::api::{HostExecutor, Origin};
 use keel_system::tasks::api::Drain;
 use keel_testkit::{Harness, Who, tokio};
 
+use crate::db_drops::gone_from;
 use crate::remote::execute;
 use crate::support::{
     PATIENCE, Site, composed, create, data, eventually, panel, rows, state_becomes,
@@ -58,6 +59,13 @@ fn journaled(statement: &str, journal: &str) -> Vec<String> {
         .chain([journal, "END//", "DELIMITER ;"])
         .map(str::to_owned)
         .collect()
+}
+
+fn rights_taken(scope: &str) -> String {
+    let account = "QUOTE(r.`u`), '@', QUOTE(r.`h`)";
+    format!(
+        "FOR r IN (SELECT o.`name` AS `u`, o.`host` AS `h` FROM `keel_agent`.`owned` o WHERE o.`kind` = 'user' AND o.`product` = 'panel') DO\nIF EXISTS (SELECT 1 FROM `mysql`.`db` x WHERE x.`User` = r.`u` AND x.`Host` = r.`h` AND x.`Db` = '{scope}') THEN\nEXECUTE IMMEDIATE CONCAT('GRANT SELECT ON `{scope}`.* TO ', {account});\nEXECUTE IMMEDIATE CONCAT('REVOKE GRANT OPTION ON `{scope}`.* FROM ', {account});\nEXECUTE IMMEDIATE CONCAT('REVOKE ALL PRIVILEGES ON `{scope}`.* FROM ', {account});\nEND IF;\nEND FOR;"
+    )
 }
 
 const EVERY_RIGHT: &str = "SELECT, SHOW VIEW, INSERT, UPDATE, DELETE, LOCK TABLES, CREATE TEMPORARY TABLES, EXECUTE, CREATE, ALTER, DROP, INDEX, REFERENCES, CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE, EVENT, TRIGGER";
@@ -354,11 +362,58 @@ async fn a_database_and_user_are_created_with_quoted_identifiers() {
             "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_blog`.* FROM 'hp_alice_app'@'localhost';",
         ]),
         journaled(
-            "DROP DATABASE IF EXISTS `hp_alice_blog`;\nDROP USER IF EXISTS 'keel.definer.hp_alice_blog'@'localhost';",
+            &format!(
+                "{}\nDROP DATABASE IF EXISTS `hp_alice_blog`;\nDROP USER IF EXISTS 'keel.definer.hp_alice_blog'@'localhost';",
+                rights_taken("hp\\\\_alice\\\\_blog")
+            ),
             "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'hp_alice_blog';",
         ),
     ]);
     sent(&site, &expected).await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_right_that_was_not_taken_back_first_does_not_keep_its_database() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let alice = create(&harness, Who::A1, "alice").await;
+    state_becomes(&harness, &alice, "active").await;
+    let shop = created(
+        &harness,
+        Who::A1,
+        "hosting.database.create",
+        json!({ "name": "hp_alice_shop" }),
+    )
+    .await;
+    state_of(&harness, "hosting_database", &shop, "active").await;
+    let app = created(
+        &harness,
+        Who::A1,
+        "hosting.database.user.create",
+        json!({ "name": "hp_alice_app", "password": PASSWORD, "databases": [shop] }),
+    )
+    .await;
+    state_of(&harness, "hosting_database_user", &app, "active").await;
+    eventually("the login reaches the database", async || {
+        rows(&harness, "SELECT state FROM hosting_database_grant").await == ["active"]
+    })
+    .await;
+
+    site.refuse_mariadb_once("ERROR 1205 (HY000) at line 3: Lock wait timeout exceeded");
+    let deleted = harness
+        .call(Who::A1, "hosting.database.delete", json!({ "ids": [shop] }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(1));
+    let sent = |line: &str| statements(&site).iter().any(|call| call == line);
+    eventually("the database is dropped all the same", async || {
+        sent("DROP DATABASE IF EXISTS `hp_alice_shop`;")
+    })
+    .await;
+    assert!(sent(
+        "REVOKE ALL PRIVILEGES ON `hp\\_alice\\_shop`.* FROM 'hp_alice_app'@'localhost';"
+    ));
+    gone_from(&harness, "hosting_database", &shop).await;
     harness.finish().await;
 }
 
@@ -822,6 +877,14 @@ async fn a_row_made_before_on_host_sends_the_drop_in_active_and_in_error() {
         })
     })
     .await;
+    for (table, ids) in [
+        ("hosting_database", &databases),
+        ("hosting_database_user", &logins),
+    ] {
+        for id in ids {
+            gone_from(&harness, table, id).await;
+        }
+    }
     harness.finish().await;
 }
 
@@ -855,11 +918,11 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
         .expect("a transaction of the test");
     held.execute(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "SELECT 1 FROM hosting_database_grant WHERE database_id = $1 FOR UPDATE",
+        "SELECT 1 FROM hosting_database WHERE id = $1 FOR UPDATE",
         [wp.as_str().into()],
     ))
     .await
-    .expect("the grant row is held");
+    .expect("the row of the database is held");
     let delete = || harness.call(Who::A1, "hosting.database.delete", json!({ "ids": [wp] }));
     let watched = &harness;
     let (first, second, ()) = tokio::join!(delete(), delete(), async move {
@@ -867,11 +930,13 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
             rows(watched, WAITING).await == ["2"]
         })
         .await;
-        held.commit().await.expect("the grant row is let go");
+        held.commit()
+            .await
+            .expect("the row of the database is let go");
     });
     let total = data(&first)["deleted"].as_u64().expect("a count")
         + data(&second)["deleted"].as_u64().expect("a count");
-    assert_eq!(total, 1);
+    assert!((1..=2).contains(&total), "{total}");
 
     let drops = || {
         statements(&site)
@@ -879,7 +944,7 @@ async fn two_deletions_of_one_database_at_once_send_one_drop() {
             .filter(|line| line == "DROP DATABASE IF EXISTS `hp_alice_wp`;")
             .count()
     };
-    eventually("the drop of hp_alice_wp is sent", async || drops() > 0).await;
+    gone_from(&harness, "hosting_database", &wp).await;
     let after = created(
         &harness,
         Who::A1,

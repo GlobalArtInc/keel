@@ -2,7 +2,7 @@ use keel::prelude::*;
 use keel::sdk::sea_orm::{
     ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
 };
-use keel_dbclient::api::{DbClient, Password, Server, ServerKind, Tls};
+use keel_dbclient::api::{ClientHost, DbClient, Password, Server, ServerKind, Tls};
 use keel_testkit::{Harness, Who};
 
 use crate::support::{data, eventually, rows};
@@ -208,6 +208,19 @@ pub(crate) async fn logins(harness: &Harness, remote: &Remote) -> Vec<(String, V
         .filter(|found| found.name.starts_with(&format!("{}_", remote.prefix)))
         .map(|found| (found.name, found.hosts))
         .collect()
+}
+
+pub(crate) async fn keep_address(harness: &Harness, remote: &Remote, login: &str, host: &str) {
+    let kept = ClientHost::kept(host).expect("an address a server may hold");
+    client(harness)
+        .set_hosts(&remote.client_server(), login, &[kept])
+        .await
+        .expect("the login moves to the address");
+    execute(
+        harness,
+        &format!("UPDATE hosting_database_user SET hosts = '{{{host}}}' WHERE name = '{login}'"),
+    )
+    .await;
 }
 
 async fn session(database: &str) -> DatabaseConnection {

@@ -48,7 +48,26 @@ impl AgentLogins {
     pub(crate) fn holds(&self, name: &str) -> bool {
         self.users
             .iter()
-            .any(|user| user.name == name && user.hosts.iter().any(|host| host.present))
+            .any(|user| user.name == name && user.there())
+    }
+
+    pub(crate) fn there(self) -> impl Iterator<Item = String> {
+        self.users
+            .into_iter()
+            .filter(AgentLogin::there)
+            .map(|user| user.name)
+    }
+}
+
+impl AgentLogin {
+    fn there(&self) -> bool {
+        self.hosts.iter().any(|host| host.present)
+    }
+}
+
+impl AgentDatabase {
+    fn there(&self) -> bool {
+        self.present != Some(false)
     }
 }
 
@@ -76,19 +95,21 @@ impl AgentSecrets {
 
 impl AgentList {
     pub(crate) fn holds(&self, name: &str) -> bool {
-        let ours = self
-            .databases
-            .iter()
-            .filter(|database| database.present != Some(false));
-        ours.chain(&self.unassigned)
-            .any(|database| database.name == name)
+        self.present().any(|database| database.name == name)
     }
 
-    pub(crate) fn outside(self) -> Vec<Database> {
-        self.unassigned
-            .into_iter()
+    fn present(&self) -> impl Iterator<Item = &AgentDatabase> {
+        self.ours().chain(&self.unassigned)
+    }
+
+    pub(crate) fn ours(&self) -> impl Iterator<Item = &AgentDatabase> {
+        self.databases.iter().filter(|database| database.there())
+    }
+
+    pub(crate) fn found(&self) -> Vec<Database> {
+        self.present()
             .map(|database| Database {
-                name: database.name,
+                name: database.name.clone(),
                 owner: None,
                 encoding: None,
                 size_bytes: Some(database.bytes),

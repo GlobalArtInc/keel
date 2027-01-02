@@ -2169,7 +2169,8 @@ proxy right. Changing a password, locking, unlocking, setting the addresses and 
 an account, and the list of logins marks it reserved, by the same check. Names are `[a-z0-9_-]`: at
 most 63 characters on PostgreSQL, 57 for a database so that `<db>_owner` fits; 64 for a MariaDB
 database, 32 for a MySQL login and 80 for a MariaDB one; they are quoted as identifiers all the
-same. A client host is `%`, an IP address, an IPv4 subnet or a host name.
+same. A client host is `%`, an IP address, an IPv4 subnet or a host name whose last label is not all
+digits; an address a server or a row already holds under such a name can still be moved.
 
 A password or a copied hash never reaches an error, a log, a trace or `Debug`: the server text
 of a statement that carried one is withheld, statement logging of the driver is off, and
@@ -2757,7 +2758,10 @@ the panel itself never appear (when the panel or the server cannot tell its iden
 the panel's name is hidden on every PostgreSQL), and a server that does not answer becomes a note.
 At most four servers are asked at a time.
 The databases of `local` are shown without "Take over": a request of the panel never writes into
-the journal of the agent. `hosting.database.adopt { server, names, owner, logins }` takes as `names`
+the journal of the agent. Those the journal holds and no row names, left by an account whose drops
+did not reach the server, stand there with a reason of their own and count in the number of the
+hourly job, and a note names the database users `user.list` still finds on the server without a row.
+An administrator removes both on the server. `hosting.database.adopt { server, names, owner, logins }` takes as `names`
 bare names or the keys of that list, `<server>/<name>`; `server` may be left out and is then the one
 of the keys, and keys of two servers are refused at `names` with `hosting.database.error.one_server`.
 The form picks `names` from `hosting.database.unassigned.options`, for administrators: the databases
@@ -2955,15 +2959,33 @@ whose objects no journal of the panel marks. The drop sends the owner the panel 
 login goes only once it owns nothing on its server (`hosting.database.error.owns` lists what is
 left). A login the server no longer has counts as dropped, once the server has listed its logins
 without it: the same key `dbclient.error.not_found` also stands for a missing maintenance
-database, and that one keeps the row. On a network server the row stays until the server answers:
-the deletion turns it
-`pending` with `hosting.database.error.dropping` and `on_host = true` under its lock, so it is
-neither granted, edited nor retried, and a second deletion adds nothing; the hook drops and then
-removes the row, and a failure leaves it `error` with `on_host = true` and the key, so it can be
-deleted again. A restart in between leaves `error` through `hosting.database.error.interrupted`, and
+database, and that one keeps the row. On this host `host.error.not_found` says the same of a
+database or a database user neither the journal nor the server holds. `host.error.policy` says that
+the agent made nothing of this name: a row the panel never saw made (`on_host = NULL`) goes with it,
+a line of the log tells so and what is on the server stays, while a row with `true` stays too, as the
+journal may be the one that is lost. On every server the row stays until the server
+answers: the deletion turns it `pending` with `hosting.database.error.dropping` under its lock, so
+it is neither granted, edited nor retried, keeps its name taken, and a second deletion adds nothing;
+the hook drops and then removes the row, and a failure leaves it `error` with the key, so it can be
+deleted again. The column `leaving` holds from then on that the row is on its way out, whatever its
+error says: "Retry" of such a row goes on with the deletion, as its rights may be gone already, and
+never makes anything. `on_host` turns `true`, save for a row in `error` with `NULL` on the local server,
+which keeps it: a drop that got no answer says nothing about whether the object is ours. A restart in
+between leaves `error` through `hosting.database.error.interrupted`, and
 it can be deleted again as well.
-The removal of an account does not wait: its rows go at once and the drops follow the commit, so
-what a server keeps shows among its unassigned databases.
+
+A deletion on this server that never gets its confirmation, because MariaDB was removed by hand or
+the journal is lost, is never taken for done: the data of MariaDB may come back. The way out is
+`hosting.database.forget { id }` and `hosting.database.user.forget { id }`, for administrators, the
+"Forget" a lost server has, for one row. It takes only a row of `local` in `error` whose deletion was
+refused or not answered, and refuses every other one with `hosting.database.error.delete_first`, a
+deletion a restart cut included. It holds the name before the row, as the drop does, sends nothing
+and takes the row and its rights out of the panel; the audit gets one event more under the same
+request, whose `params.forgotten` names them. What is still on the server shows among the unassigned
+databases. The rows of both lists carry `canForget` for an administrator.
+
+The removal of an account does not wait for a server on the network or on this host: its rows go at
+once and the drops follow the commit, so what a server keeps shows among its unassigned databases.
 
 A suspension or a resumption takes every login of the account the server may hold, whatever the
 state of its row, one being deleted included, save a login of a network server in `error` with

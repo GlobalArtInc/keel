@@ -6,6 +6,7 @@ mod database;
 mod databases;
 mod engine;
 mod figure;
+mod forget;
 mod grant;
 mod host;
 mod kept;
@@ -105,6 +106,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(databases::create())
         .function(databases::repair())
         .function(databases::delete())
+        .function(forget::forget())
         .function(databases::options())
         .function(choices::recompute())
         .function(unassigned::options())
@@ -115,6 +117,7 @@ fn init(r: &mut Registrar) -> Result<()> {
         .function(logins::apply())
         .function(logins::repair())
         .function(logins::delete())
+        .function(forget::user_forget())
         .function(logins::options())
         .before(logins::DELETE, logins::refuse_owners)
         .function(servers::list())

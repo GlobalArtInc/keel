@@ -304,6 +304,7 @@ mod tests {
             detail: None,
             on_host: None,
             undumped: false,
+            leaving: false,
             created_at: now,
             updated_at: now,
         }
@@ -327,6 +328,7 @@ mod tests {
             uncompared: false,
             kept_method: None,
             kept_secret_enc: None,
+            leaving: false,
             created_at: now,
             updated_at: now,
         }

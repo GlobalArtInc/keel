@@ -801,7 +801,7 @@ fn mariadb_exec_runs_a_fixed_statement_with_quoted_names_and_dumps_into_a_root()
         ),
         (
             invocations[6],
-            "DROP DATABASE IF EXISTS `kd_site_wp`;\nDROP USER IF EXISTS 'keel.definer.kd_site_wp'@'localhost';",
+            "FOR r IN (SELECT o.`name` AS `u`, o.`host` AS `h` FROM `keel_agent`.`owned` o WHERE o.`kind` = 'user' AND o.`product` = 'demo') DO\nIF EXISTS (SELECT 1 FROM `mysql`.`db` x WHERE x.`User` = r.`u` AND x.`Host` = r.`h` AND x.`Db` = 'kd\\\\_site\\\\_wp') THEN\nEXECUTE IMMEDIATE CONCAT('GRANT SELECT ON `kd\\\\_site\\\\_wp`.* TO ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEXECUTE IMMEDIATE CONCAT('REVOKE GRANT OPTION ON `kd\\\\_site\\\\_wp`.* FROM ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEXECUTE IMMEDIATE CONCAT('REVOKE ALL PRIVILEGES ON `kd\\\\_site\\\\_wp`.* FROM ', QUOTE(r.`u`), '@', QUOTE(r.`h`));\nEND IF;\nEND FOR;\nDROP DATABASE IF EXISTS `kd_site_wp`;\nDROP USER IF EXISTS 'keel.definer.kd_site_wp'@'localhost';",
             "DELETE FROM `keel_agent`.`owned` WHERE `kind` = 'database' AND `name` = 'kd_site_wp';",
         ),
     ] {

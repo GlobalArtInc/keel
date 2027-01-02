@@ -6,10 +6,9 @@ use keel::sdk::sea_orm::{
 };
 use keel::sdk::system::ContextExt;
 
+use crate::database::INTERRUPTED;
 use crate::host::{Effects, Errand, begin, commit};
 use crate::{database, databases, grant, kept, limit, login, logins, server};
-
-const INTERRUPTED: &str = "hosting.database.error.interrupted";
 
 pub(crate) fn contribution() -> AccountLifecycle {
     AccountLifecycle::new()

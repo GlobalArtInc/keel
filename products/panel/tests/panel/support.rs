@@ -458,6 +458,10 @@ impl Site {
             .expect("the service is marked stopped");
     }
 
+    pub(crate) fn start(&self, service: &str) {
+        fs::remove_file(self.path(&format!("stopped-{service}"))).expect("the service runs again");
+    }
+
     pub(crate) fn calls(&self) -> Vec<String> {
         fs::read_to_string(self.path("calls.log"))
             .unwrap_or_default()

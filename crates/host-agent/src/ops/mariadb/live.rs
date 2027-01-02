@@ -749,3 +749,75 @@ fn a_live_login_comes_back_with_its_former_password() {
     live.root(clean);
     live.root("UNINSTALL PLUGIN IF EXISTS ed25519;");
 }
+
+#[test]
+#[ignore = "needs root, setpriv and a MariaDB client in KEEL_TEST_MARIADB"]
+fn a_live_login_keeps_no_right_on_a_database_taken_from_it_or_dropped_at_any_address() {
+    let live = Live::new();
+    let clean = "DROP DATABASE IF EXISTS keel_agent; DROP DATABASE IF EXISTS my_shop; DROP DATABASE IF EXISTS hp_shop; DROP USER IF EXISTS 'alice'@'localhost', 'alice'@'%', 'alice'@'10.0.0.7', 'bob'@'10.0.0.7', 'carol'@'10.0.0.7', 'hp_alice'@'localhost';";
+    live.root(clean);
+    let bare = live.policy(", names: bare");
+    let strict = live.policy("");
+    let rights = || {
+        live.root(
+            "SELECT CONCAT(User, '@', Host) FROM mysql.db WHERE Db LIKE '%shop' ORDER BY User, Host",
+        )
+    };
+    let run = |args: Value| live.run(&bare, args).unwrap();
+    let opened = |user: &str, hosts: &[&str]| {
+        run(
+            json!({ "statement": "privileges.set", "user": user, "database": "my_shop", "read": true, "write": true, "change": false, "hosts": hosts }),
+        );
+    };
+    let revoke = json!({ "statement": "revoke", "user": "alice", "database": "my_shop" });
+    run(json!({ "statement": "database.create", "database": "my_shop" }));
+    for (user, hosts) in [("alice", &["%", "10.0.0.7"][..]), ("bob", &["10.0.0.7"])] {
+        run(json!({ "statement": "user.create", "user": user, "password": ALICE, "hosts": hosts }));
+        opened(user, hosts);
+    }
+    assert_eq!(rights(), "alice@%\nalice@10.0.0.7\nbob@10.0.0.7");
+    run(revoke.clone());
+    assert_eq!(rights(), "bob@10.0.0.7");
+    run(revoke);
+    refused(
+        live.run(
+            &bare,
+            json!({ "statement": "revoke", "user": "carol", "database": "my_shop" }),
+        ),
+        ERROR_POLICY,
+        "a login not in the journal",
+    );
+    opened("alice", &["%", "10.0.0.7"]);
+    let dropped = json!({ "statement": "database.drop", "database": "my_shop" });
+    run(dropped.clone());
+    assert_eq!(rights(), "");
+
+    let carol = json!({ "statement": "user.drop", "user": "carol" });
+    for (made, key) in [
+        ("", ERROR_NOT_FOUND),
+        (
+            "CREATE DATABASE my_shop; CREATE USER 'carol'@'10.0.0.7';",
+            ERROR_POLICY,
+        ),
+    ] {
+        live.root(made);
+        refused(live.run(&bare, dropped.clone()), key, "a database");
+        refused(live.run(&bare, carol.clone()), key, "a login");
+    }
+
+    for args in [
+        json!({ "statement": "database.create", "database": "hp_shop" }),
+        json!({ "statement": "user.create", "user": "hp_alice", "password": ALICE }),
+        json!({ "statement": "grant", "user": "hp_alice", "database": "hp_shop" }),
+    ] {
+        live.run(&strict, args).unwrap();
+    }
+    assert_eq!(rights(), "hp_alice@localhost");
+    live.run(
+        &strict,
+        json!({ "statement": "database.drop", "database": "hp_shop" }),
+    )
+    .unwrap();
+    assert_eq!(rights(), "");
+    live.root(clean);
+}
