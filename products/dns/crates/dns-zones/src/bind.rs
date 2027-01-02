@@ -337,12 +337,14 @@ impl BindProvider {
                 Ok(Reapplied::Done)
             }
             Err(error) => {
-                let named = named(&error, &current);
-                if let (Cause::Reapply { at, .. }, None) = (cause, &named) {
+                let Some(detail) = named(&error, &current) else {
+                    let at = match cause {
+                        Cause::Change => attached.clock.now(),
+                        Cause::Reapply { at, .. } => at,
+                    };
                     hold(db, &current, at).await?;
                     return Ok(Reapplied::Held(error));
-                }
-                let detail = named.unwrap_or_else(|| error.key().to_owned());
+                };
                 history::failed(db, &current, &detail).await?;
                 mark(
                     db,
@@ -942,11 +944,6 @@ async fn refused(
     Ok(())
 }
 
-#[cfg(test)]
-fn detail(error: &KeelError, zone: &zone::Model) -> String {
-    named(error, zone).unwrap_or_else(|| error.key().to_owned())
-}
-
 fn mentions(line: &str, mark: &str) -> bool {
     let bounded =
         |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.')));
@@ -1004,24 +1001,25 @@ mod tests {
         .join("\n");
         let error = KeelError::internal("keel.host.error.check").param("detail", output);
         assert_eq!(
-            detail(&error, &zone("a.org")),
-            [
-                "/var/lib/keel/zones/keel-dns-a.org.zone:5: unknown RR type 'FOO'",
-                "zone a.org/IN: loading from master file keel-dns-a.org.zone failed",
-                "_default/a.org./IN: bad zone",
-            ]
-            .join("\n")
+            named(&error, &zone("a.org")),
+            Some(
+                [
+                    "/var/lib/keel/zones/keel-dns-a.org.zone:5: unknown RR type 'FOO'",
+                    "zone a.org/IN: loading from master file keel-dns-a.org.zone failed",
+                    "_default/a.org./IN: bad zone",
+                ]
+                .join("\n")
+            )
         );
     }
 
     #[test]
-    fn an_output_naming_only_other_zones_stores_the_error_key() {
+    fn an_output_naming_only_other_zones_is_no_error_of_this_one() {
         let error = KeelError::internal("keel.host.error.check")
             .param("detail", "zone b.org/IN: loaded serial 1");
-        assert_eq!(detail(&error, &zone("a.org")), "keel.host.error.check");
         assert_eq!(named(&error, &zone("a.org")), None);
         let bare = KeelError::internal("keel.host.error.check");
-        assert_eq!(detail(&bare, &zone("a.org")), "keel.host.error.check");
+        assert_eq!(named(&bare, &zone("a.org")), None);
     }
 
     #[test]

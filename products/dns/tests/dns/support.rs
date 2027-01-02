@@ -87,9 +87,10 @@ impl Site {
         site.stub(
             "systemctl",
             &format!(
-                "echo \"$@\" >> {calls}\ncase $1 in\n  show) state=active; boot=enabled; if [ -f {stopped} ]; then state=inactive; boot=disabled; fi; printf 'LoadState=loaded\\nActiveState=%s\\nUnitFileState=%s\\n' $state $boot;;\n  reload) if [ -f {stopped} ]; then echo \"$2.service is not active, cannot reload.\" >&2; exit 1; fi;;\n  disable) : > {stopped};;\n  enable) rm -f {stopped};;\nesac\nexit 0",
+                "echo \"$@\" >> {calls}\ncase $1 in\n  show) state=active; boot=enabled; if [ -f {stopped} ]; then state=inactive; boot=disabled; fi; if [ -f {crashed} ]; then state=failed; fi; printf 'LoadState=loaded\\nActiveState=%s\\nUnitFileState=%s\\n' $state $boot;;\n  reload) if [ -f {stopped} ]; then echo \"$2.service is not active, cannot reload.\" >&2; exit 1; fi; if [ -f {crashed} ]; then echo \"$2.service is not active, cannot reload.\" >&2; exit 1; fi;;\n  disable) : > {stopped};;\n  enable) rm -f {stopped};;\nesac\nexit 0",
                 calls = site.path("systemctl.calls").display(),
                 stopped = site.path("named.stopped").display(),
+                crashed = site.path("named.crashed").display(),
             ),
         );
         site
@@ -230,6 +231,15 @@ impl Site {
         for sub in ["zones", "named"] {
             fs::remove_dir_all(self.path(sub)).expect("a directory of the site is removed");
             fs::create_dir(self.path(sub)).expect("a directory of the site");
+        }
+    }
+
+    pub(crate) fn crash(&self, crashed: bool) {
+        let flag = self.path("named.crashed");
+        if crashed {
+            fs::write(flag, "").expect("the flag");
+        } else {
+            fs::remove_file(flag).expect("the flag is removed");
         }
     }
 
@@ -384,6 +394,16 @@ pub(crate) async fn state_becomes(harness: &Harness, id: &str, state: &str) {
     let sql = format!("SELECT state FROM dns_zone WHERE id = '{id}'");
     eventually(&format!("the zone {id} in state {state}"), async || {
         rows(harness, &sql).await == [state]
+    })
+    .await;
+}
+
+pub(crate) async fn tick_ends(harness: &Harness, wanted: Outcome) {
+    eventually(&format!("a tick that ends {wanted:?}"), async || {
+        harness
+            .clock()
+            .advance(keel::sdk::chrono::Duration::minutes(3));
+        job_ends(harness, "dns.secondary.tick").await == wanted
     })
     .await;
 }

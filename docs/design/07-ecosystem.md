@@ -1375,9 +1375,11 @@ without a new serial, and gives a stale one the next serial and the state `pendi
 an edit does, until 50 seconds have passed; cron skips a run that would overlap. A failure whose output
 names the zone puts it in `error` with its history line and problem, as an edit does, and the run goes
 on and ends failed. A failure that names no zone, a key file or the index refused or the host
-unreachable, says nothing about the zone: it stays `pending` with a fresh `updated_at`, without
-history or problem, and the run stops at once and ends failed, so the next run starts with other zones
-and comes back to this one after two minutes. The job writes the history line `applied` when the serial
+unreachable, `named` stopped, says nothing about the zone: it stays `pending` with a fresh
+`updated_at`, without history or problem, and the run stops at once and ends failed, so the next run
+starts with other zones and comes back to this one after two minutes. The apply after a create or an
+edit judges a failure the same way, so a zone saved while the host was unreachable waits for the job
+instead of standing in `error`. The job writes the history line `applied` when the serial
 it applied is not one it raised itself, an edit having landed between the two or a pending zone taken
 as it stood. A zone created before the update has no digest, so the first runs reapply every zone once
 and close its transfers; a server added or removed reaches every zone within as many runs as that

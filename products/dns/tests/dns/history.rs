@@ -13,7 +13,7 @@ const FOLLOW: Duration = Duration::from_secs(10);
 async fn the_zone_log_streams_the_apply_history_and_follows_the_next_apply() {
     let site = Site::new();
     let harness = dns(&site).await;
-    let zone = create(&harness, Who::A1, "log.example").await;
+    let zone = create(&harness, Who::A1, "broken.example").await;
     state_becomes(&harness, &zone, "active").await;
     let serial = rows(
         &harness,

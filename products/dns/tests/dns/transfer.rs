@@ -8,7 +8,7 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::support::{
     FAILED, NAMESERVER, Site, create, dns, job_ends, rows, run_job, run_poll, serving_as,
-    state_becomes,
+    state_becomes, tick_ends,
 };
 
 const TICK: &str = "dns.secondary.tick";
@@ -370,6 +370,34 @@ async fn a_check_that_loaded_the_zone_and_failed_on_another_holds_it_pending() {
         Vec::<String>::new()
     );
     site.fail_checks(false);
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_zone_created_while_the_name_server_is_down_waits_and_the_tick_publishes_it() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    site.crash(true);
+    let id = create(&harness, Who::A1, "waiting.example").await;
+    tick_ends(&harness, Outcome::Failed).await;
+    let waits = format!("SELECT state || ' ' || (error IS NULL) FROM dns_zone WHERE id = '{id}'");
+    assert_eq!(rows(&harness, &waits).await, ["pending true"]);
+    assert_eq!(logged(&harness, &id).await, Vec::<String>::new());
+    run_poll(&harness).await;
+    assert_eq!(
+        rows(
+            &harness,
+            &format!("SELECT subject FROM notify_problem WHERE key = '{FAILED}'")
+        )
+        .await,
+        Vec::<String>::new()
+    );
+
+    site.crash(false);
+    tick_ends(&harness, Outcome::Ok).await;
+    state_becomes(&harness, &id, "active").await;
+    assert_eq!(rows(&harness, &waits).await, ["active true"]);
+    assert_eq!(site.index(), site.index_of(&[], &["waiting.example"]));
     harness.finish().await;
 }
 

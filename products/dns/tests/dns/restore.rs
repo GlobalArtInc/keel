@@ -126,7 +126,7 @@ async fn a_restore_keeps_every_published_zone_in_the_pull_until_the_next_tick() 
         ))
         .await;
     primary.site.fail_checks(true);
-    let never = create(&primary.harness, Who::A1, "never.example").await;
+    let never = create(&primary.harness, Who::A1, "broken.example").await;
     state_becomes(&primary.harness, &never, "error").await;
     primary.site.fail_checks(false);
     primary
