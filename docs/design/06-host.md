@@ -2560,7 +2560,8 @@ mailboxes it has.
 
 **The queue.** A letter that comes in the second in which dovecot is reloaded is put off by postfix for
 about five minutes. So after each reload the panel asks for `hosting.mail.queue.retry`, in the background,
-and several reloads in a row share one call. It holds no lock of the host, because it waits. It lies under
+and several reloads in a row share one call. Postfix then tries every letter that waits, so there is at most
+one call a minute, and a reload within that minute gets its call at the end of it. The call holds no lock of the host, because it waits. It lies under
 the class `mail_signing`, since an update does not add classes to the `agent.yaml` of a server that is set
 up, and it takes nothing and can only hurry the letters that wait.
 
