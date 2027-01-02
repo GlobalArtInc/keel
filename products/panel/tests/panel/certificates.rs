@@ -397,3 +397,77 @@ async fn a_certificate_the_last_stop_cut_short_says_so_and_only_an_ordered_one_i
     ordered(&harness, 1).await;
     harness.finish().await;
 }
+
+#[tokio::test]
+async fn a_certificate_the_last_stop_cut_short_goes_on_as_what_was_asked_for_last() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let directory = json!({ "key": "hosting.certificate.directory", "value": NOWHERE });
+    data(&harness.call(Who::Admin, "settings.set", directory).await);
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let mut ids = Vec::new();
+    for domain in ["acme.example", "kept.example", "own.example"] {
+        ids.push(hosted(&harness, &site, &user, domain).await.0);
+    }
+    execute(
+        &harness,
+        "DELETE FROM hosting_certificate WHERE domain <> 'kept.example'",
+    )
+    .await;
+    fs::rename(site.path("certs"), site.path("away")).expect("the root is out of reach");
+    let order = async |id: &str, times: usize| {
+        let asked = harness
+            .call(
+                Who::A1,
+                "hosting.certificate.request",
+                json!({ "site": id }),
+            )
+            .await;
+        data(&asked);
+        ordered(&harness, times).await;
+    };
+    let send = async |id: &str, domain: &str| {
+        data(&upload(&harness, id, domain).await);
+        let state = format!("SELECT state FROM hosting_certificate WHERE domain = '{domain}'");
+        eventually(&format!("the upload for {domain} is refused"), async || {
+            rows(&harness, &state).await == ["error"]
+        })
+        .await;
+    };
+    send(&ids[0], "acme.example").await;
+    order(&ids[0], 1).await;
+    order(&ids[1], 2).await;
+    order(&ids[2], 3).await;
+    send(&ids[2], "own.example").await;
+    let shown =
+        "SELECT domain || ' ' || kind || ' ' || state FROM hosting_certificate ORDER BY domain";
+    assert_eq!(
+        rows(&harness, shown).await,
+        [
+            "acme.example acme error",
+            "kept.example uploaded error",
+            "own.example uploaded error",
+        ]
+    );
+    execute(
+        &harness,
+        "UPDATE hosting_certificate SET state = 'pending', error = NULL",
+    )
+    .await;
+    fs::rename(site.path("away"), site.path("certs")).expect("the root is back");
+
+    let harness = started_again(harness, &site).await;
+    let shown = "SELECT domain || ' ' || state || ' ' || coalesce(error, '-') FROM hosting_certificate ORDER BY domain";
+    assert_eq!(
+        rows(&harness, shown).await,
+        [
+            "acme.example error hosting.certificate.error.interrupted",
+            "kept.example pending -",
+            "own.example error hosting.certificate.error.upload_interrupted",
+        ]
+    );
+    run_job(&harness, REISSUE_JOB).await;
+    ordered(&harness, 4).await;
+    harness.finish().await;
+}

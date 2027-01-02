@@ -4,7 +4,8 @@ use keel::prelude::*;
 use keel::sdk::chrono::{DateTime, Duration, Utc};
 use keel::sdk::sea_orm::sea_query::Expr;
 use keel::sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, NotSet, QueryFilter, QueryOrder,
+    QuerySelect, Set,
 };
 use keel::sdk::serde_json;
 use keel::sdk::system::{TaskRunner, TaskSpec};
@@ -499,6 +500,7 @@ async fn claim<P>(
     let now = store.now()?;
     let existing = certificate::Entity::find()
         .filter(certificate::Column::SiteId.eq(site.id.as_str()))
+        .lock_exclusive()
         .one(tx)
         .await?;
     let row = match existing {
@@ -512,6 +514,11 @@ async fn claim<P>(
                 .await?;
             certificate::ActiveModel {
                 id: Set(existing.id),
+                kind: if existing.installed.is_none() {
+                    Set(kind.to_owned())
+                } else {
+                    NotSet
+                },
                 state: Set(STATE_PENDING.to_owned()),
                 error: Set(None),
                 updated_at: Set(now),
