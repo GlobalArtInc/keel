@@ -305,16 +305,6 @@ fn previewed(
     }
     said.push(stored.map_or((FROM_HERE, Value::Null), from_storage));
     let line = |(key, params): (&str, Value)| say(key, &params).unwrap_or_else(|| key.to_owned());
-    let warned: Vec<String> = [
-        (WITHOUT_DATABASES, &missing.databases),
-        (WITHOUT_MAILBOXES, &missing.mailboxes),
-    ]
-    .into_iter()
-    .filter(|(_, names)| !names.is_empty())
-    .map(|(key, names)| line((key, json!({ "names": names.join(", ") }))))
-    .collect();
-    let banner = (!warned.is_empty()).then(|| warned.join(" "));
-    let text: Vec<String> = said.into_iter().map(line).collect();
     let listed = |names: Vec<&str>| {
         let (shown, rest) = names.split_at(names.len().min(HELD_SHOWN));
         let shown = shown.join(", ");
@@ -327,6 +317,19 @@ fn previewed(
             ))
         }
     };
+    let warned: Vec<String> = [
+        (WITHOUT_DATABASES, &missing.databases),
+        (WITHOUT_MAILBOXES, &missing.mailboxes),
+    ]
+    .into_iter()
+    .filter(|(_, names)| !names.is_empty())
+    .map(|(key, names)| {
+        let names = names.iter().map(String::as_str).collect();
+        line((key, json!({ "names": listed(names) })))
+    })
+    .collect();
+    let banner = (!warned.is_empty()).then(|| warned.join(" "));
+    let text: Vec<String> = said.into_iter().map(line).collect();
     let databases = row.databases.0.iter().chain(&row.postgres.0);
     let mut items = vec![parting::dated(&row.domain, row.created_at, tz)];
     for (key, names) in [
@@ -704,6 +707,21 @@ mod tests {
                 "<{WITHOUT_DATABASES}\"wp\"> <{WITHOUT_MAILBOXES}\"info@a.org, pay@a.org\">"
             ))
         );
+        let lost = |kind: &str| (0..12).map(|index| format!("{kind}{index}")).collect();
+        let many = Missing {
+            databases: lost("db"),
+            mailboxes: lost("box"),
+        };
+        let banner = asked(&[], None, &many).banner.expect("a banner");
+        assert_eq!(banner.matches(more).count(), 2, "{banner}");
+        for (name, is_named) in [
+            ("db9", true),
+            ("db10", false),
+            ("box9", true),
+            ("box10", false),
+        ] {
+            assert_eq!(banner.contains(name), is_named, "{name}: {banner}");
+        }
         assert_eq!(
             shown(&["shop"], Some(1)).text,
             Some(format!(
