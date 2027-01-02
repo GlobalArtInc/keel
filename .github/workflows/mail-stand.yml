@@ -55,6 +55,51 @@ jobs:
         with:
           mode: fetch
 
+  releases:
+    name: releases the updates start from
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    permissions:
+      actions: read
+      contents: read
+
+    env:
+      STAND_RELEASES: ${{ github.workspace }}/stand-releases
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the releases an earlier run kept
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=mail-stand-releases&per_page=100" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+              | max_by(.created_at) | .id // empty')
+          if [ -z "$kept" ]; then
+            echo "no earlier run keeps the releases"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$kept/zip" >"$RUNNER_TEMP/releases.zip"
+          unzip -q "$RUNNER_TEMP/releases.zip" -d "$STAND_RELEASES"
+
+      - name: Take the others from the channel
+        run: hack/mail-stand/run.sh --releases "$STAND_RELEASES"
+
+      - name: Keep them for this run and the later ones
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mail-stand-releases
+          path: ${{ env.STAND_RELEASES }}
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: ignore
+
   build:
     name: keel and a channel that offers it
     needs: words
@@ -128,7 +173,8 @@ jobs:
 
   signer:
     name: signed mail of local programs, ${{ matrix.scenario }}
-    needs: build
+    needs: [build, releases]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
 
@@ -141,6 +187,7 @@ jobs:
       STAND_CACHE: ${{ github.workspace }}/.image-cache
       STAND_OUT: ${{ github.workspace }}/stand-out
       STAND_KEEL: ${{ github.workspace }}/stand-keel
+      STAND_RELEASES: ${{ github.workspace }}/stand-releases
 
     steps:
       - name: Checkout
@@ -151,6 +198,14 @@ jobs:
         with:
           name: mail-stand-keel
           path: ${{ env.STAND_KEEL }}
+
+      - name: Take the releases the updates start from
+        if: endsWith(matrix.scenario, 'update')
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: mail-stand-releases
+          path: ${{ env.STAND_RELEASES }}
 
       - name: Cache the Debian 13 cloud image
         uses: actions/cache@v4

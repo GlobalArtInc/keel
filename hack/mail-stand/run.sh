@@ -22,7 +22,8 @@ KEEL_FILES=(bin/keel bin/deploy/install.sh bin/deploy/uninstall.sh bin/deploy/ag
 
 usage() {
   cat <<EOF
-usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | webmail | webmail-update | --fetch>
+usage: hack/mail-stand/run.sh <fresh | panel | update | sending | submit | sending-update | webmail | webmail-update | --fetch |
+                              --releases <directory>>
 
 Boots a clean Debian 13 cloud image in QEMU as the containers stand does and proves the signer of
 the mail that the programs of a server send, as the product panel sets it up.
@@ -38,8 +39,9 @@ and the table when a user, a key or a domain goes: see panel.sh.
 update installs keel $SIGNS_NOTHING, a release without the signer, or the one \$STAND_BEFORE names, updates
 it to keel of this tree and finishes the row Mail of the components, with letters on their way all
 the time, and says that the domains made before it are signed then: see update.sh. The signed manifest
-and the archive of that release are downloaded here first, for up to $CHANNEL_WAIT s, and the machine
-gets them from itself; its installer verifies the signature and the checksum as always.
+and the archive of that release are taken here first, from \$STAND_RELEASES if it has them and the
+archive has the sha256 that the manifest names, else from the channel for up to $CHANNEL_WAIT s, and the
+machine gets them from itself; its installer verifies the signature and the checksum as always.
 
 sending installs keel of this tree: who may send from a mail program, over 465 and 587, and from which
 address, and what the setup does beside a submission of somebody else: see sending.sh.
@@ -65,13 +67,72 @@ finishes the row Mail: see webmail-update.sh.
 It needs \$STAND_KEEL, a directory with bin/ (the binary keel, built with the products dns and
 panel and with webmail, and the directory deploy), channel/ (a release channel with that keel for the beta channel, and the file
 version that names it) and release.pub, the key the channel is signed with. Output goes to
-\$STAND_OUT: results.md and logs/. --fetch only downloads and verifies the image.
+\$STAND_OUT: results.md and logs/. --fetch only downloads and verifies the image. --releases only puts the
+files of the releases the updates start from into a directory that can serve as \$STAND_RELEASES.
 EOF
+}
+
+archive_of() { printf 'keel-%s-x86_64-linux-musl.tar.zst' "$1"; }
+
+is_whole() {
+  local directory=$RELEASES/versions/$1 archive sum
+  archive=$(archive_of "$1")
+  [ -f "$directory/manifest.json" ] && [ -f "$directory/$archive" ] || return 1
+  sum=$(jq -er '.payload | @base64d | fromjson | .sha256' "$directory/manifest.json") || return 1
+  (cd "$directory" && printf '%s  %s\n' "$sum" "$archive" | sha256sum -c --strict --quiet)
+}
+
+download_release_file() {
+  local to=$RELEASES/versions/$1/$2 url=$CHANNEL/versions/$1/$2 left status
+  MISSED="the channel is not reachable: $url"
+  while left=$((CHANNEL_DEADLINE - SECONDS)) && [ "$left" -gt 0 ]; do
+    if status=$(curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 \
+      --max-time "$left" -w '%{http_code}' -o "$to.part" "$url"); then
+      mv "$to.part" "$to"
+      return
+    fi
+    case $status in
+      [45]??) MISSED="the channel answers $status for $url" ;;
+      2??) MISSED="the download broke off: $url" ;;
+      *) MISSED="the channel is not reachable: $url" ;;
+    esac
+    [[ $status != 4?? ]] || break
+    sleep 5
+  done
+  rm -f "$to.part"
+  return 1
+}
+
+take_release() {
+  if is_whole "$1"; then
+    say "keel $1 is taken from $RELEASES"
+    return
+  fi
+  mkdir -p "$RELEASES/versions/$1"
+  say "downloading keel $1 from $CHANNEL"
+  download_release_file "$1" manifest.json && download_release_file "$1" "$(archive_of "$1")" || return 1
+  is_whole "$1" && return
+  MISSED="the archive of keel $1 is not the one its manifest names: $CHANNEL"
+  return 1
+}
+
+take_all_releases() {
+  local version missed=
+  CHANNEL_DEADLINE=$((SECONDS + CHANNEL_WAIT))
+  for version in "$SIGNS_NOTHING" "$SENDS_NOTHING" "$READS_NOTHING"; do
+    take_release "$version" || missed=$MISSED
+  done
+  [ -z "$missed" ] || die "$missed"
 }
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   --fetch) fetch_image; say "the image is cached under $CACHE"; exit 0 ;;
+  --releases)
+    [ -n "${2:-}" ] || { usage >&2; exit 2; }
+    RELEASES=$2
+    take_all_releases
+    exit 0 ;;
   fresh|panel|update|sending|submit|sending-update|webmail|webmail-update) SCENARIO=$1 ;;
   *) usage >&2; exit 2 ;;
 esac
@@ -91,6 +152,7 @@ SEED=$WORK/seed.img
 SERIAL=$WORK/serial.log
 PIDFILE=$WORK/qemu.pid
 RELEASE=$WORK/before
+RELEASES=${STAND_RELEASES:-$WORK/releases}
 CHANNEL_DEADLINE=0
 MISSED=
 mkdir -p "$OUT" "$CACHE"
@@ -103,30 +165,15 @@ trap cleanup EXIT
 
 inside() { machine_ssh "$SSH_PORT" "$@"; }
 
-download_before() {
-  local file=$1 url=$CHANNEL/versions/$BEFORE/$1 left status
-  MISSED="the channel is not reachable: $url"
-  while left=$((CHANNEL_DEADLINE - SECONDS)) && [ "$left" -gt 0 ]; do
-    status=$(curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 \
-      --max-time "$left" -w '%{http_code}' -o "$RELEASE/versions/$BEFORE/$file" "$url") && return 0
-    case $status in
-      [45]??) MISSED="the channel answers $status for $url" ;;
-      2??) MISSED="the download broke off: $url" ;;
-      *) MISSED="the channel is not reachable: $url" ;;
-    esac
-    [[ $status != 4?? ]] || return 1
-    sleep 5
-  done
-  return 1
-}
 release_before() {
   CHANNEL_DEADLINE=$((SECONDS + CHANNEL_WAIT))
-  mkdir -p "$RELEASE/versions/$BEFORE"
-  say "downloading keel $BEFORE from $CHANNEL"
-  download_before manifest.json && download_before "keel-$BEFORE-x86_64-linux-musl.tar.zst" && return 0
-  fail P0 "the files of keel $BEFORE" "$MISSED" | tee "$OUT/results.txt"
-  render_results "Mail stand: $SCENARIO" "What broke"
-  die "$MISSED"
+  if ! take_release "$BEFORE"; then
+    fail P0 "the files of keel $BEFORE" "$MISSED" | tee "$OUT/results.txt"
+    render_results "Mail stand: $SCENARIO" "What broke"
+    die "$MISSED"
+  fi
+  mkdir -p "$RELEASE/versions"
+  cp -r "$RELEASES/versions/$BEFORE" "$RELEASE/versions/"
 }
 
 installer_of_the_release() {
