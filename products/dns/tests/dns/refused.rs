@@ -1,6 +1,7 @@
 use std::fs;
 
 use keel::prelude::*;
+use keel::sdk::sea_orm::{ConnectionTrait, DbBackend, Statement};
 use keel_system::cron::api::Outcome;
 use keel_testkit::{Harness, Who, tokio};
 
@@ -134,6 +135,43 @@ async fn a_zone_refused_with_its_records_too_leaves_the_list_until_it_is_mended(
     assert_eq!(
         site.index(),
         site.index_of(&[], &["a-bad.example", "b-good.example"])
+    );
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn the_error_of_a_zone_names_the_cname_an_earlier_release_let_in() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let zone = active(&harness, "old.example").await;
+    add(
+        &harness,
+        &zone,
+        json!({ "type": "CNAME", "name": "www", "value": "example.net" }),
+    )
+    .await;
+    state_becomes(&harness, &zone, "active").await;
+    harness
+        .db()
+        .execute(Statement::from_string(
+            DbBackend::Postgres,
+            "INSERT INTO dns_record (id, zone_id, account_id, type, name, value, ttl, created_at, updated_at) \
+             SELECT '01J9R0000000000000000000R1', zone_id, account_id, 'TXT', name, '\"old\"', ttl, created_at, updated_at \
+             FROM dns_record WHERE type = 'CNAME'",
+        ))
+        .await
+        .expect("a record of an earlier release");
+    add(
+        &harness,
+        &zone,
+        json!({ "type": "TXT", "name": "x", "value": REFUSED }),
+    )
+    .await;
+    state_becomes(&harness, &zone, "error").await;
+    let refused = standing(&harness, &zone).await;
+    assert!(
+        refused.starts_with("error true www.old.example: CNAME and other data\n"),
+        "{refused}"
     );
     harness.finish().await;
 }

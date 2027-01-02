@@ -296,6 +296,54 @@ async fn an_address_may_stand_at_a_name_with_an_underscore_in_a_zone_of_an_earli
 }
 
 #[tokio::test]
+async fn a_cname_beside_another_record_or_at_the_zone_itself_is_refused_on_its_name() {
+    let site = Site::new();
+    let harness = dns(&site).await;
+    let zone = create(&harness, Who::A1, "example.org").await;
+    let web = json!({ "zone": zone, "type": "A", "name": "www", "value": "192.0.2.1" });
+    record(&harness, Who::A1, web).await;
+    let alias = json!({ "zone": zone, "type": "CNAME", "name": "docs", "value": "example.net" });
+    let alias = record(&harness, Who::A1, alias).await;
+    for (kind, name, value, key) in [
+        ("CNAME", "@", "example.net", "dns.record.error.cname_apex"),
+        (
+            "CNAME",
+            "WWW",
+            "example.net",
+            "dns.record.error.cname_beside",
+        ),
+        (
+            "CNAME",
+            "docs",
+            "example.net",
+            "dns.record.error.cname_beside",
+        ),
+        ("TXT", "docs", "text", "dns.record.error.cname_beside"),
+    ] {
+        let params = json!({ "zone": zone, "type": kind, "name": name, "value": value });
+        let reply = harness.call(Who::A1, "dns.record.create", params).await;
+        assert_eq!(refusal(&reply), ("name".to_owned(), key.to_owned()));
+    }
+    let edit = async |name: &str| {
+        let params = json!({
+            "id": alias["id"], "type": "CNAME", "name": name, "value": "example.com", "ttl": 300
+        });
+        harness.call(Who::A1, "dns.record.edit", params).await
+    };
+    for (name, key) in [
+        ("@", "dns.record.error.cname_apex"),
+        ("www", "dns.record.error.cname_beside"),
+    ] {
+        assert_eq!(
+            refusal(&edit(name).await),
+            ("name".to_owned(), key.to_owned())
+        );
+    }
+    assert_eq!(data(&edit("docs").await)["value"], json!("example.com"));
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_long_text_is_saved_again_unchanged_and_one_too_long_once_quoted_is_refused() {
     let site = Site::new();
     let harness = dns(&site).await;

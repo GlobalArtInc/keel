@@ -1368,6 +1368,14 @@ neither is any zone while `named` gives no answer: the apply then waits as any f
 own does. A refusal that names no zone, such as a second definition of a zone in the configuration of
 the administrator, takes nothing out either.
 
+A `CNAME` stands alone at its name and never at the zone itself, since one that does not keeps the
+whole zone from loading: `dns.record.create`, `dns.record.edit` and the records of a template answer
+`dns.record.error.cname_beside` or `dns.record.error.cname_apex` on the name, a zone created from a
+template stored before this rule answers `dns.zone.error.template`, and the import reports the record
+and carries the rest. Records of an earlier release stay as they are, and the error of their zone
+starts with each such name, since the output of the check is cut at 4 KiB and the line that names the
+record may lie past it.
+
 **Existing zones and the reapply.** `dns_zone.transfer_digest` holds the SHA-256 over the text of
 the two built-in templates `bind/zone.j2` and `bind/zone.conf.j2`, the `RNAME` in effect,
 `dns.zones_dir`, the nameservers in effect in their order, and the line `soa <MNAME>` only when the

@@ -318,7 +318,8 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   files: a bounded RFC 1035 master-file parser (`$ORIGIN`, `$TTL`, blank owner, optional class and
   TTL, parentheses, quoted strings with escapes, `;` comments); `$INCLUDE` and `$GENERATE` are
   blockers. TTL outside 60…604800 clamped with warning. TXT with bytes outside printable ASCII:
-  warning, not carried. A CNAME beside other data at one name: warning, the CNAME not carried.
+  warning, not carried. A CNAME beside other data at one name or at the zone itself: warning, the CNAME not
+  carried.
 - **Roles.** A zone is primary when its kind reads `master` or `primary`, secondary when it reads
   `slave` or `secondary`, in any case.
 - **Unsupported types.** Anything but A, AAAA, CNAME, MX, TXT, NS, SRV, CAA (PTR, DS, TLSA, SSHFP,

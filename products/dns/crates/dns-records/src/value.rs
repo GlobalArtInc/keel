@@ -13,6 +13,9 @@ const TOO_LONG_KEY: &str = "keel.schema.maxLength";
 const TOO_HIGH_CODE: &str = "schema.maximum";
 const TOO_HIGH_KEY: &str = "keel.schema.maximum";
 const NOWHERE: &str = ".";
+const APEX: &str = "@";
+const CNAME_APEX: &str = "dns.record.error.cname_apex";
+const CNAME_BESIDE: &str = "dns.record.error.cname_beside";
 pub const VALUE_MAX: usize = 4000;
 const OWNER_MAX: usize = 253;
 const LABEL_MAX: usize = 63;
@@ -206,7 +209,7 @@ fn required(field: &str, value: Option<u16>) -> Result<i32> {
 }
 
 fn is_owner(name: &str) -> bool {
-    if name == "@" || name == "*" {
+    if name == APEX || name == "*" {
         return true;
     }
     let labels = name.strip_prefix("*.").unwrap_or(name);
@@ -220,6 +223,24 @@ fn is_owner(name: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
         })
+}
+
+pub(crate) fn alone<'a>(
+    kind: RecordType,
+    name: &str,
+    beside: impl IntoIterator<Item = &'a str>,
+) -> Result<()> {
+    let key = if kind == RecordType::Cname && name == APEX {
+        CNAME_APEX
+    } else if beside
+        .into_iter()
+        .any(|other| kind == RecordType::Cname || other == RecordType::Cname.as_str())
+    {
+        CNAME_BESIDE
+    } else {
+        return Ok(());
+    };
+    Err(KeelError::validation(key).field("name").param("name", name))
 }
 
 fn refused(path: &str, code: String, key: String, param: Option<(&str, Value)>) -> KeelError {
@@ -395,6 +416,29 @@ mod tests {
             data(&row(RecordType::Srv, ".", Some(0), Some(0), Some(0))),
             "0 0 0 ."
         );
+    }
+
+    #[test]
+    fn a_cname_stands_alone_and_below_the_zone_itself() {
+        let key = |kind, name, beside: &[&str]| {
+            alone(kind, name, beside.iter().copied()).map_err(|error| {
+                (
+                    error.field_path().map(str::to_owned),
+                    error.key().to_owned(),
+                )
+            })
+        };
+        let refused = |key: &str| Err((Some("name".to_owned()), key.to_owned()));
+        assert_eq!(key(RecordType::Cname, "www", &[]), Ok(()));
+        assert_eq!(key(RecordType::A, "www", &["A", "TXT"]), Ok(()));
+        assert_eq!(key(RecordType::Cname, "@", &[]), refused(CNAME_APEX));
+        for (kind, beside) in [
+            (RecordType::Cname, "TXT"),
+            (RecordType::Cname, "CNAME"),
+            (RecordType::Txt, "CNAME"),
+        ] {
+            assert_eq!(key(kind, "www", &[beside]), refused(CNAME_BESIDE));
+        }
     }
 
     #[test]

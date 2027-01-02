@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -58,6 +58,9 @@ const HOLD: &str = "UPDATE dns_zone SET updated_at = $3 \
 const LOADED: &str = "/IN: loaded serial ";
 const VIEW: &str = "_default/";
 const CLASS: &str = "/IN: ";
+const CNAME: &str = "CNAME";
+const APEX: &str = "@";
+const CROWDED: &str = ": CNAME and other data";
 const SERVED: &str = "UPDATE dns_replica SET state = 'active', error = NULL, updated_at = $2 \
      WHERE id = ANY($1) AND state IN ('pending', 'error')";
 const REFUSED: &str = "UPDATE dns_replica r SET state = 'error', error = f.error, updated_at = $3 \
@@ -330,7 +333,7 @@ impl BindProvider {
                 Ok(Reapplied::Done)
             }
             Err(error) => {
-                let Some(detail) = named(&error, &current) else {
+                let Some(mut detail) = named(&error, &current) else {
                     let at = match cause {
                         Cause::Change => attached.clock.now(),
                         Cause::Reapply { at, .. } => at,
@@ -338,6 +341,10 @@ impl BindProvider {
                     hold(db, &current, at).await?;
                     return Ok(Reapplied::Held(error));
                 };
+                if unloaded(&error).contains(&current.name.as_str()) {
+                    let records = lines(attached, db, &current).await?;
+                    detail = with_crowded(&detail, &current.name, &records);
+                }
                 history::failed(db, &current, &detail).await?;
                 mark(db, &current, zone::STATE_ERROR, Some(detail), None).await?;
                 Ok(Reapplied::Failed(error))
@@ -847,6 +854,33 @@ fn named(error: &KeelError, zone: &zone::Model) -> Option<String> {
     )
 }
 
+fn with_crowded(detail: &str, zone: &str, records: &[RecordLine]) -> String {
+    let mut at: BTreeMap<&str, (bool, usize)> = BTreeMap::new();
+    for record in records {
+        let (alias, count) = at.entry(record.name.as_str()).or_default();
+        *alias |= record.kind == CNAME;
+        *count += 1;
+    }
+    let mut told: Vec<String> = at
+        .into_iter()
+        .filter(|(name, (alias, count))| *alias && (*name == APEX || *count > 1))
+        .map(|(name, _)| {
+            if name == APEX {
+                format!("{zone}{CROWDED}")
+            } else {
+                format!("{name}.{zone}{CROWDED}")
+            }
+        })
+        .filter(|line| {
+            !detail
+                .lines()
+                .any(|known| known.ends_with(&format!(" {line}")))
+        })
+        .collect();
+    told.push(detail.to_owned());
+    cap(&told.join("\n"), KEPT)
+}
+
 fn lines_about(error: &KeelError, own: &[String], related: &[String]) -> Option<String> {
     let text = error.params().get("detail").and_then(Value::as_str)?;
     let about = |line: &str, marks: &[String]| marks.iter().any(|mark| mentions(line, mark));
@@ -1107,6 +1141,33 @@ mod tests {
         let blamed = named(&error, &zone("b.org")).expect("the lines about b.org");
         assert!(blamed.contains("w.b.org: CNAME and other data"), "{blamed}");
         assert!(!blamed.contains("a.org"), "{blamed}");
+    }
+
+    #[test]
+    fn the_error_of_a_zone_names_each_cname_that_stands_beside_other_records() {
+        let record = |name: &str, kind: &str| RecordLine {
+            name: name.to_owned(),
+            ttl: 3600,
+            kind: kind.to_owned(),
+            data: String::new(),
+        };
+        let records = [
+            record("@", "CNAME"),
+            record("docs", "CNAME"),
+            record("mail", "A"),
+            record("mail", "TXT"),
+            record("old", "CNAME"),
+            record("old", "TXT"),
+            record("www", "A"),
+            record("www", "CNAME"),
+        ];
+        let detail = "_default/a.org/IN: CNAME and other data\n\
+             dns_master_load: keel-dns-a.org.zone:6: www.a.org: CNAME and other data";
+        assert_eq!(
+            with_crowded(detail, "a.org", &records),
+            format!("a.org: CNAME and other data\nold.a.org: CNAME and other data\n{detail}")
+        );
+        assert_eq!(with_crowded(detail, "a.org", &records[1..4]), detail);
     }
 
     #[test]
