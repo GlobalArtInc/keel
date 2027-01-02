@@ -384,11 +384,42 @@ struct Source {
 async fn source<P>(call: &Call<P>, id: &Id) -> Result<Source> {
     let row = finished(call.db(), id).await?;
     let coming = Found::of(call, &row).await?.coming(&row)?;
-    let site: Id = row
-        .site_id
-        .parse()
-        .map_err(|_| KeelError::internal(SITE_ROW).param("site", row.site_id.as_str()))?;
+    let site = site_id_of(&row)?;
     Ok(Source { row, site, coming })
+}
+
+fn site_id_of(row: &backup::Model) -> Result<Id> {
+    row.site_id
+        .parse()
+        .map_err(|_| KeelError::internal(SITE_ROW).param("site", row.site_id.as_str()))
+}
+
+pub(crate) async fn not_coming_back<P>(call: &Call<P>, row: &backup::Model) -> Result<Vec<String>> {
+    if row.databases.0.is_empty() && row.postgres.0.is_empty() {
+        return Ok(Vec::new());
+    }
+    let site = site_id_of(row)?;
+    let found = match site_of(call, &site).await {
+        Ok(view) => target(call, &view).await,
+        Err(error) => Err(error),
+    };
+    let target = match found {
+        Ok(target) => target,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let db = call.db();
+    let lookup = call.require::<dyn Databases>()?;
+    let held = lookup.of_user(db, &target.account, &target.user).await?;
+    let postgres = lookup
+        .postgres_of_user(db, &target.account, &target.user)
+        .await?;
+    Ok(unrestorable(
+        &row.databases.0,
+        &held,
+        &row.postgres.0,
+        &postgres,
+    ))
 }
 
 pub(crate) async fn queue_restore<P>(call: &Call<P>, id: &Id) -> Result<TaskRef> {
@@ -1084,27 +1115,47 @@ fn skipped(kind: &str, database: &str, why: &str) -> String {
     format!("skipped the {kind} {database}: {why}")
 }
 
+fn unworking<'a>(wanted: &'a [String], held: &'a [String]) -> impl Iterator<Item = &'a String> {
+    wanted.iter().filter(|name| !held.contains(name))
+}
+
+fn left_alone<'a>(
+    wanted: &'a [String],
+    found: &'a [PostgresDatabase],
+) -> impl Iterator<Item = (&'a String, &'static str)> {
+    wanted.iter().filter_map(|name| {
+        let why = match found.iter().find(|database| database.name == *name) {
+            None => DATABASE_GONE,
+            Some(database) => match database.barred? {
+                PostgresBar::Name => NAME_BARRED,
+                PostgresBar::Owner => OWNER_BARRED,
+            },
+        };
+        Some((name, why))
+    })
+}
+
 fn not_working(wanted: &[String], held: &[String]) -> Vec<String> {
-    wanted
-        .iter()
-        .filter(|name| !held.contains(name))
+    unworking(wanted, held)
         .map(|name| skipped(MARIADB_KIND, name, DATABASE_NOT_WORKING))
         .collect()
 }
 
 fn passed_over(wanted: &[String], found: &[PostgresDatabase]) -> Vec<String> {
-    wanted
-        .iter()
-        .filter_map(|name| {
-            let why = match found.iter().find(|database| database.name == *name) {
-                None => DATABASE_GONE,
-                Some(database) => match database.barred? {
-                    PostgresBar::Name => NAME_BARRED,
-                    PostgresBar::Owner => OWNER_BARRED,
-                },
-            };
-            Some(skipped(POSTGRES_KIND, name, why))
-        })
+    left_alone(wanted, found)
+        .map(|(name, why)| skipped(POSTGRES_KIND, name, why))
+        .collect()
+}
+
+fn unrestorable(
+    databases: &[String],
+    held: &[String],
+    postgres: &[String],
+    found: &[PostgresDatabase],
+) -> Vec<String> {
+    unworking(databases, held)
+        .chain(left_alone(postgres, found).map(|(name, _)| name))
+        .cloned()
         .collect()
 }
 
@@ -1178,6 +1229,11 @@ mod tests {
                 skipped(POSTGRES_KIND, "taken", OWNER_BARRED),
                 skipped(POSTGRES_KIND, "gone", DATABASE_GONE),
             ]
+        );
+        let databases = ["hp_shop", "hp_gone"].map(str::to_owned);
+        assert_eq!(
+            unrestorable(&databases, &databases[..1], &wanted, &found),
+            ["hp_gone", "pg_shop", "taken", "gone"]
         );
     }
 }

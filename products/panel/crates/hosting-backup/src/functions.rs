@@ -35,6 +35,7 @@ const WITHOUT_ARCHIVE: &str = "!available";
 const RESTORES: &str = "hosting.backup.confirm.restore";
 const RESTORES_POSTGRES: &str = "hosting.backup.confirm.postgres";
 pub(crate) const INCOMPLETE: &str = "hosting.backup.confirm.incomplete";
+const WITHOUT_DATABASES: &str = "hosting.backup.confirm.missing";
 const FROM_HERE: &str = "hosting.backup.confirm.from_here";
 const FROM_STORAGE_MIB: &str = "hosting.backup.confirm.from_storage_mib";
 const FROM_STORAGE_GIB: &str = "hosting.backup.confirm.from_storage_gib";
@@ -268,12 +269,17 @@ pub(crate) fn preview() -> FunctionDef {
         .handler(|call: Call<Pick>| async move {
             let row = run::finished(call.db(), &call.params().id).await?;
             let coming = Found::of(&call, &row).await?.coming(&row)?;
+            let missing = run::not_coming_back(&call, &row).await?;
             let texts = call.require::<dyn Texts>()?;
             let lang = &call.principal().lang;
             let stored = coming.map(|coming| coming.bytes);
-            Ok(previewed(row, call.tz(), stored, |key, params| {
-                texts.text(lang, key, params)
-            }))
+            Ok(previewed(
+                row,
+                call.tz(),
+                stored,
+                &missing,
+                |key, params| texts.text(lang, key, params),
+            ))
         })
 }
 
@@ -281,6 +287,7 @@ fn previewed(
     row: backup::Model,
     tz: Tz,
     stored: Option<u64>,
+    missing: &[String],
     say: impl Fn(&str, &Value) -> Option<String>,
 ) -> ConfirmPreview {
     let mut said = vec![(RESTORES, Value::Null)];
@@ -291,11 +298,13 @@ fn previewed(
         said.push((INCOMPLETE, json!({ "count": row.left_out })));
     }
     said.push(stored.map_or((FROM_HERE, Value::Null), from_storage));
-    let text: Vec<String> = said
-        .into_iter()
-        .map(|(key, params)| say(key, &params).unwrap_or_else(|| key.to_owned()))
-        .collect();
+    let line = |(key, params): (&str, Value)| say(key, &params).unwrap_or_else(|| key.to_owned());
+    let banner = (!missing.is_empty())
+        .then(|| line((WITHOUT_DATABASES, json!({ "names": missing.join(", ") }))));
+    let text: Vec<String> = said.into_iter().map(line).collect();
     ConfirmPreview {
+        banner_status: banner.is_some().then_some(NoteTone::Warning),
+        banner,
         text: Some(text.join(" ")),
         items: vec![parting::dated(&row.domain, row.created_at, tz)],
         ..ConfirmPreview::default()
@@ -614,7 +623,7 @@ mod tests {
                 created_at: now,
                 updated_at: now,
             };
-            previewed(row, Tz::UTC, stored, |key, params| {
+            previewed(row, Tz::UTC, stored, &[], |key, params| {
                 Some(format!("<{key}{}>", params["size"]))
             })
         };
