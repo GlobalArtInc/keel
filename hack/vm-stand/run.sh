@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 
 SSH_PORT=${STAND_SSH_PORT:-2222}
 CARD=52:54:00:00:77:01
+PANEL_PORT=1500
 READY="kvm libvirt isolation storages bridges"
 
 usage() {
@@ -16,12 +17,16 @@ usage: hack/vm-stand/run.sh <install|setup|neighbour|bridge|bridge-static|bridge
 Proves keel vm setup on a real Debian 13 with a real libvirt: a throwaway machine in QEMU
 that has /dev/kvm of its own, a second disk and one network card. It needs
 \$STAND_KEEL, a directory with the binary keel, built with the products vm and demo, and the directory
-deploy. Output goes to \$STAND_OUT: results.md and logs/.
+deploy. The scenario install needs the binary with the built shell in it and \$STAND_FRONTEND, the
+frontend directory with its dependencies and chromium installed. Output goes to \$STAND_OUT:
+results.md, logs/ and screens/.
 
 install: a clean server gets the installer alone and an archive with keel, as from a release. The
 installer refuses a volume and a bridge that are not there and changes nothing, the commands it names
 make the volume, and one command brings the panel and prepares the server. A machine is made, let into
-by SSH and deleted.
+by SSH and deleted. Then a browser on this machine reaches the panel through a forwarded port: the setup
+link makes the administrator, who makes a machine on the screen with a password, is let into it by SSH
+with that password and deletes it with the button, see browser.mjs.
 setup: a server with Keel that has another product than vm. The check before the setup, --check, the commands of the
 screen for the volume, a source of backports under another key, a setup that is killed and
 repeated, the packages without libvirt-daemon-system and a machine they run, the hold, a
@@ -57,7 +62,8 @@ case "$scenario" in
     mem=6144
     CPUS=4
     wanted="K1 H1 H2 H3 L1 L2 N1 K3 K4 K5 $(numbered Q) Q-hold Q-access Q1 Q2 Q3 D1 D2 D3 D4 D5 D6
-      E1 M1 M2 M3 M4 M5 Z1 Z2 Z3 Z4 Z5"
+      E1 M1 M2 M3 M4 M5 Z1 Z2 Z3 Z4 Z5
+      B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13 B14"
     ;;
   setup)
     mem=6144
@@ -88,6 +94,10 @@ for file in keel deploy/install.sh deploy/agent.yaml deploy/config-sample.yaml \
   deploy/systemd/keel.service; do
   [ -f "${STAND_KEEL:-}/$file" ] || die "\$STAND_KEEL has no $file"
 done
+if [ "$scenario" = install ]; then
+  [ -d "${STAND_FRONTEND:-}/node_modules/@playwright/test" ] \
+    || die "\$STAND_FRONTEND has no installed @playwright/test"
+fi
 
 require_virtualisation
 fetch_image
@@ -241,6 +251,26 @@ machine() {
   check R3 "the server after a reboot" "in reach" "out of reach" restarts
   phase machine_rebooted
 }
+panel_answers() {
+  curl -ks -o /dev/null "https://127.0.0.1:$PANEL_PORT/readyz"
+}
+browser() {
+  local tunnel status=0
+  mkdir -p "$OUT/screens"
+  ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -N \
+    -L "127.0.0.1:$PANEL_PORT:127.0.0.1:$PANEL_PORT" root@127.0.0.1 &
+  tunnel=$!
+  if eventually 60 panel_answers; then
+    STAND_KEY=$KEY STAND_SSH_PORT=$SSH_PORT STAND_PANEL_PORT=$PANEL_PORT \
+      STAND_SCREENS=$OUT/screens node browser.mjs 2>&1 | tee -a "$OUT/transcript.log" || status=$?
+  else
+    say "the panel does not answer through the forwarded port"
+    status=1
+  fi
+  kill "$tunnel" || true
+  return "$status"
+}
 settings_are_in() { inside test -e /root/stand/out/applied </dev/null 2>/dev/null; }
 bridge() {
   phase bridge "$1"
@@ -264,7 +294,7 @@ run_scenario() {
   in_reach || { tail -n 60 "$SERIAL"; die "the machine did not answer over SSH within ${BOOT_WAIT}s"; }
   send
   case "$scenario" in
-    install) phase install ;;
+    install) phase install; browser ;;
     setup) setup ;;
     neighbour) neighbour ;;
     bridge|bridge-static) bridge netplan ;;
