@@ -66,7 +66,6 @@ enum Recorded {
 
 pub(crate) struct Dropped {
     owed: removal::Model,
-    confirmed: bool,
     pending: bool,
 }
 
@@ -77,7 +76,6 @@ impl Dropped {
             None => (row.uid.filter(|_| row.confirmed), row.home),
         };
         Self {
-            confirmed: row.confirmed,
             pending: row.state == user::STATE_PENDING,
             owed: removal::Model {
                 id: row.id,
@@ -97,10 +95,10 @@ impl Dropped {
     }
 
     fn claim<'a>(&self, owed: &'a removal::Model) -> Claim<'a> {
-        if self.pending {
+        if self.pending || owed.uid.is_some() {
             Claim::Owed(owed)
         } else {
-            Claim::of(self.confirmed, owed.home.as_deref())
+            Claim::of(false, owed.home.as_deref())
         }
     }
 }
@@ -923,15 +921,13 @@ impl Effects {
         claim: Claim<'_>,
         seen: &OnceLock<User>,
     ) -> Result<Removed> {
-        if !matches!(claim, Claim::Confirmed) {
-            let Some(found) = self.find(users, name, claim).await? else {
-                return Ok(Removed {
-                    removed: false,
-                    home_removed: None,
-                });
-            };
-            seen.get_or_init(|| found);
-        }
+        let Some(found) = self.find(users, name, claim).await? else {
+            return Ok(Removed {
+                removed: false,
+                home_removed: None,
+            });
+        };
+        seen.get_or_init(|| found);
         users.remove(name, true).await
     }
 
@@ -972,7 +968,7 @@ impl Effects {
                     None => self.placed(users, name, &found.home).await?,
                 };
                 if is_placed && row.uid.is_none() {
-                    return Err(KeelError::conflict(removal::UNSURE).param("name", name));
+                    return Err(unsure(name));
                 }
                 is_placed && row.uid == Some(i64::from(found.uid))
             }
@@ -985,6 +981,9 @@ impl Effects {
                 home = found.home.as_str(),
                 "nothing shows that the account of that name is the one of the hosting user; it is left as it is"
             );
+            if claim.has_uid() {
+                return Err(unsure(name));
+            }
             return Ok(None);
         }
         Ok(Some(found))
@@ -1021,6 +1020,10 @@ fn without_row(told: Option<Told>) -> Outcome {
         Some(Told::Made(made)) => Outcome::Gone(made),
         Some(Told::Lost(..) | Told::Unsure) | None => Outcome::Over,
     }
+}
+
+fn unsure(name: &str) -> KeelError {
+    KeelError::conflict(removal::UNSURE).param("name", name)
 }
 
 fn identified(owed: removal::Model, made: &User) -> removal::Model {

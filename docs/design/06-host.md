@@ -1395,11 +1395,13 @@ name, after the agent has removed the account or has said that there is none. Wh
   the hook for a minute;
 - the problem `hosting.user.removal` names the account and the reason, from the first failure on.
 
-A repeat removes an account only when it has the uid and the home of the row. When the uid is not
-known, as for a user whose create was never answered, and an account stands in the home of the row, or
-in the one the panel gives the name, nothing is locked or removed: the problem
-`hosting.user.removal_unsure` leaves it to an administrator, and the name is free once the host has no
-such account.
+Every attempt, the first one too, removes an account only when it has the uid and the home of the row.
+An account of that name with another uid or another home is somebody else's: it is neither locked nor
+removed, the row stays, and the problem `hosting.user.removal_unsure` leaves it to an administrator.
+The name is free once the host has no such account. A repeat does the same when the uid is not known and
+an account stands in the home of the row, or in the one the panel gives the name. The first attempt for
+a row without a known uid goes by the home alone, as said above; only a user deleted while `pending` is
+left to an administrator at once.
 
 **A suspension and a resumption.** The transaction that changes the state of the rows marks them
 `behind`, and the lock or the unlock that the host took clears the mark in the transaction that holds

@@ -1,3 +1,6 @@
+use std::fs;
+use std::time::Duration;
+
 use keel::prelude::*;
 use keel::sdk::sea_orm::ConnectionTrait;
 use keel_testkit::{Harness, Who, tokio};
@@ -5,8 +8,9 @@ use keel_testkit::{Harness, Who, tokio};
 use crate::mail_signing::problems_of;
 use crate::remote::execute;
 use crate::restored::{lose, started_again};
-use crate::support::{Site, create, data, eventually, panel, rows, state_becomes};
+use crate::support::{FIRST_UID, Site, create, data, eventually, panel, rows, state_becomes};
 
+const SETTLE: Duration = Duration::from_millis(500);
 const OWED: &str = "SELECT name || ' ' || (uid IS NOT NULL)::text || ' ' || error FROM hosting_user_removal ORDER BY name";
 const CUT_OFF: &str = "
 INSERT INTO hosting_user_removal (id, name, uid, home, locked, confirmed, error, created_at)
@@ -111,6 +115,54 @@ async fn a_user_deleted_while_it_is_made_is_removed_by_the_uid_its_create_hook_w
     .await;
     assert!(site.passwd_line("hp_alice").is_none());
     assert!(!site.home("alice").exists());
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn an_account_with_another_uid_or_home_is_left_alone_and_told_about() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let ids = [made(&harness, "alice").await, made(&harness, "bob").await];
+    let uid = "SELECT uid::text FROM hosting_user WHERE name = 'hp_bob'";
+    let uid: u32 = rows(&harness, uid).await[0].parse().expect("a uid");
+    lose(&site, "alice");
+    lose(&site, "bob");
+    fs::create_dir_all(site.home("alice")).expect("the home of the other account");
+    site.add_account("hp_alice", FIRST_UID + 9, &site.home("alice"));
+    site.add_account("hp_bob", uid, &site.path("elsewhere"));
+    let others = [site.passwd_line("hp_alice"), site.passwd_line("hp_bob")];
+
+    let deleted = harness
+        .call(Who::A1, "hosting.user.delete", json!({ "ids": ids }))
+        .await;
+    assert_eq!(data(&deleted)["deleted"], json!(2));
+    let told = [
+        "hp_alice true hosting.user.removal_unsure",
+        "hp_bob true hosting.user.removal_unsure",
+    ];
+    eventually("both removals are left to a person", async || {
+        rows(&harness, OWED).await == told
+    })
+    .await;
+    let asked = site.lookups("hp_bob");
+    let harness = started_again(harness, &site).await;
+    eventually("the removals are tried again", async || {
+        site.lookups("hp_bob") > asked
+    })
+    .await;
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(rows(&harness, OWED).await, told);
+    let raised = problems_of(&harness, "hosting.user.removal").await;
+    assert_eq!(raised.len(), 2, "{raised:?}");
+    for problem in &raised {
+        assert_eq!(problem["key"], json!("hosting.user.removal_unsure"));
+    }
+    assert_eq!(
+        [site.passwd_line("hp_alice"), site.passwd_line("hp_bob")],
+        others
+    );
+    assert!(site.home("alice").is_dir());
+    assert!(!site.locked("hp_alice") && !site.locked("hp_bob"));
     harness.finish().await;
 }
 

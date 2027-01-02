@@ -754,7 +754,8 @@ async fn a_removal_that_waited_reaches_only_the_account_it_was_meant_for() {
         execute(&harness, &owed).await;
     }
     eventually("the removals that can end are over", async || {
-        rows(&harness, "SELECT id FROM hosting_user_removal").await == ["a"]
+        let left = "SELECT id || ' ' || error FROM hosting_user_removal ORDER BY id";
+        rows(&harness, left).await == ["a host.error.io", "c hosting.user.removal_unsure"]
     })
     .await;
     let removed: Vec<String> = changes(&site)
