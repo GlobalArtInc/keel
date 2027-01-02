@@ -27,6 +27,8 @@ EOF
 case "${1:-}" in
   install|setup|setup_rebooted|volume_gone|volume_back|neighbour|neighbour_rebooted) ;;
   screen_in|screen_gone|before_reboot|after_reboot) ;;
+  upgrade_before|upgrade_update|upgrade_after|upgrade_rebooted|upgrade_rollback) ;;
+  upgrade_enable|upgrade_machine|upgrade_back) ;;
   bridge|advice|apply|apply_now|bridged|bridge_rebooted|machine|machine_rebooted) ;;
   -h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
@@ -385,7 +387,7 @@ phase_setup() {
   verdict K2 "the sources of apt" "without backports, as on a Debian from the installer" \
     "they still name backports" without_backports
   verdict K3 "install.sh with another product than vm" "the panel answers" "it does not" \
-    install_keel demo
+    install_keel kube
   cp "$POLICY" out/policy
   verdict A1 "keel agent check before the setup" "one warning, prepared" "it is not so" \
     rows_are '[["prepared","warn"]]'
@@ -786,6 +788,7 @@ keep_journal() {
 . ./machine.sh
 # shellcheck source=hack/vm-stand/installed.sh
 . ./installed.sh
+. ./release.sh
 trap keep_journal EXIT
 set -e
 "phase_$phase" "$@"

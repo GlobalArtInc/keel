@@ -90,6 +90,14 @@ case "$scenario" in
       M1 M2 M3 M4 M5 M6 M7 M8 M9 P1 P2 P3 P4 X1 X2 X3 X4 X5 Z1 Z2 Z3 Z4 Z5 Z6 Y1 R1 E3 E4 Y2
       R2 R3 R4 R5 R6 R7"
     ;;
+  upgrade)
+    mem=8192
+    CPUS=4
+    volume_size=32G
+    wanted="UP1 UP2 UM1 UP3 UP4 UP5 UP6 UP7 UP8 UP9 UP10 UP11 UP12 UM2 UP13 UP14 UP15 UP16 UP17 UM3
+      K1 K3 F1 N1 Q1 $(numbered Q) D1 D2 D3 D4 D5 D6 E1 E2 M1 M2 M3 M4 M5 M6 M7 M8 M9 P1 P2 P3 P4
+      X1 X2 X3 X4 X5 Z1 Z2 Z3 Z4 Z5 Z6 Y1 R1 E3 E4 Y2 R2 UP18 R3 R4 R5 R6 R7 UM4 UP19"
+    ;;
   *) usage >&2; exit 2 ;;
 esac
 for file in keel deploy/install.sh deploy/agent.yaml deploy/config-sample.yaml \
@@ -212,6 +220,11 @@ send() {
   tar -C ../../products/vm/crates/vm-images -cf - catalog.json | inside 'tar -C /root/stand -xf -'
   case "$scenario" in
     install) send_the_archive ;;
+    upgrade)
+      tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -'
+      inside 'mkdir -p /root/stand/upgrade'
+      tar -C "$STAND_UPGRADE" -cf - . | inside 'tar -C /root/stand/upgrade --no-same-owner -xf -'
+      ;;
     *) tar -C "$STAND_KEEL" -cf - keel deploy | inside 'tar -C /root/stand/bin -xf -' ;;
   esac
 }
@@ -262,6 +275,43 @@ machine() {
   check R3 "the server after a reboot" "in reach" "out of reach" restarts
   phase machine_rebooted
 }
+panel_step() {
+  local tunnel status=0
+  mkdir -p "$OUT/screens"
+  ssh -i "$KEY" -p "$SSH_PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -N \
+    -L "127.0.0.1:$PANEL_PORT:127.0.0.1:$PANEL_PORT" root@127.0.0.1 &
+  tunnel=$!
+  if eventually 60 panel_answers; then
+    STAND_KEY=$KEY STAND_SSH_PORT=$SSH_PORT STAND_PANEL_PORT=$PANEL_PORT STAND_PASSWORD=$PASSWORD \
+      STAND_SCREENS=$OUT/screens node ../vm-release-check/panel.mjs "$1" 2>&1 \
+      | tee -a "$OUT/transcript.log" || status=$?
+  else
+    say "the panel does not answer through the forwarded port"
+    status=1
+  fi
+  kill "$tunnel" || true
+  wait "$tunnel" 2>/dev/null || true
+  return "$status"
+}
+upgrade() {
+  PASSWORD=$(openssl rand -hex 16)
+  phase upgrade_before
+  panel_step setup || true
+  phase upgrade_update
+  phase upgrade_after
+  panel_step updated || true
+  check R0 "the updated server after a reboot" "in reach" "out of reach" restarts
+  phase upgrade_rebooted
+  phase upgrade_rollback
+  phase upgrade_enable
+  panel_step enabled || true
+  phase upgrade_machine
+  check R3 "the server after a reboot" "in reach" "out of reach" restarts
+  phase machine_rebooted
+  panel_step machines || true
+  phase upgrade_back
+}
 panel_answers() {
   curl -ks -o /dev/null "https://127.0.0.1:$PANEL_PORT/readyz"
 }
@@ -311,6 +361,7 @@ run_scenario() {
     bridge|bridge-static) bridge netplan ;;
     bridge-ifupdown) bridge ifupdown ;;
     machine) machine ;;
+    upgrade) upgrade ;;
   esac
 }
 

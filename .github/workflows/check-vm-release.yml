@@ -1,0 +1,310 @@
+name: check vm release
+
+on:
+  push:
+    branches: [check/vm-release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-vm-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  BEFORE: 0.8.0-rc.100
+  AFTER: 0.8.0-rc.101
+
+jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/words
+        with:
+          mode: fetch
+
+  build:
+    name: build ${{ matrix.variant }}
+    needs: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: fat-vm
+            lto: fat
+            features: dns,kube,panel,containers,webmail,vm
+          - variant: thin-vm
+            lto: thin
+            features: dns,kube,panel,containers,webmail,vm
+          - variant: fat-novm
+            lto: fat
+            features: dns,kube,panel,containers,webmail
+          - variant: thin-novm
+            lto: thin
+            features: dns,kube,panel,containers,webmail
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Name the version of the next release
+        run: |
+          sed -i "s/^version = \"$BEFORE\"\$/version = \"$AFTER\"/" Cargo.toml
+          grep -x "version = \"$AFTER\"" Cargo.toml
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools time
+          nproc
+          free -g
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Enable pnpm through corepack
+        working-directory: frontend
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          corepack enable
+          pnpm --version
+
+      - name: Build the shell the binary embeds
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Fetch the crates
+        run: cargo fetch --target x86_64-unknown-linux-musl
+
+      - name: Build from nothing
+        run: |
+          /usr/bin/time -f '%e %M' -o "$RUNNER_TEMP/cold" cargo build --release --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features ${{ matrix.features }}
+
+      - name: Build again with the dependencies ready
+        run: |
+          own=()
+          for crate in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'); do
+            own+=(-p "$crate")
+          done
+          cargo clean --release --target x86_64-unknown-linux-musl "${own[@]}"
+          /usr/bin/time -f '%e %M' -o "$RUNNER_TEMP/ready" cargo build --release --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features ${{ matrix.features }}
+
+      - name: The binary is static and carries the version
+        run: |
+          keel=target/x86_64-unknown-linux-musl/release/keel
+          file "$keel"
+          if ldd "$keel" 2>&1 | grep -q '=>'; then
+            echo "the binary links shared libraries" >&2
+            exit 1
+          fi
+          test "$("$keel" --version)" = "keel $AFTER"
+
+      - name: Size and time
+        run: |
+          size=$(wc -c <target/x86_64-unknown-linux-musl/release/keel)
+          read -r cold cold_rss <"$RUNNER_TEMP/cold"
+          read -r ready ready_rss <"$RUNNER_TEMP/ready"
+          line="RESULT ${{ matrix.variant }} size=$size from_nothing_s=$cold deps_ready_s=$ready max_rss_kb=$cold_rss"
+          echo "$line"
+          echo "$line" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: The binary is within the cap of hack/size-cap
+        continue-on-error: ${{ matrix.variant != 'fat-vm' }}
+        run: hack/check-size.sh target/x86_64-unknown-linux-musl/release/keel
+
+      - name: Hand the binary on
+        uses: actions/upload-artifact@v4
+        with:
+          name: keel-${{ matrix.variant }}
+          path: target/x86_64-unknown-linux-musl/release/keel
+          retention-days: 3
+          compression-level: 1
+          if-no-files-found: error
+
+      - name: The release workflow against a directory with this binary
+        if: matrix.variant == 'fat-vm'
+        run: |
+          cargo build -p keel-release
+          sudo apt-get install -y --no-install-recommends zstd
+          hack/check-release.sh target/x86_64-unknown-linux-musl/release/keel
+
+      - name: Pack the stands and a rehearsal channel
+        if: matrix.variant == 'fat-vm'
+        run: |
+          release="${CARGO_TARGET_DIR:-target}/debug/keel-release"
+          keel=$PWD/target/x86_64-unknown-linux-musl/release/keel
+          stand=$RUNNER_TEMP/stand-keel
+          upgrade=$RUNNER_TEMP/upgrade
+          mkdir -p "$stand/deploy" "$upgrade/before/versions/$BEFORE" "$RUNNER_TEMP/keys"
+          cp "$keel" "$stand/"
+          cp -r deploy/install.sh deploy/uninstall.sh deploy/agent.yaml \
+            deploy/config-sample.yaml deploy/systemd "$stand/deploy/"
+          tar -C "$stand" -czf stand-keel.tar.gz .
+
+          archive=keel-$BEFORE-x86_64-linux-musl.tar.zst
+          for file in manifest.json "$archive"; do
+            curl -fsSL --retry 5 -o "$upgrade/before/versions/$BEFORE/$file" \
+              "https://dl.globalart.hu/keel/versions/$BEFORE/$file"
+          done
+          "$release" verify "$upgrade/before/versions/$BEFORE/manifest.json"
+          test "$(sha256sum "$upgrade/before/versions/$BEFORE/$archive" | cut -d' ' -f1)" \
+            = "$(jq -r .payload "$upgrade/before/versions/$BEFORE/manifest.json" | base64 -d | jq -r .sha256)"
+          zstd -d -c "$upgrade/before/versions/$BEFORE/$archive" | tar -xO deploy/install.sh >"$upgrade/install-before.sh"
+
+          "$release" keygen --out "$RUNNER_TEMP/keys" --comment "release check" >/dev/null
+          echo "The release check." >"$RUNNER_TEMP/notes.txt"
+          python3 hack/release.py --dry-run --out "$upgrade/channel" --zstd-level 3 \
+            --tag "keel-v$AFTER" --binary "$keel" \
+            --notes-file "$RUNNER_TEMP/notes.txt" --keel-release "$release" \
+            --key "$RUNNER_TEMP/keys/release.key" --verify-key "$RUNNER_TEMP/keys/release.pub"
+          mkdir -p "$upgrade/channel/versions/$BEFORE"
+          "$release" sign --key "$RUNNER_TEMP/keys/release.key" --version "$BEFORE" \
+            --archive "$upgrade/before/versions/$BEFORE/$archive" --min-upgrade-from 0.0.1 --contract 1 \
+            --notes "the installed version of the rehearsal" --out "$upgrade/channel/versions/$BEFORE/manifest.json" >/dev/null
+          cp "$RUNNER_TEMP/keys/release.pub" "$upgrade/"
+          tar -C "$upgrade" -cf upgrade.tar .
+
+      - name: Hand them to the stands
+        if: matrix.variant == 'fat-vm'
+        uses: actions/upload-artifact@v4
+        with:
+          name: stands
+          path: |
+            stand-keel.tar.gz
+            upgrade.tar
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+  stand:
+    name: ${{ matrix.scenario }}
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [install, setup, neighbour, bridge, bridge-static, bridge-ifupdown, machine, upgrade]
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+      STAND_UPGRADE: ${{ github.workspace }}/upgrade
+      STAND_FRONTEND: ${{ github.workspace }}/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: stands
+
+      - name: Unpack keel
+        run: |
+          mkdir -p "$STAND_KEEL" "$STAND_UPGRADE"
+          tar -C "$STAND_KEEL" -xzf stand-keel.tar.gz
+          tar -C "$STAND_UPGRADE" -xf upgrade.tar
+
+      - name: Name the week, since the image of Debian is the latest one
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-${{ steps.week.outputs.week }}
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - uses: ./.github/actions/frontend-setup
+        if: matrix.scenario == 'install' || matrix.scenario == 'upgrade'
+
+      - name: Install Playwright and chromium
+        if: matrix.scenario == 'install' || matrix.scenario == 'upgrade'
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: The stand
+        run: hack/vm-stand/run.sh ${{ matrix.scenario }}
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.scenario }}
+          path: |
+            ${{ env.STAND_OUT }}
+            !${{ env.STAND_OUT }}/facts
+          if-no-files-found: ignore
+
+  timing:
+    name: start and response, thin against fat
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_USER: keel
+          POSTGRES_PASSWORD: keel
+          POSTGRES_DB: postgres
+        ports: ['5432']
+        options: >-
+          --health-cmd "pg_isready -U keel"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+          --health-start-period 120s
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/wait-for-services
+        with:
+          postgres: ${{ job.services.postgres.id }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: keel-thin-vm
+          path: bin/thin
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: keel-fat-vm
+          path: bin/fat
+
+      - name: Measure
+        run: |
+          chmod +x bin/thin/keel bin/fat/keel
+          lscpu | grep -E 'Model name|^CPU\(s\)'
+          python3 hack/vm-release-check/timing.py thin=bin/thin/keel fat=bin/fat/keel | tee timing.txt
+          { echo '```'; cat timing.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
