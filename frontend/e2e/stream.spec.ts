@@ -11,7 +11,7 @@ keelTest.describe('stream', () => {
     const stream = page.locator(`keel-stream[data-stream="${STREAM}"]`);
     await expect(stream).toHaveAttribute('data-phase', 'live');
     await expect(stream.getByRole('heading', { level: 1 })).toHaveText('Log');
-    await expect(stream.locator('phx-badge')).toHaveText('Live');
+    await expect(stream.locator('phx-log-view .log__state')).toHaveText('Live');
     const log = stream.getByRole('region', { name: 'Log' });
     await expect(log).toBeVisible();
     await expect(log.locator('.log__row').first()).toBeVisible();

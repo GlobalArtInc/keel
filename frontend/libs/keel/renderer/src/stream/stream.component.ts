@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 import { KeelClient, KeelDates, KeelI18n } from '@globalart/keel/client';
 import type { Descriptor } from '@globalart/keel/meta';
 import {
-  PhxBadgeComponent,
   PhxBannerComponent,
   PhxButtonComponent,
   PhxPageHeaderComponent,
@@ -10,12 +9,7 @@ import {
 } from '@globalart/phoenix-ui';
 import { PhxLogViewComponent, type PhxLogLine } from '@globalart/phoenix-ui/log';
 import { EMPTY, Observable, catchError, tap } from 'rxjs';
-import {
-  STREAM_ENDED_KEY,
-  STREAM_FAILED_KEY,
-  STREAM_LIVE_KEY,
-  STREAM_RECONNECT_KEY,
-} from '../messages';
+import { STREAM_ENDED_KEY, STREAM_FAILED_KEY, STREAM_RECONNECT_KEY } from '../messages';
 import { keelPagePath } from '../path';
 
 type StreamPhase = 'live' | 'ended' | 'failed';
@@ -26,7 +20,6 @@ const LOG_HEIGHT = 480;
   selector: 'keel-stream',
   imports: [
     PhxPageHeaderComponent,
-    PhxBadgeComponent,
     PhxBannerComponent,
     PhxButtonComponent,
     PhxPanelComponent,
@@ -34,9 +27,7 @@ const LOG_HEIGHT = 480;
   ],
   template: `
     <phx-page-header compact [title]="title()" [prefix]="path()">
-      @if (phase() === 'live') {
-        <phx-badge phxActions color="success">{{ liveLabel() }}</phx-badge>
-      } @else {
+      @if (phase() !== 'live') {
         <button
           phxActions
           phxButton
@@ -66,9 +57,6 @@ const LOG_HEIGHT = 480;
       display: flex;
       flex-direction: column;
       gap: 16px;
-    }
-    phx-badge {
-      font: 700 0.75rem / 1 var(--phx-font-sans);
     }
   `,
   host: {
@@ -112,7 +100,6 @@ export class KeelStreamComponent {
     () => this.title(),
   );
   protected readonly timeZone = computed(() => this.dates.zone());
-  protected readonly liveLabel = computed(() => this.i18n.t(STREAM_LIVE_KEY));
   protected readonly reconnectLabel = computed(() => this.i18n.t(STREAM_RECONNECT_KEY));
   protected readonly endedText = computed(() => this.i18n.t(STREAM_ENDED_KEY));
   protected readonly failedText = computed(() => this.i18n.t(STREAM_FAILED_KEY));

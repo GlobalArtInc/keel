@@ -7,7 +7,6 @@ export const EXPORT_KEY = 'keel.action.export';
 export const REPORT_EMPTY_KEY = 'keel.report.empty';
 export const ROW_HEIGHT_KEY = 'keel.list.rowHeight';
 export const DETAIL_EMPTY_KEY = 'keel.detail.empty';
-export const STREAM_LIVE_KEY = 'keel.stream.live';
 export const STREAM_ENDED_KEY = 'keel.stream.ended';
 export const STREAM_FAILED_KEY = 'keel.stream.failed';
 export const STREAM_RECONNECT_KEY = 'keel.stream.reconnect';
