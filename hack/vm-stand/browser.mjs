@@ -171,10 +171,11 @@ async function speaksRussian() {
 }
 
 async function openTheList() {
-  await page
+  const onTheRail = page
     .locator('keel-areas a[data-area]')
-    .filter({ hasText: word('vm.node.menu.machines') })
-    .click();
+    .filter({ hasText: word('vm.node.menu.machines') });
+  const inTheMenu = page.locator('phx-sidebar-item[data-func="vm.machine.list"] a');
+  await (path().startsWith('/f/vm.') ? inTheMenu : onTheRail).click();
   await page.waitForURL((url) => url.pathname === '/f/vm.machine.list');
   await page.mouse.move(VIEW.width / 2, VIEW.height / 2);
   await page.locator('[data-action="create"]').filter({ visible: true }).first().waitFor();
