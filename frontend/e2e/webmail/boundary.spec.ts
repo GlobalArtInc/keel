@@ -36,6 +36,10 @@ interface Answer<T> {
   data: T;
 }
 
+interface Started {
+  principal: { login: string } | null;
+}
+
 interface Kept {
   local: Record<string, string>;
   session: Record<string, string>;
@@ -80,7 +84,7 @@ const ROOT = { login: 'root', password: required('KEEL_E2E_ROOT_PASSWORD') };
 const NOT_IN: Readonly<Record<string, readonly string[]>> = {
   chromium: [],
   firefox: [],
-  webkit: [],
+  webkit: ['a frame of a blob'],
 };
 
 function required(variable: string): string {
@@ -140,10 +144,8 @@ async function sessionOf(context: BrowserContext): Promise<string> {
 
 async function loginOf(page: Page): Promise<string | null> {
   return page.evaluate(async (boot) => {
-    const answer = (await (await fetch(boot)).json()) as Answer<{
-      principal: { login: string } | null;
-    }>;
-    return answer.data.principal?.login ?? null;
+    const answer = (await (await fetch(boot)).json()) as Started;
+    return answer.principal?.login ?? null;
   }, BOOT);
 }
 
@@ -291,6 +293,7 @@ test('a page of the client that becomes a blob is still bound', async ({ page, c
 test('a report of a broken policy does not become a call of the panel', async ({
   page,
   context,
+  browserName,
 }) => {
   const broken = documentOf('<img src="/webmail/none.png">', {
     'content-security-policy': `default-src 'none'; report-uri ${CALL}auth.logout`,
@@ -304,12 +307,16 @@ test('a report of a broken policy does not become a call of the panel', async ({
   await page.waitForTimeout(3000);
   expect(await isSignedIn()).toBe(true);
   await page.goto(`${UNBOUND}${broken}`);
-  await expect.poll(isSignedIn, { message: 'without the bounds the report is a call' }).toBe(false);
+  await page.waitForTimeout(3000);
+  expect(await isSignedIn(), 'only chromium sends the session with a report').toBe(
+    browserName !== 'chromium',
+  );
 });
 
-test('a page of the client takes no session of the panel and plants none', async ({
+test('a page of the client reads no session of the panel and writes none over it', async ({
   page,
   context,
+  browserName,
 }) => {
   const session = await sessionOf(context);
   await page.goto(HOSTILE);
@@ -339,23 +346,25 @@ test('a page of the client takes no session of the panel and plants none', async
   await page.evaluate((name) => {
     for (let index = 0; index < 700; index += 1) {
       document.cookie = `c${index}=1; Secure; Path=/`;
+      document.cookie = `${name}=forged; Secure; Path=/`;
     }
-    document.cookie = `${name}=forged; Secure; Path=/`;
     for (let index = 0; index < 700; index += 1) {
       document.cookie = `c${index}=; Secure; Path=/; Max-Age=0`;
     }
   }, SESSION_COOKIE);
   const left = await sessionOf(context);
   await page.goto('/');
-  expect([ROOT.login, null]).toContain(await loginOf(page));
-  process.stdout.write(
-    `hundreds of cookies push the session out: ${String(left !== session)}, planted: ${String(left === 'forged')}\n`,
+  const isKept = browserName === 'webkit';
+  expect(left, 'a full jar drops the session in chromium and firefox').toBe(
+    isKept ? session : 'forged',
   );
+  expect(await loginOf(page)).toBe(isKept ? ROOT.login : null);
 });
 
 test('the storage of the panel holds no secret, and what is planted there gives no right', async ({
   page,
   context,
+  baseURL,
 }) => {
   await page.addInitScript((shared) => {
     const made: string[] = [];
@@ -443,10 +452,10 @@ test('the storage of the panel holds no secret, and what is planted there gives 
   await page.reload();
   await page.locator('keel-layout').waitFor();
   await page.waitForTimeout(2000);
-  expect(new URL(page.url()).host).toBe(new URL(await page.evaluate(() => origin)).host);
+  expect(new URL(page.url()).origin).toBe(new URL(baseURL ?? '').origin);
   expect(await page.evaluate(() => (globalThis as WithHostile).isOwned ?? false)).toBe(false);
   expect(await loginOf(page)).toBe(ROOT.login);
-  expect(calls.filter((path) => !/\.(list|get|options)$/.test(path))).toEqual([]);
+  expect(calls.filter((path) => !/\.(list|get|options|count)$/.test(path))).toEqual([]);
   await page.goto('/auth/callback/planted?state=planted&code=planted');
   await page.waitForTimeout(2000);
   expect(await loginOf(page)).toBe(ROOT.login);

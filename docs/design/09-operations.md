@@ -1121,7 +1121,7 @@ path. The kernel therefore sets the bounds, and the service cannot take them awa
   frame-ancestors 'none'; sandbox`.
 
 `hack/webmail-e2e.sh` puts a hostile service on the socket and proves this in Chromium, Firefox and WebKit.
-Headers do not bound everything. What is left, and only another name or port would close:
+Headers do not bound everything. What is left, and no header closes:
 
 - A page of the service can look like the sign-in of the panel and show any address of it, and a password
   manager may fill it in. Of passkeys only Chromium knows the policy, and not in an empty window the page opens;
@@ -1130,9 +1130,10 @@ Headers do not bound everything. What is left, and only another name or port wou
   looks, its open tabs, the tasks it follows and a sign-in through an outside service that is under way there.
   It reads them as foreign input: none of it gives a right, and the service at the other end ties such a sign-in to
   the person and the session.
-- A page can push the session cookie out with hundreds of its own and put another in its place. It can only put
-  one it knows, so the person ends up signed out or in the account of somebody else, as after a link to
-  `/logout` or to `/login?key=…`; it reads and uses none of the panel's own.
+- No browser lets a page write over the session cookie, but in Chromium and Firefox hundreds of other cookies
+  push it out, and the page then puts one of its own in its place. It can only put one it knows, so the person
+  ends up signed out or in the account of somebody else, as after a link to `/logout` or to `/login?key=…`; it
+  reads and uses none of the panel's own.
 - A reverse proxy that decodes `%2f` before it passes a path on makes `/webmail/..%2fapi` a path of the panel
   ("Running KeelPanel" in `deploy/README.md`).
 
