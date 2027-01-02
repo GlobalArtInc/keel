@@ -506,7 +506,7 @@ impl Road {
     fn client_hosts(&self, hosts: &[String]) -> Result<Vec<ClientHost>> {
         match self.engine {
             Engine::Postgresql => Ok(Vec::new()),
-            Engine::Mariadb => hosts.iter().map(|host| ClientHost::parse(host)).collect(),
+            Engine::Mariadb => hosts.iter().map(|host| ClientHost::kept(host)).collect(),
         }
     }
 }

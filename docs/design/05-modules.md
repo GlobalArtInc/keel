@@ -2169,7 +2169,8 @@ proxy right. Changing a password, locking, unlocking, setting the addresses and 
 an account, and the list of logins marks it reserved, by the same check. Names are `[a-z0-9_-]`: at
 most 63 characters on PostgreSQL, 57 for a database so that `<db>_owner` fits; 64 for a MariaDB
 database, 32 for a MySQL login and 80 for a MariaDB one; they are quoted as identifiers all the
-same. A client host is `%`, an IP address, an IPv4 subnet or a host name.
+same. A client host is `%`, an IP address, an IPv4 subnet or a host name whose last label is not all
+digits; an address a server or a row already holds under such a name can still be moved.
 
 A password or a copied hash never reaches an error, a log, a trace or `Debug`: the server text
 of a statement that carried one is withheld, statement logging of the driver is off, and

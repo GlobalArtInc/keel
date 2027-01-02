@@ -8,7 +8,8 @@ use keel_testkit::{Harness, Who, tokio};
 
 use crate::db_network::{login_named, made, refused, state_of};
 use crate::remote::{
-    PASSWORD, Remote, can_log_in, clean, count, execute, logins, on_mariadb, on_postgres,
+    PASSWORD, Remote, can_log_in, clean, count, execute, keep_address, logins, on_mariadb,
+    on_postgres,
 };
 use crate::support::{
     Site, composed, create, data, eventually, panel, rows, run_job, state_becomes,
@@ -335,6 +336,21 @@ async fn a_mariadb_login_takes_only_typed_addresses_and_moves_them_with_its_righ
             Some("hosts".to_owned())
         )
     );
+    let mistyped = harness
+        .call(
+            Who::A1,
+            USER_CREATE,
+            json!({ "name": app, "server": remote.server, "password": PASSWORD, "hosts": ["10.0.0.256"] }),
+        )
+        .await;
+    assert_eq!(
+        refused(&mistyped),
+        (
+            ErrorCode::Validation,
+            "hosting.database.error.host".to_owned(),
+            Some("hosts".to_owned())
+        )
+    );
     made(
         &harness,
         Who::A1,
@@ -348,6 +364,11 @@ async fn a_mariadb_login_takes_only_typed_addresses_and_moves_them_with_its_righ
         logins(&harness, &remote).await,
         [(app.clone(), vec!["%".to_owned()])]
     );
+    eventually("the right of the login is on the server", async || {
+        rows(&harness, "SELECT state FROM hosting_database_grant").await == ["active"]
+    })
+    .await;
+    keep_address(&harness, &remote, &app, "10.0.0.256").await;
 
     data(
         &harness

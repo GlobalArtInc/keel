@@ -222,7 +222,15 @@ pub struct ClientHost(String);
 
 impl ClientHost {
     pub fn parse(value: &str) -> Result<Self> {
-        canonical(value).map(Self).ok_or_else(|| {
+        Self::written(value, host_name)
+    }
+
+    pub fn kept(value: &str) -> Result<Self> {
+        Self::written(value, labels)
+    }
+
+    fn written(value: &str, name: fn(&str) -> bool) -> Result<Self> {
+        canonical(value, name).map(Self).ok_or_else(|| {
             error::failure(
                 CLIENT_HOST,
                 "a client address is %, localhost, an IP address, an IPv4 subnet or a host name",
@@ -241,7 +249,7 @@ impl fmt::Display for ClientHost {
     }
 }
 
-fn canonical(value: &str) -> Option<String> {
+fn canonical(value: &str, name: fn(&str) -> bool) -> Option<String> {
     if value == ANY_HOST {
         return Some(ANY_HOST.to_owned());
     }
@@ -252,7 +260,7 @@ fn canonical(value: &str) -> Option<String> {
         return subnet(address, mask);
     }
     let lower = value.to_ascii_lowercase();
-    host_name(&lower).then_some(lower)
+    name(&lower).then_some(lower)
 }
 
 fn subnet(address: &str, mask: &str) -> Option<String> {
@@ -279,7 +287,15 @@ fn subnet(address: &str, mask: &str) -> Option<String> {
     Some(format!("{address}/{}", Ipv4Addr::from(bits)))
 }
 
-pub(crate) fn host_name(value: &str) -> bool {
+fn host_name(value: &str) -> bool {
+    labels(value)
+        && value
+            .rsplit('.')
+            .next()
+            .is_some_and(|last| !last.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub(crate) fn labels(value: &str) -> bool {
     value.len() <= HOST_LIMIT
         && value.split('.').all(|label| {
             !label.is_empty()
@@ -404,9 +420,28 @@ mod tests {
             "a'b",
             "a@b",
             "a/b",
+            "10.0.0.256",
+            "192.168.1",
+            "app.example.7",
+            "123",
         ] {
             assert_eq!(
                 ClientHost::parse(bad).unwrap_err().key(),
+                CLIENT_HOST,
+                "{bad}"
+            );
+        }
+        assert_eq!(canonical("7.example.org").unwrap(), "7.example.org");
+    }
+
+    #[test]
+    fn an_address_already_kept_may_end_in_digits_and_nothing_else_is_looser() {
+        for value in ["10.0.0.256", "192.168.1", "app-1.example.org", "%"] {
+            assert_eq!(ClientHost::kept(value).unwrap().as_str(), value);
+        }
+        for bad in ["10.0.%", "a_b.example.org", "a'b", "10.0.0.1/8", ""] {
+            assert_eq!(
+                ClientHost::kept(bad).unwrap_err().key(),
                 CLIENT_HOST,
                 "{bad}"
             );
