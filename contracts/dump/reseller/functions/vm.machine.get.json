@@ -224,6 +224,9 @@
           "seed",
           "net",
           "start",
+          "shutdown",
+          "reboot",
+          "reset",
           "off",
           "stop",
           "trash",
@@ -269,6 +272,64 @@
                   "state",
                   [
                     "stopped",
+                    "unknown"
+                  ]
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "shutdown",
+        "role": "button",
+        "function": "vm.machine.shutdown",
+        "icon": "power",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "confirm": true,
+        "hidden_if": {
+          "or": [
+            {
+              "truthy": "operation"
+            },
+            {
+              "not": {
+                "in": [
+                  "state",
+                  [
+                    "running",
+                    "unknown"
+                  ]
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "restart",
+        "role": "button",
+        "function": "vm.machine.restart",
+        "icon": "rotate-cw",
+        "params": {
+          "id": "$screen.params.id"
+        },
+        "confirm": {
+          "from": "vm.machine.restart.preview"
+        },
+        "hidden_if": {
+          "or": [
+            {
+              "truthy": "operation"
+            },
+            {
+              "not": {
+                "in": [
+                  "state",
+                  [
+                    "running",
                     "unknown"
                   ]
                 ]

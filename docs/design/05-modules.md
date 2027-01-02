@@ -3540,6 +3540,30 @@ The card and the list say with `operation.willStop` that the machine will be off
 without an open operation and is still meant to run has `leftOff.meantToRun` in both, and only such a one is offered to
 be powered off while it is off: the stop writes `want`, and the panel does not start the machine by itself any more.
 
+`vm.machine.shutdown` and `vm.machine.restart` ask the guest. They belong to the same people and are refused while
+another operation is open; a shutdown is allowed wherever a stop is, and a restart is refused wherever a start is, and
+with `vm.machine.error.off` for a machine that is neither `running` nor `unknown`. Neither touches `want` when it
+begins, so the row of the operation alone, `power_off`, says that a stop, a suspension or a deletion came meanwhile.
+The next look of the task, within a second while the node answers, then turns to `off`.
+
+- A shutdown has the step `shutdown`: `vm.machine.shutdown`, and then `vm.host.inventory` every two seconds. The guest
+  has 90 seconds from the answer of the node, `askedAt` in `numbers`, and a panel that is started again goes on with the
+  same count and does not ask twice. A machine that is off by then is `stopped`, and so is its `want`. One that is not
+  keeps its power and its `want`, and the operation is `failed` with `vm.machine.error.guest_silent`. A node that is
+  silent when the time is over is waited for, since it alone knows.
+- A restart has one of three ways, chosen when it is asked for. Usually it is the step `reboot`, `vm.machine.reboot`,
+  which is done when the node has passed the request on: whether the guest follows it is not waited for. With
+  `restartNeeded` it is `shutdown`, as above, then `net` and `start`, since only a start describes the machine to the
+  node anew; `restartNeeded` is taken back when the machine is off. With `force` it is the step `reset`,
+  `vm.machine.reset`, which asks nobody and leaves `restartNeeded` as it is. `want` stays what it was, also when the
+  start after the shutdown is refused. The history says `restarted`; only a restart that started the machine writes
+  `started_at` anew.
+
+An answer that is lost makes the machine `unknown`, and the call is repeated by its number, so what the node has
+finished is not done again. A reboot or a reset whose end the node itself does not know may happen twice. The looks at
+a node leave a machine with an open operation alone, so one that is off in the middle of a restart is not taken for
+one its owner has switched off.
+
 A start that waited in the queue or after a failure looks again at what may have changed since it was opened. Under the
 locks of the operation and of the machine the steps `net` and `start` ask whether the machine has `hold`,
 `vm.machine.error.held`, and whether its account and every one above it are active,

@@ -12,7 +12,7 @@ use crate::close::CANCEL;
 use crate::delete::{CANNOT_DELETE, delete_action};
 use crate::listing::LIST;
 use crate::operation::{self, OperationKind, Stage};
-use crate::power::{CANNOT_START, CANNOT_STOP, LeftOff};
+use crate::power::{CANNOT_START, CANNOT_STOP, IS_NOT_UP, LeftOff};
 use crate::state::State;
 use crate::view::{About, Card, Words, cards, clusters, is_admin, reached, system_of, systems};
 use crate::{disk, machine, power};
@@ -287,6 +287,16 @@ pub(crate) fn get() -> FunctionDef {
                 power::start_action()
                     .params([("id", "$screen.params.id")])
                     .hidden_if(&format!("empty(disks) || {CANNOT_START}")),
+            )
+            .action(
+                power::shutdown_action()
+                    .params([("id", "$screen.params.id")])
+                    .hidden_if(IS_NOT_UP),
+            )
+            .action(
+                power::restart_action()
+                    .params([("id", "$screen.params.id")])
+                    .hidden_if(IS_NOT_UP),
             )
             .action(
                 power::stop_action()

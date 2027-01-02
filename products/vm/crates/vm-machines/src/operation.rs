@@ -25,6 +25,7 @@ const FALLS: &str = "falls";
 const SEEDED: &str = "seeded";
 pub(crate) const STOPPER: &str = "stopper";
 const BOOT: &str = "boot";
+const ASKED_AT: &str = "askedAt";
 
 pub(crate) mod row {
     use keel::sdk::sea_orm;
@@ -145,6 +146,9 @@ pub(crate) enum Stage {
     Seed,
     Net,
     Start,
+    Shutdown,
+    Reboot,
+    Reset,
     Off,
     Stop,
     Trash,
@@ -153,13 +157,16 @@ pub(crate) enum Stage {
 }
 
 impl Stage {
-    const ALL: [Stage; 11] = [
+    const ALL: [Stage; 14] = [
         Stage::Image,
         Stage::Put,
         Stage::Disk,
         Stage::Seed,
         Stage::Net,
         Stage::Start,
+        Stage::Shutdown,
+        Stage::Reboot,
+        Stage::Reset,
         Stage::Off,
         Stage::Stop,
         Stage::Trash,
@@ -175,12 +182,19 @@ impl Stage {
             Stage::Seed => "seed",
             Stage::Net => "net",
             Stage::Start => "start",
+            Stage::Shutdown => "shutdown",
+            Stage::Reboot => "reboot",
+            Stage::Reset => "reset",
             Stage::Off => "off",
             Stage::Stop => "stop",
             Stage::Trash => "trash",
             Stage::Forget => "forget",
             Stage::Drop => "drop",
         }
+    }
+
+    pub(crate) const fn is_for_a_running_machine(self) -> bool {
+        matches!(self, Stage::Shutdown | Stage::Reboot | Stage::Reset)
     }
 
     pub(crate) const fn is_way_back(self) -> bool {
@@ -214,8 +228,13 @@ impl row::Model {
         known.map(Some).ok_or_else(|| self.unreadable("step"))
     }
 
-    fn is_at(&self, stage: Stage) -> bool {
+    pub(crate) fn is_at(&self, stage: Stage) -> bool {
         self.step.as_deref() == Some(stage.as_str())
+    }
+
+    pub(crate) fn is_at_a_running_machine(&self) -> bool {
+        let mut stages = Stage::ALL.into_iter();
+        stages.any(|stage| stage.is_for_a_running_machine() && self.is_at(stage))
     }
 
     pub(crate) fn is_creation(&self) -> bool {
@@ -224,6 +243,30 @@ impl row::Model {
 
     pub(crate) fn is_deletion(&self) -> bool {
         self.kind == OperationKind::Delete.as_str()
+    }
+
+    pub(crate) fn is_shutdown(&self) -> bool {
+        self.kind == OperationKind::Shutdown.as_str()
+    }
+
+    pub(crate) fn is_restart(&self) -> bool {
+        self.kind == OperationKind::Restart.as_str()
+    }
+
+    pub(crate) fn leaves_the_want(&self) -> bool {
+        self.is_shutdown() || self.is_restart()
+    }
+
+    pub(crate) fn is_to_be_off(&self, machine: &machine::Model) -> bool {
+        if self.leaves_the_want() {
+            self.power_off
+        } else {
+            !machine.is_meant_to_run()
+        }
+    }
+
+    pub(crate) fn gives_way(&self) -> bool {
+        self.power_off && self.leaves_the_want() && !self.has_come_to_the_power()
     }
 
     pub(crate) fn has_come_to_the_power(&self) -> bool {
@@ -292,6 +335,13 @@ impl row::Model {
 
     pub(crate) fn started_in(self, boot: Option<String>) -> Result<Self> {
         self.with(BOOT, serde_json::to_value(boot)?)
+    }
+
+    pub(crate) fn asked_at(self, at: DateTime<Utc>) -> Result<Self> {
+        if self.power_numbers()?.asked_at.is_some() {
+            return Ok(self);
+        }
+        self.with(ASKED_AT, serde_json::to_value(at)?)
     }
 
     pub(crate) fn boot(&self) -> Option<&str> {
