@@ -1,5 +1,6 @@
 keel-submit-cleanup unix n -   n       -       0       cleanup
   -o message_reject_characters=\0
+  -o cleanup_replace_stray_cr_lf=yes
 submissions inet n       -       n       -       -       smtpd
   -o syslog_name=postfix/keel-submissions
   -o smtpd_tls_wrappermode=yes

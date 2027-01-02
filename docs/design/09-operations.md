@@ -761,7 +761,8 @@ read `X-Keel-Origin` there, and a letter of a program of the server is judged as
   is checked already. From anywhere else it is refused like a letter with a wrong one.
 - Postfix hands a header to the signer only up to its first zero byte and keeps the rest in the letter. So
   both services use a cleanup service of their own, `keel-submit-cleanup`, which refuses a letter with a zero
-  byte anywhere in it (`message_reject_characters`).
+  byte anywhere in it (`message_reject_characters`). It also turns a lone carriage return into a space
+  (`cleanup_replace_stray_cr_lf`), whatever `main.cf` says, or the signer would check a header only up to it.
 - The services write out every setting of `main.cf` that would lead a letter past the signer or hide from it
   who has signed in: `receive_override_options`, `smtpd_milter_maps` and `smtpd_proxy_filter` are empty, and
   `milter_connect_macros` and `milter_mail_macros` are those of Postfix. A filter root has for port 25 in

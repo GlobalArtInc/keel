@@ -224,7 +224,11 @@ pickup    unix  n       -       y       60      1       pickup
         assert_eq!(names, ["keel-submit-cleanup", "submissions", "submission"]);
         assert_eq!(
             services[0].options,
-            [("message_reject_characters".to_owned(), "\\0".to_owned())]
+            [
+                ("message_reject_characters", "\\0"),
+                ("cleanup_replace_stray_cr_lf", "yes"),
+            ]
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
         );
         for service in &services[1..] {
             for (name, value) in [
