@@ -41,7 +41,7 @@ fn ttl() -> u32 {
 fn value_attrs() -> Value {
     let cases: keel::sdk::serde_json::Map<String, Value> = RecordType::ALL
         .iter()
-        .map(|kind| (kind.as_str().to_owned(), json!(kind.check().as_str())))
+        .filter_map(|kind| Some((kind.as_str().to_owned(), json!(kind.form_check()?.as_str()))))
         .collect();
     json!({
         "checkBy": { "field": "type", "cases": cases },

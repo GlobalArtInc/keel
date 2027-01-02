@@ -88,18 +88,28 @@ fn is_domain(value: &str) -> bool {
     }
     let labels: Vec<&str> = value.split('.').collect();
     labels.len() >= 2
-        && labels.iter().all(|label| is_label(label))
+        && labels.iter().all(|label| is_label(label, false))
         && labels
             .last()
             .is_some_and(|tld| tld.bytes().any(|byte| byte.is_ascii_alphabetic()))
 }
 
-fn is_label(label: &str) -> bool {
+pub fn is_alias_target(value: &str) -> bool {
+    let Some((head, tail)) = value.rsplit_once('.') else {
+        return false;
+    };
+    value.len() <= 253
+        && head.split('.').all(|label| is_label(label, true))
+        && is_label(tail, false)
+        && tail.bytes().any(|byte| byte.is_ascii_alphabetic())
+}
+
+fn is_label(label: &str, underscore: bool) -> bool {
     !label.is_empty()
         && label.len() <= 63
-        && label
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && label.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || byte == b'-' || (underscore && byte == b'_')
+        })
         && !label.starts_with('-')
         && !label.ends_with('-')
 }
@@ -344,6 +354,33 @@ mod tests {
                 serde_json::to_value(check).unwrap(),
                 serde_json::json!(check.as_str())
             );
+        }
+    }
+
+    #[test]
+    fn the_target_of_an_alias_is_a_domain_whose_labels_but_the_last_may_hold_an_underscore() {
+        for target in [
+            "web.example.net",
+            "selector1-example-org._domainkey.tenant.onmicrosoft.example",
+            "_x1.acm-validations.example",
+            "Web.Example.NET",
+        ] {
+            assert!(is_alias_target(target), "{target}");
+        }
+        for target in [
+            "",
+            ".",
+            "web",
+            "x._domainkey",
+            "web.example.net.",
+            "a..example.net",
+            "-a.example.net",
+            "a b.example.net",
+            "a\n.example.net",
+            "192.0.2.1",
+            &format!("{}example", "a.".repeat(124)),
+        ] {
+            assert!(!is_alias_target(target), "{target:?}");
         }
     }
 

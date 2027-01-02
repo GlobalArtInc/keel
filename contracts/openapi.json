@@ -20880,11 +20880,8 @@
                         "cases": {
                           "A": "ipv4",
                           "AAAA": "ipv6",
-                          "CNAME": "domain",
-                          "MX": "domain",
                           "TXT": "quoted",
                           "NS": "domain",
-                          "SRV": "domain",
                           "CAA": "caa"
                         }
                       },
@@ -21176,11 +21173,8 @@
                         "cases": {
                           "A": "ipv4",
                           "AAAA": "ipv6",
-                          "CNAME": "domain",
-                          "MX": "domain",
                           "TXT": "quoted",
                           "NS": "domain",
-                          "SRV": "domain",
                           "CAA": "caa"
                         }
                       },

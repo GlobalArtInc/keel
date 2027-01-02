@@ -906,9 +906,19 @@ mod tests {
             ),
             (
                 "a target that is not a domain is refused",
-                format!("{HEAD}www CNAME _x.example.org.\n@ MX 0 .\n"),
+                format!("{HEAD}www CNAME .\nwww CNAME x._tcp.\n@ MX 10 .\n@ MX 10 _x.example.org.\n_x._tcp SRV 0 0 0 _y.example.org.\n"),
                 vec![],
-                vec!["record_value_invalid", "record_value_invalid"],
+                vec!["record_value_invalid"; 5],
+            ),
+            (
+                "an alias may lead to a name with an underscore, and a service may be nowhere",
+                format!("{HEAD}s1._domainkey CNAME s1-org._domainkey.tenant.example.\n@ MX 0 .\n_x._tcp SRV 0 0 0 .\n"),
+                vec![
+                    "@ 3600 MX 0 .".into(),
+                    "_x._tcp 3600 SRV 0 0 0 .".into(),
+                    "s1._domainkey 3600 CNAME s1-org._domainkey.tenant.example".into(),
+                ],
+                vec![],
             ),
             (
                 "an invalid CAA is refused",

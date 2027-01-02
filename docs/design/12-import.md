@@ -313,7 +313,8 @@ content of stage 2 lists such a file in `skipped` and does not carry it.
   outside the zone dropped with warning; `disabled=1` → info, not carried; rows with an empty type
   (empty non-terminals) skipped silently, already at intake (§2); MX and SRV priority from
   `content` when it holds every field, else from `prio` put in front of it, since both layouts are
-  met; targets without the trailing dot. Zone
+  met; targets without the trailing dot. The target of a CNAME may hold an underscore in every label
+  but the last, and `MX 0 .` and an SRV to `.` are carried as they stand. Zone
   files: a bounded RFC 1035 master-file parser (`$ORIGIN`, `$TTL`, blank owner, optional class and
   TTL, parentheses, quoted strings with escapes, `;` comments); `$INCLUDE` and `$GENERATE` are
   blockers. TTL outside 60…604800 clamped with warning. TXT with bytes outside printable ASCII:

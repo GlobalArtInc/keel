@@ -70,6 +70,9 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
         json!({ "type": "MX", "name": "@", "value": "mail.example.net", "priority": 10 }),
         json!({ "type": "TXT", "name": "@", "value": "\"v=spf1 -all\" \"second part\"" }),
         json!({ "type": "TXT", "name": "mail", "value": format!("v=spf1 \"q\" \\ {}", "a".repeat(300)) }),
+        json!({ "type": "CNAME", "name": "s1._domainkey", "value": "s1-org._domainkey.tenant.example" }),
+        json!({ "type": "MX", "name": "quiet", "value": ".", "priority": 0 }),
+        json!({ "type": "SRV", "name": "_imap._tcp", "value": ".", "priority": 0, "weight": 0, "port": 0 }),
         json!({ "type": "NS", "name": "sub", "value": "ns1.example.net" }),
         json!({ "type": "SRV", "name": "_sip._tcp", "value": "sip.example.net", "priority": 10, "weight": 5, "port": 5060 }),
         json!({ "type": "CAA", "name": "@", "value": "0 issue \"letsencrypt.org\"" }),
@@ -92,6 +95,9 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
         "alias 3600 IN CNAME web.example.net.",
         "@ 3600 IN MX 10 mail.example.net.",
         "@ 3600 IN TXT \"v=spf1 -all\" \"second part\"",
+        "s1._domainkey 3600 IN CNAME s1-org._domainkey.tenant.example.",
+        "quiet 3600 IN MX 0 .",
+        "_imap._tcp 3600 IN SRV 0 0 0 .",
         "sub 3600 IN NS ns1.example.net.",
         "_sip._tcp 3600 IN SRV 10 5 5060 sip.example.net.",
         "@ 3600 IN CAA 0 issue \"letsencrypt.org\"",
@@ -108,7 +114,7 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
             json!({ "scope": { "zone_id": zone }, "pageSize": 50 }),
         )
         .await;
-    assert_eq!(data(&listed)["total"], json!(9));
+    assert_eq!(data(&listed)["total"], json!(12));
     let other = create(&harness, Who::A1, "other.example").await;
     let narrowed = harness
         .call(
@@ -144,7 +150,7 @@ async fn a_record_of_every_type_validates_its_value_and_lands_in_the_rendered_zo
             json!({ "scope": { "zone_id": zone }, "pageSize": 50 }),
         )
         .await;
-    assert_eq!(data(&above)["total"], json!(9));
+    assert_eq!(data(&above)["total"], json!(12));
     harness.finish().await;
 }
 
@@ -175,8 +181,7 @@ async fn an_invalid_value_is_refused_on_the_field_before_the_transaction() {
     assert_eq!(
         cases["cases"],
         json!({
-            "A": "ipv4", "AAAA": "ipv6", "CNAME": "domain", "MX": "domain",
-            "TXT": "quoted", "NS": "domain", "SRV": "domain", "CAA": "caa"
+            "A": "ipv4", "AAAA": "ipv6", "TXT": "quoted", "NS": "domain", "CAA": "caa"
         })
     );
 
