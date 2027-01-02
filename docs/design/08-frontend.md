@@ -670,9 +670,9 @@ page's footer aggregate.
 A `datetime` column that is `relative` is told as an age (`now`, `4 hr. ago`, `3 days ago`, by
 `Intl.RelativeTimeFormat` in the language of the page) in the full list and in the card of the home
 screen alike, the full moment being the title of the cell and the text a screen reader reads.
-Sorting, filtering and the export keep the moment. The age is renewed every 30 seconds by one timer
-of the list, which asks the server for nothing and does not run while no such column is shown. The
-age is counted from the clock of the browser, and a moment ahead of that clock shows `now`. The
+Sorting, filtering and the export keep the moment. The age is drawn by `phx-age` and renewed every
+30 seconds by its one timer of the application, which asks the server for nothing and does not run
+while no age is shown. The age is counted from the clock of the browser, and a moment ahead of that clock shows `now`. The
 width of the column is measured by an age, not by the full moment. A column with `links` keeps the
 cell of its links.
 

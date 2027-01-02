@@ -17,15 +17,19 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { PhxButtonComponent, type PhxRowAction, type PhxStatusValue } from '@globalart/phoenix-ui';
+import {
+  PhxButtonComponent,
+  type PhxRowAction,
+  type PhxStatusValue,
+  PhxAgeComponent,
+} from '@globalart/phoenix-ui';
 import type { Row } from '../action/runner';
 import { NO_STATUS } from '../columns';
 import { dateFormatter, numberFormatter } from '../intl';
 import { KeelMethodIconComponent } from '../icon/method-icon.component';
-import { KeelAgeComponent } from './age.component';
 import { restOf, stagesOf, type CompactColumn, type CompactStage } from './compact';
 import { CELL_ICON_GAP, CELL_ICON_SIZE, isBlankCell } from './dressed';
-import { dateOf, relativeClock, relativeText } from './relative';
+import { ageFormatOf, dateOf, relativeClock } from './relative';
 import { tagTextOf } from './tag';
 
 export interface CompactAct {
@@ -35,7 +39,7 @@ export interface CompactAct {
 
 @Component({
   selector: 'keel-compact-table',
-  imports: [NgTemplateOutlet, PhxButtonComponent, KeelAgeComponent, KeelMethodIconComponent],
+  imports: [NgTemplateOutlet, PhxAgeComponent, PhxButtonComponent, KeelMethodIconComponent],
   template: `
     <div #wrap class="wrap">
       <table
@@ -150,8 +154,14 @@ export interface CompactAct {
     <ng-template #plain let-column="column" let-row="row">
       @if (column.empty && blank(column, row)) {
         <span class="text empty">{{ column.empty }}</span>
-      } @else if (column.kind === 'relative' && !blank(column, row)) {
-        <keel-age class="text" [age]="textOf(column, row)" [full]="titleOf(column, row)" />
+      } @else if (column.kind === 'relative' && momentOf(column, row) !== null) {
+        <phx-age
+          class="text"
+          [value]="momentOf(column, row)"
+          [format]="ageFormatOf(column.locale)"
+          [fullFormat]="column.full"
+          [locale]="column.locale"
+        />
       } @else {
         @let text = textOf(column, row);
         @if (text === '' && column.kind !== 'icon' && untagged(column, row)) {
@@ -357,6 +367,7 @@ export class KeelCompactTableComponent {
     this.columns().some((column) => column.kind === 'relative'),
   );
   private readonly now = relativeClock(this.hasMoments);
+  protected readonly ageFormatOf = ageFormatOf;
 
   constructor() {
     afterNextRender(() => {
@@ -416,6 +427,10 @@ export class KeelCompactTableComponent {
     return { status: 'default', label: String(value) };
   }
 
+  protected momentOf(column: CompactColumn, row: Row): number | null {
+    return dateOf(column.read(row))?.getTime() ?? null;
+  }
+
   protected textOf(column: CompactColumn, row: Row): string {
     const value = column.read(row);
     if (value === null || value === undefined) {
@@ -423,9 +438,6 @@ export class KeelCompactTableComponent {
     }
     const date = column.kind === 'moment' || column.kind === 'relative' ? dateOf(value) : null;
     if (date !== null) {
-      if (column.kind === 'relative') {
-        return relativeText(this.now(), date.getTime(), column.locale);
-      }
       return this.short()
         ? shortOf(column, date, this.now())
         : formatOf(column, column.format, date);
