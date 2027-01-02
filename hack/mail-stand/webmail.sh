@@ -465,14 +465,15 @@ puts_a_russian_letter() {
     'Протокол собрания: ёлка поставлена.' | doveadm save -u "$SOUGHT" -m INBOX
 }
 home_of_the_sought() { doveadm user -f home "$SOUGHT"; }
-databases_of() { find "$1" -path '*/fts-flatcurve/*' -name iamglass; }
-has_no_index() {
-  local home found
-  home=$(home_of_the_sought) && [ -d "$home" ] && found=$(databases_of "$home") && [ -z "$found" ]
-}
-has_an_index() {
-  local home
-  home=$(home_of_the_sought) && databases_of "$home" | grep .
+indexed_letters_are() {
+  local count
+  count=$(
+    set -o pipefail
+    doveadm -f flow fts flatcurve stats -u "$SOUGHT" mailbox INBOX |
+      awk 'match($0, /messages=[0-9]+/) { sum += substr($0, RSTART + 9, RLENGTH - 9) } END { print sum + 0 }'
+  ) || return 1
+  echo "letters in the index: $count"
+  [ "$count" = "$1" ]
 }
 finds_by() {
   local said
@@ -494,10 +495,10 @@ searched() {
   must T1 "a mailbox with a letter in Russian" "made" "it is not" makes_a_mailbox_to_search || return 1
   must T1 "the letter" "saved" "it is not" puts_a_russian_letter || return 1
   verdict T1 "a search by the subject" "the letter is found" "it is not" finds_by SUBJECT minutes 1
-  verdict T1 "the mailbox after it" "its letters are not indexed" "they are" has_no_index
+  verdict T1 "the mailbox after it" "its letters are not indexed" "they are" indexed_letters_are 0
   verdict T1 "a search over IMAP for a word of the text, in capitals" "the letter is found" "it is not" \
     finds_by_text ПРОТОКОЛ 1
-  verdict T1 "the index of the text" "built by that search" "it is not there" has_an_index
+  verdict T1 "the index of the text" "built by that search" "it is not there" indexed_letters_are 1
   verdict T2 "the beginning of a word" "found" "it is not" finds_by_text собра 1
   verdict T2 "a word with the other of the two letters е and ё" "found" "it is not" finds_by_text елка 1
   verdict T2 "a part in the middle of a word" "not found" "it is" finds_by_text обрани 0

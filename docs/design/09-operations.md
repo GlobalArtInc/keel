@@ -705,7 +705,9 @@ mail and sends it.
   `fts_autoindex = no` and `fts_search_add_missing = body-search-only`, where Debian says `yes` to both:
   nothing is indexed at delivery or by a search of the headers, dovecot indexes a folder at the first search by text in
   it and what has arrived since at the next one, and it finds words by their beginning and not by a part in the
-  middle. The same file adds `X-TEXT-INDEX` to what IMAP says it can, which is how the client knows that it
+  middle. The index of a folder is kept in parts of 5,000 letters, and `optimize_limit = 0` keeps dovecot from merging
+  them when a connection is closed: merging the parts of a large folder holds the lock of its index for long, and every
+  search of the folder fails meanwhile. The same file adds `X-TEXT-INDEX` to what IMAP says it can, which is how the client knows that it
   may search by text; on a server whose setup has not run since, the client answers that it cannot. The index
   of a folder is the directory `fts-flatcurve` among its letters under `/var/lib/keel-panel-mail`: it goes with
   the mailbox, and the copy of the mailboxes takes it too.

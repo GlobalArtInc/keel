@@ -1450,6 +1450,7 @@ language en {
 }
 fts flatcurve {
   substring_search = no
+  optimize_limit = 0
 }
 imap_capability {
   X-TEXT-INDEX = yes
