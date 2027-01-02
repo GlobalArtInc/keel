@@ -792,7 +792,9 @@ one.
 
 `update.rollback`, its button and `keel update rollback` write the same request for the version
 the installation was updated from, within the same `contract`; the root side installs a lower
-version only when `bin/previous` points at it. Across a contract, the rollback is the operator's,
+version only when `bin/previous` points at it. When that version does not carry a product this panel has
+enabled, such as `vm`, the rollback is refused and names the command to run first, `keel product disable
+vm`. Across a contract, the rollback is the operator's,
 with the backup taken before the update:
 
 ```

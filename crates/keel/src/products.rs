@@ -13,6 +13,8 @@ use crate::VERSION;
 use crate::error::Error;
 use crate::runtime::Runtime;
 
+pub(crate) const NOT_CARRIED: &str = "not carried by this binary";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProductState {
     pub id: String,
@@ -140,7 +142,7 @@ impl fmt::Display for ProductState {
         let state = if self.enabled { "enabled" } else { "disabled" };
         match self.version {
             Some(version) => write!(f, "{}\t{state}\t{version}", self.id),
-            None => write!(f, "{}\t{state}\tnot carried by this binary", self.id),
+            None => write!(f, "{}\t{state}\t{NOT_CARRIED}", self.id),
         }
     }
 }

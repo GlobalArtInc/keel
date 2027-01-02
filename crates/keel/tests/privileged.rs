@@ -223,6 +223,7 @@ impl Site {
     }
 
     fn run(&self, channel: &str, tail: &[&str]) -> ExitCode {
+        let config = self.path("config.yaml");
         let request = self.path("lib/update.request");
         let result = self.path("run/result.json");
         let opt = self.opt();
@@ -231,6 +232,8 @@ impl Site {
         let key = self.path("release.pub");
         let mut args: Vec<String> = [
             "keel",
+            "--config",
+            config.to_str().unwrap(),
             "privileged",
             "update",
             "--request",
@@ -929,6 +932,54 @@ fn a_return_that_fails_too_names_both_errors_and_leaves_the_former_version_curre
     assert!(error.contains("Job for 0.2.0 failed."), "{error}");
     assert!(error.contains("the return to 0.1.0 failed too"), "{error}");
     assert!(error.contains("Job for 0.1.0 failed."), "{error}");
+}
+
+#[test]
+fn a_version_without_an_enabled_product_is_refused_by_hand_and_by_a_request_but_not_as_a_return() {
+    let site = Site::new();
+    site.install_current("0.1.0", 1);
+    let listed = site.path("listed");
+    let earlier = site.binary_of("0.1.0");
+    fs::write(
+        &earlier,
+        format!("#!/bin/sh\nexec cat '{}'\n", listed.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&earlier, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        site.path("config.yaml"),
+        format!("data_dir: {}\n", site.path("lib").display()),
+    )
+    .unwrap();
+    let lacks = "dns\tenabled\t0.1.0\nvm\tenabled\tnot carried by this binary\n";
+    fs::write(&listed, lacks).unwrap();
+    site.publish("0.1.0", 1, "0.0.1", Channel::Stable);
+    site.publish("0.2.0", 1, "0.1.0", Channel::Stable);
+    let working = fs::read_to_string(site.path("systemctl")).unwrap();
+    site.break_the_start_of(&["0.2.0"]);
+    assert_eq!(site.ask("0.2.0"), ExitCode::FAILURE);
+    assert_eq!(site.current(), site.binary_of("0.1.0"));
+
+    fs::write(site.path("systemctl"), working).unwrap();
+    assert_eq!(site.ask("0.2.0"), ExitCode::SUCCESS);
+    site.clear_systemctl_calls();
+    assert_eq!(site.rollback(None), ExitCode::FAILURE);
+    assert_eq!(site.ask("0.1.0"), ExitCode::FAILURE);
+    let error = site.told_failure("0.1.0");
+    assert!(
+        error.contains("0.1.0 does not carry vm") && error.ends_with("keel product disable vm"),
+        "{error}"
+    );
+    assert_eq!(site.current(), site.binary_of("0.2.0"));
+    assert_eq!(site.previous(), Some(site.binary_of("0.1.0")));
+    assert!(site.systemctl_calls().is_empty());
+
+    fs::remove_file(&listed).unwrap();
+    assert_eq!(site.rollback(None), ExitCode::SUCCESS);
+    assert_eq!(site.rollback(None), ExitCode::SUCCESS);
+    fs::write(&listed, "dns\tenabled\t0.1.0\n").unwrap();
+    assert_eq!(site.rollback(None), ExitCode::SUCCESS);
+    assert_eq!(site.current(), site.binary_of("0.1.0"));
 }
 
 #[test]

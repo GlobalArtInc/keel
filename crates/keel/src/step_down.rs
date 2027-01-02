@@ -49,19 +49,29 @@ pub enum StepDownError {
 }
 
 pub(crate) fn to_service_user(socket: &Path, data_dir: Option<&Path>) -> Result<(), StepDownError> {
+    match account(socket, data_dir)? {
+        Some(user) => become_user(&user),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn account(
+    socket: &Path,
+    data_dir: Option<&Path>,
+) -> Result<Option<User>, StepDownError> {
     if !geteuid().is_root() {
-        return Ok(());
+        return Ok(None);
     }
     let Some((path, uid)) = service_user(socket, data_dir)? else {
-        return Ok(());
+        return Ok(None);
     };
-    let user = User::from_uid(Uid::from_raw(uid))
+    User::from_uid(Uid::from_raw(uid))
         .map_err(|source| StepDownError::Lookup { uid, source })?
         .ok_or_else(|| StepDownError::Unknown {
             path: path.to_owned(),
             uid,
-        })?;
-    become_user(&user)
+        })
+        .map(Some)
 }
 
 fn service_user<'a>(

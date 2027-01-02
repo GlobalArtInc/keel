@@ -728,7 +728,10 @@ impl Runtime {
                             }
                         })
                     }
-                    Some(PrivilegedAction::Update(update)) => Ok(privileged_update(update).await),
+                    Some(PrivilegedAction::Update(update)) => {
+                        let config = cli.config.clone().unwrap_or_else(Config::default_path);
+                        Ok(privileged_update(update, config).await)
+                    }
                 },
                 Command::Agent(args) => self.agent(args),
                 Command::AgentExec(args) => Ok(agent_exec(args)),
@@ -1043,12 +1046,12 @@ async fn follow_update(socket: &Path, args: &UpdateCommand) -> Result<ExitCode, 
     }
 }
 
-async fn privileged_update(args: UpdateArgs) -> ExitCode {
+async fn privileged_update(args: UpdateArgs, config: PathBuf) -> ExitCode {
     if args.from_request && args.action.is_some() {
         eprintln!("error: update takes --from-request, rollback or prune, only one of them");
         return ExitCode::from(2);
     }
-    match run_update(args).await {
+    match run_update(args, config).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {}", describe(&error));
@@ -1057,11 +1060,11 @@ async fn privileged_update(args: UpdateArgs) -> ExitCode {
     }
 }
 
-async fn run_update(args: UpdateArgs) -> Result<(), PrivilegedError> {
+async fn run_update(args: UpdateArgs, config: PathBuf) -> Result<(), PrivilegedError> {
     let from_request = args.action.is_none();
     let report = Report::new(args.result.clone());
     let mut asked = None;
-    let done = perform_update(args, &report, &mut asked).await;
+    let done = perform_update(args, config, &report, &mut asked).await;
     if from_request
         && let Err(error) = &done
         && !matches!(error, PrivilegedError::Request(RequestError::Missing(_)))
@@ -1073,6 +1076,7 @@ async fn run_update(args: UpdateArgs) -> Result<(), PrivilegedError> {
 
 async fn perform_update(
     args: UpdateArgs,
+    config: PathBuf,
     report: &Report,
     asked: &mut Option<Request>,
 ) -> Result<(), PrivilegedError> {
@@ -1092,6 +1096,7 @@ async fn perform_update(
     let runner = Runner {
         releases,
         unit_dir: args.unit_dir,
+        config,
         systemctl: args.systemctl,
         keys,
         source: Source::parse(&args.channel_url, args.insecure_rehearsal_channel)?,

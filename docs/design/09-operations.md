@@ -1564,6 +1564,16 @@ only when it is the one `bin/previous` points at and lies within its contract; a
 `keel.service` instead of restarting it and prints the `keel restore` the operator runs, since the
 pre-update dump is a directory and `keel restore` reads a `keel backup` archive.
 
+A panel does not start on a version that does not carry a product it has enabled. So before a move down,
+by hand without `--restore` or by a request, the root side has the binary of that version, which is still on
+the server, run `keel product list` as the user of the service against the configuration of the panel. When
+the answer names an enabled product `not carried by this binary`, nothing is switched, and the refusal
+names the way out: `keel product disable <id>` for each such product, and then the rollback again. This
+last column has read so since 0.5, so older releases are understood too. When there is no answer within 30
+seconds, or the binary or the database is broken, the rollback goes on with a warning: it is the way out of
+such a state. With `--restore` nothing is asked, because the enabled products come back with the backup.
+The return after a failed start does not ask either.
+
 The signing key is kept offline; `previous_keys` compiled into the binary allow key rotation.
 Compromise of the signing key would compromise every installation, which is why the root side is
 limited to a single operation and does not read commands from the request. The M4 acceptance test

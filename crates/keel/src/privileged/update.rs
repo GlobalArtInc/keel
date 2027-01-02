@@ -12,6 +12,7 @@ use keel_release::{
 };
 use tar::EntryType;
 
+use super::carried;
 use super::channel::{Source, SourceError};
 use super::outcome::clipped;
 use super::request::Request;
@@ -38,6 +39,7 @@ pub(crate) struct Releases {
 pub(crate) struct Runner {
     pub(crate) releases: Releases,
     pub(crate) unit_dir: PathBuf,
+    pub(crate) config: PathBuf,
     pub(crate) systemctl: PathBuf,
     pub(crate) keys: KeyRing,
     pub(crate) source: Source,
@@ -118,6 +120,15 @@ pub(crate) enum UpdateError {
         previous: Version,
         previous_contract: u32,
     },
+    #[error(
+        "{version} does not carry {}, which this panel has enabled, and would not start; first run {}",
+        .products.join(", "),
+        disabling(.products)
+    )]
+    NotCarried {
+        version: Version,
+        products: Vec<String>,
+    },
     #[error("the backup archive {0} is not a file")]
     RestoreArchive(PathBuf),
     #[error("the archive carries no {BINARY} at its root")]
@@ -181,6 +192,14 @@ pub(crate) enum UpdateError {
     },
     #[error("the unpacking thread did not finish: {0}")]
     Join(#[source] tokio::task::JoinError),
+}
+
+fn disabling(products: &[String]) -> String {
+    let commands: Vec<String> = products
+        .iter()
+        .map(|id| format!("keel product disable {id}"))
+        .collect();
+    commands.join(" and ")
 }
 
 pub(super) fn io_error(action: &'static str, path: &Path) -> impl FnOnce(io::Error) -> UpdateError {
@@ -330,6 +349,7 @@ impl Runner {
         manifest.admits(&current.version)?;
         if request.version < current.version {
             self.admits_descent(&current, &manifest)?;
+            self.carries_the_enabled(&request.version).await?;
         }
         println!(
             "update: the manifest of {} verified (contract {}, min_upgrade_from {})",
@@ -423,6 +443,7 @@ impl Runner {
             }
             None => {
                 self.within_contract(&current.version, &previous.version)?;
+                self.carries_the_enabled(&previous.version).await?;
             }
         }
         println!(
@@ -442,6 +463,26 @@ impl Runner {
             units,
             restore: restore.map(Path::to_owned),
         })
+    }
+
+    async fn carries_the_enabled(&self, version: &Version) -> Result<(), UpdateError> {
+        if !self.config.exists() {
+            return Ok(());
+        }
+        let binary = self.releases.version_dir(version).join(BINARY);
+        match carried::lacking(&binary, &self.config).await {
+            Ok(products) if products.is_empty() => Ok(()),
+            Ok(products) => Err(UpdateError::NotCarried {
+                version: version.clone(),
+                products,
+            }),
+            Err(reason) => {
+                eprintln!(
+                    "warning: it is not known whether {version} carries every enabled product: {reason}"
+                );
+                Ok(())
+            }
+        }
     }
 
     fn within_contract(&self, current: &Version, previous: &Version) -> Result<(), UpdateError> {
