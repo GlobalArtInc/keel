@@ -92,7 +92,7 @@ jobs:
         run: pnpm build
 
       - name: Build
-        run: cargo build --release --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,kube,panel,containers
+        run: cargo build --release --target x86_64-unknown-linux-musl -p keel-bin --no-default-features --features dns,kube,panel,containers,webmail
 
       - name: The binary is static
         run: |
@@ -102,6 +102,15 @@ jobs:
             exit 1
           fi
           target/x86_64-unknown-linux-musl/release/keel --version
+
+      - name: The cleaner of letters fits its limits in this binary
+        run: |
+          keel=target/x86_64-unknown-linux-musl/release/keel
+          printf '{}\n<p>a</p><script>b</script>' | "$keel" panel webmail clean-letter
+          perl -e 'my $row = "<tr><td style=\"padding:4px;color:#102030\">A line of a long report</td>"
+            . "<td align=\"right\"><a href=\"https://example.org/\">1 024,00</a></td></tr>";
+            print "{}\n<table>", $row x (1024 * 1024 / length($row) - 1), "</table>"' >letter.html
+          /usr/bin/time -v "$keel" panel webmail clean-letter <letter.html | wc -c
 
       - name: The size check refuses a binary above its cap
         run: hack/check-size-test.sh
