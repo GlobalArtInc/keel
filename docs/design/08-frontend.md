@@ -1873,7 +1873,8 @@ written in `frontend/products/panel` with phoenix-ui components alone:
   user through `hosting.file.list`, `mkdir`, `rename`, `delete`, `chmod`, `upload` and
   `download`. Listing and download are read functions; the changes answer a `TaskRef` of the
   internal read-mode task `hosting.file.apply`, since the transaction never waits for the agent,
-  and the view follows it through `task.get`. An upload is one part of at most 32 MiB, marked
+  and the view follows it through `task.get`. The id of the hosting user is the sequence key of that
+  task: the changes of one user follow each other, those of others run beside them. An upload is one part of at most 32 MiB, marked
   secret; a mode is three octal digits; a listing stops at 5000 entries and says so.
 - `hosting.site.config-editor` (module `hosting_site`, menu node `monitor/config`, "Config files" under Server, `Level::Admin`) edits the overrides of a site's server block and php-fpm pool in
   `phx-code-editor` beside the installed files, read-only, through `hosting.site.config.get` and

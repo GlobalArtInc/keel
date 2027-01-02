@@ -6,7 +6,7 @@ use keel::types::TaskState;
 use keel_system::tasks::api::Drain;
 use keel_testkit::{ErrorCode, Harness, Reply, UploadPart, Who, tokio};
 
-use crate::support::{PATIENCE, Site, create, data, panel, state_becomes};
+use crate::support::{PATIENCE, Site, create, data, eventually, panel, rows, state_becomes};
 
 const UPLOAD_ROUTE: &str = "/api/v1/x/hosting/file.upload";
 const DOWNLOAD_ROUTE: &str = "/api/v1/x/hosting/file.download";
@@ -277,6 +277,57 @@ async fn files_are_written_as_the_hosting_user() {
             .is_none(),
         "no staged upload or download is left behind"
     );
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_long_write_holds_back_the_files_of_its_own_user_alone() {
+    let site = Site::new();
+    let harness = panel(&site).await;
+    let (first, _) = housed(&harness, &site, "first").await;
+    let (second, _) = housed(&harness, &site, "second").await;
+    let mkdir = async |user: &str, path: &str| {
+        let params = json!({ "user": user, "path": path });
+        let reply = harness.call(Who::A1, "hosting.file.mkdir", params).await;
+        data(&reply).clone()
+    };
+
+    site.hold("write");
+    let http = harness.http().await;
+    let part = UploadPart::new("content", "big", OCTET_STREAM, b"big");
+    let uploaded = http
+        .upload(
+            Who::A1,
+            UPLOAD_ROUTE,
+            &json!({ "user": first, "path": "big" }),
+            &[part],
+        )
+        .await;
+    assert_eq!(uploaded.status, 200, "{}", uploaded.body);
+    eventually("the write of the first user", async || site.held("write")).await;
+    let after = mkdir(&first, "after").await;
+    let free = json!({ "user": second, "path": "free" });
+    done(&harness, "hosting.file.mkdir", free).await;
+    assert!(site.home("second").join("free").is_dir());
+
+    let id = after["task"]["id"].as_str().expect("a task id");
+    let without_keys = format!(
+        "UPDATE task_job SET sequence = NULL WHERE id = '{id}' AND sequence = ARRAY['{first}'] RETURNING state"
+    );
+    assert_eq!(rows(&harness, &without_keys).await, ["queued"]);
+    let behind = mkdir(&second, "behind").await;
+    site.release("write");
+    for started in [&uploaded.json()["data"], &after, &behind] {
+        let (state, detail) = settled(&harness, started).await;
+        assert_eq!(state, TaskState::Done, "{detail}");
+    }
+    let calls = worker_calls(&site);
+    let order: Vec<&str> = calls
+        .iter()
+        .filter_map(|call| call.rsplit('/').next())
+        .collect();
+    assert_eq!(order, ["big", "free", "after", "behind"], "{calls:?}");
     http.stop().await.expect("the server stops");
     harness.finish().await;
 }
