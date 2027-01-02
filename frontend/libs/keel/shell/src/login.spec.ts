@@ -29,7 +29,7 @@ import {
   type SignInAttempt,
 } from '@globalart/keel/shell';
 import { KeelMockClient, QuietEventSource } from '@globalart/keel/testing';
-import { map, type Observable } from 'rxjs';
+import { map, throwError, type Observable } from 'rxjs';
 
 const FIXTURES = resolve(__dirname, '../../../../../contracts/fixtures');
 const TAG_CLOUD = 'note.tag.list';
@@ -50,6 +50,8 @@ const MESSAGES = {
     action: { back: 'Back' },
     error: { unauthenticated: 'Sign in to continue' },
     shell: {
+      boot_failed: 'The installation did not answer; reload the page',
+      restart: { lost: 'No connection to Keel' },
       login: {
         title: 'Sign in',
         login: 'Login',
@@ -223,13 +225,16 @@ function said(root: Element): (string | null)[] {
   );
 }
 
-async function choose(harness: RouterTestingHarness, action: string): Promise<void> {
-  const element: HTMLElement = harness.fixture.nativeElement;
-  const button = element.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`);
+function choice(root: Element, action: string): HTMLButtonElement {
+  const button = root.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`);
   if (button === null) {
     throw new Error(`no button for ${action}`);
   }
-  button.click();
+  return button;
+}
+
+async function choose(harness: RouterTestingHarness, action: string): Promise<void> {
+  choice(harness.fixture.nativeElement, action).click();
   await settle(harness.fixture);
 }
 
@@ -382,12 +387,14 @@ describe('the login page', () => {
       'You are signed in as owner. This session will end.',
     ]);
     expect(element.querySelector('form')).toBeNull();
-    expect(document.activeElement).toBe(element.querySelector('.asked'));
+    const question = element.querySelector('.asked');
+    expect(document.activeElement).toBe(question);
+    expect(question?.getAttribute('aria-describedby')).toBe(element.querySelector('.about')?.id);
     expect(client.callsOf('auth.key.redeem')).toHaveLength(1);
     expect(TestBed.inject(Router).url).toBe(KEY_PAGE);
   });
 
-  it('the consent names the person whose session ends, and another person there by then is asked about again', async () => {
+  it('the consent names the person whose session ends, and another person there by then is asked about again, which the second click of a double one does not answer', async () => {
     const client = configure({
       'auth.key.redeem': [
         OTHER,
@@ -398,10 +405,15 @@ describe('the login page', () => {
     const harness = await RouterTestingHarness.create(KEY_PAGE);
     await settle(harness.fixture);
     const element: HTMLElement = harness.fixture.nativeElement;
+    choice(element, 'switch').focus();
+    expect(document.activeElement).toBe(choice(element, 'switch'));
     await choose(harness, 'switch');
     expect(shownStep(element)).toBe('switch');
     expect(said(element)[1]).toBe('You are signed in as bob. This session will end.');
     expect(document.activeElement).toBe(element.querySelector('.asked'));
+    choice(element, 'switch').dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true }));
+    await settle(harness.fixture);
+    expect(client.callsOf('auth.key.redeem')).toHaveLength(2);
     await choose(harness, 'switch');
     expect(client.callsOf('auth.key.redeem').map((call) => call.params)).toEqual([
       { key: 'kok_01J9' },
@@ -449,10 +461,58 @@ describe('the login page', () => {
     const element: HTMLElement = harness.fixture.nativeElement;
     expect(shownStep(element)).toBe('refused');
     expect(said(element)).toEqual(text);
+    expect(document.activeElement).toBe(element.querySelector('.asked'));
     expect(element.querySelector('form')).toBeNull();
     expect(TestBed.inject(Router).url).toBe('/login');
     await choose(harness, 'go-on');
     expect(TestBed.inject(Router).url).toBe(SCREEN);
+  });
+
+  it('a consent without an answer leaves the question and the key, and nobody is named until the server says who it is', async () => {
+    const client = configure({ 'auth.key.redeem': [OTHER, refused('auth.error.key')] });
+    const harness = await RouterTestingHarness.create(KEY_PAGE);
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    const call = jest.spyOn(client, 'call');
+    call.mockReturnValueOnce(throwError(() => new Error('offline')));
+    choice(element, 'switch').focus();
+    await choose(harness, 'switch');
+    expect(shownStep(element)).toBe('switch');
+    expect(said(element)[0]).toBe('Sign in as alice?');
+    expect(banner(element)).toEqual({ title: null, text: 'No connection to Keel' });
+    expect(document.activeElement).toBe(element.querySelector('.asked'));
+    expect([choice(element, 'switch').disabled, choice(element, 'stay').disabled]).toEqual([
+      false,
+      false,
+    ]);
+    expect(TestBed.inject(Router).url).toBe(KEY_PAGE);
+
+    await choose(harness, 'switch');
+    const consent = { key: 'kok_01J9', replace: 'p-owner' };
+    expect(call.mock.calls.map(([, params]) => params)).toEqual([consent, consent]);
+    expect(said(element)).toEqual([
+      'This link no longer works',
+      'The login key is not valid; it may have been used or expired',
+    ]);
+    const boots = jest.spyOn(client, 'boot');
+    await choose(harness, 'go-on');
+    expect(boots).toHaveBeenCalledTimes(1);
+    expect(TestBed.inject(Router).url).toBe(SCREEN);
+  });
+
+  it('a key without an answer shows who is signed in the failure and keeps the key for a reload', async () => {
+    const client = configure({});
+    jest.spyOn(client, 'call').mockReturnValueOnce(throwError(() => new Error('offline')));
+    const harness = await RouterTestingHarness.create(KEY_PAGE);
+    await settle(harness.fixture);
+    const element: HTMLElement = harness.fixture.nativeElement;
+    expect(shownStep(element)).toBe('refused');
+    expect(said(element)).toEqual([
+      'No connection to Keel',
+      'The installation did not answer; reload the page',
+    ]);
+    expect(element.querySelector('form')).toBeNull();
+    expect(TestBed.inject(Router).url).toBe(KEY_PAGE);
   });
 
   it('a session that ended under the question is worth one more try and then the password step', async () => {

@@ -1544,11 +1544,15 @@ and menus are checked by the server at start against the icon set of phoenix-ui,
   redeem answers `auth.error.key_other` and the page asks "Sign in as …?", naming whose session
   will end ([07-ecosystem.md](07-ecosystem.md)). The key stays in the address, so a reload asks
   again. Only a press of the button repeats the call with `replace`: the question is not a form and
-  takes the focus itself, so an Enter kept from the page before does nothing. Names that changed
-  meanwhile are asked about again, a session that ended meanwhile is worth one repeat, and "Stay"
-  opens `/` and sends nothing. Any other refusal drops the key from the address: whoever is signed
-  in is told so and goes on to `/`, and only a guest gets the password form. The
-  first-administrator screen is
+  takes the focus itself, so an Enter kept from the page before does nothing, and neither does the
+  second click of a double one. Names that changed meanwhile are asked about again, a session that
+  ended meanwhile is worth one repeat, and "Stay" opens `/` and sends nothing. Any other refusal
+  drops the key from the address: whoever is signed in is told so and goes on to `/`, and only a
+  guest gets the password form. When no answer comes, the question stays with the failure above it
+  and its buttons free, and the first call tells whoever is signed in about the failure; both keep
+  the key in the address, so a reload tries again. The session may have been replaced by then, so
+  the page names nobody until the server does and loads `/boot` anew on the way to `/`. A guest gets
+  the password form with the failure. The first-administrator screen is
   `keel.setup.admin`, a `guest` function that exists while the installation has no administrator
   and is reached through the one-time `kok_` link printed at first start. Each of these screens
   is headed by the same brand as the menu, centred, with a 30 px sign and the name in 28 px.
