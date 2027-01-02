@@ -21,4 +21,12 @@ saphyr-parser = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+keel-containers = { workspace = true }
+keel-dns = { workspace = true }
+keel-kube = { workspace = true }
+keel-panel = { workspace = true, features = ["webmail"] }
+keel-system = { workspace = true, features = ["auth", "settings", "audit", "tasks", "cron", "notify", "webhooks", "update", "backup", "peers", "svc", "stats"] }
+keel-testkit = { workspace = true }
+keel-vm = { workspace = true }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
