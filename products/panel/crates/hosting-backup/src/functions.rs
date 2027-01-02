@@ -230,6 +230,7 @@ pub(crate) fn create() -> FunctionDef {
         .class(CLASS)
         .ui(Form::new("hosting.backup.create.title")
             .page("main", ["site"])
+            .submit("hosting.backup.create.submit")
             .result(ScreenResult::Task))
         .handler(|call: Call<SitePick>| async move {
             let site = call.params().site;
