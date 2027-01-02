@@ -1694,6 +1694,10 @@ start. An ordered one has `hosting.certificate.error.interrupted` and takes its 
 queue; an uploaded one has `hosting.certificate.error.upload_interrupted` and waits for a new upload,
 since its key was kept nowhere.
 
+When a server block with a new pair is refused, the row takes back the certificate it had and the
+block is written again with that one. The new files go only after the agent has shown that the block
+in force does not name them; when it does not answer, they stay.
+
 A site with a certificate answers a plain http request with `301` to the same address on https,
 under every name it has. Three kinds of requests stay on http: the check of the directory under
 `/.well-known/acme-challenge/`; one whose `X-Forwarded-Proto` says https, since a proxy in front has

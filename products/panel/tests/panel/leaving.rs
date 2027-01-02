@@ -7,7 +7,8 @@ use keel_hosting_web::api::Sites;
 use keel_testkit::{Harness, Who, tokio};
 
 use crate::certificates::{uploaded, with_certificates};
-use crate::support::{PHP, Site, create, data, eventually, rows, state_becomes};
+use crate::remote::execute;
+use crate::support::{OLDER_PHP, PHP, Site, create, data, eventually, rows, state_becomes};
 
 const SITE_CREATE: &str = "hosting.site.create";
 const SITE_DELETE: &str = "hosting.site.delete";
@@ -203,5 +204,50 @@ async fn a_site_suspended_while_the_agent_is_away_is_refused_once_the_agent_is_b
             && rows(&harness, state).await == ["active"]
     })
     .await;
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_certificate_that_is_not_installed_leaves_the_server_block_with_the_one_before() {
+    let site = Site::new();
+    let harness = with_certificates(&site).boot().await;
+    let user = create(&harness, Who::A1, "shop").await;
+    state_becomes(&harness, &user, "active").await;
+    let domain = "shop.example";
+    let id = hosted(&harness, &user, domain).await;
+    let before = uploaded(&harness, &site, &id, domain).await;
+    execute(
+        &harness,
+        &format!("UPDATE hosting_site SET php_applied = '{OLDER_PHP}'"),
+    )
+    .await;
+    fs::create_dir_all(site.pool_of(OLDER_PHP, domain).join("held"))
+        .expect("an old pool that cannot be removed");
+
+    let key = rcgen::KeyPair::generate().expect("a key");
+    let certificate = rcgen::CertificateParams::new(vec![domain.to_owned()])
+        .expect("certificate parameters")
+        .self_signed(&key)
+        .expect("a certificate");
+    let replaced = harness
+        .call(
+            Who::A1,
+            "hosting.certificate.upload",
+            json!({ "site": id, "certificate": certificate.pem(), "key": key.serialize_pem() }),
+        )
+        .await;
+    data(&replaced);
+    eventually("the new pair is taken back", async || {
+        rows(&harness, "SELECT state FROM hosting_certificate").await == ["error"]
+            && names(&site.path("certs")).len() == 2
+    })
+    .await;
+    let block = fs::read_to_string(site.vhost(domain)).expect("the server block");
+    assert!(block.contains(&format!("{before}.crt;")), "{block}");
+    assert!(names_only_files_that_are_there(&site), "{block}");
+    assert_eq!(
+        rows(&harness, "SELECT installed FROM hosting_certificate").await,
+        [before]
+    );
     harness.finish().await;
 }
