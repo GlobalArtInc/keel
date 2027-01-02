@@ -578,7 +578,7 @@ mail that the programs of the server send is set up, or `own-filter`, that mail 
 the server and keel does not sign it; `submission-ready`, the mailboxes send from mail programs, or
 `own-submission`, another submission or a filter of the server is there and keel adds none
 ([09-operations.md](09-operations.md)). Where the binary carries the mail client of the browser,
-`/etc/keel-webmail/ready` is the third it needs. The setup writes each mark after the work it stands for. So a server whose mail an earlier release set up is offered for finishing,
+it also needs one of two in `/etc/keel-webmail`: `ready`, or `turned-off`, root has turned the client off. The setup writes each mark after the work it stands for. So a server whose mail an earlier release set up is offered for finishing,
 also when root has installed rspamd there, and so is one whose setup was cut short. The agent only looks whether the file is there and reads nothing of the
 configuration; when it cannot tell, it logs that and takes the program as prepared. `web` is
 `installed` with nginx and any PHP-FPM, whatever modules PHP has, since a module may have been removed

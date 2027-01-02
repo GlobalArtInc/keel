@@ -80,7 +80,7 @@ const MAIL_MARKS: &[&[&str]] = &[
         "etc/postfix/keel/own-submission",
     ],
     #[cfg(feature = "webmail")]
-    &["etc/keel-webmail/ready"],
+    &["etc/keel-webmail/ready", "etc/keel-webmail/turned-off"],
 ];
 
 #[derive(Default)]

@@ -45,12 +45,20 @@ const FOR_THE_CLIENT: Rights = Rights {
 const UNIT_FILE: &str = "/etc/systemd/system/keel-webmail.service";
 const UNIT_TEXT: &str = include_str!("../../../../../deploy/systemd/keel-webmail.service");
 const READY: &str = "/etc/keel-webmail/ready";
+const TURNED_OFF: &str = "/etc/keel-webmail/turned-off";
+const WAS_ON: &str = "/etc/keel-webmail/was-on";
 
 const PENALTY: &str = "/run/dovecot/anvil-auth-penalty";
 const TMPFILES: &str = "systemd-tmpfiles";
 const LIMIT: &str = "mail_max_userip_connections";
 const FOR_IMAP: &str = "protocol=imap";
 const WIDER: u32 = 50;
+
+pub(super) enum Client {
+    Absent,
+    TurnedOff,
+    Wanted(Box<Webmail>),
+}
 
 pub(super) struct Webmail {
     temporary: Found,
@@ -60,8 +68,27 @@ pub(super) struct Webmail {
     ready: Found,
 }
 
-impl Webmail {
+impl Client {
     pub(super) fn of(setup: &Setup<'_>, has_dovecot: bool) -> Result<Self, Fault> {
+        if !cfg!(feature = "webmail") {
+            return Ok(Self::Absent);
+        }
+        match is_turned_off(setup)? {
+            true => Ok(Self::TurnedOff),
+            false => Ok(Self::Wanted(Webmail::of(setup, has_dovecot)?.into())),
+        }
+    }
+
+    pub(super) fn wanted(&self) -> Option<&Webmail> {
+        match self {
+            Self::Wanted(webmail) => Some(webmail),
+            Self::Absent | Self::TurnedOff => None,
+        }
+    }
+}
+
+impl Webmail {
+    fn of(setup: &Setup<'_>, has_dovecot: bool) -> Result<Self, Fault> {
         let is_wide = has_dovecot && is_wide(&limit(setup)?);
         Ok(Self {
             temporary: setup.file(TEMPORARY)?,
@@ -81,6 +108,8 @@ impl Webmail {
         if self.is_changed() {
             setup.remove(&self.ready)?;
         }
+        let turned_off = setup.file(TURNED_OFF)?;
+        setup.remove(&turned_off)?;
         setup.own_folder(FOLDER.0, FOLDER.1)?;
         setup.bring(&UNIT, self.ready.content().is_none())?;
         setup.write(
@@ -93,7 +122,9 @@ impl Webmail {
         setup.write(&self.unit, UNIT_TEXT.as_bytes(), PLAIN, Some(&UNIT))?;
         self.make_the_folders_of_the_sockets(setup)?;
         self.open_dovecot(setup)?;
-        if let Err(fault) = setup.remove_socket(PENALTY) {
+        if setup.is_stale(&DOVECOT_UNIT)?
+            && let Err(fault) = setup.remove_socket(PENALTY)
+        {
             setup.say(&format!(
                 "nobody signs in for five seconds after the restart of dovecot: {fault}"
             ));
@@ -121,13 +152,14 @@ impl Webmail {
 
     pub(super) fn turn_on(self, setup: &mut Setup<'_>) -> Result<(), Fault> {
         setup.read_units(UNIT.unit)?;
+        setup.enable(&UNIT)?;
+        mark(setup, WAS_ON)?;
         setup.service(&UNIT)?;
         if setup.is_check() && self.is_changed() && self.ready.content().is_some() {
             setup.plan(&format!("write {READY}"));
             return Ok(());
         }
-        let ready = setup.file(READY)?;
-        setup.write(&ready, b"", PLAIN, None).map(drop)
+        mark(setup, READY)
     }
 
     fn is_changed(&self) -> bool {
@@ -175,6 +207,36 @@ impl Webmail {
         }
         Err(refused)
     }
+}
+
+pub(super) fn make_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    setup.say(&format!(
+        "{} is turned off, so the mailboxes are not read in the browser; systemctl enable {} and the setup again bring it back",
+        UNIT.unit, UNIT.unit
+    ));
+    let ready = setup.file(READY)?;
+    setup.remove(&ready)?;
+    let drop_in = setup.file(WEBMAIL_DROP_IN)?;
+    setup.withdraw(&drop_in, &DOVECOT_UNIT)
+}
+
+pub(super) fn stay_off(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    setup.switch_off(&UNIT)?;
+    setup.own_folder(FOLDER.0, FOLDER.1)?;
+    mark(setup, TURNED_OFF)
+}
+
+fn is_turned_off(setup: &Setup<'_>) -> Result<bool, Fault> {
+    if setup.is_masked(&UNIT)? {
+        return Ok(true);
+    }
+    let was_on = setup.look(WAS_ON)?.is_some() || setup.look(TURNED_OFF)?.is_some();
+    Ok(was_on && !setup.is_enabled(&UNIT)?)
+}
+
+fn mark(setup: &mut Setup<'_>, file: &'static str) -> Result<(), Fault> {
+    let found = setup.file(file)?;
+    setup.write(&found, b"", PLAIN, None).map(drop)
 }
 
 fn drop_in(is_wide: bool) -> String {

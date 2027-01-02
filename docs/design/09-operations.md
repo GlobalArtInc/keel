@@ -690,23 +690,36 @@ mail and does not send any.
   cleaner costs that letter and not the service. `OOMPolicy=continue` keeps the unit when the kernel kills such
   a process.
 - `/etc/dovecot/conf.d/91-keel-panel-webmail.conf` adds the socket to `imap-login`. Every visitor comes to dovecot
-  from the same place, so the file also closes the penalty dovecot puts on an address after wrong passwords,
-  which one visitor would bring on all; the client counts the failures itself, by the address of the visitor
-  and by the mailbox. It raises `mail_max_userip_connections` of IMAP to 50 unless the server allows at least as
-  much.
+  from the same place, so the file also closes the penalty of dovecot, with which an address waits longer after
+  every wrong password, up to 15 seconds: one visitor would bring it on all. It raises
+  `mail_max_userip_connections` of IMAP to 50 unless the server allows at least as much.
+- While the client is on, no port of the mail has that penalty: 143 and 993 of IMAP, and 465 and 587, whose
+  passwords dovecot checks for postfix. What is left there is `auth_failure_delay`, by default 2 seconds before
+  each refusal; it does not grow, and nothing counts the tries of an address. At `/webmail` the client counts
+  them itself, by the address of the visitor and by the mailbox. To have the penalty back, turn the client off
+  as below.
 - dovecot leaves the socket of that penalty, `/run/dovecot/anvil-auth-penalty`, behind when it stops. Nobody
   listens on it then, and a login process that finds it tries it for five seconds, in which nobody signs in.
-  So the setup removes it before the restart.
+  So the setup removes it before the restart it makes for that file, and only then.
 - dovecot does not start while `/run/keel-mail` is missing. So the setup makes the directories before it
   restarts dovecot, and the uninstaller takes the file away before the directories.
 - The setup restarts dovecot for this file, together with what else has changed, and only once. When dovecot
   refuses it or does not start with it, the setup takes the file back, starts dovecot without it, finishes the
   rest of the mail and ends with the refusal `webmail`.
 - `/etc/keel-webmail/ready` is the mark the setup writes last. Without it the row Mail of the components is
-  unfinished, as after an update from a release without the client, and its button runs the setup.
-- An update restarts a client that runs ("Updates" below). While it is stopped, `/webmail` answers `503`, and
-  the panel, IMAP and the sending go on. `systemctl disable --now keel-webmail.service` turns it off for good:
-  a later setup does not start it without `--turn-on`.
+  unfinished, as after an update from a release without the client, and its button runs the setup. Until then
+  nothing of the mail has changed: dovecot runs as before, with its penalty, and `/webmail` answers `503`.
+- While the client is stopped, `/webmail` answers `503`, and the panel, IMAP and the sending go on. To turn it
+  off for good, run `systemctl disable --now keel-webmail.service` and then `keel panel setup mail`. The setup
+  takes the file of dovecot away, restarts dovecot, which brings its penalty back, and leaves
+  `/etc/keel-webmail/turned-off` in place of `ready`. It does not enable the unit again, neither with `--turn-on`
+  and the button of the panel nor after a run that was cut short: `/etc/keel-webmail/was-on` tells it that the unit
+  was enabled once, so a disabled one is the choice of root. A masked unit counts as turned off too, but an
+  update writes the units of keel anew and a mask is gone with that. `systemctl enable keel-webmail.service` and
+  the setup after it bring the client back.
+- An update restarts a client that runs ("Updates" below). After a return to a release without the client the
+  unit ends with the status 2 and is not started again (`RestartPreventExitStatus=2`), while the mail goes on;
+  once a release with the client is back, a reboot or `systemctl start keel-webmail.service` starts it.
 
 How the requests reach it is in "A path of another service" below.
 

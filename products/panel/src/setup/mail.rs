@@ -12,7 +12,7 @@ use keel_hosting_mail::wiring::{Line, MAIN_CF, MASTER_CF, POSTCONF, lines_of, va
 use self::certificate::PEM;
 use self::signer::{RSPAMD, Signer};
 use self::submission::Submission;
-use self::webmail::Webmail;
+use self::webmail::Client;
 
 const POSTFIX: &str = "postfix";
 const DOVECOT: &str = "dovecot-core";
@@ -311,10 +311,7 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         true => DROP_IN_TEXT.to_owned(),
         false => [DROP_IN_TEXT, DOVECOT_PAIR].concat(),
     };
-    let webmail = match cfg!(feature = "webmail") {
-        true => Some(Webmail::of(setup, has_dovecot)?),
-        false => None,
-    };
+    let client = Client::of(setup, has_dovecot)?;
     if setup.is_check() {
         rehearse(setup, to_come, &drop_in, &drop_in_text)?;
     }
@@ -322,7 +319,7 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     if signer.is_some() {
         user(setup, &signer::OWNER)?;
     }
-    if webmail.is_some() {
+    if client.wanted().is_some() {
         user(setup, &webmail::OWNER)?;
     }
     for (folder, rights) in FOLDERS {
@@ -385,8 +382,11 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         submission.put_back(setup)?;
         return Err(refused);
     }
+    if matches!(client, Client::TurnedOff) {
+        webmail::make_way(setup)?;
+    }
     let mut refused = None;
-    if let Some(webmail) = &webmail
+    if let Some(webmail) = client.wanted()
         && let Err(fault) = webmail.join(setup)
     {
         if setup.is_check() {
@@ -396,7 +396,7 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
     }
     let is_interrupted = setup.is_stale(&DOVECOT_UNIT)?;
     if let Err(fault) = setup.service(&DOVECOT_UNIT) {
-        let is_taken_back = match &webmail {
+        let is_taken_back = match client.wanted() {
             Some(webmail) if refused.is_none() && !setup.is_check() => webmail.take_back(setup)?,
             _ => false,
         };
@@ -415,14 +415,19 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         Some(signer) => signer.turn_on(setup)?,
         None => signer::stand_aside(setup)?,
     }
-    match (webmail, refused) {
-        (_, Some(fault)) => Err(Fault::refused(
+    let is_on = match (refused, client) {
+        (Some(fault), _) => Err(fault),
+        (None, Client::Wanted(webmail)) => webmail.turn_on(setup),
+        (None, Client::TurnedOff) => return webmail::stay_off(setup),
+        (None, Client::Absent) => Ok(()),
+    };
+    is_on.map_err(|fault| match setup.is_check() {
+        true => fault,
+        false => Fault::refused(
             "webmail",
             format!("the mail is set up and works, its client in the browser is not: {fault}"),
-        )),
-        (Some(webmail), None) => webmail.turn_on(setup),
-        (None, None) => Ok(()),
-    }
+        ),
+    })
 }
 
 pub(super) fn before_packages(setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -973,7 +978,7 @@ grep -qx "$3" "$here/installed" 2>/dev/null && echo installed || exit 1
   show) [ -e "$here/unread-units" ] && echo yes || echo no ;;
   *)
     echo "$1 $2" >>"$here/log"
-    [ ! -e "$here/$1-fails" ] || { rm "$here/$2.active"; exit 1; }
+    [ ! -e "$here/$1-fails" ] && [ ! -e "$here/$2.$1-fails" ] || { rm "$here/$2.active"; exit 1; }
     case $1 in
       enable) : >"$here/$2.enabled" ;;
       start) : >"$here/$2.active" ;;
@@ -1088,6 +1093,7 @@ fi
     const WEBMAIL: &str = "keel-webmail.service";
     const WEBMAIL_CONFIG: &str = "/etc/keel-webmail/config.yaml";
     const WEBMAIL_READY: &str = "/etc/keel-webmail/ready";
+    const WEBMAIL_TURNED_OFF: &str = "/etc/keel-webmail/turned-off";
     const INSTALLER: &str = include_str!("../../../../deploy/install.sh");
     const TENTH: &str = "/etc/dovecot/conf.d/10-mail.conf";
     const INBOX: &str = "/var/mail/anna";
@@ -1272,6 +1278,7 @@ fi
                     "start keel-mail-filter.service",
                     "write /etc/keel-mail-filter/ready",
                     "enable keel-webmail.service",
+                    "write /etc/keel-webmail/was-on",
                     "start keel-webmail.service",
                     "write /etc/keel-webmail/ready",
                 ],
@@ -1707,6 +1714,66 @@ start keel-webmail.service
             room.run(APPLY).unwrap();
             assert!(room.path(WEBMAIL_READY).exists(), "{broken}");
             assert!(room.path(&format!("{WEBMAIL}.active")).exists(), "{broken}");
+            let penalty = room.leave_the_penalty();
+            assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+            assert!(penalty.exists(), "dovecot is not restarted");
+        }
+    }
+
+    #[test]
+    fn a_client_that_was_turned_off_stays_off_and_dovecot_goes_on_without_its_file() {
+        let (enabled, active) = (format!("{WEBMAIL}.enabled"), format!("{WEBMAIL}.active"));
+        let (masked, broken) = (
+            format!("{WEBMAIL}.masked"),
+            format!("{WEBMAIL}.start-fails"),
+        );
+        let unit = "/etc/systemd/system/keel-webmail.service";
+        for way in ["disabled", "masked", "disabled after a start that failed"] {
+            let room = Room::with_mail();
+            if way.ends_with("failed") {
+                room.put(&broken, "");
+                let refused = room.run(APPLY).unwrap_err();
+                assert!(
+                    matches!(&refused, Fault::Refused { key: "webmail", detail } if detail.contains("the mail is set up")),
+                    "{refused:?}"
+                );
+                assert!(!room.path(WEBMAIL_READY).exists());
+                room.remove(&broken);
+            } else {
+                room.run(APPLY).unwrap();
+                room.remove(&active);
+            }
+            room.remove(&enabled);
+            if way == "masked" {
+                room.put(&masked, "");
+                room.remove(unit);
+                symlink("/dev/null", room.path(unit)).unwrap();
+            }
+            room.put("log", "");
+            room.run(TURN_ON).unwrap();
+            assert_eq!(
+                room.read("log"),
+                "restart dovecot.service\npostqueue -f\n",
+                "{way}"
+            );
+            for gone in [WEBMAIL_DROP_IN, WEBMAIL_READY, &enabled, &active] {
+                assert!(!room.path(gone).exists(), "{way}: {gone}");
+            }
+            assert!(room.path(WEBMAIL_TURNED_OFF).exists(), "{way}");
+            assert_eq!(room.json()["changes"], json!([]), "{way}");
+
+            if way == "masked" {
+                room.remove(&masked);
+                room.remove(unit);
+                room.run(TURN_ON).unwrap();
+                assert!(!room.path(WEBMAIL_DROP_IN).exists(), "only unmasked");
+            }
+            room.put(&enabled, "");
+            room.run(APPLY).unwrap();
+            for back in [WEBMAIL_DROP_IN, WEBMAIL_READY, &active] {
+                assert!(room.path(back).exists(), "{way}: {back}");
+            }
+            assert!(!room.path(WEBMAIL_TURNED_OFF).exists(), "{way}");
             assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
         }
     }
