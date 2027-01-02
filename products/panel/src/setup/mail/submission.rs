@@ -74,6 +74,10 @@ impl Submission {
         &self.wired
     }
 
+    pub(super) fn takes_letters(&self) -> bool {
+        !self.is_kept_out
+    }
+
     pub(super) fn prepare(&mut self, setup: &mut Setup<'_>, is_changed: bool) -> Result<(), Fault> {
         let senders = setup.file(SENDERS)?;
         if senders.content().is_none() {
@@ -221,7 +225,15 @@ pickup    unix  n       -       y       60      1       pickup
     fn only_a_login_on_a_service_of_its_own_may_send() {
         let services = entries_of(SERVICES.as_bytes());
         let names: Vec<&str> = services.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, ["keel-submit-cleanup", "submissions", "submission"]);
+        assert_eq!(
+            names,
+            [
+                "keel-submit-cleanup",
+                "submissions",
+                "submission",
+                "keel-webmail"
+            ]
+        );
         assert_eq!(
             services[0].options,
             [
@@ -283,6 +295,37 @@ pickup    unix  n       -       y       60      1       pickup
         assert_eq!(taken_out(STOCK.as_bytes()), STOCK.as_bytes());
         let level = |at: usize| services[at].option("smtpd_tls_security_level");
         assert_eq!([1, 2].map(level), [Some("encrypt"); 2]);
+    }
+
+    #[test]
+    fn the_service_of_the_client_is_that_of_587_over_a_private_socket_without_tls() {
+        let services = entries_of(SERVICES.as_bytes());
+        let named = |name: &str| services.iter().find(|entry| entry.name == name).unwrap();
+        let (client, programs) = (named("keel-webmail"), named("submission"));
+        assert!(SERVICES.contains("\nkeel-webmail unix -   -       n "));
+        let its_own = [
+            ("syslog_name", Some("postfix/keel-webmail")),
+            ("smtpd_tls_security_level", Some("none")),
+            ("smtpd_tls_auth_only", Some("no")),
+            ("smtpd_tls_chain_files", None),
+            ("smtpd_sasl_exceptions_networks", Some("")),
+            ("smtpd_discard_ehlo_keywords", Some("")),
+            ("smtpd_discard_ehlo_keyword_address_maps", Some("")),
+            ("smtpd_upstream_proxy_protocol", Some("")),
+            ("smtpd_client_connection_count_limit", Some("0")),
+        ];
+        for (name, value) in its_own {
+            assert_eq!(client.option(name), value, "{name}");
+        }
+        let rest = |entry: &Entry| -> Vec<(String, String)> {
+            let options = entry.options.iter();
+            let is_shared = |name: &str| its_own.iter().all(|(own, _)| *own != name);
+            options
+                .filter(|(name, _)| is_shared(name))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(rest(client), rest(programs));
     }
 
     #[test]

@@ -24,7 +24,7 @@ MAIL_FILTER_USER=keel-mail-filter
 MAIL_KEYS=/var/lib/keel-panel-dkim
 MASTER_CF=/etc/postfix/master.cf
 MAIL_PROGRAMS_READY=/etc/postfix/keel/submission-ready
-WEBMAIL_UNITS=(keel-webmail.service)
+WEBMAIL_UNITS=(keel-webmail.service keel-webmail-submit.socket keel-webmail-submit.service)
 WEBMAIL_DROP_IN=/etc/dovecot/conf.d/91-keel-panel-webmail.conf
 WEBMAIL_FILES=(/etc/tmpfiles.d/keel-webmail.conf /run/keel-webmail /run/keel-mail /etc/keel-webmail)
 WEBMAIL_LIB=/var/lib/keel-webmail
@@ -97,9 +97,9 @@ and the nftables table $GUARD_TABLE go, and the ports it closed are open again.
 Without --purge the versions of its rules stay in $GUARD_LIB, and none
 of them is in force any more: keel installed again starts with the firewall off.
 
-On a server with the mail of the panel it takes the signer and the services on the
-ports 465 and 587 out of /etc/postfix/master.cf, reloads postfix and removes
-${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]}.
+On a server with the mail of the panel it takes the signer, the services on the
+ports 465 and 587 and that of the mail client out of /etc/postfix/master.cf, reloads
+postfix and removes ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]}.
 The mail of the programs of the server goes on unsigned, and letters still arrive. Mail
 programs read the mailboxes and send nothing any more, since nobody would check their
 From or count their recipients. The packages, rspamd among them, stay, rspamd.service stays masked when
@@ -495,10 +495,11 @@ names_mail_filter() {
 }
 
 mail_programs() {
-  local name
-  for name in submissions submission; do
-    if [ "$(postconf -P "$name/inet/syslog_name" 2>/dev/null)" = "$name/inet/syslog_name = postfix/keel-$name" ]; then
-      printf '%s\n' "$name/inet"
+  local service name
+  for service in submissions/inet submission/inet keel-webmail/unix; do
+    name=${service%/*}
+    if [ "$(postconf -P "$service/syslog_name" 2>/dev/null)" = "$service/syslog_name = postfix/keel-${name#keel-}" ]; then
+      printf '%s\n' "$service"
     fi
   done
   postconf -M keel-submit-cleanup/unix 2>/dev/null | sed -nE 's#^keel-submit-cleanup .*#keel-submit-cleanup/unix#p'
@@ -570,8 +571,8 @@ remove_mail_filter() {
 }
 
 remove_webmail() {
-  local path unit=${WEBMAIL_UNITS[0]} left=()
-  for path in "$WEBMAIL_DROP_IN" "$UNIT_DIR/$unit" "${WEBMAIL_FILES[@]}"; do
+  local path unit left=()
+  for path in "$WEBMAIL_DROP_IN" "${WEBMAIL_UNITS[@]/#/$UNIT_DIR/}" "${WEBMAIL_FILES[@]}"; do
     if [ -e "$path" ]; then
       left+=("$path")
     fi
@@ -587,7 +588,9 @@ remove_webmail() {
       say "dovecot has not come back after its restart; journalctl -u dovecot.service says why" >&2
     fi
   fi
-  stop_unit "$unit"
+  for unit in "${WEBMAIL_UNITS[@]}"; do
+    stop_unit "$unit"
+  done
   for path in "${left[@]}"; do
     if [ -e "$path" ]; then
       rm -rf "$path"

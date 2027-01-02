@@ -32,10 +32,12 @@ d /run/keel-mail 0750 root keel-webmail -
 ";
 const SOCKETS: [&str; 2] = ["/run/keel-webmail", "/run/keel-mail"];
 const CONFIG: &str = "/etc/keel-webmail/config.yaml";
-const CONFIG_TEXT: &str = "socket: /run/keel-webmail/http.sock
+const READS: &str = "socket: /run/keel-webmail/http.sock
 imap_socket: /run/keel-mail/imap.sock
 state_dir: /var/lib/keel-webmail
 base_path: /webmail
+";
+const SENDS_TOO: &str = "smtp_socket: /run/keel-mail/submit.sock
 ";
 const FOR_THE_CLIENT: Rights = Rights {
     user: "root",
@@ -44,7 +46,18 @@ const FOR_THE_CLIENT: Rights = Rights {
 };
 const UNIT_FILE: &str = "/etc/systemd/system/keel-webmail.service";
 const UNIT_TEXT: &str = include_str!("../../../../../deploy/systemd/keel-webmail.service");
+const WAY_OUT: Service = Service {
+    unit: "keel-webmail-submit.socket",
+    refresh: Refresh::Restart,
+};
+const WAY_OUT_FILE: &str = "/etc/systemd/system/keel-webmail-submit.socket";
+const WAY_OUT_TEXT: &str = include_str!("webmail/keel-webmail-submit.socket");
+const CARRIER: &str = "keel-webmail-submit.service";
+const CARRIER_FILE: &str = "/etc/systemd/system/keel-webmail-submit.service";
+const CARRIER_TEXT: &str = include_str!("webmail/keel-webmail-submit.service");
 const READY: &str = "/etc/keel-webmail/ready";
+const SENDS: &str = "/etc/keel-webmail/sends";
+const READS_ONLY: &str = "/etc/keel-webmail/reads-only";
 const TURNED_OFF: &str = "/etc/keel-webmail/turned-off";
 const WAS_ON: &str = "/etc/keel-webmail/was-on";
 
@@ -61,21 +74,24 @@ pub(super) enum Client {
 }
 
 pub(super) struct Webmail {
+    sends: bool,
     temporary: Found,
     config: Found,
     unit: Found,
+    way_out: Found,
+    carrier: Found,
     drop_in: Change,
     ready: Found,
 }
 
 impl Client {
-    pub(super) fn of(setup: &Setup<'_>, has_dovecot: bool) -> Result<Self, Fault> {
+    pub(super) fn of(setup: &Setup<'_>, has_dovecot: bool, sends: bool) -> Result<Self, Fault> {
         if !cfg!(feature = "webmail") {
             return Ok(Self::Absent);
         }
         match is_turned_off(setup)? {
             true => Ok(Self::TurnedOff),
-            false => Ok(Self::Wanted(Webmail::of(setup, has_dovecot)?.into())),
+            false => Ok(Self::Wanted(Webmail::of(setup, has_dovecot, sends)?.into())),
         }
     }
 
@@ -88,12 +104,15 @@ impl Client {
 }
 
 impl Webmail {
-    fn of(setup: &Setup<'_>, has_dovecot: bool) -> Result<Self, Fault> {
+    fn of(setup: &Setup<'_>, has_dovecot: bool, sends: bool) -> Result<Self, Fault> {
         let is_wide = has_dovecot && is_wide(&limit(setup)?);
         Ok(Self {
+            sends,
             temporary: setup.file(TEMPORARY)?,
             config: setup.file(CONFIG)?,
             unit: setup.file(UNIT_FILE)?,
+            way_out: setup.file(WAY_OUT_FILE)?,
+            carrier: setup.file(CARRIER_FILE)?,
             drop_in: Change {
                 file: WEBMAIL_DROP_IN,
                 found: setup.file(WEBMAIL_DROP_IN)?,
@@ -108,19 +127,22 @@ impl Webmail {
         if self.is_changed() {
             setup.remove(&self.ready)?;
         }
-        let turned_off = setup.file(TURNED_OFF)?;
-        setup.remove(&turned_off)?;
+        unmark(setup, TURNED_OFF)?;
         setup.own_folder(FOLDER.0, FOLDER.1)?;
         setup.bring(&UNIT, self.ready.content().is_none())?;
         setup.write(
             &self.config,
-            CONFIG_TEXT.as_bytes(),
+            config_text(self.sends).as_bytes(),
             FOR_THE_CLIENT,
             Some(&UNIT),
         )?;
         setup.own_file(CONFIG, FOR_THE_CLIENT)?;
         setup.write(&self.unit, UNIT_TEXT.as_bytes(), PLAIN, Some(&UNIT))?;
         self.make_the_folders_of_the_sockets(setup)?;
+        match self.sends {
+            true => self.lay_the_way_out(setup)?,
+            false => close_the_way_out(setup)?,
+        }
         self.open_dovecot(setup)?;
         if setup.is_stale(&DOVECOT_UNIT)?
             && let Err(fault) = setup.remove_socket(PENALTY)
@@ -151,26 +173,51 @@ impl Webmail {
     }
 
     pub(super) fn turn_on(self, setup: &mut Setup<'_>) -> Result<(), Fault> {
+        if self.sends {
+            setup.read_units(CARRIER)?;
+            setup.read_units(WAY_OUT.unit)?;
+            setup.enable(&WAY_OUT)?;
+            setup.service(&WAY_OUT)?;
+        }
         setup.read_units(UNIT.unit)?;
         setup.enable(&UNIT)?;
         mark(setup, WAS_ON)?;
         setup.service(&UNIT)?;
         if setup.is_check() && self.is_changed() && self.ready.content().is_some() {
             setup.plan(&format!("write {READY}"));
-            return Ok(());
+        } else {
+            mark(setup, READY)?;
         }
-        mark(setup, READY)
+        let (left, gone) = match self.sends {
+            true => (SENDS, READS_ONLY),
+            false => (READS_ONLY, SENDS),
+        };
+        unmark(setup, gone)?;
+        mark(setup, left)
     }
 
     fn is_changed(&self) -> bool {
+        let config = config_text(self.sends);
+        let for_sending = |text: &'static str| self.sends.then_some(text.as_bytes());
         [
-            (&self.temporary, TEMPORARY_TEXT.as_bytes()),
-            (&self.config, CONFIG_TEXT.as_bytes()),
-            (&self.unit, UNIT_TEXT.as_bytes()),
-            (&self.drop_in.found, self.drop_in.after.as_slice()),
+            (&self.temporary, Some(TEMPORARY_TEXT.as_bytes())),
+            (&self.config, Some(config.as_bytes())),
+            (&self.unit, Some(UNIT_TEXT.as_bytes())),
+            (&self.way_out, for_sending(WAY_OUT_TEXT)),
+            (&self.carrier, for_sending(CARRIER_TEXT)),
+            (&self.drop_in.found, Some(self.drop_in.after.as_slice())),
         ]
         .into_iter()
-        .any(|(found, after)| found.content() != Some(after))
+        .any(|(found, after)| found.content() != after)
+    }
+
+    fn lay_the_way_out(&self, setup: &mut Setup<'_>) -> Result<(), Fault> {
+        let is_new = self.ready.content().is_none() || self.way_out.content().is_none();
+        setup.bring(&WAY_OUT, is_new)?;
+        for (found, text) in [(&self.carrier, CARRIER_TEXT), (&self.way_out, WAY_OUT_TEXT)] {
+            setup.write(found, text.as_bytes(), PLAIN, Some(&WAY_OUT))?;
+        }
+        Ok(())
     }
 
     fn make_the_folders_of_the_sockets(&self, setup: &mut Setup<'_>) -> Result<(), Fault> {
@@ -214,14 +261,16 @@ pub(super) fn make_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
         "{} is turned off, so the mailboxes are not read in the browser; systemctl enable {} and the setup again bring it back",
         UNIT.unit, UNIT.unit
     ));
-    let ready = setup.file(READY)?;
-    setup.remove(&ready)?;
+    for file in [READY, SENDS, READS_ONLY] {
+        unmark(setup, file)?;
+    }
     let drop_in = setup.file(WEBMAIL_DROP_IN)?;
     setup.withdraw(&drop_in, &DOVECOT_UNIT)
 }
 
 pub(super) fn stay_off(setup: &mut Setup<'_>) -> Result<(), Fault> {
     setup.switch_off(&UNIT)?;
+    close_the_way_out(setup)?;
     setup.own_folder(FOLDER.0, FOLDER.1)?;
     mark(setup, TURNED_OFF)
 }
@@ -237,6 +286,29 @@ fn is_turned_off(setup: &Setup<'_>) -> Result<bool, Fault> {
 fn mark(setup: &mut Setup<'_>, file: &'static str) -> Result<(), Fault> {
     let found = setup.file(file)?;
     setup.write(&found, b"", PLAIN, None).map(drop)
+}
+
+fn unmark(setup: &mut Setup<'_>, file: &'static str) -> Result<(), Fault> {
+    let found = setup.file(file)?;
+    setup.remove(&found)
+}
+
+fn close_the_way_out(setup: &mut Setup<'_>) -> Result<(), Fault> {
+    setup.switch_off(&WAY_OUT)?;
+    for file in [WAY_OUT_FILE, CARRIER_FILE] {
+        unmark(setup, file)?;
+    }
+    for unit in [WAY_OUT.unit, CARRIER] {
+        setup.read_units(unit)?;
+    }
+    Ok(())
+}
+
+fn config_text(sends: bool) -> String {
+    match sends {
+        true => [READS, SENDS_TOO].concat(),
+        false => READS.to_owned(),
+    }
 }
 
 fn drop_in(is_wide: bool) -> String {
@@ -288,6 +360,8 @@ fn is_wide(limit: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::master_cf::entries_of;
+    use super::super::submission::SERVICES;
     use super::*;
 
     #[test]
@@ -309,10 +383,40 @@ mod tests {
     fn the_client_is_told_of_the_folders_the_server_makes_for_it() {
         for folder in SOCKETS {
             assert!(TEMPORARY_TEXT.contains(&format!("d {folder} ")), "{folder}");
-            assert!(CONFIG_TEXT.contains(&format!("{folder}/")), "{folder}");
+            assert!(READS.contains(&format!("{folder}/")), "{folder}");
         }
         assert!(drop_in(false).contains("/run/keel-mail/imap.sock"));
         assert!(UNIT_TEXT.contains(&format!("ConditionPathExists={CONFIG}\n")));
+    }
+
+    #[test]
+    fn what_the_client_sends_goes_through_a_socket_of_its_own_to_the_service_of_postfix() {
+        let socket = SENDS_TOO.trim_start_matches("smtp_socket: ").trim();
+        assert!(WAY_OUT_TEXT.contains(&format!("\nListenStream={socket}\n")));
+        for line in [
+            format!("SocketUser={USER}"),
+            format!("SocketGroup={USER}"),
+            "SocketMode=0600".to_owned(),
+        ] {
+            assert!(WAY_OUT_TEXT.lines().any(|own| own == line), "{line}");
+        }
+        let service = entries_of(SERVICES.as_bytes())
+            .into_iter()
+            .find(|entry| entry.kind == "unix" && entry.option("smtpd_sasl_auth_enable").is_some())
+            .unwrap();
+        let target = format!(" /var/spool/postfix/private/{}\n", service.name);
+        assert!(CARRIER_TEXT.contains(&target), "{target}");
+        for line in [
+            "User=postfix",
+            "Group=postfix",
+            "PrivateNetwork=yes",
+            "RestrictAddressFamilies=AF_UNIX",
+            "NoNewPrivileges=yes",
+            "CapabilityBoundingSet=",
+        ] {
+            assert!(CARRIER_TEXT.lines().any(|own| own == line), "{line}");
+        }
+        assert!(!CARRIER_TEXT.contains("[Install]"));
     }
 
     #[cfg(feature = "webmail")]
@@ -320,10 +424,13 @@ mod tests {
     fn the_client_reads_its_configuration_and_listens_where_the_panel_asks() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("config.yaml");
-        std::fs::write(&file, CONFIG_TEXT).unwrap();
-        let config = keel_webmail::Config::load(&file).unwrap();
-        assert_eq!(config.socket, std::path::Path::new(crate::WEBMAIL.socket));
-        assert_eq!(config.base_path.prefix(), crate::WEBMAIL.path);
-        assert_eq!(config.state_dir, std::path::Path::new(OWNER.home));
+        for (sends, submit) in [(false, None), (true, Some("/run/keel-mail/submit.sock"))] {
+            std::fs::write(&file, config_text(sends)).unwrap();
+            let config = keel_webmail::Config::load(&file).unwrap();
+            assert_eq!(config.socket, std::path::Path::new(crate::WEBMAIL.socket));
+            assert_eq!(config.base_path.prefix(), crate::WEBMAIL.path);
+            assert_eq!(config.state_dir, std::path::Path::new(OWNER.home));
+            assert_eq!(config.smtp_socket, submit.map(Into::into));
+        }
     }
 }

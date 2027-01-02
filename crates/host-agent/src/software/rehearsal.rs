@@ -542,8 +542,9 @@ fn a_whole_mail_is_partial_until_its_setup_has_left_a_mark_of_each_part() {
         assert_eq!(seen(), ["partial", "partial"], "{signer}");
     }
     server.set("etc/keel-mail-filter/rspamd.conf", "");
-    let client = "etc/keel-webmail/ready";
+    let (client, sends) = ("etc/keel-webmail/ready", "etc/keel-webmail/sends");
     server.set(client, "");
+    server.set(sends, "");
     assert_eq!(seen(), ["partial", "partial"], "the setup was cut short");
     for signer in ["ready", "own-filter"] {
         let signer = format!("etc/keel-mail-filter/{signer}");
@@ -553,17 +554,24 @@ fn a_whole_mail_is_partial_until_its_setup_has_left_a_mark_of_each_part() {
             let sending = format!("etc/postfix/keel/{sending}");
             server.set(&sending, "");
             assert_eq!(seen(), ["installed", "installed"], "{signer} {sending}");
-            fs::remove_file(server.path(client)).unwrap();
             let without_client = match cfg!(feature = "webmail") {
                 true => "partial",
                 false => "installed",
             };
-            assert_eq!(seen(), [without_client; 2], "no mark of the client");
-            let turned_off = "etc/keel-webmail/turned-off";
-            server.set(turned_off, "");
-            assert_eq!(seen(), ["installed", "installed"], "{turned_off}");
-            fs::remove_file(server.path(turned_off)).unwrap();
-            server.set(client, "");
+            for (mark, others) in [
+                (client, &["turned-off"][..]),
+                (sends, &["reads-only", "turned-off"][..]),
+            ] {
+                fs::remove_file(server.path(mark)).unwrap();
+                assert_eq!(seen(), [without_client; 2], "{mark} is not there");
+                for other in others {
+                    let other = format!("etc/keel-webmail/{other}");
+                    server.set(&other, "");
+                    assert_eq!(seen(), ["installed", "installed"], "{other}");
+                    fs::remove_file(server.path(&other)).unwrap();
+                }
+                server.set(mark, "");
+            }
             fs::remove_file(server.path(&signer)).unwrap();
             assert_eq!(seen(), ["partial", "partial"], "{sending}");
             server.set(&signer, "");

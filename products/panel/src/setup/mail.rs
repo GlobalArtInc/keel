@@ -311,7 +311,7 @@ pub(super) fn steps(setup: &mut Setup<'_>) -> Result<(), Fault> {
         true => DROP_IN_TEXT.to_owned(),
         false => [DROP_IN_TEXT, DOVECOT_PAIR].concat(),
     };
-    let client = Client::of(setup, has_dovecot)?;
+    let client = Client::of(setup, has_dovecot, submission.takes_letters())?;
     if setup.is_check() {
         rehearse(setup, to_come, &drop_in, &drop_in_text)?;
     }
