@@ -1734,7 +1734,8 @@ removed and one with something in it is renamed beside its place to `<name>.befo
 with `-2` and so on after it while that name is taken, and a long name cut at its end so that it fits. The
 rename goes by the descriptor of the directory above and never over something else, so a link there is not
 followed and nothing is overwritten. `unpack` answers `setAside`, the number of such directories and the first
-twenty of them, and the log of the task names them; a restore that stops names them in its error. On a file system that
+twenty of them, and the log of the task names them. A restore that stops names them in its error, as many as
+fit beside the reason into the 4 KiB a node may answer, and always their whole number. On a file system that
 cannot rename without replacing, or not out of that directory, `unpack` stops and says that the directory has
 to be moved by hand; it never falls back to a rename that could replace something. An
 error on the way begins with the path of the entry: from the home for a file of the site, from the top of the

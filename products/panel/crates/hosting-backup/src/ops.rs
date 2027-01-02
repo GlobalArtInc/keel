@@ -45,6 +45,10 @@ const DOCUMENT_MODE: u32 = 0o755;
 const MAILDIR_MODE: u32 = 0o700;
 const NAME_MAX: usize = 255;
 const SET_ASIDE_SHOWN: usize = 20;
+const DETAIL_MAX: usize = 4 * 1024;
+const DETAIL_HEAD_MAX: usize = 512;
+const REASON_MAX: usize = 2 * 1024;
+const CUT: &str = " ... ";
 const ERROR_POLICY: &str = "host.error.policy";
 const ERROR_ARGS: &str = "host.error.args";
 const ERROR_IO: &str = "host.error.io";
@@ -184,20 +188,33 @@ impl SetAside {
     }
 
     pub(crate) fn told(&self) -> Option<String> {
+        self.told_within(usize::MAX)
+    }
+
+    fn told_within(&self, most: usize) -> Option<String> {
         if self.is_empty() {
             return None;
         }
-        let first = self.first.join(", ");
-        let more = self.count - self.first.len() as u64;
-        let more = if more > 0 {
-            format!(" and {more} more")
-        } else {
-            String::new()
-        };
-        Some(format!(
-            "directories that were in the way of files or links of the backup: {}, kept with what is in them as {first}{more}",
-            self.count
-        ))
+        let told = (1..=self.first.len())
+            .rev()
+            .map(|shown| self.naming(shown))
+            .find(|told| told.len() <= most)
+            .unwrap_or_else(|| self.naming(0));
+        Some(told)
+    }
+
+    fn naming(&self, shown: usize) -> String {
+        let count = self.count;
+        let kept = format!(
+            "directories that were in the way of files or links of the backup: {count}, kept with what is in them"
+        );
+        let more = count.saturating_sub(shown as u64);
+        let first = self.first[..shown].join(", ");
+        match (shown, more) {
+            (0, _) => format!("{kept} beside their places"),
+            (_, 0) => format!("{kept} as {first}"),
+            _ => format!("{kept} as {first} and {more} more"),
+        }
     }
 }
 
@@ -648,17 +665,33 @@ fn read(file: File, resolved: &Resolved, limits: Limits, is_foreign: bool) -> io
     };
     match taking.take_all(file, resolved.deadline, limits) {
         Ok(()) => Ok(taking.contents),
-        Err(error) => Err(match taking.contents.set_aside.told() {
-            Some(kept) => io::Error::new(
-                error.kind(),
-                Told {
-                    text: format!("{error}; {kept}"),
-                    source: error,
-                },
-            ),
-            None => error,
-        }),
+        Err(error) => Err(with_set_aside(error, &taking.contents.set_aside)),
     }
+}
+
+fn with_set_aside(error: io::Error, set_aside: &SetAside) -> io::Error {
+    let reason = without_middle(error.to_string(), REASON_MAX);
+    let left = DETAIL_MAX - DETAIL_HEAD_MAX - "; ".len() - reason.len();
+    match set_aside.told_within(left) {
+        Some(kept) => io::Error::new(
+            error.kind(),
+            Told {
+                text: format!("{reason}; {kept}"),
+                source: error,
+            },
+        ),
+        None => error,
+    }
+}
+
+fn without_middle(text: String, most: usize) -> String {
+    if text.len() <= most {
+        return text;
+    }
+    let half = (most - CUT.len()) / 2;
+    let head = &text[..text.floor_char_boundary(half)];
+    let tail = &text[text.ceil_char_boundary(text.len() - half)..];
+    format!("{head}{CUT}{tail}")
 }
 
 impl Taking<'_> {
@@ -1715,6 +1748,44 @@ mod tests {
         let full = room.left_on(tree::open_dir(&root).unwrap()).unwrap_err();
         let full = told(Path::new("a"), told(Path::new("b"), full));
         assert_eq!(failed(Path::new("c"), &full).key(), ERROR_NO_SPACE);
+    }
+
+    #[test]
+    fn the_reason_of_a_stop_and_what_it_moved_aside_fit_into_one_answer() {
+        let scope = Scope::new();
+        let long = |index: usize| format!("{index:02}{}", "я".repeat(90));
+        let coming = crafted(&scope, |builder| {
+            for index in 0..25 {
+                put(builder, &format!("files/{}", long(index)), "new", 0);
+            }
+            put(builder, "files/logo.svg/x", "new", 0);
+        });
+        let root = scope.path("www/keel-panel-alice/public_html");
+        for index in 0..25 {
+            let dir = root.join(long(index));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("own.txt"), "kept").unwrap();
+        }
+        fs::write(root.join("logo.svg"), "<svg/>").unwrap();
+        let stopped = unpack(&scope, coming).unwrap_err();
+        let detail = stopped.detail();
+        assert!(detail.len() <= DETAIL_MAX, "{}", detail.len());
+        for named in [
+            "public_html/logo.svg/x: ",
+            "backup: 25, ",
+            ".before-restore-2",
+        ] {
+            assert!(detail.contains(named), "{detail}");
+        }
+        assert!(detail.ends_with(" more"), "{detail}");
+
+        let mut set_aside = SetAside::default();
+        set_aside.add(Path::new(&"a".repeat(4000)));
+        let reason = format!("{}: the reason", "я".repeat(4000));
+        let told = with_set_aside(io::Error::other(reason), &set_aside).to_string();
+        assert!(told.len() <= DETAIL_MAX - DETAIL_HEAD_MAX, "{}", told.len());
+        assert!(told.contains(": the reason; directories"), "{told}");
+        assert!(told.contains("backup: 1, "), "{told}");
     }
 
     #[test]
