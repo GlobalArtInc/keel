@@ -3746,8 +3746,8 @@ dependencies = [
 
 [[package]]
 name = "keel-webmail"
-version = "0.1.0"
-source = "git+https://github.com/GlobalArtInc/keel-webmail?tag=v0.1.0#4978fc8ad1f087932289741a93646767ae7b4f73"
+version = "0.2.0"
+source = "git+https://github.com/GlobalArtInc/keel-webmail?tag=v0.2.0#93eb2f1506651fa51efc58186632c81eb9dd274a"
 dependencies = [
  "ammonia",
  "async-imap",
@@ -3759,7 +3759,9 @@ dependencies = [
  "html5ever",
  "hyper",
  "hyper-util",
+ "idna",
  "log",
+ "mail-builder",
  "mail-parser",
  "percent-encoding",
  "ring",
@@ -3889,6 +3891,16 @@ dependencies = [
  "nix",
  "serde",
  "winapi",
+]
+
+[[package]]
+name = "mail-builder"
+version = "2.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "956dd27aa9e2b5b77e8805bef47f9c54e72cd2927bc75cdf6b504665238f3a37"
+dependencies = [
+ "encodify",
+ "web-time",
 ]
 
 [[package]]
