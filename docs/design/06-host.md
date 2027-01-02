@@ -2498,8 +2498,9 @@ with `hosting.site.config.get`.
 
 The signer of the mail of local programs ([09-operations.md](09-operations.md)) reads two things in
 `/var/lib/keel-panel-dkim`: the private keys, `<domain>_<selector>.key`, and the table `signers`, which
-says which user may sign for which domain. Both are written by five operations that `hosting-mail`
-contributes under the class `mail_signing` of `panel`. The class has no keys of its own and the
+says which user may sign for which domain, and the file `limits`, how many recipients an hour a mailbox
+has. All are written by the operations that `hosting-mail` contributes under the class `mail_signing` of
+`panel`. The class has no keys of its own and the
 operations take no path: the directory, the files and the sealing key are fixed in the agent.
 `AgentScope::system_root()` names the root they lie under, `/` on a server and a directory in a test.
 What the panel does with them is told [below](#what-the-panel-signs).
@@ -2509,8 +2510,9 @@ What the panel does with them is told [below](#what-the-panel-signs).
 | `hosting.mail.key.make` | `domain`, `selector` | `publicKey`, the value of `p=` in the record, and `sealed`. The agent generates an RSA key of 2048 bits in its own process. When the key is there already, the same one is told again |
 | `hosting.mail.key.place` | `domain`, `selector`, `sealed` | `publicKey`. Writes the key out of its sealed copy after a restore; another key under that name is replaced |
 | `hosting.mail.key.remove` | `domain`, `selector` | `removed`, `false` when it was not there |
-| `hosting.mail.sign.set` | `signers`, the whole table as a list of `domain`, `selector`, `uids` | `skipped`, the `domain` and `selector` of the entries left out because their key is not there, and `doubt` |
-| `hosting.mail.sign.state` | nothing | `running` and `listening`, whether the unit of the signer is active and its socket takes a connection; `hostname`, the `myhostname` of postfix; `keys`, each with its `publicKey` or `null` for a file that is no key or was not read, which the journal names; and `doubt` |
+| `hosting.mail.sign.set` | `signers`, the whole table as a list of `domain`, `selector`, `uids`, and `hourlyLimit`, 1 to 100 000 | `skipped`, the `domain` and `selector` of the entries left out because their key is not there, and `doubt` |
+| `hosting.mail.sign.state` | nothing | `running` and `listening`, whether the unit of the signer is active and its socket takes a connection; `hostname`, the `myhostname` of postfix; `keys`, each with its `publicKey` or `null` for a file that is no key or was not read, which the journal names; `limited`, the mailboxes that reached their limit in the last hour, each with the time; and `doubt` |
+| `hosting.mail.queue.retry` | nothing | `retried`. Waits up to 10 seconds until dovecot takes letters and has postfix try its queue again, `false` when dovecot did not come back |
 
 **What the agent checks itself.** A domain is two or more labels of lowercase letters, digits and inner
 hyphens, at most 253 bytes, and so is the name of the record made from it. A selector is one such label
@@ -2547,6 +2549,20 @@ time, so other operations get their turn in between. The panel waits for this lo
 lock of the signing, never the other way round, and no operation of the agent waits for the panel, so the
 two cannot block each other. The deletion of a user has the table written first, with no transaction open,
 and sends `host.user.delete` after that.
+
+**The mailboxes.** For every domain whose key is there the agent adds a row `box:<domain>` to the table, by
+which the signer signs the letters of mail programs ([09-operations.md](09-operations.md)). Whether a
+mailbox may use the domain is not in this table: the map `keel-panel-senders` says so. `limits` is written
+with every table and also when the table stays empty because of a doubt. What the signer says about
+`limited` is the word of a process without rights: the agent follows no link, reads at most 1 MiB, takes
+only lines of a time and an address, of the last hour and at most 1 000, and the panel shows only the
+mailboxes it has.
+
+**The queue.** A letter that comes in the second in which dovecot is reloaded is put off by postfix for
+about five minutes. So after each reload the panel asks for `hosting.mail.queue.retry`, in the background,
+and several reloads in a row share one call. It holds no lock of the host, because it waits. It lies under
+the class `mail_signing`, since an update does not add classes to the `agent.yaml` of a server that is set
+up, and it takes nothing and can only hurry the letters that wait.
 
 **No table is better than an old one.** An old table may name a user who is gone and whose number the next
 user of another account gets. So when a new table is refused, or the directory takes no new file because

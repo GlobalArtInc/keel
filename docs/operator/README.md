@@ -179,9 +179,26 @@ the program asks once whether to trust it. When you give dovecot a certificate o
 `keel panel setup mail` after that, and IMAP uses yours; 465 and 587 keep the one of keel. A mailbox sends from its own address and its aliases, in letters
 of up to 50 MB; a mailbox of a suspended account sends nothing. Only mailboxes sign in: the users of the
 system, `root` among them, cannot read or send mail here with their passwords. Open the ports 465, 587 and 993 in the
-firewall of the provider when there is one. These letters are not signed with DKIM yet. After an update from an
-older version, Mail server is shown as unfinished under "Components"; finish it there. When the server
-already has a submission of its own, the command leaves it alone and says so (`own_submission`).
+firewall of the provider when there is one. After an update from an older version, Mail server is shown as
+unfinished under "Components"; finish it there. When the server already has a submission of its own, the
+command leaves it alone and says so (`own_submission`).
+
+These letters are signed with the DKIM key of their domain, as the letters of the sites are, once the domain
+signs. When a mail program shows an error, this is what it means:
+
+| The server says | What to do |
+|---|---|
+| `554`, "The letter must have one From with one address ..." | The sender in the mail program is not an address of this mailbox. Enter the address of the mailbox, or add the other one to it as an alias |
+| `451`, "This mailbox has reached its limit of 200 recipients an hour ..." | Wait and send again: the limit frees up over the hour. A letter to more recipients than the limit never leaves, so split it |
+| `454` or `451`, "Try again later" without a limit | The mail filter of the server does not answer: `systemctl status keel-mail-filter` |
+
+One mailbox sends to 200 recipients an hour, so that a stolen password does not put the server on a block
+list. Change the number with `hosting.mail.hourly_limit` in the settings; it is one for all mailboxes and is
+in force within a few minutes. When a mailbox reaches it, the panel shows a problem with its address. If
+nobody there has sent that many letters, change the password of the mailbox.
+
+On a server whose mail goes through a filter of its own, keel neither signs nor counts these letters and does
+not compare the `From` of the letter.
 
 `keel panel setup ftp` installs vsftpd when it is missing and points it at the FTP accounts of the
 panel; the `/etc/vsftpd.conf` of the package is kept as `/etc/vsftpd.conf.orig`. A running vsftpd with
