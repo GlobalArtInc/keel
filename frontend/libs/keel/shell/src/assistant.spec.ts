@@ -358,6 +358,29 @@ describe('assistant access', () => {
     });
   });
 
+  it('takes that message away when the session ends', async () => {
+    const view = await render(ASSISTANT_CREATE, {
+      [ASSISTANT_OPTIONS]: ok({
+        data: [{ value: BOOT.principal?.id, label: 'owner' }],
+        more: false,
+      }),
+      [ASSISTANT_CREATE]: ok({ id: TOKEN_ID, token: 'kmt_secret' }),
+    });
+    const toasts = TestBed.inject(PhxToastService);
+    toasts.closeAll();
+    const name = view.find<HTMLInputElement>('keel-field[data-field="name"] input');
+    name.value = 'desk';
+    name.dispatchEvent(new Event('input'));
+    await view.settle();
+    view.find('button.save').click();
+    await view.quit();
+    expect(toasts.count()).toBe(1);
+
+    view.client.expire();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(toasts.count()).toBe(0);
+  });
+
   it('calls a network one address only when its prefix covers one', () => {
     expect(onlyAddresses(['192.0.2.7', '192.0.2.8/32', '2001:db8::1/128'])).toBe(true);
     expect(onlyAddresses(['192.0.2.0/24'])).toBe(false);

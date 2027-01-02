@@ -1,4 +1,5 @@
 import {
+  ApplicationRef,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
@@ -6,10 +7,12 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { toObservable } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule, Validators, type FormControl } from '@angular/forms';
 import {
   KeelBoot,
   KeelCallError,
+  KeelClient,
   KeelDates,
   KeelDescriptors,
   KeelI18n,
@@ -24,7 +27,7 @@ import {
   type FormField,
   type KeelForm,
 } from '@globalart/keel/forms';
-import type { CallError, Choice, Descriptor, Envelope } from '@globalart/keel/meta';
+import type { CallError, Choice, Descriptor, Envelope, Id } from '@globalart/keel/meta';
 import {
   KEEL_WORKSPACE,
   KeelNavigation,
@@ -45,7 +48,7 @@ import {
   PhxToastService,
   PhxToggleComponent,
 } from '@globalart/phoenix-ui';
-import { firstValueFrom } from 'rxjs';
+import { filter, firstValueFrom, merge, take, takeUntil } from 'rxjs';
 import {
   ASSISTANT_CREATE,
   ASSISTANT_OPTIONS,
@@ -345,6 +348,8 @@ export class KeelAssistantFormComponent {
   readonly context = injectKeelViewContext();
 
   private readonly boot = inject(KeelBoot);
+  private readonly client = inject(KeelClient);
+  private readonly root = inject(ApplicationRef).injector;
   private readonly i18n = inject(KeelI18n);
   private readonly dates = inject(KeelDates);
   private readonly descriptors = inject(KeelDescriptors);
@@ -464,16 +469,13 @@ export class KeelAssistantFormComponent {
     if (sheet === null || sheet.form.pending() || this.token() !== null) {
       return;
     }
+    const owner = this.boot.principal()?.id;
     const envelope = await sheet.form.submit();
     if (envelope === null || !envelope.ok) {
       return;
     }
     if (this.destroyed) {
-      this.toasts.warning(this.word('once.unseen'), {
-        title: this.i18n.t(sheet.form.title),
-        timeout: 0,
-        closable: true,
-      });
+      this.tellUnseen(sheet.form.title, owner);
       return;
     }
     const data = envelope.data as Record<string, unknown>;
@@ -634,6 +636,23 @@ export class KeelAssistantFormComponent {
     if (login !== undefined) {
       this.token.set({ ...issued, user: login });
     }
+  }
+
+  private tellUnseen(title: string, owner: Id | undefined): void {
+    if (this.boot.principal()?.id !== owner) {
+      return;
+    }
+    const toast = this.toasts.warning(this.word('once.unseen'), {
+      title: this.i18n.t(title),
+      timeout: 0,
+      closable: true,
+    });
+    const replaced = toObservable(this.boot.principal, { injector: this.root }).pipe(
+      filter((principal) => principal?.id !== owner),
+    );
+    merge(this.client.unauthenticated, replaced)
+      .pipe(take(1), takeUntil(toast.afterClosed))
+      .subscribe(() => toast.close());
   }
 
   private call(func: string, params: unknown): Promise<Envelope> {
