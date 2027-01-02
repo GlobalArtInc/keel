@@ -1052,6 +1052,7 @@ if [ "$1" = -c ]; then
 fi
 [ ! -e "$here/late-dovecot" ] || [ ! -e "$here/etc/dovecot/conf.d/90-keel-panel.conf" ] || { echo "late" >&2; exit 1; }
 [ ! -e "$here/late-webmail" ] || [ ! -e "$here/etc/dovecot/conf.d/91-keel-panel-webmail.conf" ] || { echo "late client" >&2; exit 1; }
+[ ! -e "$here/late-entries" ] || ! grep -q mail_attribute "$here/etc/dovecot/conf.d/91-keel-panel-webmail.conf" || { echo "late entries" >&2; exit 1; }
 "#,
         ),
         (
@@ -1104,6 +1105,7 @@ fi
     const WEBMAIL_READY: &str = "/etc/keel-webmail/ready";
     const WEBMAIL_SENDS: &str = "/etc/keel-webmail/sends";
     const WEBMAIL_READS: &str = "/etc/keel-webmail/reads-only";
+    const WEBMAIL_KEEPS: &str = "/etc/keel-webmail/keeps-entries";
     const WAY_OUT: &str = "/etc/systemd/system/keel-webmail-submit.socket";
     const WAY_OUT_ON: &str = "keel-webmail-submit.socket.active";
     const WEBMAIL_TURNED_OFF: &str = "/etc/keel-webmail/turned-off";
@@ -1310,6 +1312,7 @@ fi
                     "start keel-webmail.service",
                     "write /etc/keel-webmail/ready",
                     "write /etc/keel-webmail/sends",
+                    "write /etc/keel-webmail/keeps-entries",
                 ],
                 "refusal": null,
             })
@@ -1360,6 +1363,7 @@ start keel-webmail.service
             (WEBMAIL_CONFIG, 0o640),
             (WEBMAIL_READY, 0o644),
             (WEBMAIL_SENDS, 0o644),
+            (WEBMAIL_KEEPS, 0o644),
             (WAY_OUT, 0o644),
         ] {
             let found = fs::metadata(room.path(path)).unwrap().mode();
@@ -1793,6 +1797,7 @@ start keel-webmail.service
                 WEBMAIL_DROP_IN,
                 WEBMAIL_READY,
                 WEBMAIL_SENDS,
+                WEBMAIL_KEEPS,
                 WAY_OUT,
                 WAY_OUT_ON,
                 &enabled,
@@ -1815,6 +1820,7 @@ start keel-webmail.service
                 WEBMAIL_DROP_IN,
                 WEBMAIL_READY,
                 WEBMAIL_SENDS,
+                WEBMAIL_KEEPS,
                 WAY_OUT,
                 WAY_OUT_ON,
                 &active,
@@ -1895,19 +1901,20 @@ start keel-webmail.service
             json!([
                 "remove /etc/keel-webmail/ready",
                 "remove /etc/keel-webmail/sends",
+                "remove /etc/keel-webmail/keeps-entries",
                 "remove /etc/dovecot/conf.d/91-keel-panel-webmail.conf",
                 "restart dovecot.service",
             ])
         );
         room.run_by(without, APPLY).unwrap();
-        for gone in [WEBMAIL_DROP_IN, WEBMAIL_READY, WEBMAIL_SENDS] {
+        for gone in [WEBMAIL_DROP_IN, WEBMAIL_READY, WEBMAIL_SENDS, WEBMAIL_KEEPS] {
             assert!(!room.path(gone).exists(), "{gone}");
         }
         assert_eq!(room.read("log"), "restart dovecot.service\npostqueue -f\n");
         assert_eq!(room.run_by(without, APPLY).unwrap(), ["nothing to change"]);
 
         room.run(APPLY).unwrap();
-        for back in [WEBMAIL_DROP_IN, WEBMAIL_READY, WEBMAIL_SENDS] {
+        for back in [WEBMAIL_DROP_IN, WEBMAIL_READY, WEBMAIL_SENDS, WEBMAIL_KEEPS] {
             assert!(room.path(back).exists(), "{back}");
         }
     }
@@ -1958,6 +1965,66 @@ start keel-webmail.service
                 .contains("userip_connections = 50\n")
         );
         assert!(room.path(WEBMAIL_READY).exists());
+    }
+
+    #[test]
+    fn a_client_of_an_earlier_release_gets_its_entries_and_postfix_stays_as_root_has_set_it() {
+        let room = Room::with_mail();
+        room.run(APPLY).unwrap();
+        let relay =
+            "# the way out\nrelayhost = [relay.example.test]:587\nsmtp_sasl_auth_enable = yes\n";
+        room.put(MAIN_CF, &(room.read(MAIN_CF) + relay));
+        room.put(MASTER_CF, &(room.read(MASTER_CF) + "# of root\n"));
+        let read = |files: [&str; 2]| files.map(|file| room.read(file));
+        let of_postfix = read([MAIN_CF, MASTER_CF]);
+        let now = read([WEBMAIL_CONFIG, WEBMAIL_DROP_IN]);
+        let (config, _) = now[0].split_once("senders_map: ").unwrap();
+        let (drop_in, _) = now[1].split_once("mail_attribute {").unwrap();
+        let is_of_an_earlier_release = || {
+            room.put(WEBMAIL_CONFIG, config);
+            room.put(WEBMAIL_DROP_IN, drop_in);
+            room.remove(WEBMAIL_KEEPS);
+            room.put("log", "");
+        };
+
+        is_of_an_earlier_release();
+        assert_eq!(
+            room.json()["changes"],
+            json!([
+                "remove /etc/keel-webmail/ready",
+                "write /etc/keel-webmail/config.yaml",
+                "write /etc/dovecot/conf.d/91-keel-panel-webmail.conf",
+                "restart dovecot.service",
+                "restart keel-webmail.service",
+                "write /etc/keel-webmail/ready",
+                "write /etc/keel-webmail/keeps-entries",
+            ])
+        );
+        room.run(APPLY).unwrap();
+        assert_eq!(
+            room.read("log"),
+            "restart dovecot.service\npostqueue -f\nrestart keel-webmail.service\n"
+        );
+        assert_eq!(read([WEBMAIL_CONFIG, WEBMAIL_DROP_IN]), now);
+        assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+
+        is_of_an_earlier_release();
+        room.put("late-entries", "");
+        let refused = room.run(APPLY).unwrap_err();
+        assert!(
+            matches!(&refused, Fault::Refused { key: "webmail", detail } if detail.contains("the mail is set up")),
+            "{refused:?}"
+        );
+        assert_eq!(room.read(WEBMAIL_DROP_IN), drop_in);
+        assert!(!room.path(WEBMAIL_KEEPS).exists());
+        assert!(room.path(&format!("{WEBMAIL}.active")).exists());
+        assert_eq!(room.read("log"), "");
+        room.remove("late-entries");
+        room.run(APPLY).unwrap();
+        assert_eq!(read([WEBMAIL_CONFIG, WEBMAIL_DROP_IN]), now);
+        assert!(room.path(WEBMAIL_KEEPS).exists());
+        assert_eq!(room.run(APPLY).unwrap(), ["nothing to change"]);
+        assert_eq!(read([MAIN_CF, MASTER_CF]), of_postfix);
     }
 
     #[test]

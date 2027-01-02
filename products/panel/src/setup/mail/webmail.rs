@@ -36,6 +36,7 @@ const READS: &str = "socket: /run/keel-webmail/http.sock
 imap_socket: /run/keel-mail/imap.sock
 state_dir: /var/lib/keel-webmail
 base_path: /webmail
+senders_map: /etc/postfix/keel/keel-panel-senders
 ";
 const SENDS_TOO: &str = "smtp_socket: /run/keel-mail/submit.sock
 ";
@@ -58,6 +59,7 @@ const CARRIER_TEXT: &str = include_str!("webmail/keel-webmail-submit.service");
 const READY: &str = "/etc/keel-webmail/ready";
 const SENDS: &str = "/etc/keel-webmail/sends";
 const READS_ONLY: &str = "/etc/keel-webmail/reads-only";
+const KEEPS: &str = "/etc/keel-webmail/keeps-entries";
 const TURNED_OFF: &str = "/etc/keel-webmail/turned-off";
 const WAS_ON: &str = "/etc/keel-webmail/was-on";
 const WAS_SENDING: &str = "/etc/keel-webmail/was-sending";
@@ -221,7 +223,8 @@ impl Webmail {
             false => (READS_ONLY, SENDS),
         };
         unmark(setup, gone)?;
-        mark(setup, left)
+        mark(setup, left)?;
+        mark(setup, KEEPS)
     }
 
     fn sends(&self) -> bool {
@@ -325,7 +328,7 @@ pub(super) fn make_way(setup: &mut Setup<'_>) -> Result<(), Fault> {
 }
 
 pub(super) fn withdraw(setup: &mut Setup<'_>) -> Result<(), Fault> {
-    for file in [READY, SENDS, READS_ONLY] {
+    for file in [READY, SENDS, READS_ONLY, KEEPS] {
         unmark(setup, file)?;
     }
     let drop_in = setup.file(WEBMAIL_DROP_IN)?;
@@ -455,7 +458,7 @@ fn is_wide(limit: &str) -> bool {
 mod tests {
     use super::super::DROP_IN_TEXT;
     use super::super::master_cf::entries_of;
-    use super::super::submission::SERVICES;
+    use super::super::submission::{SENDERS, SERVICES};
     use super::*;
 
     #[test]
@@ -497,6 +500,7 @@ mod tests {
         }
         assert!(drop_in(false).contains("/run/keel-mail/imap.sock"));
         assert!(UNIT_TEXT.contains(&format!("ConditionPathExists={CONFIG}\n")));
+        assert!(READS.contains(&format!("\nsenders_map: {SENDERS}\n")));
     }
 
     #[test]
@@ -541,6 +545,7 @@ mod tests {
             assert_eq!(config.base_path.prefix(), crate::WEBMAIL.path);
             assert_eq!(config.state_dir, std::path::Path::new(OWNER.home));
             assert_eq!(config.smtp_socket, submit.map(Into::into));
+            assert_eq!(config.senders_map, Some(SENDERS.into()));
         }
     }
 }

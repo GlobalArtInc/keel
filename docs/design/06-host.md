@@ -580,8 +580,9 @@ mail that the programs of the server send is set up, or `own-filter`, that mail 
 the server and keel does not sign it; `submission-ready`, the mailboxes send from mail programs, or
 `own-submission`, another submission or a filter of the server is there and keel adds none
 ([09-operations.md](09-operations.md)). Where the binary carries the mail client of the browser,
-it also needs `turned-off` in `/etc/keel-webmail`, root has turned the client off, or two marks there: `ready`, and
-one of `sends` and `reads-only`, which tell whether the mailboxes send from the browser.
+it also needs `turned-off` in `/etc/keel-webmail`, root has turned the client off, or three marks there: `ready`,
+one of `sends` and `reads-only`, which tell whether the mailboxes send from the browser, and `keeps-entries`, the
+settings and further mailboxes of a person have their place.
 The setup writes each mark after the work it stands for. So a server whose mail an earlier release set
 up is offered for finishing, also when root has installed rspamd there, and so is one whose setup was cut
 short. The agent only looks whether the file is there and reads nothing of the configuration; when it
