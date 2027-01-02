@@ -31,7 +31,7 @@ const NAMED: usize = 20;
 #[derive(Default)]
 pub(crate) struct Eye {
     host: OnceLock<Arc<dyn HostExecutor>>,
-    nodes: OnceLock<Arc<dyn ClusterNodes>>,
+    nodes: OnceLock<Option<Arc<dyn ClusterNodes>>>,
 }
 
 #[derive(Deserialize)]
@@ -77,7 +77,7 @@ impl Found {
 impl Eye {
     pub(crate) fn attach(&self, ctx: &Context) -> Result<()> {
         let _ = self.host.set(ctx.require::<dyn HostExecutor>()?);
-        let _ = self.nodes.set(ctx.require::<dyn ClusterNodes>()?);
+        let _ = self.nodes.set(ctx.require::<dyn ClusterNodes>().ok());
         Ok(())
     }
 
@@ -92,7 +92,7 @@ impl Eye {
             Err(error) => return unseen(error),
         };
         let mut raises = found(&seen)?;
-        if let Some(addresses) = seen.addresses_of_nodes() {
+        if let (Some(nodes), Some(addresses)) = (nodes, seen.addresses_of_nodes()) {
             raises.extend(kept_out(&nodes.list(db).await?, addresses)?);
         }
         Ok(raises)

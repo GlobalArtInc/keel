@@ -10,7 +10,7 @@ use keel_system::cluster::api::{ClusterNode, ClusterNodes, NodeKind, NodeMode, N
 use keel_system::notify::api::{ProblemSource, Raise};
 use keel_testkit::tokio::sync::watch;
 use keel_testkit::{
-    Answer, CallOptions, ErrorCode, Harness, PRINCIPAL_HEADER, TestHttp, Who, tokio,
+    Answer, Builder, CallOptions, ErrorCode, Harness, PRINCIPAL_HEADER, TestHttp, Who, tokio,
 };
 
 use crate::ops::{CHANGE, LOOK};
@@ -157,26 +157,43 @@ fn node(name: &str, kind: NodeKind, state: NodeState) -> ClusterNode {
 struct Bench {
     harness: Harness,
     server: Arc<Server>,
-    nodes: Arc<Nodes>,
 }
 
 impl Bench {
     async fn boot() -> Self {
-        let harness = Harness::new()
+        Self::of(Self::alone().module(&CLUSTER)).await
+    }
+
+    fn alone() -> Builder {
+        Harness::new()
             .module(&HOST)
-            .module(&CLUSTER)
             .module(&keel_system::cron::MODULE)
             .module(&keel_system::notify::MODULE)
             .module(&crate::MODULE)
-            .boot()
-            .await;
+    }
+
+    async fn of(composed: Builder) -> Self {
+        let harness = composed.boot().await;
         let server = harness.registry().services().get::<Server>().unwrap();
-        let nodes = harness.registry().services().get::<Nodes>().unwrap();
-        Self {
-            harness,
-            server,
-            nodes,
-        }
+        Self { harness, server }
+    }
+
+    fn tell(&self, nodes: Option<Vec<ClusterNode>>) {
+        let told = self.harness.registry().services().get::<Nodes>().unwrap();
+        *told.0.lock().unwrap() = nodes;
+    }
+
+    async fn narrow_nodes(&self) {
+        let edit = json!({
+            "id": "nodes",
+            "revision": self.row("nodes").await["revision"],
+            "openTo": "addresses",
+            "addresses": ["203.0.113.7", "203.0.113.128/25"],
+        });
+        let tried = self.call(EDIT, edit).await.unwrap();
+        self.server.with(|world| world.enter(1500));
+        let one = json!({ "id": tried["id"] });
+        self.from(NEW_ADMIN, KEEP, one).await.unwrap();
     }
 
     async fn problems(&self) -> Result<Vec<Raise>> {
@@ -726,20 +743,10 @@ async fn an_invited_server_is_a_problem_while_its_port_is_open_to_addresses_alon
         removed,
     ];
     let invited = node("outside", NodeKind::Remote, NodeState::Invited);
-    let tell = |nodes: Option<Vec<ClusterNode>>| *bench.nodes.0.lock().unwrap() = nodes;
-    tell(Some([settled.clone(), vec![invited]].concat()));
+    bench.tell(Some([settled.clone(), vec![invited]].concat()));
     assert!(bench.problems().await.unwrap().is_empty());
 
-    let edit = json!({
-        "id": "nodes",
-        "revision": bench.row("nodes").await["revision"],
-        "openTo": "addresses",
-        "addresses": ["203.0.113.7", "203.0.113.128/25"],
-    });
-    let tried = bench.call(EDIT, edit).await.unwrap();
-    bench.server.with(|world| world.enter(1500));
-    let one = json!({ "id": tried["id"] });
-    bench.from(NEW_ADMIN, KEEP, one).await.unwrap();
+    bench.narrow_nodes().await;
     let problems = bench.problems().await.unwrap();
     let params = json!({ "names": "outside", "addresses": "203.0.113.7, 203.0.113.128/25" });
     assert_eq!(problems.len(), 1);
@@ -756,10 +763,34 @@ async fn an_invited_server_is_a_problem_while_its_port_is_open_to_addresses_alon
     let refused = bench.refused(CLOSE, closing).await;
     assert_eq!(refused, "guard.error.nodes_open");
 
-    tell(Some(settled));
+    bench.tell(Some(settled));
     assert!(bench.problems().await.unwrap().is_empty());
-    tell(None);
+    bench.tell(None);
     assert!(bench.problems().await.is_err());
+    bench.harness.finish().await;
+}
+
+#[tokio::test]
+async fn a_binary_without_other_servers_tells_the_other_problems_and_shows_the_same_port() {
+    let bench = Bench::of(Bench::alone()).await;
+    bench.server.with(World::turn_on);
+    let row = bench.row("nodes").await;
+    let found = ["openTo", "mark", "isAlwaysOpen", "canEdit", "canClose"].map(|field| &row[field]);
+    let expected = [
+        json!("everyone"),
+        json!("nodes"),
+        json!(true),
+        json!(true),
+        json!(false),
+    ];
+    assert_eq!(found, expected.each_ref());
+
+    bench.narrow_nodes().await;
+    assert!(bench.problems().await.unwrap().is_empty());
+    bench.server.with(|world| world.meet_another_firewall());
+    let problems = bench.problems().await.unwrap();
+    let keys: Vec<&str> = problems.iter().map(|one| one.key.as_str()).collect();
+    assert_eq!(keys, ["guard.problem.conflict"]);
     bench.harness.finish().await;
 }
 

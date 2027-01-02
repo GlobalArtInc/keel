@@ -176,7 +176,8 @@ last server is gone. In a trial it changes nothing, and the port waits for the e
 
 A narrowed port may keep an invited server out without a word, so while there is such a rule and an
 invited server that has not joined, the module raises a problem with the names of the servers and the
-addresses of the rule. When the list of the servers cannot be read, the problems stay as they were.
+addresses of the rule. The problem appears only in a binary that carries the module `cluster`. When the
+list of the servers cannot be read, the problems stay as they were.
 
 ## 6. A firewall that is already there
 
@@ -207,8 +208,8 @@ panel: a locked server with no console is worse than an open one.
 `uninstall.sh` removes the unit and the table. `keel guard off` as root opens the server without the
 agent, the panel and the database.
 
-The module `guard` requires `host`, `cluster` for the servers that are invited, and `notify` for its
-problems. The agent takes a change or a confirmation from the panel only when the section of `agent.yaml` says exactly `firewall: manage`. With
+The module `guard` requires `host`, and `notify` for its problems. The agent takes a change or a
+confirmation from the panel only when the section of `agent.yaml` says exactly `firewall: manage`. With
 `watch` it looks, goes back and turns off; with a section it cannot read it only looks and says why,
 and `keel guard off` as root still works. The duty runs in all three cases and keeps the ports of the
 confirmed rules up to date; an unreadable section adds nothing by `always_from`. Turning off has an
