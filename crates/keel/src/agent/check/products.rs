@@ -14,6 +14,7 @@ use keel_sdk::{
     CheckStage,
 };
 
+use super::server::told;
 use super::{CHECKS, Grounds, Host, Row, cut};
 use crate::privileged::Catalogue;
 
@@ -21,6 +22,7 @@ const THREAD: &str = "keel-check";
 const ROWS_LIMIT: usize = 64;
 const ID_LIMIT: usize = 64;
 const PARAMS_LIMIT: usize = 4096;
+const PANEL_LIMIT: Duration = Duration::from_secs(4);
 
 type Told = Result<Vec<AgentCheck>, String>;
 
@@ -80,6 +82,41 @@ pub(super) fn asked(
         .collect()
 }
 
+pub(super) fn depends_on_the_panel(
+    stage: CheckStage,
+    grounds: &Grounds,
+    checks: &[AgentChecks],
+) -> bool {
+    let is_granted = |checks: &AgentChecks| {
+        grounds
+            .known()
+            .is_some_and(|policy| policy.class(checks.product(), checks.class()).is_some())
+    };
+    matches!(stage, CheckStage::Start | CheckStage::Running)
+        && matches!(grounds.node, Ok(None))
+        && checks.iter().any(is_granted)
+}
+
+pub(super) async fn enabled(host: &Host) -> Option<BTreeSet<String>> {
+    let keel = host.opt.join("bin").join("current");
+    match told(&keel, &["ctl", "keel.product.list"], PANEL_LIMIT).await {
+        Ok((true, answer)) => enabled_in(&answer),
+        Ok((false, _)) | Err(_) => None,
+    }
+}
+
+fn enabled_in(answer: &str) -> Option<BTreeSet<String>> {
+    let answer: Value = serde_json::from_str(answer).ok()?;
+    let mut enabled = BTreeSet::new();
+    for row in answer["data"]["data"].as_array()? {
+        let id = row["id"].as_str()?;
+        if !row.get("enabledAt")?.is_null() {
+            enabled.insert(id.to_owned());
+        }
+    }
+    Some(enabled)
+}
+
 pub(super) fn without_checks(named: &[String], checks: &[AgentChecks]) -> Vec<Row> {
     let silent: BTreeSet<&String> = named
         .iter()
@@ -137,6 +174,13 @@ fn ask(
         if is_installed(stage) {
             return Asked::Unasked(reason);
         }
+    }
+    let is_off = |enabled: &BTreeSet<String>| !enabled.contains(&product);
+    if !is_named && grounds.enabled.as_ref().is_some_and(is_off) {
+        return Asked::LeftOut(AgentCheck::ok(
+            CHECKS,
+            format!("left out, the product {product} is not enabled on this server"),
+        ));
     }
     let agent = match granted.map(|policy| host.agent(policy.clone(), grounds.node().cloned())) {
         Some(Ok(agent)) => Some(agent),

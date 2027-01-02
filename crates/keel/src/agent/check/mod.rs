@@ -2,6 +2,7 @@ mod node;
 mod products;
 mod server;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -375,6 +376,7 @@ impl Offered {
 struct Grounds {
     node: Found,
     policy: Result<Option<Policy>, String>,
+    enabled: Option<BTreeSet<String>>,
 }
 
 impl Grounds {
@@ -389,6 +391,7 @@ impl Grounds {
         Self {
             node: Node::load(&host.node),
             policy,
+            enabled: None,
         }
     }
 
@@ -501,12 +504,15 @@ impl Runtime {
         stage: CheckStage,
         named: &[String],
     ) -> Result<Table, Error> {
-        let grounds = Grounds::of(host);
+        let mut grounds = Grounds::of(host);
         let Offered {
             assembled,
             holds,
             checks,
         } = Offered::of(self.host_catalogue());
+        if named.is_empty() && products::depends_on_the_panel(stage, &grounds, &checks) {
+            grounds.enabled = waited(products::enabled(host))?;
+        }
         let own = match stage {
             CheckStage::Bare | CheckStage::Ready => bare(host, &grounds, &assembled)?,
             CheckStage::Start => vec![
@@ -1096,6 +1102,46 @@ mod tests {
         assert!(policy.class("panel", "backup").is_none());
         let table = checked(&site.host, CheckStage::Start);
         assert!(statuses(&table).contains(&("policy", Fine)), "{table:?}");
+    }
+
+    #[test]
+    fn a_product_the_panel_of_the_server_has_not_enabled_is_asked_only_by_its_name() {
+        let site = Site::new();
+        site.write(
+            "etc/keel/agent.yaml",
+            "policy:\n  products:\n    probe: { classes: { probe: {} } }\n",
+        );
+        let answer = site.root().join("answer");
+        let keel = format!("opt/versions/{VERSION}/keel");
+        site.write(&keel, "");
+        testing::script(
+            &site.root().join(keel),
+            &format!(
+                "[ \"$*\" = 'ctl keel.product.list' ] && cat '{}'",
+                answer.display()
+            ),
+        );
+        let heard = |named: &[&str]| {
+            [CheckStage::Start, CheckStage::Running].map(|stage| {
+                let table = naming(&site.host, stage, named);
+                statuses(&table).contains(&("heard", Fine))
+            })
+        };
+        let listed = |enabled_at: &str| {
+            site.write(
+                "answer",
+                &format!(r#"{{"data":{{"data":[{{"id":"probe","enabledAt":{enabled_at}}}]}}}}"#),
+            );
+        };
+        listed("null");
+        assert_eq!(heard(&[]), [true, true], "a node has no panel to ask");
+        fs::remove_file(&site.host.node).unwrap();
+        assert_eq!(heard(&[]), [false, false]);
+        assert_eq!(heard(&["probe"]), [true, true]);
+        listed(r#""2027-01-02T00:00:00Z""#);
+        assert_eq!(heard(&[]), [true, true]);
+        fs::remove_file(&answer).unwrap();
+        assert_eq!(heard(&[]), [true, true], "the panel does not answer");
     }
 
     #[test]
