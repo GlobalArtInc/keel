@@ -102,7 +102,8 @@ site() {
 
 writes() {
   local user=$1 file=$2 text=$3
-  printf '%s\n' "$text" | runuser -u "hp_$user" -- tee "$file" >/dev/null
+  runuser -u "hp_$user" -- mkdir -p "${file%/*}" \
+    && printf '%s\n' "$text" | runuser -u "hp_$user" -- tee "$file" >/dev/null
 }
 
 forwards_by_its_configuration() {
