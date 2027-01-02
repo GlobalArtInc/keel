@@ -1,0 +1,20 @@
+[package]
+name = "keel-hosting-access"
+description = "The hosting-access module of KeelPanel: the keys that let a hosting account in over SSH, kept by the host agent with the directory each account sees and the sessions it opens"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+
+[dependencies]
+base64 = { workspace = true }
+keel = { workspace = true }
+rustix = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,6 +1,7 @@
 mod config;
 mod door;
 mod people;
+mod root;
 mod sessions;
 #[cfg(test)]
 mod tests;
@@ -13,17 +14,15 @@ use keel::agent::{POLICY, Policy};
 use keel::policy_text::{Unfit, with_class};
 use keel::sdk::serde_json::Value;
 use keel::setup::{Fault, Found, Package, Refresh, Rights, Service, Setup};
+use keel_hosting_access::rules::{
+    self, CLIENTS, Class, DROP_IN, SHELL, TEXT, for_the_account, is_likely_from, overruled, shut_by,
+};
 
-use config::{Config, Connection, Trial, fits};
+use config::{Config, Connection, Trial};
 use door::{Door, Open};
 use people::People;
 use sessions::Session;
 
-const DROP_IN: &str = "/etc/ssh/sshd_config.d/keel-panel-access.conf";
-const TEXT: &str = include_str!("ssh/keel-panel-access.conf");
-const EARLIER_TEXTS: [&str; 0] = [];
-const CLIENTS: &str = "keel-panel-clients";
-const SHELL: &str = "keel-panel-shell";
 const CHANGES_OTHERS: &str = "ssh_changes_others";
 const REFUSED: &str = "sshd_check";
 const PACKAGES: [Package; 1] = [Package {
@@ -98,7 +97,7 @@ struct Before {
     config: Config,
     listens: String,
     root: Vec<String>,
-    keeps_root_out: Option<&'static str>,
+    keeps_root_out: Option<String>,
     others: Vec<(String, String)>,
 }
 
@@ -174,11 +173,7 @@ pub(super) fn steps(setup: &mut Setup<'_>, kept: Option<&Kept>) -> Result<(), Fa
 }
 
 fn is_of_keel(found: &Found) -> Result<(), Fault> {
-    let is_ours = |content: &[u8]| {
-        let mut texts = [TEXT].into_iter().chain(EARLIER_TEXTS);
-        texts.any(|text| text.as_bytes() == content)
-    };
-    match found.content().is_none_or(is_ours) {
+    match found.content().is_none_or(rules::is_of_keel) {
         true => Ok(()),
         false => Err(Fault::refused(
             "own_drop_in",
@@ -309,17 +304,15 @@ impl Allowed {
 }
 
 fn is_shell_allowed(class: &Value) -> Result<bool, Fault> {
-    let fields = class.as_object().filter(|fields| fields.len() == 1);
-    match fields.and_then(|fields| fields.get("shell")?.as_str()) {
-        Some("allow") => Ok(true),
-        Some("refuse") => Ok(false),
-        _ => Err(Fault::refused(
+    let class = Class::of(class).map_err(|why| {
+        Fault::refused(
             "section",
             format!(
-                "the class {CLASS} of the product {PRODUCT} in {POLICY} is not read; it names shell: allow or shell: refuse and nothing else"
+                "the class {CLASS} of the product {PRODUCT} in {POLICY} is not read: {why}. It names shell: allow or shell: refuse and, where the limits of a session differ, session_memory_mb and session_tasks"
             ),
-        )),
-    }
+        )
+    })?;
+    Ok(class.is_shell_allowed())
 }
 
 fn loaded(setup: &Setup<'_>, text: &str) -> Result<Result<Policy, String>, Fault> {
@@ -500,7 +493,7 @@ impl Before {
         let connection = session.clone().unwrap_or_else(Connection::usual);
         let root = answer_of(setup, Some(&without), &connection.of(ROOT))?;
         let keeps_root_out = match is_root_in {
-            true => keeps_root_out(&root, &people.groups_by_name(ROOT), session.as_ref()),
+            true => root::shut_out(setup, &root, people, session.as_ref()),
             false => None,
         };
         let root = root.lines().filter(|line| {
@@ -527,14 +520,11 @@ impl Before {
     }
 
     fn open(&self, setup: &Setup<'_>, door: &Door) -> Result<Open, Fault> {
-        if let Some(keyword) = self.keeps_root_out {
-            let said = self.root.iter().map(String::as_str);
-            let said = said.filter(|line| line.split(' ').next() == Some(keyword));
+        if let Some(said) = &self.keeps_root_out {
             return Err(Fault::refused(
                 "ssh_root",
                 format!(
-                    "the files of sshd say {}, which keeps root out or may do so, and this is a session of root over SSH: the sshd that runs may not have read that, and then root could not log in any more after {}, by which the setup makes sshd read its files again. If root needs to log in, put that right in {} and the files it includes and run the setup again. If root is to stay out, log in as a user of your own and run the setup with sudo",
-                    listed(&said.collect::<Vec<_>>()),
+                    "the files of sshd say {said}, which keeps root out or may do so, and this is a session of root over SSH: the sshd that runs may not have read that, and then root could not log in any more after {}, by which the setup makes sshd read its files again. If root needs to log in, put that right in {} and the files it includes and run the setup again. If root is to stay out, log in as a user of your own and run the setup with sudo",
                     door.turn(),
                     config::CONFIG
                 ),
@@ -581,7 +571,7 @@ impl Before {
             ));
         }
         for has_shell in [false, true] {
-            let ours = ours(has_shell);
+            let ours = for_the_account(has_shell);
             let with = trial(&for_everybody(has_shell))?;
             let alike = people
                 .clients()
@@ -611,11 +601,9 @@ impl Before {
         ours: &[(String, String)],
     ) -> Result<(), Fault> {
         let answer = answer_of(setup, with, &connection.of(name))?;
-        let is_said = |line: &str| answer.lines().any(|said| said == line);
-        let mut ours = ours.iter();
-        match ours.find(|(keyword, value)| !is_said(&format!("{keyword} {value}"))) {
+        match overruled(&answer, ours) {
             None => Ok(()),
-            Some((keyword, _)) => Err(Fault::refused(
+            Some(keyword) => Err(Fault::refused(
                 "ssh_closed",
                 format!(
                     "sshd does not treat the account {name} by the rules of keel: {} comes before them. Take that line out or keep {name} out of its Match, and run the setup again",
@@ -633,23 +621,6 @@ fn for_everybody(has_shell: bool) -> String {
     };
     TEXT.replace(&format!("Match Group {SHELL}"), shell)
         .replace(&format!("Match Group {CLIENTS}"), "Match all")
-}
-
-fn ours(has_shell: bool) -> Vec<(String, String)> {
-    let mut ours: Vec<(String, String)> = Vec::new();
-    let mut is_met = false;
-    for (keyword, value) in TEXT.lines().filter_map(|line| line.trim().split_once(' ')) {
-        if keyword == "Match" {
-            let group = value.strip_prefix("Group ");
-            is_met = group == Some(CLIENTS) || (has_shell && group == Some(SHELL));
-            continue;
-        }
-        let keyword = keyword.to_ascii_lowercase();
-        if is_met && ours.iter().all(|(known, _)| *known != keyword) {
-            ours.push((keyword, value.to_owned()));
-        }
-    }
-    ours
 }
 
 fn is_open(
@@ -708,46 +679,6 @@ fn keeps_root_out(
         let is_from = session.and_then(|session| session.is_from(place));
         is_from.unwrap_or(!is_allowed)
     })
-}
-
-fn is_likely_from(place: &str, is_allowed: bool) -> bool {
-    is_allowed || place == "*"
-}
-
-fn shut_by(
-    answer: &str,
-    name: &str,
-    groups: &[&str],
-    is_from: impl Fn(&str, bool) -> bool,
-) -> Option<&'static str> {
-    let listed = |list: &'static str| {
-        let lines = answer
-            .lines()
-            .filter_map(move |line| line.strip_prefix(list));
-        let lines = lines.filter(|rest| rest.starts_with(' '));
-        lines.flat_map(str::split_whitespace).collect::<Vec<_>>()
-    };
-    let is_met = |pattern: &str, text: &str| fits(pattern.as_bytes(), text.as_bytes());
-    let is_user = |pattern: &&str, is_allowed: bool| match pattern.rsplit_once('@') {
-        Some((user, place)) => is_met(user, name) && is_from(place, is_allowed),
-        None => is_met(pattern, name),
-    };
-    let is_group = |pattern: &&str| groups.iter().any(|group| is_met(pattern, group));
-    if listed("denyusers")
-        .iter()
-        .any(|pattern| is_user(pattern, false))
-    {
-        return Some("denyusers");
-    }
-    let users = listed("allowusers");
-    if !users.is_empty() && !users.iter().any(|pattern| is_user(pattern, true)) {
-        return Some("allowusers");
-    }
-    if listed("denygroups").iter().any(is_group) {
-        return Some("denygroups");
-    }
-    let allowed = listed("allowgroups");
-    (!allowed.is_empty() && !allowed.iter().any(is_group)).then_some("allowgroups")
 }
 
 fn accepted(setup: &Setup<'_>, trial: Option<&Trial>) -> Result<(), Fault> {

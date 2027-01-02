@@ -2,6 +2,7 @@ use std::fmt;
 use std::net::IpAddr;
 
 use keel::setup::{Fault, Setup, TempPath};
+use keel_hosting_access::rules::fits;
 
 use super::DROP_IN;
 
@@ -362,18 +363,6 @@ fn lies_in(address: IpAddr, net: &str, bits: &str) -> bool {
         _ => return false,
     };
     bits <= width && differ.checked_shr(width - bits).unwrap_or(0) == 0
-}
-
-pub(super) fn fits(pattern: &[u8], text: &[u8]) -> bool {
-    match (pattern, text) {
-        ([], []) => true,
-        ([b'*', rest @ ..], _) => {
-            fits(rest, text) || matches!(text, [_, after @ ..] if fits(pattern, after))
-        }
-        ([b'?', rest @ ..], [_, after @ ..]) => fits(rest, after),
-        ([wanted, rest @ ..], [found, after @ ..]) => wanted == found && fits(rest, after),
-        _ => false,
-    }
 }
 
 fn words_of(line: &str) -> Vec<String> {

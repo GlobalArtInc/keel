@@ -273,7 +273,7 @@ mod privileged {
             + if cfg!(feature = "containers") { 38 } else { 0 }
             + if cfg!(feature = "guard") { 5 } else { 0 }
             + if cfg!(feature = "vm") { 30 } else { 0 }
-            + if cfg!(feature = "access") { 7 } else { 0 };
+            + if cfg!(feature = "access") { 9 } else { 0 };
         assert!(
             text.contains(&format!("operations={operations} templates={templates}")),
             "{text}"
@@ -335,9 +335,10 @@ mod privileged {
 
     #[cfg(feature = "access")]
     #[test]
-    fn the_agent_keeps_schedules_for_a_policy_with_their_class_alone_and_logs_no_command() {
+    fn the_agent_keeps_schedules_and_keys_for_a_policy_with_their_classes_alone_and_logs_neither() {
         const PRODUCTS: &str = "  products:\n";
-        for (classes, is_granted) in [("{}", false), ("{ schedule: { memory_mb: 512 } }", true)] {
+        const BOTH: &str = "{ schedule: { memory_mb: 512 }, access: { shell: allow } }";
+        for (classes, is_granted) in [("{}", false), (BOTH, true)] {
             let tree = Tree::new();
             let policy = fs::read_to_string(tree.path("agent.yaml")).expect("the policy");
             let section = format!("{PRODUCTS}    panel: {{ names: bare, classes: {classes} }}\n");
@@ -370,7 +371,7 @@ mod privileged {
             let mut reader = BufReader::new(&stream);
             let mut exchange = |op: &str, args: &str| {
                 let request = format!(
-                    r#"{{"id":1,"op":"hosting.schedule.{op}","actor":{{"login":"alice","level":"admin"}},"request_id":"schedule-{op}","product":"panel","args":{args}}}"#
+                    r#"{{"id":1,"op":"hosting.{op}","actor":{{"login":"alice","level":"admin"}},"request_id":"of-{op}","product":"panel","args":{args}}}"#
                 );
                 (&stream)
                     .write_all(format!("{request}\n").as_bytes())
@@ -379,19 +380,32 @@ mod privileged {
                 reader.read_line(&mut answer).expect("the answer is read");
                 answer
             };
-            let looked = exchange("look", "{}");
-            let put = exchange(
-                "put",
-                r#"{"account":"root","closed":false,"tasks":[{"id":"01J9Q3W6B1R8N5X2K4T7M0V9Z1","enabled":true,"kind":"command","command":"dump -phunter2","schedule":"0 3 * * *","timezone":"Europe/Budapest","runSeconds":60}]}"#,
-            );
+            let looked = [
+                exchange("schedule.look", "{}"),
+                exchange("access.look", "{}"),
+            ];
+            let put = [
+                exchange(
+                    "schedule.put",
+                    r#"{"account":"root","closed":false,"tasks":[{"id":"01J9Q3W6B1R8N5X2K4T7M0V9Z1","enabled":true,"kind":"command","command":"dump -phunter2","schedule":"0 3 * * *","timezone":"Europe/Budapest","runSeconds":60}]}"#,
+                ),
+                exchange(
+                    "access.put",
+                    r#"{"account":"root","over":null,"closed":false,"shell":false,"keys":[{"id":"01J9Q3W6B1R8N5X2K4T7M0V9Z1","key":"ssh-ed25519 hunter2"}]}"#,
+                ),
+            ];
             child.kill().expect("the agent is stopped");
             child.wait().expect("the agent is reaped");
             let policy = r#""key":"host.error.policy""#;
-            assert_eq!(looked.contains(r#""accounts":["#), is_granted, "{looked}");
-            assert_eq!(looked.contains(policy), !is_granted, "{looked}");
-            assert!(put.contains(policy), "{put}");
+            for looked in looked {
+                assert_eq!(looked.contains(r#""accounts":["#), is_granted, "{looked}");
+                assert_eq!(looked.contains(policy), !is_granted, "{looked}");
+            }
+            for put in put {
+                assert!(put.contains(policy), "{put}");
+            }
             let text = fs::read_to_string(&log).expect("the log");
-            assert!(text.contains("schedule-put"), "{text}");
+            assert!(text.contains("of-access.put"), "{text}");
             assert!(!text.contains("hunter2"), "{text}");
         }
     }

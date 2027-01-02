@@ -114,6 +114,7 @@ impl Room {
             (GROUPADD, GROUPADD_SCRIPT),
             (GPASSWD, GPASSWD_SCRIPT),
             ("getent", "exit 2"),
+            ("id", "cat \"$here/groups-of-root\""),
             ("ss", "cat \"$here/listens\""),
             ("sudo", SUDO_SCRIPT),
         ] {
@@ -135,6 +136,7 @@ impl Room {
             &format!("listenaddress {address}\npermitrootlogin without-password\n"),
         );
         room.put("package", "installed\n");
+        room.put("groups-of-root", "root\0");
         for (name, value) in [
             (
                 "ssh.service.EnvironmentFiles",
@@ -516,6 +518,80 @@ fn a_session_of_root_is_not_followed_by_files_that_shut_root_out() {
         assert!(said.iter().any(|line| line.ends_with(note)), "{said:?}");
         room.comes_from("0", connection);
         assert_eq!(room.run(None).unwrap(), ["nothing to change"]);
+    }
+}
+
+#[test]
+fn a_session_of_root_is_not_followed_by_files_that_leave_root_no_way_in() {
+    const KEY: &str = "ssh-ed25519 AAAA root@here\n";
+    const FORCED: &str = "no-pty,command=\"echo Please log in as debian\" ssh-rsa AAAA\n";
+    let with = |login: &str, passwords: &str, methods: &str| {
+        format!(
+            "permitrootlogin {login}\npasswordauthentication {passwords}\npubkeyauthentication yes\nauthenticationmethods {methods}\nauthorizedkeysfile .ssh/authorized_keys %h/.ssh/other\n"
+        )
+    };
+    let by_key = with("without-password", "yes", "any");
+    let by_password = with("yes", "yes", "any");
+    let by_both = with("yes", "yes", "publickey,password");
+    let by_group = by_key.clone() + "allowgroups admins\nallowgroups keel-panel-clients\n";
+    let elsewhere = by_key.clone() + "authorizedkeyscommand /usr/bin/keys\n";
+    for (files, keys, password, groups, reason) in [
+        (&by_key, KEY, "*", "root\0", None),
+        (&by_key, "", "$y$", "root\0", Some("no key they take")),
+        (&by_key, FORCED, "$y$", "root\0", Some("no key they take")),
+        (&by_key, "# ssh-rsa AAAA\n", "*", "root\0", Some("no key")),
+        (&elsewhere, "", "*", "root\0", None),
+        (&by_password, "", "$y$", "root\0", None),
+        (
+            &by_password,
+            "",
+            "*",
+            "root\0",
+            Some("no key and no password"),
+        ),
+        (&by_both, KEY, "!", "root\0", Some("no key and no password")),
+        (&by_both, KEY, "$y$", "root\0", None),
+        (&by_group, KEY, "*", "root\0admins\0", None),
+        (
+            &by_group,
+            KEY,
+            "*",
+            "root\0",
+            Some("say allowgroups admins, allowgroups"),
+        ),
+        (
+            &by_group,
+            KEY,
+            "*",
+            "",
+            Some("nobody knows the groups of root"),
+        ),
+    ] {
+        let room = Room::new();
+        room.comes_from("0", "10.0.0.1 40000 10.0.0.2 22");
+        let answer = room.read("answer");
+        room.put(
+            "answer",
+            &answer.replace("permitrootlogin without-password\n", files),
+        );
+        room.put("root/.ssh/authorized_keys", keys);
+        room.put(
+            "etc/shadow",
+            &format!("root:{password}:20000:0:99999:7:::\n"),
+        );
+        room.put("groups-of-root", groups);
+        if groups.is_empty() {
+            fs::remove_file(room.path("groups-of-root")).unwrap();
+        }
+        match reason {
+            None => assert!(room.run(None).is_ok(), "{files}{keys}{password}"),
+            Some(reason) => {
+                let (key, detail) = room.refusal(None);
+                assert_eq!(key, "ssh_root", "{detail}");
+                assert!(detail.contains(reason), "{detail}");
+                assert!(!room.has(DROP_IN) && !room.has("log"), "{detail}");
+            }
+        }
     }
 }
 

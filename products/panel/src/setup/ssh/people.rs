@@ -4,29 +4,16 @@ use std::time::Duration;
 
 use keel::agent::Policy;
 use keel::setup::{Fault, Setup};
+use keel_hosting_access::rules;
 
 use super::{CLIENTS, PRODUCT, SHELL};
 
 const USERS: &str = "/etc/passwd";
 const GROUPS: &str = "/etc/group";
 const GETENT: &str = "getent";
-const SUDO: &str = "sudo";
 const UNKNOWN_NAME: i32 = 2;
 const FOR_A_QUESTION: Duration = Duration::from_secs(20);
 const NO_SHELLS: [&str; 2] = ["nologin", "false"];
-const OF_ADMINISTRATORS: [&str; 11] = [
-    "adm",
-    "admin",
-    "disk",
-    "docker",
-    "incus-admin",
-    "libvirt",
-    "lxd",
-    "root",
-    "shadow",
-    "sudo",
-    "wheel",
-];
 
 #[derive(Debug)]
 pub(super) struct Account {
@@ -94,7 +81,7 @@ impl People {
                     "has a shell and the home {home}, which the panel does not give"
                 )));
             }
-            may_command(setup, &account.name)
+            rules::may_command(setup, &account.name)
         })?;
         Ok(people)
     }
@@ -132,6 +119,11 @@ impl People {
     pub(super) fn groups_by_name(&self, name: &str) -> Vec<&str> {
         let account = self.accounts.iter().find(|account| account.name == name);
         account.map_or_else(Vec::new, |account| self.groups(account))
+    }
+
+    pub(super) fn home_of(&self, name: &str) -> Option<String> {
+        let account = self.accounts.iter().find(|account| account.name == name);
+        account.map(|account| account.home.display().to_string())
     }
 
     fn administers(&self, account: &Account) -> Option<&str> {
@@ -180,24 +172,6 @@ impl People {
     }
 }
 
-fn may_command(setup: &Setup<'_>, name: &str) -> Result<Option<String>, Fault> {
-    if !setup.has(SUDO) {
-        return Ok(None);
-    }
-    let answer = setup.ask(SUDO, &["-n", "-l", "-U", name], FOR_A_QUESTION)?;
-    let refusal = format!("User {name} is not allowed to run sudo on ");
-    let mut lines = answer.out.trim().lines();
-    let first = lines.next().unwrap_or_default();
-    Ok(
-        match first.starts_with(&refusal) && lines.next().is_none() {
-            true => None,
-            false => {
-                Some("may run commands by sudo, or sudo does not say that it may not".to_owned())
-            }
-        },
-    )
-}
-
 fn foreign_member(name: &str, group: &str) -> Fault {
     Fault::refused(
         "foreign_member",
@@ -221,7 +195,7 @@ fn is_plain(name: &str) -> Result<(), Fault> {
 }
 
 fn is_of_administrators(group: &Group) -> bool {
-    group.number == 0 || OF_ADMINISTRATORS.contains(&group.name.as_str())
+    rules::is_group_of_administrators(&group.name, group.number)
 }
 
 fn holds(group: &Group, account: &Account) -> bool {
