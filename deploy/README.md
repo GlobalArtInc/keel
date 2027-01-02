@@ -1267,7 +1267,7 @@ made with `--listen 127.0.0.1:1500`.
   user turns into a link is followed at login with that user's rights; a mail domain for a name
   with no zone on this host needs no proof of control; a zone inside another account's zone; the
   template variables the agent takes from the kernel unchecked.
-- The terminal and VNC of the panel, and a sweep of the transfer files a crash leaves behind.
+- The terminal and VNC of the panel.
 - A bound on the owner of a placement: a finding of the M4 security review recorded without a
   fix. The other finding, the plain `http://` channel and the head that never expired, is closed
   by the https-only channel and the `expires_at` of the head.

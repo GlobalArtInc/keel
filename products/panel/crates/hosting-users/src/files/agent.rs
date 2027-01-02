@@ -26,6 +26,9 @@ const OP_READ: &str = "host.home.read";
 const OP_WRITE: &str = "host.home.write";
 const TRANSFER_ROOT: &str = "transfer";
 const STAGED_PREFIX: &str = "keel-panel-";
+pub(super) const DOWNLOADED: &str = "download";
+pub(super) const UPLOADED: &str = "upload";
+pub(super) const PAGE: &str = "page";
 const STAGED_MODE: u32 = 0o600;
 const OCTET_STREAM: &str = "application/octet-stream";
 const OUTSIDE: &str = "hosting.file.error.outside";
@@ -130,6 +133,15 @@ impl Home {
             .map_err(|error| field.remap(error))
     }
 
+    async fn copy(&self, name: &str, args: Value, path: &str) -> Result<()> {
+        self.host
+            .on(self.origin.clone())
+            .long_op::<_, Value>(name, &args)
+            .await
+            .map(drop)
+            .map_err(|error| Blame::path(path).remap(error))
+    }
+
     pub(crate) async fn list(&self, path: &str) -> Result<Listing> {
         let listed: Listed = self
             .op(
@@ -215,7 +227,7 @@ impl Home {
         if listing.entries.iter().any(|entry| entry.name == page.name) {
             return Ok(());
         }
-        let staged = staged_name("page");
+        let staged = staged_name(PAGE);
         stage(config, &staged, &page.content).await?;
         self.write(config, &format!("{dir}/{}", page.name), &staged)
             .await
@@ -260,31 +272,26 @@ impl Home {
         path: &str,
         staged: &str,
     ) -> Result<()> {
-        let written: Result<Value> = self
-            .op(
-                OP_WRITE,
-                json!({ "user": self.user, "path": path, "source": Dest::new(TRANSFER_ROOT, staged) }),
-                Blame::path(path),
-            )
-            .await;
+        let source = Dest::new(TRANSFER_ROOT, staged);
+        let args = json!({ "user": self.user, "path": path, "source": source });
+        let written = self.copy(OP_WRITE, args, path).await;
         discard(&config.transfer_path(staged)).await;
-        written.map(drop)
+        written
     }
 
     pub(crate) async fn download(&self, config: &HostingConfig, path: &str) -> Result<Download> {
-        let staged = staged_name("download");
-        let _: Value = self
-            .op(
-                OP_READ,
-                json!({ "user": self.user, "path": path, "dest": Dest::new(TRANSFER_ROOT, &staged) }),
-                Blame::path(path),
-            )
-            .await?;
+        let staged = staged_name(DOWNLOADED);
+        let dest = Dest::new(TRANSFER_ROOT, &staged);
+        let args = json!({ "user": self.user, "path": path, "dest": dest });
         let local = config.transfer_path(&staged);
-        let file = File::open(&local).await;
+        let file = match self.copy(OP_READ, args, path).await {
+            Ok(()) => File::open(&local)
+                .await
+                .map_err(|error| transfer_error(&local, error)),
+            Err(error) => Err(error),
+        };
         discard(&local).await;
-        let file = file.map_err(|error| transfer_error(&local, error))?;
-        Ok(Download::new(filename(path), OCTET_STREAM, body(file)))
+        Ok(Download::new(filename(path), OCTET_STREAM, body(file?)))
     }
 }
 
@@ -301,6 +308,11 @@ fn levels(path: &str) -> Result<Vec<&str>> {
 
 pub(crate) fn staged_name(kind: &str) -> String {
     format!("{STAGED_PREFIX}{kind}-{}", Id::generate())
+}
+
+pub(super) fn staged_kind(name: &str) -> Option<&str> {
+    let (kind, id) = name.strip_prefix(STAGED_PREFIX)?.rsplit_once('-')?;
+    id.parse::<Id>().ok().map(|_| kind)
 }
 
 pub(crate) async fn stage(config: &HostingConfig, name: &str, bytes: &[u8]) -> Result<()> {
@@ -329,7 +341,15 @@ pub(crate) async fn unstage(config: &HostingConfig, name: &str) {
 }
 
 async fn discard(path: &Path) {
-    let _ = fs::remove_file(path).await;
+    if let Err(error) = fs::remove_file(path).await
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            file = %path.display(),
+            error = %error,
+            "a staged file could not be removed from the transfer directory; it is tried again later"
+        );
+    }
 }
 
 fn transfer_error(path: &Path, error: io::Error) -> KeelError {
@@ -405,6 +425,10 @@ fn detail(error: &KeelError) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use keel::sdk::tokio;
+
     use super::*;
 
     #[test]
@@ -457,6 +481,44 @@ mod tests {
         assert_eq!(filename("site/index.html"), "index.html");
         assert_eq!(filename("site/logs/"), "logs");
         assert_eq!(filename(""), "download");
-        assert!(staged_name("upload").starts_with("keel-panel-upload-"));
+        assert!(staged_name(UPLOADED).starts_with("keel-panel-upload-"));
+    }
+
+    struct Agent {
+        transfer: PathBuf,
+    }
+
+    #[async_trait]
+    impl HostExecutor for Agent {
+        async fn execute(&self, _origin: &Origin, op: &str, _args: Value) -> Result<Value> {
+            panic!("{op} is given up before its copy ends");
+        }
+
+        async fn execute_long(&self, _origin: &Origin, op: &str, args: Value) -> Result<Value> {
+            if op == OP_READ {
+                let staged = args["dest"]["name"].as_str().unwrap();
+                std::fs::write(self.transfer.join(staged), "hello").unwrap();
+            }
+            Err(KeelError::unavailable("host.error.unreachable"))
+        }
+    }
+
+    #[tokio::test(crate = "keel::sdk::tokio")]
+    async fn a_copy_is_waited_for_to_its_end_and_leaves_nothing_staged_when_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = HostingConfig {
+            transfer_dir: dir.path().display().to_string(),
+        };
+        let agent = Agent {
+            transfer: dir.path().to_owned(),
+        };
+        let origin = Origin::installation(PRODUCT, "r");
+        let home = Home::new(Arc::new(agent), origin, "hp_a");
+        let failed = home.download(&config, "big").await.err().unwrap();
+        assert_eq!(failed.key(), "host.error.unreachable");
+        let staged = staged_name(UPLOADED);
+        stage(&config, &staged, b"hello").await.unwrap();
+        home.write(&config, "big", &staged).await.unwrap_err();
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 }

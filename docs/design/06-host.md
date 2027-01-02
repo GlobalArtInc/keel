@@ -159,7 +159,8 @@ Everything that follows in this document is the host policy.
   default. The copies of databases, `host.postgres.dump`, `host.postgres.import` and the statements
   `dump` and `import` of `mariadb.exec`, are waited for 25 hours instead, longer than any limit
   `agent.yaml` accepts: the agent ends them at its own limit and answers, and a client that gave up
-  earlier would report a failure of a copy that still runs. A product operation that takes as long
+  earlier would report a failure of a copy that still runs. So are `host.home.read` and
+  `host.home.write` of the file manager. A product operation that takes as long
   as its data is large, the packing and unpacking of a site among them, is asked for with
   `Host::long_op`, which waits the same, and bounds itself on the agent by
   `AgentScope::timeout(<tool>)`, the limit of that tool in `agent.yaml`. An agent that stops closes the connection,
@@ -817,6 +818,14 @@ A refusal is `host.error.no_space`, its detail the sizes in the words of `keel_t
 and the staged part is removed. The file manager reads the two numbers back and answers
 `hosting.file.error.too_large` with `path`, `size` and `limit`, both in whole mebibytes.
 
+The file manager removes a staged file when the operation on it has ended, well or not. A caller that
+left, or a panel that stopped, cannot, so `hosting-users` looks through the directory when it starts
+and every minute after that. It removes a `keel-panel-download-<id>` last written more than 5 minutes
+ago, since a download is opened as soon as the agent has answered and only then sent, and a
+`keel-panel-upload-<id>` or `keel-panel-page-<id>` older than 48 hours, longer than the 25 hours an
+operation on it is waited for. It touches no other name: a part the agent still writes is called
+`.keel-panel-download-<id>.tmp`, and a copy of a site has the name of an archive.
+
 ### Jobs
 
 Work that takes longer than an answer, such as the copy of a disk or the move of a machine, runs as
@@ -1141,8 +1150,9 @@ own, which a timeout kills whole, and account lookups go through `getent` as a p
 build is not tied to the C library's name service. A service name starting with `-` never reaches
 `systemctl`. What waits for what is in "Locks and the answer limit".
 
-An agent killed in the middle of a dump leaves the temporary, as large as the database, which no
-operation lists or removes. So a starting agent looks through the root `dumps`, once it holds its
+An agent killed in the middle of a dump or a download leaves the temporary, as large as the database
+or the file, which no operation lists or removes. So a starting agent looks through the roots `dumps`
+and `transfer`, once it holds its
 socket and before it takes a request, when no agent writes there. It removes the regular files named
 `.<name>.tmp` with `<name>` under the `drop_in_prefix` of a product, of its own uid or the kernel's
 and of the mode `0600` it makes them with, follows no link, names each in its journal and touches no

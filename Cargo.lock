@@ -3206,6 +3206,7 @@ dependencies = [
  "keel",
  "keel-host",
  "keel-system",
+ "tempfile",
  "tracing",
 ]
 

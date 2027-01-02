@@ -1562,11 +1562,11 @@ fn the_socket_is_bound_again_when_it_disappears() {
 }
 
 #[test]
-fn a_starting_agent_removes_only_the_dumps_an_agent_left_unfinished() {
+fn a_starting_agent_removes_only_the_dumps_and_downloads_an_agent_left_unfinished() {
     let dir = Site::tree();
     let root = dir.path().to_owned();
     let policy = format!(
-        "policy:\n  file_roots: {{ dumps: {root}/dumps, zones: {root}/zones }}\n  products:\n    panel: {{ drop_in_prefix: keel-panel- }}\n",
+        "policy:\n  file_roots: {{ dumps: {root}/dumps, transfer: {root}/transfer, zones: {root}/zones }}\n  products:\n    panel: {{ drop_in_prefix: keel-panel- }}\n",
         root = root.display()
     );
     let plant = |name: &str, mode: u32| {
@@ -1579,6 +1579,7 @@ fn a_starting_agent_removes_only_the_dumps_an_agent_left_unfinished() {
     let cut = [
         "dumps/.keel-panel-1-0.sql.tmp",
         "dumps/.keel-panel-1-pg0.dump.tmp",
+        "transfer/.keel-panel-download-1.tmp",
     ];
     let gone = cut.map(|name| plant(name, 0o600));
     let mut kept = [
@@ -1587,6 +1588,8 @@ fn a_starting_agent_removes_only_the_dumps_an_agent_left_unfinished() {
         "dumps/.keel-other-1.sql.tmp",
         "dumps/.keel-panel-.tmp",
         "zones/.keel-panel-1-0.sql.tmp",
+        "transfer/keel-panel-download-1",
+        "transfer/keel-panel-upload-1",
     ]
     .map(|name| plant(name, 0o600))
     .to_vec();
