@@ -774,6 +774,51 @@ async fn a_restore_names_the_databases_of_the_backup_the_user_has_no_working_one
 }
 
 #[tokio::test]
+async fn a_restore_names_the_mailboxes_of_the_backup_the_panel_has_no_more() {
+    let site = Site::new();
+    let harness = panel(&site, None).await;
+    let (site_id, _) = hosted(&harness, &site).await;
+    let domain = domain_of_a1(&harness, DOMAIN).await;
+    state_is(&harness, "hosting_mail_domain", &domain, "active").await;
+    for local in ["info", "orders"] {
+        let asked = json!({ "domain": domain, "local": local, "password": PASSWORD });
+        let mailbox = created(&harness, "hosting.mail.mailbox.create", asked).await;
+        state_is(&harness, "hosting_mailbox", &mailbox, "active").await;
+        let maildir = site.path("maildirs").join(format!("keel-panel-{mailbox}"));
+        fs::create_dir_all(maildir.join("Maildir/cur")).expect("a maildir");
+    }
+    let orders = format!("orders@{DOMAIN}");
+    let backup = backed_up(&harness, &site_id).await;
+    assert_eq!(backup["mailboxes"], json!([ADDRESS, orders]), "{backup}");
+    let pick = json!({ "id": backup["id"] });
+    let gone = format!("DELETE FROM hosting_mailbox WHERE address = '{orders}'");
+    execute(&harness, &gone).await;
+
+    let preview = harness
+        .call(Who::A1, "hosting.backup.preview", pick.clone())
+        .await;
+    let banner = data(&preview)["banner"].as_str().expect("a banner");
+    assert!(
+        banner.contains(&orders) && !banner.contains(ADDRESS),
+        "{banner}"
+    );
+
+    let reply = harness
+        .call(Who::A1, "hosting.backup.restore", pick.clone())
+        .await;
+    let restored = finished(&harness, &reply).await;
+    assert_eq!(restored["mailboxes"], json!([ADDRESS]), "{restored}");
+    let task = json!({ "id": data(&reply)["task"]["id"] });
+    let task = harness.call(Who::A1, "task.get", task).await;
+    let log = data(&task)["logTail"].to_string();
+    for (address, is_named) in [(ADDRESS, false), (orders.as_str(), true)] {
+        let line = format!("skipped the mailbox {address}: ");
+        assert_eq!(log.contains(&line), is_named, "{address}: {log}");
+    }
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_backup_cut_by_a_restart_becomes_an_error_that_can_be_deleted() {
     let site = Site::new();
     let harness = panel(&site, None).await;

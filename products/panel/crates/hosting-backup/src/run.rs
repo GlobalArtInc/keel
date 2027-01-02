@@ -65,9 +65,11 @@ const DATABASE_NOT_WORKING: &str =
 const HELD_BY_ANOTHER: &str =
     "a newer copy of another site of the same user has it, and it has not come back from there yet";
 const ALREADY_BACK: &str = "an earlier restore already brought it back, so it is left as it is";
+const MAILBOX_GONE: &str = "the mail domain of the site has no mailbox of that address now; create it first and restore again";
 const DUMP_MISSING: &str = "the archive holds no dump of it";
 const FOREIGN: &str = "the copy was made by another server";
 const MARIADB_KIND: &str = "database";
+const MAILBOX_KIND: &str = "mailbox";
 const POSTGRES_KIND: &str = "PostgreSQL database";
 pub(crate) const DROPPED: &str = "hosting.backup.error.dropped";
 pub(crate) const INTERRUPTED: &str = "hosting.backup.error.interrupted";
@@ -166,10 +168,7 @@ pub(crate) async fn take<P>(call: &Call<P>, site: &Id, scheduled: bool) -> Resul
     postgres.retain(|database| database.barred.is_none());
     refuse_paused(call, &on_this_host(&databases, &postgres))?;
     let elsewhere = lookup.elsewhere(db, &target.account, &target.user).await?;
-    let mailboxes = call
-        .require::<dyn Mailboxes>()?
-        .of_domain(db, &target.account, &view.domain)
-        .await?;
+    let mailboxes = mailboxes_of(call, &target.account, &view.domain).await?;
     let clock = call.require::<dyn Clock>()?;
     let now = clock.now();
     let id = Id::generate().to_string();
@@ -394,32 +393,45 @@ fn site_id_of(row: &backup::Model) -> Result<Id> {
         .map_err(|_| KeelError::internal(SITE_ROW).param("site", row.site_id.as_str()))
 }
 
-pub(crate) async fn not_coming_back<P>(call: &Call<P>, row: &backup::Model) -> Result<Vec<String>> {
-    if row.databases.0.is_empty() && row.postgres.0.is_empty() {
-        return Ok(Vec::new());
+#[derive(Default)]
+pub(crate) struct Missing {
+    pub(crate) databases: Vec<String>,
+    pub(crate) mailboxes: Vec<String>,
+}
+
+pub(crate) async fn not_coming_back<P>(call: &Call<P>, row: &backup::Model) -> Result<Missing> {
+    if row.databases.0.is_empty() && row.postgres.0.is_empty() && row.mailboxes.0.is_empty() {
+        return Ok(Missing::default());
     }
     let site = site_id_of(row)?;
     let found = match site_of(call, &site).await {
-        Ok(view) => target(call, &view).await,
+        Ok(view) => target(call, &view).await.map(|target| (view, target)),
         Err(error) => Err(error),
     };
-    let target = match found {
-        Ok(target) => target,
-        Err(error) if error.code() == ErrorCode::NotFound => return Ok(Vec::new()),
+    let (view, target) = match found {
+        Ok(found) => found,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(Missing::default()),
         Err(error) => return Err(error),
     };
     let db = call.db();
+    let mailboxes = mailboxes_of(call, &target.account, &view.domain).await?;
     let lookup = call.require::<dyn Databases>()?;
     let held = lookup.of_user(db, &target.account, &target.user).await?;
     let postgres = lookup
         .postgres_of_user(db, &target.account, &target.user)
         .await?;
-    Ok(unrestorable(
-        &row.databases.0,
-        &held,
-        &row.postgres.0,
-        &postgres,
-    ))
+    Ok(Missing {
+        databases: unrestorable(&row.databases.0, &held, &row.postgres.0, &postgres),
+        mailboxes: without_mailbox(&row.mailboxes.0, &mailboxes)
+            .cloned()
+            .collect(),
+    })
+}
+
+async fn mailboxes_of<P>(call: &Call<P>, account: &Id, domain: &str) -> Result<Vec<Mailbox>> {
+    call.require::<dyn Mailboxes>()?
+        .of_domain(call.db(), account, domain)
+        .await
 }
 
 pub(crate) async fn queue_restore<P>(call: &Call<P>, id: &Id) -> Result<TaskRef> {
@@ -519,13 +531,12 @@ async fn aimed<P>(
     postgres
         .retain(|database| database.barred.is_none() && wanted.postgres.contains(&database.name));
     refuse_paused(call, &on_this_host(&databases, &postgres))?;
-    let mailboxes: Vec<Mailbox> = call
-        .require::<dyn Mailboxes>()?
-        .of_domain(db, &target.account, &view.domain)
-        .await?
-        .into_iter()
-        .filter(|mailbox| row.mailboxes.0.contains(&mailbox.address))
-        .collect();
+    let mut mailboxes = mailboxes_of(call, &target.account, &view.domain).await?;
+    passed.extend(
+        without_mailbox(&row.mailboxes.0, &mailboxes)
+            .map(|address| skipped(MAILBOX_KIND, address, MAILBOX_GONE)),
+    );
+    mailboxes.retain(|mailbox| row.mailboxes.0.contains(&mailbox.address));
     let run = Id::generate().to_string();
     Ok(Aim {
         account: target.account,
@@ -1114,8 +1125,17 @@ fn left_out(contents: &Contents) -> Option<String> {
     ))
 }
 
-fn skipped(kind: &str, database: &str, why: &str) -> String {
-    format!("skipped the {kind} {database}: {why}")
+fn skipped(kind: &str, name: &str, why: &str) -> String {
+    format!("skipped the {kind} {name}: {why}")
+}
+
+fn without_mailbox<'a>(
+    wanted: &'a [String],
+    found: &'a [Mailbox],
+) -> impl Iterator<Item = &'a String> {
+    wanted
+        .iter()
+        .filter(|address| found.iter().all(|mailbox| mailbox.address != **address))
 }
 
 fn unworking<'a>(wanted: &'a [String], held: &'a [String]) -> impl Iterator<Item = &'a String> {
