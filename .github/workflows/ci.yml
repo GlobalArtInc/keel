@@ -1056,6 +1056,10 @@ jobs:
       - name: The setup of sshd against the sshd of each
         run: hack/access-stand/run.sh ssh "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/debug/keel"
 
+      - name: The keys of the accounts against the sshd of each
+        if: ${{ !cancelled() }}
+        run: hack/access-stand/run.sh keys "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/debug/keel"
+
   guard-rules:
     name: firewall rules on the kernel of Debian 13
     needs: scope

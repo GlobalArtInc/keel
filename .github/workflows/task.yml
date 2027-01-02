@@ -110,7 +110,7 @@ jobs:
           schedule=false
           if grep -qE '^(hack/access-stand/(run|schedule)\.sh|products/panel/crates/hosting-schedule/src/.*|crates/host-agent/src/(duty\.rs|ops/((extension|leaving|user)\.rs|jobs/.*))|deploy/(agent\.yaml|systemd/keel-privileged\.service))$' <<<"$changed"; then schedule=true; fi
           access=false
-          if grep -qE '^(hack/access-stand/(run|ssh)\.sh|deploy/uninstall\.sh|crates/keel/src/setup\.rs|products/panel/src/setup/(mod\.rs|ssh(\.rs|/.*)))$' <<<"$changed"; then access=true; fi
+          if grep -qE '^(hack/access-stand/(run|ssh|keys)\.sh|deploy/uninstall\.sh|crates/keel/src/setup\.rs|products/panel/src/setup/(mod\.rs|ssh(\.rs|/.*))|products/panel/crates/hosting-access/src/(agent/.*|rules\.rs|keel-panel-access\.conf)|crates/host-agent/src/(duty\.rs|ops/(leaving|user)\.rs))$' <<<"$changed"; then access=true; fi
           kernel_snapshots=false
           if [[ " $crates " == *" keel-kernel "* || " $crates " == *" keel-types "* ]]; then kernel_snapshots=true; fi
           snapshots=$(jq -r --arg crates "$crates" '
@@ -659,6 +659,10 @@ jobs:
 
       - name: The setup of sshd against the sshd of each
         run: hack/access-stand/run.sh ssh "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/debug/keel"
+
+      - name: The keys of the accounts against the sshd of each
+        if: ${{ !cancelled() }}
+        run: hack/access-stand/run.sh keys "${CARGO_TARGET_DIR:-target}/x86_64-unknown-linux-musl/debug/keel"
 
   guard-rules:
     name: firewall rules on the kernel of Debian 13
