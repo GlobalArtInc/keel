@@ -1506,6 +1506,13 @@ carry is an error of usage that lists the known ones.
 With an `agent.yaml` that cannot be read nobody knows whose sections it has, so every product, or every
 named one, is asked without a scope. The same goes for `bare` and `ready` where an `agent.yaml` was
 left behind and there is no account `keel`. A named product that has no checks says so in its row `checks`.
+
+The `agent.yaml` of a panel has the sections of products nobody turned on. So without `--product`, at
+`start` and `running` on a server without a `node.yaml`, the command has `/opt/keel/bin/current ctl
+keel.product.list` tell which products are enabled, for 4 seconds at most, and leaves out one that is not:
+its row `checks` says so. When the service does not answer, every product with its class is asked. A
+product of a node is on as soon as `agent.yaml` grants its class.
+
 `holds` is about the whole node: it asks every product whatever `--product` names, or a node would
 pass for empty while another product still keeps something on it.
 

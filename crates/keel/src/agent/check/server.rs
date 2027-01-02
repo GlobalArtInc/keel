@@ -141,7 +141,7 @@ pub(super) fn systemd(host: &Host) -> AgentCheck {
 
 pub(super) async fn clock(host: &Host) -> AgentCheck {
     let args = ["show", "--property=NTPSynchronized", "--value"];
-    match told(&host.timedatectl, &args).await {
+    match told(&host.timedatectl, &args, COMMAND_LIMIT).await {
         Ok((true, answer)) if answer == "yes" => AgentCheck::ok(CLOCK, "the clock is synchronized"),
         Ok((true, answer)) if answer == "no" => {
             AgentCheck::warn(CLOCK, "the clock is not synchronized with a time server")
@@ -186,7 +186,7 @@ pub(super) async fn units(host: &Host, node: Option<&Node>) -> AgentCheck {
 
 async fn works(host: &Host, unit: &str, findings: &mut Findings) -> bool {
     for (verb, expected) in [("is-enabled", "enabled"), ("is-active", "active")] {
-        match told(&host.systemctl, &[verb, unit]).await {
+        match told(&host.systemctl, &[verb, unit], COMMAND_LIMIT).await {
             Ok((true, _)) => {}
             Ok((false, state)) if state.is_empty() => {
                 findings.fail(format!("{unit} is not {expected}"));
@@ -262,7 +262,7 @@ pub(super) async fn jobs(host: &Host) -> AgentCheck {
         "--no-pager",
         "keel-job-*.service",
     ];
-    let listed = match told(&host.systemctl, &args).await {
+    let listed = match told(&host.systemctl, &args, COMMAND_LIMIT).await {
         Ok((true, listed)) => listed,
         Ok((false, answer)) => {
             return AgentCheck::warn(JOBS, format!("systemd did not name the jobs: {answer}"));
@@ -333,21 +333,25 @@ fn directories(dir: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-async fn told(program: &Path, args: &[&str]) -> Result<(bool, String), String> {
+pub(super) async fn told(
+    program: &Path,
+    args: &[&str],
+    limit: Duration,
+) -> Result<(bool, String), String> {
     let output = Command::new(program)
         .args(args)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output();
-    match timeout(COMMAND_LIMIT, output).await {
+    match timeout(limit, output).await {
         Ok(Ok(output)) => Ok((
             output.status.success(),
             String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         )),
         Ok(Err(error)) => Err(format!("{}: {error}", program.display())),
         Err(_) => Err(format!(
-            "{} did not answer within {COMMAND_LIMIT:?}",
+            "{} did not answer within {limit:?}",
             program.display()
         )),
     }
