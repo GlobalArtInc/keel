@@ -140,7 +140,7 @@ def entry(login, *values):
         imap.login(login, os.environ["STAND_PASSWORD"])
         asked = [("SETMETADATA", f'({RING} "{value}")') for value in values]
         for name, what in [*asked, ("GETMETADATA", f"({RING})")]:
-            status, told = imap._simple_command(name, "INBOX", what)
+            status, told = imap._simple_command(name, '""', what)
             if status != "OK":
                 sys.exit(f"{name}: {status} {told}")
         _, lines = imap.response("METADATA")
