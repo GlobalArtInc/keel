@@ -2053,7 +2053,10 @@ start keel-webmail.service
         room.put("postfix.service.active", "");
         room.put("log", "");
         room.run(APPLY).unwrap();
-        assert_eq!(room.read("log"), "reload postfix.service\n");
+        assert_eq!(
+            room.read("log"),
+            "reload postfix.service\ndisable keel-webmail-submit.socket\nstop keel-webmail-submit.socket\nrestart keel-webmail.service\n"
+        );
         assert!(room.path(OWN_FILTER).exists());
     }
 
