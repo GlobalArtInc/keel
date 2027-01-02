@@ -443,7 +443,7 @@ async fn a_release_without_the_package_of_the_server_is_refused_before_anything_
         if installed {
             site.server.package("postgresql", "ii ", "15+248").unwrap();
         }
-        let job = site.install(None).await.unwrap();
+        let job = site.install(Some(vacant())).await.unwrap();
         let refused = site.end(&job).await;
         assert_eq!(refused.1.as_deref(), Some("host.error.unsupported"));
     }
