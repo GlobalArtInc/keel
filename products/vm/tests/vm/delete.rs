@@ -21,7 +21,7 @@ use crate::undo::{LEFT, held_at};
 const DELETE: &str = "vm.machine.delete";
 const PREVIEW: &str = "vm.machine.delete.preview";
 const PROTECT: &str = "vm.machine.protect";
-const PROTECTED: &str = "vm.machine.error.protected";
+pub const PROTECTED: &str = "vm.machine.error.protected";
 const GET: &str = "vm.machine.get";
 const MADE: &str = "create done start -";
 const GONE: &str = "delete done drop -";
@@ -43,7 +43,7 @@ impl Site {
         self.row(&format!("{ADDRESS}'{machine}'")).await
     }
 
-    async fn protects(&self, who: Who, machine: Id, to: &str) -> Reply {
+    pub async fn protects(&self, who: Who, machine: Id, to: &str) -> Reply {
         let params = json!({ "id": machine, "to": to });
         self.stand.panel.call(who, PROTECT, params).await
     }

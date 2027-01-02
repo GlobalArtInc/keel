@@ -14,7 +14,8 @@ use crate::delete::gone;
 use crate::history::{self, Entry, EventKind};
 use crate::numbers::PowerNumbers;
 use crate::operation::{self, OperationKind, row};
-use crate::power::{begun, sent_off, taken};
+use crate::power::{Pick, begun, sent_off, taken};
+use crate::protect::refusal;
 use crate::state::State;
 use crate::{machine, secret};
 
@@ -23,6 +24,21 @@ pub(crate) fn contribution() -> AccountLifecycle {
         .on_suspend(|call: Call<Id>| async move { suspended(&call).await })
         .on_resume(|call: Call<Id>| async move { resumed(&call).await })
         .on_delete(|call: Call<Id>| async move { deleted(&call).await })
+}
+
+pub(crate) async fn refuse_protected(call: Call<Value>) -> Result<()> {
+    if call.task().is_some() {
+        return Ok(());
+    }
+    let Pick { id } = serde_json::from_value(call.params().clone())?;
+    let machines = machine::Entity::find()
+        .filter(machine::Column::AccountId.eq(id.to_string()))
+        .filter(machine::Column::DeletedAt.is_null())
+        .order_by_asc(machine::Column::Id)
+        .lock_exclusive()
+        .all(call.tx()?)
+        .await?;
+    machines.iter().find_map(refusal).map_or(Ok(()), Err)
 }
 
 async fn suspended(call: &Call<Id>) -> Result<()> {
@@ -88,6 +104,9 @@ async fn deleted(call: &Call<Id>) -> Result<()> {
 }
 
 async fn let_go(call: &Call<Id>, machine: &machine::Model, open: Option<row::Model>) -> Result<()> {
+    if let Some(refusal) = refusal(machine) {
+        return Err(refusal);
+    }
     let tx = call.tx()?;
     secret::forget(tx, &machine.number()?).await?;
     let asked_by = &call.principal().id;

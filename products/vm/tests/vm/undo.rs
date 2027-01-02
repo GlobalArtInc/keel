@@ -205,6 +205,29 @@ pub fn held_at_the_facts(node: &FakeNode) -> Held {
     held
 }
 
+pub async fn meet_at_the_machine(
+    panel: &Harness,
+    first: impl Future<Output = Reply>,
+    second: impl Future<Output = Reply>,
+) -> (Reply, Reply) {
+    let holder = panel.db().begin().await.expect("a transaction");
+    let lock = "SELECT id FROM vm_machine FOR UPDATE";
+    holder.execute_unprepared(lock).await.expect("the lock");
+    let (now, turn) = oneshot::channel();
+    let second = async {
+        turn.await.expect("the turn of the call");
+        second.await
+    };
+    let meet = async {
+        waits_at(panel, "vm_machine", "1").await;
+        now.send(()).expect("a call");
+        waits_at(panel, "vm_machine", "2").await;
+        holder.commit().await.expect("the end of the lock");
+    };
+    let (first, second, ()) = tokio::join!(first, second, meet);
+    (first, second)
+}
+
 pub async fn meet_at_the_operation(
     panel: &Harness,
     held: &Held,

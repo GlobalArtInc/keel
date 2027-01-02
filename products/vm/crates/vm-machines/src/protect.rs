@@ -1,13 +1,16 @@
 use keel::prelude::*;
 use keel::sdk::sea_orm::{ActiveModelTrait, Set};
+use keel::sdk::system::AccountSource;
+use keel::types::AccountState;
 
 use crate::close::{DELETED, announce};
 use crate::machine;
 use crate::operation;
 use crate::power::HALF_DELETED;
-use crate::view::reached;
+use crate::view::{not_found, reached};
 
 const PROTECT: &str = "vm.machine.protect";
+const ACCOUNT_DELETING: &str = "keel.account.error.deleting";
 const PROTECTED: &str = "vm.machine.error.protected";
 pub(crate) const CANNOT_PROTECT: &str = "operation || protected";
 pub(crate) const CANNOT_UNPROTECT: &str = "operation || !protected";
@@ -72,6 +75,11 @@ async fn switched(call: &Call<Protect>) -> Result<()> {
     if machine.protected == is_protected {
         return Ok(());
     }
+    if is_protected {
+        let account = machine.account_id.parse();
+        let account = account.map_err(|_| machine.unreadable("account"))?;
+        refuse_deleting(call, tx, account).await?;
+    }
     let machine = machine::ActiveModel {
         id: Set(machine.id),
         protected: Set(is_protected),
@@ -80,4 +88,13 @@ async fn switched(call: &Call<Protect>) -> Result<()> {
     .update(tx)
     .await?;
     announce(call, &machine)
+}
+
+async fn refuse_deleting(call: &Call<Protect>, tx: &Db, account: Id) -> Result<()> {
+    let accounts = call.require::<dyn AccountSource>()?;
+    let found = accounts.by_id(account, tx).await?.ok_or_else(not_found)?;
+    if found.state == AccountState::Deleting {
+        return Err(KeelError::conflict(ACCOUNT_DELETING).param("id", account.to_string()));
+    }
+    Ok(())
 }

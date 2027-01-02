@@ -2,21 +2,23 @@ use std::collections::BTreeSet;
 
 use keel::prelude::*;
 use keel::types::ErrorCode;
-use keel_testkit::{Who, tokio};
+use keel_testkit::{Reply, Who, tokio};
 use keel_vm_agent::hypervisor::{DomainState, Hypervisor, HypervisorError};
 use keel_vm_agent::names::{MACHINE_START, NET_APPLY};
 use keel_vm_agent::testing::{Break, FakeHypervisor, HypervisorCall};
 
 use crate::advance::calls;
 use crate::create::{Site, error};
+use crate::delete::PROTECTED;
 use crate::power::{LIST, START, STOP};
 use crate::run::RUNNING;
 use crate::support::{data, eventually, execute, rows};
-use crate::undo::{GET, held_at, meet_at_the_operation};
+use crate::undo::{GET, held_at, meet_at_the_machine, meet_at_the_operation};
 
 pub const SUSPEND: &str = "keel.account.suspend";
 const RESUME: &str = "keel.account.resume";
 const DELETE: &str = "keel.account.delete";
+const ACCOUNT_DELETING: &str = "keel.account.error.deleting";
 const HELD: &str = "vm.machine.error.held";
 const OUT_OF_SERVICE: &str = "vm.machine.error.out_of_service";
 const SECRETS: &str = "SELECT count(*)::text FROM vm_machine_secret";
@@ -40,11 +42,24 @@ impl Site {
     }
 
     async fn loses_the_account(&self) {
+        data(&self.asks_to_lose_the_account().await);
+        self.has_no_account().await;
+    }
+
+    async fn asks_to_lose_the_account(&self) -> Reply {
         let account = self.stand.panel.fixtures().accounts.a1;
         let params = json!({ "id": account });
-        let reply = self.stand.panel.call(Who::Reseller, DELETE, params).await;
-        data(&reply);
-        self.has_no_account().await;
+        self.stand.panel.call(Who::Reseller, DELETE, params).await
+    }
+
+    async fn is_kept(&self, reply: &Reply) {
+        let refusal = error(reply);
+        let told = (refusal.code, refusal.key.as_str());
+        assert_eq!(told, (ErrorCode::Conflict, PROTECTED));
+        assert_eq!(refusal.params["name"], json!("web"));
+        let account = self.stand.panel.fixtures().accounts.a1;
+        let state = format!("SELECT state FROM keel_account WHERE id = '{account}'");
+        assert_eq!(self.row(&state).await, "active");
     }
 
     async fn has_no_account(&self) {
@@ -388,19 +403,46 @@ async fn a_creation_the_node_has_not_heard_of_goes_with_its_account_at_once() {
 }
 
 #[tokio::test]
-async fn a_suspended_account_is_deleted_as_any_other_and_takes_a_protected_machine_with_it() {
+async fn a_protected_machine_keeps_its_account_and_a_suspended_account_is_deleted_as_any_other() {
     let site = Site::roomy().await;
     let account = site.stand.panel.fixtures().accounts.a1;
     let machine = site.made_powered_off().await;
     site.is_protected(Who::A1, machine, "on").await;
+    let before = site.power(machine).await;
+    site.is_kept(&site.asks_to_lose_the_account().await).await;
+    assert_eq!(site.power(machine).await, before);
+
+    site.is_protected(Who::A1, machine, "off").await;
     site.switches(SUSPEND, account).await;
     let off = "create done net -, stop done off -";
     let kept = format!("stopped stopped | {off} | created,suspended,stopped");
     site.comes_to(machine, &kept).await;
-
     site.loses_the_account().await;
     let end =
         format!("stopped deleted | {off}, delete done drop - | created,suspended,stopped,deleted");
     site.comes_to(machine, &end).await;
     site.is_off_the_node(machine);
+}
+
+#[tokio::test]
+async fn of_a_protection_and_a_deletion_of_the_account_that_meet_the_first_one_wins() {
+    for is_deletion_first in [true, false] {
+        let site = Site::roomy().await;
+        let panel = &site.stand.panel;
+        let machine = site.made_powered_off().await;
+        let deletion = site.asks_to_lose_the_account();
+        let protection = site.protects(Who::A1, machine, "on");
+        if is_deletion_first {
+            let (deleted, refused) = meet_at_the_machine(panel, deletion, protection).await;
+            data(&deleted);
+            let refusal = error(&refused);
+            let told = (refusal.code, refusal.key.as_str());
+            assert_eq!(told, (ErrorCode::Conflict, ACCOUNT_DELETING));
+            site.has_no_account().await;
+        } else {
+            let (protected, refused) = meet_at_the_machine(panel, protection, deletion).await;
+            assert!(protected.error().is_none(), "{:?}", protected.error());
+            site.is_kept(&refused).await;
+        }
+    }
 }
