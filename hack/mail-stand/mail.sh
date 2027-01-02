@@ -324,6 +324,12 @@ is_shut_file() { ! runuser -u "$1" -- head -c 1 "$2"; }
 
 without_sending() {
   awk '/^[^ #]/ { skips = 0 }
+    /^keel-submit-cleanup unix / {
+      if (held != "") print held
+      held = ""
+      skips = 1
+      next
+    }
     /^(submissions|submission) inet / {
       if (held != "") print held
       held = $0

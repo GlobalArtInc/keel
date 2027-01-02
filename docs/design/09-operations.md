@@ -656,14 +656,18 @@ the setup adds none, takes out those of keel and says so with the key `own_submi
 has it in `notes`. That is no refusal: the rest of the mail works and is finished. Postfix ends when it
 cannot take a port of `master.cf`, so the ports are looked at before the file is written.
 
+Beside a filter of the server ("The signer" below) it does the same with the key `own_filter`. keel runs no
+signer there, so nobody would check `From` or count the recipients, and such a door stays shut. When root adds
+the filter later, the next run takes the services out before anything else. They come back with the first run
+after the filter is gone.
+
 The setup leaves a mark in `/etc/postfix/keel`: `submission-ready` when the services are there, or
-`own-submission`. It removes the first before it changes anything they need and writes either one once postfix
+`own-submission` when keel adds none, for either reason. It removes the first before it changes anything they need and writes either one once postfix
 has been reloaded. While there is neither, as after an update from a release without these services, the
 panel shows the mail as unfinished and its button runs the setup. A letter that comes in the second in which
 the setup restarts dovecot is put off by postfix, for about five minutes by itself, so the setup has postfix
-try its queue again at once. `uninstall.sh` leaves the services in
-place with the rest of the mail and takes only the signer out of them, so the mailboxes go on sending,
-unsigned and uncounted.
+try its queue again at once. `uninstall.sh` takes the services out together with the signer, since nobody
+would check their letters after that; letters still arrive, and IMAP goes on.
 
 #### The signer
 
@@ -755,14 +759,21 @@ read `X-Keel-Origin` there, and a letter of a program of the server is judged as
   `501 5.1.3`.
 - A letter without a `From` from the server itself gets one from postfix, the address of the envelope, which
   is checked already. From anywhere else it is refused like a letter with a wrong one.
+- Postfix hands a header to the signer only up to its first zero byte and keeps the rest in the letter. So
+  both services use a cleanup service of their own, `keel-submit-cleanup`, which refuses a letter with a zero
+  byte anywhere in it (`message_reject_characters`).
+- The services write out every setting of `main.cf` that would lead a letter past the signer or hide from it
+  who has signed in: `receive_override_options`, `smtpd_milter_maps` and `smtpd_proxy_filter` are empty, and
+  `milter_connect_macros` and `milter_mail_macros` are those of Postfix. A filter root has for port 25 in
+  `smtpd_milters` or `smtpd_proxy_filter` does not see these letters.
 - Here the signer is not optional: without it nobody checks `From` and nobody counts
   (`default_action=tempfail`). While it is stopped, both services answer a login with
   `454 4.3.0 Try again later` and a letter on a connection that is open already with `451 4.7.1`, and the mail
   program keeps the letter.
   The mail of the programs of the server goes on without a signature, as told above.
 
-Beside a filter of the server keel runs no signer. There both services stay without this check, this
-signature and this limit, and postfix alone checks the address of the envelope.
+Beside a filter of the server keel runs no signer, and there are no such services ("Sending from mail
+programs" above).
 
 Dovecot and postfix are started and reloaded before the signer, so a signer that does not start leaves
 the mail of the programs of the server working. The last thing the setup writes is a mark of root, and before it changes a file of the

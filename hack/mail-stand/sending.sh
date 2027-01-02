@@ -17,8 +17,8 @@ an address of somebody else, without an address, with a wrong password, over 587
 on port 25 or without one, that a user of the system is let in nowhere, that nobody sends to another
 server without a login, that an alias taken from a mailbox sends no more, that a suspended account sends
 nothing and sends again once it is resumed, that the services of another program and the certificate
-root gives dovecot are left alone, that a configuration dovecot refuses is put back, and that a second
-setup changes nothing.
+root gives dovecot are left alone, that a configuration dovecot refuses is put back, that a second
+setup changes nothing, and that nothing of keel listens on 465 and 587 after uninstall.sh.
 EOT
 }
 
@@ -341,9 +341,17 @@ refused() {
   verdict B3 "another setup" "it changes nothing" "it changes something" changes_nothing
 }
 
-keeps_sending() {
+sends_no_more() { has_no_sending && eventually 30 listens_no_more; }
+after_the_end_of_keel() {
   verdict U1 "uninstall.sh" "it ends well" "it does not" bash bin/deploy/uninstall.sh --yes
-  works_from_mail_programs U1
+  verdict U1 "the services of keel on 465 and 587 after that" "gone, and nobody listens there" \
+    "they are not" sends_no_more
+  if smtp_from root box@beta.test box@alpha.test <<<'From: box@beta.test' && delivered "$PROMPT"; then
+    ok U1 "a letter that comes over port 25 after that" "delivered in $SPENT s"
+  else
+    fail U1 "a letter that comes over port 25 after that" "not delivered in $PROMPT s"
+  fi
+  verdict U1 "IMAP after that" "it opens the mailbox" "it does not" reads_mail box@beta.test
 }
 
 scenario() {
@@ -358,7 +366,7 @@ scenario() {
   beside_another_submission
   beside_another_program
   refused
-  keeps_sending
+  after_the_end_of_keel
 }
 
 host_name

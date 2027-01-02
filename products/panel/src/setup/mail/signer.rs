@@ -15,7 +15,7 @@ use rand::TryRng;
 use rand::rngs::SysRng;
 
 use super::master_cf::entries_of;
-use super::submission::without_the_filter;
+use super::submission::{self, taken_out};
 use super::{Change, FOR_A_CHANGE, Owner, PLAIN, POSTFIX_UNIT, accepts};
 
 pub(super) const RSPAMD: &str = "rspamd";
@@ -144,13 +144,14 @@ pub(super) fn give_way(setup: &mut Setup<'_>) -> Result<Option<Vec<u8>>, Fault> 
     let before = master.content().unwrap_or_default();
     let mut after = master_cf::unwired(before, main.content().unwrap_or_default())?;
     if other.is_filter {
-        after = without_the_filter(&after);
+        after = taken_out(&after);
     }
     let is_wired = after != before || setup.is_stale(&POSTFIX_UNIT)?;
     let mut marks = vec![setup.file(READY)?];
-    if !other.is_filter {
-        marks.push(own_filter);
-    }
+    marks.push(match other.is_filter {
+        true => setup.file(submission::READY)?,
+        false => own_filter,
+    });
     let is_on = other.is_filter && !setup.is_off(&UNIT)?;
     if !is_wired && !is_on && marks.iter().all(|mark| mark.content().is_none()) {
         return Ok(None);
@@ -188,6 +189,11 @@ pub(super) fn stand_aside(setup: &mut Setup<'_>) -> Result<(), Fault> {
     setup.own_folder(FOLDER.0, FOLDER.1)?;
     let mark = setup.file(OWN_FILTER)?;
     setup.write(&mark, b"", PLAIN, None).map(drop)
+}
+
+pub(super) fn filter_of_the_server(setup: &Setup<'_>) -> Result<Option<String>, Fault> {
+    let other = other_filter(setup)?.filter(|other| other.is_filter);
+    Ok(other.map(|other| other.found))
 }
 
 fn other_filter(setup: &Setup<'_>) -> Result<Option<Other>, Fault> {
@@ -230,10 +236,7 @@ impl Signer {
                 false,
             ),
         };
-        if let Some(Other { found, .. }) = other {
-            setup.say(&format!(
-                "note: {found}. That mail goes on as root has set it, and keel does not sign it. If nothing needs that setting, remove it and run keel panel setup mail again"
-            ));
+        if other.is_some() {
             return Ok(None);
         }
         let mut files = Vec::new();

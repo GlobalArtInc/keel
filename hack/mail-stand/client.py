@@ -73,6 +73,17 @@ def send(way, login, sender, *recipients):
     return answer(work)
 
 
+def spoilt(way, login, to):
+    letter = sys.stdin.buffer.read().replace(b"%00", b"\0")
+
+    def work():
+        with connected(way) as smtp:
+            sign_in(smtp, way, login)
+            return smtp.sendmail(login, [to], letter)
+
+    return answer(work)
+
+
 def recipient(way, login, line):
     with connected(way) as smtp:
         sign_in(smtp, way, login)
@@ -115,6 +126,7 @@ def main():
     verbs = {
         "send": send,
         "recipient": recipient,
+        "spoilt": spoilt,
         "twice": twice,
         "folders": folders,
         "enter": enter,

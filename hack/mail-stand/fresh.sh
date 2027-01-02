@@ -493,12 +493,14 @@ gives_way() {
     && ! grep -F keel-cleanup "$MASTER_CF" && cmp work/master-without-keel "$MASTER_CF"
 }
 leaves_it_to_root() {
-  without_keel | sed -e '/^  -o smtpd_command_filter=/d' -e '/^  -o { smtpd_milters = /d' \
-    >work/master-without-keel
+  without_keel >work/master-without-signer
+  without_sending work/master-without-signer >work/master-without-keel
   set_up && grep -qF "$OWN_FILTER" work/setup.log && [ ! -e "$READY" ] \
     && rights "$OWN_MARK" 'root:root 644' \
     && ! systemctl is-active "$UNIT" && ! systemctl is-enabled "$UNIT" \
-    && ! grep -F keel-cleanup "$MASTER_CF" && cmp work/master-without-keel "$MASTER_CF"
+    && ! grep -E 'keel-(cleanup|submit)' "$MASTER_CF" && cmp work/master-without-keel "$MASTER_CF" \
+    && grep -qF '(own_filter)' work/setup.log && [ -e /etc/postfix/keel/own-submission ] \
+    && [ ! -e /etc/postfix/keel/submission-ready ] && ! ss -Hlnt | grep -E ':(465|587) '
 }
 wires_as_before() {
   set_up && cmp work/master.cf "$MASTER_CF" && [ -e "$READY" ] && [ ! -e "$OWN_MARK" ] \

@@ -1,5 +1,3 @@
-use std::mem;
-
 use keel::setup::{Fault, Found, Setup};
 use keel_hosting_mail::wiring::{Entry, MASTER_CF, POSTCONF};
 
@@ -12,7 +10,6 @@ pub(super) const READY: &str = "/etc/postfix/keel/submission-ready";
 pub(super) const OWN: &str = "/etc/postfix/keel/own-submission";
 const INET: &str = "inet";
 const SYSLOG_NAME: &str = "syslog_name";
-const OF_THE_FILTER: [&str; 2] = ["smtpd_command_filter", "smtpd_milters"];
 const PORTS: [(u16, &[&str]); 2] = [
     (465, &["submissions", "smtps", "ssmtp", "urd"]),
     (587, &["submission"]),
@@ -20,25 +17,25 @@ const PORTS: [(u16, &[&str]); 2] = [
 const SOCKETS: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
 const LISTENS: &str = "0A";
 
-struct Written {
-    services: String,
-    wired: Vec<u8>,
-}
-
 pub(super) struct Submission {
-    written: Written,
-    unfiltered: Written,
-    other: Option<String>,
+    services: &'static str,
+    wired: Vec<u8>,
+    is_kept_out: bool,
     ready: Found,
     is_unmarked: bool,
 }
 
 impl Submission {
-    pub(super) fn of(setup: &mut Setup<'_>, master: Option<&[u8]>) -> Result<Self, Fault> {
+    pub(super) fn of(
+        setup: &mut Setup<'_>,
+        master: Option<&[u8]>,
+        filter: Option<&str>,
+    ) -> Result<Self, Fault> {
         let before = master.unwrap_or_default();
         let entries = entries_of(before);
         let ours: Vec<&Entry> = entries.iter().filter(|entry| is_ours(entry)).collect();
         let other = match entries.iter().find(|entry| is_another(entry)) {
+            _ if filter.is_some() => None,
             Some(entry) => Some(format!(
                 "{MASTER_CF} has the service {}/{} of this server",
                 entry.name, entry.kind
@@ -46,6 +43,14 @@ impl Submission {
             None => port_taken(setup, &ours)?
                 .map(|port| format!("a program of this server listens on the port {port}")),
         };
+        if let Some(filter) = filter {
+            setup.note(
+                "own_filter",
+                &format!(
+                    "{filter}. That mail goes on as root has set it, and keel does not sign it. Keel runs no filter of its own beside that one, so nobody would check the From of the letters of mail programs or count their recipients: keel takes none on the ports 465 and 587, and its mailboxes cannot send with their password. The rest of the mail works. If nothing needs that setting, remove it and run keel panel setup mail again"
+                ),
+            );
+        }
         if let Some(other) = &other {
             setup.note(
                 "own_submission",
@@ -54,29 +59,19 @@ impl Submission {
                 ),
             );
         }
-        let services = match other {
-            Some(_) => "",
-            None => SERVICES,
-        };
-        let written = |services: String| Written {
-            wired: edited(before, placing(before, &ours, &services)),
-            services,
-        };
+        let is_kept_out = filter.is_some() || other.is_some();
+        let services = if is_kept_out { "" } else { SERVICES };
         Ok(Self {
-            written: written(services.to_owned()),
-            unfiltered: written(unfiltered(services)),
-            other,
+            services,
+            wired: edited(before, placing(before, &ours, services)),
+            is_kept_out,
             ready: setup.file(READY)?,
-            is_unmarked: false,
+            is_unmarked: setup.is_check() && filter.is_some(),
         })
     }
 
     pub(super) fn wired(&self) -> &[u8] {
-        &self.written.wired
-    }
-
-    pub(super) fn go_without_the_filter(&mut self) {
-        mem::swap(&mut self.written, &mut self.unfiltered);
+        &self.wired
     }
 
     pub(super) fn prepare(&mut self, setup: &mut Setup<'_>, is_changed: bool) -> Result<(), Fault> {
@@ -84,7 +79,7 @@ impl Submission {
         if senders.content().is_none() {
             setup.write(&senders, b"", PLAIN, None)?;
         }
-        if is_changed {
+        if is_changed && !self.is_unmarked {
             setup.remove(&self.ready)?;
             self.is_unmarked = self.ready.content().is_some();
         }
@@ -92,12 +87,12 @@ impl Submission {
     }
 
     pub(super) fn accepted(&self, setup: &Setup<'_>) -> Result<(), Fault> {
-        if self.other.is_some() {
+        if self.is_kept_out {
             return Ok(());
         }
         let read = setup.ask(POSTCONF, &["-xP"], FOR_A_QUESTION)?.whole()?.out;
         let read: Vec<&str> = read.lines().map(str::trim).collect();
-        let entries = entries_of(self.written.services.as_bytes());
+        let entries = entries_of(self.services.as_bytes());
         let is_read = entries.iter().all(|entry| {
             entry.options.iter().all(|(name, value)| {
                 let line = format!("{}/{}/{name} = {value}", entry.name, entry.kind);
@@ -123,9 +118,9 @@ impl Submission {
     }
 
     pub(super) fn finish(self, setup: &mut Setup<'_>) -> Result<(), Fault> {
-        let (left, gone) = match self.other {
-            Some(_) => (OWN, READY),
-            None => (READY, OWN),
+        let (left, gone) = match self.is_kept_out {
+            true => (OWN, READY),
+            false => (READY, OWN),
         };
         if !(gone == READY && self.is_unmarked) {
             let gone = setup.file(gone)?;
@@ -144,23 +139,10 @@ fn mark(setup: &mut Setup<'_>, file: &'static str) -> Result<(), Fault> {
     setup.write(&found, b"", PLAIN, None).map(drop)
 }
 
-pub(super) fn without_the_filter(master: &[u8]) -> Vec<u8> {
-    let mut entries = entries_of(master);
-    entries.retain(is_ours);
-    let bare: Vec<String> = entries
-        .iter()
-        .map(|entry| unfiltered(&String::from_utf8_lossy(&master[entry.place.clone()])))
-        .collect();
-    let places = entries.iter().map(|entry| entry.place.clone());
-    edited(
-        master,
-        places.zip(bare.iter().map(String::as_str)).collect(),
-    )
-}
-
-pub(super) fn unfiltered(services: &str) -> String {
-    let is_kept = |line: &&str| !OF_THE_FILTER.iter().any(|name| line.contains(name));
-    services.split_inclusive('\n').filter(is_kept).collect()
+pub(super) fn taken_out(master: &[u8]) -> Vec<u8> {
+    let entries = entries_of(master);
+    let ours: Vec<&Entry> = entries.iter().filter(|entry| is_ours(entry)).collect();
+    edited(master, placing(master, &ours, ""))
 }
 
 fn is_ours(entry: &Entry) -> bool {
@@ -239,8 +221,12 @@ pickup    unix  n       -       y       60      1       pickup
     fn only_a_login_on_a_service_of_its_own_may_send() {
         let services = entries_of(SERVICES.as_bytes());
         let names: Vec<&str> = services.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, ["submissions", "submission"]);
-        for service in &services {
+        assert_eq!(names, ["keel-submit-cleanup", "submissions", "submission"]);
+        assert_eq!(
+            services[0].options,
+            [("message_reject_characters".to_owned(), "\\0".to_owned())]
+        );
+        for service in &services[1..] {
             for (name, value) in [
                 ("smtpd_sasl_auth_enable", "yes"),
                 (
@@ -273,20 +259,26 @@ pickup    unix  n       -       y       60      1       pickup
                     "smtpd_milters",
                     "{ unix:/run/keel-mail-filter/milter.sock, connect_timeout=5s, command_timeout=10s, content_timeout=30s, default_action=tempfail }",
                 ),
+                ("smtpd_milter_maps", ""),
+                ("smtpd_proxy_filter", ""),
+                ("receive_override_options", ""),
+                ("milter_connect_macros", "j {daemon_name} {daemon_addr} v _"),
+                (
+                    "milter_mail_macros",
+                    "i {auth_type} {auth_authen} {auth_author} {mail_addr} {mail_host} {mail_mailer}",
+                ),
+                ("cleanup_service_name", "keel-submit-cleanup"),
                 ("milter_macro_daemon_name", "keel-submit"),
             ] {
                 assert_eq!(service.option(name), Some(value), "{} {name}", service.name);
             }
         }
-        let bare = unfiltered(SERVICES);
-        assert_eq!(bare.lines().count(), SERVICES.lines().count() - 4);
-        assert!(!bare.contains("keel-mail-filter"), "{bare}");
         let whole = [STOCK, SERVICES, "# of root\n"].concat();
-        let left = without_the_filter(whole.as_bytes());
-        assert_eq!(left, [STOCK, &bare, "# of root\n"].concat().as_bytes());
-        assert_eq!(without_the_filter(STOCK.as_bytes()), STOCK.as_bytes());
+        let left = [STOCK, "# of root\n"].concat();
+        assert_eq!(taken_out(whole.as_bytes()), left.as_bytes());
+        assert_eq!(taken_out(STOCK.as_bytes()), STOCK.as_bytes());
         let level = |at: usize| services[at].option("smtpd_tls_security_level");
-        assert_eq!([0, 1].map(level), [Some("encrypt"); 2]);
+        assert_eq!([1, 2].map(level), [Some("encrypt"); 2]);
     }
 
     #[test]

@@ -14,7 +14,8 @@ sends as a mail program does. Every signature is checked by dkimverify, which ta
 of the panel.
 
 It says that a letter over 465 and 587 is signed, from an alias too, that a letter whose From is not one
-address of the mailbox is refused, that the 201st recipient of an hour is put off and the panel names the
+address of the mailbox is refused, that a letter with a zero byte is refused, that no setting of main.cf
+takes the signer out of the way, that the 201st recipient of an hour is put off and the panel names the
 mailbox, that another limit is taken over, that letters are put off while the signer is stopped and those
 of a site are not, that an open connection of a suspended account sends nothing more, and that a letter
 which waited for dovecot arrives soon after the next change of a mailbox.
@@ -132,6 +133,39 @@ refuses_the_rest() {
   HEADERS=
   expect_signed_from F6 "the mailbox after all that" alpha.test \
     465 box@alpha.test box@alpha.test box@beta.test
+}
+
+is_refused_with_a_zero() {
+  letter box@beta.test <<<"$1"
+  SAID=$(STAND_PASSWORD=${PASSWORDS[box@alpha.test]} \
+    python3 -I client.py spoilt 465 box@alpha.test box@beta.test <work/letter 2>&1)
+  log "+ a letter with a zero byte, $1: $SAID"
+  [[ $SAID =~ ^55[04]\  ]]
+}
+passes_without_the_zero() {
+  letter box@beta.test <<<'From: box@alpha.test'
+  STAND_PASSWORD=${PASSWORDS[box@alpha.test]} \
+    python3 -I client.py spoilt 465 box@alpha.test box@beta.test <work/letter | grep '^250 '
+}
+zero_bytes() {
+  verdict Z1 "a From cut by a zero byte before another address" "refused" "it is not" \
+    is_refused_with_a_zero 'From: <box@alpha.test>%00 <desk@alpha.test>'
+  verdict Z1 "a zero byte in another header" "refused" "it is not" \
+    is_refused_with_a_zero $'From: box@alpha.test\nX-Stand: a%00b'
+  verdict Z1 "the same letter without one" "taken" "it is not" passes_without_the_zero
+}
+
+inherits_nothing_of_main_cf() {
+  postconf -e 'receive_override_options = no_milters' 'smtpd_proxy_filter = 127.0.0.1:11998' \
+    'smtpd_milter_maps = static:DISABLE' 'milter_connect_macros = j' 'milter_mail_macros = i'
+  run_fact systemctl reload postfix.service
+  expect_wrong_from M1 "From of the neighbour while main.cf keeps filters away from smtpd" \
+    'From: desk@alpha.test'
+  expect_signed_from M1 "the mailbox meanwhile" alpha.test \
+    587 box@alpha.test box@alpha.test box@beta.test
+  postconf -X receive_override_options smtpd_proxy_filter smtpd_milter_maps milter_connect_macros \
+    milter_mail_macros
+  run_fact systemctl reload postfix.service
 }
 
 says_of_a_recipient() {
@@ -263,6 +297,8 @@ scenario() {
   installed || return 0
   signed
   refuses_the_rest
+  zero_bytes
+  inherits_nothing_of_main_cf
   limited
   signer_is_away
   suspended

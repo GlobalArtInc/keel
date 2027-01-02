@@ -23,6 +23,7 @@ MAIL_FILTER_FILES=(/etc/keel-mail-filter /var/lib/keel-mail-filter)
 MAIL_FILTER_USER=keel-mail-filter
 MAIL_KEYS=/var/lib/keel-panel-dkim
 MASTER_CF=/etc/postfix/master.cf
+MAIL_PROGRAMS_READY=/etc/postfix/keel/submission-ready
 ACCESS_RULES=/etc/ssh/sshd_config.d/keel-panel-access.conf
 ACCESS_RULES_SUMS=(db24e584b48582e81be1b43b1f619f7359023bf86c475905868c13f420cfa5b5)
 ACCESS_LIB=/var/lib/keel-access
@@ -91,11 +92,12 @@ and the nftables table $GUARD_TABLE go, and the ports it closed are open again.
 Without --purge the versions of its rules stay in $GUARD_LIB, and none
 of them is in force any more: keel installed again starts with the firewall off.
 
-On a server with the mail of the panel it takes the signer out of
-/etc/postfix/master.cf, reloads postfix and removes ${MAIL_UNITS[*]}
-and ${MAIL_FILTER_FILES[*]}. The mail goes on
-unsigned, and nobody checks the From of the letters of mail programs or counts
-their recipients any more. The packages, rspamd among them, stay, rspamd.service stays masked when
+On a server with the mail of the panel it takes the signer and the services on the
+ports 465 and 587 out of /etc/postfix/master.cf, reloads postfix and removes
+${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]}.
+The mail of the programs of the server goes on unsigned, and letters still arrive. Mail
+programs read the mailboxes and send nothing any more, since nobody would check their
+From or count their recipients. The packages, rspamd among them, stay, rspamd.service stays masked when
 keel masked it, and the keys in $MAIL_KEYS go with --purge alone.
 
 On a server prepared by keel panel setup ssh the rules of sshd in
@@ -475,11 +477,21 @@ names_mail_filter() {
   local text
   [ -e "$MASTER_CF" ] || return 1
   text=$(sed '/^[[:space:]]*#/d' "$MASTER_CF") || return 0
-  grep -qE 'keel-cleanup|keel-mail-filter' <<<"$text"
+  grep -qE 'keel-cleanup|keel-submit|keel-mail-filter' <<<"$text"
+}
+
+mail_programs() {
+  local name
+  for name in submissions submission; do
+    if [ "$(postconf -P "$name/inet/syslog_name" 2>/dev/null)" = "$name/inet/syslog_name = postfix/keel-$name" ]; then
+      printf '%s\n' "$name/inet"
+    fi
+  done
+  postconf -M keel-submit-cleanup/unix 2>/dev/null | sed -nE 's#^keel-submit-cleanup .*#keel-submit-cleanup/unix#p'
 }
 
 mail_settings() {
-  local main named parameter
+  local main named
   main=$(postconf -h cleanup_service_name) || return 1
   named=$(postconf -P '*/*/cleanup_service_name') || return 1
   named=$(sed -nE 's/^([^ ]+) = keel-cleanup$/\1/p' <<<"$named")
@@ -487,16 +499,17 @@ mail_settings() {
     return 1
   fi
   printf '%s\n' "$named"
-  for parameter in smtpd_command_filter smtpd_milters; do
-    named=$(postconf -P "*/inet/$parameter") || return 1
-    sed -nE 's#^(submissions?/inet/[a-z_]+) = .*/keel-mail-filter/.*#\1#p' <<<"$named"
-  done
   postconf -M keel-cleanup/unix | sed -nE 's/^keel-cleanup .*/keel-cleanup/p'
 }
 
 unwire_mail() {
-  local setting settings
+  local setting settings service
   if names_mail_filter; then
+    for service in $(mail_programs); do
+      postconf -M -X "$service" || return 1
+      say "took the service $service out of $MASTER_CF"
+    done
+    rm -f "$MAIL_PROGRAMS_READY"
     settings=$(mail_settings) || return 1
     for setting in $settings; do
       if [ "$setting" = keel-cleanup ]; then
@@ -524,7 +537,7 @@ remove_mail_filter() {
   fi
   begin "removing the signer of the mail"
   if ! unwire_mail; then
-    say "postfix may still use the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. See that main.cf and $MASTER_CF name keel-cleanup no more, neither as cleanup_service_name nor as a service, that no service of $MASTER_CF names a file of keel-mail-filter, and that postfix reload ends well, and run this script again" >&2
+    say "postfix may still use the signer, so ${MAIL_UNITS[*]} and ${MAIL_FILTER_FILES[*]} stay. See that main.cf and $MASTER_CF name keel-cleanup no more, neither as cleanup_service_name nor as a service, that no service of $MASTER_CF names keel-submit or a file of keel-mail-filter, and that postfix reload ends well, and run this script again" >&2
     return
   fi
   stop_unit "${MAIL_UNITS[0]}"

@@ -574,7 +574,7 @@ make the index, and no package does. `mail` also needs one of two marks in `/etc
 one of two in `/etc/postfix/keel`, and is `partial` while a pair is missing: `ready`, the signer of the
 mail that the programs of the server send is set up, or `own-filter`, that mail goes through a filter of
 the server and keel does not sign it; `submission-ready`, the mailboxes send from mail programs, or
-`own-submission`, another submission of the server is there and keel adds none
+`own-submission`, another submission or a filter of the server is there and keel adds none
 ([09-operations.md](09-operations.md)). The setup writes each mark after the work it stands for. So a server whose mail an earlier release set up is offered for finishing,
 also when root has installed rspamd there, and so is one whose setup was cut short. The agent only looks whether the file is there and reads nothing of the
 configuration; when it cannot tell, it logs that and takes the program as prepared. `web` is

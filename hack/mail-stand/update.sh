@@ -60,7 +60,8 @@ has_only_the_mark() {
   [ "$(ls -A "/etc/$FILTER")" = own-filter ] && rights "$OWN_MARK" 'root:root 644' \
     && ! systemctl is-active "$UNIT" && ! systemctl is-enabled "$UNIT" \
     && [ ! -e "$SEAL" ] && [ ! -e "$KEYS" ] && ! getent passwd "$FILTER" \
-    && cmp work/agent.yaml "$POLICY" && cmp work/master.cf <(without_sending "$MASTER_CF")
+    && cmp work/agent.yaml "$POLICY" && cmp work/master.cf "$MASTER_CF" \
+    && [ -e /etc/postfix/keel/own-submission ] && ! ss -Hlnt | grep -E ':(465|587) '
 }
 checks_as_filtered() {
   local id row
