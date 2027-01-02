@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, Page, test } from '@playwright/test';
 
 interface Reporting {
   reported(violation: string): void;
@@ -9,6 +9,13 @@ const PASSWORD = process.env['KEEL_E2E_MAIL_PASSWORD'] ?? '';
 const LINKED = 'https://example.org/offer';
 const POLICY = /content.security.policy/i;
 const NOTE = /Ignoring .x-frame-options/;
+
+async function signIn(page: Page): Promise<void> {
+  await page.goto('/webmail');
+  await page.getByTestId('login').locator('input').fill(LOGIN);
+  await page.getByTestId('password').locator('input').fill(PASSWORD);
+  await page.getByTestId('submit').click();
+}
 
 test('a person reads a letter and follows its link, and the policies refuse nothing', async ({
   page,
@@ -33,10 +40,7 @@ test('a person reads a letter and follows its link, and the policies refuse noth
     route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>The offer</title>' }),
   );
 
-  await page.goto('/webmail');
-  await page.getByTestId('login').locator('input').fill(LOGIN);
-  await page.getByTestId('password').locator('input').fill(PASSWORD);
-  await page.getByTestId('submit').click();
+  await signIn(page);
   await page.getByTestId('letter-row').filter({ hasText: 'link' }).locator('.hit').click();
   const link = page.frameLocator('[data-testid="letter-body"]').getByRole('link');
   await expect(link).toHaveText('the offer');
@@ -53,4 +57,14 @@ test('a person reads a letter and follows its link, and the policies refuse noth
   await expect(page.getByTestId('letter-row').first()).toBeVisible();
   expect(new URL(page.url()).pathname).toBe('/webmail/');
   expect(refused).toEqual([]);
+});
+
+test('a person is offered nothing to write with, as the server cannot send', async ({ page }) => {
+  await signIn(page);
+  await page.getByTestId('letter-row').filter({ hasText: 'enclosure' }).locator('.hit').click();
+  await expect(page.getByTestId('attachment')).toBeVisible();
+
+  await expect(page.getByTestId('compose')).toHaveCount(0);
+  await expect(page.getByTestId('reply')).toHaveCount(0);
+  await expect(page.getByTestId('forward')).toHaveCount(0);
 });

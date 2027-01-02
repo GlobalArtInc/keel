@@ -86,6 +86,13 @@ puts_a_letter() {
     cat
   } | doveadm save -u "$READER" -m INBOX
 }
+puts_a_letter_with_a_file() {
+  printf '%s\n' 'From: Boris <boris@example.org>' "Subject: $1" 'MIME-Version: 1.0' \
+    'Content-Type: multipart/mixed; boundary=part' '' \
+    --part 'Content-Type: text/plain; charset=utf-8' '' 'The note is attached.' \
+    --part 'Content-Type: text/plain' 'Content-Disposition: attachment; filename=note.txt' '' 'A note.' \
+    --part-- | doveadm save -u "$READER" -m INBOX
+}
 a_long_report() {
   perl -e 'my $row = "<tr><td style=\"padding:4px;color:#102030\">A line of a long report</td>"
     . "<td align=\"right\"><a href=\"https://example.org/\">1 024,00</a></td></tr>\n";
@@ -124,6 +131,7 @@ read_in_the_browser() {
   puts_a_letter hello <<<'<p>Good <b>news</b></p>' >>"$STAND_LOG" 2>&1
   puts_a_letter link <<<'<p>See <a href="https://example.org/offer">the offer</a></p>' \
     >>"$STAND_LOG" 2>&1
+  puts_a_letter_with_a_file enclosure >>"$STAND_LOG" 2>&1
   verdict W3 "a letter of HTML" "in the list, and it opens" "it is not" opens hello
   verdict W3 "its text" "can be framed by the panel, and no other answer can" "it is not so" \
     only_the_letter_can_be_framed
