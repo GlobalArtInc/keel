@@ -1,0 +1,180 @@
+name: upgrade stand
+
+on:
+  push:
+    branches: [test/upgrade-stand]
+  pull_request:
+    paths:
+      - 'hack/upgrade-stand/**'
+      - 'hack/containers-stand/lib.sh'
+      - 'hack/release.py'
+      - '.github/workflows/upgrade-stand.yml'
+      - '**/migrations/**'
+      - 'deploy/install.sh'
+      - 'crates/keel/src/privileged/**'
+      - 'crates/system/src/update/**'
+  schedule:
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-stand-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  words:
+    name: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download the words
+        uses: ./.github/actions/words
+        with:
+          mode: fetch
+
+  build:
+    name: keel and a channel that offers it
+    needs: words
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take the words
+        uses: ./.github/actions/words
+        with:
+          mode: use
+
+      - name: Set up Rust
+        uses: ./.github/actions/rust-setup
+        with:
+          shared-key: test
+
+      - name: Make a key of this run and let keel of this tree take it beside the release key
+        run: |
+          cargo build -p keel-release
+          "${CARGO_TARGET_DIR:-target}/debug/keel-release" keygen --out "$RUNNER_TEMP/keys" \
+            --comment "upgrade stand" >/dev/null
+          key=$(head -n 1 "$RUNNER_TEMP/keys/release.pub")
+          sed -i "s|^\(const PREVIOUS_KEYS: &\[&str\] = &\[\)|\1\"$key\", |" crates/release/src/keys.rs
+          grep -F "$key" crates/release/src/keys.rs
+
+      - name: Give it the version of the next stable release of this tree
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          next=${version%%-*}
+          if [ "$next" = "$version" ]; then
+            next=${version%.*}.$((${version##*.} + 1))
+          fi
+          sed -i "s/^version = \"$version\"\$/version = \"$next\"/" Cargo.toml
+          grep -x "version = \"$next\"" Cargo.toml
+
+      - name: Build keel with the products of a release, without its frontend
+        run: |
+          mkdir -p frontend/dist/shell "$STAND_KEEL/bin"
+          echo '<!doctype html>' >frontend/dist/shell/index.html
+          cargo build -p keel-bin --no-default-features --features dns,kube,panel,containers,webmail,vm
+          cp "${CARGO_TARGET_DIR:-target}/debug/keel" "$STAND_KEEL/bin/"
+          strip --strip-debug "$STAND_KEEL/bin/keel"
+
+      - name: Sign a channel that offers it
+        run: |
+          release="${CARGO_TARGET_DIR:-target}/debug/keel-release"
+          version=$("$STAND_KEEL/bin/keel" --version | cut -d' ' -f2)
+          echo "The upgrade stand." >"$RUNNER_TEMP/notes.txt"
+          python3 hack/release.py --dry-run --out "$STAND_KEEL/channel" --zstd-level 3 \
+            --tag "keel-v$version" --binary "$STAND_KEEL/bin/keel" \
+            --notes-file "$RUNNER_TEMP/notes.txt" --keel-release "$release" \
+            --key "$RUNNER_TEMP/keys/release.key" --verify-key "$RUNNER_TEMP/keys/release.pub"
+          cp "$RUNNER_TEMP/keys/release.pub" "$STAND_KEEL/"
+          echo "$version" >"$STAND_KEEL/channel/version"
+          rm -r "${STAND_KEEL:?}/bin"
+
+      - name: Hand them to the stand
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-stand-keel
+          path: ${{ env.STAND_KEEL }}
+          retention-days: 1
+          if-no-files-found: error
+
+  upgrade:
+    name: the stable release to keel of this tree and back
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      STAND_CACHE: ${{ github.workspace }}/.image-cache
+      STAND_OUT: ${{ github.workspace }}/stand-out
+      STAND_KEEL: ${{ github.workspace }}/stand-keel
+      STAND_STABLE: ${{ github.workspace }}/stand-stable
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Take keel and the channel
+        uses: actions/download-artifact@v4
+        with:
+          name: upgrade-stand-keel
+          path: ${{ env.STAND_KEEL }}
+
+      - name: Cache the stable release
+        uses: actions/cache@v4
+        with:
+          path: stand-stable
+          key: upgrade-stand-stable-${{ hashFiles('hack/upgrade-stand/stable') }}
+
+      - name: Cache the Debian 13 cloud image
+        uses: actions/cache@v4
+        with:
+          path: .image-cache
+          key: debian-trixie-genericcloud-amd64-v1
+
+      - name: Install QEMU and cloud-image-utils, and open /dev/kvm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -e /dev/kvm
+
+      - name: Prove the update and the way back
+        run: hack/upgrade-stand/run.sh
+
+      - name: Keep the backup of the panel that the stable release made
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: panel-backup-0.6.2
+          path: ${{ env.STAND_OUT }}/backup
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-upgrade-stand
+          path: |
+            ${{ env.STAND_OUT }}/logs
+            ${{ env.STAND_OUT }}/results.md
+            ${{ env.STAND_OUT }}/results.txt
+            ${{ env.STAND_OUT }}/transcript.log
+          if-no-files-found: ignore
