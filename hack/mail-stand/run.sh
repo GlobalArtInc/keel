@@ -5,6 +5,9 @@ cd "$(dirname "$0")"
 . ../containers-stand/lib.sh
 
 SSH_PORT=${STAND_SSH_PORT:-2222}
+PANEL_PORT=${STAND_PANEL_PORT:-1500}
+PANEL=mail.stand.test:$PANEL_PORT
+READER=box@beta.test
 MEM=${STAND_MEM:-4096}
 CHANNEL=${STAND_CHANNEL:-https://dl.globalart.hu/keel}
 CHANNEL_WAIT=${STAND_CHANNEL_WAIT:-300}
@@ -50,7 +53,9 @@ sending-update installs keel $SENDS_NOTHING, a release whose mailboxes only rece
 
 webmail installs keel of this tree and reads a mailbox through /webmail of the panel: what reaches the mail
 client and what comes back, what its process may touch, what goes on while it is stopped, and what is there
-after a reboot of the machine: see webmail.sh.
+after a reboot of the machine: see webmail.sh. Before the reboot a person signs in to it in Chromium, Firefox
+and WebKit of this machine, which needs the dependencies of frontend/, those browsers of playwright and the
+name mail.stand.test for 127.0.0.1: see frontend/e2e/webmail/client.spec.ts.
 
 webmail-update installs keel $READS_NOTHING, a release whose mailboxes are not read in the browser, or the one
 \$STAND_BEFORE names, updates it as update does, says that the update alone changes nothing of the mail and
@@ -150,7 +155,7 @@ fetch_image
 make_key
 make_seed stand "$SEED"
 boot_machine "$WORK/disk.qcow2" "$SEED" "$SERIAL" "$PIDFILE" "$MEM" \
-  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
+  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22,hostfwd=tcp:127.0.0.1:$PANEL_PORT-:1500" \
   -device virtio-net-pci,netdev=n0
 answers_ssh "$SSH_PORT" 5 "$!" || {
   serial_tail "$SERIAL"
@@ -163,10 +168,26 @@ run_inside() {
     | tee -a "$OUT/transcript.log"
 }
 
+password_of_the_reader() {
+  # shellcheck disable=SC2016
+  inside 'bash -c '\''. /root/stand/work/passwords && printf %s "${PASSWORDS[$1]}"'\'' -- '"$READER" </dev/null
+}
+reads_in_browsers() {
+  local password
+  password=$(password_of_the_reader) && [ -n "$password" ] || return 1
+  (
+    cd "$ROOT/frontend"
+    env "KEEL_E2E_URL=https://$PANEL" "KEEL_E2E_MAIL_LOGIN=$READER" "KEEL_E2E_MAIL_PASSWORD=$password" \
+      pnpm exec playwright test -c e2e/webmail/playwright.config.ts client
+  )
+}
+
 finished=1
 : >"$OUT/transcript.log"
 run_inside || finished=
+refused=
 if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
+  reads_in_browsers 2>&1 | tee -a "$OUT/transcript.log" || refused=1
   if ! reboot_machine "$SSH_PORT" 5; then
     serial_tail "$SERIAL"
     die "the machine is not back within ${BOOT_WAIT}s after the reboot"
@@ -175,6 +196,14 @@ if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
   run_inside --after-reboot || finished=
 fi
 inside 'tar -C /root/stand/out -cf - .' </dev/null | tar -C "$OUT" -xf -
+if [ "$SCENARIO" = webmail ] && [ -n "$finished" ]; then
+  browsers="a person who reads a letter in Chromium, Firefox and WebKit and follows its link"
+  if [ -z "$refused" ]; then
+    ok W5 "$browsers" "sees both, and the policies refuse nothing"
+  else
+    fail W5 "$browsers" "does not; see the transcript"
+  fi >>"$OUT/results.txt"
+fi
 if [ -z "$finished" ]; then
   tail -n 80 "$OUT/logs/mail.log" || true
   printf 'FAIL E0 harness — %s.sh did not reach its end; see the logs\n' "$SCENARIO" \

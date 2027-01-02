@@ -26,6 +26,7 @@ on:
       - 'crates/kernel/src/http/seats.rs'
       - 'crates/kernel/src/keel/components/**'
       - 'products/panel/src/lib.rs'
+      - 'frontend/e2e/webmail/**'
       - 'products/panel/src/setup/**'
       - 'products/panel/crates/hosting-mail/migrations/**'
       - 'products/panel/crates/hosting-mail/src/**'
@@ -167,6 +168,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           test -e /dev/kvm
+
+      - name: Set up the frontend toolchain
+        if: matrix.scenario == 'webmail'
+        uses: ./.github/actions/frontend-setup
+
+      - name: Install the browsers that read the mail
+        if: matrix.scenario == 'webmail'
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium firefox webkit
+          echo '127.0.0.1 mail.stand.test' | sudo tee -a /etc/hosts
 
       - name: Prove the signer of the mail
         run: |

@@ -10,7 +10,7 @@ sending-lib.sh, webmail-lib.sh, client.py, stub.py and bin/ with the keel binary
 directory deploy. It runs the script twice, with a reboot of the machine in between.
 
 install.sh installs keel with the product panel. Two accounts get two mailboxes each, and box@beta.test is
-read through /webmail of the panel as a browser does.
+read through /webmail of the panel as a browser does. Between the two runs run.sh opens it in browsers.
 
 It says that the page comes with its own policy and its program, that a mailbox signs in and reads its
 letters over HTTP/1.1 and HTTP/2, that a letter of 1 MiB is cleaned and one that unfolds is shown as text,
@@ -122,6 +122,8 @@ read_in_the_browser() {
   verdict W2 "its session over HTTP/1.1" "it is known" "it is not" passes_as --http1.1 1.1
   verdict W2 "its session over HTTP/2" "it is known" "it is not" passes_as --http2 2
   puts_a_letter hello <<<'<p>Good <b>news</b></p>' >>"$STAND_LOG" 2>&1
+  puts_a_letter link <<<'<p>See <a href="https://example.org/offer">the offer</a></p>' \
+    >>"$STAND_LOG" 2>&1
   verdict W3 "a letter of HTML" "in the list, and it opens" "it is not" opens hello
   verdict W3 "its text" "can be framed by the panel, and no other answer can" "it is not so" \
     only_the_letter_can_be_framed
