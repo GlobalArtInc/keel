@@ -1231,6 +1231,17 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   and the ceiling, with the row's scope, and may not create a token wider than itself; the
   dispatcher's scope guard answers `403` `keel.error.token_scope` outside the masks and
   `keel.error.token_read_only` for a write under `ReadOnly` ([02-functions.md](02-functions.md)).
+  Not wider covers the addresses and the time as well: `ipAllow` and `expiresAt` left out are those
+  of the token that issues, a network outside its networks, an empty list included, answers
+  `auth.error.token_ip_wider` and a later end `auth.error.token_expires_wider`.
+- What a token issued ends with it. `auth_token`, `auth_login_key` and `auth_session` keep in
+  `parent_token_id` the token a credential was issued by, and whatever revokes or deletes that token
+  revokes the tokens, spends the login keys and ends the sessions of those keys, through any number
+  of steps. The token that issues is held `FOR SHARE` until the credential is written; one revoked
+  or expired meanwhile, or one `auth` does not know outside a peer link, answers `401`. A row
+  without `parent_token_id` was issued by no token, or before the column existed, and ends on its
+  own alone. So does a token created in the session a login key opened: it is the work of the person
+  who entered, not of the token that issued the key.
 - Sessions can be listed and revoked, `auth.session.list` and `auth.session.revoke`, each
   principal its own below `reseller`; revoking a session takes its `su` child. The password
   policy refuses a password shorter than `auth.password.min_length` or equal to the login. The
@@ -1301,8 +1312,9 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
   either commits first, and the session it opened is deleted, or finds no password row, identity
   or passkey and is refused. New code takes the rows of `auth` in one order: `auth_password` →
   `auth_method` → the transaction lock of an outside person, taken only to create their login →
-  `auth_identity`, `auth_passkey` → `auth_login_challenge` → `auth_session` → `auth_token` → the
-  chain of accounts. One older path differs within it: the retirement of a link's credentials takes
+  `auth_identity`, `auth_passkey` → `auth_login_challenge` → `auth_session` → `auth_token` → what
+  that token issued, one generation after another and in each `auth_login_key`, `auth_session`,
+  `auth_token` → the chain of accounts. One older path differs within it: the retirement of a link's credentials takes
   `auth_token`, then `auth_session`, then `auth_login_challenge`, and a change of a sign-in method
   that loses a deadlock with it answers `conflict`. A token keeps the method its session was opened with and, in
   `signed_in_id`, the login that signed in, which under `su` is not the one the token acts for; one
@@ -1415,9 +1427,13 @@ where the feature is plural: `task` (`task.list`, `task_job`), `plugin` (`plugin
 - One-time login keys: `auth.key.issue { principal | externalId, ttl <= 300, redirect }` returns
   a `kok_` key and the relative `url` `/login?key=…`, redeemed by a same-origin `POST
   auth.key.redeem` that answers `{ redirect, principal, issuedBy }`; the key dies on first use and
-  is refused once the login that issued it is gone, the socket owner excepted. Over the live session
-  of another person the redeem answers `409 auth.error.key_other` and spends nothing until `replace`
-  names that person ([07-ecosystem.md](07-ecosystem.md)).
+  is refused once the login that issued it is gone, the socket owner excepted. A key issued by an
+  API token expires no later than the token and is refused once the token is revoked or expired, and
+  the session it opens ends no later than the token and with its revocation. `ipAllow` of the token
+  does not pass to the key, which the browser of another person redeems, and a token that person
+  makes in the session is their own and names no `parent_token_id`, as it names no link. Over the
+  live session of another person the redeem answers `409 auth.error.key_other` and spends nothing
+  until `replace` names that person ([07-ecosystem.md](07-ecosystem.md)).
   `externalId` is accepted only from a caller that arrived through a peer link, and through a link
   the target must be a principal of the peer's origin. `auth.key.handover { ttl, redirect }`, at
   the `user` level, issues the key for the caller itself and answers a call on behalf of a customer

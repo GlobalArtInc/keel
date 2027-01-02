@@ -366,6 +366,83 @@ async fn a_token_of_another_person_holds_no_session_to_ask_about() {
     harness.finish().await;
 }
 
+async fn issued_by_a_token(http: &TestHttp, token: &str, target: Id) -> String {
+    let authorization = format!("Bearer {token}");
+    let params = json!({ "principal": target, "ttl": 300, "redirect": REDIRECT });
+    let answer = http
+        .request(
+            "POST",
+            "/api/v1/call/auth.key.issue",
+            &[("authorization", &authorization), JSON],
+            Some(&params.to_string()),
+        )
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let key = answer.json()["data"]["key"].clone();
+    key.as_str().expect("the key").to_owned()
+}
+
+#[tokio::test]
+async fn a_key_issued_by_a_token_and_the_session_it_opens_end_no_later_than_the_token() {
+    let (harness, http) = boot().await;
+    let a1 = harness.principal(Who::A1).id;
+    let until = harness.clock().now() + Duration::seconds(90);
+    let params = json!({ "name": "billing", "expiresAt": until });
+    let minted = harness
+        .call(Who::Reseller, "auth.token.create", params)
+        .await;
+    let minted = minted.data().expect("a token").clone();
+    let token = minted["token"].as_str().expect("the plaintext");
+
+    let key = issued_by_a_token(&http, token, a1).await;
+    let opened = redeem(&http, &key, &[]).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    let cookie = opened.session_cookie().expect("a session cookie");
+    let bounded = harness
+        .database()
+        .rows(
+            "SELECT (k.expires_at = t.expires_at AND s.absolute_until = t.expires_at \
+             AND s.parent_token_id = t.id)::text \
+             FROM auth_token t JOIN auth_login_key k ON k.parent_token_id = t.id, auth_session s",
+        )
+        .await;
+    assert_eq!(bounded, ["true"]);
+
+    let unspent = issued_by_a_token(&http, token, a1).await;
+    let orphan = issued_by_a_token(&http, token, a1).await;
+    harness
+        .db()
+        .execute_unprepared(&format!(
+            "UPDATE auth_login_key SET parent_token_id = 'nobody' WHERE key_hash = '{}'",
+            sha256(&orphan)
+        ))
+        .await
+        .expect("the token of the key is unknown");
+    let revoked = harness
+        .call(
+            Who::Reseller,
+            "auth.token.revoke",
+            json!({ "id": minted["id"] }),
+        )
+        .await;
+    assert_eq!(revoked.data(), Some(&json!({ "revoked": true })));
+    for key in [&unspent, &orphan] {
+        let refused = redeem(&http, key, &[]).await;
+        error_of(&refused, 401, "unauthenticated", "auth.error.key");
+    }
+    let listed = http
+        .request(
+            "POST",
+            "/api/v1/call/keel.account.list",
+            &[("cookie", &cookie), JSON],
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(listed.status, 401, "{}", listed.body);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
 fn sha256(text: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(text.as_bytes())

@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use super::entity::session;
 use super::grant;
 use super::password::{hex, random_bytes};
+use super::retire::Lineage;
 use super::standing;
 
 pub const TOKEN_PREFIX: &str = "ks_";
@@ -71,11 +72,12 @@ pub async fn open(
     client: &Client,
     now: DateTime<Utc>,
     lifetime: Lifetime,
-    link: Option<Id>,
+    lineage: Lineage,
     method: Option<&str>,
 ) -> Result<Secret> {
     let token = generate()?;
-    let absolute_until = now + lifetime.absolute;
+    let latest = now + lifetime.absolute;
+    let absolute_until = lineage.until.map_or(latest, |until| until.min(latest));
     session::ActiveModel {
         id_hash: Set(hash(token.expose())),
         principal_id: Set(principal.id.to_string()),
@@ -91,10 +93,11 @@ pub async fn open(
         reason: Set(None),
         parent_id_hash: Set(None),
         su_id_hash: Set(None),
-        link_principal_id: Set(link.map(|link| link.to_string())),
+        link_principal_id: Set(lineage.link.map(|link| link.to_string())),
         method: Set(method.map(str::to_owned)),
         remembered: Set(lifetime.remembered),
         active_at: Set(Some(now)),
+        parent_token_id: Set(lineage.token),
     }
     .insert(db)
     .await?;
@@ -129,6 +132,7 @@ pub async fn open_su(
         method: Set(parent.method.clone()),
         remembered: Set(parent.remembered),
         active_at: Set(Some(now)),
+        parent_token_id: Set(parent.parent_token_id.clone()),
     }
     .insert(db)
     .await?;

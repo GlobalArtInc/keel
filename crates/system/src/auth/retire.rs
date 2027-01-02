@@ -1,5 +1,5 @@
 use keel_sdk::chrono::{DateTime, Utc};
-use keel_sdk::sea_orm::sea_query::Expr;
+use keel_sdk::sea_orm::sea_query::{Expr, PgFunc, SimpleExpr};
 use keel_sdk::sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect,
     Statement,
@@ -78,44 +78,99 @@ fn gone() -> KeelError {
 }
 
 #[derive(Default)]
+pub struct Lineage {
+    pub link: Option<Id>,
+    pub token: Option<String>,
+    pub until: Option<DateTime<Utc>>,
+}
+
+#[derive(Default)]
 pub struct Origin {
     pub method: Option<String>,
     pub signed_in: Option<String>,
+    pub parent: Option<token::Model>,
+}
+
+pub async fn parent<P>(call: &Call<P>) -> Result<Option<token::Model>> {
+    let Some(token) = call.client().and_then(|client| client.token.as_deref()) else {
+        return Ok(None);
+    };
+    let now = call.require::<dyn Clock>()?.now();
+    let held = token::Entity::find()
+        .filter(token::Column::TokenHash.eq(token))
+        .lock_shared()
+        .one(call.tx()?)
+        .await?;
+    match held {
+        Some(row) if row.revoked_at.is_none() && row.expires_at.is_none_or(|at| at > now) => {
+            Ok(Some(row))
+        }
+        None if matches!(call.principal().via, Via::Peer(_)) => Ok(None),
+        _ => Err(gone()),
+    }
 }
 
 pub async fn origin<P>(call: &Call<P>) -> Result<Origin> {
     let Some(client) = call.client() else {
         return Ok(Origin::default());
     };
-    let tx = call.tx()?;
     if let Some(id_hash) = client.session.as_deref() {
         return session::Entity::find_by_id(id_hash)
             .lock_shared()
-            .one(tx)
+            .one(call.tx()?)
             .await?
             .filter(|row| row.revoked_at.is_none())
             .map(|row| Origin {
                 method: row.method,
                 signed_in: Some(row.principal_id),
+                parent: None,
             })
             .ok_or_else(gone);
     }
-    let Some(token) = client.token.as_deref() else {
-        return Ok(Origin::default());
-    };
-    match token::Entity::find()
-        .filter(token::Column::TokenHash.eq(token))
-        .lock_shared()
-        .one(tx)
-        .await?
-    {
-        Some(row) if row.revoked_at.is_some() => Err(gone()),
-        Some(row) => Ok(Origin {
-            method: row.method,
-            signed_in: row.signed_in_id,
-        }),
-        None => Ok(Origin::default()),
+    Ok(match parent(call).await? {
+        Some(row) => Origin {
+            method: row.method.clone(),
+            signed_in: row.signed_in_id.clone(),
+            parent: Some(row),
+        },
+        None => Origin::default(),
+    })
+}
+
+fn issued_by(column: impl ColumnTrait, tokens: &[String]) -> SimpleExpr {
+    column.into_expr().eq(PgFunc::any(tokens.to_vec()))
+}
+
+pub async fn descendants(db: &Db, tokens: Vec<String>, now: DateTime<Utc>) -> Result<u64> {
+    let mut ended = 0;
+    let mut parents = tokens;
+    while !parents.is_empty() {
+        login_key::Entity::update_many()
+            .col_expr(login_key::Column::UsedAt, Expr::value(now))
+            .filter(login_key::Column::UsedAt.is_null())
+            .filter(issued_by(login_key::Column::ParentTokenId, &parents))
+            .exec(db)
+            .await?;
+        ended += session::Entity::update_many()
+            .col_expr(session::Column::RevokedAt, Expr::value(now))
+            .col_expr(session::Column::Reason, Expr::value(REASON_REVOKED))
+            .filter(session::Column::RevokedAt.is_null())
+            .filter(issued_by(session::Column::ParentTokenId, &parents))
+            .exec(db)
+            .await?
+            .rows_affected;
+        parents = token::Entity::update_many()
+            .col_expr(token::Column::RevokedAt, Expr::value(now))
+            .filter(token::Column::RevokedAt.is_null())
+            .filter(issued_by(token::Column::ParentTokenId, &parents))
+            .exec_with_returning(db)
+            .await?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        ended += parents.len() as u64;
     }
+    Ok(ended)
 }
 
 pub async fn credentials(db: &Db, principal: Id, now: DateTime<Utc>) -> Result<()> {
@@ -130,7 +185,7 @@ pub async fn credentials(db: &Db, principal: Id, now: DateTime<Utc>) -> Result<(
         .filter(passkey::Column::PrincipalId.eq(id.as_str()))
         .exec(db)
         .await?;
-    token::Entity::update_many()
+    let revoked = token::Entity::update_many()
         .col_expr(token::Column::RevokedAt, Expr::value(now))
         .filter(
             Condition::any()
@@ -138,8 +193,10 @@ pub async fn credentials(db: &Db, principal: Id, now: DateTime<Utc>) -> Result<(
                 .add(token::Column::LinkPrincipalId.eq(id.as_str())),
         )
         .filter(token::Column::RevokedAt.is_null())
-        .exec(db)
+        .exec_with_returning(db)
         .await?;
+    let revoked = revoked.into_iter().map(|row| row.id).collect();
+    descendants(db, revoked, now).await?;
     login_key::Entity::update_many()
         .col_expr(login_key::Column::UsedAt, Expr::value(now))
         .filter(login_key::Column::UsedAt.is_null())

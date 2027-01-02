@@ -161,6 +161,12 @@ async fn deleting_a_login_empties_every_column_that_names_it_and_leaves_its_acco
              INSERT INTO auth_session (id_hash, principal_id, account_id, actor_principal_id, kind, \
              created_at, idle_until, absolute_until) VALUES \
              ('x-session-actor-v', {second}, '{va}', '{v}', 'su', now(), now(), now());
+             INSERT INTO auth_token (id, token_hash, principal_id, account_id, parent_token_id, name, \
+             level, scope, ip_allow, created_at) VALUES \
+             ('b-token-issued', 'b-token-issued', '{b}', '{ba}', 'x-token-v1', 't', 'user', '\"full\"', '[]', now());
+             INSERT INTO auth_session (id_hash, principal_id, account_id, parent_token_id, kind, \
+             created_at, idle_until, absolute_until) VALUES \
+             ('b-session-opened', '{b}', '{ba}', 'x-token-v1', 'session', now(), now(), now());
              INSERT INTO peer_pair_code (id, code_hash, scopes_json, expires_at, created_by, \
              created_at) VALUES ('code', 'code', '{{}}', now(), '{v}', now());
              INSERT INTO keel_idempotency (principal_id, key, func, request_hash, status, \
@@ -168,6 +174,7 @@ async fn deleting_a_login_empties_every_column_that_names_it_and_leaves_its_acco
              ('{v}', 'once', 'f', 'h', 'done', '{{}}', now(), now() + interval '1 day'), \
              ('{b}', 'once', 'f', 'h', 'done', '{{}}', now(), now() + interval '1 day')",
             b = bystander.id,
+            ba = bystander.account_id,
         ),
     )
     .await;
@@ -228,6 +235,8 @@ async fn deleting_a_login_empties_every_column_that_names_it_and_leaves_its_acco
              UNION ALL SELECT state FROM keel_account WHERE id = '{va}' \
              UNION ALL SELECT coalesce(su_id_hash, 'no su') FROM auth_session WHERE id_hash = 'b-admin-session' \
              UNION ALL SELECT new_level FROM auth_method WHERE new_account_id = '{va}' \
+             UNION ALL SELECT id FROM auth_token WHERE revoked_at IS NOT NULL \
+             UNION ALL SELECT id_hash FROM auth_session WHERE revoked_at IS NOT NULL \
              UNION ALL SELECT principal_id FROM keel_idempotency WHERE key = 'once' \
              UNION ALL SELECT type || ' ' || data_json::text FROM keel_outbox WHERE subject_json->>'id' = '{v}' AND type <> 'keel.principal.created'"
         ))
@@ -239,6 +248,8 @@ async fn deleting_a_login_empties_every_column_that_names_it_and_leaves_its_acco
             "active".to_owned(),
             "no su".to_owned(),
             "user".to_owned(),
+            "b-token-issued".to_owned(),
+            "b-session-opened".to_owned(),
             bystander.id.to_string(),
             format!("keel.principal.deleted {{\"id\": \"{v}\"}}"),
         ]

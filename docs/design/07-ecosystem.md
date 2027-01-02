@@ -450,8 +450,8 @@ opened is told by the new session and by the key, with its `principal_id` and `i
 the audit row of its issue.
 
 The `auth` module keeps issued keys as `auth_login_key(key_hash, principal_id, issued_by,
-redirect, expires_at, used_at, created_at, link_principal_id)`. A credential minted through a link
-dies with it: an API token, a login key and the session such a key opens keep the principal of the
+redirect, expires_at, used_at, created_at, link_principal_id, parent_token_id)`. A credential minted
+through a link dies with it: an API token, a login key and the session such a key opens keep the principal of the
 link they came through in `link_principal_id` of `auth_token`, `auth_login_key` and
 `auth_session`, the link's principal for a call as the link and its actor for a call on behalf of a
 customer, and an `su` session takes it from the session it starts in; an API token or a login key

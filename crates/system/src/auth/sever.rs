@@ -4,6 +4,7 @@ use keel_sdk::sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter};
 use keel_sdk::{Db, Id, Result};
 
 use super::entity::{login_challenge, session, token};
+use super::retire::descendants;
 use super::session::REASON_METHOD;
 
 pub async fn of_method(
@@ -91,7 +92,7 @@ async fn revoke_tokens(
 ) -> Result<u64> {
     let mut revoked = 0;
     loop {
-        let round = token::Entity::update_many()
+        let round: Vec<String> = token::Entity::update_many()
             .col_expr(token::Column::RevokedAt, Expr::value(now))
             .filter(token::Column::RevokedAt.is_null())
             .filter(
@@ -99,13 +100,15 @@ async fn revoke_tokens(
                     .add(token::Column::Method.eq(method))
                     .add_option(principal.map(|id| token::Column::SignedInId.eq(id))),
             )
-            .exec(tx)
+            .exec_with_returning(tx)
             .await?
-            .rows_affected;
-        if round == 0 {
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        if round.is_empty() {
             return Ok(revoked);
         }
-        revoked += round;
+        revoked += round.len() as u64 + descendants(tx, round, now).await?;
     }
 }
 
@@ -252,6 +255,38 @@ mod tests {
                 .await;
             assert_eq!(live, ["p-none", "p-password"], "{source}");
         }
+        harness.finish().await;
+    }
+
+    #[tokio::test]
+    async fn severing_a_method_ends_what_a_token_of_it_issued() {
+        let harness = seeded().await;
+        let db = Db::from_connection(harness.db().clone());
+        let (p, q) = (harness.principal(Who::A1), harness.principal(Who::A2));
+        execute(
+            &harness,
+            &format!(
+                "INSERT INTO auth_login_key (key_hash, principal_id, issued_by, redirect, expires_at, \
+                 created_at, parent_token_id) VALUES ('issued', '{q}', '{p}', '/', now(), now(), 'p-github');
+                 UPDATE auth_session SET parent_token_id = 'p-github' WHERE id_hash = 'p-key'",
+                p = p.id,
+                q = q.id,
+            ),
+        )
+        .await;
+        let now = harness.clock().now();
+        let ended = of_method(&db, "github", Some(p.id), now, None)
+            .await
+            .expect("the method is severed");
+        assert_eq!(ended, 7);
+        let left = harness
+            .database()
+            .rows(
+                "SELECT key_hash FROM auth_login_key WHERE used_at IS NULL \
+                 UNION ALL SELECT id_hash FROM auth_session WHERE id_hash = 'p-key' AND revoked_at IS NULL",
+            )
+            .await;
+        assert!(left.is_empty(), "{left:?}");
         harness.finish().await;
     }
 

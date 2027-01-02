@@ -6,19 +6,21 @@ use ipnet::IpNet;
 use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::sea_orm::sea_query::{Expr, SimpleExpr};
 use keel_sdk::sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, Select, Set,
+    ActiveModelTrait, ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, Select, Set,
 };
 use keel_sdk::types::Level;
 use keel_sdk::{Db, Id, KeelError, Principal, Result, Secret};
 
 use super::entity::token::{self, StoredAssistant, StoredNets, StoredScope, TokenScope};
 use super::password::{hex, random_bytes};
-use super::{session, standing};
+use super::{retire, session, standing};
 
 pub const API_TOKEN_PREFIX: &str = "kat_";
 pub const PEER_TOKEN_PREFIX: &str = "kpt_";
 pub const ASSISTANT_TOKEN_PREFIX: &str = "kmt_";
 pub const TOKEN_LEN: usize = 32;
+const ERROR_IP_WIDER: &str = "auth.error.token_ip_wider";
+const ERROR_EXPIRES_WIDER: &str = "auth.error.token_expires_wider";
 
 pub struct Issue<'a> {
     pub principal: &'a Principal,
@@ -31,6 +33,7 @@ pub struct Issue<'a> {
     pub method: Option<String>,
     pub signed_in: Option<String>,
     pub assistant: Option<StoredAssistant>,
+    pub parent: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,15 +113,59 @@ pub async fn issue(db: &Db, issue: Issue<'_>, now: DateTime<Utc>) -> Result<(Id,
         method: Set(issue.method),
         signed_in_id: Set(issue.signed_in),
         assistant: Set(issue.assistant),
+        parent_token_id: Set(issue.parent),
     }
     .insert(db)
     .await?;
     Ok((id, token))
 }
 
-fn live(token_hash: &str, now: DateTime<Utc>) -> Select<token::Entity> {
+pub fn nets_within(asked: Option<&[String]>, parent: Option<&token::Model>) -> Result<Vec<String>> {
+    let held = parent.map_or(&[][..], |row| row.ip_allow.0.as_slice());
+    let Some(asked) = asked else {
+        return Ok(held.to_vec());
+    };
+    if held.is_empty() {
+        return Ok(asked.to_vec());
+    }
+    let wider = |field: String| {
+        KeelError::validation(ERROR_IP_WIDER)
+            .field(field)
+            .param("allowed", held.join(", "))
+    };
+    if asked.is_empty() {
+        return Err(wider("ipAllow".to_owned()));
+    }
+    let nets = held
+        .iter()
+        .map(|net| parse_net(net))
+        .collect::<Result<Vec<_>>>()?;
+    for (index, net) in asked.iter().enumerate() {
+        let wanted = parse_net(net)?;
+        if !nets.iter().any(|net| net.contains(&wanted)) {
+            return Err(wider(format!("ipAllow[{index}]")));
+        }
+    }
+    Ok(asked.to_vec())
+}
+
+pub fn expiry_within(
+    asked: Option<DateTime<Utc>>,
+    parent: Option<&token::Model>,
+) -> Result<Option<DateTime<Utc>>> {
+    match (asked, parent.and_then(|row| row.expires_at)) {
+        (Some(asked), Some(until)) if asked.timestamp_micros() > until.timestamp_micros() => {
+            Err(KeelError::validation(ERROR_EXPIRES_WIDER)
+                .field("expiresAt")
+                .param("until", until.to_rfc3339()))
+        }
+        (asked, until) => Ok(asked.or(until)),
+    }
+}
+
+fn live(which: SimpleExpr, now: DateTime<Utc>) -> Select<token::Entity> {
     token::Entity::find()
-        .filter(token::Column::TokenHash.eq(token_hash))
+        .filter(which)
         .filter(token::Column::RevokedAt.is_null())
         .filter(
             Condition::any()
@@ -132,7 +179,16 @@ pub async fn resolve(
     token_hash: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<token::Model>> {
-    Ok(live(token_hash, now).one(db).await?)
+    Ok(live(token::Column::TokenHash.eq(token_hash), now)
+        .one(db)
+        .await?)
+}
+
+pub async fn hold(db: &Db, id: &str, now: DateTime<Utc>) -> Result<Option<token::Model>> {
+    Ok(live(token::Column::Id.eq(id), now)
+        .lock_shared()
+        .one(db)
+        .await?)
 }
 
 pub async fn resolve_standing(
@@ -141,7 +197,7 @@ pub async fn resolve_standing(
     holder: Holder,
     now: DateTime<Utc>,
 ) -> Result<Option<token::Model>> {
-    Ok(live(token_hash, now)
+    Ok(live(token::Column::TokenHash.eq(token_hash), now)
         .filter(holder.holds())
         .filter(standing::token_stands())
         .one(db)
@@ -164,7 +220,13 @@ pub async fn revoke(db: &Db, id: &str, now: DateTime<Utc>) -> Result<bool> {
         .filter(token::Column::RevokedAt.is_null())
         .exec(db)
         .await?;
+    retire::descendants(db, vec![id.to_owned()], now).await?;
     Ok(updated.rows_affected > 0)
+}
+
+fn parse_net(net: &str) -> Result<IpNet> {
+    net.parse()
+        .map_err(|_| KeelError::internal("auth.error.token_net").param("net", net))
 }
 
 pub fn allows(nets: &[String], ip: Option<IpAddr>) -> Result<bool> {
@@ -175,10 +237,7 @@ pub fn allows(nets: &[String], ip: Option<IpAddr>) -> Result<bool> {
         return Ok(false);
     };
     for net in nets {
-        let parsed: IpNet = net
-            .parse()
-            .map_err(|_| KeelError::internal("auth.error.token_net").param("net", net.as_str()))?;
-        if parsed.contains(&ip) {
+        if parse_net(net)?.contains(&ip) {
             return Ok(true);
         }
     }

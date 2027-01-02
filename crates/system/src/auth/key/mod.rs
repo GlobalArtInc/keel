@@ -7,9 +7,10 @@ use keel_sdk::system::PrincipalSource;
 use keel_sdk::types::Level;
 use keel_sdk::{Db, Id, KeelError, Result, Secret};
 
-use super::entity::login_key;
+use super::entity::{login_key, token};
 use super::password::{hex, random_bytes};
-use super::session;
+use super::retire::{Lineage, parsed};
+use super::{session, token as tokens};
 
 pub const KEY_PREFIX: &str = "kok_";
 pub const MAX_TTL_SECONDS: u32 = 300;
@@ -43,21 +44,25 @@ pub struct Issue<'a> {
     pub principal: Id,
     pub issued_by: Id,
     pub link: Option<Id>,
+    pub parent: Option<token::Model>,
     pub redirect: &'a str,
     pub ttl: u32,
 }
 
 pub async fn issue(db: &Db, issue: Issue<'_>, now: DateTime<Utc>) -> Result<Secret> {
     let key = generate()?;
+    let latest = now + Duration::seconds(i64::from(issue.ttl));
+    let until = issue.parent.as_ref().and_then(|row| row.expires_at);
     login_key::ActiveModel {
         key_hash: Set(hash(key.expose())),
         principal_id: Set(issue.principal.to_string()),
         issued_by: Set(issue.issued_by.to_string()),
         redirect: Set(issue.redirect.to_owned()),
-        expires_at: Set(now + Duration::seconds(i64::from(issue.ttl))),
+        expires_at: Set(until.map_or(latest, |until| until.min(latest))),
         used_at: Set(None),
         created_at: Set(now),
         link_principal_id: Set(issue.link.map(|link| link.to_string())),
+        parent_token_id: Set(issue.parent.map(|row| row.id)),
     }
     .insert(db)
     .await?;
@@ -68,7 +73,17 @@ pub async fn redeem(
     db: &Db,
     key_hash: &str,
     now: DateTime<Utc>,
-) -> Result<Option<login_key::Model>> {
+) -> Result<Option<(login_key::Model, Lineage)>> {
+    let Some(key) = login_key::Entity::find_by_id(key_hash).one(db).await? else {
+        return Ok(None);
+    };
+    let until = match key.parent_token_id.as_deref() {
+        None => None,
+        Some(parent) => match tokens::hold(db, parent, now).await? {
+            Some(parent) => parent.expires_at,
+            None => return Ok(None),
+        },
+    };
     let mut rows = login_key::Entity::update_many()
         .col_expr(login_key::Column::UsedAt, Expr::value(now))
         .filter(login_key::Column::KeyHash.eq(key_hash))
@@ -76,7 +91,14 @@ pub async fn redeem(
         .filter(login_key::Column::ExpiresAt.gt(now))
         .exec_with_returning(db)
         .await?;
-    Ok(rows.pop())
+    Ok(rows.pop().map(|row| {
+        let lineage = Lineage {
+            link: parsed(row.link_principal_id.as_deref()),
+            token: row.parent_token_id.clone(),
+            until,
+        };
+        (row, lineage)
+    }))
 }
 
 pub fn principal_id(row: &login_key::Model) -> Result<Id> {

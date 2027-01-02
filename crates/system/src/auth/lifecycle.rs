@@ -1,6 +1,8 @@
+use keel_sdk::chrono::{DateTime, Utc};
 use keel_sdk::prelude::*;
 use keel_sdk::sea_orm::{ConnectionTrait, DbBackend, Statement, Value as DbValue};
 
+use super::retire::descendants;
 use super::session;
 
 struct Credentials {
@@ -8,7 +10,9 @@ struct Credentials {
     links: [&'static str; 2],
     challenges: &'static str,
     unpoint: &'static str,
-    remove: [&'static str; 9],
+    sessions: &'static str,
+    issuers: &'static str,
+    remove: [&'static str; 8],
     unsign: &'static str,
 }
 
@@ -50,11 +54,20 @@ macro_rules! credentials {
                 " WHERE su_id_hash IN (SELECT id_hash FROM doomed)",
                 " AND id_hash NOT IN (SELECT id_hash FROM doomed)"
             ),
+            sessions: concat!(
+                doomed!($account, $held),
+                "DELETE FROM auth_session WHERE id_hash IN (SELECT id_hash FROM doomed)"
+            ),
+            issuers: concat!(
+                "SELECT id FROM auth_token WHERE ",
+                $account,
+                "principal_id",
+                $held,
+                " OR link_principal_id",
+                $held,
+                " ORDER BY id FOR UPDATE"
+            ),
             remove: [
-                concat!(
-                    doomed!($account, $held),
-                    "DELETE FROM auth_session WHERE id_hash IN (SELECT id_hash FROM doomed)"
-                ),
                 concat!(
                     "DELETE FROM auth_token WHERE ",
                     $account,
@@ -157,7 +170,7 @@ pub(super) async fn forget(call: Call<Id>) -> Result<()> {
         [account.as_str().into(), now.into()],
     );
     let of = account.as_str().into();
-    let removed = remove(call.tx()?, &OF_ACCOUNT, of, Some(release)).await?;
+    let removed = remove(call.tx()?, &OF_ACCOUNT, of, Some(release), now).await?;
     if let Some(task) = call.task() {
         task.log(&format!(
             "removed {removed} credential row(s) of account {account}"
@@ -170,7 +183,8 @@ pub(super) async fn forget(call: Call<Id>) -> Result<()> {
 pub(super) async fn forget_principals(call: Call<Vec<Id>>) -> Result<()> {
     let leaving: Vec<String> = call.params().iter().map(Id::to_string).collect();
     let principals = leaving.len();
-    let removed = remove(call.tx()?, &OF_PRINCIPALS, leaving.into(), None).await?;
+    let now = call.require::<dyn Clock>()?.now();
+    let removed = remove(call.tx()?, &OF_PRINCIPALS, leaving.into(), None, now).await?;
     tracing::debug!(principals, removed, "removed the credentials of principals");
     Ok(())
 }
@@ -180,6 +194,7 @@ async fn remove(
     credentials: &Credentials,
     of: DbValue,
     release: Option<Statement>,
+    now: DateTime<Utc>,
 ) -> Result<u64> {
     run(tx, credentials.hold, &of).await?;
     if let Some(release) = release {
@@ -191,6 +206,14 @@ async fn remove(
     }
     removed += run(tx, credentials.challenges, &of).await?;
     run(tx, credentials.unpoint, &of).await?;
+    removed += run(tx, credentials.sessions, &of).await?;
+    let issuers = tx
+        .query_all(statement(credentials.issuers, &of))
+        .await?
+        .iter()
+        .map(|row| row.try_get("", "id"))
+        .collect::<Result<Vec<String>, _>>()?;
+    descendants(tx, issuers, now).await?;
     for sql in credentials.remove {
         removed += run(tx, sql, &of).await?;
     }
@@ -199,12 +222,9 @@ async fn remove(
 }
 
 async fn run(db: &Db, sql: &str, of: &DbValue) -> Result<u64> {
-    let done = db
-        .execute(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            sql,
-            [of.clone()],
-        ))
-        .await?;
-    Ok(done.rows_affected())
+    Ok(db.execute(statement(sql, of)).await?.rows_affected())
+}
+
+fn statement(sql: &str, of: &DbValue) -> Statement {
+    Statement::from_sql_and_values(DbBackend::Postgres, sql, [of.clone()])
 }

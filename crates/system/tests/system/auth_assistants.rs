@@ -276,6 +276,63 @@ async fn a_token_lives_ninety_days_by_default_thirty_with_a_right_and_a_year_at_
 }
 
 #[tokio::test]
+async fn a_token_issued_by_an_api_token_stays_inside_it_and_ends_with_it() {
+    let harness = boot().await;
+    let http = harness.http().await;
+    let until = harness.clock().now() + Duration::days(7);
+    let params = json!({ "name": "api", "ipAllow": ["127.0.0.0/8"], "expiresAt": until });
+    let minted = data(harness.call(Who::Admin, "auth.token.create", params).await);
+    let authorization = format!("Bearer {}", minted["token"].as_str().expect("a token"));
+    let ask = async |params: Value| {
+        http.request(
+            "POST",
+            &format!("/api/v1/call/{ASSISTANT_CREATE}"),
+            &[
+                ("authorization", authorization.as_str()),
+                ("content-type", "application/json"),
+            ],
+            Some(&params.to_string()),
+        )
+        .await
+    };
+    let a1 = harness.principal(Who::A1).id;
+    let issued = ask(json!({ "name": "desk", "principalId": a1 })).await;
+    assert_eq!(issued.status, 200, "{}", issued.body);
+    let token = issued.json()["data"]["token"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+    let bounded = harness
+        .database()
+        .rows(
+            "SELECT (c.expires_at = p.expires_at AND c.ip_allow = p.ip_allow)::text \
+             FROM auth_token c JOIN auth_token p ON p.id = c.parent_token_id",
+        )
+        .await;
+    assert_eq!(bounded, ["true"]);
+    for (params, key) in [
+        (
+            json!({ "name": "desk", "expiresAt": until + Duration::seconds(1) }),
+            "auth.error.token_expires_wider",
+        ),
+        (
+            json!({ "name": "desk", "ipAllow": ["0.0.0.0/0"] }),
+            "auth.error.token_ip_wider",
+        ),
+    ] {
+        let refused = ask(params).await;
+        assert_eq!(refused.status, 422, "{}", refused.body);
+        assert_eq!(refused.json()["error"]["fields"][0]["key"], json!(key));
+    }
+    assert!(stands(&harness, &token).await);
+    let params = json!({ "id": minted["id"] });
+    data(harness.call(Who::Admin, "auth.token.revoke", params).await);
+    assert!(!stands(&harness, &token).await);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
 async fn a_token_is_refused_to_the_owner_a_narrowed_caller_and_for_anyone_not_below_or_out_of_reach()
  {
     let harness = boot().await;

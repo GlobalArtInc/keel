@@ -3,6 +3,7 @@ use keel_sdk::system::CallExt;
 
 use super::functions::{LoggedIn, LoginState, http_client, login_principal, open_session};
 use super::limits::Lockout;
+use super::retire::Lineage;
 use super::totp;
 
 pub const PASSWORD: &str = "password";
@@ -60,8 +61,16 @@ pub async fn complete<P>(
 ) -> Result<LoggedIn> {
     let client = http_client(call)?;
     let now = call.require::<dyn Clock>()?.now();
-    let principal =
-        open_session(call, principal, client, now, None, Some(method), remember).await?;
+    let principal = open_session(
+        call,
+        principal,
+        client,
+        now,
+        Lineage::default(),
+        Some(method),
+        remember,
+    )
+    .await?;
     lockout.succeeded(&principal.login, client.ip);
     Ok(LoggedIn::authenticated(principal))
 }

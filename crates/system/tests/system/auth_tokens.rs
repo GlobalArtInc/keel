@@ -304,6 +304,130 @@ async fn a_token_cannot_create_a_token_wider_than_itself_and_has_no_session() {
     harness.finish().await;
 }
 
+async fn stored(harness: &Harness, name: &str) -> Value {
+    let listed = harness.call(Who::A1, "auth.token.list", json!({})).await;
+    let rows = listed.data().expect("the list answers")["data"].clone();
+    rows.as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["name"] == json!(name))
+        .unwrap_or_else(|| panic!("no token named {name}: {rows}"))
+        .clone()
+}
+
+#[tokio::test]
+async fn a_token_issued_by_a_token_lives_no_longer_and_opens_from_no_other_address() {
+    let (harness, http) = boot().await;
+    let until = harness.clock().now() + Duration::hours(1);
+    let nets = json!(["127.0.0.0/8", "10.0.0.0/9"]);
+    let held = json!({ "name": "held", "ipAllow": nets, "expiresAt": until });
+    let (_, held) = issue(&harness, Who::A1, held).await;
+
+    let plain = post(
+        &http,
+        "auth.token.create",
+        &held,
+        json!({ "name": "plain" }),
+    )
+    .await;
+    assert_eq!(plain.status, 200, "{}", plain.body);
+    let (parent, plain) = (
+        stored(&harness, "held").await,
+        stored(&harness, "plain").await,
+    );
+    assert_eq!(plain["ipAllow"], nets);
+    assert_eq!(plain["expiresAt"], parent["expiresAt"]);
+
+    let within = json!({
+        "name": "within",
+        "ipAllow": ["10.1.0.0/16", "127.0.0.0/8"],
+        "expiresAt": until,
+    });
+    let within = post(&http, "auth.token.create", &held, within).await;
+    assert_eq!(within.status, 200, "{}", within.body);
+    assert_eq!(
+        stored(&harness, "within").await["ipAllow"],
+        json!(["10.1.0.0/16", "127.0.0.0/8"])
+    );
+
+    let later = until + Duration::seconds(1);
+    for (params, path, key) in [
+        (
+            json!({ "name": "wider", "ipAllow": ["127.0.0.0/8", "10.0.0.0/8"] }),
+            "ipAllow[1]",
+            "auth.error.token_ip_wider",
+        ),
+        (
+            json!({ "name": "wider", "ipAllow": ["::/0"] }),
+            "ipAllow[0]",
+            "auth.error.token_ip_wider",
+        ),
+        (
+            json!({ "name": "wider", "ipAllow": [] }),
+            "ipAllow",
+            "auth.error.token_ip_wider",
+        ),
+        (
+            json!({ "name": "wider", "expiresAt": later }),
+            "expiresAt",
+            "auth.error.token_expires_wider",
+        ),
+    ] {
+        let refused = post(&http, "auth.token.create", &held, params.clone()).await;
+        assert_eq!(refused.status, 422, "{params}: {}", refused.body);
+        let field = refused.json()["error"]["fields"][0].clone();
+        assert_eq!((&field["path"], &field["key"]), (&json!(path), &json!(key)));
+    }
+
+    let (_, free) = issue(&harness, Who::A1, json!({ "name": "free" })).await;
+    let chosen = json!({ "name": "chosen", "ipAllow": ["::/0"], "expiresAt": later });
+    for params in [chosen, json!({ "name": "unbound" })] {
+        let issued = post(&http, "auth.token.create", &free, params).await;
+        assert_eq!(issued.status, 200, "{}", issued.body);
+    }
+    let unbound = stored(&harness, "unbound").await;
+    assert_eq!(unbound["ipAllow"], json!([]));
+    assert_eq!(unbound["expiresAt"], Value::Null);
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
+#[tokio::test]
+async fn revoking_a_token_ends_all_that_was_issued_by_it_and_nothing_else() {
+    let (harness, http) = boot().await;
+    let child = async |parent: &str, name: &str| {
+        let issued = post(&http, "auth.token.create", parent, json!({ "name": name })).await;
+        assert_eq!(issued.status, 200, "{}", issued.body);
+        let data = issued.json()["data"].clone();
+        let text = |member: &str| data[member].as_str().expect("a text").to_owned();
+        (text("id"), text("token"))
+    };
+    let (root_id, root) = issue(&harness, Who::A1, json!({ "name": "root" })).await;
+    let (_, beside) = issue(&harness, Who::A1, json!({ "name": "beside" })).await;
+    let (first_id, first) = child(&root, "first").await;
+    let (_, second) = child(&root, "second").await;
+    let (_, below) = child(&first, "below").await;
+    for (revoked, [ended, kept]) in [
+        (
+            json!(first_id),
+            [vec![&first, &below], vec![&root, &second, &beside]],
+        ),
+        (json!(root_id), [vec![&root, &second], vec![&beside]]),
+    ] {
+        let params = json!({ "id": revoked });
+        let reply = harness.call(Who::A1, "auth.token.revoke", params).await;
+        assert_eq!(reply.data(), Some(&json!({ "revoked": true })));
+        for (tokens, status) in [(ended, 401), (kept, 200)] {
+            for token in tokens {
+                let answer = post(&http, "keel.account.list", token, json!({})).await;
+                assert_eq!(answer.status, status, "{}", answer.body);
+            }
+        }
+    }
+    http.stop().await.expect("the server stops");
+    harness.finish().await;
+}
+
 #[tokio::test]
 async fn ip_rules_revocation_expiry_and_last_used_govern_a_token_and_the_plaintext_is_shown_once() {
     let (harness, http) = boot().await;

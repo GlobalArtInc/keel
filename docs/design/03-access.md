@@ -517,7 +517,8 @@ holds by default below `admin`, for a caller of `Scope::Full` alone, and only wh
 `keel.assistant.enabled` is on. Its person is the caller or, for a `reseller` or
 above, a principal below them; never the owner. It lives 90 days, or 30 when it may change or
 remove, unless `expiresAt` says otherwise, 365 at most, may be held to `ipAllow`, and is shown
-once. `auth.assistant.list` lists these tokens and `auth.token.list` leaves them out. It ends as
+once. Issued by an API token, it lives no longer than that token, opens from no address outside its
+`ipAllow` and ends with it ([05-modules.md](05-modules.md), "auth"). `auth.assistant.list` lists these tokens and `auth.token.list` leaves them out. It ends as
 any token does: by `auth.token.revoke`, with its person, and with the way they signed in.
 
 Three answers serve the screen of these tokens, and none of them is open to an assistant.
